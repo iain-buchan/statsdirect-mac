@@ -1331,7 +1331,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                   shown.card.buttons.contains(where: { $0.choice == choice }) else { return nil }
             return (workbook, shown.card)
         }
-        guard let before = current(), let expected = guidanceFingerprint, inFront(before.0) else { return false }
+        guard let before = current(), inFront(before.0), let expected = guidanceFingerprint else { return false }
         let live = await selectionFingerprint(before.0)
         guard let (workbook, card) = current(), workbook === before.0 else { return false }
         guard live == expected else {
@@ -1424,7 +1424,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                   let option = pending.card.options.first(where: { $0.id == choice }) else { return nil }
             return (workbook, option)
         }
-        guard let before = current(), let expected = guidanceFingerprint, inFront(before.0) else { return false }
+        guard let before = current(), inFront(before.0), let expected = guidanceFingerprint else { return false }
         let live = await selectionFingerprint(before.0)
         guard let after = current(), after.0 === before.0, let chat = conversation else { return false }
         let option = after.1

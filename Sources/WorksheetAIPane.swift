@@ -415,11 +415,14 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         workbookHelp.setAccessibilityHelp("Opens the Help topic about workbooks.")
         helpChoose.setAccessibilityHelp("Asks AI Assist to help choose a statistical method.")
         chooseMethod.setAccessibilityHelp("Lists the StatsDirect methods to choose from locally.")
-        for (row, buttons) in [(emptyRow, [openExample, workbookHelp]), (compareRow, [helpChoose, chooseMethod])] {
-            for button in buttons { row.addArrangedSubview(button) }
-            row.orientation = .horizontal
-            row.spacing = 6
-        }
+        for button in [openExample, workbookHelp] { emptyRow.addArrangedSubview(button) }
+        emptyRow.orientation = .horizontal
+        emptyRow.spacing = 6
+        // Both method choices need their full title at the minimum pane width.
+        for button in [helpChoose, chooseMethod] { compareRow.addArrangedSubview(button) }
+        compareRow.orientation = .vertical
+        compareRow.alignment = .leading
+        compareRow.spacing = 4
         clarifyBox.orientation = .vertical
         clarifyBox.alignment = .leading
         clarifyBox.spacing = 3

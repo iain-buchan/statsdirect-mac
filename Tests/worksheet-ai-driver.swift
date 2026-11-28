@@ -2595,32 +2595,43 @@ extension WorksheetAIHarness {
     /// The pane's shown buttons and text fields at the size it has: what cannot be seen whole once scrolled into view, overlaps
     /// another, lies outside the pane, does not show its whole title or text, or scrolls sideways. Empty when the layout holds. On
     /// this macOS a view does not clip to its own bounds, so visibleRect is the part of the pane's visible area the view could draw
-    /// in: a view is seen whole when its bounds lie within it.
+    /// in: a control is seen whole when its layout area lies within it.
     func layoutProblems() async -> [String] {
         viewer.window.contentView?.layoutSubtreeIfNeeded()
         let width = pane.view.bounds.width
-        // Frames for the overlaps are taken in the pane's content, which scrolling does not move.
+        // AppKit can extend button frames beyond their layout area for the bezel. Check the area Auto Layout
+        // places, in pane content coordinates for overlap and in view coordinates for clipping.
         let content: NSView = (pane.view.subviews.first as? NSScrollView)?.documentView ?? pane.view
         var problems: [String] = [], frames: [(String, NSView, NSRect)] = []
-        func seen(_ part: NSView, _ name: String) {
-            frames.append((name, part, content.convert(part.bounds, from: part)))
-            part.scrollToVisible(part.bounds)
-            let frame = pane.view.convert(part.bounds, from: part)
-            if part.bounds.isEmpty || part.visibleRect.intersection(part.bounds) != part.bounds {
-                problems.append(name + " cannot be seen whole: \(part.visibleRect.intersection(part.bounds)) of \(part.bounds)")
+        @discardableResult
+        func seen(_ part: NSView, _ name: String) -> NSRect {
+            let layoutBounds: NSRect
+            if part is NSButton, let parent = part.superview {
+                layoutBounds = part.convert(part.alignmentRect(forFrame: part.frame), from: parent)
+            } else {
+                layoutBounds = part.bounds
+            }
+            frames.append((name, part, content.convert(layoutBounds, from: part)))
+            part.scrollToVisible(layoutBounds)
+            let visible = part.visibleRect.intersection(layoutBounds)
+            let frame = pane.view.convert(layoutBounds, from: part)
+            if layoutBounds.isEmpty || visible != layoutBounds {
+                problems.append(name + " cannot be seen whole: \(visible) of \(layoutBounds)")
             }
             if frame.minX < -0.5 || frame.maxX > width + 0.5 { problems.append(name + " lies outside the pane: \(frame) in \(width)") }
+            return layoutBounds
         }
         for button in views(NSButton.self, in: pane.view) where !button.isHiddenOrHasHiddenAncestor && button.window != nil {
             let name = "[" + button.title + "]"
-            seen(button, name)
+            let layout = seen(button, name)
             if let choice = button as? WorksheetAIWrappingButton, choice.wrapsTitle {
+                // NSButtonCell measures wrapping using the full control width, as WorksheetAIWrappingButton does.
                 let needed = choice.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: button.bounds.width, height: 10_000)).height ?? .infinity
-                if needed > button.bounds.height + 0.5 { problems.append(name + " shows \(button.bounds.height) of its wrapped title's \(needed)") }
+                if needed > layout.height + 0.5 { problems.append(name + " shows \(layout.height) of its wrapped title's \(needed)") }
             } else {
                 let natural = button.intrinsicContentSize
-                if natural.width > button.bounds.width + 0.5 || natural.height > button.bounds.height + 0.5 {
-                    problems.append(name + " is \(button.bounds.size) for its title's \(natural)")
+                if natural.width > layout.width + 0.5 || natural.height > layout.height + 0.5 {
+                    problems.append(name + " is \(layout.size) for its title's \(natural)")
                 }
             }
         }

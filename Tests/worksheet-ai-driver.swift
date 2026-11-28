@@ -3026,20 +3026,26 @@ extension WorksheetAIHarness {
         button("Cancel")?.performClick(nil)
         try await wait("Cancel did not end the Wilcoxon offer") { pane.offer == nil }
 
+        // The question can be visible before the page replies with its first selection fingerprint.
+        let preparing = try await holdNext(cards, "aiSelectionFingerprint", milliseconds: 3000)
         pane.input.string = "CLARIFY_THEN_CARD_A"
         pane.send()
-        try await wait("The clarifying question did not appear for the activation rule") { !pane.isBusy && pane.clarification != nil }
-        let rows = await assistantRows()
-        guard let box: NSView = control("worksheet-ai-clarification", in: pane.view), let option = views(WorksheetAIChoiceButton.self, in: box).first else {
-            throw ChatGPTTutor.Failure(message: "The clarifying question shows no answer")
+        try await wait("The clarifying question did not appear while its selection was being checked") {
+            !pane.isBusy && pane.clarification != nil && preparing.taken
         }
         try await toReport()
+        guard let box: NSView = control("worksheet-ai-clarification", in: pane.view),
+              let option = views(WorksheetAIChoiceButton.self, in: box).first,
+              pane.guidanceFingerprint == nil, option.token == pane.guidanceToken else {
+            throw ChatGPTTutor.Failure(message: "The live clarifying question did not have a pending selection check")
+        }
+        let traffic = dataTraffic()
         let sent = await pane.answerClarification(option.choice, token: option.token)
-        try check(!sent && notice() == activate && pane.clarification != nil && !pane.isBusy,
-                  "with the report in front, an answer to the clarifying question is refused with Windows' notice and the question is kept")
+        try check(!sent && notice() == activate && pane.clarification != nil && !pane.isBusy && pane.guidanceToken == option.token,
+                  "with the report in front, an answer is refused with Windows' notice even while the question's selection is being checked")
         try await toCards()
-        let after = await assistantRows()
-        try check(after == rows, "the refused answer sent nothing")
+        try await wait("The clarifying question's held selection check did not finish") { pane.guidanceFingerprint != nil }
+        try check(dataTraffic() == traffic, "the refused answer sent nothing")
     }
 
     /// The notice line emptied by the test, so that the next refusal is seen on its own.

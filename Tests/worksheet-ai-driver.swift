@@ -59,7 +59,11 @@ import WebKit
         func field(_ id: String) -> NSTextField? { shown.first(where: { $0.identifier?.rawValue == id }) as? NSTextField }
         var lines: [String] = [], label: [String] = []
         let box: NSView? = shown.first(where: { $0.identifier?.rawValue == "worksheet-ai-distribution" })
-        if let box { lines += tree(box).compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSButton)?.title } }
+        if let box {
+            // Each paragraph once, without a text field AppKit 15 draws a button's title with (paneTexts), and each button's title.
+            lines += paneTexts(in: box).map(\.stringValue)
+            lines += tree(box).compactMap { ($0 as? NSButton)?.title }
+        }
         if let details = field("worksheet-ai-offer-details") {
             lines.append(details.stringValue)
             label = [field("worksheet-ai-confirmation")?.stringValue ?? ""]
@@ -209,7 +213,7 @@ import WebKit
             guard let box: NSView = control("worksheet-ai-distribution", in: pane.view), !box.isHiddenOrHasHiddenAncestor,
                   let kind = pane.distribution?.card.kind.rawValue else { return nil }
             let buttons = views(WorksheetAIChoiceButton.self, in: box)
-            return Card(kind: kind, token: buttons.first?.token ?? "", lines: views(NSTextField.self, in: box).map(\.stringValue),
+            return Card(kind: kind, token: buttons.first?.token ?? "", lines: paneTexts(in: box).map(\.stringValue),
                         choices: buttons.map(\.choice), titles: buttons.map(\.title))
         }
         func feedback(_ text: String, _ message: String) async throws {
@@ -761,6 +765,17 @@ import WebKit
     }
 }
 
+/// The text fields drawn in `view`, without any inside a button. AppKit on macOS 15 draws a push button's title with a text field
+/// of its own, which belongs to the button as its title does (GitHub's runner, CI run 46142390207); AppKit on macOS 27 draws it
+/// without one. A paragraph of the pane is never inside a button, and its buttons are checked by their titles.
+@MainActor func paneTexts(in view: NSView) -> [NSTextField] {
+    var found: [NSTextField] = []
+    if let field = view as? NSTextField { found.append(field) }
+    if view is NSButton { return found }
+    for child in view.subviews { found += paneTexts(in: child) }
+    return found
+}
+
 /// What every part of the worksheet AI run shares: the app, the mock's folder, and the helpers run once defined inline. Each
 /// part is a function of its own: as one async function of about 300 suspension points, run took the Swift compiler more
 /// than four minutes, almost all of it lowering that one coroutine.
@@ -871,7 +886,7 @@ import WebKit
         guard let box: NSView = control("worksheet-ai-distribution", in: pane.view), !box.isHiddenOrHasHiddenAncestor,
               let kind = pane.distribution?.card.kind.rawValue else { return nil }
         let buttons = views(WorksheetAIChoiceButton.self, in: box)
-        return Card(kind: kind, token: buttons.first?.token ?? "", lines: views(NSTextField.self, in: box).map(\.stringValue),
+        return Card(kind: kind, token: buttons.first?.token ?? "", lines: paneTexts(in: box).map(\.stringValue),
                     choices: buttons.map(\.choice), titles: buttons.map(\.title))
     }
     // Windows WaitForWorksheetEvidence: the card of this kind, drawn with the live token and its selection read, holding
@@ -1683,7 +1698,7 @@ extension WorksheetAIHarness {
             let title = button.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: button.frame.width, height: 10_000)).height ?? .infinity
             return frame.minX >= -0.5 && frame.maxX <= pane.view.bounds.width + 0.5 && button.frame.height >= title - 0.5
         }
-        let paragraphs = views(NSTextField.self, in: control("worksheet-ai-distribution", in: pane.view) ?? NSView()).allSatisfy { field in
+        let paragraphs = paneTexts(in: control("worksheet-ai-distribution", in: pane.view) ?? NSView()).allSatisfy { field in
             (field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: field.frame.width, height: 10_000)).height ?? .infinity) <= field.frame.height + 0.5
         }
         let measured = cardButtons.map { button in
@@ -2609,7 +2624,7 @@ extension WorksheetAIHarness {
                 }
             }
         }
-        for field in views(NSTextField.self, in: pane.view) where !field.isHiddenOrHasHiddenAncestor && field.window != nil && !field.stringValue.isEmpty {
+        for field in paneTexts(in: pane.view) where !field.isHiddenOrHasHiddenAncestor && field.window != nil && !field.stringValue.isEmpty {
             let name = field.stringValue.prefix(40).debugDescription
             seen(field, name)
             if field.cell?.wraps == true {
@@ -2733,7 +2748,7 @@ extension WorksheetAIHarness {
                 problems.append("no button titled \(button.title.debugDescription)")
             }
         }
-        for field in views(NSTextField.self, in: box) where !field.isHiddenOrHasHiddenAncestor && !field.stringValue.isEmpty {
+        for field in paneTexts(in: box) where !field.isHiddenOrHasHiddenAncestor && !field.stringValue.isEmpty {
             if !elements.contains(where: { $0.role == NSAccessibility.Role.staticText.rawValue && $0.text == field.stringValue }) {
                 problems.append("no static text reading \(field.stringValue.prefix(60).debugDescription)")
             }

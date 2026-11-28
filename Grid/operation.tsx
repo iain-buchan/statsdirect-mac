@@ -8,7 +8,7 @@ import {ResultPreview} from './ResultPreview';
 import {InstantAnswers} from './instant-answers.mjs';
 import {columnName,MAX_ROWS} from './store.mjs';
 import {EntryTable} from './entry-table.mjs';
-import {worksheetInput,worksheetInputFrom,worksheetRows} from './operation-data.mjs';
+import {worksheetInput,worksheetInputFrom,worksheetRows,HEADINGS_ONLY} from './operation-data.mjs';
 import {selectAdjacentCell, cellMovement, arrowKeyEditor} from './navigation';
 declare global { interface Window { statsDirectOperation:any; webkit?:any; } }
 const native=(action:string,extra:object={})=>window.webkit?.messageHandlers?.statsDirectOperation?.postMessage({action,...extra});
@@ -18,6 +18,11 @@ const empty:GridSelection={columns:CompactSelection.empty(),rows:CompactSelectio
 const pendingColumns=new Map<string,{resolve:(v:any)=>void,reject:(e:Error)=>void}>();let columnToken=0;
 const fetchColumns=(request:any)=>new Promise<any>((resolve,reject)=>{const token=String(++columnToken);pendingColumns.set(token,{resolve,reject});native('columns',{token,...request});});
 // Arrays have a values() iterator too; only a form's values object needs recursion.
+// The data chooser shows why a selection of the column names alone is not read beside its rows, so the form's Run or
+// Continue does not show the same text a second time: it points to that explanation instead (`point`), which the
+// chooser draws again, to be read out again, and focuses.
+const noRows=(point:()=>void):never=>{throw Object.assign(new Error(HEADINGS_ONLY),{shown:true,point});};
+const submitError=(e:unknown)=>{const shown=e as {shown?:boolean,point?:()=>void};if(!shown?.shown)return (e as Error).message;shown.point?.();return '';};
 const resolveInput=(v:any):Promise<any>=>v?.values&&typeof v.values==='object'&&!Array.isArray(v)&&!Array.isArray(v.values)?Promise.all(Object.entries(v.values).map(async([k,value])=>[k,await resolveInput(value)])).then(entries=>({...v,values:Object.fromEntries(entries)})):v?.lazy?fetchColumns(v.request).then((data:any)=>worksheetInputFrom(v,data)):Promise.resolve(v);
 function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any,onChange:(v:any)=>void,initial:any,onChooseColumns:()=>void}) {
   // A rejected long-data answer comes back as `initial` with its worksheet columns and roles, so the same choices are shown again for correction.
@@ -39,7 +44,12 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
   const chosen=longLayout?[dataCol,...idCols,blockCol,...outcomeCols].filter((n):n is number=>Number.isInteger(n)):selected;
   const [rowOverride,setRowOverride]=useState<{first:string,last:string}|null>(longInitial?{first:String(longInitial.range.firstRow),last:String(longInitial.range.lastRow)}:null);
   const suggestedRows=worksheetRows(source,chosen,p.length);
-  const first=rowOverride?.first??String(suggestedRows.first),last=rowOverride?.last??String(suggestedRows.last);
+  // The column names alone: no row is suggested or read until the user selects data or enters the rows (worksheetRows).
+  // Run or Continue then points to the explanation (submitError): drawn again, it is read out again, and it takes the focus.
+  const noData=!rowOverride&&!!suggestedRows.none;
+  const noDataNote=useRef<HTMLParagraphElement>(null),[noDataPointed,setNoDataPointed]=useState(0);
+  useEffect(()=>{if(noDataPointed)noDataNote.current?.focus();},[noDataPointed]);
+  const first=rowOverride?.first??(noData?'':String(suggestedRows.first)),last=rowOverride?.last??(noData?'':String(suggestedRows.last));
   const previousSource=useRef(source);
   useEffect(()=>{
     // A rejected answer remounts this form with the same source. Keep its restored row
@@ -69,8 +79,8 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
   useEffect(()=>{setCell(store.get(c,r));},[r,c,table,revision]);
   useEffect(()=>{const observer=new ResizeObserver(([e])=>setWidth(Math.floor(e.contentRect.width)));if(container.current)observer.observe(container.current);return()=>observer.disconnect();},[useSheet]);
   useEffect(()=>{
-    onChange(()=> longOnly&&!longLayout ? {layout:"columns"} : useSheet ? worksheetInput(source,selected,Number(first),Number(last),longLayout) : table.input());
-  },[useSheet,source,selected,first,last,table,revision,byIdentifier,dataCol,idCols,blockCol,outcomeCols]);
+    onChange(()=> longOnly&&!longLayout ? {layout:"columns"} : useSheet ? (noData ? noRows(()=>setNoDataPointed(n=>n+1)) : worksheetInput(source,selected,Number(first),Number(last),longLayout)) : table.input());
+  },[useSheet,source,selected,first,last,noData,table,revision,byIdentifier,dataCol,idCols,blockCol,outcomeCols]);
   const apply=(change:()=>void)=>{try{if(loading)return;change();table.error='';setError('');refresh(n=>n+1);}catch(e){setError((e as Error).message);}};
   const paste=(text:string)=>apply(()=>table.paste(text,c,r));
   useEffect(()=>{window.statsDirectOperation.pasteText=paste;return()=>{delete window.statsDirectOperation.pasteText;};});
@@ -93,7 +103,7 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
       </>:<>
       <p>Choose columns in the order required by the question. {p.maxColumns<10000?`${p.minColumns}–${p.maxColumns} columns allowed.`:`At least ${p.minColumns} column(s).`}</p>
       <div className="column-chooser">{source.columns.map((label:string,i:number)=><label key={i}><input type="checkbox" checked={selected.includes(i)} onChange={e=>setSelected(a=>e.target.checked?[...a,i]:a.filter(n=>n!==i))}/><span>{columnName(i)} · {label}</span>{selected.includes(i)&&<b>{selected.indexOf(i)+1}</b>}</label>)}</div>
-      <p className="selection">Selected order: {selected.map(i=>source.columns[i]).join(' → ')||'None'}</p></>}<div className="row-range"><label>First worksheet row<input type="number" min={source.firstRow} value={first} onChange={e=>setRowOverride({first:e.target.value,last})}/></label><label>Last worksheet row<input type="number" max={source.rows} value={last} onChange={e=>setRowOverride({first,last:e.target.value})}/></label></div><p className="hint">The row range follows the selected cells or columns. Missing cells inside this range retain their worksheet positions.</p>
+      <p className="selection">Selected order: {selected.map(i=>source.columns[i]).join(' → ')||'None'}</p></>}<div className="row-range"><label>First worksheet row<input type="number" min={source.firstRow} value={first} onChange={e=>setRowOverride({first:e.target.value,last})}/></label><label>Last worksheet row<input type="number" max={source.rows} value={last} onChange={e=>setRowOverride({first,last:e.target.value})}/></label></div>{noData?<p key={noDataPointed} ref={noDataNote} tabIndex={-1} role="alert" className="error no-data">{HEADINGS_ONLY}</p>:<p className="hint">The row range follows the selected cells or columns. Missing cells inside this range retain their worksheet positions.</p>}
     </>:<fieldset disabled={loading} aria-busy={loading}>{loading&&<p role="status">Loading selected worksheet data…</p>}<div className="grid-tools"><button type="button" onClick={()=>{window.statsDirectOperation.pasteText=paste;native('paste');}}>Paste data</button>{!p.fixedRows&&<button type="button" disabled={rows===MAX_ROWS} onClick={()=>apply(()=>table.dimensions(Math.min(MAX_ROWS,rows+10),titles.length))}>+ 10 rows</button>}{titles.length<table.maxColumns&&<button type="button" onClick={()=>apply(()=>table.dimensions(rows,titles.length+1))}>+ Column</button>}{titles.length>p.minColumns&&<button type="button" onClick={()=>apply(()=>{table.dimensions(rows,titles.length-1);setSelection(empty);})}>Remove last column</button>}<span>{rows} rows × {titles.length} columns</span></div>
       {p.rowLabels&&<p>Rows: {p.rowLabels.join(' / ')}</p>}<label className="cell-editor">Row {r+1}, column {c+1}<input value={cell} aria-label="Selected data cell" onChange={e=>{setCell(e.target.value);edit(e.target.value);}} onKeyDown={e=>{const movement=cellMovement(e);if(movement){e.preventDefault();e.stopPropagation();selectAdjacentCell([c,r],movement,titles.length,rows,setSelection,grid.current);}}}/></label>
       <div ref={container} className="grid"><div className="grid-frame"><DataEditor ref={grid} provideEditor={arrowKeyEditor} trapFocus width={Math.min(width,40+170*titles.length)} height={Math.min(300,36+34*rows+(40+170*titles.length>width?16:0))} rowMarkerWidth={40} headerHeight={36} rowHeight={34} columns={titles.map(title=>({title,width:170}))} rows={rows} rowMarkers="number" getCellsForSelection={true} getCellContent={([x,y])=>({kind:GridCellKind.Text,data:store.get(x,y),displayData:store.get(x,y),allowOverlay:!loading,readonly:loading})} gridSelection={selection} onGridSelectionChange={setSelection} onCellsEdited={items=>{apply(()=>store.apply(items.filter(({value})=>value.kind===GridCellKind.Text).map(({location:[x,y],value})=>[x,y,value.data])));return true;}} onPaste={(target,values)=>{apply(()=>table.pasteValues(values,target[0],target[1]));return false;}} smoothScrollX smoothScrollY/></div></div>
@@ -123,7 +133,7 @@ function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register
   const tutorKey=useRef(Symbol());
   useEffect(()=>{tutorInputs.set(tutorKey.current,()=>({prompt:p.prompt,name:p.name,kind:p.kind,value:p.kind==='grid'?gridValue.current():value}));return()=>{tutorInputs.delete(tutorKey.current);};},[p,value]);
   const Container=embedded?'div':'form';
-  function submit(e:React.FormEvent){e.preventDefault();if(resolving.current)return;try{const v=p.kind==='grid'?gridValue.current():value;setError('');resolving.current=true;resolveInput(v).then(resolved=>{resolving.current=false;onSubmit(resolved);}).catch((err:Error)=>{resolving.current=false;setError(err.message);});}catch(e){setError((e as Error).message);}}
+  function submit(e:React.FormEvent){e.preventDefault();if(resolving.current)return;try{const v=p.kind==='grid'?gridValue.current():value;setError('');resolving.current=true;resolveInput(v).then(resolved=>{resolving.current=false;onSubmit(resolved);}).catch((err:Error)=>{resolving.current=false;setError(err.message);});}catch(e){setError(submitError(e));}}
   return <Container className={embedded?'embedded-prompt':p.kind==='settings'?'settings-form':undefined} onSubmit={embedded?undefined:submit}><fieldset disabled={busy}><div className="prompt-body">{!(embedded&&p.kind==='boolean')&&<h2>{p.kind==='settings'?'Current defaults':p.prompt==='Enter a value'&&p.kind==='confidence'?'Confidence level':p.prompt==='Enter a value'&&p.kind==='grid'?'Enter the data table':p.prompt||p.title}</h2>}{p.rubric&&<p className="rubric">{p.rubric}</p>}{p.error&&<p className="error" role="alert">{p.error}</p>}
     {p.kind==='settings'?<><p>These defaults are saved for new analyses. Analyses already open keep their current settings.</p><div className="settings">{p.fields.map((f:any)=><div key={f.name} className="field">{f.kind==='boolean'?<label><input type="checkbox" disabled={f.disabled} checked={!!value[f.name]} onChange={e=>setValue({...value,[f.name]:e.target.checked})}/>{f.prompt}</label>:<label>{f.prompt}<select aria-label={f.prompt} value={value[f.name]} onChange={e=>setValue({...value,[f.name]:e.target.value})}>{f.options.map((o:any)=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>}{f.note&&<span className="hint">{f.note}</span>}</div>)}</div><p className="hint" hidden={!p.fields.some((f:any)=>f.name==='use-default-ci')}>Turn off “Use a default confidence interval” to choose confidence separately for each analysis. Methods that require an explicit confidence or probability still ask for it.</p></>:
     p.kind==='boolean'&&embedded?<label className="field"><input type="checkbox" checked={value===true} onChange={e=>setValue(e.target.checked)}/>{p.prompt}</label>:p.kind==='boolean'?<div className="yesno"><label><input type="radio" name={`boolean-${p.name}`} checked={value===true} onChange={()=>setValue(true)}/>Yes</label><label><input type="radio" name={`boolean-${p.name}`} checked={value!==true} onChange={()=>setValue(false)}/>No</label></div>:
@@ -141,12 +151,13 @@ function PairedPrompt({p,source,initial,initialAgreement,busy,onSubmit}:{p:any,s
   const [editing,setEditing]=useState(!!initial),[agreement,setAgreement]=useState(initialAgreement),[error,setError]=useState(''),[loading,setLoading]=useState(false),[columnCount,setColumnCount]=useState(0);
   const reader=useRef<()=>any>(()=>{throw new Error('Choose the paired measurements.');}),resolving=useRef(false),tutorKey=useRef(Symbol());
   const selected=source?.selection??[];
+  const rows=worksheetRows(source,selected,p.length);
   // Never silently reduce a wider selection to two columns. Keep identifier layouts
-  // in the normal chooser so their data/group roles remain explicit.
-  const compact=!editing&&!p.error&&source&&selected.length>=1&&selected.length<=2&&
+  // in the normal chooser so their data/group roles remain explicit. The column names
+  // alone go to the chooser too, which says why no rows are read (worksheetRows).
+  const compact=!editing&&!p.error&&source&&selected.length>=1&&selected.length<=2&&!rows.none&&
     selected.every((c:number)=>Number.isInteger(c)&&c>=0&&c<source.columns.length)&&!(p.groupIdentifiers&&p.groupsByIdentifier);
   const chooserSource=React.useMemo(()=>source?.selection?.length>2?{...source,selection:[]}:source,[source]);
-  const rows=worksheetRows(source,selected,p.length);
   const read=()=>compact?worksheetInput(source,selected,rows.first,rows.last):reader.current();
   const count=compact?selected.length:columnCount;
   useEffect(()=>{tutorInputs.set(tutorKey.current,()=>({prompt:p.prompt,name:p.name,kind:p.kind,value:read(),agreement:agreement&&count!==1}));return()=>{tutorInputs.delete(tutorKey.current);};});
@@ -154,7 +165,7 @@ function PairedPrompt({p,source,initial,initialAgreement,busy,onSubmit}:{p:any,s
     e.preventDefault();if(resolving.current||busy)return;
     resolving.current=true;setLoading(true);setError('');
     try { const input=await resolveInput(read());onSubmit(input,agreement&&(input.layout==='long'||input.columns.length===2)); }
-    catch(e){setError((e as Error).message);}
+    catch(e){setError(submitError(e));}
     finally {resolving.current=false;setLoading(false);}
   }
   return <form className="paired-inputs" onSubmit={submit}><fieldset disabled={busy||loading}>
@@ -183,7 +194,7 @@ function AnalysisForm({p,source,busy,initial,onSubmit,embedded=false,register}:{
     clearTimeout(timer.current);if(resolving.current||latest.current.busy)return;
     try {
       resolving.current=true;const input=await resolveInput(read(preview));values.current=input.values;setError('');latest.current.onSubmit(input);
-    } catch(e){if(!preview)setError((e as Error).message);}
+    } catch(e){if(!preview)setError(submitError(e));}
     finally {resolving.current=false;}
   }
   const Container=embedded?'div':'form';
@@ -225,8 +236,11 @@ function App(){
     if(state.state!=='input'||busy||config.id==='TPaired'||!p?.autoSelect||p.screen||p.initial||p.error||!source||
       (p.groupIdentifiers&&p.groupsByIdentifier)||selected.length<p.minColumns||selected.length>p.maxColumns||
       selected.some((c:number)=>!Number.isInteger(c)||c<0||c>=source.columns.length)||autoSelection.current.has(state.token))return;
-    autoSelection.current.add(state.token);setBusy(true);
+    // The column names alone hold no data: nothing is read, and the data chooser says why (worksheetRows). A refreshed
+    // selection of data runs this again.
     const rows=worksheetRows(source,selected,p.length);
+    if(rows.none)return;
+    autoSelection.current.add(state.token);setBusy(true);
     Promise.resolve().then(()=>resolveInput(worksheetInput(source,selected,rows.first,rows.last))).then(value=>{
       answers.current.record(p,value);native('answer',{token:state.token,value});
     }).catch((e:Error)=>{setError(e.message);setBusy(false);});

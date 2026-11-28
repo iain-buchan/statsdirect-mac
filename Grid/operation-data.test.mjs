@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {worksheetInput,worksheetRows,worksheetSelection} from './operation-data.mjs';
+import {worksheetInput,worksheetRows,worksheetSelection,headingsOnly,HEADINGS_ONLY} from './operation-data.mjs';
 const source={name:'Book / Sheet',firstRow:2,rows:4,columns:['A','B'],cells:[{col:0,row:1,text:'12'},{col:0,row:3,text:'14'},{col:1,row:1,text:'20'},{col:1,row:2,text:'21'}]};
 test('worksheet selection preserves requested column order, row alignment and missing tail',()=>{
  const value=worksheetInput(source,[1,0],2,4);
@@ -24,6 +24,29 @@ test('cell rectangles preserve their exact row and column selection',()=>{
  assert.deepEqual(worksheetRows({...source,rows:100,...selected},[1,2]),{first:5,last:9});
  assert.deepEqual(worksheetSelection([],{x:1,y:4,width:1,height:1}),{selection:[1],range:{first:5,last:5}});
  assert.deepEqual(worksheetSelection([1,0],{x:1,y:4,width:2,height:5}),{selection:[1,0]});
+});
+test('a rectangle of the column names alone reads no row, and one that takes in data rows reads exactly those rows',()=>{
+ // Headings in A1:B1 with "First row has column names", and 12 and 7 in A2:B2: A1:B1 holds no data.
+ const titled={...source,rows:100,cells:[{col:0,row:0,text:'Before'},{col:1,row:0,text:'After'},{col:0,row:1,text:'12'},{col:1,row:1,text:'7'}]};
+ const headings={...titled,...worksheetSelection([],{x:0,y:0,width:2,height:1})};
+ assert.equal(headingsOnly(headings),true);
+ assert.deepEqual(worksheetRows(headings,[0,1]),{first:2,last:1,none:true});
+ // Not even a later step that must match an earlier one's length reads row 2.
+ assert.deepEqual(worksheetRows(headings,[1],3),{first:2,last:1,none:true});
+ // The rows it gives are refused, so a caller that missed `none` still reads nothing.
+ assert.throws(()=>worksheetInput(headings,[0,1],2,1),/valid first and last/);
+ // A1:B2 and A1:B3 take in rows 2 and 2–3.
+ for (const [height,last,values] of [[2,2,[['12'],['7']]],[3,3,[['12',''],['7','']]]]) {
+  const rectangle={...titled,...worksheetSelection([],{x:0,y:0,width:2,height})};
+  assert.equal(headingsOnly(rectangle),false);
+  assert.deepEqual(worksheetRows(rectangle,[0,1]),{first:2,last});
+  assert.deepEqual(worksheetInput(rectangle,[0,1],2,last).columns.map(c=>c.values),values);
+ }
+ // Without the setting row 1 is data; whole columns and a rectangle below row 1 are as before.
+ assert.deepEqual(worksheetRows({...headings,firstRow:1},[0,1]),{first:1,last:1});
+ assert.equal(headingsOnly({...titled,selection:[0,1]}),false);
+ assert.deepEqual(worksheetRows({...titled,...worksheetSelection([],{x:0,y:1,width:2,height:1})},[0,1]),{first:2,last:2});
+ assert.match(HEADINGS_ONLY,/^The selection holds only the column names in row 1, so it contains no data\. Select the data below them/);
 });
 test('internal blank rows and explicit missing final observations survive selection',()=>{
  const data={...source,rows:99,cells:[{col:0,row:1,text:'12'},{col:0,row:3,text:'*'},{col:1,row:1,text:'20'}]};

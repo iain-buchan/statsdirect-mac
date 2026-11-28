@@ -94,9 +94,15 @@ test('row 1 is skipped exactly when "First row has column names" is ticked, what
     const result = read(w, selection);
     assert.deepEqual([result.headerRow, result.firstRow, result.lastRow, differences(result)], [true, 2, 5, [1, 3, 2, 2]]);
   }
-  // A rectangle of the heading row alone reads nothing (an analysis of it reads row 2: operation-data.mjs worksheetRows).
+  // A rectangle of the heading row alone reads nothing, though row 2 holds 11 and 10, and worksheetRows gives an analysis of it
+  // no row (operation-data.mjs); one that takes in row 2 reads row 2, the card and the analysis alike. The form's own requests
+  // of the worksheet are checked in Tests/analysis-workflow-driver.swift.
   const heading = read(w, rect(0, 0, 2, 1));
   assert.deepEqual([heading.firstRow, heading.lastRow, heading.pairs, heading.error], [null, null, 0, undefined]);
+  assert.deepEqual([analysisRead(w, rect(0, 0, 2, 1)), analysisRead(w, rect(0, 0, 2, 1), 'independent')], [{none: true}, {none: true}]);
+  const reads = analysisReads.length, withRow = read(w, rect(0, 0, 2, 2));
+  assert.deepEqual([withRow.firstRow, withRow.lastRow, differences(withRow)], [2, 2, [1]]);
+  assert.deepEqual([analysisRead(w, rect(0, 0, 2, 2)), analysisReads.slice(reads)], [{pairs: 1, differences: [1]}, [{first: 2, last: 2}]]);
   // Without the setting a heading is data, which the analysis refuses: the card names the cell and the setting.
   w.sheets[0].store.headerRow = false;
   assert.equal(read(w, rect(0, 0, 2, 5)).error, notNumeric('A1', 'Before') + HEADINGS);
@@ -314,10 +320,16 @@ test('the selection and overflow texts are word for word those of Windows', () =
 
 // The analysis's own path for the same selection, cell by cell: analysisMetadata, worksheetRows, columnValues and
 // checkColumnData (operation-data.mjs worksheetInputFrom refuses in the same order), then ReadFrame's rule on each text.
+// The rows of each read it makes are kept in analysisReads.
+const analysisReads = [];
 function analysisRead(w, selection, design) {
   const store = w.sheets[0].store;
   const source = analysisMetadata(w, 0, {columns: selection.columns.toArray(), range: selection.current?.range});
-  const {first, last} = worksheetRows(source, source.selection);
+  const rows = worksheetRows(source, source.selection);
+  // The column names alone: worksheetRows gives no row, so the form reads none and says the selection contains no data.
+  if (rows.none) return {none: true};
+  const {first, last} = rows;
+  analysisReads.push({first, last});
   const data = columnValues(w, 0, {sheet: 0, sheetName: 'Data', columns: source.selection, first, last});
   try { checkColumnData(data); } catch (error) { return {error: error.message}; }
   const parsed = data.columns.map(column => column.values.map(analysisNumber));
@@ -376,9 +388,14 @@ test('the card reads what the analysis of the same selection reads, on random wo
     if (random() < 0.15) w.changed();
     const x = Math.floor(random() * 3), y = (random() < 0.3 ? 0 : offset) + Math.floor(random() * 8);
     const selection = random() < 0.3 ? columns([x, x + 2]) : rect(x, y, 2, 1 + Math.floor(random() * 40)), design = random() < 0.5 ? 'paired' : 'independent';
-    // The analysis reads row 2 for a rectangle of the heading row alone (worksheetRows); the card reads no row there.
-    if (headerRow && selection.current?.range.y === 0 && selection.current.range.height === 1) continue;
     const card = read(w, selection, design), expected = analysisRead(w, selection, design), name = `case ${t}: ${JSON.stringify(cells).slice(0, 300)}`;
+    // A rectangle of the heading row alone: neither reads a row, the card none and the analysis none (worksheetRows).
+    if (expected.none) {
+      assert.ok(headerRow && selection.current?.range.y === 0 && selection.current.range.height === 1, name);
+      assert.deepEqual([card.firstRow, card.lastRow, card.error, design === 'paired' ? card.pairs : card.samples.map(s => s.count)],
+        [null, null, undefined, design === 'paired' ? 0 : [0, 0]], name);
+      continue;
+    }
     if (expected.error) assert.equal(card.error, expected.error, name);
     else if (design === 'paired') assert.deepEqual([card.error, card.pairs, differences(card)], [undefined, expected.pairs, expected.differences], name);
     else assert.deepEqual([card.error, card.samples], [undefined, expected.samples], name);
@@ -388,6 +405,20 @@ test('the card reads what the analysis of the same selection reads, on random wo
   }
   // Every outcome was met, and most cases were compared.
   assert.ok(Object.values(outcomes).every(n => n > 10) && Object.values(outcomes).reduce((a, b) => a + b) > 2500, JSON.stringify(outcomes));
+  // The heading row alone is rare above, so on its own: random titled workbooks whose row 2 always holds numbers and whose row 1
+  // holds anything, 100 cases of each design. Neither the card nor the analysis (worksheetRows) reads a row.
+  for (let t = 0; t < 200; t++) {
+    const cells = [];
+    for (let c = 0; c < 4; c++) {
+      cells.push({col: c, row: 0, ...(random() < 0.5 ? {text: 'Heading ' + c, kind: 'text'} : pick(CELLS)())}, {col: c, row: 1, text: number(), kind: 'number'});
+      for (let r = 2; r < 8; r++) if (random() < 0.7) cells.push({col: c, row: r, ...pick(CELLS)()});
+    }
+    const w = book(cells, {headerRow: true}), x = Math.floor(random() * 3), design = t % 2 ? 'paired' : 'independent';
+    const card = read(w, rect(x, 0, 2, 1), design), name = `heading row alone, case ${t}: ${JSON.stringify(cells).slice(0, 300)}`;
+    assert.deepEqual(analysisRead(w, rect(x, 0, 2, 1), design), {none: true}, name);
+    assert.deepEqual([card.firstRow, card.lastRow, card.error, design === 'paired' ? card.pairs : card.samples.map(s => s.count)],
+      [null, null, undefined, design === 'paired' ? 0 : [0, 0]], name);
+  }
 });
 
 test('two whole columns of 1,048,576 rows are read a stored chunk at a time', async () => {

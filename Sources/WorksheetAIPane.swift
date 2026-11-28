@@ -178,17 +178,21 @@ class WorksheetAIWrappingButton: NSButton {
         }
     }
 
-    /// Narrower than its title, the button is as tall as its title wrapped to its width.
-    override var intrinsicContentSize: NSSize {
-        let natural = super.intrinsicContentSize
-        guard wrapsTitle, let cell, frame.width > 0, frame.width < natural.width else { return natural }
-        return NSSize(width: natural.width, height: cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: frame.width, height: 10_000)).height)
+    var availableTitleWidth: CGFloat = 0 {
+        didSet {
+            if availableTitleWidth != oldValue { invalidateIntrinsicContentSize() }
+        }
     }
 
-    override func setFrameSize(_ newSize: NSSize) {
-        let resized = newSize.width != frame.width
-        super.setFrameSize(newSize)
-        if wrapsTitle && resized { invalidateIntrinsicContentSize() }
+    override var intrinsicContentSize: NSSize {
+        let natural = super.intrinsicContentSize
+        // Measure against the pane's width. Using the button's frame here would feed a layout result back into Auto Layout.
+        guard wrapsTitle, let cell, availableTitleWidth > 0, availableTitleWidth < natural.width else { return natural }
+        let available = NSRect(x: 0, y: 0, width: availableTitleWidth, height: natural.height)
+        let cellWidth = frame(forAlignmentRect: available).width
+        let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: cellWidth, height: 10_000))
+        let alignmentHeight = alignmentRect(forFrame: CGRect(origin: .zero, size: needed)).height
+        return NSSize(width: natural.width, height: max(natural.height, alignmentHeight))
     }
 }
 
@@ -265,6 +269,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private let questionOnlyHint = NSTextField(wrappingLabelWithString: "Include the full question each time. Earlier messages aren’t sent.")
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let methods = NSStackView()
+    private let horizontalInset: CGFloat = 10
+    private var availableChoiceWidth: CGFloat = 0
     private let offerLabel = NSTextField(wrappingLabelWithString: "")
     private let offerDetails = NSTextField(wrappingLabelWithString: "")
     private let proceed = NSButton(title: "Continue", target: nil, action: nil)
@@ -473,6 +479,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let content = WorksheetAIPaneContent()
         content.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(stack)
+        content.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(contentWidthChanged(_:)),
+                                               name: NSView.frameDidChangeNotification, object: content)
         scroller.documentView = content
         view.addSubview(scroller)
         for item in [header, workbookLabel, selectionLabel, offerPanel, sharingPanel, questionOnlyHint, composer, notice, history, guidance, methods] {
@@ -496,8 +505,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             fill,
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
             stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: horizontalInset),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -horizontalInset),
             composer.heightAnchor.constraint(equalToConstant: 68),
             history.heightAnchor.constraint(greaterThanOrEqualToConstant: 90)
         ])
@@ -782,6 +791,18 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         guard visible, view.superview === split, view.frame.width < narrowest - 0.5,
               split.bounds.width - narrowest - split.dividerThickness >= 320 else { return }
         split.setPosition(split.bounds.width - narrowest - split.dividerThickness, ofDividerAt: 0)
+    }
+
+    @objc private func contentWidthChanged(_ notification: Notification) {
+        guard let content = notification.object as? NSView else { return }
+        let width = max(0, content.bounds.width - 2 * horizontalInset)
+        guard width != availableChoiceWidth else { return }
+        availableChoiceWidth = width
+        for stack in [methods, distributionBox] {
+            for case let button as WorksheetAIWrappingButton in stack.arrangedSubviews {
+                button.availableTitleWidth = width
+            }
+        }
     }
 
     func shutdown() {
@@ -1099,6 +1120,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 button.setAccessibilityHelp("Review the selection and report destination for this analysis.")
                 // Some titles are wider than the narrowest pane ("Friedman and Cochran (nonparametric two-way ANOVA) tests").
                 button.wrapsTitle = true
+                button.availableTitleWidth = availableChoiceWidth
                 methods.addArrangedSubview(button)
                 button.widthAnchor.constraint(lessThanOrEqualTo: methods.widthAnchor).isActive = true
                 if methods.arrangedSubviews.count == 4 { break }
@@ -1276,6 +1298,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             button.token = guidanceToken
             button.choice = choice
             button.wrapsTitle = true
+            button.availableTitleWidth = availableChoiceWidth
             if choice == card.check?.suggestedBranch { button.font = .boldSystemFont(ofSize: NSFont.systemFontSize) }
             distributionBox.addArrangedSubview(button)
             button.widthAnchor.constraint(lessThanOrEqualTo: distributionBox.widthAnchor).isActive = true

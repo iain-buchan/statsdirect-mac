@@ -2841,3 +2841,33 @@ The rehearsal on Windows source e6a147fc verified 879 engine inputs, all 21 upst
   - `test.sh` (4,159 passes; 229 node tests);
   - the 55 shared and Mac Learning tests.
 - The app-driving suites were not run here; they run in CI on this commit.
+
+## Mac 1.1.12 — 28 November 2026
+
+- Mac version 1.1.12. It pairs with Windows 5.3.22. In AI Assist on the worksheet:
+  - the study-design question;
+  - the paired and independent interval decision cards (Windows pull requests 40 to 42), whose local check of the two selected columns uses the pinned engine;
+  - the clarifying question's answers;
+  - Windows' rule for another document in front.
+
+  It also carries Windows 5.3.21's R console fixes (Mac pull request 30: output tails kept, chart focus) and the engine-independent part of Windows pull request 40 (Mac pull request 31). It is built on pull request 33's head `bca56567`; the commit before this one imports the Help, and this one adds the version and this entry.
+- Pins. The engine moves from the Windows tag v5.3.14 to v5.3.22 = `16b65e3d` (Mac pull request 32). Windows 5.3.23 changes only Windows' reading of numbers stored as text, in code the Mac does not compile, so the pin stays at v5.3.22. Learning stays at learning-v1.1.11 = `27bb0388`.
+- Help. The Mac imports Help publication `b13f423e` (statisticalhelp `5d96bccd`, pull request 26, made with Help Editor 1.0.7 on master `d6191d14`).
+  - It also brings Windows' publication `50428c73` of 27 November, which 1.1.11 did not have.
+  - Worksheet Learn and AI Assist now covers the cards on Mac.
+  - Content: 879 desktop Help files; the tutor course is unchanged at 37 lessons and 108 questions.
+  - Rebuild check. On this Mac, Help Editor 1.0.7's command-line builder rebuilt the previous source (`d6191d14`) and pull request 26's source, twice each. Apart from `build-info.json` and the builder's marker, which record the build, all 875 content files of the desktop Help and of the website came out identical byte for byte. The receipts, the manifest's 1,765 file entries and the tutor files check out. The previous publication's source digest includes a hash of the Windows builder, so it cannot be recomputed here.
+- A selection of the column names alone. With First row has column names ticked, a rectangle wholly in row 1 contains no data.
+  - The analysis form read the unselected row 2 (found by Codex at `1d4f9ed8`).
+  - It now reads no row, and says: "The selection holds only the column names in row 1, so it contains no data. Select the data below them in the worksheet, then press Refresh worksheet."
+  - The native test records the form's own requests to the grid. On the code before the fix the same test reads "columns [0, 1] rows 2–2".
+- Review. Codex wrote the card port and reviewed it in rounds; Claude reviewed each round, with nine further points from a three-reviewer pass on the heading-only fix, all corrected.
+- The narrow pane on macOS 15. GitHub's runner has AppKit 15, which gives a push button a frame larger than its layout rectangle and measures a wrapping title with its bezel; this Mac does neither, so CI failed where every local run passed. Codex ran each correction first on the runner, in a workflow of its own on the branch `verify/mac-pr33-narrow-macos15`:
+  - the layout checks compare layout rectangles (`7099ab7b`), and a title is measured against the button as AppKit 15 draws it (`06689804`). The runner's four overlaps (CI 46159367856) and its short wrapped title (CI 46173123575) came from the old checks;
+  - **Help me choose a method** and **Choose a method** now stand one above the other: at the window's minimum size Choose a method was 119 points wide for its 127-point title (run 46179754695; `57b79a8d`);
+  - a wrapped method or card button takes its height from the pane's width instead of its own frame, which fed each layout back into Auto Layout until AppKit 15 stopped the app (exit 133, run 46180792334; `732be797`);
+  - the pane keeps room for a legacy scroll bar and its content takes the visible width. With legacy scroll bars the narrowest pane scrolled sideways, its content 339 points wide in 324 (run 46182264364; `bca56567`, with a check that forces legacy scroll bars at the minimum width).
+
+  Claude checked each commit against the runner's logs, and the test changes with a simulation of AppKit 15's button frames on this Mac. The first simulation missed the bezel in the measure, so `7099ab7b` passed here and failed on the runner. The second reproduces that failure, passes `06689804`, and still catches a real overlap, a clipped card button and a title 10 points short.
+- Checks. GitHub Actions runs the full build and tests on this commit, and on pull request 33's head `bca56567` (run 46184243781), whose tree is this release's apart from the Help import, the version and this entry. Codex's focused macOS 15 run 46183223765 of the worksheet AI suite passed on the app and test sources of `bca56567`: 283 checks, with all 31 R cases, the fixture after which the app had stopped, and the forced legacy scroll bar case. On this Mac (macOS 27.2.1): the worksheet AI suite at `bca56567` (283, run by Codex); at `797a375e`, the grid's 158 tests, the analysis workflow (88) and the worksheet AI suite (282, also with AppKit 15-like button frames); and the content import checks on the imported publication.
+- Not tested: macOS 14, 15 (other than through CI) and 26; legacy scroll bars on screen; Windows 5.3.23's change, which the Mac does not carry; and what the 1.1.11 entry lists.

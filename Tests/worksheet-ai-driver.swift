@@ -2849,6 +2849,17 @@ extension WorksheetAIHarness {
             !pane.isBusy && long.allSatisfy { title in button(title) != nil }
         }
         try await measure("methods", "the methods a reply names, with titles wider than the narrowest pane", "Choose a worksheet method")
+        guard let scroller = pane.view.subviews.first as? NSScrollView else {
+            throw ChatGPTTutor.Failure(message: "The worksheet AI pane has no scroll view")
+        }
+        let previousStyle = scroller.scrollerStyle
+        defer { scroller.scrollerStyle = previousStyle }
+        scroller.scrollerStyle = .legacy
+        applySize("minimum", dock: dock)
+        let legacyProblems = await layoutProblems()
+        try check(legacyProblems.isEmpty, "the minimum pane keeps the titles and controls within the legacy scrollbar's viewport"
+                  + (legacyProblems.isEmpty ? "" : ": " + legacyProblems.joined(separator: "; ")))
+        scroller.scrollerStyle = previousStyle
         applySize("normal", dock: dock)
         try check(states.count == 11 && pictures.count >= 33 && abs(pane.view.frame.width - dock) < 0.5 && window.frame.size != window.minSize,
                   "pictures of the pane in the \(states.count) states, at the suite's size, in the narrowest pane and at the window's minimum size, are in "

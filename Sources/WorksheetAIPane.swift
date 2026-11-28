@@ -473,7 +473,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         // (ScriptAIPane.cs:24, :106, :154); it never scrolls sideways. Taller, it is as before: the conversation takes the room.
         let scroller = NSScrollView()
         scroller.hasVerticalScroller = true
-        scroller.autohidesScrollers = true
+        // Reserve space for a legacy scrollbar as the card grows. Overlay scrollbars still hide normally.
+        scroller.autohidesScrollers = false
         scroller.drawsBackground = false
         scroller.translatesAutoresizingMaskIntoConstraints = false
         let content = WorksheetAIPaneContent()
@@ -500,7 +501,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             scroller.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             content.topAnchor.constraint(equalTo: clip.topAnchor),
             content.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+            content.widthAnchor.constraint(equalTo: clip.widthAnchor),
             content.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor),
             fill,
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),

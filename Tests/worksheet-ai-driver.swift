@@ -809,7 +809,10 @@ import WebKit
         try await wait("Workbook did not open from " + folder) {
             guard let doc = viewer.active, doc.openedFileURL?.resolvingSymlinksInPath() == path,
                   doc.pendingWorkbook == nil, !doc.web.isLoading else { return false }
-            return (try? await doc.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool == true
+            // The file-open callback can finish before React replaces the bridge's initial sheet bindings.
+            // copyText reads the sheet bound to the edit hook, so wait until it reads the imported heading.
+            return (try? await doc.web.evaluateJavaScript(
+                "window.statsDirectGrid?.copyText().split('\\n', 1)[0] === 'PEFR Before'")) as? Bool == true
         }
         let doc = viewer.active!
         _ = try await doc.web.callAsyncJavaScript("""
@@ -817,7 +820,13 @@ import WebKit
             statsDirectGrid.setCellText({col:0,row:1,text:value});
             return true;
             """, arguments: ["value": value], in: nil, contentWorld: .page)
-        try await wait("Workbook edits did not settle") { doc.gridVersion >= 2 }
+        try await wait("The imported worksheet did not retain the fixture edits in " + folder) {
+            guard doc.gridVersion >= 2 else { return false }
+            let data = try? await doc.web.evaluateJavaScript(
+                "window.statsDirectGrid.tutorData({columns:[0], firstRow:2, lastRow:2}).columns[0]")
+            guard let column = data as? [String: Any] else { return false }
+            return column["title"] as? String == "Score" && column["values"] as? [String] == [value]
+        }
         return doc
     }
     func toolbar(_ doc: Document, _ id: String) async throws {

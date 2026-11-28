@@ -2625,9 +2625,10 @@ extension WorksheetAIHarness {
             let name = "[" + button.title + "]"
             let layout = seen(button, name)
             if let choice = button as? WorksheetAIWrappingButton, choice.wrapsTitle {
-                // NSButtonCell measures wrapping using the full control width, as WorksheetAIWrappingButton does.
-                let needed = choice.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: button.bounds.width, height: 10_000)).height ?? .infinity
-                if needed > layout.height + 0.5 { problems.append(name + " shows \(layout.height) of its wrapped title's \(needed)") }
+                // The wrapped cell size includes bezel insets. Compare it with the full control bounds.
+                let controlSize = button.bounds.size
+                let needed = choice.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: controlSize.width, height: 10_000)).height ?? .infinity
+                if needed > controlSize.height + 0.5 { problems.append(name + " shows \(controlSize.height) of its wrapped title's \(needed)") }
             } else {
                 let natural = button.intrinsicContentSize
                 if natural.width > layout.width + 0.5 || natural.height > layout.height + 0.5 {

@@ -1849,6 +1849,9 @@ extension WorksheetAIHarness {
         let kept = try await waitCard("independent-interval", ["Column 1: n = 7"], "Change sample choice did not return to the samples", absent: ["Selected columns, if they hold"])
         try check(!kept.choices.contains("check"), "Change sample choice keeps the confirmation of separate samples while the selection is unchanged")
         try await select(cards, "selectCells({x:0,y:0,width:1,height:1})", "Current cell: Cards!A1")
+        // Wait for the card to read the intermediate selection. Its caption updates before the card's asynchronous read.
+        try await waitCard("independent-interval", ["How many observations are there in each group?", "Check two sample columns"],
+                           "The card did not retire the confirmed samples for the intermediate selection")
         try await select(cards, "selectCells({x:24,y:0,width:2,height:8})", "Selection: Cards!Y1:Z8")
         try await waitCard("independent-interval", ["Selected columns, if they hold the two samples separately:", "Use these as separate samples"],
                            "A new selection did not ask again whether the columns are separate samples")

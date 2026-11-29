@@ -20318,6 +20318,13 @@ ${content}</tr>
   // Learn/ai-conversation.mjs
   var messages = document.getElementById("messages");
   var generation = null;
+  var lastUserID = null;
+  var lastFollowedTop = null;
+  function rememberBottom() {
+    if (messages.scrollHeight - messages.clientHeight - messages.scrollTop < 3) lastFollowedTop = messages.scrollTop;
+  }
+  messages.addEventListener("scroll", rememberBottom);
+  new ResizeObserver(rememberBottom).observe(messages);
   var post = (value) => window.webkit?.messageHandlers.statsDirectAI.postMessage(value);
   var copyInHost = (value) => {
     const handler2 = window.webkit?.messageHandlers.statsDirectAICopy;
@@ -20339,16 +20346,31 @@ ${content}</tr>
       details.append(summary, list);
       return details;
     }
-    if (row.generalGuidance === true) {
-      const p = document.createElement("p");
-      p.className = "scope data-used-none";
-      p.textContent = "General guidance \xB7 No worksheet cells read for this reply";
-      return p;
-    }
     return null;
   }
+  var startersShown = false;
+  function worksheetStarters(generation2) {
+    const group = document.createElement("div");
+    group.className = "worksheet-starters";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Getting started with a workbook");
+    for (const [starter, label, help] of [["openExample", "Open example workbook", "Opens the bundled example workbook in a new tab."], ["workbookHelp", "Workbook help", "Opens the Help topic about workbooks."]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.worksheetStarter = starter;
+      button.textContent = label;
+      button.title = help;
+      button.addEventListener("click", () => post({ action: "worksheetStarter", generation: generation2, starter }));
+      group.append(button);
+    }
+    return group;
+  }
   function render3(state) {
-    const reading = state.generation === generation ? conversationReading(messages) : null;
+    const latestUser = state.messages.findLast((row) => row.role === "user")?.id ?? null;
+    const reading = state.generation === generation && latestUser === lastUserID ? conversationReading(messages) : null;
+    const selection = messages.ownerDocument.defaultView.getSelection();
+    if (reading && lastFollowedTop !== null && Math.abs(reading.top - lastFollowedTop) < 3 && (!selection || selection.isCollapsed)) reading.follow = true;
+    lastUserID = latestUser;
     const expanded = state.generation === generation && state.collapseR ? new Set(Array.from(messages.querySelectorAll("details[data-r-block][open]"), (block2) => block2.dataset.rBlock)) : /* @__PURE__ */ new Set();
     const opened = state.generation === generation ? new Set(Array.from(messages.querySelectorAll("article>details[data-receipt][open]"), (block2) => block2.dataset.receipt)) : /* @__PURE__ */ new Set();
     generation = state.generation;
@@ -20365,7 +20387,7 @@ ${content}</tr>
       article.dataset.messageId = row.id;
       const label = document.createElement("div");
       label.className = "message-label";
-      label.textContent = row.role === "user" ? "You" : "ChatGPT";
+      label.textContent = row.role === "user" ? "You" : row.local ? "StatsDirect" : "ChatGPT";
       article.append(label);
       if (row.context) {
         const scope = document.createElement("p");
@@ -20407,10 +20429,14 @@ ${content}</tr>
       });
       if (row.pending) body.querySelectorAll("[data-code]").forEach((button) => button.disabled = true);
     }
+    if (state.worksheetStarters) fragment.append(worksheetStarters(state.generation));
     messages.replaceChildren(fragment);
     restoreConversationReading(messages, reading);
+    if (state.worksheetStarters && !startersShown) messages.querySelector(".worksheet-starters")?.scrollIntoView({ block: "nearest" });
+    startersShown = !!state.worksheetStarters;
+    lastFollowedTop = !reading || reading.follow ? Math.max(0, messages.scrollHeight - messages.clientHeight) : null;
   }
-  window.StatsDirectAIConversation = { render: render3 };
+  window.StatsDirectAIConversation = { render: render3, worksheetStarters };
   post({ action: "ready" });
 })();
 /*! Bundled license information:

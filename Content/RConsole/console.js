@@ -14,6 +14,7 @@
       this.script = ''; this.mode = 'console'; this.entries = []; this.history = [];
       this.historyIndex = null; this.historyDraft = ''; this.trimmed = false;
       this.capabilities = {}; this.plotKeys = new Set(); this.restarting = false; this.questionSerial = 0;
+      this.reportRuns = new Map(); this.omittedReportRuns = new Set();
     }
     envelope(action, fields = {}) { return {protocolVersion: VERSION, action, sessionId: this.sessionId, generation: Math.max(0, this.generation), ...fields}; }
     acceptsInput() { return ['ready', 'continuation'].includes(this.state) || this.state === 'input' && !!this.requestId; }
@@ -24,7 +25,13 @@
         this.sessionId = event.sessionId; this.generation = event.generation; this.seq = event.seq;
         this.state = 'starting'; this.prompt = '> '; this.requestId = null; this.requestKind = null; this.entries = []; this.plotKeys.clear(); this.trimmed = false; this.restarting = false;
         this.historyIndex = null; this.historyDraft = ''; this.questionSerial = 0; this.capabilities = event.capabilities && typeof event.capabilities === 'object' ? {...event.capabilities} : {};
+        this.reportRuns.clear();
+        for (const run of Array.isArray(event.reportRuns) ? event.reportRuns : []) this.rememberReportRun(run);
+        this.omittedReportRuns.clear();
+        // A replayed clear resets model omissions. The host's omitted-run seed
+        // accounts only for trimmed events after the last clear.
         if (Array.isArray(event.events)) for (const item of event.events) this.receive(item);
+        for (const id of Array.isArray(event.omittedReportRuns) ? event.omittedReportRuns : []) this.markReportOmitted(id);
         // A host replay already includes console commands in its saved script.
         if (typeof event.script === 'string') this.script = event.script;
         // Native recall survives output clearing and bounded transcript replay.
@@ -38,8 +45,9 @@
       if (this.restarting || event.sessionId !== this.sessionId || event.generation !== this.generation || event.seq <= this.seq) return false;
       if (event.type === 'inputRequested' && (typeof event.requestId !== 'string' || !event.requestId)) return false;
       if (event.type === 'state' && !['starting', 'ready', 'busy', 'continuation', 'input', 'stopped', 'interrupting'].includes(event.state)) return false;
-      if (!['state', 'inputRequested', 'commandAccepted', 'commandFinished', 'output', 'inputEcho', 'plot', 'notice', 'exited', 'started', 'capabilities'].includes(event.type)) return false;
+      if (!['state', 'inputRequested', 'commandAccepted', 'commandFinished', 'output', 'inputEcho', 'plot', 'notice', 'exited', 'started', 'capabilities', 'clearOutput'].includes(event.type)) return false;
       this.seq = event.seq;
+      if (event.reportRun) this.rememberReportRun(event.reportRun);
       switch (event.type) {
         case 'state':
           this.state = event.state;
@@ -81,10 +89,12 @@
           this.trim(); break;
         }
         case 'output': {
+          const commandId = text(event.commandId) || undefined;
+          if (event.outputOmitted === true) this.markOmitted(commandId);
           const value = text(event.text); if (!value) break;
           const stream = event.stream === 'stderr' ? 'stderr' : 'stdout', previous = this.entries[this.entries.length - 1];
-          if (previous?.kind === 'output' && previous.stream === stream) previous.text += value;
-          else this.entries.push({kind: 'output', stream, text: value});
+          if (previous?.kind === 'output' && previous.stream === stream && previous.commandId === commandId) previous.text += value;
+          else this.entries.push({kind: 'output', stream, text: value, ...(commandId ? {commandId} : {})});
           this.trim(); break;
         }
         case 'notice': this.notice(text(event.text), text(event.filePath), text(event.label)); break;
@@ -94,9 +104,13 @@
           const key = this.sessionId + ':' + id + ':' + revision;
           if (this.plotKeys.has(key)) break;
           this.plotKeys.add(key);
-          this.entries.push({kind: 'plot', plotId: id, revision, mime: text(event.mime), preview: safePreview(event.preview), label: text(event.label) || 'R plot', pages: event.pages || null});
+          const commandId = text(event.commandId) || undefined;
+          const preview = safePreview(event.preview);
+          if (!preview) this.markReportOmitted(commandId);
+          this.entries.push({kind: 'plot', plotId: id, revision, mime: text(event.mime), preview, label: text(event.label) || 'R plot', pages: event.pages || null, ...(commandId ? {commandId} : {})});
           this.trim(); break;
         }
+        case 'clearOutput': this.clearOutput(event.commandId); break;
         case 'exited': this.state = 'stopped'; this.requestId = null; this.requestKind = null; this.notice(text(event.message) || 'R session ended. Restart R to continue.'); break;
       }
       return true;
@@ -116,15 +130,48 @@
         const keepOutputTail = candidate.kind === 'output' && remaining > 0 && media <= this.mediaBudget;
         if (this.entries.length <= this.entryBudget && (keepOutputTail || newest)) {
           if (candidate.text?.length > remaining) chars -= this.trimText(candidate, remaining);
-          if (newest && media > this.mediaBudget && candidate.preview) { media -= candidate.preview.length; candidate.preview = null; this.trimmed = true; }
+          if (newest && media > this.mediaBudget && candidate.preview) { media -= candidate.preview.length; candidate.preview = null; this.markOmitted(candidate.commandId); }
           if (chars <= this.textBudget && media <= this.mediaBudget && (newest || candidate.text)) break;
         }
-        const [entry] = this.entries.splice(index, 1); chars -= entry.text?.length || 0; media -= entry.preview?.length || 0; this.trimmed = true;
+        const [entry] = this.entries.splice(index, 1); chars -= entry.text?.length || 0; media -= entry.preview?.length || 0;
+        this.markOmitted(entry.kind === 'output' || entry.kind === 'plot' ? entry.commandId : undefined);
       }
       const first = this.entries[0];
       if (first?.text?.length > this.textBudget && !(first.kind === 'question' && first.requestId === this.requestId)) this.trimText(first, this.textBudget);
       // Large plot previews can be reopened from their original native assets.
-      if (first?.preview?.length > this.mediaBudget) { first.preview = null; this.trimmed = true; }
+      if (first?.preview?.length > this.mediaBudget) { first.preview = null; this.markOmitted(first.commandId); }
+    }
+    rememberReportRun(run) {
+      if (typeof run?.commandId !== 'string' || !run.commandId || !Number.isSafeInteger(run.number) || run.number < 1) return;
+      this.reportRuns.set(run.commandId, run);
+      if (this.reportRuns.size > 500) {
+        const oldest = [...this.reportRuns.values()].reduce((a, b) => a.number < b.number ? a : b);
+        this.reportRuns.delete(oldest.commandId);
+      }
+    }
+    markReportOmitted(commandId) {
+      if (typeof commandId === 'string' && commandId) {
+        this.omittedReportRuns.add(commandId);
+        if (this.omittedReportRuns.size > 500) this.omittedReportRuns.delete(this.omittedReportRuns.values().next().value);
+      }
+    }
+    markOmitted(commandId) { this.trimmed = true; this.markReportOmitted(commandId); }
+    clearOutput(commandId) {
+      this.entries = []; this.plotKeys.clear(); this.trimmed = false; this.omittedReportRuns.clear();
+      this.markReportOmitted(commandId);
+    }
+    reportable(entry) {
+      return entry.kind === 'output' && !!entry.text.trim() || entry.kind === 'plot' && !!entry.preview;
+    }
+    reportChoices() {
+      const ids = new Set(this.entries.filter(entry => this.reportable(entry)).map(entry => entry.commandId));
+      return [...ids].map(id => this.reportRuns.get(id)).filter(Boolean).sort((a, b) => b.number - a.number);
+    }
+    reportOutput(commandId) {
+      const entries = !this.reportRuns.has(commandId) ? [] : this.entries
+        .filter(entry => entry.commandId === commandId && (entry.kind === 'output' || entry.kind === 'plot' && !!entry.preview))
+        .map(({kind, text, plotId, revision, preview}) => kind === 'output' ? {kind: 'text', text} : {kind, plotId, revision, preview});
+      return {entries, omitted: this.omittedReportRuns.has(commandId)};
     }
     trimText(entry, remaining) {
       let start = entry.text.length - remaining;
@@ -132,7 +179,7 @@
       const first = entry.text.charCodeAt(start), preceding = entry.text.charCodeAt(start - 1);
       if (first >= 0xdc00 && first <= 0xdfff && preceding >= 0xd800 && preceding <= 0xdbff) start++;
       entry.text = entry.text.slice(start);
-      this.trimmed = true;
+      this.markOmitted(entry.kind === 'output' ? entry.commandId : undefined);
       return start;
     }
     remember(source) {
@@ -320,9 +367,7 @@
     byId('ai').disabled = !model.capabilities.ai; byId('help').disabled = !model.capabilities.help;
     byId('open-in-r').hidden = !model.capabilities.openInR;
     byId('open-in-r').disabled = !model.script.trim();
-    const reportOutput = byId('add-output-to-report');
-    reportOutput.hidden = !model.capabilities.addOutputToReport || model.mode !== 'console';
-    reportOutput.disabled = model.state !== 'ready' || !model.entries.some(entry => entry.kind === 'output' || entry.kind === 'plot' && entry.preview);
+    renderReportControls();
     sizeInput();
     if (focusAfterRender) {
       focusAfterRender = false;
@@ -393,30 +438,29 @@
   byId('restart').onclick = () => {const previous = model.state, request = model.restart(); if (request && !post(request)) {model.restarting = false; showBridgeFailure(previous);} render();};
   byId('save').onclick = () => send('saveScript', {source: model.script});
   byId('open-in-r').onclick = () => send('openInR');
-  const reportOutput = byId('add-output-to-report');
-  // Pressing the button must not collapse a selection in the Console.
-  reportOutput.addEventListener('mousedown', event => { if (selectingTranscript()) event.preventDefault(); });
-  reportOutput.onclick = () => {
-    if (reportOutput.hidden || reportOutput.disabled) return;
-    const selection = global.getSelection();
-    const selected = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
-    const range = selected?.intersectsNode(transcript) ? selected : null;
-    const entries = [];
-    for (const node of transcript.querySelectorAll('pre.output-entry, figure.plot')) {
-      if (range && !range.intersectsNode(node)) continue;
-      if (node.matches('figure')) {
-        const image = node.querySelector('img');
-        if (image) entries.push({kind: 'plot', plotId: node.dataset.plotId, revision: Number(node.dataset.revision), preview: image.getAttribute('src')});
-      } else {
-        const content = doc.createRange();
-        content.selectNodeContents(node);
-        if (range?.compareBoundaryPoints(Range.START_TO_START, content) > 0) content.setStart(range.startContainer, range.startOffset);
-        if (range?.compareBoundaryPoints(Range.END_TO_END, content) < 0) content.setEnd(range.endContainer, range.endOffset);
-        const text = content.toString();
-        if (text) entries.push({kind: 'text', text});
-      }
+  const reportOutput = byId('add-output-to-report'), reportRun = byId('report-run');
+  let offeredRuns = '', newestRun = '';
+  function renderReportControls() {
+    reportOutput.hidden = !model.capabilities.addOutputToReport || model.mode !== 'console';
+    const runs = reportOutput.hidden ? [] : model.reportChoices();
+    const key = runs.map(run => run.commandId).join(',');
+    if (key !== offeredRuns) {
+      const selected = reportRun.value, latest = runs[0]?.commandId ?? '';
+      reportRun.replaceChildren(...runs.map(run => {
+        const option = element('option', '', 'Run ' + run.number + ' · ' + (run.preview ||
+          ({script: 'R script', continueInR: 'Continue in R'}[run.origin] || 'R command')));
+        option.value = run.commandId;
+        return option;
+      }));
+      reportRun.value = latest === newestRun && runs.some(run => run.commandId === selected) ? selected : latest;
+      offeredRuns = key; newestRun = latest;
     }
-    send('addOutputToReport', {entries});
+    reportRun.hidden = reportOutput.hidden || runs.length < 2;
+    reportRun.disabled = reportOutput.disabled = !runs.length || !['ready', 'stopped'].includes(model.state);
+  }
+  reportOutput.onclick = () => {
+    if (!reportOutput.hidden && !reportOutput.disabled && reportRun.value)
+      send('addOutputToReport', {commandId: reportRun.value});
   };
   byId('ai').onclick = () => send('ai'); byId('help').onclick = () => send('help');
   for (const name of ['console', 'script']) {
@@ -449,14 +493,18 @@
     receive(event) {
       const previousSource = model.script;
       if (!model.receive(event)) return false;
-      if (event.type === 'session') resetTranscriptFollow();
-      if (['session', 'inputRequested', 'inputEcho', 'output', 'plot', 'notice', 'exited', 'capabilities'].includes(event.type)) transcriptDirty = true;
+      if (event.type === 'session' || event.type === 'clearOutput') resetTranscriptFollow();
+      if (['session', 'inputRequested', 'inputEcho', 'output', 'plot', 'notice', 'exited', 'capabilities', 'clearOutput'].includes(event.type)) transcriptDirty = true;
       if (previousSource !== model.script && event.type === 'inputEcho') send('scriptChanged', {source: model.script});
       if (event.type === 'inputRequested' || event.type === 'state' && ['ready', 'continuation', 'input'].includes(event.state)) focusAfterRender = true;
       schedule(); return true;
     },
-    clearOutput() { model.entries = []; model.plotKeys.clear(); model.trimmed = false; transcriptDirty = true; resetTranscriptFollow(); render(); },
+    clearOutput() {
+      if (model.sessionId && model.capabilities.addOutputToReport && send('clearOutput')) return;
+      model.clearOutput(); transcriptDirty = true; resetTranscriptFollow(); render();
+    },
     snapshot: () => model.snapshot(),
+    reportOutput: commandId => model.reportOutput(commandId),
     focusInput() { if (model.mode !== 'console') mode('console'); if (!input.disabled) input.focus(); },
     setMode: mode,
     paste(value) {

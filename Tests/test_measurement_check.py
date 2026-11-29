@@ -1,4 +1,4 @@
-"""The local check behind AI Assist's distribution cards (Windows 5.3.22, pull requests 40-42), through the built
+"""The local check behind AI Assist's distribution cards (Windows 5.3.24), through the built
 statsdirect_measurement_check entry (FullEngine/MeasurementChecks.cs) and the line driver.
 
 - Codex's base-R fixtures (Tests/Fixtures/distribution: 26 paired and 5 independent cases), each sent as the pane sends it. The count,
@@ -54,7 +54,9 @@ ADVICE = {
     False: {'large': 'The Help routes large, well-behaved samples to the two-sample Z test for the difference in means.',
             'normal': 'The unpaired t test compares means. Consider the spread in each group before using an equal-variance result.',
             'non-normal': 'Mann–Whitney compares relative ordering between groups. Use that question to decide whether it fits your goal.'}}
-NORMAL = 'A paired t test answers the question about the mean difference. Shapiro–Wilk found no clear departure from normality, and the shape checks flagged no unusual differences. With this sample, those checks provide limited evidence.'
+NORMAL = 'No evidence against a normal distribution of the differences.'
+SYMMETRY = 'Wilcoxon signed ranks assumes roughly symmetric differences.'
+PLOTS = {True: 'Also look at a plot of the differences.', False: 'Also look at plots of the data.'}
 # The Mac's own refusal of a request the pane never sends.
 UNRECOGNISED = 'The measurements to check are not in a recognised form.'
 
@@ -111,13 +113,13 @@ def near(actual, expected):
     if actual is None or expected is None: return actual is None and expected is None
     return abs(actual - expected) <= 2e-10 * max(1.0, abs(expected))
 def allowed(reply):
-    """The branches the pane accepts: all three while the size is unknown; otherwise not the branch of the other size, which shows the
-    conflict text instead. Non-normal is always accepted."""
+    """The branches the pane accepts: all three while no counts are shown; otherwise not the branch that contradicts the counts the
+    card shows (Windows' ShownLargeSample), which gives the conflict text instead. Non-normal is always accepted."""
     if reply['largeSample'] is None: return {'large', 'normal', 'non-normal'}
     return {'large', 'non-normal'} if reply['largeSample'] else {'normal', 'non-normal'}
 
-# The card's text rendered from the reply's values, as Windows' AddDetails and SuggestPairedBranch write it
-# (ScriptAIPane.WorksheetAnalysis.cs:88-148), in the invariant number format.
+# The card's text rendered from the reply's values, as Windows' AddDetails, NormalityInference and SuggestPairedBranch write it
+# (ScriptAIPane.WorksheetAnalysis.cs:121-204), in the invariant number format.
 def g(x, digits):
     """.NET's G3 and G4 for these values: C's %G, the shorter of fixed and E notation with at least two exponent digits."""
     return '%.*G' % (digits, x)
@@ -125,34 +127,48 @@ def paired_lines(v):
     n, large = v['count'], v['count'] > 100
     line = 'Local check found 1 complete pair' if n == 1 else 'Local check found %d complete pairs' % n
     if v['w'] is not None and v['p'] is not None: line += '. Shapiro–Wilk W = %s, P = %s.' % (g(v['w'], 4), g(v['p'], 4))
-    elif not large: line += '. Shapiro–Wilk needs at least three finite differences with some variation.'
+    elif not large:  # PairedDifferenceDiagnostics.ShapiroWilkUnavailable (frmSpreadsheetGear.MeasurementDiagnostics.cs:25-27)
+        line += ('. Shapiro–Wilk could not be calculated for these differences.' if n >= 3 and v['hasVariation']
+                 else '. Shapiro–Wilk needs at least three finite differences with some variation.')
     lines, shape = [line], v['shape']
     if large and shape:
         lines.append('Shape check · %d beyond the 3× IQR fences' % shape['farOutCount'])
         if shape['skewness'] is not None and shape['excessKurtosis'] is not None:
             lines.append('Skewness %s · Excess kurtosis %s' % (g(shape['skewness'], 3), g(shape['excessKurtosis'], 3)))
     return lines
-def sample_lines(v, separate):
-    lines = [] if separate else ['Selected columns, if they hold the two samples separately:']
+def sample_lines(v):
+    lines = []
     for number, sample in ((1, v['first']), (2, v['second'])):
         normality = '. Shapiro–Wilk W = %s, P = %s.' % (g(sample['w'], 4), g(sample['p'], 4)) if sample['w'] is not None and sample['p'] is not None else ''
         lines.append('Column %d: n = %d' % (number, sample['count']) + normality)
     return lines
+def normality(v):
+    """NormalityInference: the verdict of the two Shapiro-Wilk results at 0.05 in one sentence; None without a result."""
+    first, second = (None if sample['p'] is None else sample['p'] < 0.05 for sample in (v['first'], v['second']))
+    if first is None and second is None: return None
+    if first is None or second is None:
+        known, other = (1, 2) if second is None else (2, 1)
+        return '%s against a normal distribution in column %d. No result for column %d.' % ('Evidence' if (first if second is None else second) else 'No evidence', known, other)
+    return {(True, True): 'Evidence against a normal distribution in both columns.', (True, False): 'Evidence against a normal distribution in column 1 only.',
+            (False, True): 'Evidence against a normal distribution in column 2 only.', (False, False): 'No evidence against a normal distribution in either column.'}[first, second]
+def pairing(v, separate):
+    """PairingQuestion: two unconfirmed columns of the same size, not empty, may be pairs."""
+    n = v['first']['count']
+    if separate or n != v['second']['count'] or n == 0: return None
+    return 'Both columns hold %d observation%s. Are you sure these are independent groups and not paired measurements on the same people or units?' % (n, '' if n == 1 else 's')
 def recommendation(v):
     n, shape = v['count'], v['shape']
-    if n < 3: return None, 'There are too few complete pairs to assess the distribution. Check the selected measurements before choosing.'
-    if not v['hasVariation']: return None, 'All the paired differences are the same, leaving zero variation for the test. Check the selected measurements.'
+    if n < 3: return None, 'Too few complete pairs to assess the distribution.'
+    if not v['hasVariation']: return None, 'All the differences are the same, so there is no variation to test.'
     if n > 100:
         signals = [signal for signal, shown in (('far-out differences', v['hasPotentialOutlier']), ('pronounced skew', v['hasSkewSignal']),
                                                 ('heavy tails', bool(shape and shape['hasHeavyTails']))) if shown]
-        if not signals: return 'large', 'There are more than 100 complete pairs and the shape checks found no substantial departure. A paired t test answers the question about the mean difference.'
-        signed_ranks = ('Wilcoxon signed ranks addresses a shift in location and assumes roughly symmetric differences. Pronounced skew makes that assumption doubtful.'
-                        if v['hasSkewSignal'] else 'Consider Wilcoxon signed ranks for a shift in location if the differences look roughly symmetric.')
-        return None, 'The shape checks flagged ' + ', '.join(signals) + '. ' + signed_ranks + ' A paired t test still answers the question about the mean difference. Review any influential differences before choosing.'
-    if v['hasPotentialOutlier']: return None, 'The box-plot check flagged an unusually distant difference. Review whether it reflects a data error or strongly affects the mean before choosing.'
-    if v['hasSkewSignal']: return None, 'The skewness check flagged an uneven shape. Examine the differences before choosing. Signed-rank inference about a shift in location requires roughly symmetric differences.'
-    if v['p'] is None: return None, 'The normality check could not assess these differences. Look at their shape before choosing.'
-    if v['p'] < 0.05: return 'non-normal', 'Shapiro–Wilk found evidence of non-normal differences. Consider Wilcoxon signed-rank if the differences look roughly symmetric and a shift in location answers your question.'
+        if not signals: return 'large', 'The shape checks found no substantial departure from a normal distribution.'
+        return None, 'The shape checks flagged ' + ', '.join(signals) + '.' + (' ' + SYMMETRY if v['hasSkewSignal'] else '')
+    if v['hasPotentialOutlier']: return None, 'The box-plot check flagged an unusually distant difference.'
+    if v['hasSkewSignal']: return None, 'The skewness check flagged an uneven shape. ' + SYMMETRY
+    if v['p'] is None: return None, 'The normality check could not assess these differences.'
+    if v['p'] < 0.05: return 'non-normal', 'Evidence against a normal distribution of the differences.'
     return 'normal', NORMAL
 def quartile(ordered, fraction):
     """InterpolatedQuartile (frmSpreadsheetGear.MeasurementDiagnostics.cs:162-173), R's type 6."""
@@ -186,7 +202,8 @@ with tempfile.TemporaryDirectory(prefix='measurement-check-', dir=ROOT / '.build
             'allowed branches': reply['largeSample'] == large and allowed(reply) == set(row['allowed'].split(',')) and reply['conflict'] == CONFLICT[True, large],
             'card': reply['kind'] == 'paired-interval' and reply['sizeKnown'] is True and reply['canCheck'] is False
                     and reply['methods'] == METHODS[True] and reply['advice'] == ADVICE[True],
-            'lines': reply['diagnostics'] == paired_lines(v),
+            'lines': reply['diagnostics'] == paired_lines(v) and reply['plotAdvice'] == PLOTS[True]
+                     and reply['pairingQuestion'] is None and 'normality' not in reply,
             'recommendation': (reply['suggestedBranch'], reply['recommendation']) == recommendation(v),
             'snapshot reply': typed == reply}
         if shape and row['Q1'] != '':
@@ -196,7 +213,9 @@ with tempfile.TemporaryDirectory(prefix='measurement-check-', dir=ROOT / '.build
         check(not mismatches(comparisons, reply), 'paired %s (n = %d) agrees with R, inline and from a snapshot; its card is Windows\'%s'
               % (name, n, mismatches(comparisons, reply)))
 
-    # --- The independent fixtures: each column's usable values, before and after the user confirms them as separate samples
+    # --- The independent fixtures: each column's usable values, before and after the user confirms them as separate samples. Columns
+    # of different sizes are the two samples at once (Windows' ReadSelection); columns of the same size first get the pairing question,
+    # and until it is answered the size is not checked, the card shows the size the counts imply and keeps its check.
     independent_cases = columns('independent-input.tsv')
     for row in table('independent-expected.tsv'):
         name, large = row['case'], row['large'] == 'TRUE'
@@ -206,11 +225,17 @@ with tempfile.TemporaryDirectory(prefix='measurement-check-', dir=ROOT / '.build
         comparisons = {
             'n1': a['count'] == int(row['n1']), 'W1': near(a['w'], number(row['W1'])), 'P1': near(a['p'], number(row['P1'])),
             'n2': b['count'] == int(row['n2']), 'W2': near(b['w'], number(row['W2'])), 'P2': near(b['p'], number(row['P2'])),
-            'unconfirmed size': before['largeSample'] is None and before['conflict'] is None and before['sizeKnown'] is False and before['canCheck'] is True
-                                and allowed(before) == {'large', 'normal', 'non-normal'},
+            'large': large == (min(len(first), len(second)) > 100),
+            'unconfirmed size': before['largeSample'] == large and before['conflict'] == CONFLICT[False, large]
+                                and before['sizeKnown'] is (len(first) != len(second)) and before['canCheck'] is (len(first) == len(second))
+                                and before['pairingQuestion'] == pairing(before['values'], False)
+                                and (before['pairingQuestion'] is not None) == (len(first) == len(second) > 0)
+                                and allowed(before) == set(row['allowedWhenSeparate'].split(',')),
             'separate samples': after['largeSample'] == large and after['conflict'] == CONFLICT[False, large] and after['sizeKnown'] is True
-                                and after['canCheck'] is False and allowed(after) == set(row['allowedWhenSeparate'].split(',')),
-            'lines': before['diagnostics'] == sample_lines(before['values'], False) and after['diagnostics'] == sample_lines(after['values'], True),
+                                and after['canCheck'] is False and after['pairingQuestion'] is None
+                                and allowed(after) == set(row['allowedWhenSeparate'].split(',')),
+            'lines': before['diagnostics'] == sample_lines(before['values']) and after['diagnostics'] == sample_lines(after['values']),
+            'verdict': all(r['normality'] == normality(r['values']) and r['plotAdvice'] == PLOTS[False] for r in (before, after)),
             'values': before['values'] == after['values'],
             'card': all(r['kind'] == 'independent-interval' and r['methods'] == METHODS[False] and r['advice'] == ADVICE[False]
                         and 'suggestedBranch' not in r and 'recommendation' not in r for r in (before, after))}
@@ -233,23 +258,29 @@ with tempfile.TemporaryDirectory(prefix='measurement-check-', dir=ROOT / '.build
         reply = entry.card(paired(differences['late_outlier_102'], culture))
         check(reply['diagnostics'] == ['Local check found 102 complete pairs', 'Shape check · 1 beyond the 3× IQR fences',
                                        'Skewness %s · Excess kurtosis %s' % (skewness, kurtosis)]
-              and reply['suggestedBranch'] is None and reply['recommendation'] == 'The shape checks flagged far-out differences, pronounced skew, heavy tails. Wilcoxon signed ranks addresses a shift in location and assumes roughly symmetric differences. Pronounced skew makes that assumption doubtful. A paired t test still answers the question about the mean difference. Review any influential differences before choosing.',
+              and reply['suggestedBranch'] is None and reply['recommendation'] == 'The shape checks flagged far-out differences, pronounced skew, heavy tails. ' + SYMMETRY,
               'late_outlier_102\'s card in %s: the shape lines of more than 100 pairs (G3), no suggested branch, the three signals' % culture)
     reference = entry.card(paired(differences['pefr'], ''))
     check(all(entry.card(paired(differences['pefr'], culture)) == reference for culture in ('!!', 'not a culture'))
           and reference['diagnostics'][0].endswith('W = 0.9393, P = 0.5746.'),
           'a culture .NET does not know, or none, formats as the invariant culture')
 
-    # --- Five finite differences whose range overflows a double: Shapiro-Wilk cannot run, so Windows' normality reason applies
+    # --- Five finite differences whose range overflows a double: Shapiro-Wilk cannot run, so Windows says it could not be calculated
+    # (not that it needs three varying differences) and its normality reason applies
     reply = entry.card(paired([1e308, -1e308, 0.0, 5e307, -5e307]))
-    check(reply['diagnostics'] == ['Local check found 5 complete pairs. Shapiro–Wilk needs at least three finite differences with some variation.']
-          and reply['suggestedBranch'] is None and reply['recommendation'] == 'The normality check could not assess these differences. Look at their shape before choosing.',
-          'five differences spanning more than a double: no Shapiro-Wilk, and the normality check cannot assess them')
+    check(reply['diagnostics'] == ['Local check found 5 complete pairs. Shapiro–Wilk could not be calculated for these differences.']
+          and reply['suggestedBranch'] is None and reply['recommendation'] == 'The normality check could not assess these differences.',
+          'five differences spanning more than a double: Shapiro-Wilk could not be calculated, and the normality check cannot assess them')
+    for differences_, what in (([4.0, 4.0, 4.0, 4.0], 'four equal differences'), ([1.5, -2.0], 'two differences')):
+        reply = entry.card(paired(differences_))
+        check(reply['diagnostics'] == ['Local check found %d complete pairs. Shapiro–Wilk needs at least three finite differences with some variation.' % len(differences_)]
+              and (reply['suggestedBranch'], reply['recommendation']) == recommendation(reply['values']),
+              what + ': Shapiro-Wilk needs at least three varying differences, with the Windows reason')
 
     # --- A selection the grid could not read: Windows' unread decision, whatever the confirmation says
     for design, is_paired in (('paired', True), ('independent', False)):
         reply = entry.card({'design': design, 'culture': 'en-GB', 'separateSamples': True, 'read': None})
-        check(reply == {'kind': design + '-interval', 'sizeKnown': False, 'canCheck': True, 'largeSample': None, 'methods': METHODS[is_paired],
+        check(reply == {'kind': design + '-interval', 'sizeKnown': False, 'canCheck': True, 'largeSample': None, 'pairingQuestion': None, 'methods': METHODS[is_paired],
                         'advice': ADVICE[is_paired], 'conflict': None, 'values': None},
               'an unread %s selection gives the card with the check button and no evidence' % design)
 
@@ -304,7 +335,8 @@ for b in blocks:
 inside = '\n'.join(line for b in blocks for line in b['lines'])
 members = ('record MeasurementDistributionDiagnostics(', 'record IndependentSampleDiagnostics(', 'record PairedDifferenceDiagnostics(',
            'record PairedDifferenceShape(', 'class MeasurementAccumulator', 'PairedDifferenceDiagnostics SummarizePaired(', 'double InterpolatedQuartile(',
-           'record IntervalDecision(', 'string Method(string branch)', 'string Advice(string branch)', 'string Conflict(bool large)',
+           'record IntervalDecision(', 'bool? ShownLargeSample', 'string PairingQuestion', 'string ShapiroWilkUnavailable', 'string NormalityInference(',
+           'string Method(string branch)', 'string Advice(string branch)', 'string Conflict(bool large)',
            'void AddDetails(JsonObject card)', 'SuggestPairedBranch(PairedDifferenceDiagnostics pairs)', 'string NormalityText(',
            'IntervalDecision.SuggestPairedBranch(pairs);', 'if (RunRecord.Missing(difference))')
 check(all(member in inside for member in members), 'the records, summaries, row check and card logic the entry runs are all inside copied blocks')
@@ -471,10 +503,16 @@ MIRRORS = {
     'StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs': (
         ('IntervalDecision.ReadSelection',
          'FullEngine/MeasurementChecks.cs Execute (the decision from what the grid read) and '
-         "Sources/WorksheetAIPane.swift readCard (separate samples only for the user's Check)", r'''
-            internal IntervalDecision ReadSelection(frmSpreadsheetGear grid, bool confirmSeparateSamples = false) => Paired
-                ? this with { Pairs = grid.CheckSelectedPairedDifferences() }
-                : this with { Columns = grid.CheckSelectedIndependentSamples(), SeparateSamples = confirmSeparateSamples };
+         'Sources/WorksheetAIPane.swift readCard, which always sends separateSamples and asks about pairing itself '
+         '(WorksheetAIDistribution.pairingQuestion: two columns of the same size, until the user answers)', r'''
+            internal IntervalDecision ReadSelection(frmSpreadsheetGear grid, bool confirmSeparateSamples = false)
+            {
+                if (Paired) return this with { Pairs = grid.CheckSelectedPairedDifferences() };
+                var read = grid.CheckSelectedIndependentSamples();
+                // The user chose independent groups, so two selected columns are the two samples. Columns of the same size could be
+                // paired measurements: those wait for the answer to the pairing question, once.
+                return this with { Columns = read, SeparateSamples = confirmSeparateSamples || SeparateSamples || read.First.Count != read.Second.Count };
+            }
             '''),
         ('WorksheetAction.Display up to the feedback',
          'FullEngine/MeasurementChecks.cs IntervalCard.Display (the card without its token, which the pane keeps), and '
@@ -488,7 +526,7 @@ MIRRORS = {
                     card["question"] = Clarification.Question;
                     card["options"] = new JsonArray(Clarification.Options.Select(option => (JsonNode)new JsonObject
                     {
-                        ["id"] = option.Id, ["label"] = option.Label
+                        ["id"] = option.Id, ["label"] = option.Label, ["hint"] = option.Hint
                     }).ToArray());
                 }
                 Interval?.AddDetails(card);
@@ -506,7 +544,7 @@ MIRRORS = {
         ('VisibleWorksheetAction', 'Sources/WorksheetAIPane.swift renderGuidance and answerCard (no card while a reply runs or AI is disabled)', r'''
             private WorksheetAction VisibleWorksheetAction =>
                 WorksheetMode && pending == null && !service.Tutor.Disabled
-                    ? workbookHasData ? worksheetAction ?? chooseMethod : emptyWorkbook
+                    ? worksheetAction is { ReportId: not null } ? worksheetAction : workbookHasData ? worksheetAction ?? chooseMethod : emptyWorkbook
                     : null;
             '''),
         ("RefreshWorksheetContents' emptied workbook", 'Sources/WorksheetAIPane.swift render (an emptied workbook drops its card)', r'''
@@ -534,6 +572,7 @@ MIRRORS = {
                     workbookContentsDirty = false;
                     if (disposed || !IsOpen || !WorksheetMode) return;
 
+                    if (refreshContents) WorksheetContentsArrived();
                     UpdateWorksheetSelection();
                     if (pending != null) return;
                     bool changed = refreshContents && RefreshWorksheetContents();
@@ -572,8 +611,9 @@ MIRRORS = {
          'feedback, an interval card read again)', r'''
             private static WorksheetAction WithCurrentWorksheetSelection(WorksheetAction action, bool newCard = false)
             {
-                // Guidance is still a question. A specific proposal keeps the cells and version the user saw.
-                if (action?.Kind is not ("choose" or "clarify" or "paired-interval" or "independent-interval"))
+                // Guidance is still a question. A specific proposal keeps the cells and version the user saw. The question about a
+                // report does not depend on the worksheet selection.
+                if (action?.Kind is not ("choose" or "clarify" or "paired-interval" or "independent-interval") || action.ReportId != null)
                     return action;
                 WorksheetAnalysisTarget current;
                 try { current = CaptureCurrentGuidanceTarget(action.Source); }
@@ -586,6 +626,7 @@ MIRRORS = {
 
                 var interval = new IntervalDecision(action.Interval.Paired);
                 try { interval = interval.ReadSelection(current.Grid); }
+                catch (WorksheetNumberFormatException ex) { updated = updated with { Feedback = ex.Message }; }
                 catch (InvalidOperationException) { /* The user can describe the layout if it cannot be read as two columns. */ }
                 return updated with { Interval = interval };
             }
@@ -644,7 +685,12 @@ MIRRORS = {
             case ("paired-interval" or "independent-interval", "large" or "normal" or "non-normal"):
                 grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
                 var decision = action.Interval;
-                if (decision.LargeSample is bool large && large != (choice == "large") && choice != "non-normal")
+                if (decision.PairingQuestion != null)
+                {
+                    ShowIntervalFeedback(action, "First say whether the two columns are independent groups or paired measurements.");
+                    return;
+                }
+                if (decision.ShownLargeSample is bool large && large != (choice == "large") && choice != "non-normal")
                 {
                     ShowIntervalFeedback(action, decision.Conflict(large));
                     return;
@@ -670,10 +716,46 @@ MIRRORS = {
                 var answer = action.Clarification.Options.FirstOrDefault(option => option.Id == choice);
                 if (answer == null || service.Tutor.DataSharingDisabled) return;
                 grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
+                string dimension = action.Clarification.Dimension;
+                if (dimension == "goal") chat.Goal = answer.Id;
+                // StatsDirect follows the Help's tree itself for the two comparisons: the investigation, the measurement
+                // scale, then the size and distribution card, which uses the selection as it is now (the user may select
+                // cells between questions). The assistant takes over where the tree needs judgement.
+                if (dimension == "goal" && answer.Id is "independent" or "within")
+                {
+                    AddLocalExchange(answer.Answer, "Select a measurement scale for the outcome. Choose one of the answers below.");
+                    worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
+                        Clarification: AnalysisClarification.Create("scale")), newCard: true);
+                    break;
+                }
+                if (dimension == "scale" && answer.Id == "interval" && chat.Goal is "independent" or "within")
+                {
+                    var twoSamples = new IntervalDecision(chat.Goal == "within");
+                    var twoSampleCard = WithCurrentWorksheetSelection(new WorksheetAction(twoSamples.Kind, action.Source, Interval: twoSamples), newCard: true);
+                    bool read = twoSampleCard.Interval is { Pairs: not null } or { Columns: not null };
+                    AddLocalExchange(answer.Answer, (twoSamples.Paired
+                            ? "The card below follows the Help's method selection for a comparison of response of a group under different conditions, measured on an interval or ratio scale."
+                            : "The card below follows the Help's method selection for a comparison of two independent groups, measured on an interval or ratio scale.")
+                        + (read ? " It has checked your two selected columns on your computer." : " Select the two columns of measurements and it will check them on your computer."));
+                    worksheetAction = twoSampleCard;
+                    break;
+                }
+                // "I'm not sure" takes the relevant page of the Help's Statistical Method Selection with it.
+                string[] helpTopics = answer.Id != "unsure" ? null : dimension switch
+                {
+                    "goal" => ["methods/method_selection.htm"],
+                    "scale" => [chat.Goal switch
+                    {
+                        "within" => "methods/comparison_response_different_conditions.htm",
+                        "association" => "methods/relationship_two_variables_measured_on_same_group.htm",
+                        "agreement" => "agreement/agreement_analyses.htm",
+                        _ => "methods/comparison_of_two_independent_groups.htm"
+                    }],
+                    _ => null
+                };
                 ClearWorksheetAnalysis();
                 Render();
-                _ = SendAsync(answer.Answer, isClarificationReply: true);
-                return;
+                _ = SendAsync(answer.Answer, isClarificationReply: true, helpTopics: helpTopics);
             '''),
         ("ChooseWorksheetAction's change case",
          'Sources/WorksheetAIPane.swift backToDesign and changeDesignChoice (Change design on the offer of a paired or '
@@ -797,10 +879,12 @@ MIRRORS = {
                 });
             }
             '''),
-        ("SendAsync's staged card after the reply", 'Sources/WorksheetAIPane.swift submit (the card drawn once the reply completes)', r'''
+        ("SendAsync's staged card after the reply",
+         "Sources/WorksheetAIPane.swift submit (the card drawn once the reply completes; the question about a report takes its "
+         'place when the turn ended on it)', r'''
             if (chat == current && script == origin && IsOpen)
             {
-                worksheetAction = WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
+                if (reportToAsk == null) worksheetAction = WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
                 Render();
             '''),
         ('the viewport the pane scrolls in, and its layout',
@@ -862,10 +946,10 @@ MIRRORS = {
             internal const string WorksheetTTestChoiceTool = "statsdirect_choose_worksheet_t_test";
             '''),
         ('RestrictedWorksheetClarification', 'Content/Tutor/worksheet-instructions.txt (the paragraph for a question sent alone)', r'''
-            private const string RestrictedWorksheetClarification = "You receive only the current question and cannot see earlier messages. When clarification is needed, ask for all missing non-confidential details together before naming or staging a test. Ask the user to restate the full question with those details in one message. If the current message depends on earlier messages, ask for a self-contained question. Use the study-design buttons if the current question establishes a quantitative outcome and a comparison of means and pairing is unclear. If matched quantitative measurements are already established and the user asks which method to choose, pass design paired to the same tool. For two known independent quantitative samples, pass design independent. The buttons collect the next details locally, so ask the user to select a button instead of sending an answer that depends on an earlier message.";
+            private const string RestrictedWorksheetClarification = "You receive only the current question and cannot see earlier messages. When clarification is needed, ask for all missing non-confidential details together before naming or staging a test. Ask the user to restate the full question with those details in one message. If the current message depends on earlier messages, ask for a self-contained question. Use the study-design buttons if the current question establishes an interval or ratio scale for a comparison of two groups or two sets of measurements and pairing is unclear. If matched quantitative measurements are already established and the user asks which method to choose, pass design paired to the same tool. For two known independent quantitative samples, pass design independent. The buttons collect the next details locally, so ask the user to select a button instead of sending an answer that depends on an earlier message.";
             '''),
         ("WorksheetInstructions on the card's tool", 'Content/Tutor/worksheet-instructions.txt', r'''
-            When a quantitative scale and a comparison of means are established and matching is unclear, use statsdirect_choose_worksheet_t_test without arguments to offer Same people or units and Separate groups. If the user asks which method to choose and the quantitative design is clear, set design to paired or independent for the corresponding decision card when size or distribution remains uncertain. The card can check a suitable selection locally. If the user seeks inference about the mean, explain that a rank-based method addresses a different question. The usual signed-rank location interpretation assumes symmetric differences. If the outcome scale or comparison goal is still unclear, follow the clarification instructions.
+            When an interval or ratio scale is established for a comparison of two groups or two sets of measurements and matching is unclear, use statsdirect_choose_worksheet_t_test without arguments to offer Same people or units and Separate groups. If the user asks which method to choose and the design is clear, as for a comparison of two independent groups or of response of a group under different conditions, set design to independent or paired for the corresponding decision card when size or distribution remains uncertain. The card can check a suitable selection locally. If the user seeks inference about the mean, explain that a rank-based method addresses a different question. The usual signed-rank location interpretation assumes symmetric differences. If the outcome scale or comparison goal is still unclear, follow the clarification instructions.
             '''),
         ("ToolCallAsync's gate, inside the try",
          "Sources/ChatGPTTutor.swift toolCall (the gate's conditions; in a question-only reply, reject answers its refusals "
@@ -929,31 +1013,49 @@ MIRRORS = {
               button('Separate groups', 'independent');
             } else if (action.kind === 'paired-interval' || action.kind === 'independent-interval') {
               const paired = action.kind === 'paired-interval';
-              const {sizeKnown, diagnostics = []} = action;
+              const {sizeKnown, diagnostics = [], largeSample, pairingQuestion} = action;
               for (const line of diagnostics) paragraph(line);
               if (!sizeKnown && !diagnostics.length)
                 paragraph(paired ? 'How many complete pairs are there?' : 'How many observations are there in each group?');
-              if (action.recommendation) {
-                const explanation = paragraph(action.recommendation);
-                explanation.className = 'worksheet-analysis-recommendation';
-                const heading = document.createElement('strong');
-                heading.textContent = action.suggestedBranch ? 'Suggested branch' : 'Review the differences';
-                explanation.prepend(heading, document.createElement('br'));
-              } else {
-                paragraph(paired ? 'How are the within-pair differences distributed?' : 'How are the observations distributed within each group?');
-                paragraph('Look at the shape and any influential points. A large Shapiro–Wilk P value is inconclusive.');
-              }
-              if (action.feedback) {
+              const showFeedback = () => {
+                if (!action.feedback) return;
                 const feedback = paragraph(action.feedback);
                 feedback.className = 'worksheet-analysis-feedback';
                 feedback.setAttribute('role', 'status');
-              }
-              if (action.canCheck)
-                button(paired ? 'Check selected pairs' : diagnostics.length ? 'Use these as separate samples' : 'Check two sample columns', 'check');
-              button(paired ? 'Large sample (more than 100 complete pairs)' : 'Large samples (more than 100 in each group)', 'large');
-              button(paired ? 'Small or medium · Approximately normal differences' : 'Small or medium · Approximately normal within groups', 'normal');
-              button(paired ? 'Non-normal differences' : 'Non-normal distributions within groups', 'non-normal');
-              button('Change design', 'back');
+              };
+              if (pairingQuestion) {
+                // Two columns of the same size may be paired: the design is settled before the distribution question.
+                paragraph(pairingQuestion).className = 'worksheet-analysis-pairing';
+                showFeedback();
+                button('Yes, independent groups', 'check');
+                button('No, they are paired', 'paired');
+              } else {
+                if (action.recommendation) {
+                  const explanation = paragraph(action.recommendation);
+                  explanation.className = 'worksheet-analysis-recommendation';
+                  const heading = document.createElement('strong');
+                  heading.textContent = action.suggestedBranch ? 'Suggested branch' : 'Review the differences';
+                  explanation.prepend(heading, document.createElement('br'));
+                } else {
+                  // The verdict of the Shapiro–Wilk results comes before the question it helps to answer.
+                  if (action.normality) paragraph(action.normality);
+                  // The Help's own prompt for its three choices.
+                  paragraph('Select one:');
+                }
+                // The user is told to look at plots as well. Without counts there is no result to add to.
+                paragraph(action.plotAdvice || 'Look at plots of the data before you choose.');
+                showFeedback();
+                if (action.canCheck) button(paired ? 'Check selected pairs' : 'Check two sample columns', 'check');
+                // The Help's three choices, in its words; only those that fit the counts shown are offered. Without counts all are.
+                if (largeSample !== false) button('Large sample (n > 100)', 'large');
+                if (largeSample !== true) {
+                  button('Small to medium sample from a normal distribution', 'normal');
+                  button('Small to medium sample from a non-normal distribution', 'non-normal');
+                } else {
+                  // Above 100 the rank methods stay available (Wilcoxon signed ranks for pairs), without the small-sample wording.
+                  button(paired ? 'Non-normal differences' : 'Non-normal distributions within groups', 'non-normal');
+                }
+                button('Change design', 'back');
             '''),
         ('the method offer, from a card or for a t test',
          "Sources/WorksheetAIPane.swift prepareAnalysis(_:from:) (offerDetails; Change sample choice for a card's offer, "

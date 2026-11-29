@@ -4,6 +4,8 @@ import WebKit
 /// A local, read-only HTML transcript. Native state survives WebKit termination;
 /// recreating this view never resubmits a question or grants document access.
 @MainActor final class AIConversationView: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+    enum WorksheetStarter: String { case openExample, workbookHelp }
+
     let view=NSView()
     private(set) var web: WKWebView!
     private let root: URL
@@ -21,6 +23,7 @@ import WebKit
     var runR: ((String,String,Int,String)->Void)?
     /// Copy on a block: generation, message and the code as the page shows it. Answers whether anything was copied.
     var copyCode: ((String,String,String)->Bool)?
+    var worksheetStarter: ((String, WorksheetStarter) -> Void)?
     init(root: URL) {
         // WebKit checks the requested file against its read-access directory.
         // Use the same path spelling for both (including /private/var aliases).
@@ -78,6 +81,10 @@ import WebKit
         guard !stopped,target === web,!ready,failureNotice.isHidden else { return }
         ready=true;displayTimeout?.cancel();flush()
     }
+    /// Moves the keyboard focus to the first starter button drawn in the page, after the page itself has been made first responder.
+    func focusWorksheetStarter() {
+        web.evaluateJavaScript("document.querySelector('[data-worksheet-starter]')?.focus()")
+    }
     func render(_ value: [String:Any]) {
         if value["generation"] as? String != state["generation"] as? String {
             retried=false
@@ -111,7 +118,7 @@ import WebKit
                     }
                     for (const row of payload.messages) {
                         const heading = document.createElement('strong');
-                        heading.textContent = row.role === 'user' ? 'You' : 'ChatGPT';
+                        heading.textContent = row.role === 'user' ? 'You' : row.local ? 'StatsDirect' : 'ChatGPT';
                         fragment.append(heading);
                         if (row.context) {
                             const scope = document.createElement('p');
@@ -128,12 +135,10 @@ import WebKit
                             used.className = 'scope';
                             used.textContent = 'Data used: ' + row.dataUsed.map(String).join('; ');
                             fragment.append(used);
-                        } else if (row.role === 'assistant' && row.generalGuidance === true) {
-                            const used = document.createElement('p');
-                            used.className = 'scope';
-                            used.textContent = 'General guidance · No worksheet cells read for this reply';
-                            fragment.append(used);
                         }
+                    }
+                    if (payload.worksheetStarters && window.StatsDirectAIConversation?.worksheetStarters) {
+                        fragment.append(window.StatsDirectAIConversation.worksheetStarters(payload.generation));
                     }
                     container.replaceChildren(fragment);
                     container.scrollTop = container.scrollHeight;
@@ -151,7 +156,14 @@ import WebKit
         guard message.webView === web,message.frameInfo.isMainFrame,message.frameInfo.request.url?.standardizedFileURL == page,
               let body=message.body as? [String:Any],let action=body["action"] as? String else { return }
         if action=="ready" { displayReady(web);return }
-        guard let generation=body["generation"] as? String,let id=body["messageID"] as? String else { return }
+        guard let generation=body["generation"] as? String else { return }
+        if action == "worksheetStarter" {
+            guard generation == state["generation"] as? String, state["worksheetStarters"] as? Bool == true,
+                  let name = body["starter"] as? String, let starter = WorksheetStarter(rawValue: name) else { return }
+            worksheetStarter?(generation, starter)
+            return
+        }
+        guard let id=body["messageID"] as? String else { return }
         // A click sends the block's text; a page that sent none could only go by a real position.
         if action=="openR",let index=body["blockIndex"] as? Int,body["code"] is String || index>=0 { openR?(generation,id,index,body["code"] as? String) }
         if action=="runR",let index=body["blockIndex"] as? Int,index>=0,let code=body["code"] as? String { runR?(generation,id,index,code) }

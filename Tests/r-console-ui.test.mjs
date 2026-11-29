@@ -195,6 +195,56 @@ test('a later command keeps as much of the previous output tail as fits', () => 
   assert.equal(model.trimmed, true);
 });
 
+test('only completed, output-bearing runs are offered for report export', () => {
+  const model = new ConsoleModel(), emit = session(model);
+  const png = 'data:image/png;base64,aGVsbG8=';
+  const first = {commandId: 'run-a', number: 1, origin: 'script', preview: 'plot(1:3)'};
+  const second = {commandId: 'run-b', number: 2, origin: 'console', preview: 'print(7)'};
+  emit('output', {text: 'R startup'});
+  emit('inputEcho', {commandId: first.commandId, origin: 'script', text: first.preview});
+  emit('inputRequested', {commandId: first.commandId, requestId: 'prompt', prompt: 'Prompt? '});
+  emit('inputEcho', {commandId: first.commandId, requestId: 'prompt', origin: 'input', text: 'answer'});
+  emit('output', {commandId: first.commandId, text: 'first'});
+  emit('plot', {commandId: first.commandId, plotId: 'a', revision: 1, preview: png});
+  assert.deepEqual(model.reportChoices(), []);
+  emit('commandFinished', {reportRun: first});
+  emit('output', {commandId: first.commandId, text: 'early tail'});
+  emit('output', {commandId: second.commandId, text: 'latest'});
+  emit('commandFinished', {reportRun: second});
+  emit('commandFinished', {reportRun: {commandId: 'silent', number: 3}});
+  assert.deepEqual(model.reportChoices(), [second, first]);
+  assert.deepEqual(model.reportOutput(first.commandId), {omitted: false, entries: [
+    {kind: 'text', text: 'first'}, {kind: 'plot', plotId: 'a', revision: 1, preview: png}, {kind: 'text', text: 'early tail'}
+  ]});
+  assert.deepEqual(model.reportOutput(second.commandId), {omitted: false, entries: [{kind: 'text', text: 'latest'}]});
+  assert.deepEqual(model.reportOutput('other'), {omitted: false, entries: []});
+});
+
+test('report omissions follow the producing run through replay, trimming and clear', () => {
+  const model = new ConsoleModel({textBudget: 24});
+  const commandId = 'active';
+  const older = {commandId: 'older', number: 1};
+  const run = {commandId, number: 2};
+  const event = (seq, type, fields = {}) => ({protocolVersion: 1, sessionId: 'session', generation: 0, seq, type, ...fields});
+  assert.equal(model.receive(event(0, 'session', {reportRuns: [older, run], omittedReportRuns: [commandId], events: [
+    event(2, 'output', {commandId: 'older', text: 'before clear'}),
+    event(3, 'clearOutput', {commandId}),
+    event(4, 'output', {commandId, text: 'a'.repeat(35) + 'new tail'}),
+    event(5, 'plot', {commandId, plotId: 'unavailable'}),
+    event(6, 'state', {state: 'ready'})
+  ]})), true);
+  assert.deepEqual(model.reportChoices(), [run]);
+  assert.equal(model.reportOutput(commandId).omitted, true);
+  assert.deepEqual(model.reportOutput(commandId).entries, [{kind: 'text', text: 'a'.repeat(16) + 'new tail'}]);
+  assert.deepEqual(model.reportOutput('older'), {omitted: false, entries: []});
+  model.clearOutput();
+  assert.deepEqual(model.reportChoices(), []);
+  assert.equal(model.reportOutput(commandId).omitted, false);
+  session(model, 1, 'fresh');
+  assert.deepEqual(model.reportChoices(), []);
+  assert.equal(model.reportRuns.size, 0);
+});
+
 test('trimming output keeps intact characters and retains an active question', () => {
   const single = new ConsoleModel({textBudget: 4}), emitSingle = session(single);
   emitSingle('output', {text: '🙂abc'});

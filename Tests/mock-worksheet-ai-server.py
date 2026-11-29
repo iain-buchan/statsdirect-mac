@@ -10,11 +10,14 @@ root = Path(os.environ["CODEX_HOME"])
 assert root.name == "chatgpt-mock"
 assert "OPENAI_API_KEY" not in os.environ
 threads = {}
+scopes = {}
+params_tools = {}
 pending = {}
 closing = set()
-signed = False
+signed = (root / "saved-account").exists()
 T_TEST = "statsdirect_choose_worksheet_t_test"
 CLARIFY = "statsdirect_clarify_worksheet_analysis"
+REPORT_TOOL = "statsdirect_read_report_results"
 # Windows' tool (ScriptAIPane.cs) and its results: the card is staged, and nothing about the selection is returned.
 T_TEST_TOOL = {"type": "function", "name": T_TEST,
                "description": "Open the Help decision tree for a quantitative comparison. Omit design when the study design is unclear. Use paired for matched pairs and independent for two independent samples. The card considers the relevant counts and distributions locally. This tool shares no diagnostic data and runs no analysis.",
@@ -26,27 +29,42 @@ DISTRIBUTION = {"state": "awaiting_distribution",
                 "message": "The decision card lets the user check their selection locally and choose a branch. Ask them to review the card."}
 # What a card and its offer show stays on the Mac: none of it may reach the provider (the driver's WorksheetAIChecks.cardWords, the
 # same list, which the driver holds every card and card offer it draws to). The card's own fixed texts that occur nowhere else
-# ("Suggested · ", the recommendation's headings, "Use these as separate samples", "Change sample choice"), and markers of every line
+# ("Suggested · ", the recommendation headings, the pairing question, "Change sample choice"), and markers of every line
 # that carries what was read or computed from the selected cells, or chosen on the card: each line of the check, each of the 15
 # recommendation texts Windows' SuggestPairedBranch gives (from its nine returns), the four conflict texts, the six advice texts, the refusals that describe the
 # cells (not numeric, too large to check, Excel errors, stale formula results) and the offer's label (its "Menu: " line). None
 # occurs in what legitimately reaches a request: the instructions, the Help page sent as reference (raw or as text), the tool
 # descriptions, the method catalogue, or the replies and tool results below ("complete pairs" does, so it is no marker).
-CARD_WORDS = ("Suggested · ", "Suggested branch", "Review the differences", "Use these as separate samples", "Change sample choice",
-              "Selected columns, if they hold",
+CARD_WORDS = ("Suggested · ", "Suggested branch", "Review the differences", "Change sample choice",
+              "Both columns hold", "Yes, independent groups", "No, they are paired", "First say whether the two columns",
               "Local check found", "Shapiro–Wilk W =", "Shape check ·", "Excess kurtosis", "Column 1: n =", "Column 2: n =",
-              "There are too few complete pairs", "All the paired differences are the same",
-              "the shape checks found no substantial departure", "The shape checks flagged", "The box-plot check flagged",
-              "The skewness check flagged", "The normality check could not assess", "Shapiro–Wilk found",
+              "Too few complete pairs", "All the differences are the same",
+              "The shape checks found no substantial departure", "The shape checks flagged", "The box-plot check flagged",
+              "The skewness check flagged", "The normality check could not assess", "evidence against a normal distribution",
+              "Evidence against a normal distribution",
               "The local check found",
               "The large-sample branch recommends", "This branch assumes", "The signed-rank test concerns",
               "The Help routes large", "The unpaired t test compares means", "compares relative ordering",
               "is not numeric", "too large to check", "The selection contains Excel errors", "before analysing formula cells",
               "Menu: ")
+# The questions the driver sends with a workbook shared. Any other question must arrive without the workbook: the scope the
+# app declares in its instructions is checked against this list, which the app cannot influence.
 SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CLARIFY_A", "READ_STOP_A", "READ_TEXT_STOP_A",
-          "READ_FAIL_A", "READ_BIG_A", "READ_MIX_A", "READ_PLACEHOLDER_A", "HOLD_A", "I want to compare means.",
+          "READ_FAIL_A", "READ_BIG_A", "READ_MIX_A", "READ_PLACEHOLDER_A", "HOLD_A", "I want to compare independent groups.",
           "DESIGN_A", "PAIRED_A", "INDEPENDENT_A", "CLARIFY_THEN_CARD_A", "HOLD_CARD_A", "STOP_CARD_A", "AFTER_CARD_A", "NO_CARD_A",
-          "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS")
+          "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED",
+          "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_AUTO_EXAMPLE",
+          "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "Yes, read the report.")
+# The reports' titles in the driver: StatsDirect's question about a report names it on a card, and the title is never sent.
+REPORT_TITLE = "QZREPORTTITLE"
+READ_NOTE = "I have read the worksheet cells listed under Data used."
+WITHIN_ANSWER = "I want to compare measurements from the same people or units, such as before and after, or under different conditions."
+METHOD_SELECTION_QUESTION = "Help me choose a method. The variables are continuous and paired."
+AGREEMENT_QUESTION = "Help me choose a method for two measurements."
+AGREEMENT_GOAL = "I want to assess agreement between measurements."
+SCALE_WITHOUT_GOAL = "For a new investigation, help me identify the measurement scale."
+SCALE_UNSURE = "I am not sure of the measurement scale. Help me identify it."
+AGREEMENT_HELP = "Packaged Agreement Analyses guide (agreement/agreement_analyses.htm):"
 
 
 def private():
@@ -95,12 +113,116 @@ for line in sys.stdin:
         thread, stage, slot = pending.pop(request["id"])
         result = request["result"]
         identities = json.loads((root / "workbooks.json").read_text())
-        if threads[thread] <= {T_TEST}:
-            # A question-only result carries nothing from the workbook either.
+        if scopes[thread] != "workbook":
+            # Local actions in unshared modes carry nothing from the workbook.
             assert not any(s in json.dumps(result, ensure_ascii=False) for s in private()), result
         if stage == "closed":
             assert not result["success"], result
             (root / "close-read-rejected").touch()
+        elif stage in ("example-overview", "example-hold-save", "example-hold-edit", "example-hold-rename"):
+            assert result["success"], result
+            documents = json.loads(result["contentItems"][0]["text"])["documents"]
+            assert len(documents) == 1 and documents[0]["title"] == "test.xlsx", documents
+            assert documents[0]["documentId"] == identities["Example"], documents
+            if stage == "example-overview":
+                parametric = next(s["index"] for s in documents[0]["worksheet"]["sheets"] if s["name"] == "Parametric")
+                call(thread, "example-data", "statsdirect_read_data",
+                     {"documentId": identities["Example"], "sheetIndex": parametric,
+                      "columns": [0, 1], "firstRow": 2, "lastRow": 3}, "Example")
+            else:
+                action = stage.removeprefix("example-hold-")
+                (root / f"example-{action}-read-ready").touch()
+                deadline = time.monotonic() + 12
+                while not (root / f"example-{action}-read-release").exists():
+                    assert time.monotonic() < deadline, f"Timed out waiting for example {action}"
+                    time.sleep(0.02)
+                call(thread, f"example-late-{action}-overview", "statsdirect_workspace", {}, "Example")
+                call(thread, f"example-late-{action}-data", "statsdirect_read_data",
+                     {"documentId": identities["Example"], "columns": [0], "firstRow": 2, "lastRow": 2}, "Example")
+        elif stage == "example-data":
+            assert result["success"], result
+            columns = json.loads(result["contentItems"][0]["text"])["columns"]
+            assert [c["title"] for c in columns] == ["PEFR Before", "PEFR After"], columns
+            assert all(len(c["values"]) == 2 and any(c["values"]) for c in columns), columns
+            finish(thread, "Example shared reply.")
+        elif stage.startswith("example-late-"):
+            assert not result["success"], result
+            _, _, action, kind = stage.split("-")
+            (root / f"example-{action}-{kind}-refused").touch()
+            if all((root / f"example-{action}-{k}-refused").exists() for k in ("data", "overview")):
+                (root / f"example-{action}-read-refused").touch()
+        elif stage == "report-offset-type":
+            refused(result, "Choose a non-negative result offset.")
+            call(thread, "report-offset-negative", REPORT_TOOL, {"offset": -1}, "report")
+        elif stage == "report-offset-negative":
+            refused(result, "Choose a non-negative result offset.")
+            call(thread, "report-latest", REPORT_TOOL, {}, "report")
+        elif stage == "report-latest":
+            assert result["success"], result
+            payload = json.loads(result["contentItems"][0]["text"])
+            assert set(payload) == {"total", "offset", "nextOffset", "results", "chartImagesIncluded"}, payload
+            assert payload["offset"] == 0 and payload["nextOffset"] == 4 and payload["total"] == 5, payload
+            assert payload["chartImagesIncluded"] is False and len(payload["results"]) == 4, payload
+            assert all(set(entry) == {"title", "operation", "text", "truncated"} for entry in payload["results"]), payload
+            assert "PRIVATE_" not in json.dumps(payload), payload
+            visible = payload["results"][0]
+            assert visible["operation"] == "TPaired", visible
+            assert all(value in visible["text"] for value in ("56.111111", "29.842662", "82.37956", "0.0012")), visible
+            assert [
+                entry["title"] for entry in payload["results"][1:]
+            ] == ["Earlier result 4", "Earlier result 3", "Earlier result 2"], payload
+            assert payload["results"][1]["text"] == "Edited displayed statistic 44.5", payload
+            assert payload["results"][2]["text"] == "Older result marker 3", payload
+            call(thread, "report-earlier", REPORT_TOOL, {"offset": payload["nextOffset"]}, "report")
+        elif stage == "report-earlier":
+            assert result["success"], result
+            payload = json.loads(result["contentItems"][0]["text"])
+            assert payload["offset"] == 4 and payload["nextOffset"] is None and payload["total"] == 5, payload
+            assert len(payload["results"]) == 1, payload
+            older = payload["results"][0]
+            assert older["title"] == "e\u0301" * 99 + "x", older
+            assert older["operation"] == "e\u0301" * 100, older
+            assert older["truncated"] and len(older["text"]) == 6000, older
+            assert "PRIVATE_" not in json.dumps(payload), payload
+            call(thread, "report-past-end", REPORT_TOOL, {"offset": 20}, "report")
+        elif stage == "report-past-end":
+            assert result["success"], result
+            assert json.loads(result["contentItems"][0]["text"]) == {
+                "total": 5, "offset": 20, "nextOffset": None, "results": [], "chartImagesIncluded": False
+            }, result
+            finish(thread, "Read the front report results only. The mean difference was 56.111111.")
+        elif stage == "report-not-available":
+            assert not result["success"], result
+            assert "PRIVATE_" not in json.dumps(result), result
+            finish(thread, "The report tool was not available.")
+        elif stage == "report-ask":
+            # The first call for a report the user has not allowed: nothing of the report, and StatsDirect asks the user itself.
+            assert result["success"], result
+            assert json.loads(result["contentItems"][0]["text"]) == {
+                "state": "awaiting_permission",
+                "message": "StatsDirect is asking the user whether you may read this report. Nothing was read. Stop and wait for their answer."
+            }, result
+            # The app ends the turn; whatever the assistant goes on to say is not shown.
+            finish(thread, "MODEL_WORDS_AFTER_REPORT_ASK")
+        elif stage == "report-after-overview":
+            assert result["success"], result
+            documents = json.loads(result["contentItems"][0]["text"])["documents"]
+            assert len(documents) == 1 and documents[0]["title"] == "test.xlsx", documents
+            parametric = next(s["index"] for s in documents[0]["worksheet"]["sheets"] if s["name"] == "Parametric")
+            call(thread, "report-after-data", "statsdirect_read_data",
+                 {"documentId": documents[0]["documentId"], "sheetIndex": parametric, "columns": [0, 1], "firstRow": 2, "lastRow": 3}, "report")
+        elif stage == "report-after-data":
+            assert result["success"], result
+            call(thread, "report-ask", REPORT_TOOL, {}, "report")
+        elif stage == "report-again":
+            assert result["success"], result
+            payload = json.loads(result["contentItems"][0]["text"])
+            assert payload["offset"] == 0 and payload["total"] == 5 and len(payload["results"]) == 4, payload
+            assert "PRIVATE_" not in json.dumps(payload) and REPORT_TITLE not in json.dumps(payload), payload
+            finish(thread, "Read the report again after asking again.")
+        elif stage in ("report-switch", "report-edit"):
+            refused(result, "The report in front has changed. Send your question again with the report you want to use in front.")
+            finish(thread, "The changed report was refused.")
         elif stage == "overview":
             # AI Assist's overview is structure only: no column titles and no heading or cell text.
             assert result["success"], result
@@ -234,6 +356,35 @@ for line in sys.stdin:
         elif stage == "qo-read":
             refused(result, "This help request could not be completed.")
             finish(thread, "Decision card offered without workbook data.")
+        elif stage == "unshared-method-goal":
+            assert result["success"] and json.loads(result["contentItems"][0]["text"])["state"] == "awaiting_clarification", result
+            finish(thread, "Choose what you want to compare.")
+        elif stage in ("agreement-goal", "agreement-scale", "scale-without-goal"):
+            assert result["success"] and json.loads(result["contentItems"][0]["text"])["state"] == "awaiting_clarification", result
+            finish(thread, "Choose your investigation." if stage == "agreement-goal" else "Choose a measurement scale.")
+        elif stage == "unshared-method-paired":
+            staged(result, DISTRIBUTION)
+            (root / "method-history-checked").touch()
+            finish(thread, "Use the paired check to review the mean difference.")
+        elif stage == "conv-clarify-bad":
+            refused(result, "The analysis proposal could not be staged.")
+            call(thread, "conv-design-bad", T_TEST, {"design": "paired maybe"}, slot)
+        elif stage == "conv-design-bad":
+            refused(result, "The analysis proposal could not be staged.")
+            call(thread, "unshared-example-paired", T_TEST, {"design": "paired"}, slot)
+        elif stage == "unshared-example-paired":
+            staged(result, DISTRIBUTION)
+            # With the card waiting, the clarifying question and a second card are refused, in the same words.
+            call(thread, "conv-clarify-late", CLARIFY, {"dimension": "design"}, slot)
+        elif stage == "conv-clarify-late":
+            refused(result, "The analysis proposal could not be staged.")
+            call(thread, "conv-again", T_TEST, {}, slot)
+        elif stage == "conv-again":
+            refused(result, "The analysis proposal could not be staged.")
+            call(thread, "conv-read", "statsdirect_read_data", {"documentId": "Q"}, slot)
+        elif stage == "conv-read":
+            refused(result, "This help request could not be completed.")
+            finish(thread, "Decision card offered without workbook data.")
         elif stage in ("fixture-paired", "fixture-independent"):
             # The preflight's cases are checked on the Mac; the result is the card's state and message, nothing of the selection.
             staged(result, DISTRIBUTION)
@@ -252,26 +403,36 @@ for line in sys.stdin:
         signed = True
         result = {"type": "chatgpt", "loginId": "login", "authUrl": "https://auth.openai.com/authorize?state=fixture"}
     elif method == "account/read":
+        if (root / "hold-account-read").exists():
+            (root / "account-read-started").touch()
+        for _ in range(600):
+            if not (root / "hold-account-read").exists():
+                break
+            time.sleep(0.02)
         result = {"account": {"type": "chatgpt", "email": "fixture@example.invalid"} if signed else None}
     elif method == "thread/start":
         assert params["serviceName"] == "statsdirect-worksheet-assistant", params
         assert params["sandbox"] == "read-only" and params["ephemeral"]
         tools = {tool["name"] for tool in params["dynamicTools"]}
-        assert tools <= {"statsdirect_read_data", "statsdirect_workspace", "statsdirect_method_help", CLARIFY, T_TEST}
+        assert tools <= {"statsdirect_read_data", "statsdirect_workspace", "statsdirect_method_help", CLARIFY, T_TEST, REPORT_TOOL}
         for tool in params["dynamicTools"]:
             if tool["name"] == "statsdirect_workspace":
                 assert "no column headings" in tool["description"], tool
             if tool["name"] == T_TEST:
                 assert tool == T_TEST_TOOL, tool
-        # The worksheet instructions the Mac sends: the clarification tool, the structure-only overview, no pasted data,
-        # and Windows' sentences on the study-design card, with the question-only ones.
-        assert all(s in params["baseInstructions"] for s in (CLARIFY, "but not column headings or cell values", "Never ask the user to paste",
-                                                             T_TEST + " without arguments to offer Same people or units and Separate groups",
-                                                             "pass design paired to the same tool", "pass design independent",
-                                                             "The buttons collect the next details locally",
-                                                             "It does not share workbook data or results.")), params["baseInstructions"][:300]
+        instructions = params["baseInstructions"]
+        assert all(s in instructions for s in (CLARIFY, "but not column headings or cell values", "Never ask the user to paste",
+                                               T_TEST + " without arguments to offer Same people or units and Separate groups")), instructions[:300]
+        scope_text = {"workbook": "Workbook and conversation.", "conversation": "Conversation without workbook data.",
+                      "question": "Current question only."}
+        scopes_found = [name for name, text in scope_text.items() if "Worksheet scope: " + text in instructions]
+        assert len(scopes_found) == 1, scopes_found
+        scope = scopes_found[0]
+        assert ("restate the full question" in instructions) == (scope == "question")
         thread = f"worksheet-{len(threads) + 1}"
         threads[thread] = tools
+        params_tools[thread] = params["dynamicTools"]
+        scopes[thread] = scope
         result = {"thread": {"id": thread}, "model": "worksheet-fixture"}
     elif method == "turn/start":
         thread = params["threadId"]
@@ -283,17 +444,72 @@ for line in sys.stdin:
         # Receipts and other local fields never travel: each row is its role and text, and no receipt wording appears.
         assert all(set(m) == {"role", "text"} for m in payload["conversation"]), payload
         prompt = params["input"][0]["text"]
-        assert not any(s in prompt for s in ("Data used", "(headings)", "part of the worksheet", "General guidance ·") + CARD_WORDS), prompt
-        if payload["conversation"][-1]["text"] not in SHARED:
-            # Question only: the study-design card's tool at most, which shares nothing, and the current question alone.
-            assert threads[thread] <= {T_TEST} and len(payload["conversation"]) == 1, payload
+        # One sentence of StatsDirect's own names the receipt: the line a turn keeps when it read worksheet cells and then asked
+        # for a report (Windows WorksheetReadBeforeReportNote). It is an ordinary message of the conversation.
+        assert not any(s in prompt.replace(READ_NOTE, "") for s in ("Data used", "(headings)", "part of the worksheet", "General guidance ·") + CARD_WORDS), prompt
+        if scopes[thread] != "workbook":
+            assert threads[thread] <= {T_TEST, CLARIFY}, payload
+            if scopes[thread] == "question":
+                assert threads[thread] <= {T_TEST} and len(payload["conversation"]) == 1, payload
             # Nothing about the workbook, its sheets, headings, selection or cells.
             request_text = json.dumps(params, ensure_ascii=False)
             assert not any(s in prompt for s in ("Fictional", "Qzheading", "Parametric!", "Untitled")), prompt
             assert not any(s in request_text for s in private()), request_text
         send({"id": request["id"], "result": {"turn": {"id": "turn"}}})
         question = payload["conversation"][-1]["text"]
-        if question in ("READ_A", "READ_B"):
+        if question not in SHARED:
+            assert scopes[thread] != "workbook", "sent with the workbook, which this question never shares: " + question
+        if question == "QUESTION_ONLY":
+            assert scopes[thread] == "question", "Turning off workbook sharing must withhold the earlier conversation"
+        # The report's title is on StatsDirect's card only: no request carries it, whatever the question.
+        assert REPORT_TITLE not in json.dumps(params, ensure_ascii=False), params
+        if question in ("REPORT_AUTO_EXAMPLE", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ"):
+            # Shared by the example's automatic sharing or by the user's own confirmation, with a report in front that the
+            # user has not allowed: the tool is offered, and its first call reads nothing.
+            assert scopes[thread] == "workbook" and REPORT_TOOL in threads[thread], threads[thread]
+            assert "statsdirect_read_document" not in threads[thread] and "PRIVATE_" not in prompt, payload
+            description = next(tool["description"] for tool in params_tools[thread] if tool["name"] == REPORT_TOOL)
+            assert "StatsDirect asks the user for permission itself before the first read of a report." in description, description
+            if question == "REPORT_AFTER_READ":
+                call(thread, "report-after-overview", "statsdirect_workspace", {}, "report")
+            else:
+                call(thread, "report-ask", REPORT_TOOL, {}, "report")
+        elif question == "Yes, read the report.":
+            # The user's Yes to StatsDirect's question: the assistant reads the report it asked for.
+            assert scopes[thread] == "workbook" and REPORT_TOOL in threads[thread], threads[thread]
+            assert "PRIVATE_" not in prompt, prompt
+            asked = [m["text"] for m in payload["conversation"][:-1] if m["role"] == "user"][-1]
+            if asked == "REPORT_RESULTS":
+                assert "56.111111" not in prompt, "report results must only travel when requested by the tool"
+                call(thread, "report-offset-type", REPORT_TOOL, {"offset": True}, "report")
+            else:
+                assert asked == "REPORT_ASK_AGAIN", asked
+                call(thread, "report-again", REPORT_TOOL, {}, "report")
+        elif question in ("REPORT_FROM_WORKSHEET", "REPORT_UNSHARED"):
+            assert REPORT_TOOL not in threads[thread] and "statsdirect_read_document" not in threads[thread], threads[thread]
+            if question == "REPORT_UNSHARED":
+                assert scopes[thread] == "question" and len(payload["conversation"]) == 1, payload
+                assert "56.111111" not in prompt and "REPORT_RESULTS" not in prompt, prompt
+            else:
+                assert scopes[thread] == "workbook", payload
+            assert "PRIVATE_" not in prompt, prompt
+            call(thread, "report-not-available", REPORT_TOOL, {}, "report")
+        elif question in ("REPORT_RESULTS", "REPORT_SWITCH", "REPORT_EDIT"):
+            assert scopes[thread] == "workbook" and REPORT_TOOL in threads[thread], threads[thread]
+            assert "statsdirect_read_document" not in threads[thread] and "PRIVATE_" not in prompt, payload
+            if question == "REPORT_RESULTS":
+                # Not yet allowed: StatsDirect asks. The read follows the user's Yes.
+                assert "56.111111" not in prompt, "report results must only travel when requested by the tool"
+                call(thread, "report-ask", REPORT_TOOL, {}, "report")
+            else:
+                held = "report-" + question.removeprefix("REPORT_").lower()
+                (root / (held + "-ready")).touch()
+                deadline = time.monotonic() + 12
+                while not (root / (held + "-release")).exists():
+                    assert time.monotonic() < deadline, f"Timed out waiting for {held}"
+                    time.sleep(0.02)
+                call(thread, held, REPORT_TOOL, {}, "report")
+        elif question in ("READ_A", "READ_B"):
             slot = question[-1]
             foreign = "B" if slot == "A" else "A"
             assert not any(f"READ_{foreign}" in m["text"] for m in payload["conversation"]), payload
@@ -320,6 +536,66 @@ for line in sys.stdin:
         elif question == "CLARIFY_A":
             assert "statsdirect_clarify_worksheet_analysis" in threads[thread], threads[thread]
             call(thread, "clarify-bad", "statsdirect_clarify_worksheet_analysis", {"dimension": "colour"}, "A")
+        elif question == METHOD_SELECTION_QUESTION:
+            assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}
+            call(thread, "unshared-method-goal", CLARIFY, {"dimension": "goal"}, "Q")
+        elif question in (AGREEMENT_QUESTION, AGREEMENT_GOAL, SCALE_WITHOUT_GOAL):
+            assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}, payload
+            assert AGREEMENT_HELP not in payload["referenceContext"], payload
+            if question == AGREEMENT_GOAL:
+                assert [m["text"] for m in payload["conversation"]] == [
+                    AGREEMENT_QUESTION, "Choose your investigation.", AGREEMENT_GOAL
+                ], payload
+            stage, dimension = {
+                AGREEMENT_QUESTION: ("agreement-goal", "goal"),
+                AGREEMENT_GOAL: ("agreement-scale", "scale"),
+                SCALE_WITHOUT_GOAL: ("scale-without-goal", "scale"),
+            }[question]
+            call(thread, stage, CLARIFY, {"dimension": dimension}, "Q")
+        elif question == SCALE_UNSURE:
+            assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}, payload
+            conversation = [m["text"] for m in payload["conversation"]]
+            reference = payload["referenceContext"]
+            if conversation[0] == AGREEMENT_QUESTION:
+                assert conversation == [AGREEMENT_QUESTION, "Choose your investigation.", AGREEMENT_GOAL,
+                                        "Choose a measurement scale.", SCALE_UNSURE], payload
+                assert reference.count(AGREEMENT_HELP) == 1, payload
+                assert "intra-class correlation" in reference and "kappa etc." in reference, payload
+                finish(thread, "Agreement Help reached the provider.")
+            else:
+                assert conversation == [SCALE_WITHOUT_GOAL, "Choose a measurement scale.", SCALE_UNSURE], payload
+                assert AGREEMENT_HELP not in reference and "methods/comparison_of_two_independent_groups.htm" in reference, payload
+                finish(thread, "Independent-groups Help reached the provider.")
+        elif question == "SCROLL_LONG":
+            finish(thread, ("An older answer line.\n\n" * 75) + "End of the first long reply.")
+        elif question == "SCROLL_LATEST":
+            event("item/agentMessage/delta", thread, itemId="answer", delta="Streaming the newest reply.")
+            deadline = time.monotonic() + 12
+            while not (root / "shrink-scroll-reply").exists():
+                assert time.monotonic() < deadline, "The newest reply did not scroll into view"
+                time.sleep(0.02)
+            after_shrink = "\n\nThe reply grew when the view got shorter."
+            event("item/agentMessage/delta", thread, itemId="answer", delta=after_shrink)
+            deadline = time.monotonic() + 12
+            while not (root / "advance-scroll-reply").exists():
+                assert time.monotonic() < deadline, "The resized transcript did not follow the reply"
+                time.sleep(0.02)
+            middle = "\n\nThe reply grew while reading."
+            event("item/agentMessage/delta", thread, itemId="answer", delta=middle)
+            deadline = time.monotonic() + 12
+            while not (root / "finish-scroll-reply").exists():
+                assert time.monotonic() < deadline, "The transcript did not preserve the earlier reading position"
+                time.sleep(0.02)
+            long_reply = "\n\n".join(["More of the new reply."] * 75 + ["End of the latest reply."])
+            event("item/agentMessage/delta", thread, itemId="answer", delta="\n\n" + long_reply)
+            event("item/completed", thread, item={"id": "answer", "type": "agentMessage",
+                                                   "text": "Streaming the newest reply." + after_shrink + middle + "\n\n" + long_reply})
+            event("turn/completed", thread, turn={"id": "turn", "status": "completed"})
+        elif question == WITHIN_ANSWER and scopes[thread] == "conversation":
+            assert [m["text"] for m in payload["conversation"]] == [METHOD_SELECTION_QUESTION,
+                "Choose what you want to compare.", WITHIN_ANSWER], payload
+            assert threads[thread] == {T_TEST, CLARIFY}
+            call(thread, "unshared-method-paired", T_TEST, {"design": "paired"}, "Q")
         elif question in ("READ_STOP_A", "READ_TEXT_STOP_A", "READ_FAIL_A"):
             identities = json.loads((root / "workbooks.json").read_text())
             stage = {"READ_STOP_A": "read-stop", "READ_TEXT_STOP_A": "text-stop", "READ_FAIL_A": "read-fail"}[question]
@@ -339,9 +615,9 @@ for line in sys.stdin:
                  {"documentId": identities["A"], "columns": [0], "firstRow": 2, "lastRow": 2}, "A")
         elif question == "HOLD_A":
             pass  # nothing until the test presses Stop
-        elif question == "I want to compare means.":
+        elif question == "I want to compare independent groups.":
             assert len(payload["conversation"]) > 1, payload
-            finish(thread, "Means noted.")
+            finish(thread, "Goal noted.")
         elif question == "INLINE_MARKER":
             # A real reply does not always put a marker on a line of its own.
             finish(thread, "Marker reply for the paired design. [[method:TPaired]]\n\n"
@@ -364,9 +640,38 @@ for line in sys.stdin:
         elif question in ("HOLD_CARD_A", "STOP_CARD_A"):
             call(thread, "hold-card" if question == "HOLD_CARD_A" else "stop-card", T_TEST, {"design": "paired"}, "A")
         elif question == "PAIRED_QO":
-            # Question only offers exactly the card's tool (Windows GuidanceOnly: the clarifying question is not offered).
-            assert threads[thread] == {T_TEST}, threads[thread]
-            call(thread, "qo-clarify", CLARIFY, {"dimension": "design"}, "Q")
+            if scopes[thread] == "conversation":
+                assert threads[thread] == {T_TEST, CLARIFY}, threads[thread]
+                # The failure paths first: without sharing, the tutor's masking is the only one, so every refusal must
+                # arrive as Windows' guidance-only text and say nothing of the workbook.
+                call(thread, "conv-clarify-bad", CLARIFY, {"dimension": "colour"}, "Q")
+            else:
+                # Strict question-only mode does not offer generic clarification.
+                assert scopes[thread] == "question" and threads[thread] == {T_TEST}, threads[thread]
+                call(thread, "qo-clarify", CLARIFY, {"dimension": "design"}, "Q")
+        elif question == "QZ_AFTER_CARDS":
+            texts = [m["text"] for m in payload["conversation"]]
+            if scopes[thread] == "conversation":
+                # The default mode sends the conversation: the typed questions and the reply, and nothing the cards
+                # showed or the user chose on them.
+                assert texts == ["PAIRED_QO", "Decision card offered without workbook data.", "QZ_AFTER_CARDS"], payload
+            else:
+                assert scopes[thread] == "question" and texts == ["QZ_AFTER_CARDS"], payload
+            finish(thread, "General guidance without workbook data.")
+        elif question in ("NEW_CHAT_A", "BOX_MIDCHAT", "EXAMPLE_AFTER_CHANGE", "EXAMPLE_RENAMED_SHEET"):
+            # A new conversation after sharing was withdrawn starts clean; the box, ticked mid-chat, and an example workbook
+            # that has changed after a shared send both leave the current question alone.
+            expected = "conversation" if question == "NEW_CHAT_A" else "question"
+            assert scopes[thread] == expected and [m["text"] for m in payload["conversation"]] == [question], payload
+            finish(thread, question + " answered.")
+        elif question in ("EXAMPLE_RENAMED_COPY", "EXAMPLE_NEW_CONVERSATION", "EXAMPLE_AFTER_SAVE"):
+            assert scopes[thread] == "conversation" and [m["text"] for m in payload["conversation"]] == [question], payload
+            finish(thread, question + " answered.")
+        elif question in ("EXAMPLE_SHARED", "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME"):
+            assert scopes[thread] == "workbook" and {"statsdirect_workspace", "statsdirect_read_data"} <= threads[thread], threads[thread]
+            stage = {"EXAMPLE_SHARED": "example-overview", "EXAMPLE_DURING_SAVE": "example-hold-save",
+                     "EXAMPLE_DURING_EDIT": "example-hold-edit", "EXAMPLE_DURING_RENAME": "example-hold-rename"}[question]
+            call(thread, stage, "statsdirect_workspace", {}, "Example")
         elif question == "AFTER_CARD_A":
             # Choosing on a card adds nothing to the conversation.
             assert not any(m["text"] in ("Same people or units", "Separate groups") for m in payload["conversation"]), payload

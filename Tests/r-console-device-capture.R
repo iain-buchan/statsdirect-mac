@@ -68,7 +68,10 @@ local({
   paths <- run('plot(1:9, main="Paired chart"); abline(h=5); mtext("Final annotation")')
   check(length(paths) == 1L && label(paths, "Final annotation"), "submission captures one fully annotated chart")
   check(length(run('1 + 1')) == 0L, "non-graphics commands do not duplicate unchanged charts")
-  run('graphics.off()')
+  check(length(run('par(mar=c(4,4,1,1))')) == 0L, "changing graphics parameters alone does not repeat the previous chart")
+  paths <- run('mtext("New annotation after par")')
+  check(length(paths) == 1L && label(paths, "New annotation after par"), "drawing after a parameter change still publishes the updated chart")
+  check(length(run('graphics.off()')) == 0L, "closing the already published changed chart does not repeat it")
   paths <- run('rm(list=ls(all.names=TRUE), envir=.GlobalEnv); plot(1:3, main="Private capture survives"); dev.off()')
   check(length(paths) == 1L && label(paths, "Private capture survives"), "clearing learner globals preserves private capture state")
   # Grid uses a distinct new-page hook and must retain pages on closure too.

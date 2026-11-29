@@ -1,4 +1,5 @@
 import Cocoa
+import CoreFoundation
 
 /// One bounded read of a worksheet, as AI Assist's local "Data used" receipt lists it: the workbook as the
 /// Document names it, the sheet, the ranges read (row-1 headings that travelled as column titles as a separate
@@ -56,23 +57,38 @@ struct WorksheetAIRead: Codable, Equatable {
     private var reportSnapshot: [String:Any]?
     private let reportRevision: Int?
     private let reportResultID: String?
+    private let worksheetReport: Document?
+    private let worksheetReportRevision: Int?
+    /// Whether the user has said in this conversation that AI Assist may read this report. When they have not, the pane
+    /// is told to ask them (it ends the turn and shows StatsDirect's own question), and nothing of the report is read.
+    private let worksheetReportAllowed: ((Document) -> Bool)?
     let rSource: String
     private(set) var rData = ""
     /// AI Assist's rules (the Windows LearningInfo boundary): the overview gives the workbook's structure only, so row-1
     /// headings and cell values travel only through the bounded read, and every read is recorded for the receipt.
     let worksheetAssist: Bool
+    private let automaticExample: Bool
     /// The bounded reads whose results ChatGPTTutor sent for this question, in order and without repeats (worksheetAssist only).
     private(set) var reads: [WorksheetAIRead] = []
     /// Reads made but not yet reported sent, by datasetId: their R data and receipt join the reply only in delivered(_:_:).
     private var pendingReads: [String:(code: String, receipt: WorksheetAIRead?)] = [:]
     private let active: () -> Bool
     init(viewer: Viewer, script: Document?, workbook: Document?, report: Document? = nil, reportResultID: String? = nil,
-         usesSessionConsent: Bool = true, worksheetAssist: Bool = false, active: @escaping () -> Bool) {
+         usesSessionConsent: Bool = true, worksheetAssist: Bool = false, automaticExample: Bool = false,
+         worksheetReport: Document? = nil, worksheetReportAllowed: ((Document) -> Bool)? = nil, active: @escaping () -> Bool) {
         self.rSource=script?.rConsolePane?.sourceText ?? (script?.rPane?.language == "R" ? script?.rPane?.editor.string ?? "" : "")
         self.consentRevision=usesSessionConsent ? viewer.aiSharing.revision : nil
         self.worksheetAssist=worksheetAssist
+        self.automaticExample=automaticExample
         self.viewer=viewer; self.script=script; self.workbook=workbook; self.version=workbook?.gridVersion; self.active=active
         self.report=report; self.reportRevision=report?.reportRevision; self.reportResultID=reportResultID
+        // The report in front is offered whenever the workbook is shared, by the user's own confirmation or by the automatic
+        // sharing of the unchanged example workbook. Its results are read only after the user has answered Yes to
+        // StatsDirect's own question about that report (Windows ScriptAIPane.cs, Iain's ruling of 29 November 2026).
+        let resultsReport = worksheetAssist && workbook != nil ? worksheetReport : nil
+        self.worksheetReport = resultsReport
+        self.worksheetReportAllowed = resultsReport == nil ? nil : worksheetReportAllowed
+        self.worksheetReportRevision = resultsReport?.reportRevision
         if let script, let pane=script.rConsolePane {
             let source=pane.sourceText, output=pane.outputText
             scriptSnapshot=["documentId":script.id,"title":script.title,"kind":"script","language":"R","script":String(source.prefix(12000)),"output":String(output.suffix(8000)),"truncated":source.count>12000 || output.count>8000,"running":pane.isBusy,"snapshot":true]
@@ -81,7 +97,7 @@ struct WorksheetAIRead: Codable, Equatable {
         } else { scriptSnapshot=nil }
     }
     var tools: [[String:Any]] {
-        TutorTools.definitions.filter { row in
+        let standard = TutorTools.definitions.filter { row in
             switch row["name"] as? String {
             case "statsdirect_workspace", "statsdirect_method_help": return true
             case "statsdirect_read_data": return workbook != nil
@@ -96,12 +112,13 @@ struct WorksheetAIRead: Codable, Equatable {
             case "statsdirect_workspace": tool["description"]="List only documents approved for this question, with worksheet headings and selections. No unapproved documents are exposed."
             case "statsdirect_read_document": tool["description"]="Read the approved, fixed report or script/output snapshot. Returns explicit bounds and truncation. Does not read other documents, run R or alter content."
             case "statsdirect_read_data" where worksheetAssist:
-                tool["description"]="Read cells from the approved workbook. Defaults to its selected or used range. Rows are 1-based worksheet numbers; columns and sheetIndex are 0-based. When the first row holds column names, each column's heading is returned as its title. Values preserve missing cells and their original text. At most 32 columns and 4,000 cells per read; never silently sampled. StatsDirect shows the user the ranges each reply read. No engine execution is available."
-            case "statsdirect_read_data": tool["description"]="Read cells from the approved workbook. Defaults to its selected or used range. Rows are 1-based worksheet numbers; columns and sheetIndex are 0-based. Values preserve missing cells and their original text. At most 32 columns and 4,000 cells per read; never silently sampled. No engine execution is available."
+                tool["description"]="Read cells from the approved workbook. Defaults to its selected or used range. Rows are 1-based worksheet numbers; columns and sheetIndex are 0-based. When the first row holds column names, each column's heading is returned as its title. Values preserve missing cells and their original text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. At most 32 columns and 4,000 cells per read; never silently sampled. StatsDirect shows the user the ranges each reply read. No engine execution is available."
+            case "statsdirect_read_data": tool["description"]="Read cells from the approved workbook. Defaults to its selected or used range. Rows are 1-based worksheet numbers; columns and sheetIndex are 0-based. Values preserve missing cells and their original text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. At most 32 columns and 4,000 cells per read; never silently sampled. No engine execution is available."
             default: break
             }
             return tool
         }
+        return worksheetReport == nil ? standard : standard + [ReportAIContext.worksheetAnalysisResultsTool]
     }
     func check() throws {
         try TutorPolicy.check(); try Task.checkCancellation()
@@ -112,14 +129,24 @@ struct WorksheetAIRead: Codable, Equatable {
         for doc in [script,report,workbook].compactMap({$0}) {
             guard viewer.documents.contains(where:{$0 === doc}) else { throw ChatGPTTutor.Failure(message:"A shared document was closed. Send again to choose the current context.") }
         }
+        if automaticExample, workbook?.isDistributedExample != true || workbook?.fileBusy != false {
+            throw ChatGPTTutor.Failure(message: "The example workbook is no longer available for automatic sharing.")
+        }
         if let workbook, workbook.gridVersion != version { throw ChatGPTTutor.Failure(message:"The workbook changed after confirmation. Send a new question to use its current contents.") }
+    }
+    // Check the edit flag and worksheet names in the same WebKit evaluation as the read, before a native state event arrives.
+    private var exampleReadGuard: String {
+        guard automaticExample else { return "" }
+        let names = (workbook?.distributedExampleSheetNames ?? []).map { viewer.jsString($0) }.joined(separator: ",")
+        return "if (grid.isWorkbookEdited?.() !== false || grid.matchesWorksheetNames?.([\(names)]) !== true) throw new Error('The example workbook has changed.'); "
     }
     func overview() async throws -> [String:Any] {
         try check(); var documents: [[String:Any]]=[]
         if let script { documents.append(["documentId":script.id,"title":script.title,"kind":"script","language":scriptSnapshot?["language"] as? String ?? "R","operation":script.operationName ?? ""]) }
         if let report { documents.append(["documentId":report.id,"title":reportSnapshot?["title"] as? String ?? String(report.title.prefix(200)),"kind":"report"]) }
         if let workbook {
-            let info=try await viewer.learningJavaScript(workbook,"window.statsDirectGrid.tutorInfo()")
+            let info=try await viewer.learningJavaScript(workbook,
+                "(() => { const grid = window.statsDirectGrid; \(exampleReadGuard)return grid.tutorInfo(); })()")
             try check()
             documents.append(["documentId":workbook.id,"title":workbook.title,"kind":"grid","worksheet":worksheetAssist ? Self.structure(info) : info])
         }
@@ -171,6 +198,36 @@ struct WorksheetAIRead: Codable, Equatable {
         reportSnapshot=snapshot
         return snapshot
     }
+    private func readWorksheetReport(_ arguments: [String:Any]) async throws -> [String:Any] {
+        let offset: Int
+        if let raw = arguments["offset"] {
+            guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  let integer = raw as? Int, integer >= 0 else {
+                throw ChatGPTTutor.Failure(message: "Choose a non-negative result offset.")
+            }
+            offset = integer
+        } else { offset = 0 }
+        guard let report = worksheetReport else {
+            throw ChatGPTTutor.Failure(message: "There is no approved report in front for this question.")
+        }
+        func checkReport() throws {
+            try check()
+            guard viewer.active === report, viewer.documents.contains(where: { $0 === report }),
+                  report.reportRevision == worksheetReportRevision else {
+                throw ChatGPTTutor.Failure(message: "The report in front has changed. Send your question again with the report you want to use in front.")
+            }
+        }
+        try checkReport()
+        guard worksheetReportAllowed?(report) == true else {
+            // Nothing of the report is read or sent. The pane ends the turn here and StatsDirect asks the user itself.
+            return ["state": "awaiting_permission",
+                    "message": "StatsDirect is asking the user whether you may read this report. Nothing was read. Stop and wait for their answer."]
+        }
+        let results = try await ReportAIContext.analysisResults(viewer: viewer, document: report, offset: offset)
+        try checkReport()
+        return results
+    }
+
     func call(_ name: String, _ arguments: [String:Any]) async throws -> [String:Any] {
         try check()
         guard let spec=tools.first(where:{$0["name"] as? String==name}),
@@ -179,6 +236,7 @@ struct WorksheetAIRead: Codable, Equatable {
               (schema["required"] as? [String] ?? []).allSatisfy({arguments[$0] != nil}) else { throw ChatGPTTutor.Failure(message:"This question does not allow that AI action.") }
         switch name {
         case "statsdirect_workspace": return try await overview()
+        case ReportAIContext.analysisResultsToolName: return try await readWorksheetReport(arguments)
         case "statsdirect_read_document":
             if let report, arguments["documentId"] as? String==report.id { return try await readReport() }
             guard let script, arguments["documentId"] as? String==script.id, let scriptSnapshot else { throw ChatGPTTutor.Failure(message:"That document was not approved for this question.") }
@@ -198,7 +256,8 @@ struct WorksheetAIRead: Codable, Equatable {
             // The sheet's used range comes from the same evaluation as the read, so the receipt's "part of the used range"
             // agrees with the cells read. Only `data` is returned to the provider; `used` stays here.
             let evaluated=try await viewer.learningJavaScript(workbook,"""
-                (() => { const grid = window.statsDirectGrid, data = grid.tutorData(\(json)), sheet = grid.tutorInfo().sheets[data.sheetIndex];
+                (() => { const grid = window.statsDirectGrid; \(exampleReadGuard)
+                  const data = grid.tutorData(\(json)), sheet = grid.tutorInfo().sheets[data.sheetIndex];
                   return {data, used: {firstDataRow: sheet.firstDataRow, lastDataRow: sheet.lastDataRow, columnCount: sheet.columnCount, columns: sheet.columns.map(c => c.index)},
                           headings: data.headerRow ? grid.aiHeadingCells(data.sheetIndex, data.columns.map(c => c.index)) : []}; })()
                 """)

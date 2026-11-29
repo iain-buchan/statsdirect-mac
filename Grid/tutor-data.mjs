@@ -31,6 +31,14 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   const firstRow=options.firstRow??Math.max(store.headerRow?2:1,selected.range?.first??(store.headerRow?2:1));
   let lastRow=options.lastRow??selected.range?.last;
   if(lastRow===undefined){lastRow=firstRow-1;for(const c of columns)lastRow=Math.max(lastRow,store.columnUsedRows(c));}
+  // Rows at the end of the request that are blank in every requested column are left out and reported, as on Windows
+  // (WorksheetContext.LearningRead, 5.3.24): a request that runs past the data otherwise brings rows of blanks, and each
+  // becomes NA in the R code written from the read. The 4,000 cell limit applies to the cells returned.
+  const requestedLast=lastRow;
+  if(Number.isInteger(firstRow)&&Number.isInteger(lastRow)&&firstRow>=1&&lastRow<=1048576&&lastRow>=firstRow){
+    lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow));
+    while(lastRow>firstRow&&columns.every(c=>store.get(c,lastRow-1)===''))lastRow--;
+  }
   if(!Number.isInteger(firstRow)||!Number.isInteger(lastRow)||firstRow<(store.headerRow?2:1)||lastRow<firstRow||lastRow>store.rows)throw Error('Choose a nonempty data range using worksheet row numbers (excluding column headings).');
   const rowCount=lastRow-firstRow+1;
   if(rowCount*columns.length>4000)throw Error('This range is too large for the tutor. Select or request at most 4,000 cells. It has not been sampled or truncated.');
@@ -43,5 +51,6 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   })}));
   if(characters>50000)throw Error('The selected text is too large for the tutor. Choose a smaller range.');
   const columnLabel=columns.map(c=>columnName(c)).join(', ');
-  return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}`,complete:true,hasErrors,hasStaleFormulas};
+  return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}`,complete:true,hasErrors,hasStaleFormulas,
+    ...(requestedLast>lastRow?{blankRowsOmitted:`Rows ${lastRow+1} to ${requestedLast} are blank in every requested column and were left out.`}:{})};
 }

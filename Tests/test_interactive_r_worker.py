@@ -338,6 +338,9 @@ try:
     check(first.suffix == '.svg' and svg_document(first).tag.endswith('svg'), 'plot attachment is real SVG XML with a vector viewBox')
     _, _, events = worker.execute('cat("unchanged plot\\n"); mean(1:4)')
     check(not [e for e in events if e['type'] == 'plot'], 'nonplot expressions do not duplicate the previous chart snapshot')
+    done, _, events = worker.execute('par(mar=c(4,4,1,1)); stopifnot(all(par("mar") == c(4,4,1,1)))')
+    check(done['status'] == 'ok' and not [e for e in events if e['type'] == 'plot'],
+          'graphics parameter changes without new drawing do not duplicate the previous SVG')
     _, _, events = worker.execute('abline(a=0, b=1, col="red")')
     next_plots = [e for e in events if e['type'] == 'plot']
     check(len(next_plots) == 1 and next_plots[0]['path'] != str(first) and hashlib.sha256(first.read_bytes()).hexdigest() == first_hash,

@@ -77,15 +77,25 @@ local({
         plot <- grDevices::recordPlot()
         if (is.null(plot[[1L]])) next
         # Page identity matters: two identical successive plots are two pages.
-        snapshot <- list(page = page_numbers[[key]], bytes = serialize(plot, NULL, version = 2L))
-        if (identical(last[[key]], snapshot)) next
+        page <- page_numbers[[key]]
+        recording <- serialize(plot, NULL, version = 2L)
+        previous <- last[[key]]
+        same_page <- identical(previous$page, page)
+        if (same_page && identical(previous$recording, recording)) next
         size <- grDevices::dev.size("in")
-        serial <<- serial + 1L
-        path <- file.path(directory, sprintf("console-plot-%06d.svg", serial))
+        candidate <- serial + 1L
+        path <- file.path(directory, sprintf("console-plot-%06d.svg", candidate))
         copied <- grDevices::dev.copy(svglite::svglite, file = path, width = size[1L], height = size[2L])
         grDevices::dev.off(copied)
         copied <- NULL
-        last[[key]] <<- snapshot
+        # A graphics-parameter call can change the recording without drawing on the page.
+        drawn <- unname(tools::md5sum(path))
+        last[[key]] <<- list(page = page, recording = recording, drawn = drawn)
+        if (same_page && !is.na(drawn) && identical(previous$drawn, drawn)) {
+          unlink(path)
+          next
+        }
+        serial <<- candidate
         pending <<- c(pending, path)
       }, error = function(e) message("Plot preview unavailable: ", conditionMessage(e)),
       finally = {

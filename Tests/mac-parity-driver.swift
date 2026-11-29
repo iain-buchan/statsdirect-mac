@@ -123,6 +123,8 @@ import PDFKit
         _=try await js(paired,"document.querySelector('.paired-inputs button[type=submit]').click()")
         try await wait("second repeat result") { report.reportEntries!.count==3 && paired.analysisJobID != nil && paired.completedJobID == nil }
         try check(report.reportEntries![1].body.contains("56.111111") && report.reportEntries!.last!.body.contains("57.222222"),"second batch run reads the newly selected edited data")
+        // The form draws its Cancel after the native side knows that the repeat waits for new input: wait for the button.
+        try await wait("the repeat form offers Cancel while it waits for new input") { try await yes(paired,"!!document.querySelector('.cancel button')") }
         _=try await js(paired,"document.querySelector('.cancel button').click()")
         try await wait { paired.analysisJobID == nil }
         try check(paired.analysisCancelled && report.reportEntries!.count==3,"cancelling the repeat ends the loop and retains the first report")

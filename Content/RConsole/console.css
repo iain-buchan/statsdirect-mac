@@ -2,13 +2,14 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
 body { display: flex; flex-direction: column; padding: 10px 14px 8px; }
-button, textarea { font: inherit; color: inherit; }
+button, textarea, select { font: inherit; color: inherit; }
 button { cursor: default; }
 .toolbar { overflow-x: auto; display: flex; align-items: center; flex-shrink: 0; gap: 4px; min-height: 42px; padding: 5px; border: 1px solid #cdd5d9; border-radius: 6px; background: #fff; }
 .toolbar button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex-shrink: 0; height: 30px; min-width: 30px; padding: 3px 7px; border: 1px solid transparent; border-radius: 4px; background: transparent; white-space: nowrap; font-size: 12px; }
 .toolbar button:hover:not(:disabled), .plot-actions button:hover { background: #edf4f1; border-color: #c9d5d2; }
-button:disabled { opacity: .4; }
-button:focus-visible { outline: 2px solid #23695f; outline-offset: 1px; }
+#report-run { max-width: 175px; height: 27px; flex-shrink: 0; font-size: 12px; }
+button:disabled, select:disabled { opacity: .4; }
+button:focus-visible, select:focus-visible { outline: 2px solid #23695f; outline-offset: 1px; }
 .toolbar button[aria-selected="true"] { background: #d5eae6; border-color: #37897b; color: #145d51; }
 .toolbar svg { height: 20px; width: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .toolbar .icon-button { width: 30px; padding: 4px; }

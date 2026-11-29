@@ -6,24 +6,27 @@ import Cocoa
 struct WorksheetAIState: Equatable {
     let sheet: Int
     let sheetName: String
+    let sheetNames: [String]
     let label: String
     let singleCell: Bool
     let hasData: Bool
     /// "First row has column names": it changes what a distribution card reads, so a change is a new state.
     let headerRow: Bool
 
-    init(sheet: Int, sheetName: String, label: String, singleCell: Bool, hasData: Bool, headerRow: Bool) {
-        self.sheet = sheet; self.sheetName = sheetName; self.label = label; self.singleCell = singleCell; self.hasData = hasData
+    init(sheet: Int, sheetName: String, sheetNames: [String], label: String, singleCell: Bool, hasData: Bool, headerRow: Bool) {
+        self.sheet = sheet; self.sheetName = sheetName; self.sheetNames = sheetNames
+        self.label = label; self.singleCell = singleCell; self.hasData = hasData
         self.headerRow = headerRow
     }
 
     /// The page's message or bridge result, checked as GridHost checks every grid message.
     init?(_ body: [String: Any]) {
         guard let sheet = body["sheet"] as? Int, let name = body["sheetName"] as? String, name.count <= 256,
+              let names = body["sheetNames"] as? [String], names.indices.contains(sheet), names[sheet] == name,
               let label = body["label"] as? String, label.count <= 200,
               let single = body["singleCell"] as? Bool, let hasData = body["hasData"] as? Bool,
               let headerRow = body["headerRow"] as? Bool else { return nil }
-        self.init(sheet: sheet, sheetName: name, label: label, singleCell: single, hasData: hasData, headerRow: headerRow)
+        self.init(sheet: sheet, sheetName: name, sheetNames: names, label: label, singleCell: single, hasData: hasData, headerRow: headerRow)
     }
 
     /// "Selection: Sheet 1!A1:B20" or "Current cell: Sheet 1!B3", as the Windows pane writes it; nil when nothing is selected.
@@ -32,13 +35,29 @@ struct WorksheetAIState: Equatable {
     }
 }
 
-/// A clarifying question with fixed answers, offered by the assistant through a local tool when the goal, the outcome
-/// scale or the study design is unclear. The wording matches the Windows card; choosing an answer sends its sentence.
+/// A fixed question from the bundled method-selection guide or the assistant.
 struct WorksheetAIClarification: Equatable {
-    struct Option: Equatable { let id: String; let label: String; let answer: String }
+    struct Option: Equatable {
+        let id: String
+        let label: String
+        let answer: String
+        var hint: String? = nil
+    }
     let dimension: String
     let question: String
     let options: [Option]
+    /// The report that StatsDirect's own question about reading its results is for; nil on every other card.
+    var reportID: String? = nil
+
+    /// StatsDirect's own question before AI Assist first reads a report's results (Windows ReportPermissionCard): one line
+    /// that names the report, with Yes and No. It is a card, drawn on this Mac and never sent, so the report's title does
+    /// not join the conversation.
+    @MainActor static func reportPermission(for report: Document) -> WorksheetAIClarification {
+        .init(dimension: "report", question: "May I read the report “\(report.title)”?", options: [
+            .init(id: "yes", label: "Yes", answer: "Yes, read the report."),
+            .init(id: "no", label: "No", answer: "No, do not read the report.")
+        ], reportID: report.id)
+    }
 
     static let tool = "statsdirect_clarify_worksheet_analysis"
     static var definition: [String: Any] {
@@ -49,20 +68,32 @@ struct WorksheetAIClarification: Equatable {
     static func make(_ dimension: String) -> WorksheetAIClarification? {
         switch dimension {
         case "goal":
-            return .init(dimension: dimension, question: "What would you like to find out?", options: [
-                .init(id: "means", label: "Compare means", answer: "I want to compare means."),
-                .init(id: "ordered", label: "Compare ordered scores", answer: "I want to compare ordered scores or relative ordering."),
-                .init(id: "proportions", label: "Compare proportions", answer: "I want to compare proportions."),
-                .init(id: "association", label: "Assess association", answer: "I want to assess an association between variables."),
-                .init(id: "agreement", label: "Assess agreement", answer: "I want to assess agreement between measurements."),
-                .init(id: "unsure", label: "I’m not sure", answer: "I am not sure what comparison best answers my question. Help me work it out.")])
+            return .init(dimension: dimension, question: "What sort of investigation are you tackling?", options: [
+                .init(id: "independent", label: "Comparison of two independent groups",
+                      answer: "My investigation is a comparison of two independent groups.",
+                      hint: "e.g. Birth weights of babies from a group of Asian mothers compared with those from a group of European mothers."),
+                .init(id: "within", label: "Comparison of response of a group under different conditions",
+                      answer: "My investigation is a comparison of response of a group under different conditions.",
+                      hint: "e.g. Lying diastolic blood pressure in a group of subjects when they took drug X compared with when they took drug Y."),
+                .init(id: "association", label: "Relationship between two variables measured on the same group",
+                      answer: "My investigation is the relationship between two variables measured on the same group.",
+                      hint: "e.g. Age vs. serum creatinine in a group of patients with rheumatoid disease."),
+                .init(id: "agreement", label: "Assess agreement", answer: "I want to assess agreement between measurements.",
+                      hint: "e.g. Two methods or two observers measuring the same subjects."),
+                .init(id: "unsure", label: "I’m not sure", answer: "I am not sure what sort of investigation this is. Help me work it out.")])
         case "scale":
-            return .init(dimension: dimension, question: "How was the outcome measured?", options: [
-                .init(id: "quantitative", label: "Numeric measurement", answer: "My outcome is a quantitative measurement."),
-                .init(id: "ordinal", label: "Ordered score or category", answer: "My outcome is an ordered score or category."),
-                .init(id: "binary", label: "Two categories", answer: "My outcome has two categories."),
-                .init(id: "nominal", label: "Unordered categories", answer: "My outcome has more than two unordered categories."),
-                .init(id: "unsure", label: "I’m not sure", answer: "I am not sure of the outcome scale. Help me identify it.")])
+            return .init(dimension: dimension, question: "Select a measurement scale", options: [
+                .init(id: "interval", label: "Interval or ratio", answer: "My outcome is measured on an interval or ratio scale.",
+                      hint: "An interval scale is a scale with a fixed and defined interval e.g. temperature in degrees Celsius. Ratio scales possess all properties of interval scales plus an absolute zero point e.g. temperature in degrees Kelvin."),
+                .init(id: "ordinal", label: "Ordinal", answer: "My outcome is measured on an ordinal scale.",
+                      hint: "Scale for ordering subjects from low to high with any ties attributed to lack of measurement sensitivity e.g. pain score from a questionnaire."),
+                .init(id: "nominal-ordered", label: "Nominal with order", answer: "My outcome is measured on a nominal scale with order.",
+                      hint: "Scale for grouping into categories with order e.g. mild, moderate or severe. This can be difficult to separate from ordinal."),
+                .init(id: "nominal", label: "Nominal without order", answer: "My outcome is measured on a nominal scale without order.",
+                      hint: "Scale for grouping into unique categories e.g. blood group."),
+                .init(id: "dichotomous", label: "Dichotomous", answer: "My outcome is dichotomous.",
+                      hint: "As for nominal but two categories only e.g. surgery / no surgery."),
+                .init(id: "unsure", label: "I’m not sure", answer: "I am not sure of the measurement scale. Help me identify it.")])
         case "design":
             return .init(dimension: dimension, question: "How were the observations collected?", options: [
                 .init(id: "paired", label: "Matched observations", answer: "The measurements are matched on the same people or units."),
@@ -74,10 +105,8 @@ struct WorksheetAIClarification: Equatable {
     }
 }
 
-/// The distribution decision cards of Windows 5.3.22, offered by the assistant through a local tool: the study-design
-/// question, then the card for paired or independent interval measurements, which checks the two selected columns on
-/// this Mac. The engine computes every line of a check (statsdirect_measurement_check); the fixed wording is the Windows
-/// cards' (Learning/conversation.mjs). Nothing on a card is sent to the provider.
+/// The size and distribution cards use the engine's local check of the selected columns. Only the card's presentation
+/// and choices are derived here, following the Windows worksheet decision cards. The evidence stays on this Mac.
 struct WorksheetAIDistribution {
     enum Kind: String { case choose, paired = "paired-interval", independent = "independent-interval" }
 
@@ -89,6 +118,8 @@ struct WorksheetAIDistribution {
         let diagnostics: [String]
         let suggestedBranch: String?
         let recommendation: String?
+        let equalSampleCount: Int?
+        let normality: String?
         /// Each branch's operation and Windows' advice for it; the feedback for a branch of the other size.
         let methods: [String: String]
         let advice: [String: String]
@@ -99,19 +130,76 @@ struct WorksheetAIDistribution {
                   let canCheck = reply["canCheck"] as? Bool, let methods = reply["methods"] as? [String: String],
                   let advice = reply["advice"] as? [String: String] else { return nil }
             self.sizeKnown = sizeKnown; self.canCheck = canCheck; self.methods = methods; self.advice = advice
-            largeSample = reply["largeSample"] as? Bool
-            diagnostics = reply["diagnostics"] as? [String] ?? []
+            let large = reply["largeSample"] as? Bool
+            largeSample = large
+            var lines = reply["diagnostics"] as? [String] ?? []
+            let values = reply["values"] as? [String: Any]
             suggestedBranch = reply["suggestedBranch"] as? String
-            recommendation = reply["recommendation"] as? String
+            if kind == .paired, let values, let count = values["count"] as? Int {
+                recommendation = Self.pairedVerdict(values, count: count, large: large == true)
+                if count >= 3, values["hasVariation"] as? Bool == true, large == false, values["w"] as? Double == nil,
+                   let summary = lines.first {
+                    lines[0] = summary.replacingOccurrences(
+                        of: "Shapiro–Wilk needs at least three finite differences with some variation.",
+                        with: "Shapiro–Wilk could not be calculated for these differences.")
+                }
+            } else {
+                recommendation = nil
+            }
+            diagnostics = lines
+            let first = values?["first"] as? [String: Any], second = values?["second"] as? [String: Any]
+            if let count = first?["count"] as? Int, count > 0, count == second?["count"] as? Int {
+                equalSampleCount = count
+            } else {
+                equalSampleCount = nil
+            }
+            normality = Self.independentVerdict(first?["p"] as? Double, second?["p"] as? Double)
             conflict = reply["conflict"] as? String
+        }
+
+        private static func independentVerdict(_ firstP: Double?, _ secondP: Double?) -> String? {
+            switch (firstP.map { $0 < 0.05 }, secondP.map { $0 < 0.05 }) {
+            case (nil, nil): return nil
+            case (true?, true?): return "Evidence against a normal distribution in both columns."
+            case (true?, false?): return "Evidence against a normal distribution in column 1 only."
+            case (false?, true?): return "Evidence against a normal distribution in column 2 only."
+            case (false?, false?): return "No evidence against a normal distribution in either column."
+            case (let first?, nil): return (first ? "Evidence" : "No evidence") + " against a normal distribution in column 1. No result for column 2."
+            case (nil, let second?): return (second ? "Evidence" : "No evidence") + " against a normal distribution in column 2. No result for column 1."
+            }
+        }
+
+        private static func pairedVerdict(_ values: [String: Any], count: Int, large: Bool) -> String {
+            if count < 3 { return "Too few complete pairs to assess the distribution." }
+            if values["hasVariation"] as? Bool != true { return "All the differences are the same, so there is no variation to test." }
+            let outlier = values["hasPotentialOutlier"] as? Bool == true
+            let skew = values["hasSkewSignal"] as? Bool == true
+            let symmetry = "Wilcoxon signed ranks assumes roughly symmetric differences."
+            if large {
+                let shape = values["shape"] as? [String: Any]
+                let heavy = shape?["hasHeavyTails"] as? Bool == true
+                let signals = [(outlier, "far-out differences"), (skew, "pronounced skew"), (heavy, "heavy tails")]
+                    .compactMap { present, label in present ? label : nil }
+                if signals.isEmpty { return "The shape checks found no substantial departure from a normal distribution." }
+                return "The shape checks flagged " + signals.joined(separator: ", ") + "." + (skew ? " " + symmetry : "")
+            }
+            if outlier { return "The box-plot check flagged an unusually distant difference." }
+            if skew { return "The skewness check flagged an uneven shape. " + symmetry }
+            guard let p = values["p"] as? Double else { return "The normality check could not assess these differences." }
+            return (p < 0.05 ? "Evidence" : "No evidence") + " against a normal distribution of the differences."
         }
     }
 
     let kind: Kind
     var check: Check?
     var feedback: String?
+    var confirmedIndependent: Bool
 
-    init(kind: Kind, check: Check? = nil) { self.kind = kind; self.check = check }
+    init(kind: Kind, check: Check? = nil, confirmedIndependent: Bool = false) {
+        self.kind = kind
+        self.check = check
+        self.confirmedIndependent = confirmedIndependent
+    }
 
     static let tool = "statsdirect_choose_worksheet_t_test"
     /// Windows' guidance-only answer to any refusal of the card's tool (ChatGPTTutor.cs:369), which says nothing about the workbook.
@@ -132,37 +220,51 @@ struct WorksheetAIDistribution {
 
     var question: String? { kind == .choose ? "Were these measurements taken from the same people or units?" : nil }
 
-    /// The paragraphs before the recommendation, in Windows' order: the check's lines, the question for a size not yet
-    /// known, and, when the check makes no recommendation, the questions about the distribution.
+    var pairingQuestion: String? {
+        guard kind == .independent, !confirmedIndependent, let count = check?.equalSampleCount else { return nil }
+        return "Both columns hold \(count) observation\(count == 1 ? "" : "s"). Are you sure these are independent groups and not paired measurements on the same people or units?"
+    }
+
+    /// Results precede the choice. Equal-size samples first ask whether the comparison is paired.
     var lines: [String] {
-        guard kind != .choose, let check else { return [] }
-        let paired = kind == .paired
+        guard let check else { return [] }
         var lines = check.diagnostics
-        if !check.sizeKnown && check.diagnostics.isEmpty {
-            lines.append(paired ? "How many complete pairs are there?" : "How many observations are there in each group?")
+        if !check.sizeKnown && lines.isEmpty {
+            lines.append(kind == .paired ? "How many complete pairs are there?" : "How many observations are there in each group?")
         }
-        if check.recommendation == nil {
-            lines.append(paired ? "How are the within-pair differences distributed?" : "How are the observations distributed within each group?")
-            lines.append("Look at the shape and any influential points. A large Shapiro–Wilk P value is inconclusive.")
+        if pairingQuestion == nil, check.recommendation == nil {
+            if let normality = check.normality { lines.append(normality) }
+            lines.append("Select one:")
         }
         return lines
     }
 
-    /// The choices in Windows' order, with their titles; the suggested branch's title begins "Suggested · ".
+    var plotAdvice: String? {
+        guard let check, pairingQuestion == nil else { return nil }
+        if check.diagnostics.isEmpty { return "Look at plots of the data before you choose." }
+        return kind == .paired ? "Also look at a plot of the differences." : "Also look at plots of the data."
+    }
+
+    /// Offer only choices that fit the counts. Non-normal inference remains available for large samples.
     var buttons: [(choice: String, title: String)] {
         guard kind != .choose else { return [("paired", "Same people or units"), ("independent", "Separate groups")] }
         guard let check else { return [] }
+        if pairingQuestion != nil { return [("check", "Yes, independent groups"), ("paired", "No, they are paired")] }
         let paired = kind == .paired
         var buttons: [(choice: String, title: String)] = []
-        if check.canCheck {
-            buttons.append(("check", paired ? "Check selected pairs" : check.diagnostics.isEmpty ? "Check two sample columns" : "Use these as separate samples"))
+        if check.canCheck { buttons.append(("check", paired ? "Check selected pairs" : "Check two sample columns")) }
+        if check.largeSample != false { buttons.append(("large", "Large sample (n > 100)")) }
+        if check.largeSample != true {
+            buttons.append(("normal", "Small to medium sample from a normal distribution"))
+            buttons.append(("non-normal", "Small to medium sample from a non-normal distribution"))
+        } else {
+            buttons.append(("non-normal", paired ? "Non-normal differences" : "Non-normal distributions within groups"))
         }
-        buttons += [("large", paired ? "Large sample (more than 100 complete pairs)" : "Large samples (more than 100 in each group)"),
-                    ("normal", paired ? "Small or medium · Approximately normal differences" : "Small or medium · Approximately normal within groups"),
-                    ("non-normal", paired ? "Non-normal differences" : "Non-normal distributions within groups"),
-                    ("back", "Change design")]
+        buttons.append(("back", "Change design"))
         return buttons.map { $0.choice == check.suggestedBranch ? (choice: $0.choice, title: "Suggested · " + $0.title) : $0 }
     }
+
+    static let branches = ["large", "normal", "non-normal"]
 }
 
 /// A button that can wrap its title to the width it is given instead of widening the pane, as the buttons of Windows' page
@@ -171,7 +273,7 @@ class WorksheetAIWrappingButton: NSButton {
     var wrapsTitle = false {
         didSet {
             guard wrapsTitle else { return }
-            bezelStyle = .flexiblePush
+            if !(self is WorksheetAIWrappingCheckbox) { bezelStyle = .flexiblePush }
             cell?.wraps = true
             cell?.lineBreakMode = .byWordWrapping
             setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -196,6 +298,10 @@ class WorksheetAIWrappingButton: NSButton {
     }
 }
 
+/// A check box whose title wraps to the pane's width: the sharing panel's confirmations are sentences, and the first names
+/// the workbook.
+final class WorksheetAIWrappingCheckbox: WorksheetAIWrappingButton {}
+
 /// An answer button on the clarification or distribution card. It belongs to the card it was drawn for: a selection
 /// change, an edit or a new card retires the token, so a click that arrives late is refused rather than sent.
 final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
@@ -215,14 +321,31 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         var generation = UUID().uuidString
         var messages: [[String: String]] = []
         var draft = ""
-        var share = false
-        var confirmed = false
+        // Turning the workbook's sharing off, or clearing its confirmation, forgets the reports the user allowed.
+        var share = false { didSet { if !share { reportsAllowed.removeAll() } } }
+        var confirmed = false { didSet { if !confirmed { reportsAllowed.removeAll() } } }
+        /// The reports whose analysis results the user has said AI Assist may read, by document ID. A new conversation
+        /// starts without any, so that StatsDirect asks again.
+        var reportsAllowed: Set<String> = []
+        var sendCurrentQuestionOnly = false
+        var hasSharedWorkbook = false
+        var clarificationGoal: String?
+        var mayAutoShareExample = true
+        /// The bundled example was approved by the app for this conversation.
+        var exampleShared = false
+
+        var scope: ChatGPTTutor.WorksheetScope {
+            if confirmed { return .workbook }
+            return sendCurrentQuestionOnly || hasSharedWorkbook ? .questionOnly : .conversation
+        }
     }
     /// What one question staged through its tools, one card at most, as on Windows; shown only if its reply completes.
     private final class RequestState {
         var clarification: WorksheetAIClarification?
         var distribution: WorksheetAIDistribution.Kind?
         var waiting: Bool { clarification != nil || distribution != nil }
+        /// The report the assistant asked to read before the user had allowed it: the turn ends on StatsDirect's question.
+        var reportToAsk: Document?
     }
     /// The distribution card a method offer was chosen from: the branch, the selection the card was read for and the
     /// token it was drawn with. Change sample choice returns to it; any other end of the offer retires it.
@@ -241,24 +364,27 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
 
     static let guidanceQuestion = "Help me choose a statistical method."
     static let stoppedBeforeText = "[Reply stopped before any text.]"
+    /// Windows' texts around the question about a report (ScriptAIPane.WorksheetAnalysis.cs:267-268).
+    static let reportNotReadReply = "I have not read the report."
+    static let worksheetReadBeforeReportNote = "I have read the worksheet cells listed under Data used."
     static let noReply = "[No reply was received.]"
 
     unowned let viewer: Viewer
     let view = NSView()
     let transcript: AIConversationView
     let input = AIComposerInput()
-    let share = NSButton(checkboxWithTitle: "Share workbook data", target: nil, action: nil)
-    let confirm = NSButton(checkboxWithTitle: "I have checked for person-identifiable data.", target: nil, action: nil)
-    let sendButton = NSButton(title: "Send question only", target: nil, action: nil)
+    /// Windows' wording (ScriptAIPane.cs, the worksheet pane): the workbook's name follows in plain parentheses (updateControls).
+    static let shareTitle = "Share open workbook data"
+    let share = WorksheetAIWrappingCheckbox(checkboxWithTitle: WorksheetAIPane.shareTitle, target: nil, action: nil)
+    let confirm = WorksheetAIWrappingCheckbox(checkboxWithTitle: "I confirm this workbook does not contain person identifiable information.", target: nil, action: nil)
+    let questionOnly = WorksheetAIWrappingCheckbox(checkboxWithTitle: "Send only the current question", target: nil, action: nil)
+    let sendButton = NSButton(title: "Send without workbook", target: nil, action: nil)
     let stopButton = NSButton(title: "Stop", target: nil, action: nil)
     let replyActivity = NSTextField(labelWithString: "Reply in progress…")
     let selectionLabel = NSTextField(wrappingLabelWithString: "")
-    let chooseMethod = NSButton(title: "Choose a method", target: nil, action: nil)
+    let chooseMethod = NSButton(title: "Browse methods", target: nil, action: nil)
     let helpChoose = NSButton(title: "Help me choose a method", target: nil, action: nil)
-    let openExample = NSButton(title: "Open example workbook", target: nil, action: nil)
-    let workbookHelp = NSButton(title: "Workbook help", target: nil, action: nil)
     let guidance = NSStackView()
-    private let emptyRow = NSStackView()
     private let compareRow = NSStackView()
     private let clarifyBox = NSStackView()
     private let distributionBox = NSStackView()
@@ -266,7 +392,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private let workbookLabel = NSTextField(wrappingLabelWithString: "")
     let sharingButton = NSButton(title: "Sharing options", target: nil, action: nil)
     private let sharingPanel = NSStackView()
-    private let questionOnlyHint = NSTextField(wrappingLabelWithString: "Include the full question each time. Earlier messages aren’t sent.")
+    private let conversationHint = NSTextField(wrappingLabelWithString: "")
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let methods = NSStackView()
     private let horizontalInset: CGFloat = 10
@@ -316,6 +442,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     /// is accepted only while the live grid still matches it; until it has been read, clicks are refused.
     private(set) var guidanceFingerprint: String?
     private var renderedEmpty = false
+    private var renderedStarters = false
+    private var checkingAccountOnOpen = false
     private var expanded = true
     private(set) var visible = false
     private var width: CGFloat = 460
@@ -350,9 +478,10 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         selectionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         selectionLabel.textColor = .secondaryLabelColor
         selectionLabel.isHidden = true
-        let warning = NSTextField(wrappingLabelWithString: "Share the named workbook with ChatGPT only after removing names, dates of birth, patient IDs and identifying free text.")
+        let warning = NSTextField(wrappingLabelWithString: "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text.")
+        for box in [share, confirm, questionOnly] { box.wrapsTitle = true }
         warning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        for control in [warning, share, confirm] { sharingPanel.addArrangedSubview(control) }
+        for control in [warning, share, confirm, questionOnly] { sharingPanel.addArrangedSubview(control) }
         sharingPanel.orientation = .vertical
         sharingPanel.alignment = .leading
         sharingPanel.spacing = 5
@@ -410,20 +539,12 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         methods.spacing = 3
         methods.detachesHiddenViews = true
 
-        // The choices below the conversation: an empty workbook's two starting points, the general guidance and the
-        // method list for a workbook with data, or the card the assistant offered: its clarifying question with fixed
-        // answers, or a distribution card.
-        openExample.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-open-example")
-        workbookHelp.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-workbook-help")
+        // The native choices below the conversation are for a workbook with data. Blank-workbook starters are
+        // part of the conversation page, alongside its welcome text.
         helpChoose.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-help-choose")
         chooseMethod.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-choose-method")
-        openExample.setAccessibilityHelp("Opens the bundled example workbook in a new tab.")
-        workbookHelp.setAccessibilityHelp("Opens the Help topic about workbooks.")
         helpChoose.setAccessibilityHelp("Asks AI Assist to help choose a statistical method.")
         chooseMethod.setAccessibilityHelp("Lists the StatsDirect methods to choose from locally.")
-        for button in [openExample, workbookHelp] { emptyRow.addArrangedSubview(button) }
-        emptyRow.orientation = .horizontal
-        emptyRow.spacing = 6
         // Both method choices need their full title at the minimum pane width.
         for button in [helpChoose, chooseMethod] { compareRow.addArrangedSubview(button) }
         compareRow.orientation = .vertical
@@ -445,7 +566,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         guidance.alignment = .leading
         guidance.spacing = 4
         guidance.detachesHiddenViews = true
-        for part in [emptyRow, compareRow, clarifyBox, distributionBox] {
+        for part in [compareRow, clarifyBox, distributionBox] {
             part.isHidden = true
             guidance.addArrangedSubview(part)
             part.widthAnchor.constraint(equalTo: guidance.widthAnchor).isActive = true
@@ -457,12 +578,12 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         notice.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-notice")
         notice.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         notice.textColor = .secondaryLabelColor
-        questionOnlyHint.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-question-only-hint")
-        questionOnlyHint.font = notice.font
-        questionOnlyHint.textColor = .secondaryLabelColor
+        conversationHint.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-conversation-hint")
+        conversationHint.font = notice.font
+        conversationHint.textColor = .secondaryLabelColor
         let history = transcript.view
         let stack = NSStackView(views: [header, workbookLabel, selectionLabel, offerPanel, connection, sharingButton, sharingPanel,
-                                       questionOnlyHint, composer, actions, notice, history, guidance, methods, openCode])
+                                       conversationHint, composer, actions, notice, history, guidance, methods, openCode])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 7
@@ -485,7 +606,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                                                name: NSView.frameDidChangeNotification, object: content)
         scroller.documentView = content
         view.addSubview(scroller)
-        for item in [header, workbookLabel, selectionLabel, offerPanel, sharingPanel, questionOnlyHint, composer, notice, history, guidance, methods] {
+        for item in [header, workbookLabel, selectionLabel, offerPanel, sharingPanel, conversationHint, composer, notice, history, guidance, methods] {
             item.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         warning.widthAnchor.constraint(equalTo: sharingPanel.widthAnchor).isActive = true
@@ -511,26 +632,29 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             composer.heightAnchor.constraint(equalToConstant: 68),
             history.heightAnchor.constraint(greaterThanOrEqualToConstant: 90)
         ])
-        for item in [workbookLabel, selectionLabel, warning, offerLabel, offerDetails, questionOnlyHint, notice] {
+        for item in [workbookLabel, selectionLabel, warning, offerLabel, offerDetails, conversationHint, notice] {
             item.setContentCompressionResistancePriority(.required, for: .vertical)
         }
         history.setContentHuggingPriority(.defaultLow, for: .vertical)
+        connection.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-connection")
         connection.target = self; connection.action = #selector(connect)
         sharingButton.target = self; sharingButton.action = #selector(toggleSharingOptions)
         share.target = self; share.action = #selector(sharingChanged)
         confirm.target = self; confirm.action = #selector(sharingChanged)
+        questionOnly.target = self; questionOnly.action = #selector(sharingChanged)
         sendButton.target = self; sendButton.action = #selector(send)
         stopButton.target = self; stopButton.action = #selector(stop)
         chooseMethod.target = self; chooseMethod.action = #selector(chooseLocalMethod)
         helpChoose.target = self; helpChoose.action = #selector(askForGuidance)
-        openExample.target = self; openExample.action = #selector(openExampleWorkbook)
-        workbookHelp.target = self; workbookHelp.action = #selector(openWorkbookHelp)
         openCode.target = self; openCode.action = #selector(openLastCode)
         transcript.openR = { [weak self] generation, message, block, shown in
             self?.openReply(generation, message, block, shown)
         }
         transcript.copyCode = { [weak self] generation, message, code in
             self?.copyReply(generation, message, code) ?? false
+        }
+        transcript.worksheetStarter = { [weak self] generation, starter in
+            self?.chooseWorkbookStarter(starter, generation: generation)
         }
         updateControls()
     }
@@ -554,8 +678,14 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         if reopened { worksheetStateChanged(doc) }
         refreshWorksheetState(doc)
         viewer.window.makeFirstResponder(input)
+        if reopened, canShowWorkbookStarters { reveal(transcript.view) }
+        guard !checkingAccountOnOpen else { return }
+        checkingAccountOnOpen = true
+        updateControls()
         Task { @MainActor [weak self] in
-            guard let self, !TutorPolicy.disabled else { return }
+            guard let self else { return }
+            defer { checkingAccountOnOpen = false; updateControls() }
+            guard !TutorPolicy.disabled else { return }
             do { try await viewer.chatGPTTutor.refreshAccount() }
             catch { if visible { showNotice(error.localizedDescription) } }
         }
@@ -579,10 +709,24 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         cardFocus = false
         clarification = nil
         distribution = nil
-        if conversations[id] == nil { conversations[id] = Conversation() }
+        var opening = ""
+        if conversations[id] == nil {
+            let chat = Conversation()
+            // The example workbook as distributed holds the published example data only, so its conversation starts with
+            // sharing on and confirmed, as on Windows (ScriptAIPane.cs Open). A change to the workbook withdraws that
+            // (reviewExampleSharing).
+            if !TutorPolicy.disabled, viewer.documents.first(where: { $0.id == id })?.isDistributedExample == true {
+                chat.share = true
+                chat.confirmed = true
+                chat.exampleShared = true
+                opening = Self.exampleSharedNotice
+            }
+            conversations[id] = chat
+        }
+        if reviewExampleSharing(announce: false) { opening = Self.exampleChangedNotice }
         input.string = conversation?.draft ?? ""
         expanded = conversation?.confirmed != true
-        showNotice("")
+        showNotice(opening)
         if let doc = workbook, doc.aiWorksheet == nil { refreshWorksheetState(doc) }
         render()
     }
@@ -607,7 +751,55 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
 
     /// The grid page reported a new selection, an edit, a load, a sheet switch or a change of "First row has column
     /// names" (GridHost "aiWorksheet").
+    static let exampleSharedNotice = "The example workbook is shared, because it holds example data only."
+    static let exampleChangedNotice = "The example workbook has changed, so its sharing is off. Check its data and confirm sharing again."
+
+    /// Ends the automatic sharing of an example workbook that is no longer as distributed, as Windows' ReviewExampleSharing
+    /// does. Sharing it again then takes the user's own confirmation, as for any workbook. Returns whether the sharing of
+    /// the conversation shown ended. While the pane is hidden that conversation waits: nothing is sent from a hidden pane,
+    /// and shown again it says why its sharing is off.
+    @discardableResult
+    private func reviewExampleSharing(announce: Bool = true) -> Bool {
+        var currentEnded = false
+        for (id, chat) in conversations where chat.exampleShared {
+            if viewer.documents.first(where: { $0.id == id })?.isDistributedExample == true { continue }
+            let current = id == workbookID
+            if current, !visible { continue }
+            chat.mayAutoShareExample = false
+            chat.exampleShared = false
+            chat.share = false
+            chat.confirmed = false
+            guard current else { continue }
+            currentEnded = true
+            guard announce else { continue }
+            stop()
+            cancelAnalysis()
+            clarification = nil
+            distribution = nil
+            expanded = true
+            showNotice(Self.exampleChangedNotice)
+            render()
+        }
+        return currentEnded
+    }
+
+    /// A workbook is known to be the distributed example only once its file has been checked, which is after AI Assist, if
+    /// shown, has followed the new document and started its conversation. A conversation not yet used takes the example's
+    /// sharing then.
+    func exampleWorkbookOpened(_ doc: Document) {
+        guard !TutorPolicy.disabled, doc.isDistributedExample, let chat = conversations[doc.id], chat.mayAutoShareExample,
+              chat.messages.isEmpty, !chat.share, !chat.sendCurrentQuestionOnly else { return }
+        chat.share = true
+        chat.confirmed = true
+        chat.exampleShared = true
+        guard doc.id == workbookID else { return }
+        expanded = false
+        showNotice(Self.exampleSharedNotice)
+        updateControls()
+    }
+
     func worksheetStateChanged(_ doc: Document) {
+        reviewExampleSharing()
         guard visible, doc.id == workbookID else { return }
         // A card belongs to the selection and contents it was drawn for: a late click on its previous buttons is
         // refused, and the card is drawn again with a new token (an interval card once it has been read again, unless
@@ -621,8 +813,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     /// A new token for the current card, with the live selection it belongs to read from the grid. An interval card is
     /// read again, as Windows reads it on every selection or content change: only the newest reading is drawn, with a
     /// token of its own, so a click on the card as it stood before is refused. An interval card already read for the live
-    /// selection stays as it is, with its token, its feedback and its confirmation of separate samples (Windows
-    /// WithCurrentWorksheetSelection, ScriptAIPane.WorksheetAnalysis.cs:296). `changed`: the caller knows the live
+    /// selection stays as it is, with its token, its feedback and its confirmation of equal-sized independent groups (Windows
+    /// WithCurrentWorksheetSelection, ScriptAIPane.WorksheetAnalysis.cs). `changed`: the caller knows the live
     /// selection is not the one the card was read for.
     private func issueGuidanceToken(changed: Bool = false) {
         if !changed, let doc = workbook, let shown = distribution, shown.workbookID == doc.id, shown.card.kind != .choose,
@@ -648,7 +840,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                       self.workbookID == doc.id, self.distribution?.workbookID == doc.id, self.distribution?.card.kind == kind else { return }
                 switch read {
                 case .read(let check, let fingerprint):
-                    // A new reading clears any feedback, and an independent card's confirmation of separate samples.
+                    // A different selection clears feedback and any confirmation of equal-sized independent groups.
                     self.distribution = (WorksheetAIDistribution(kind: kind, check: check), doc.id)
                     self.guidanceToken = UUID().uuidString
                     self.guidanceFingerprint = fingerprint
@@ -712,21 +904,23 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         var fingerprint = page?["fingerprint"] as? String
         if page == nil { fingerprint = await selectionFingerprint(doc) }
         do {
-            return .read(try await measurementCheck(kind, read: read, separateSamples: confirm), fingerprint: fingerprint)
+            return .read(try await measurementCheck(kind, read: read), fingerprint: fingerprint)
         } catch {
             if confirm || read == nil { return .refused(error.localizedDescription) }
             // A reading the engine could not check leaves the card unread, as an unreadable selection does.
-            guard let check = try? await measurementCheck(kind, read: nil, separateSamples: false) else { return .refused(error.localizedDescription) }
+            guard let check = try? await measurementCheck(kind, read: nil) else { return .refused(error.localizedDescription) }
             return .read(check, fingerprint: fingerprint)
         }
     }
 
     /// The engine's card for a reading (statsdirect_measurement_check), its numbers in the user's format as the calculator
     /// gives them (main.swift), computed off the main thread. `read` nil is a selection that could not be read.
-    private func measurementCheck(_ kind: WorksheetAIDistribution.Kind, read: [String: Any]?, separateSamples: Bool) async throws -> WorksheetAIDistribution.Check {
+    private func measurementCheck(_ kind: WorksheetAIDistribution.Kind, read: [String: Any]?) async throws -> WorksheetAIDistribution.Check {
         let culture = Locale.current.identifier.components(separatedBy: "@")[0].replacingOccurrences(of: "_", with: "-")
+        // The pinned engine uses this argument to calculate sizes as independent samples. The pane asks about pairing
+        // only when the counts match, using the engine's counts to validate both the sample size and the design choice.
         let request: [String: Any] = ["design": kind == .paired ? "paired" : "independent", "culture": culture,
-                                      "separateSamples": separateSamples, "read": read ?? NSNull()]
+                                      "separateSamples": kind == .independent, "read": read ?? NSNull()]
         // JSONSerialization would end the app on a number JSON cannot hold; the page sends only finite ones.
         guard JSONSerialization.isValidJSONObject(request) else { throw ChatGPTTutor.Failure(message: "The worksheet could not be read. Try again.") }
         let reply = try await withCheckedThrowingContinuation { continuation in
@@ -799,7 +993,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let width = max(0, content.bounds.width - 2 * horizontalInset)
         guard width != availableChoiceWidth else { return }
         availableChoiceWidth = width
-        for stack in [methods, distributionBox] {
+        for stack in [methods, clarifyBox, distributionBox, sharingPanel] {
             for case let button as WorksheetAIWrappingButton in stack.arrangedSubviews {
                 button.availableTitleWidth = width
             }
@@ -820,8 +1014,16 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     }
 
     @objc private func connect() {
+        guard !waitingForChatGPT else { return }
         if let workbook { viewer.configureLearningAI(workbook) }
     }
+
+    /// A saved account is being looked up and none is known yet. A later check of a known account (each send makes one)
+    /// changes nothing the user can see.
+    private var waitingForChatGPT: Bool {
+        viewer.chatGPTTutor.account == nil && (checkingAccountOnOpen || viewer.chatGPTTutor.isCheckingAccount)
+    }
+    static let startingNotice = "Connecting to ChatGPT… Your draft is kept here."
 
     @objc private func toggleSharingOptions() {
         expanded.toggle()
@@ -830,12 +1032,21 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
 
     @objc private func sharingChanged() {
         guard let chat = conversation, !isBusy else { return }
+        let previousScope = chat.scope
+        // The user's own choice replaces automatic approval.
+        chat.mayAutoShareExample = false
+        chat.exampleShared = false
         chat.share = share.state == .on
         chat.confirmed = chat.share && confirm.state == .on
+        chat.sendCurrentQuestionOnly = questionOnly.state == .on
         if chat.confirmed { expanded = false }
-        // A clarifying question needs the conversation it came from, which only a shared workbook sends. The notice goes with
-        // it, as Windows' ScopeChanged clears the status line with the worksheet action (ScriptAIPane.cs:274-281).
-        if !chat.confirmed, clarification?.workbookID == workbookID { clarification = nil; showNotice(""); render() }
+        if notice.stringValue == Self.exampleSharedNotice { showNotice("") }
+        // A clarification belongs to the scope in which it was asked.
+        if chat.scope != previousScope, clarification?.workbookID == workbookID {
+            clarification = nil
+            showNotice("")
+            render()
+        }
         updateControls()
     }
 
@@ -847,6 +1058,18 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         distribution = nil
         chat.generation = UUID().uuidString
         chat.messages.removeAll()
+        chat.hasSharedWorkbook = false
+        chat.clarificationGoal = nil
+        chat.mayAutoShareExample = false
+        // A new conversation starts with the workbook's sharing off, as on Windows (NewConversation), whether the user
+        // confirmed it or the example workbook was shared automatically: the workbook is shared again to include its data.
+        // The sharing options open when sharing was on, so that the change is seen. Turning sharing off also forgets the
+        // reports the user allowed.
+        if chat.share || chat.exampleShared { expanded = true }
+        chat.exampleShared = false
+        chat.share = false
+        chat.confirmed = false
+        chat.reportsAllowed.removeAll()
         chat.draft = ""
         input.string = ""
         showNotice("")
@@ -855,6 +1078,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
 
     func updateControls() {
         let chat = conversation
+        let scope = chat?.scope
         let tutor = viewer.chatGPTTutor
         let disabled = TutorPolicy.disabled
         let name = workbook.map(displayName(for:)) ?? "No workbook selected"
@@ -863,30 +1087,41 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let caption = workbook?.aiWorksheet?.caption
         selectionLabel.stringValue = caption ?? ""
         selectionLabel.isHidden = caption == nil || disabled
+        share.title = workbook == nil ? Self.shareTitle : Self.shareTitle + " (" + name + ")"
         share.state = chat?.share == true ? .on : .off
         confirm.state = chat?.confirmed == true ? .on : .off
         share.isEnabled = !disabled && !isBusy && chat != nil
         confirm.isHidden = chat?.share != true
         confirm.isEnabled = share.isEnabled && chat?.share == true
+        questionOnly.state = chat?.sendCurrentQuestionOnly == true ? .on : .off
+        questionOnly.isHidden = disabled || chat?.share == true || chat?.hasSharedWorkbook == true
+        questionOnly.isEnabled = share.isEnabled
         sharingPanel.isHidden = !expanded
-        questionOnlyHint.isHidden = disabled || chat == nil || chat?.share == true
+        conversationHint.isHidden = disabled || chat == nil || chat?.share == true
+        conversationHint.stringValue = scope == .questionOnly
+            ? "Include the full question each time. Earlier messages aren’t sent."
+            : "Your question and recent chat are sent. Workbook data stays on this Mac."
         sharingButton.title = expanded ? "Sharing for this workbook ▾"
-            : chat?.confirmed == true ? "Sharing: this workbook ▸" : "Question only · Sharing options ▸"
-        connection.title = disabled ? "AI disabled by policy" : tutor.account != nil ? "ChatGPT connection…" : "Use my ChatGPT"
-        connection.isEnabled = !disabled && !isBusy
-        sendButton.title = chat?.share == true ? "Send with selected context" : "Send question only"
+            : chat?.confirmed == true ? "Sharing: this workbook ▸"
+            : scope == .questionOnly ? "Question only · Sharing options ▸" : "Chat only · Sharing options ▸"
+        if disabled { connection.title = "AI disabled by policy" }
+        else if waitingForChatGPT { connection.title = "Connecting to ChatGPT…" }
+        else { connection.title = tutor.account != nil ? "ChatGPT connection…" : "Use my ChatGPT" }
+        connection.isEnabled = !disabled && !isBusy && !waitingForChatGPT
+        sendButton.title = waitingForChatGPT ? "Connecting…" : chat?.share == true ? "Send with selected context"
+            : scope == .questionOnly ? "Send question only" : "Send without workbook"
         sendButton.isEnabled = !disabled && !isBusy && tutor.account != nil && chat != nil
             && (chat?.share != true || chat?.confirmed == true)
         stopButton.isEnabled = isBusy
         replyActivity.stringValue = stopRequested ? "Stopping…" : "Reply in progress…"
         replyActivity.isHidden = !isBusy
         chooseMethod.isEnabled = !isBusy && !disabled && workbook != nil
-        helpChoose.isEnabled = !isBusy && !disabled && chat != nil
-        openExample.isEnabled = !isBusy && !disabled
-        workbookHelp.isEnabled = !isBusy && !disabled
+        helpChoose.isEnabled = !isBusy && !disabled && chat != nil && (scope != .questionOnly || !waitingForChatGPT)
         if disabled { showNotice(TutorPolicy.message) }
+        else if !waitingForChatGPT, notice.stringValue == Self.startingNotice { showNotice("") }
         // A policy that disables AI reaches the pane here: the card and the other choices go with it.
-        if disabled, !guidance.isHidden { renderGuidance() }
+        if renderedStarters != canShowWorkbookStarters { render() }
+        else if disabled, !guidance.isHidden { renderGuidance() }
     }
 
     @objc func send() {
@@ -896,11 +1131,16 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     /// Sends a question: one the user typed, or a fixed sentence from a button (the guidance question or a
     /// clarification answer), which leaves the user's draft in the composer. Returns whether it was sent.
     @discardableResult
-    private func submit(_ question: String, typed: Bool) -> Bool {
+    private func submit(_ question: String, typed: Bool, helpTopic: MethodHelpTopic? = nil) -> Bool {
         guard visible, !isBusy, !TutorPolicy.disabled, let workbook, let chat = conversation else { return false }
+        // An example workbook that has changed is no longer shared: the question waits for the user to look again.
+        if reviewExampleSharing() { return false }
+        if chat.exampleShared, workbook.fileBusy { showNotice("Wait for the example workbook to finish saving."); return false }
         guard !question.isEmpty else { showNotice("Enter a question for AI."); return false }
         guard question.count <= 8000 else { showNotice("Shorten the question to 8,000 characters."); return false }
         guard viewer.chatGPTTutor.account != nil else {
+            // The typed question stays in the composer and a clicked answer keeps its card.
+            guard !waitingForChatGPT else { showNotice(Self.startingNotice); return false }
             if !typed, input.string.isEmpty { input.string = question; chat.draft = question }
             showNotice("Choose Use my ChatGPT first."); return false
         }
@@ -912,29 +1152,46 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         distribution = nil
         let token = UUID()
         let replyID = UUID().uuidString
-        let shared = chat.share && chat.confirmed
+        let scope = chat.scope
+        let shared = scope == .workbook
+        let currentQuestionOnly = scope == .questionOnly
+        if shared { chat.hasSharedWorkbook = true }
         let row = ["id": UUID().uuidString, "role": "user", "text": question,
-                   "context": shared ? "Shared for this question: " + workbook.title : "Question only"]
+                   "context": shared ? "Shared for this question: " + workbook.title
+                       : currentQuestionOnly ? "Question only" : "Chat only · No workbook shared"]
         let messages = chat.messages + [row]
         requestID = token
         stopRequested = false
         partial = ""
         if typed { input.string = ""; chat.draft = "" }
+        // The report in front is offered whenever the workbook is shared, by the user's own confirmation or by the automatic
+        // sharing of the unchanged example workbook. The first call for a report the user has not allowed reads nothing:
+        // the turn is ended here and StatsDirect asks its own question (Windows ScriptAIPane.cs ReadWorksheetReportAsync).
+        let reportInFront = shared && viewer.active?.reportEntries != nil ? viewer.active : nil
+        let staged = RequestState()
         let context = ScriptAIContext(viewer: viewer, script: nil, workbook: shared ? workbook : nil,
-                                      usesSessionConsent: false, worksheetAssist: true) { [weak self] in self?.acceptsRequest(token) == true }
+                                      usesSessionConsent: false, worksheetAssist: true, automaticExample: shared && chat.exampleShared,
+                                      worksheetReport: reportInFront, worksheetReportAllowed: { [weak self, weak chat] report in
+            if chat?.reportsAllowed.contains(report.id) == true { return true }
+            staged.reportToAsk = report
+            Task { @MainActor [weak self] in
+                guard let self, self.requestID == token else { return }
+                self.task?.cancel()
+            }
+            return false
+        }) { [weak self, weak chat] in
+            guard self?.acceptsRequest(token) == true, let chat else { return false }
+            return !shared || (chat.share && chat.confirmed)
+        }
         // The distribution cards are offered in both modes, as on Windows: they are completed on this Mac and send
         // nothing. They need the workbook in front, with data, and not being opened or saved.
         func cardReady() -> Bool { !TutorPolicy.disabled && viewer.active === workbook && hasData(workbook) && !workbook.fileBusy }
         let offersCard = cardReady()
-        // The clarifying card is offered only with a shared workbook that holds data: a question-only send carries no
-        // earlier messages, so a one-line answer would reach the provider without the question it answers. Windows offers it
-        // with the card's tool, only while the grid is active (ScriptAIPane.cs:415-433), where its answers are taken (inFront).
-        let offersClarification = shared && offersCard
+        // A fixed answer needs the conversation containing its question. A normal chat can do this without any worksheet reads.
+        let offersClarification = !currentQuestionOnly && offersCard
         let tools = (shared ? context.tools : []) + (offersCard ? [WorksheetAIDistribution.definition] : [])
             + (offersClarification ? [WorksheetAIClarification.definition] : [])
-        let reference = methodReference()
-        let unsharedMessages = [row]
-        let staged = RequestState()
+        let reference = methodReference(helpTopic: helpTopic)
         // Stages a distribution card for the reply to show, in Windows' order of checks (ScriptAIPane.cs). The result
         // tells the assistant only that the card waits for the user.
         let stageCard: ChatGPTTutor.ToolHandler = { _, args in
@@ -952,7 +1209,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 : ["state": "awaiting_distribution", "message": "The decision card lets the user check their selection locally and choose a branch. Ask them to review the card."]
         }
         let handler: ChatGPTTutor.ToolHandler?
-        if shared {
+        if shared || offersCard {
             handler = { name, args in
                 if name == WorksheetAIDistribution.tool { return try await stageCard(name, args) }
                 if name == WorksheetAIClarification.tool {
@@ -965,15 +1222,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                     return ["state": "awaiting_clarification",
                             "message": "The question and its answers are shown in the chat. Ask the user to choose an answer."]
                 }
+                guard shared else { throw ChatGPTTutor.Failure(message: WorksheetAIDistribution.questionOnlyRefusal) }
                 return try await context.call(name, args)
-            }
-        } else if offersCard {
-            // Question only offers the card's tool alone, and any refusal reaches the provider as Windows' guidance-only
-            // text, which says nothing about the workbook.
-            handler = { name, args in
-                do { return try await stageCard(name, args) }
-                catch let stop as CancellationError { throw stop }
-                catch { throw ChatGPTTutor.Failure(message: WorksheetAIDistribution.questionOnlyRefusal) }
             }
         } else { handler = nil }
         // The tutor reports each result it sent; only then does a read join Data used and the reply's R data.
@@ -989,12 +1239,17 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             defer { finishRequest(token) }
             do {
                 try context.check()
-                // Question only: the tutor's own refusals of the worksheet tools are masked as the handler's are.
+                // Without sharing, tool failures must not reveal private workbook details.
                 let reply = try await viewer.chatGPTTutor.converse(context: reference,
-                    messages: shared ? messages : unsharedMessages, tools: tools, purpose: .worksheet,
+                    messages: currentQuestionOnly ? [row] : messages, tools: tools, purpose: .worksheet,
                     progress: progress, toolHandler: handler, toolDelivered: delivered,
-                    guidanceRefusal: shared ? nil : WorksheetAIDistribution.questionOnlyRefusal)
+                    guidanceRefusal: shared ? nil : WorksheetAIDistribution.questionOnlyRefusal, worksheetScope: scope)
                 try context.check()
+                // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
+                if let report = staged.reportToAsk {
+                    askToReadReport(report, in: chat, context: context, replyID: replyID, workbook: workbook)
+                    return
+                }
                 chat.messages.append(["id": replyID, "role": "assistant", "text": reply.text, "rData": context.rData,
                                       "reads": Self.encode(context.reads)])
                 if let card = staged.clarification, workbookID == workbook.id {
@@ -1011,6 +1266,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 // The receipt survives a reply that stops or fails once cells have been read, as on Windows. Its fields
                 // stay in the app: ChatGPTTutor sends only each row's role and text.
                 let stopped = Task.isCancelled || error is CancellationError
+                if stopped, let report = staged.reportToAsk {
+                    // StatsDirect stopped the turn itself, to ask whether the report may be read.
+                    askToReadReport(report, in: chat, context: context, replyID: replyID, workbook: workbook)
+                    return
+                }
                 let reads = Self.encode(context.reads)
                 if !partial.isEmpty {
                     chat.messages.append(["id": replyID, "role": "assistant", "text": partial + "\n[Reply stopped before completion.]",
@@ -1020,11 +1280,14 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                                           "incomplete": "true", "reads": reads])
                 }
                 if stopped {
+                    // An example workbook that changed during the reply stopped it (reviewExampleSharing). The notice that
+                    // says why its sharing is off stays: the notice about the stop would replace it a moment later.
+                    let explainsSharing = notice.stringValue == Self.exampleChangedNotice
                     // As on Windows, the question waits in the composer unless something else was typed since.
                     if input.string.isEmpty, workbookID == workbook.id {
                         input.string = question; chat.draft = question
-                        showNotice("Reply stopped. Your question is kept here.")
-                    } else { showNotice("Reply stopped.") }
+                        if !explainsSharing { showNotice("Reply stopped. Your question is kept here.") }
+                    } else if !explainsSharing { showNotice("Reply stopped.") }
                 } else {
                     showNotice(error.localizedDescription)
                     if input.string.isEmpty { input.string = question; chat.draft = question }
@@ -1032,9 +1295,51 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             }
         }
         chat.messages = messages
-        showNotice(shared ? "Sending with the approved workbook…" : "Sending your question only…")
+        showNotice(shared ? "Sending with the approved workbook…"
+            : currentQuestionOnly ? "Sending your question only…" : "Sending without workbook data…")
         render()
         return true
+    }
+
+    /// StatsDirect's question about the report is its card alone (Windows AskToReadReport): no assistant message is added
+    /// for it, so the report's title is never sent. A turn that had already read worksheet cells keeps a line for its Data
+    /// used note. The question the user asked stays in the conversation.
+    private func askToReadReport(_ report: Document, in chat: Conversation, context: ScriptAIContext, replyID: String, workbook: Document) {
+        if !context.reads.isEmpty {
+            chat.messages.append(["id": replyID, "role": "assistant", "text": Self.worksheetReadBeforeReportNote,
+                                  "reads": Self.encode(context.reads)])
+        }
+        partial = ""
+        if conversation === chat, workbookID == workbook.id, viewer.documents.contains(where: { $0 === report }) {
+            distribution = nil
+            clarification = (.reportPermission(for: report), workbook.id)
+            issueGuidanceToken()
+        }
+        showNotice("")
+    }
+
+    /// The user's answer to StatsDirect's question about the report (Windows AnswerReportPermission). Yes is remembered for
+    /// that report in this conversation and the answer goes to the assistant, which can now read it. No reads nothing and
+    /// sends nothing. The report is in front while the card is answered, so the answer does not wait for the workbook.
+    private func answerReportPermission(_ choice: String, token: String) -> Bool {
+        guard visible, !isBusy, !TutorPolicy.disabled, token == guidanceToken, let workbook, workbookID == workbook.id,
+              let pending = clarification, pending.workbookID == workbook.id, let reportID = pending.card.reportID,
+              let option = pending.card.options.first(where: { $0.id == choice }), let chat = conversation else { return false }
+        cardFocus = false
+        clarification = nil
+        guard choice == "yes" else {
+            appendLocalExchange(option.answer, reply: Self.reportNotReadReply, in: chat)
+            render()
+            return false
+        }
+        guard chat.scope == .workbook, let report = viewer.active, report.reportEntries != nil, report.id == reportID else {
+            render()
+            showNotice("Bring the report to the front and send your question again.")
+            return false
+        }
+        chat.reportsAllowed.insert(reportID)
+        render()
+        return submit(option.answer, typed: false)
     }
 
     @objc func stop() {
@@ -1085,12 +1390,37 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         return name + "\n" + location
     }
 
-    private func methodReference() -> String {
-        let url = viewer.root.appendingPathComponent("Help/methods/method_selection.htm")
-        let guide = (try? String(contentsOf: url, encoding: .utf8)).map(LearningWorkspace.plain) ?? ""
+    private enum MethodHelpTopic: String {
+        case guide = "methods/method_selection.htm"
+        case independent = "methods/comparison_of_two_independent_groups.htm"
+        case within = "methods/comparison_response_different_conditions.htm"
+        case association = "methods/relationship_two_variables_measured_on_same_group.htm"
+        case agreement = "agreement/agreement_analyses.htm"
+
+        var title: String {
+            switch self {
+            case .guide: return "Method Selection"
+            case .independent: return "Comparison of Two Independent Groups"
+            case .within: return "Comparison of Response Under Different Conditions"
+            case .association: return "Relationship Between Two Variables"
+            case .agreement: return "Agreement Analyses"
+            }
+        }
+    }
+
+    private func methodReference(helpTopic: MethodHelpTopic?) -> String {
+        func text(for topic: MethodHelpTopic) -> String {
+            let url = viewer.root.appendingPathComponent("Help/" + topic.rawValue)
+            return (try? String(contentsOf: url, encoding: .utf8)).map(LearningWorkspace.plain) ?? ""
+        }
+        let topic = helpTopic == .guide ? nil : helpTopic
+        let guideLimit = topic == nil ? 9_000 : 5_000
+        var reference = "Packaged Method Selection guide:\n" + String(text(for: .guide).prefix(guideLimit))
+        if let topic {
+            reference += "\n\nPackaged \(topic.title) guide (\(topic.rawValue)):\n" + String(text(for: topic).prefix(5_000))
+        }
         let catalogue = viewer.worksheetAIMethods.map { $0.id + ": " + $0.title }.joined(separator: "\n")
-        return "Packaged Method Selection guide:\n" + String(guide.prefix(9_000))
-            + "\n\nEnabled StatsDirect method catalogue:\n" + String(catalogue.prefix(21_000))
+        return reference + "\n\nEnabled StatsDirect method catalogue:\n" + String(catalogue.prefix(21_000))
     }
 
     private func latestReply() -> [String: String]? {
@@ -1139,16 +1469,21 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             let stripped = row["role"] == "assistant" ? WorksheetAIMarkers.read(body).text : body
             var shown: [String: Any] = ["id": row["id"] ?? "", "role": row["role"] ?? "assistant", "text": stripped,
                                         "context": row["context"] ?? "", "pending": row["incomplete"] == "true"]
-            if row["role"] == "assistant", let reads = row["reads"].flatMap(Self.decode) {
-                if reads.isEmpty { shown["generalGuidance"] = true } else { shown["dataUsed"] = reads.map(\.line) }
+            if row["local"] == "true" { shown["local"] = true }
+            if row["role"] == "assistant", let reads = row["reads"].flatMap(Self.decode), !reads.isEmpty {
+                shown["dataUsed"] = reads.map(\.line)
             }
             return shown
         }
         if !partial.isEmpty {
             rows.append(["id": "pending", "role": "assistant", "text": WorksheetAIMarkers.read(partial).text, "pending": true])
         }
+        let showStarters = canShowWorkbookStarters
+        if showStarters, !renderedStarters { reveal(transcript.view) }
         renderedEmpty = empty
+        renderedStarters = showStarters
         transcript.render(["generation": conversation?.generation ?? "", "messages": rows, "collapseR": true,
+                           "worksheetStarters": showStarters,
                            "introduction": empty ? "This workbook is empty."
                                : "Ask for help analysing this workbook. You can choose a method, review the selection and run it locally."])
         updateControls()
@@ -1168,22 +1503,26 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         }
         // Nothing is drawn while an offer or a reply is shown: focus on a card that goes waits for the offer to take it. It
         // does not follow a card across a reply, as on Windows.
-        guard visible, !isBusy, offer == nil, !TutorPolicy.disabled, let workbook else {
-            for part in [emptyRow, compareRow, clarifyBox, distributionBox] { part.isHidden = true }
+        // The question about a report does not depend on what the workbook holds (Windows VisibleWorksheetAction).
+        let asksAboutReport = clarification.map { $0.card.reportID != nil && $0.workbookID == workbookID } ?? false
+        guard visible, !isBusy, offer == nil, !TutorPolicy.disabled, let workbook, hasData(workbook) || asksAboutReport else {
+            for part in [compareRow, clarifyBox, distributionBox] { part.isHidden = true }
             guidance.isHidden = true
             drawnGuidance = ""
-            if focused != nil, !isBusy { cardFocus = true }
+            if follows, canShowWorkbookStarters {
+                passCardFocus(to: transcript.web)
+                transcript.focusWorksheetStarter()
+                cardFocus = false
+            } else if focused != nil, !isBusy { cardFocus = true }
             return
         }
-        let empty = !hasData(workbook)
-        let card = empty ? nil : clarification.flatMap { $0.workbookID == workbook.id ? $0.card : nil }
-        let decision = empty || card != nil ? nil : distribution.flatMap { $0.workbookID == workbook.id ? $0.card : nil }
-        emptyRow.isHidden = !empty
-        compareRow.isHidden = empty || card != nil || decision != nil
+        let card = clarification.flatMap { $0.workbookID == workbook.id ? $0.card : nil }
+        let decision = card != nil ? nil : distribution.flatMap { $0.workbookID == workbook.id ? $0.card : nil }
+        compareRow.isHidden = card != nil || decision != nil
         clarifyBox.isHidden = card == nil
         // An interval card is drawn once the selection has been read for it.
         distributionBox.isHidden = decision.map { $0.kind != .choose && $0.check == nil } ?? true
-        guidance.setAccessibilityLabel(empty ? "Getting started with a workbook" : card != nil ? "Analysis question"
+        guidance.setAccessibilityLabel(card != nil ? "Analysis question"
             : decision?.accessibilityLabel ?? "Choose a worksheet method")
         if let decision, !distributionBox.isHidden { drawDistribution(decision, focused: focused, follows: follows) }
         if let card {
@@ -1197,7 +1536,19 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 button.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-choice-" + option.id)
                 button.token = guidanceToken
                 button.choice = option.id
+                button.wrapsTitle = true
+                button.availableTitleWidth = availableChoiceWidth
                 clarifyBox.addArrangedSubview(button)
+                button.widthAnchor.constraint(lessThanOrEqualTo: clarifyBox.widthAnchor).isActive = true
+                if let hint = option.hint {
+                    let detail = NSTextField(wrappingLabelWithString: hint)
+                    detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+                    detail.textColor = .secondaryLabelColor
+                    detail.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-hint-" + option.id)
+                    clarifyBox.addArrangedSubview(detail)
+                    detail.widthAnchor.constraint(equalTo: clarifyBox.widthAnchor).isActive = true
+                    button.setAccessibilityHelp(hint)
+                }
                 if option.id == focused { restored = viewer.window.makeFirstResponder(button) }
             }
             // Focus on an offer drawn over the question, ended with the keyboard, passes to its first answer, as on Windows.
@@ -1205,10 +1556,10 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 passCardFocus(to: first)
             }
         }
-        guidance.isHidden = [emptyRow, compareRow, clarifyBox, distributionBox].allSatisfy(\.isHidden)
+        guidance.isHidden = [compareRow, clarifyBox, distributionBox].allSatisfy(\.isHidden)
         // A card, question or set of choices drawn in place of what was shown is scrolled into view in a short pane, as Windows'
         // conversation follows a card it adds; the same one drawn again, with a new token, a new reading or feedback, is not.
-        let drawn = guidance.isHidden ? "" : empty ? "empty" : card?.question ?? decision?.kind.rawValue ?? "choices"
+        let drawn = guidance.isHidden ? "" : card?.question ?? decision?.kind.rawValue ?? "choices"
         if drawn != drawnGuidance {
             drawnGuidance = drawn
             if !drawn.isEmpty { reveal(guidance) }
@@ -1216,7 +1567,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         // An interval card not yet read takes the focus when its reading is drawn.
         guard !guidance.isHidden else { if focused != nil { cardFocus = true }; return }
         // Focus that was on a card that has gone moves to the first of the general choices, as on Windows.
-        if follows, card == nil, decision == nil, let first = (empty ? emptyRow : compareRow).arrangedSubviews.first {
+        if follows, card == nil, decision == nil, let first = compareRow.arrangedSubviews.first {
             passCardFocus(to: first)
         }
         cardFocus = false
@@ -1282,13 +1633,16 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         }
         if let question = card.question { _ = paragraph(question, "question") }
         for (index, line) in card.lines.enumerated() { _ = paragraph(line, "line-\(index)") }
-        if let check = card.check, let recommendation = check.recommendation {
+        if let question = card.pairingQuestion {
+            paragraph(question, "pairing").font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+        } else if let check = card.check, let recommendation = check.recommendation {
             let size = NSFont.systemFontSize
             let text = NSMutableAttributedString(string: (check.suggestedBranch != nil ? "Suggested branch" : "Review the differences") + "\n",
                                                  attributes: [.font: NSFont.boldSystemFont(ofSize: size)])
             text.append(NSAttributedString(string: recommendation, attributes: [.font: NSFont.systemFont(ofSize: size)]))
             paragraph("", "recommendation").attributedStringValue = text
         }
+        if let advice = card.plotAdvice { _ = paragraph(advice, "plot-advice") }
         if let feedback = card.feedback {
             paragraph(feedback, "feedback").font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         }
@@ -1327,8 +1681,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     func answerCard(_ choice: String, token: String) async -> Bool {
         func current() -> (Document, WorksheetAIDistribution)? {
             guard visible, !isBusy, offer == nil, !TutorPolicy.disabled, token == guidanceToken, let workbook, workbookID == workbook.id,
-                  let shown = distribution, shown.workbookID == workbook.id,
-                  shown.card.buttons.contains(where: { $0.choice == choice }) else { return nil }
+                  let shown = distribution, shown.workbookID == workbook.id else { return nil }
+            // Refuse a branch that contradicts the card's counts or pending pairing decision even if a hidden
+            // choice arrives. Other hidden controls are ignored.
+            let isBranch = shown.card.check != nil && WorksheetAIDistribution.branches.contains(choice)
+            guard isBranch || shown.card.buttons.contains(where: { $0.choice == choice }) else { return nil }
             return (workbook, shown.card)
         }
         guard let before = current(), inFront(before.0), let expected = guidanceFingerprint else { return false }
@@ -1343,6 +1700,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         // As on Windows, a choice the card takes clears the notice line (ScriptAIPane.WorksheetAnalysis.cs:402).
         switch choice {
         case "paired", "independent":
+            if choice == "paired", card.pairingQuestion != nil { conversation?.clarificationGoal = "within" }
             distribution = (WorksheetAIDistribution(kind: choice == "paired" ? .paired : .independent), workbook.id)
             issueGuidanceToken()
             showNotice("")
@@ -1354,16 +1712,26 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             showNotice("")
             renderGuidance()
         case "check":
-            // Windows' Check: the live selection, confirmed for an independent card as two separate samples. A refusal
-            // stays on the card; a check redraws it with a new token. A change meanwhile wins over the check, and another
-            // document brought in front while the selection was read refuses it, the card kept with its token (inFront).
+            // A check redraws the live evidence. Only the explicit Yes to an equal-size pairing question confirms that
+            // selection as independent. A newer selection wins, and another document brought in front refuses the click.
             let read = await readCard(workbook, card.kind, confirm: true)
+            let latest = await selectionFingerprint(workbook)
             guard token == guidanceToken, offer == nil, distribution?.workbookID == workbook.id, distribution?.card.kind == card.kind else { return true }
             guard inFront(workbook) else { return false }
+            guard latest == expected else {
+                issueGuidanceToken(changed: true)
+                renderGuidance()
+                return false
+            }
             switch read {
             case .refused(let message): showCardFeedback(message)
             case .read(let check, let fingerprint):
-                distribution = (WorksheetAIDistribution(kind: card.kind, check: check), workbook.id)
+                guard fingerprint == expected else {
+                    issueGuidanceToken(changed: true)
+                    renderGuidance()
+                    return false
+                }
+                distribution = (WorksheetAIDistribution(kind: card.kind, check: check, confirmedIndependent: card.pairingQuestion != nil), workbook.id)
                 guidanceToken = UUID().uuidString
                 guidanceFingerprint = fingerprint
                 showNotice("")
@@ -1372,7 +1740,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             }
         default:
             guard let check = card.check else { return false }
-            // Windows' conflict rule: a known size refuses the other size's branch; the non-normal branch is always open.
+            if card.pairingQuestion != nil {
+                showCardFeedback("First say whether the two columns are independent groups or paired measurements.")
+                return true
+            }
+            // A known size refuses the other size's branch; the non-normal branch remains open.
             if let large = check.largeSample, large != (choice == "large"), choice != "non-normal" {
                 showCardFeedback(check.conflict ?? "")
                 return true
@@ -1411,53 +1783,135 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     }
 
     /// Sends the fixed sentence of one answer to the current clarifying question. A token from an earlier card, a
-    /// changed workbook, another document in front of it (inFront) or sharing that has since been turned off refuses the
+    /// changed workbook, another document in front of it (inFront) or a switch to question-only sending refuses the
     /// click. So does any difference between the
     /// live grid and the selection and revisions the card was drawn for, as on Windows: the page reports a selection
     /// only once it settles and only when its short caption changes, so a click can arrive before that report or after
     /// a change the caption does not show. A refused card is drawn again with a new token. Returns whether it was sent.
     @discardableResult
     func answerClarification(_ choice: String, token: String) async -> Bool {
-        func current() -> (Document, WorksheetAIClarification.Option)? {
+        if clarification?.card.reportID != nil { return answerReportPermission(choice, token: token) }
+        func current() -> (Document, String, WorksheetAIClarification.Option)? {
             guard visible, !isBusy, !TutorPolicy.disabled, token == guidanceToken, let workbook, workbookID == workbook.id,
                   let pending = clarification, pending.workbookID == workbook.id,
                   let option = pending.card.options.first(where: { $0.id == choice }) else { return nil }
-            return (workbook, option)
+            return (workbook, pending.card.dimension, option)
         }
         guard let before = current(), inFront(before.0), let expected = guidanceFingerprint else { return false }
         let live = await selectionFingerprint(before.0)
         guard let after = current(), after.0 === before.0, let chat = conversation else { return false }
-        let option = after.1
+        let (document, dimension, option) = after
         guard live == expected else {
             issueGuidanceToken()
             renderGuidance()
             return false
         }
-        guard inFront(after.0) else { return false }
-        guard chat.share && chat.confirmed else {
-            showNotice("Share this workbook again to answer, or type your full question."); return false
+        guard inFront(document) else { return false }
+        guard chat.scope != .questionOnly else {
+            showNotice("Type your full question in question-only mode."); return false
         }
-        // submit retires the card once the answer is on its way; a send it refuses keeps the card for another try.
-        return submit(option.answer, typed: false)
+        if dimension == "goal", option.id == "independent" || option.id == "within",
+           let next = WorksheetAIClarification.make("scale") {
+            chat.clarificationGoal = option.id
+            appendLocalExchange(option.answer, reply: "Select a measurement scale for the outcome. Choose one of the answers below.", in: chat)
+            clarification = (next, document.id)
+            issueGuidanceToken()
+            render()
+            return true
+        }
+        if dimension == "scale", option.id == "interval",
+           let goal = chat.clarificationGoal, goal == "independent" || goal == "within" {
+            let kind: WorksheetAIDistribution.Kind = goal == "within" ? .paired : .independent
+            guard let reading = await readCard(document, kind, confirm: false) else { return false }
+            let latest = await selectionFingerprint(document)
+            guard current()?.0 === document, conversation === chat, chat.scope != .questionOnly,
+                  inFront(document) else { return false }
+            guard latest == expected else {
+                issueGuidanceToken()
+                renderGuidance()
+                return false
+            }
+            switch reading {
+            case .read(let check, let fingerprint):
+                guard fingerprint == expected else {
+                    issueGuidanceToken()
+                    renderGuidance()
+                    return false
+                }
+                let comparison = kind == .paired ? "a comparison of response of a group under different conditions"
+                    : "a comparison of two independent groups"
+                let detail = check.sizeKnown || !check.diagnostics.isEmpty ? " It has checked your two selected columns on your computer."
+                    : " Select the two columns of measurements and it will check them on your computer."
+                appendLocalExchange(option.answer,
+                                    reply: "The card below follows the Help's method selection for \(comparison), measured on an interval or ratio scale." + detail,
+                                    in: chat)
+                clarification = nil
+                distribution = (WorksheetAIDistribution(kind: kind, check: check), document.id)
+                guidanceToken = UUID().uuidString
+                guidanceFingerprint = fingerprint
+                render()
+                return true
+            case .refused(let message):
+                showNotice(message)
+                return false
+            }
+        }
+        let helpTopic: MethodHelpTopic?
+        switch (dimension, option.id, chat.clarificationGoal) {
+        case ("goal", "unsure", _): helpTopic = .guide
+        case ("scale", "unsure", "within"): helpTopic = .within
+        case ("scale", "unsure", "association"): helpTopic = .association
+        case ("scale", "unsure", "agreement"): helpTopic = .agreement
+        case ("scale", "unsure", _): helpTopic = .independent
+        default: helpTopic = nil
+        }
+        guard submit(option.answer, typed: false, helpTopic: helpTopic) else { return false }
+        if dimension == "goal" { chat.clarificationGoal = option.id }
+        return true
     }
 
-    /// Help me choose a method (Windows' compare "guide"): the workbook is brought forward before the question is sent, as Windows
-    /// activates the grid first (ScriptAIPane.WorksheetAnalysis.cs:323-330), so that the reply can offer the card and the
-    /// clarifying question, which need the workbook in front (submit).
+    private func appendLocalExchange(_ question: String, reply: String, in chat: Conversation) {
+        chat.messages.append(["id": UUID().uuidString, "role": "user", "text": question])
+        chat.messages.append(["id": UUID().uuidString, "role": "assistant", "text": reply, "local": "true"])
+        showNotice("")
+    }
+
     @objc private func askForGuidance() {
-        guard visible, !isBusy, !TutorPolicy.disabled else { return }
-        if let workbook, viewer.active !== workbook { viewer.tabs.selectTabViewItem(workbook.item) }
-        submit(Self.guidanceQuestion, typed: false)
+        guard visible, !isBusy, !TutorPolicy.disabled, let document = workbook, hasData(document) else { return }
+        if viewer.active !== document { viewer.tabs.selectTabViewItem(document.item) }
+        guard workbook === document, let chat = conversation else { return }
+        guard chat.scope != .questionOnly, let goal = WorksheetAIClarification.make("goal") else {
+            submit(Self.guidanceQuestion, typed: false)
+            return
+        }
+        cardFocus = viewer.window.firstResponder === helpChoose
+        cancelAnalysis()
+        distribution = nil
+        chat.clarificationGoal = nil
+        appendLocalExchange(Self.guidanceQuestion, reply: "What sort of investigation are you tackling? Choose one of the answers below.", in: chat)
+        clarification = (goal, document.id)
+        issueGuidanceToken()
+        render()
     }
 
-    @objc private func openExampleWorkbook() {
-        guard visible, !isBusy, !TutorPolicy.disabled else { return }
-        viewer.openExampleWorkbook()
+    private var canShowWorkbookStarters: Bool {
+        visible && !isBusy && offer == nil && !TutorPolicy.disabled && workbook.map { !hasData($0) } == true
     }
 
-    @objc private func openWorkbookHelp() {
-        guard visible, !isBusy, !TutorPolicy.disabled else { return }
-        viewer.openHelp(viewer.root.appendingPathComponent("Help/basics/worksheet.htm"), title: "Workbook")
+    private func chooseWorkbookStarter(_ starter: AIConversationView.WorksheetStarter, generation: String) {
+        guard canShowWorkbookStarters, generation == conversation?.generation, let workbook else { return }
+        // The grid posts changes on a delay. Check its current state before acting on a button rendered earlier.
+        Task { @MainActor [weak self, weak workbook] in
+            guard let self, let workbook else { return }
+            let version = workbook.gridVersion
+            let hasData = try? await workbook.web.evaluateJavaScript("window.statsDirectGrid?.aiWorksheetState?.()?.hasData") as? Bool
+            guard hasData == false, workbook === self.workbook, workbook.gridVersion == version,
+                  self.canShowWorkbookStarters, generation == self.conversation?.generation else { return }
+            switch starter {
+            case .openExample: self.viewer.openExampleWorkbook()
+            case .workbookHelp: self.viewer.openHelp(self.viewer.root.appendingPathComponent("Help/basics/worksheet.htm"), title: "Workbook")
+            }
+        }
     }
 
     @objc private func pickMethod(_ button: NSButton) {

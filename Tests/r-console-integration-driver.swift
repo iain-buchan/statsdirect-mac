@@ -1121,31 +1121,84 @@ import WebKit
         let other = viewer.makeReport(), destination = viewer.makeReport()
         let source = """
         # SCRIPT_SOURCE_NOT_REPORT_OUTPUT
-        cat('omit from selection; keep & <text>\\n')
+        cat('keep & <text>\\n')
         plot(1:3, pch=16); dev.off(); plot(1:3, pch=16); dev.off()
         """
         let doc = viewer.makeRScript(script: source, title: "Worksheet AI example", allowReportOutput: true)
+        let pane = doc.rConsolePane!
         defer { viewer.remove(doc); viewer.remove(destination); viewer.remove(other) }
         try await makeConsoleVisible(viewer, doc)
         try await ready(doc)
-        if let directory = doc.rConsolePane?.session.workingDirectory { sessionFolders.append(directory) }
-        try check(try await evaluate(doc, "document.getElementById('add-output-to-report').hidden") as? Bool == true,
-                  "worksheet AI review starts in Script with the output action available only in Console")
+        guard let directory = pane.session.workingDirectory else { throw CocoaError(.fileNoSuchFile) }
+        sessionFolders.append(directory)
+        try check(try await evaluate(doc, "document.getElementById('add-output-to-report').hidden && document.getElementById('report-run').hidden") as? Bool == true,
+                  "worksheet AI review starts in Script with the report action and picker available only in Console")
         try await wait("the Script Run button and reviewed code are displayed") {
             try await evaluate(doc, "!document.getElementById('run').disabled && document.getElementById('script-source').value.includes('SCRIPT_SOURCE_NOT_REPORT_OUTPUT')") as? Bool == true
         }
         _ = try await evaluate(doc, "document.getElementById('run').click(); true")
         try await expectOutput(doc, "keep & <text>")
-        try await console(doc, "cat('LATER_UNSELECTED_RESULT\\n')")
-        try await expectOutput(doc, "LATER_UNSELECTED_RESULT")
-        try await wait("worksheet R chart previews and Add output action") {
+        try await wait("two real R chart previews and a single reportable run") {
             try await evaluate(doc, """
                 (() => {
                   const charts = [...document.querySelectorAll('figure.plot img')], add = document.getElementById('add-output-to-report');
-                  return charts.length === 2 && charts.every(img => img.complete && img.naturalWidth > 0) && !add.hidden && !add.disabled;
+                  const picker = document.getElementById('report-run');
+                  return charts.length === 2 && charts.every(img => img.complete && img.naturalWidth > 0) && !add.hidden && !add.disabled
+                    && picker.hidden && picker.options.length === 1;
                 })()
                 """) as? Bool == true
         }
+        try check(true, "one reportable run enables Add output to report without showing a picker")
+        try await console(doc, "cat('LATEST_REPORT_RUN\\n')")
+        try await expectOutput(doc, "LATEST_REPORT_RUN")
+        try await console(doc, "invisible(NULL)")
+        try await ready(doc)
+
+        func waitForChoices(_ newest: Int, _ earlier: Int) async throws {
+            try await wait("two retained R report choices with the newest output-bearing run selected") {
+                try await evaluate(doc, """
+                    (() => {
+                      const picker = document.getElementById('report-run'), add = document.getElementById('add-output-to-report');
+                      return !picker.hidden && !picker.disabled && !add.disabled && picker.selectedIndex === 0 && picker.options.length === 2
+                        && picker.options[0].textContent.startsWith('Run \(newest) · ') && picker.options[1].textContent.startsWith('Run \(earlier) · ');
+                    })()
+                    """) as? Bool == true
+            }
+        }
+        func exportRun(_ index: Int? = nil, entryCount: Int) async throws {
+            let choose = index.map { "document.getElementById('report-run').selectedIndex = \($0); " } ?? ""
+            _ = try await evaluate(doc, choose + "document.getElementById('add-output-to-report').click(); true")
+            try await wait("one chosen R run reaches the last selected report") {
+                !destination.web.isLoading && destination.reportEntries?.count == entryCount
+            }
+        }
+        func lastReportMatches(_ condition: String) async throws -> Bool {
+            try await evaluate(destination, """
+                (() => {
+                  const report = document.querySelector('.report-entry:last-of-type');
+                  return !!report && (\(condition));
+                })()
+                """) as? Bool == true
+        }
+
+        try await waitForChoices(2, 1)
+        try await exportRun(entryCount: 1)
+        let newestMatches = try await lastReportMatches("""
+            report.textContent.includes('LATEST_REPORT_RUN') && report.textContent.includes('· Run 2 (console command)')
+            && !report.textContent.includes('keep & <text>') && !report.querySelector('svg')
+            """)
+        try check(viewer.active === destination && other.reportEntries?.isEmpty == true && newestMatches,
+                  "Add output defaults to the latest run with output, skips a silent run and uses the last selected report")
+
+        try await makeConsoleVisible(viewer, doc)
+        let previousTimeOrigin = try await evaluate(doc, "performance.timeOrigin") as? Double ?? 0
+        pane.load()
+        try await wait("the R console renderer is replaced before restoring the run picker") {
+            let time = try? await evaluate(doc, "performance.timeOrigin") as? Double
+            return !doc.web.isLoading && (time ?? 0) > previousTimeOrigin
+        }
+        try await ready(doc)
+        try await waitForChoices(2, 1)
         let repeated = try await evaluate(doc, """
             (() => {
               const [first, second] = [...document.querySelectorAll('figure.plot img')].map(img => {
@@ -1156,51 +1209,40 @@ import WebKit
             })()
             """) as? Bool ?? false
         try check(repeated, "the two real R charts reuse source SVG IDs")
-        _ = try await evaluate(doc, """
-            (() => {
-              const first = [...document.querySelectorAll('pre.output-entry')].find(node => node.textContent.includes('keep & <text>'));
-              const last = [...document.querySelectorAll('figure.plot')].at(-1);
-              const range = document.createRange();
-              range.setStart(first.firstChild, first.textContent.indexOf('keep & <text>')); range.setEndAfter(last);
-              const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
-              document.getElementById('add-output-to-report').click();
-              return true;
-            })()
-            """)
-        try await wait("worksheet R output in its existing report") {
-            !destination.web.isLoading && destination.reportEntries?.count == 1
-        }
-        try check(viewer.active === destination && other.reportEntries?.isEmpty == true,
-                  "Add output to report routes the selected output to the current report")
+        try await exportRun(1, entryCount: 2)
         let checkResult = try await evaluate(destination, #"""
             (() => {
-              const report = document.querySelector('.report-entry'), charts = [...report.querySelectorAll('svg')];
+              const report = document.querySelector('.report-entry:last-of-type'), charts = [...report.querySelectorAll('svg')];
               const ids = charts.map(chart => new Set([...chart.querySelectorAll('[id]')].map(node => node.id)));
               const scoped = charts.every((chart, index) => [...chart.querySelectorAll('*')].every(node =>
                 [...node.attributes].every(attr => [...attr.value.matchAll(/url\(#([^)]*)\)/g)].every(ref => ids[index].has(ref[1])))));
-              return report.textContent.includes('keep & <text>') && report.querySelector('text')?.namespaceURI !== 'http://www.w3.org/1999/xhtml'
-                && !report.textContent.includes('omit from selection') && !report.textContent.includes('LATER_UNSELECTED_RESULT')
-                && !report.textContent.includes('SCRIPT_SOURCE_NOT_REPORT_OUTPUT')
+              return report.textContent.includes('keep & <text>') && report.textContent.includes('· Run 1 (script)')
+                && report.querySelector('text')?.namespaceURI !== 'http://www.w3.org/1999/xhtml'
+                && !report.textContent.includes('LATEST_REPORT_RUN') && !report.textContent.includes('SCRIPT_SOURCE_NOT_REPORT_OUTPUT')
                 && charts.length === 2 && ids.every(set => set.size > 0) && [...ids[0]].every(id => !ids[1].has(id)) && scoped;
             })()
             """#) as? Bool == true
-        try check(checkResult, "the report includes only selected R results and two separately isolated SVG charts")
-        viewer.tabs.selectTabViewItem(doc.item)
+        try check(checkResult, "the earlier run remains selectable after renderer reload and exports only its text and two separately isolated SVG charts")
+        try await makeConsoleVisible(viewer, doc)
         let stale: [String: Any] = ["sessionId": "stale session", "generation": 0]
-        try await post(doc, "addOutputToReport", fields: ["entries": [["kind": "text", "text": "STALE"]]], envelope: stale)
+        let realID = try await evaluate(doc, "document.getElementById('report-run').value") as? String ?? ""
+        try await post(doc, "addOutputToReport", fields: ["commandId": realID], envelope: stale)
+        try await post(doc, "addOutputToReport", fields: ["commandId": "unknown"])
         try await Task.sleep(nanoseconds: 200_000_000)
-        try check(destination.reportEntries?.count == 1 && other.reportEntries?.isEmpty == true,
-                  "stale R session output cannot add another report entry")
+        try check(destination.reportEntries?.count == 2 && other.reportEntries?.isEmpty == true,
+                  "stale and unknown R run requests cannot add another report entry")
 
-        _ = try await evaluate(doc, "getSelection().removeAllRanges(); StatsDirectRConsole.clearOutput(); true")
+        _ = try await evaluate(doc, "StatsDirectRConsole.clearOutput(); true")
+        try await wait("report-run choices clear with the old transcript") {
+            try await evaluate(doc, "document.getElementById('add-output-to-report').disabled && document.getElementById('report-run').options.length === 0") as? Bool == true
+        }
         let budget = 200_000
         let line = String(repeating: "x", count: 79) + "\n"
         let lastRow = "TAIL_ORIGINAL_LAST_ROW\n"
         let longOutput = "TAIL_ORIGINAL_FIRST_ROW\n" + String(repeating: line, count: 2_625) + lastRow
         try await console(doc, "cat(paste0('TAIL_ORIGINAL_FIRST_ROW\\n', strrep(paste0(strrep('x', 79L), '\\n'), 2625L), 'TAIL_ORIGINAL_LAST_ROW\\n'))")
         try await expectOutput(doc, lastRow)
-        let boundedOutput = try await renderedOutput(doc)
-        try check(boundedOutput == String(longOutput.suffix(budget)),
+        try check(try await renderedOutput(doc) == String(longOutput.suffix(budget)),
                   "a real R command exceeding the transcript budget retains its latest output")
 
         let nextOutput = "TAIL_NEXT_COMMAND_RESULT\n"
@@ -1208,19 +1250,44 @@ import WebKit
         try await console(doc, nextCommand)
         try await expectOutput(doc, nextOutput)
         let keptCount = budget - nextCommand.utf16.count - nextOutput.utf16.count
-        let expected = String(longOutput.suffix(keptCount)) + nextOutput
-        try await wait("later R command output painted in the transcript") {
-            try await evaluate(doc, "[...document.querySelectorAll('pre.output-entry')].some(node => node.textContent.includes('TAIL_NEXT_COMMAND_RESULT'))") as? Bool == true
-        }
+        let expectedEarlier = String(longOutput.suffix(keptCount))
+        try await waitForChoices(5, 4)
         let displayed = try await evaluate(doc, "[...document.querySelectorAll('pre.output-entry')].map(node => node.textContent).join('')") as? String
-        try check(displayed == expected, "the next real R command keeps the earlier visible output tail and adds its own result")
-
-        _ = try await evaluate(doc, "document.getElementById('add-output-to-report').click(); true")
-        try await wait("both retained R outputs in the report") {
-            !destination.web.isLoading && destination.reportEntries?.count == 2
-        }
+        try check(displayed == expectedEarlier + nextOutput, "the next real R command keeps the earlier visible output tail and adds its own result")
+        try await exportRun(1, entryCount: 3)
         let reported = try await evaluate(destination, "[...document.querySelectorAll('.report-entry:last-of-type pre')].map(node => node.textContent).join('')") as? String
-        try check(reported == expected, "Add output to report includes the retained tail and the subsequent R result")
+        let hasOmissionNotice = try await lastReportMatches("report.textContent.includes('Some output or charts from this run are unavailable in the console.')")
+        try check(reported == expectedEarlier && hasOmissionNotice,
+                  "exporting a truncated earlier run retains only its visible tail and includes its omission notice")
+
+        try await makeConsoleVisible(viewer, doc)
+        try await console(doc, "cat('BEFORE_RUN_CLEAR\\n'); while(!file.exists('continue-report-test')) Sys.sleep(0.05); cat('AFTER_RUN_CLEAR\\n'); Sys.sleep(30)")
+        try await wait("real R output before clearing during a run") {
+            let output = try await renderedOutput(doc)
+            return pane.session.isBusy && output.contains("BEFORE_RUN_CLEAR")
+        }
+        _ = try await evaluate(doc, "StatsDirectRConsole.clearOutput(); true")
+        try await wait("old output is cleared while the same R run remains active") {
+            let output = try await renderedOutput(doc)
+            return pane.session.isBusy && output.isEmpty
+        }
+        try Data().write(to: directory.appendingPathComponent("continue-report-test"))
+        try await wait("output after clearing the live R run") {
+            let output = try await renderedOutput(doc)
+            return pane.session.isBusy && output.contains("AFTER_RUN_CLEAR")
+        }
+        _ = try await evaluate(doc, "document.getElementById('stop').click(); true")
+        try await expectOutput(doc, "AFTER_RUN_CLEAR")
+        try await wait("the interrupted run is the only export choice") {
+            try await evaluate(doc, "document.getElementById('report-run').options.length === 1 && !document.getElementById('add-output-to-report').disabled") as? Bool == true
+        }
+        try await exportRun(entryCount: 4)
+        try check(try await lastReportMatches("""
+                  report.textContent.includes('AFTER_RUN_CLEAR') && !report.textContent.includes('BEFORE_RUN_CLEAR')
+                  && report.textContent.includes('This R run was interrupted.')
+                  && report.textContent.includes('Some output or charts from this run are unavailable in the console.')
+                  """),
+                  "an interrupted run reports both its status and output lost when the transcript was cleared")
     }
 
     @MainActor static func graphicsDeviceChecks(_ viewer: Viewer) async throws {

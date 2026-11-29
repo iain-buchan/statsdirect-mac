@@ -419,7 +419,9 @@ import WebKit
             return row["role"]=="assistant" && row["incomplete"] != "true" && row["rSessionID"]==console.session.sessionId
         }
         let reply = messages.last(where:{$0["role"]=="assistant"})
-        let hasCode = reply.map{!ConversationRScript.blocks($0["text"] ?? "").isEmpty} ?? false
+        // The two buttons act on the last reply's R code: greyed while a reply is being written and when the last reply holds
+        // none, so that they never look active with nothing to do (Windows ScriptAIPane.cs UpdateCodeAction).
+        let hasCode = !isBusy && (reply.map{!ConversationRScript.blocks($0["text"] ?? "").isEmpty} ?? false)
         openCodeButton.title=console == nil ? "Open R code" : "Run in this R session"
         openCodeButton.toolTip=console == nil ? "Open the latest reply with its original data and preceding R code; review before running"
             : "Run the latest reply’s R blocks in the current R session"

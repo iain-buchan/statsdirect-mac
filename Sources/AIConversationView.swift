@@ -118,7 +118,7 @@ import WebKit
                     }
                     for (const row of payload.messages) {
                         const heading = document.createElement('strong');
-                        heading.textContent = row.role === 'user' ? 'You' : 'ChatGPT';
+                        heading.textContent = row.role === 'user' ? 'You' : row.local ? 'StatsDirect' : 'ChatGPT';
                         fragment.append(heading);
                         if (row.context) {
                             const scope = document.createElement('p');
@@ -134,11 +134,6 @@ import WebKit
                             const used = document.createElement('p');
                             used.className = 'scope';
                             used.textContent = 'Data used: ' + row.dataUsed.map(String).join('; ');
-                            fragment.append(used);
-                        } else if (row.role === 'assistant' && row.generalGuidance === true) {
-                            const used = document.createElement('p');
-                            used.className = 'scope';
-                            used.textContent = 'General guidance · No worksheet cells read for this reply';
                             fragment.append(used);
                         }
                     }

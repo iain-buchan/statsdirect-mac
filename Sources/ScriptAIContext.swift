@@ -1,4 +1,5 @@
 import Cocoa
+import CoreFoundation
 
 /// One bounded read of a worksheet, as AI Assist's local "Data used" receipt lists it: the workbook as the
 /// Document names it, the sheet, the ranges read (row-1 headings that travelled as column titles as a separate
@@ -56,6 +57,8 @@ struct WorksheetAIRead: Codable, Equatable {
     private var reportSnapshot: [String:Any]?
     private let reportRevision: Int?
     private let reportResultID: String?
+    private let worksheetReport: Document?
+    private let worksheetReportRevision: Int?
     let rSource: String
     private(set) var rData = ""
     /// AI Assist's rules (the Windows LearningInfo boundary): the overview gives the workbook's structure only, so row-1
@@ -69,13 +72,16 @@ struct WorksheetAIRead: Codable, Equatable {
     private let active: () -> Bool
     init(viewer: Viewer, script: Document?, workbook: Document?, report: Document? = nil, reportResultID: String? = nil,
          usesSessionConsent: Bool = true, worksheetAssist: Bool = false, automaticExample: Bool = false,
-         active: @escaping () -> Bool) {
+         worksheetReport: Document? = nil, active: @escaping () -> Bool) {
         self.rSource=script?.rConsolePane?.sourceText ?? (script?.rPane?.language == "R" ? script?.rPane?.editor.string ?? "" : "")
         self.consentRevision=usesSessionConsent ? viewer.aiSharing.revision : nil
         self.worksheetAssist=worksheetAssist
         self.automaticExample=automaticExample
         self.viewer=viewer; self.script=script; self.workbook=workbook; self.version=workbook?.gridVersion; self.active=active
         self.report=report; self.reportRevision=report?.reportRevision; self.reportResultID=reportResultID
+        let resultsReport = worksheetAssist && workbook != nil && !automaticExample ? worksheetReport : nil
+        self.worksheetReport = resultsReport
+        self.worksheetReportRevision = resultsReport?.reportRevision
         if let script, let pane=script.rConsolePane {
             let source=pane.sourceText, output=pane.outputText
             scriptSnapshot=["documentId":script.id,"title":script.title,"kind":"script","language":"R","script":String(source.prefix(12000)),"output":String(output.suffix(8000)),"truncated":source.count>12000 || output.count>8000,"running":pane.isBusy,"snapshot":true]
@@ -84,7 +90,7 @@ struct WorksheetAIRead: Codable, Equatable {
         } else { scriptSnapshot=nil }
     }
     var tools: [[String:Any]] {
-        TutorTools.definitions.filter { row in
+        let standard = TutorTools.definitions.filter { row in
             switch row["name"] as? String {
             case "statsdirect_workspace", "statsdirect_method_help": return true
             case "statsdirect_read_data": return workbook != nil
@@ -105,6 +111,7 @@ struct WorksheetAIRead: Codable, Equatable {
             }
             return tool
         }
+        return worksheetReport == nil ? standard : standard + [ReportAIContext.analysisResultsTool]
     }
     func check() throws {
         try TutorPolicy.check(); try Task.checkCancellation()
@@ -182,6 +189,31 @@ struct WorksheetAIRead: Codable, Equatable {
         reportSnapshot=snapshot
         return snapshot
     }
+    private func readWorksheetReport(_ arguments: [String:Any]) async throws -> [String:Any] {
+        let offset: Int
+        if let raw = arguments["offset"] {
+            guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  let integer = raw as? Int, integer >= 0 else {
+                throw ChatGPTTutor.Failure(message: "Choose a non-negative result offset.")
+            }
+            offset = integer
+        } else { offset = 0 }
+        guard let report = worksheetReport else {
+            throw ChatGPTTutor.Failure(message: "There is no approved report in front for this question.")
+        }
+        func checkReport() throws {
+            try check()
+            guard viewer.active === report, viewer.documents.contains(where: { $0 === report }),
+                  report.reportRevision == worksheetReportRevision else {
+                throw ChatGPTTutor.Failure(message: "The report in front has changed. Send your question again with the report you want to use in front.")
+            }
+        }
+        try checkReport()
+        let results = try await ReportAIContext.analysisResults(viewer: viewer, document: report, offset: offset)
+        try checkReport()
+        return results
+    }
+
     func call(_ name: String, _ arguments: [String:Any]) async throws -> [String:Any] {
         try check()
         guard let spec=tools.first(where:{$0["name"] as? String==name}),
@@ -190,6 +222,7 @@ struct WorksheetAIRead: Codable, Equatable {
               (schema["required"] as? [String] ?? []).allSatisfy({arguments[$0] != nil}) else { throw ChatGPTTutor.Failure(message:"This question does not allow that AI action.") }
         switch name {
         case "statsdirect_workspace": return try await overview()
+        case ReportAIContext.analysisResultsToolName: return try await readWorksheetReport(arguments)
         case "statsdirect_read_document":
             if let report, arguments["documentId"] as? String==report.id { return try await readReport() }
             guard let script, arguments["documentId"] as? String==script.id, let scriptSnapshot else { throw ChatGPTTutor.Failure(message:"That document was not approved for this question.") }

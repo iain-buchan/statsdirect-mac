@@ -135,7 +135,7 @@ void output(const std::string &text, int stream) {
             outputNotice = true;
             flushOutput(stream);
             emit("\"type\":\"output\",\"stream\":\"stderr\",\"commandId\":" + json(commandID) +
-                 ",\"text\":\"[Console output truncated at the prototype output limit.]\\n\"");
+                 ",\"outputOmitted\":true,\"text\":\"[Console output truncated at the prototype output limit.]\\n\"");
         }
         return;
     }

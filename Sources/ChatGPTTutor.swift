@@ -415,23 +415,34 @@ final class ChatGPTTutor {
             let text = (activeReply?.texts[id] ?? "") + delta
             guard text.utf8.count <= 1_000_000 else { cancelReply(); return }
             activeReply?.texts[id] = text
-            reply.progress?(activeReply!.order.compactMap { activeReply?.texts[$0] }.joined(separator:"\n\n"))
+            reply.progress?(Self.joinReplyTexts(activeReply!.order.compactMap { activeReply?.texts[$0] }, streaming: true))
         }
         if method == "item/completed", let item = params["item"] as? [String:Any], item["type"] as? String == "agentMessage", let text = item["text"] as? String, let id = item["id"] as? String {
             guard text.utf8.count <= 1_000_000 else { cancelReply(); return }
             if activeReply?.texts[id] == nil { activeReply?.order.append(id) }
             activeReply?.texts[id] = text
-            reply.progress?(activeReply!.order.compactMap { activeReply?.texts[$0] }.joined(separator:"\n\n"))
+            reply.progress?(Self.joinReplyTexts(activeReply!.order.compactMap { activeReply?.texts[$0] }, streaming: true))
         }
         if method == "turn/completed", let turn = params["turn"] as? [String:Any] {
             if let expected = reply.turn, turn["id"] as? String != expected { return }
             if turn["status"] as? String == "completed" {
-                let text = activeReply!.order.compactMap { activeReply?.texts[$0] }.joined(separator:"\n\n").trimmingCharacters(in:.whitespacesAndNewlines)
+                let text = Self.joinReplyTexts(activeReply!.order.compactMap { activeReply?.texts[$0] }, streaming: false)
                 if text.isEmpty { finishReply(.failure(Failure(message:"ChatGPT returned no readable answer. Please try again."))) }
                 else { finishReply(.success(Reply(text:text,model:reply.model,responseID:turn["id"] as? String ?? ""))) }
             } else if turn["status"] as? String == "interrupted" { finishReply(.failure(CancellationError())) }
             else { finishReply(.failure(Self.providerError(turn["error"] as? [String:Any] ?? [:]))) }
         }
+    }
+    static func joinReplyTexts(_ texts: [String], streaming: Bool) -> String {
+        var kept: [String] = []
+        for value in texts {
+            let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, !kept.contains(text) else { continue }
+            // Keep a streamed prefix out of view until it adds text beyond an earlier message.
+            if streaming, kept.contains(where: { $0.hasPrefix(text) }) { continue }
+            kept.append(text)
+        }
+        return kept.joined(separator: "\n\n")
     }
     static func prompt(context: String, messages: [[String:String]], purpose: Purpose = .learning) throws -> String {
         var remaining = 60_000

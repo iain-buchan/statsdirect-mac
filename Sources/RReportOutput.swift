@@ -11,10 +11,11 @@ extension Viewer {
     /// Add was pressed. Run the same offline sanitizer and chart ID isolation
     /// as imported reports before installing the result in the report editor.
     func addROutputToReport(_ parts: [RReportOutputPart], from source: Document,
-                            to destination: Document?, isCurrent: () -> Bool) async {
+                            to destination: Document?, runDetails: [String] = [], isCurrent: () -> Bool) async {
         guard isCurrent(), documents.contains(where: { $0 === source }) else { return }
         let title = "R output · " + source.title
-        var html = "<h2>" + htmlEscape(title) + "</h2>"
+        var html = "<h2>" + htmlEscape(runDetails.isEmpty ? title : "R output") + "</h2>"
+        for detail in runDetails { html += "<p>" + htmlEscape(detail) + "</p>" }
         do {
             for part in parts {
                 switch part {

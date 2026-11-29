@@ -45,7 +45,19 @@ enum InteractiveRConsole {
     private var journalBytes = 0
     private var sequence = -1
     private var hasExecuted = false
-    private struct Plot { let url: URL; let page: Int; let mime: String }
+    private struct Plot { let url: URL; let page: Int; let mime: String; let commandID: String? }
+    private struct ReportRun {
+        let commandID: String
+        let number: Int
+        let origin: String
+        let preview: String
+        var status: String?
+        var outputOmitted = false
+        var choice: [String: Any] { ["commandId": commandID, "number": number, "origin": origin, "preview": preview] }
+    }
+    private var reportRuns: [String: ReportRun] = [:]
+    private var reportRunNumber = 0
+    private var activeReportRun: String?
     private var plots: [String: Plot] = [:]
     private var chartContextKey: String?
     private var pdfWindows: [String: RConsolePDFWindow] = [:]
@@ -121,6 +133,10 @@ enum InteractiveRConsole {
                 if var replay = journal.first {
                     replay["script"] = sourceText
                     replay["events"] = Array(journal.dropFirst())
+                    if allowReportOutput {
+                        replay["reportRuns"] = reportRuns.values.filter { $0.status != nil }.map(\.choice)
+                        replay["omittedReportRuns"] = reportRuns.values.filter(\.outputOmitted).map(\.commandID)
+                    }
                     deliver(replay)
                 }
             }
@@ -158,7 +174,18 @@ enum InteractiveRConsole {
             if let text = body["source"] as? String { sourceText = text }; saveScript()
         case "openInR": viewer?.openConsoleInExternalR(document)
         case "addOutputToReport":
-            if let entries = body["entries"] as? [[String: Any]] { addOutputToReport(entries) }
+            if let id = body["commandId"] as? String { addOutputToReport(id) }
+        case "clearOutput":
+            guard allowReportOutput else { return }
+            let latest = activeReportRun.flatMap { reportRuns[$0] }
+            reportRuns.removeAll()
+            if var latest {
+                latest.outputOmitted = true
+                reportRuns[latest.commandID] = latest
+            }
+            var event: [String: Any] = ["type": "clearOutput"]
+            event["commandId"] = activeReportRun
+            forward(event)
         case "ai": viewer?.scriptAI.open(document)
         case "help":
             if let viewer, let path = viewer.methodHelpPath(document) { viewer.openHelp(viewer.root.appendingPathComponent(path), title: document.title) }
@@ -174,46 +201,72 @@ enum InteractiveRConsole {
         }
     }
 
-    private func addOutputToReport(_ entries: [[String: Any]]) {
-        guard allowReportOutput, !addingReportOutput, !closed, hasWorkspace, session.state == "ready",
-              let viewer, let document, viewer.active === document, entries.count <= 500 else { return }
-        do {
-            var bytes = 0
-            let parts: [RReportOutputPart] = try entries.map { entry in
-                let invalid = LegacyReportError("The selected R output is no longer available.")
-                if entry["kind"] as? String == "text", let value = entry["text"] as? String {
-                    bytes += value.utf8.count
-                    guard bytes <= 30_000_000 else { throw invalid }
-                    return .text(value)
+    private var canExportReportRun: Bool { !closed && ["ready", "stopped"].contains(session.state) }
+
+    private func addOutputToReport(_ commandID: String) {
+        guard allowReportOutput, !addingReportOutput, canExportReportRun,
+              let run = reportRuns[commandID], let status = run.status,
+              let viewer, let document, viewer.active === document else { return }
+        let generation = session.generation, sequence = self.sequence, destination = viewer.currentReportDestination
+        addingReportOutput = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { addingReportOutput = false }
+            let isCurrent = {
+                self.canExportReportRun && self.session.generation == generation && self.sequence == sequence
+            }
+            guard isCurrent() else { return }
+            do {
+                let output = try await document.web.callAsyncJavaScript(
+                    "return window.StatsDirectRConsole?.reportOutput(commandID);",
+                    arguments: ["commandID": commandID], in: nil, contentWorld: .page) as? [String: Any]
+                guard isCurrent() else { return }
+                guard let entries = output?["entries"] as? [[String: Any]], !entries.isEmpty, entries.count <= 500 else {
+                    throw LegacyReportError("The chosen R run has no output left in the console.")
                 }
-                guard entry["kind"] as? String == "plot", let id = entry["plotId"] as? String,
-                      let revision = entry["revision"] as? Int, let plot = plots["\(id):\(revision)"],
-                      let preview = entry["preview"] as? String else { throw invalid }
-                bytes += preview.utf8.count
+                let parts = try reportParts(entries, commandID: commandID)
+                let origin = switch run.origin {
+                case "script": "script"
+                case "continueInR": "Continue in R"
+                default: "console command"
+                }
+                var details = [scriptName + " · Run \(run.number) (\(origin))"]
+                switch status {
+                case "ok": break
+                case "interrupted": details.append("This R run was interrupted.")
+                case "stopped": details.append("The R session stopped during this run.")
+                default: details.append("This R run ended with an error.")
+                }
+                if run.outputOmitted || output?["omitted"] as? Bool == true {
+                    details.append("Some output or charts from this run are unavailable in the console.")
+                }
+                await viewer.addROutputToReport(parts, from: document, to: destination, runDetails: details, isCurrent: isCurrent)
+            } catch {
+                if isCurrent() { viewer.status.stringValue = error.localizedDescription }
+            }
+        }
+    }
+
+    private func reportParts(_ entries: [[String: Any]], commandID: String) throws -> [RReportOutputPart] {
+        var bytes = 0
+        return try entries.map { entry in
+            let invalid = LegacyReportError("The selected R output is no longer available.")
+            if entry["kind"] as? String == "text", let value = entry["text"] as? String {
+                bytes += value.utf8.count
                 guard bytes <= 30_000_000 else { throw invalid }
-                let svg = plot.mime == "image/svg+xml"
-                let prefix = svg ? "data:image/svg+xml;base64," : "data:image/png;base64,"
-                guard preview.hasPrefix(prefix), let data = Data(base64Encoded: String(preview.dropFirst(prefix.count))),
-                      !data.isEmpty else { throw invalid }
-                return svg ? .svg(data) : .png(data)
+                return .text(value)
             }
-            guard !parts.isEmpty else {
-                viewer.status.stringValue = "Select R results or charts to add to the report."
-                return
-            }
-            let generation = session.generation, sequence = self.sequence, destination = viewer.currentReportDestination
-            addingReportOutput = true
-            Task { @MainActor [weak self] in
-                defer { self?.addingReportOutput = false }
-                guard let self, !self.closed, self.session.generation == generation, self.sequence == sequence,
-                      self.session.state == "ready" else { return }
-                await viewer.addROutputToReport(parts, from: document, to: destination) { [weak self] in
-                    guard let self else { return false }
-                    return !self.closed && self.session.isRunning && self.session.generation == generation
-                        && self.sequence == sequence && self.session.state == "ready"
-                }
-            }
-        } catch { viewer.status.stringValue = error.localizedDescription }
+            guard entry["kind"] as? String == "plot", let id = entry["plotId"] as? String,
+                  let revision = entry["revision"] as? Int, let plot = plots["\(id):\(revision)"],
+                  plot.commandID == commandID, let preview = entry["preview"] as? String else { throw invalid }
+            bytes += preview.utf8.count
+            guard bytes <= 30_000_000 else { throw invalid }
+            let svg = plot.mime == "image/svg+xml"
+            let prefix = svg ? "data:image/svg+xml;base64," : "data:image/png;base64,"
+            guard preview.hasPrefix(prefix), let data = Data(base64Encoded: String(preview.dropFirst(prefix.count))),
+                  !data.isEmpty else { throw invalid }
+            return svg ? .svg(data) : .png(data)
+        }
     }
 
     private func startConsole() {
@@ -368,11 +421,13 @@ enum InteractiveRConsole {
         if type == "state", event["interrupting"] as? Bool == true { event["state"] = "interrupting" }
         if type == "session" {
             journal = []; journalBytes = 0; sequence = -1; plots = [:]; chartContextKey = nil; outputText = ""; hasExecuted = false
+            reportRuns.removeAll(); reportRunNumber = 0; activeReportRun = nil
             event["script"] = sourceText
             event["capabilities"] = ["plotMimes": ["image/svg+xml", "application/pdf"], "ai": true, "help": true,
                                      "openInR": true, "openPlot": true, "copyPlot": true, "addOutputToReport": allowReportOutput]
         }
         if type == "exited" { RConsoleSetup.shared.invalidate(library: InteractiveRConsole.privateLibrary) }
+        if allowReportOutput { trackReportRun(&event, type: type) }
         if type == "inputEcho", let text = event["text"] as? String {
             hasExecuted = true
             if event["origin"] as? String == "console", !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -389,6 +444,37 @@ enum InteractiveRConsole {
             if !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { session.submit(source: sourceText, origin: "script") }
         }
     }
+    private func trackReportRun(_ event: inout [String: Any], type: String) {
+        let id = event["commandId"] as? String
+        if type == "inputEcho", let id, !id.isEmpty, reportRuns[id] == nil,
+           let origin = event["origin"] as? String, ["console", "script", "continueInR"].contains(origin),
+           let source = event["text"] as? String {
+            reportRunNumber += 1
+            let line = source.drop(while: \.isWhitespace).prefix(while: { !$0.isNewline }).trimmingCharacters(in: .whitespaces)
+            var units = line.utf16.prefix(45)
+            if let last = units.last, (0xd800...0xdbff).contains(last) { units = units.dropLast() }
+            let preview = String(decoding: units, as: UTF16.self) + (units.count < line.utf16.count ? "…" : "")
+            reportRuns[id] = ReportRun(commandID: id, number: reportRunNumber, origin: origin, preview: preview)
+            activeReportRun = id
+            if reportRuns.count > 500, let oldest = reportRuns.values.min(by: { $0.number < $1.number }) {
+                reportRuns.removeValue(forKey: oldest.commandID)
+            }
+        } else if type == "commandFinished", let id {
+            finishReportRun(id, status: event["status"] as? String ?? "error", event: &event)
+        } else if type == "exited" || (type == "state" && event["state"] as? String == "stopped"),
+                  let id = activeReportRun {
+            finishReportRun(id, status: "stopped", event: &event)
+        }
+    }
+
+    private func finishReportRun(_ id: String, status: String, event: inout [String: Any]) {
+        guard var run = reportRuns[id], run.status == nil else { return }
+        run.status = status
+        reportRuns[id] = run
+        if activeReportRun == id { activeReportRun = nil }
+        event["reportRun"] = run.choice
+    }
+
     private func forward(_ input: [String: Any]) {
         var event = input; sequence += 1
         event["seq"] = sequence; event["protocolVersion"] = 1
@@ -399,6 +485,9 @@ enum InteractiveRConsole {
         while journalBytes > 12 * 1024 * 1024, journal.count > 2 {
             let removed = journal.remove(at: 1)
             journalBytes -= (try? JSONSerialization.data(withJSONObject: removed).count) ?? 0
+            if let type = removed["type"] as? String, ["output", "plot"].contains(type), let id = removed["commandId"] as? String {
+                reportRuns[id]?.outputOmitted = true
+            }
         }
         if !journal.isEmpty { journal[0]["script"] = sourceText }
         if rendererReady { deliver(event) }
@@ -408,10 +497,14 @@ enum InteractiveRConsole {
         document?.web.evaluateJavaScript("window.StatsDirectRConsole?.receive(\(json))")
     }
     private func previewPlot(_ event: [String: Any]) {
-        guard let path = event["path"] as? String, let directory = session.workingDirectory else { return }
+        let commandID = event["commandId"] as? String
+        func noteOmission() {
+            if let commandID { reportRuns[commandID]?.outputOmitted = true }
+        }
+        guard let path = event["path"] as? String, let directory = session.workingDirectory else { noteOmission(); return }
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
         guard url.path.hasPrefix(directory.resolvingSymlinksInPath().path + "/"),
-              let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 64 * 1024 * 1024 else { return }
+              let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 64 * 1024 * 1024 else { noteOmission(); return }
         let id = event["id"] as? String ?? url.lastPathComponent
         let revision = event["revision"] as? Int ?? 1
         if url.pathExtension.lowercased() == "svg" {
@@ -419,24 +512,33 @@ enum InteractiveRConsole {
                 let data = try Data(contentsOf: url)
                 _ = try ReportImageClipboard.svgMarkup(data)
                 let preview = "data:image/svg+xml;base64," + data.base64EncodedString()
-                plots[id + ":" + String(revision)] = Plot(url: url, page: 0, mime: "image/svg+xml")
-                forward(["type": "plot", "plotId": id, "revision": revision, "mime": "image/svg+xml",
-                         "preview": preview, "label": "R chart"])
-            } catch { forward(["type": "notice", "text": "The SVG chart could not be displayed: " + error.localizedDescription]) }
+                plots[id + ":" + String(revision)] = Plot(url: url, page: 0, mime: "image/svg+xml", commandID: commandID)
+                var plot: [String: Any] = ["type": "plot", "plotId": id, "revision": revision, "mime": "image/svg+xml",
+                                          "preview": preview, "label": "R chart"]
+                plot["commandId"] = commandID
+                forward(plot)
+            } catch {
+                noteOmission()
+                forward(["type": "notice", "text": "The SVG chart could not be displayed: " + error.localizedDescription])
+            }
             return
         }
-        guard let pdf = PDFDocument(url: url) else { return }
+        guard let pdf = PDFDocument(url: url) else { noteOmission(); return }
         for index in 0..<min(pdf.pageCount, 20) {
-            guard let page = pdf.page(at: index) else { continue }
-            guard let png = preview(page, in: pdf) else { continue }
+            guard let page = pdf.page(at: index), let png = preview(page, in: pdf) else { noteOmission(); continue }
             let pageID = id + ":page-" + String(index + 1)
             let preview = "data:image/png;base64," + png.base64EncodedString()
-            plots[pageID + ":" + String(revision)] = Plot(url: url, page: index, mime: "application/pdf")
-            forward(["type": "plot", "plotId": pageID, "revision": revision, "mime": "application/pdf",
-                     "preview": preview,
-                     "label": "R chart" + (pdf.pageCount > 1 ? " · page \(index + 1) of \(pdf.pageCount)" : "")])
+            plots[pageID + ":" + String(revision)] = Plot(url: url, page: index, mime: "application/pdf", commandID: commandID)
+            var plot: [String: Any] = ["type": "plot", "plotId": pageID, "revision": revision, "mime": "application/pdf",
+                                      "preview": preview,
+                                      "label": "R chart" + (pdf.pageCount > 1 ? " · page \(index + 1) of \(pdf.pageCount)" : "")]
+            plot["commandId"] = commandID
+            forward(plot)
         }
-        if pdf.pageCount > 20 { forward(["type": "notice", "text": "Showing the first 20 pages; Open vector PDF includes every page."]) }
+        if pdf.pageCount > 20 {
+            noteOmission()
+            forward(["type": "notice", "text": "Showing the first 20 pages; Open vector PDF includes every page."])
+        }
     }
     private func preview(_ page: PDFPage, in document: PDFDocument) -> Data? {
         // PDFPage and lazy NSImage drawing do not retain their PDFDocument.

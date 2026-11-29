@@ -10,8 +10,7 @@ import WebKit
 
     /// What a card and its offer show that must never reach the provider (the mock's CARD_WORDS, the same list). The mock checks every
     /// question's prompt for them, cardsStayLocal the whole request log and the preflight the log of its cases. They are the card's own
-    /// fixed texts that occur nowhere else ("Suggested · ", the recommendation's headings, "Use these as separate samples", "Change
-    /// sample choice"), and markers of every line that carries what was read or computed from the selected cells, or chosen on the
+    /// fixed texts that occur nowhere else ("Suggested · ", recommendation headings, the pairing question, "Change sample choice"), and markers of every line that carries what was read or computed from the selected cells, or chosen on the
     /// card: each line of the check (the count with Shapiro–Wilk, the shape and skewness lines above 100 pairs, each sample's count),
     /// each of the 15 recommendation texts Windows' SuggestPairedBranch gives (from its nine returns), the four conflict texts, the six advice texts, the refusals
     /// that describe the cells (a cell that is not numeric, a difference too large to check, Excel errors, stale formula results)
@@ -19,12 +18,13 @@ import WebKit
     /// offer the suite draws to this list. None of them occurs in what legitimately reaches a request: the instructions, the Help page
     /// sent as reference (raw or as text), the tool descriptions, the method catalogue, or the mock's replies and tool results
     /// ("complete pairs" does, so it is no marker).
-    static let cardWords = ["Suggested · ", "Suggested branch", "Review the differences", "Use these as separate samples", "Change sample choice",
-                            "Selected columns, if they hold",
+    static let cardWords = ["Suggested · ", "Suggested branch", "Review the differences", "Change sample choice",
+                            "Both columns hold", "Yes, independent groups", "No, they are paired", "First say whether the two columns",
                             "Local check found", "Shapiro–Wilk W =", "Shape check ·", "Excess kurtosis", "Column 1: n =", "Column 2: n =",
-                            "There are too few complete pairs", "All the paired differences are the same",
-                            "the shape checks found no substantial departure", "The shape checks flagged", "The box-plot check flagged",
-                            "The skewness check flagged", "The normality check could not assess", "Shapiro–Wilk found",
+                            "Too few complete pairs", "All the differences are the same",
+                            "The shape checks found no substantial departure", "The shape checks flagged", "The box-plot check flagged",
+                            "The skewness check flagged", "The normality check could not assess", "evidence against a normal distribution",
+                            "Evidence against a normal distribution",
                             "The local check found",
                             "The large-sample branch recommends", "This branch assumes", "The signed-rank test concerns",
                             "The Help routes large", "The unpaired t test compares means", "compares relative ordering",
@@ -37,11 +37,10 @@ import WebKit
     static let plainCardLines: Set<String> = [
         "Were these measurements taken from the same people or units?", "Same people or units", "Separate groups",
         "How many complete pairs are there?", "How many observations are there in each group?",
-        "How are the within-pair differences distributed?", "How are the observations distributed within each group?",
-        "Look at the shape and any influential points. A large Shapiro–Wilk P value is inconclusive.",
+        "Select one:", "Look at plots of the data before you choose.", "Also look at a plot of the differences.", "Also look at plots of the data.",
         "Check selected pairs", "Check two sample columns", "Change design",
-        "Large sample (more than 100 complete pairs)", "Small or medium · Approximately normal differences", "Non-normal differences",
-        "Large samples (more than 100 in each group)", "Small or medium · Approximately normal within groups", "Non-normal distributions within groups",
+        "Large sample (n > 100)", "Small to medium sample from a normal distribution",
+        "Small to medium sample from a non-normal distribution", "Non-normal differences", "Non-normal distributions within groups",
         "Select two adjacent, visible columns of matched measurements in one worksheet range.",
         "Select the two adjacent, visible sample columns in one worksheet range.",
         "The worksheet could not be read. Try again.", "The measurements to check are not in a recognised form.", "Set design to paired or independent."]
@@ -132,6 +131,7 @@ import WebKit
         try await h.selectionAndOverview(first)
         try await h.clarificationCard(first)
         try await h.agreementHelp(first)
+        try await h.reportResults(first)
         try await h.stoppedAndRefusedReads(first)
         try await h.headingsAndHeldReads(first)
         try await h.emptyWorkbooks(first)
@@ -306,9 +306,15 @@ import WebKit
                    false: "The local check found at most 100 complete pairs. Choose the branch for the distribution of the differences."],
             false: [true: "The local check found more than 100 observations in each sample. Review their distributions before choosing a method.",
                     false: "The local check found at most 100 observations in at least one sample. Choose the branch for the distributions within groups."]]
-        let branchTitles: [Bool: [String]] = [
-            true: ["Large sample (more than 100 complete pairs)", "Small or medium · Approximately normal differences", "Non-normal differences"],
-            false: ["Large samples (more than 100 in each group)", "Small or medium · Approximately normal within groups", "Non-normal distributions within groups"]]
+        func branchTitle(_ branch: String, paired: Bool, large: Bool) -> String {
+            switch branch {
+            case "large": return "Large sample (n > 100)"
+            case "normal": return "Small to medium sample from a normal distribution"
+            default:
+                return large ? (paired ? "Non-normal differences" : "Non-normal distributions within groups")
+                    : "Small to medium sample from a non-normal distribution"
+            }
+        }
         let methodTitles = ["TPaired": "Paired Student t test", "Wilcoxon": "Wilcoxon signed ranks test",
                             "ZUnpaired": "Unpaired two-sample z(normal distribution) test", "MannWhitney": "Mann-Whitney U (two-sample Wilcoxon) test",
                             "TUnpaired": "Unpaired Student t test"]
@@ -316,28 +322,35 @@ import WebKit
                          "ZUnpaired": "Analysis › Parametric › Unpaired z", "MannWhitney": "Analysis › Nonparametric › Mann-Whitney",
                          "TUnpaired": "Analysis › Parametric › Unpaired t"]
         let tooLarge = "A paired difference is too large to check. Rescale the measurements and try again."
-        let groupQuestions = ["How are the observations distributed within each group?",
-                              "Look at the shape and any influential points. A large Shapiro–Wilk P value is inconclusive."]
+        func independentVerdict(_ first: Double?, _ second: Double?) -> [String] {
+            let against = [first, second].map { $0.map { $0 < 0.05 } }
+            switch (against[0], against[1]) {
+            case (nil, nil): return []
+            case (_, nil):
+                return [(against[0] == true ? "Evidence" : "No evidence") + " against a normal distribution in column 1. No result for column 2."]
+            case (nil, _):
+                return [(against[1] == true ? "Evidence" : "No evidence") + " against a normal distribution in column 2. No result for column 1."]
+            case (true?, true?): return ["Evidence against a normal distribution in both columns."]
+            case (true?, false?): return ["Evidence against a normal distribution in column 1 only."]
+            case (false?, true?): return ["Evidence against a normal distribution in column 2 only."]
+            case (false?, false?): return ["No evidence against a normal distribution in either column."]
+            }
+        }
         // SuggestPairedBranch from the oracle's count, variation, warnings and P: the branch the card suggests and the reason it gives.
         func pairedReason(_ n: Int, varying: Bool, outlier: Bool, skew: Bool, heavy: Bool, p: Double?) -> (branch: String?, reason: String) {
-            if n < 3 { return (nil, "There are too few complete pairs to assess the distribution. Check the selected measurements before choosing.") }
-            if !varying { return (nil, "All the paired differences are the same, leaving zero variation for the test. Check the selected measurements.") }
+            if n < 3 { return (nil, "Too few complete pairs to assess the distribution.") }
+            if !varying { return (nil, "All the differences are the same, so there is no variation to test.") }
             if n > 100 {
                 let signals = [("far-out differences", outlier), ("pronounced skew", skew), ("heavy tails", heavy)].filter { $0.1 }.map { $0.0 }
-                if signals.isEmpty {
-                    return ("large", "There are more than 100 complete pairs and the shape checks found no substantial departure. A paired t test answers the question about the mean difference.")
-                }
-                let signedRanks = skew
-                    ? "Wilcoxon signed ranks addresses a shift in location and assumes roughly symmetric differences. Pronounced skew makes that assumption doubtful."
-                    : "Consider Wilcoxon signed ranks for a shift in location if the differences look roughly symmetric."
-                return (nil, "The shape checks flagged " + signals.joined(separator: ", ") + ". " + signedRanks
-                        + " A paired t test still answers the question about the mean difference. Review any influential differences before choosing.")
+                if signals.isEmpty { return ("large", "The shape checks found no substantial departure from a normal distribution.") }
+                return (nil, "The shape checks flagged " + signals.joined(separator: ", ") + "."
+                        + (skew ? " Wilcoxon signed ranks assumes roughly symmetric differences." : ""))
             }
-            if outlier { return (nil, "The box-plot check flagged an unusually distant difference. Review whether it reflects a data error or strongly affects the mean before choosing.") }
-            if skew { return (nil, "The skewness check flagged an uneven shape. Examine the differences before choosing. Signed-rank inference about a shift in location requires roughly symmetric differences.") }
-            guard let p else { return (nil, "The normality check could not assess these differences. Look at their shape before choosing.") }
-            if p < 0.05 { return ("non-normal", "Shapiro–Wilk found evidence of non-normal differences. Consider Wilcoxon signed-rank if the differences look roughly symmetric and a shift in location answers your question.") }
-            return ("normal", "A paired t test answers the question about the mean difference. Shapiro–Wilk found no clear departure from normality, and the shape checks flagged no unusual differences. With this sample, those checks provide limited evidence.")
+            if outlier { return (nil, "The box-plot check flagged an unusually distant difference.") }
+            if skew { return (nil, "The skewness check flagged an uneven shape. Wilcoxon signed ranks assumes roughly symmetric differences.") }
+            guard let p else { return (nil, "The normality check could not assess these differences.") }
+            if p < 0.05 { return ("non-normal", "Evidence against a normal distribution of the differences.") }
+            return ("normal", "No evidence against a normal distribution of the differences.")
         }
         // Every text of Windows' rule holds a card word, whether a case below draws it or not: each recommendation SuggestPairedBranch
         // can give (by count, variation, warnings and P), and each advice and conflict text.
@@ -392,17 +405,16 @@ import WebKit
             }
             throw ChatGPTTutor.Failure(message: what + ": " + (card()?.text.debugDescription ?? "no card") + ", notice " + label("worksheet-ai-notice").debugDescription)
         }
-        // Use these as separate samples, done: the independent card drawn again, with a new token and no Check.
         func confirmedCard(_ counting: Card, _ what: String) async throws -> Card {
             for _ in 0..<300 {
                 if let drawn = card(), drawn.kind == "independent-interval", drawn.token == pane.guidanceToken, drawn.token != counting.token,
-                   pane.distribution?.card.check?.canCheck == false {
+                   pane.distribution?.card.confirmedIndependent == true, pane.distribution?.card.pairingQuestion == nil {
                     try requireMarked(pane, "The confirmed independent card (\(pane.selectionLabel.stringValue))")
                     return drawn
                 }
                 try await Task.sleep(for: .milliseconds(50))
             }
-            throw ChatGPTTutor.Failure(message: "Use these as separate samples did not confirm \(what): " + (card()?.text.debugDescription ?? "no card")
+            throw ChatGPTTutor.Failure(message: "The pairing question did not confirm \(what): " + (card()?.text.debugDescription ?? "no card")
                                        + ", feedback " + label("worksheet-ai-distribution-feedback").debugDescription)
         }
         // The pane's own request for the live selection (WorksheetAIPane readCard and measurementCheck): the page's reading of the two
@@ -448,7 +460,12 @@ import WebKit
             var offered: [String] = [], refused: [String] = [], problems: [String] = []
             for branch in branches.filter({ !allowed.contains($0) }) + branches.filter({ allowed.contains($0) }) {
                 let token = pane.guidanceToken
-                try await press(branch, fixture.name)
+                if allowed.contains(branch) {
+                    try await press(branch, fixture.name)
+                } else {
+                    if before.choices.contains(branch) { problems.append("the card shows conflicting branch " + branch) }
+                    _ = await pane.answerCard(branch, token: token)
+                }
                 guard let offer = pane.offer else {
                     let shown = label("worksheet-ai-distribution-feedback")
                     guard !shown.isEmpty else {
@@ -485,8 +502,7 @@ import WebKit
         }
         // The card the pane drew is the engine's check of the reading, field by field.
         func same(_ parsed: WorksheetAIDistribution.Check, _ reply: [String: Any]) -> Bool {
-            guard parsed.diagnostics == (reply["diagnostics"] as? [String] ?? []), parsed.recommendation == reply["recommendation"] as? String,
-                  parsed.suggestedBranch == reply["suggestedBranch"] as? String, parsed.largeSample == reply["largeSample"] as? Bool,
+            guard parsed.suggestedBranch == reply["suggestedBranch"] as? String, parsed.largeSample == reply["largeSample"] as? Bool,
                   parsed.conflict == reply["conflict"] as? String, parsed.sizeKnown == reply["sizeKnown"] as? Bool, parsed.canCheck == reply["canCheck"] as? Bool
             else { return false }
             return parsed.methods == (reply["methods"] as? [String: String] ?? [:]) && parsed.advice == (reply["advice"] as? [String: String] ?? [:])
@@ -542,8 +558,10 @@ import WebKit
             expect(reply["suggestedBranch"] as? String == suggested && parsed.suggestedBranch == suggested, "suggested \(parsed.suggestedBranch ?? "no branch")")
             // The card as Windows writes it: the count, with W and P as R's values give them; above 100 pairs the shape lines
             // (D3: a skewness at rounding noise is the engine's own); then the reason under its heading.
+            let unavailable = n >= 3 && varying ? "Shapiro–Wilk could not be calculated for these differences."
+                : "Shapiro–Wilk needs at least three finite differences with some variation."
             var lines = [(n == 1 ? "Local check found 1 complete pair" : "Local check found \(n) complete pairs")
-                         + (w != nil ? normality(w, p) : large ? "" : ". Shapiro–Wilk needs at least three finite differences with some variation.")]
+                         + (w != nil ? normality(w, p) : large ? "" : ". " + unavailable)]
             if let farOut = row["farOut"], !farOut.isEmpty {
                 lines.append("Shape check · \(farOut) beyond the 3× IQR fences")
                 if let skewness = decimal(row["skewness"]), let kurtosis = decimal(row["excessKurtosis"]) {
@@ -551,9 +569,12 @@ import WebKit
                     lines.append("Skewness \(shown) · Excess kurtosis \(g3(kurtosis))")
                 }
             }
-            expect(drawn.lines == lines + [(suggested != nil ? "Suggested branch" : "Review the differences") + "\n" + reason], "card text \(drawn.lines)")
-            let titles: [String] = zip(branches, branchTitles[true]!).map { pair in (pair.0 == suggested ? "Suggested · " : "") + pair.1 } + ["Change design"]
-            expect(drawn.choices == branches + ["back"] && drawn.titles == titles, "choices \(drawn.titles)")
+            let verdict = (suggested != nil ? "Suggested branch" : "Review the differences") + "\n" + reason
+            expect(drawn.lines == lines + [verdict, "Also look at a plot of the differences."], "card text \(drawn.lines)")
+            let visible = large ? ["large", "non-normal"] : ["normal", "non-normal"]
+            let titles = visible.map { ($0 == suggested ? "Suggested · " : "") + branchTitle($0, paired: true, large: large) }
+                + ["Change design"]
+            expect(drawn.choices == visible + ["back"] && drawn.titles == titles, "choices \(drawn.titles)")
             // The card the pane drew is the engine's check of this reading, and its size rule is Windows'.
             expect(same(parsed, reply), "the pane's check differs from the engine's reply \(reply)")
             expect(windows(parsed, paired: true, large: large), "size \(parsed.largeSample.map { "\($0)" } ?? "unknown"), its conflict, methods or advice")
@@ -667,7 +688,7 @@ import WebKit
         viewer.remove(pairedRun)
         try check(dataTraffic() == quietPaired, "checking the paired cases, their branches, offers and the analysis sends nothing to the provider")
 
-        // One independent card, staged by the assistant, then every independent case, confirmed as separate samples first.
+        // One independent card, staged by the assistant, then every independent case, with confirmation for equal sample sizes.
         viewer.tabs.selectTabViewItem(book.item)
         try await wait("AI Assist did not return to the fixture workbook after the paired t test") { viewer.active === book && pane.workbookID == book.id && !pane.isBusy }
         _ = try await selectPair(independentFixtures[0])
@@ -681,18 +702,25 @@ import WebKit
             let row = expected[fixture.name] ?? [:]
             let selected = try await selectPair(fixture)
             let counting = try await cardFor("independent-interval", "The card did not count " + fixture.name + " at " + selected.caption)
-            guard let unconfirmed = pane.distribution?.card.check else { throw ChatGPTTutor.Failure(message: "The card for \(fixture.name) has no check") }
             var problems: [String] = []
             func expect(_ ok: Bool, _ what: @autoclosure () -> String) { if !ok { problems.append(what()) } }
             let n1 = Int(row["n1"] ?? "") ?? -1, n2 = Int(row["n2"] ?? "") ?? -1, large = row["large"] == "TRUE"
             let w1 = decimal(row["W1"]), p1 = decimal(row["P1"]), w2 = decimal(row["W2"]), p2 = decimal(row["P2"])
             let counted = ["Column 1: n = \(n1)" + normality(w1, p1), "Column 2: n = \(n2)" + normality(w2, p2)]
-            expect(counting.lines == ["Selected columns, if they hold the two samples separately:"] + counted + groupQuestions
-                   && counting.choices == ["check"] + branches + ["back"] && counting.titles == ["Use these as separate samples"] + branchTitles[false]! + ["Change design"]
-                   && unconfirmed.largeSample == nil && unconfirmed.conflict == nil,
-                   "before Use these as separate samples \(counting.lines), \(counting.titles)")
-            try await press("check", fixture.name)
-            let drawn = try await confirmedCard(counting, fixture.name)
+            let drawn: Card
+            if n1 == n2 && n1 > 0 {
+                let pairing = "Both columns hold \(n1) observation\(n1 == 1 ? "" : "s"). Are you sure these are independent groups and not paired measurements on the same people or units?"
+                expect(counting.lines == counted + [pairing] && counting.choices == ["check", "paired"]
+                       && counting.titles == ["Yes, independent groups", "No, they are paired"],
+                       "pairing prompt \(counting.lines), \(counting.titles)")
+                _ = await pane.answerCard("normal", token: counting.token)
+                try await feedback("First say whether the two columns are independent groups or paired measurements.",
+                                   "A branch bypassed the pairing question for " + fixture.name)
+                try await press("check", fixture.name)
+                drawn = try await confirmedCard(counting, fixture.name)
+            } else {
+                drawn = counting
+            }
             guard let parsed = pane.distribution?.card.check else { throw ChatGPTTutor.Failure(message: "The confirmed card for \(fixture.name) has no check") }
             let (page, answer) = try await engineCheck(paired: false, separateSamples: true)
             guard let reply = answer else { throw ChatGPTTutor.Failure(message: "The page did not read \(fixture.name): \(page)") }
@@ -701,8 +729,10 @@ import WebKit
             expect(readRows(page, fixture), "rows read \(page["firstRow"] ?? "none") to \(page["lastRow"] ?? "none"), header row \(page["headerRow"] ?? "none")")
             expect(a["count"] as? Int == n1 && agrees(a["w"] as? Double, w1) && agrees(a["p"] as? Double, p1), "column 1 \(a)")
             expect(b["count"] as? Int == n2 && agrees(b["w"] as? Double, w2) && agrees(b["p"] as? Double, p2), "column 2 \(b)")
-            expect(drawn.lines == counted + groupQuestions && drawn.choices == branches + ["back"] && drawn.titles == branchTitles[false]! + ["Change design"],
-                   "card \(drawn.lines), \(drawn.titles)")
+            let visible = large ? ["large", "non-normal"] : ["normal", "non-normal"]
+            let titles = visible.map { branchTitle($0, paired: false, large: large) } + ["Change design"]
+            expect(drawn.lines == counted + independentVerdict(p1, p2) + ["Select one:", "Also look at plots of the data."]
+                   && drawn.choices == visible + ["back"] && drawn.titles == titles, "card \(drawn.lines), \(drawn.titles)")
             expect(same(parsed, reply) && parsed.recommendation == nil && parsed.suggestedBranch == nil, "the pane's check differs from the engine's reply \(reply)")
             expect(windows(parsed, paired: false, large: large), "size \(parsed.largeSample.map { "\($0)" } ?? "unknown"), its conflict, methods or advice")
             let allowed = Set((row["allowedWhenSeparate"] ?? "").components(separatedBy: ","))
@@ -729,9 +759,7 @@ import WebKit
         }
         guard let uneven = independentFixtures.first(where: { $0.name == "uneven_missing" }) else { throw ChatGPTTutor.Failure(message: "No uneven_missing case") }
         let unevenSelection = try await selectPair(uneven)
-        let unevenCount = try await cardFor("independent-interval", "The card did not count uneven_missing again")
-        try await press("check", "uneven_missing")
-        _ = try await confirmedCard(unevenCount, "uneven_missing")
+        _ = try await cardFor("independent-interval", "The card did not count uneven_missing again")
         try await press("normal", "uneven_missing")
         guard let newOffer = pane.offer else { throw ChatGPTTutor.Failure(message: "Small or medium did not offer the unpaired t test for uneven_missing") }
         try check(newOffer.reportTitle == "New report" && label("worksheet-ai-confirmation").hasSuffix("\nSelection: " + unevenSelection.offer + "\nReport: New report"),
@@ -856,12 +884,12 @@ import WebKit
         let found: NSView? = control(id, in: pane.view)
         return found?.isHiddenOrHasHiddenAncestor == false
     }
-    // The receipt under the latest reply only: its Data used lines, and whether it says no cells were read.
+    // The receipt under the latest reply only: its Data used lines, or whether that reply has no receipt.
     func lastReceipt() async -> (lines: [String], none: Bool) {
         let value = (try? await pane.transcript.web.evaluateJavaScript("""
             (() => { const rows = document.querySelectorAll('article.assistant'), last = rows[rows.length - 1];
               return last ? {lines: [...last.querySelectorAll(':scope > details[data-receipt] li')].map(item => item.textContent),
-                             none: !!last.querySelector(':scope > .data-used-none')} : {lines: [], none: false}; })()
+                             none: !last.querySelector(':scope > details[data-receipt]')} : {lines: [], none: false}; })()
             """)) as? [String: Any]
         return ((value?["lines"] as? [String]) ?? [], value?["none"] as? Bool == true)
     }
@@ -979,12 +1007,10 @@ import WebKit
     /// A branch of the other size chosen again on the card as it stands: refused with the card's feedback, the card and its
     /// token kept, and no offer.
     func refusedAgain(_ choice: String, _ conflict: String, _ message: String) async throws {
-        guard let before = card(), let button: WorksheetAIChoiceButton = control("worksheet-ai-card-" + choice, in: pane.view),
-              !button.isHiddenOrHasHiddenAncestor, button.token == pane.guidanceToken else {
-            throw ChatGPTTutor.Failure(message: "The card shows no live \(choice) button")
+        guard let before = card(), !before.choices.contains(choice) else {
+            throw ChatGPTTutor.Failure(message: "The conflicting \(choice) branch is visible")
         }
-        button.performClick(nil)
-        try await wait("Choosing \(choice) again was not handled") { button.superview == nil || pane.offer != nil }
+        _ = await pane.answerCard(choice, token: before.token)
         try check(pane.offer == nil && label("worksheet-ai-distribution-feedback") == conflict && card()?.token == before.token, message)
     }
 
@@ -1022,6 +1048,132 @@ import WebKit
 }
 
 extension WorksheetAIHarness {
+    func reportResults(_ previous: Document) async throws {
+        let workbook = try await openSharedExample()
+        var fixtures = [workbook]
+        defer {
+            for doc in fixtures.reversed() where viewer.documents.contains(where: { $0 === doc }) { viewer.remove(doc) }
+            viewer.tabs.selectTabViewItem(previous.item)
+        }
+        let decoy = viewer.makeReport()
+        fixtures.append(decoy)
+        let other = ReportEntry(id: UUID().uuidString, title: "Another result", operation: "TPaired",
+                                body: "<p>PRIVATE_OTHER_REPORT_VALUE</p>", record: nil)
+        viewer.appendReport(other, to: decoy)
+
+        func start(_ marker: String) {
+            pane.input.string = marker
+            pane.send()
+        }
+        func awaitReply(_ expected: String) async throws {
+            try await wait("The report results request did not finish: " + expected) {
+                guard !pane.isBusy else { return false }
+                return (await text(pane)).contains(expected)
+            }
+        }
+        func waitForReport(_ report: Document, entries: Int) async throws {
+            try await wait("The report's result blocks did not render") {
+                guard viewer.active === report, !report.web.isLoading else { return false }
+                let count = try? await report.web.evaluateJavaScript(
+                    "document.querySelectorAll('#report-results > article.report-entry').length")
+                return count as? Int == entries
+            }
+        }
+
+        try await waitForReport(decoy, entries: 1)
+        start("REPORT_AUTO_EXAMPLE")
+        try await awaitReply("The report tool was not available.")
+        try check(true, "automatic example-only consent grants no report tool, even with a report in front")
+        viewer.tabs.selectTabViewItem(workbook.item)
+        try await wait("AI Assist did not return to the worksheet") { pane.workbookID == workbook.id && viewer.active === workbook }
+        pane.sharingButton.performClick(nil)
+        pane.confirm.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .off && !pane.sendButton.isEnabled,
+                  "clearing example confirmation requires the user's approval before sending")
+        pane.confirm.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled,
+                  "reselecting the existing confirmation makes the example grant explicit for report interpretation")
+        start("REPORT_FROM_WORKSHEET")
+        try await awaitReply("The report tool was not available.")
+        try check(true, "the last report destination does not authorise a report when the worksheet is in front")
+
+        let report = viewer.makeReport()
+        fixtures.append(report)
+        let older = (1...4).map { index in
+            let long = index == 1 ? "<p>" + String(repeating: "x", count: 7_000) + "</p>" : ""
+            let title = index == 1 ? String(repeating: "e\u{301}", count: 99) + "x🙂Tail" : "Earlier result \(index)"
+            let method = index == 1 ? String(repeating: "e\u{301}", count: 100) + "🙂" : "TPaired"
+            return ReportEntry(id: UUID().uuidString, title: title, operation: method,
+                body: "<p>Older result marker \(index)"
+                    + "<span style='opacity:0'><span style='opacity:1'>PRIVATE_TRANSPARENT_RESULT_TEXT</span></span></p>" + long
+                    + "<p class='report-note'>PRIVATE_EMBEDDED_REPORT_NOTE</p>"
+                    + "<aside class='report-import-warning'>PRIVATE_REPORT_IMPORT_NOTE</aside>"
+                    + "<p hidden>PRIVATE_HIDDEN_RESULT_TEXT</p><p style='display:none'>PRIVATE_STYLE_HIDDEN_RESULT_TEXT</p>"
+                    + "<svg viewBox='0 0 100 50'><text x='0' y='14'>PRIVATE_CHART_LABEL</text></svg>",
+                record: #"{"fixture":"PRIVATE_NATIVE_RECORD_VALUE"}"#)
+        }
+        let note = ReportEntry(id: UUID().uuidString, title: "Text", operation: "",
+                               body: "<p>PRIVATE_STANDALONE_REPORT_NOTE</p>", record: nil)
+        report.reportEntries = older + [note]
+        viewer.renderReport(report)
+
+        viewer.tabs.selectTabViewItem(workbook.item)
+        try await select(workbook, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        let offer = try await viewer.prepareWorksheetAIAnalysis("TPaired", for: workbook)
+        let quiet = dataTraffic()
+        try await viewer.continueWorksheetAIAnalysis(offer, for: workbook) { true }
+        guard let operation = viewer.active, operation.kind == "operation", operation.operationName == "TPaired" else {
+            throw ChatGPTTutor.Failure(message: "Worksheet report interpretation could not open the native paired t test.")
+        }
+        fixtures.append(operation)
+        try await wait("The paired t test did not offer Run") {
+            (try? await operation.web.evaluateJavaScript("!!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')")) as? Bool == true
+        }
+        _ = try await operation.web.evaluateJavaScript("document.querySelector('.paired-inputs button[type=submit]').click(); true")
+        try await wait("The native paired t test did not append its result to the selected report") {
+            operation.completedJobID != nil && report.reportEntries?.count == 6
+        }
+        try await waitForReport(report, entries: 6)
+        try check(report.reportEntries?.last?.body.contains("56.111111") == true && dataTraffic() == quiet,
+                  "running the native paired t test adds 56.111111 to the report without sending data to the provider")
+        viewer.updateReportText(report, id: older[3].id,
+                                html: "<p>Edited displayed statistic 44.5</p><p class='report-note'>PRIVATE_EMBEDDED_REPORT_NOTE</p>",
+                                refresh: true)
+        try await wait("The edited statistic did not render") {
+            (try? await report.web.evaluateJavaScript("document.getElementById('report-results').innerText.includes('44.5')")) as? Bool == true
+        }
+
+        start("REPORT_RESULTS")
+        try await awaitReply("Read the front report results only.")
+        try check(true, "worksheet AI reads the current native result and earlier visible results only, with bounded pages")
+
+        start("REPORT_SWITCH")
+        try await wait("The provider did not hold the report read for a tab change") { pane.isBusy && exists("report-switch-ready") }
+        viewer.tabs.selectTabViewItem(decoy.item)
+        try Data().write(to: storage.appendingPathComponent("report-switch-release"))
+        try await awaitReply("The changed report was refused.")
+        try check(true, "a report switch cannot retarget a pending worksheet AI read")
+
+        viewer.tabs.selectTabViewItem(report.item)
+        try await waitForReport(report, entries: 6)
+        start("REPORT_EDIT")
+        try await wait("The provider did not hold the report read for an edit") { pane.isBusy && exists("report-edit-ready") }
+        viewer.updateReportText(report, id: older[3].id, html: "<p>PRIVATE_NEW_EDIT_VALUE</p>", refresh: true)
+        try Data().write(to: storage.appendingPathComponent("report-edit-release"))
+        try await awaitReply("The changed report was refused.")
+        try check(true, "a report changed after sending cannot be read by that request")
+
+        viewer.tabs.selectTabViewItem(workbook.item)
+        try await wait("The original worksheet did not return") { pane.workbookID == workbook.id && viewer.active === workbook }
+        pane.sharingButton.performClick(nil)
+        pane.share.performClick(nil)
+        viewer.tabs.selectTabViewItem(report.item)
+        try await waitForReport(report, entries: 6)
+        start("REPORT_UNSHARED")
+        try await awaitReply("The report tool was not available.")
+        try check(true, "revoking worksheet confirmation removes the report tool even when the report remains in front")
+    }
+
     func startsWithSavedConnection() async throws {
         guard let blank = viewer.active, blank.kind == "grid", blank.openedFileURL == nil else {
             throw ChatGPTTutor.Failure(message: "StatsDirect did not start with a blank worksheet")
@@ -1042,11 +1194,16 @@ extension WorksheetAIHarness {
         guard let button: NSButton = control("worksheet-ai-connection", in: pane.view) else {
             throw ChatGPTTutor.Failure(message: "The AI Assist connection button is missing")
         }
-        try check(button.title == "Starting ChatGPT…" && !button.isEnabled && !pane.sendButton.isEnabled,
+        try check(button.title == "Connecting to ChatGPT…" && !button.isEnabled && pane.sendButton.title == "Connecting…" && !pane.sendButton.isEnabled,
                   "AI Assist shows a disabled starting button while a saved account is checked")
         button.performClick(nil)
         try check(!viewer.openingTutorConnection && viewer.window.attachedSheet == nil,
                   "the starting button cannot open the connection dialog")
+        pane.input.string = "KEEP_WHILE_CONNECTING"
+        let existingRequests = dataTraffic().count
+        pane.send()
+        try check(pane.input.string == "KEEP_WHILE_CONNECTING" && dataTraffic().count == existingRequests,
+                  "the draft stays in the composer while the saved account is checked")
         try await wait("The local workbook starters were not available during the account check") {
             await starterButtons() == ["Open example workbook", "Workbook help"]
         }
@@ -1058,8 +1215,9 @@ extension WorksheetAIHarness {
             let request = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
             return request?["method"] as? String == "account/login/start"
         }
-        try check(viewer.chatGPTTutor.account != nil && !loggedInAgain,
-                  "the existing ChatGPT account becomes usable without signing in again")
+        try check(viewer.chatGPTTutor.account != nil && !loggedInAgain && pane.input.string == "KEEP_WHILE_CONNECTING",
+                  "the existing account becomes usable without signing in again and the draft is ready to send")
+        pane.input.string = ""
         pane.hide()
     }
 
@@ -1227,7 +1385,7 @@ extension WorksheetAIHarness {
         }
         try check(true, "question-only payload omits workbook, data tools and earlier chat")
         let questionOnlyReceipt = await lastReceipt()
-        try check(questionOnlyReceipt.none && questionOnlyReceipt.lines.isEmpty, "a reply that read no cells says so under it")
+        try check(questionOnlyReceipt.none && questionOnlyReceipt.lines.isEmpty, "a reply that reads no cells has no Data used details")
         // New conversation ends that: with nothing shared in the new conversation, the chat is sent again, from its start.
         button("New conversation")?.performClick(nil)
         try check(pane.sendButton.title == "Send without workbook", "a new conversation after sharing was withdrawn returns to the chat without workbook")
@@ -1328,10 +1486,11 @@ extension WorksheetAIHarness {
         try await wait("The clarifying question did not appear") { !pane.isBusy && pane.clarification != nil }
         let question: NSTextField? = control("worksheet-ai-clarification-question", in: pane.view)
         let independent: NSButton? = control("worksheet-ai-choice-independent", in: pane.view), unsure: NSButton? = control("worksheet-ai-choice-unsure", in: pane.view)
-        let removed: [NSButton?] = [control("worksheet-ai-choice-means", in: pane.view), control("worksheet-ai-choice-ordered", in: pane.view)]
+        let removed: [NSButton?] = ["means", "ordered", "proportions"].map { control("worksheet-ai-choice-" + $0, in: pane.view) }
         let general: NSButton? = control("worksheet-ai-help-choose", in: pane.view)
-        try check(question?.stringValue == "What would you like to find out?" && independent?.title == "Compare independent groups" && unsure?.title == "I’m not sure"
-                  && removed.allSatisfy({ $0 == nil }) && pane.clarification?.card.options.map(\.id) == ["independent", "within", "proportions", "association", "agreement", "unsure"]
+        try check(question?.stringValue == "What sort of investigation are you tackling?"
+                  && independent?.title == "Comparison of two independent groups" && unsure?.title == "I’m not sure"
+                  && removed.allSatisfy({ $0 == nil }) && pane.clarification?.card.options.map(\.id) == ["independent", "within", "association", "agreement", "unsure"]
                   && independent?.isHiddenOrHasHiddenAncestor == false && general?.isHiddenOrHasHiddenAncestor != false,
                   "the assistant's clarifying question shows its fixed answers below the reply, in place of the general choices"
                   + " (\(question?.stringValue ?? "no question"); \(independent?.title ?? "no first answer"); \(unsure?.title ?? "no unsure"); general shown: \(general?.isHiddenOrHasHiddenAncestor == false))")
@@ -1341,7 +1500,7 @@ extension WorksheetAIHarness {
         try await grid(first, "statsDirectGrid.selectCells({x:1,y:1,width:1,height:2})")
         let early = await pane.answerClarification("independent", token: earlyToken)
         let earlyTranscript = await text(pane)
-        try check(!early && pane.clarification != nil && !pane.isBusy && !earlyTranscript.contains("I want to compare independent groups."),
+        try check(!early && pane.clarification != nil && !pane.isBusy && !earlyTranscript.contains("My investigation is a comparison of two independent groups."),
                   "a click delivered before the page reports a new selection is refused against the live grid")
         // Five areas read "A1,B1,C1,D1,…", so a change to the fifth leaves the caption, and the page, quiet.
         try await grid(first, "statsDirectGrid.selectCells({x:0,y:0,width:1,height:1,stack:[1,2,3,4].map(x => ({x, y:0, width:1, height:1}))})")
@@ -1402,13 +1561,14 @@ extension WorksheetAIHarness {
             print("INFO: answer buttons do not take keyboard focus here (Full Keyboard Access is off); focus across a redraw not exercised")
         }
         let current: NSButton? = control("worksheet-ai-choice-independent", in: pane.view)
+        let turns = startedTools().count
         current?.performClick(nil)
-        try await wait("The chosen answer was not sent") {
-            guard !pane.isBusy else { return false }
-            return (await text(pane)).contains("Goal noted.")
+        try await wait("The independent investigation did not bring up clarification of scale locally") {
+            pane.clarification?.card.dimension == "scale" && pane.guidanceFingerprint != nil
         }
-        try check((await text(pane)).contains("I want to compare independent groups.") && pane.clarification == nil,
-                  "choosing an answer sends its sentence with the conversation and retires the card")
+        try check((await text(pane)).contains("My investigation is a comparison of two independent groups.")
+                  && !pane.isBusy && startedTools().count == turns,
+                  "the independent investigation opens a local scale card even when the tutor asked the goal")
     }
 
     func agreementHelp(_ previous: Document) async throws {
@@ -1455,9 +1615,70 @@ extension WorksheetAIHarness {
         try await clickAnswer("unsure", for: "scale")
         try await wait("The new conversation still used the previous agreement goal") {
             guard !pane.isBusy else { return false }
-            return (await text(pane)).contains("Only general Help reached the provider.")
+            return (await text(pane)).contains("Independent-groups Help reached the provider.")
         }
         try check(true, "New conversation clears the agreement goal for other measurement-scale follow-ups")
+
+        pane.input.string = "SCROLL_LONG"
+        pane.send()
+        try await wait("The long unshared reply did not reach the transcript") {
+            guard !pane.isBusy else { return false }
+            return (await text(pane)).contains("End of the first long reply.")
+        }
+        let scrolledUp = try await pane.transcript.web.evaluateJavaScript("""
+            (() => { const chat = document.getElementById('messages'); chat.scrollTop = 0;
+                    return chat.scrollHeight > chat.clientHeight * 2 && chat.scrollTop === 0; })()
+            """) as? Bool
+        try check(scrolledUp == true, "the transcript can be scrolled up before the next question")
+        pane.input.string = "SCROLL_LATEST"
+        pane.send()
+        let tailVisible = """
+            (() => { const chat = document.getElementById('messages');
+                    return chat.scrollHeight - chat.clientHeight - chat.scrollTop < 3; })()
+            """
+        try await wait("The newest reply did not scroll into view while streaming") {
+            guard pane.isBusy, (await text(pane)).contains("Streaming the newest reply.") else { return false }
+            return (try? await pane.transcript.web.evaluateJavaScript(tailVisible)) as? Bool == true
+        }
+        try check(true, "sending after reading an older reply brings the streaming reply into view")
+        let shrank = try await pane.transcript.web.evaluateJavaScript("""
+            (() => { const chat = document.getElementById('messages'); const top = chat.scrollTop;
+                chat.style.height = (chat.clientHeight - 125) + 'px'; chat.scrollTop = top;
+                return chat.clientHeight > 0 && chat.scrollHeight - chat.clientHeight - chat.scrollTop > 80; })()
+            """) as? Bool
+        try check(shrank == true, "shrinking the transcript hides the end of the streaming reply")
+        try Data().write(to: storage.appendingPathComponent("shrink-scroll-reply"))
+        do {
+            try await wait("The reply went out of view when the transcript shrank") {
+                guard pane.isBusy, (await text(pane)).contains("The reply grew when the view got shorter.") else { return false }
+                return (try? await pane.transcript.web.evaluateJavaScript(tailVisible)) as? Bool == true
+            }
+        } catch {
+            let state = try await pane.transcript.web.evaluateJavaScript("""
+                (() => { const chat = document.getElementById('messages');
+                    return JSON.stringify({top:chat.scrollTop, height:chat.clientHeight, extent:chat.scrollHeight,
+                        latest:chat.lastElementChild?.textContent, selection:!window.getSelection().isCollapsed}); })()
+                """) as? String
+            throw ChatGPTTutor.Failure(message: "\(error.localizedDescription). Still busy: \(pane.isBusy). \(state ?? "")")
+        }
+        try check(true, "the transcript keeps following the reply after the viewport shrinks")
+        _ = try await pane.transcript.web.evaluateJavaScript("""
+            (() => { const chat = document.getElementById('messages'); chat.style.removeProperty('height'); chat.scrollTop = 0; })()
+            """)
+        try Data().write(to: storage.appendingPathComponent("advance-scroll-reply"))
+        try await wait("The chat jumped away from earlier messages during a reply") {
+            guard pane.isBusy, (await text(pane)).contains("The reply grew while reading.") else { return false }
+            return (try? await pane.transcript.web.evaluateJavaScript("document.getElementById('messages').scrollTop < 3")) as? Bool == true
+        }
+        try check(true, "scrolling up during a reply preserves the earlier reading position")
+        _ = try await pane.transcript.web.evaluateJavaScript("(() => {const chat = document.getElementById('messages'); chat.scrollTop = chat.scrollHeight;})()")
+        try Data().write(to: storage.appendingPathComponent("finish-scroll-reply"))
+        try await wait("The completed reply did not stay in view") {
+            guard !pane.isBusy, (await text(pane)).contains("End of the latest reply.") else { return false }
+            return (try? await pane.transcript.web.evaluateJavaScript(tailVisible)) as? Bool == true
+        }
+        try check(!(await text(pane)).contains("General guidance · No worksheet cells read for this reply"),
+                  "a reply that reads no worksheet cells stays in view and has no empty receipt")
 
         viewer.tabs.selectTabViewItem(previous.item)
         try await wait("AI Assist did not return to the worksheet before the agreement Help check") {
@@ -1632,17 +1853,17 @@ extension WorksheetAIHarness {
         }
         let titled: NSButton? = control("worksheet-ai-help-choose", in: pane.view), chooser: NSButton? = control("worksheet-ai-choose-method", in: pane.view)
         try check(!(await text(pane)).contains("This workbook is empty.") && titled?.title == "Help me choose a method"
-                  && chooser?.title == "Choose a method" && chooser?.isHiddenOrHasHiddenAncestor == false,
-                  "a workbook with data offers Help me choose a method and Choose a method")
+                  && chooser?.title == "Browse methods" && chooser?.isHiddenOrHasHiddenAncestor == false,
+                  "a workbook with data offers Help me choose a method and Browse methods")
         let guide: NSButton? = control("worksheet-ai-help-choose", in: pane.view)
         guide?.performClick(nil)
-        try await wait("Help me choose a method did not send its question") {
-            guard !pane.isBusy else { return false }
+        try await wait("Help me choose a method did not show its investigation question") {
+            guard !pane.isBusy, pane.clarification?.card.dimension == "goal" else { return false }
             let shown = await text(pane)
-            return shown.contains("Help me choose a statistical method.") && shown.contains("General guidance without workbook data.")
+            return shown.contains("Help me choose a statistical method.") && shown.contains("StatsDirect")
         }
-        try check((await text(pane)).contains("General guidance · No worksheet cells read for this reply"),
-                  "Help me choose a method sends nothing about the workbook and reads no cells")
+        try check(!(await text(pane)).contains("General guidance · No worksheet cells read for this reply"),
+                  "local guidance needs no empty Data used notice")
 
         viewer.newWorksheet()
         guard let blank2 = viewer.documents.last(where: { $0.kind == "grid" && $0.openedFileURL == nil && $0 !== blank }) else {
@@ -1690,24 +1911,38 @@ extension WorksheetAIHarness {
                   && label("worksheet-ai-notice") == WorksheetAIPane.exampleSharedNotice,
                   "the example workbook as distributed starts shared and confirmed, and AI Assist says why")
         pane.share.performClick(nil)
-        try check(pane.share.state == .off && pane.sendButton.title == "Send without workbook",
-                  "with its sharing turned off by the user, the worksheet chat has follow-up context and no workbook")
+        try check(pane.share.state == .off && pane.sendButton.title == "Send without workbook"
+                  && label("worksheet-ai-notice").isEmpty,
+                  "turning sharing off clears the example notice and keeps the worksheet chat without workbook context")
         // From here the example's own names are private: the chat that follows carries its conversation, and none of them.
         try JSONSerialization.data(withJSONObject: ["PEFR Before", "PEFR After", "test.xlsx", "Local check found"]).write(to: storage.appendingPathComponent("private.json"))
-        pane.input.string = "Help me choose a method. The variables are continuous and paired."
-        pane.send()
-        try await wait("The unshared method question did not offer clickable goals") {
+        try await select(example, "selectCells({x:0,y:1,width:1,height:2})", "Selection: Parametric!A2:A3")
+        let turns = startedTools().count
+        pane.helpChoose.performClick(nil)
+        try await wait("The worksheet did not show its local investigation card") {
             !pane.isBusy && pane.clarification?.card.dimension == "goal" && pane.guidanceFingerprint != nil
         }
         let within: NSButton? = control("worksheet-ai-choice-within", in: pane.view)
-        try check(within?.title == "Compare differences within a group" && within?.isHiddenOrHasHiddenAncestor == false,
-                  "clarification offers a clickable Compare differences within a group answer with sharing off")
+        let hint: NSTextField? = control("worksheet-ai-hint-within", in: pane.view)
+        try check(within?.title == "Comparison of response of a group under different conditions"
+                  && within?.isHiddenOrHasHiddenAncestor == false && hint?.stringValue.contains("drug X") == true,
+                  "the investigation button and example use the bundled Method Selection wording")
         within?.performClick(nil)
+        try await wait("The comparison did not open the local measurement-scale card") {
+            !pane.isBusy && pane.clarification?.card.dimension == "scale" && pane.guidanceFingerprint != nil
+        }
+        try check(pane.clarification?.card.options.map(\.id) == ["interval", "ordinal", "nominal-ordered", "nominal", "dichotomous", "unsure"],
+                  "the local scale card offers the six Help choices including Dichotomous")
+        try await select(example, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        try await wait("The scale card did not catch up with the new range") { pane.guidanceFingerprint != nil }
+        (control("worksheet-ai-choice-interval", in: pane.view) as NSButton?)?.performClick(nil)
         _ = try await waitCard("paired-interval", ["Local check found 9 complete pairs."],
-                               "The short answer did not advance to the paired check")
-        try check(FileManager.default.fileExists(atPath: storage.appendingPathComponent("method-history-checked").path)
-                  && pane.clarification == nil && pane.share.state == .off,
-                  "the answer uses the earlier continuous and paired details, advances to the paired check, and shares no worksheet data")
+                               "The interval answer did not check the newly selected columns")
+        let localTranscript = await text(pane)
+        try check(localTranscript.contains("My outcome is measured on an interval or ratio scale.")
+                  && localTranscript.contains("It has checked your two selected columns on your computer.")
+                  && startedTools().count == turns && pane.share.state == .off,
+                  "outcome scale starts the PEFR comparison locally using the selection made between the questions")
     }
 
     func cardWorkbook() async throws -> Document {
@@ -1769,8 +2004,8 @@ extension WorksheetAIHarness {
         let designFocus: Bool = try pressWithFocus("paired")
         let four = try await waitCard("paired-interval", ["Local check found 4 complete pairs. Shapiro–Wilk W = 0.9929, P = 0.9719.", "Suggested branch"],
                                       "Same people or units did not check Y1:Z8 as pairs")
-        try check(four.titles == ["Large sample (more than 100 complete pairs)", "Suggested · Small or medium · Approximately normal differences",
-                                  "Non-normal differences", "Change design"] && four.token != design.token
+        try check(four.titles == ["Suggested · Small to medium sample from a normal distribution",
+                                  "Small to medium sample from a non-normal distribution", "Change design"] && four.token != design.token
                   && pane.guidance.accessibilityLabel() == "Paired interval measurements" && dataTraffic() == quiet,
                   "Same people or units checks the selection on this Mac at once, suggests a branch and sends nothing")
         try checkFocus(designFocus, focusOnFirstChoice(), "the keyboard focus on Same people or units moves to the paired card's first choice once its reading is drawn")
@@ -1783,7 +2018,7 @@ extension WorksheetAIHarness {
         // the report off until after the edit.
         try await wait("The page did not report A1:B13") { pane.selectionLabel.stringValue == "Selection: Cards!A1:B13" }
         let twelve = try await waitCard("paired-interval", ["Local check found 12 complete pairs. Shapiro–Wilk W = 0.3371, P = 1.396E-06.",
-            "Review the differences\nThe box-plot check flagged an unusually distant difference. Review whether it reflects a data error or strongly affects the mean before choosing."],
+            "Review the differences\nThe box-plot check flagged an unusually distant difference."],
             "A1:B13 was not checked")
         try check(twelve.token != four.token && !twelve.choices.contains("check") && !twelve.titles.contains { $0.hasPrefix("Suggested · ") },
                   "the card is read again for the new selection, so a stale click cannot skip its box-plot warning")
@@ -1792,7 +2027,7 @@ extension WorksheetAIHarness {
         try await wait("The edit did not retire the card's token") { cards.gridVersion > beforeCardEdit && pane.guidanceToken != twelve.token }
         let edited = await pane.answerCard("normal", token: twelve.token)
         let six = try await waitCard("paired-interval", ["Local check found 12 complete pairs. Shapiro–Wilk W = 0.9669, P = 0.8757.",
-                                                         "Suggested · Small or medium · Approximately normal differences"], "The edited pairs were not checked again")
+                                                         "Suggested · Small to medium sample from a normal distribution"], "The edited pairs were not checked again")
         try check(!edited && six.token != twelve.token, "an edit checks the selection again, and a click on the card drawn before it is refused")
 
         // A branch offers its method with the card's check and Windows' advice; Change sample choice comes back to the card.
@@ -1820,12 +2055,11 @@ extension WorksheetAIHarness {
         // More than 100 pairs: the shape checks instead of Shapiro–Wilk; the size conflict; Wilcoxon still offered (PR 41).
         try await select(cards, "selectCells({x:6,y:0,width:2,height:103})", "Selection: Cards!G1:H103")
         let large = try await waitCard("paired-interval", ["Local check found 101 complete pairs\nShape check · 0 beyond the 3× IQR fences\nSkewness 0.0175 · Excess kurtosis -1.3",
-            "Suggested branch\nThere are more than 100 complete pairs and the shape checks found no substantial departure. A paired t test answers the question about the mean difference."],
+            "Suggested branch\nThe shape checks found no substantial departure from a normal distribution."],
             "G1:H103 was not checked as 101 pairs")
-        try check(large.titles == ["Suggested · Large sample (more than 100 complete pairs)", "Small or medium · Approximately normal differences",
-                                   "Non-normal differences", "Change design"] && !large.text.contains("W ="),
+        try check(large.titles == ["Suggested · Large sample (n > 100)", "Non-normal differences", "Change design"] && !large.text.contains("W ="),
                   "above 100 pairs the card gives Windows' shape checks without Shapiro–Wilk and suggests the large-sample branch")
-        try click("normal")
+        _ = await pane.answerCard("normal", token: pane.guidanceToken)
         try await feedback("The local check found more than 100 complete pairs. Choose the large-sample route for the mean difference or the non-normal route for Wilcoxon signed ranks.",
                            "Small or medium above 100 pairs gave no feedback")
         try check(pane.offer == nil && card()?.token == large.token, "a branch of the other size gets Windows' feedback on the card, which keeps its token")
@@ -1845,8 +2079,8 @@ extension WorksheetAIHarness {
         _ = await pane.changeSample()
         try await select(cards, "selectCells({x:6,y:0,width:2,height:101})", "Selection: Cards!G1:H101")
         try await waitCard("paired-interval", ["Local check found 100 complete pairs. Shapiro–Wilk W = 0.8876, P = 3.853E-07.",
-            "Suggested branch\nShapiro–Wilk found evidence of non-normal differences. Consider Wilcoxon signed-rank if the differences look roughly symmetric and a shift in location answers your question.",
-            "Suggested · Non-normal differences"], "G1:H101 was not checked as 100 pairs")
+            "Suggested branch\nEvidence against a normal distribution of the differences.",
+            "Suggested · Small to medium sample from a non-normal distribution"], "G1:H101 was not checked as 100 pairs")
         try check(true, "at exactly 100 pairs Shapiro–Wilk still decides, and suggests the non-normal branch")
 
         // In the narrowest dock the split allows (its delegate, HelpPane, stops the divider 340 points from the right edge),
@@ -1867,7 +2101,7 @@ extension WorksheetAIHarness {
         let measured = cardButtons.map { button in
             "\(button.choice) \(pane.view.convert(button.bounds, from: button)) title \(button.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: button.frame.width, height: 10_000)) ?? .zero)"
         }
-        let narrow = cardButtons.count == 4 && pane.view.frame.width < dock && pane.view.frame.width - 20 < widest && fitted && paragraphs
+        let narrow = cardButtons.map(\.choice) == ["normal", "non-normal", "back"] && pane.view.frame.width < dock && pane.view.frame.width - 20 < widest && fitted && paragraphs
         try check(narrow, "in the narrowest dock the card's titles and text wrap within the pane instead of widening it"
                   + (narrow ? "" : " (pane \(pane.view.frame.width), widest title \(widest), fitted \(fitted), paragraphs \(paragraphs): \(measured))"))
         split.setPosition(split.bounds.width - dock - split.dividerThickness, ofDividerAt: 0)
@@ -1878,7 +2112,7 @@ extension WorksheetAIHarness {
         // Heavy tails, and a far-out difference with skew: no branch suggested, and Wilcoxon still offered.
         try await select(cards, "selectCells({x:9,y:0,width:2,height:104})", "Selection: Cards!J1:K104")
         let heavy = try await waitCard("paired-interval", ["Local check found 103 complete pairs\nShape check · 0 beyond the 3× IQR fences\nSkewness 0 · Excess kurtosis 5.61",
-            "Review the differences\nThe shape checks flagged heavy tails. Consider Wilcoxon signed ranks for a shift in location if the differences look roughly symmetric. A paired t test still answers the question about the mean difference. Review any influential differences before choosing."],
+            "Review the differences\nThe shape checks flagged heavy tails."],
             "J1:K104 was not checked")
         try check(!heavy.titles.contains { $0.hasPrefix("Suggested · ") }, "heavy tails above 100 pairs suggest no branch")
         // Keyboard focus on a choice stays on it when the card is read and drawn again. Buttons take focus only with
@@ -1887,7 +2121,7 @@ extension WorksheetAIHarness {
         let focusable = cardFocus.map { viewer.window.makeFirstResponder($0) && viewer.window.firstResponder === $0 } ?? false
         try await select(cards, "selectCells({x:12,y:0,width:2,height:103})", "Selection: Cards!M1:N103")
         try await waitCard("paired-interval", ["Local check found 102 complete pairs\nShape check · 1 beyond the 3× IQR fences\nSkewness 9.15 · Excess kurtosis 86.7",
-            "The shape checks flagged far-out differences, pronounced skew, heavy tails. Wilcoxon signed ranks addresses a shift in location and assumes roughly symmetric differences. Pronounced skew makes that assumption doubtful. A paired t test still answers the question about the mean difference. Review any influential differences before choosing."],
+            "The shape checks flagged far-out differences, pronounced skew, heavy tails. Wilcoxon signed ranks assumes roughly symmetric differences."],
             "M1:N103 was not checked")
         if focusable {
             let responder = viewer.window.firstResponder as? WorksheetAIChoiceButton
@@ -1902,10 +2136,10 @@ extension WorksheetAIHarness {
         try check(true, "a far-out difference with skew and heavy tails still leaves Wilcoxon signed ranks to choose")
         try await select(cards, "selectCells({x:18,y:0,width:2,height:1001})", "Selection: Cards!S1:T1001")
         try await waitCard("paired-interval", ["Local check found 1000 complete pairs\nShape check · 1 beyond the 3× IQR fences\nSkewness 0.241 · Excess kurtosis 1.11",
-                                               "The shape checks flagged far-out differences. Consider Wilcoxon signed ranks"], "S1:T1001 was not checked")
+                                               "The shape checks flagged far-out differences."], "S1:T1001 was not checked")
         try await select(cards, "selectCells({x:21,y:0,width:2,height:1002})", "Selection: Cards!V1:W1002")
         try await waitCard("paired-interval", ["Local check found 1001 complete pairs\nShape check · 1 beyond the 3× IQR fences",
-                                               "Suggested · Large sample (more than 100 complete pairs)"], "V1:W1002 was not checked")
+                                               "Suggested · Large sample (n > 100)"], "V1:W1002 was not checked")
         try check(true, "one far-out difference flags 1,000 pairs but not 1,001 (Windows' 0.1% rule)")
     }
 
@@ -1919,7 +2153,7 @@ extension WorksheetAIHarness {
         try await waitCard("paired-interval", ["Local check found 5 complete pairs. Shapiro–Wilk W = 0.9609, P = 0.814."], "Row 1 was not checked with the setting off")
         try check(!toggled, "turning off First row has column names checks row 1 too, and a click on the card drawn before is refused")
         try await select(cards, "selectCells({x:0,y:0,width:2,height:13})", "Selection: Cards!A1:B13")
-        try await waitCard("paired-interval", ["How many complete pairs are there?\nHow are the within-pair differences distributed?\nLook at the shape and any influential points. A large Shapiro–Wilk P value is inconclusive.",
+        try await waitCard("paired-interval", ["How many complete pairs are there?\nSelect one:\nLook at plots of the data before you choose.",
                                                "Check selected pairs"], "A heading read as data did not leave the card unread")
         try click("check")
         try await feedback("Cell A1: ‘Other Before’ is not numeric. Correct it or use * for a missing value. If row 1 holds column names, tick “First row has column names”.",
@@ -1966,62 +2200,82 @@ extension WorksheetAIHarness {
     }
 
     func independentCards(_ cards: Document) async throws {
-        // Change design, and the independent card: counts first, then Windows' confirmation of separate samples.
         try await waitCard("paired-interval", ["Change design"], "The card was not read again after the refused click")
         try click("back")
         let chosen = try await waitCard("choose", [chooseLine], "Change design did not return to the study-design question")
         try check(!chosen.text.contains("How many complete pairs"), "Change design returns to the study-design question without the evidence")
         try click("independent")
-        try await waitCard("independent-interval", ["How many observations are there in each group?\nHow are the observations distributed within each group?", "Check two sample columns"],
-                           "Separate groups did not give the unread independent card")
+        let unread = try await waitCard("independent-interval", ["How many observations are there in each group?\nSelect one:", "Check two sample columns"],
+                                       "Separate groups did not give the unread independent card")
+        try check(unread.choices == ["check", "large", "normal", "non-normal", "back"], "an unread card offers all three Help choices")
         try click("check")
         try await feedback("Select the two adjacent, visible sample columns in one worksheet range.", "The independent Check was not refused")
         try await select(cards, "selectCells({x:24,y:0,width:2,height:8})", "Selection: Cards!Y1:Z8")
-        let counts = try await waitCard("independent-interval", ["Selected columns, if they hold the two samples separately:\nColumn 1: n = 7. Shapiro–Wilk W = 0.978, P = 0.9493.\nColumn 2: n = 4. Shapiro–Wilk W = 0.9929, P = 0.9719.\nHow are the observations distributed within each group?\nLook at the shape and any influential points. A large Shapiro–Wilk P value is inconclusive."],
+        let counts = try await waitCard("independent-interval", ["Column 1: n = 7. Shapiro–Wilk W = 0.978, P = 0.9493.\nColumn 2: n = 4. Shapiro–Wilk W = 0.9929, P = 0.9719.\nNo evidence against a normal distribution in either column.\nSelect one:\nAlso look at plots of the data."],
                                         "Y1:Z8 was not counted as two samples")
-        try check(counts.choices == ["check", "large", "normal", "non-normal", "back"]
-                  && counts.titles == ["Use these as separate samples", "Large samples (more than 100 in each group)", "Small or medium · Approximately normal within groups",
-                                       "Non-normal distributions within groups", "Change design"]
+        try check(counts.choices == ["normal", "non-normal", "back"]
+                  && counts.titles == ["Small to medium sample from a normal distribution",
+                                       "Small to medium sample from a non-normal distribution", "Change design"]
                   && pane.guidance.accessibilityLabel() == "Independent interval measurements",
-                  "the independent card counts each column and asks to use them as separate samples")
-        try click("check")
-        let separate = try await waitCard("independent-interval", ["Column 1: n = 7. Shapiro–Wilk W = 0.978, P = 0.9493."], "Use these as separate samples did not confirm them",
-                                          absent: ["Selected columns, if they hold"])
-        try check(!separate.choices.contains("check") && separate.token != counts.token, "Use these as separate samples confirms the counts, with a new token")
-        try click("large")
-        try await feedback("The local check found at most 100 observations in at least one sample. Choose the branch for the distributions within groups.",
-                           "Large samples at 7 and 4 gave no feedback")
-        try await keptThroughToolbar(cards, "the independent card for Y1:Z8, its confirmation of separate samples and its conflict feedback")
-        try await refusedAgain("large", "The local check found at most 100 observations in at least one sample. Choose the branch for the distributions within groups.",
-                               "Large samples is still refused for the 7 and 4 observations confirmed as separate samples, as on Windows")
+                  "unequal columns go straight to the two small-sample choices with the normality verdict")
+        let smallConflict = "The local check found at most 100 observations in at least one sample. Choose the branch for the distributions within groups."
+        try await refusedAgain("large", smallConflict, "a delayed Large sample choice is refused for the 7 and 4 observations")
+        try await keptThroughToolbar(cards, "the independent card for Y1:Z8 and its conflict feedback")
         try click("non-normal")
         let mannWhitney = try await offered("Mann-Whitney U (two-sample Wilcoxon) test")
         try check(mannWhitney.contains("Menu: Analysis › Nonparametric › Mann-Whitney")
                   && mannWhitney.contains("Mann–Whitney compares relative ordering between groups. Use that question to decide whether it fits your goal."),
                   "the non-normal branch offers Mann–Whitney with Windows' advice")
         _ = await pane.changeSample()
-        let kept = try await waitCard("independent-interval", ["Column 1: n = 7"], "Change sample choice did not return to the samples", absent: ["Selected columns, if they hold"])
-        try check(!kept.choices.contains("check"), "Change sample choice keeps the confirmation of separate samples while the selection is unchanged")
+        let kept = try await waitCard("independent-interval", ["Column 1: n = 7"], "Change sample choice did not return to the samples")
+        try check(kept.choices == counts.choices, "Change sample choice retains the same two small-sample choices")
+
+        let equalSelection = "selectCells({x:0,y:0,width:2,height:13})"
+        try await select(cards, equalSelection, "Selection: Cards!A1:B13")
+        let pairing = try await waitCard("independent-interval", ["Both columns hold 12 observations."], "Equal columns did not ask whether they are paired")
+        try check(pairing.choices == ["check", "paired"] && pairing.titles == ["Yes, independent groups", "No, they are paired"]
+                  && !pairing.text.contains("Select one:"), "equal columns show only the pairing decision first")
+        try await refusedAgain("normal", "First say whether the two columns are independent groups or paired measurements.",
+                               "a delayed distribution branch cannot bypass the pairing decision")
+        try click("paired")
+        let paired = try await waitCard("paired-interval", ["Local check found 12 complete pairs.", "Also look at a plot of the differences."],
+                                        "No, they are paired did not check the same columns as matched pairs")
+        try check(paired.token != pairing.token && pane.selectionLabel.stringValue == "Selection: Cards!A1:B13",
+                  "No, they are paired keeps the selection but reads paired diagnostics on a new card")
+        try click("back")
+        _ = try await waitCard("choose", [chooseLine], "Change design did not return from the paired comparison")
+        try click("independent")
+        let askAgain = try await waitCard("independent-interval", ["Both columns hold 12 observations."], "Choosing independent asked no pairing question")
+        try click("check")
+        let confirmed = try await waitCard("independent-interval", ["Select one:", "Also look at plots of the data."],
+                                           "Yes, independent groups did not show the distribution choices", absent: ["Both columns hold"])
+        try check(confirmed.token != askAgain.token && confirmed.choices == ["normal", "non-normal", "back"],
+                  "Yes, independent groups confirms the selected samples and reveals the small-sample choices")
+        try click("normal")
+        _ = try await offered("Unpaired Student t test")
+        _ = await pane.changeSample()
+        try await waitCard("independent-interval", ["Column 1: n = 12", "Select one:"],
+                           "Change sample choice lost the independent confirmation", absent: ["Both columns hold"])
+
         try await select(cards, "selectCells({x:0,y:0,width:1,height:1})", "Current cell: Cards!A1")
-        // Wait for the card to read the intermediate selection. Its caption updates before the card's asynchronous read.
         try await waitCard("independent-interval", ["How many observations are there in each group?", "Check two sample columns"],
                            "The card did not retire the confirmed samples for the intermediate selection")
-        try await select(cards, "selectCells({x:24,y:0,width:2,height:8})", "Selection: Cards!Y1:Z8")
-        try await waitCard("independent-interval", ["Selected columns, if they hold the two samples separately:", "Use these as separate samples"],
-                           "A new selection did not ask again whether the columns are separate samples")
-        try check(true, "a new selection asks again whether the columns hold separate samples")
+        try await select(cards, equalSelection, "Selection: Cards!A1:B13")
+        try await waitCard("independent-interval", ["Both columns hold 12 observations.", "Yes, independent groups"],
+                           "A new selection did not reopen the pairing question")
+        try check(true, "an intervening selection retires the pairing confirmation")
+
         try await select(cards, "selectCells({x:27,y:0,width:2,height:103})", "Selection: Cards!AB1:AC103")
         pane.input.string = "INDEPENDENT_A"
         pane.send()
-        try await waitCard("independent-interval", ["Column 1: n = 101\nColumn 2: n = 102", "Use these as separate samples"], "The tool did not stage the independent card for AB1:AC103")
+        let large = try await waitCard("independent-interval", ["Column 1: n = 101\nColumn 2: n = 102", "Large sample (n > 100)"],
+                                       "The tool did not stage the independent card for AB1:AC103")
         let independentReply = await text(pane)
-        try check(independentReply.contains("Check the independent card below.") && pane.clarification == nil,
-                  "the tool with design independent stages the independent card, which counts the selection when the reply completes")
-        try click("check")
-        try await waitCard("independent-interval", ["Column 1: n = 101\nColumn 2: n = 102"], "AB1:AC103 was not confirmed", absent: ["Selected columns, if they hold"])
-        try click("normal")
-        try await feedback("The local check found more than 100 observations in each sample. Review their distributions before choosing a method.",
-                           "Small or medium at 101 and 102 gave no feedback")
+        try check(independentReply.contains("Check the independent card below.") && pane.clarification == nil
+                  && large.choices == ["large", "non-normal", "back"],
+                  "an independent card with two large groups omits the small-sample wording")
+        try await refusedAgain("normal", "The local check found more than 100 observations in each sample. Review their distributions before choosing a method.",
+                               "a delayed Small to medium choice is refused for 101 and 102 observations")
         try click("large")
         let zTest = try await offered("Unpaired two-sample z(normal distribution) test")
         try check(zTest.contains("Menu: Analysis › Parametric › Unpaired z")
@@ -2029,23 +2283,17 @@ extension WorksheetAIHarness {
                   "more than 100 in each sample offers the z test with Windows' advice")
         _ = await pane.changeSample()
         try await select(cards, "selectCells({x:30,y:0,width:2,height:102})", "Selection: Cards!AE1:AF102")
-        try await waitCard("independent-interval", ["Column 1: n = 101\nColumn 2: n = 4. Shapiro–Wilk W = 0.9929, P = 0.9719."], "AE1:AF102 was not counted")
-        try click("check")
-        try await waitCard("independent-interval", ["Column 1: n = 101"], "AE1:AF102 was not confirmed", absent: ["Selected columns, if they hold"])
-        try click("large")
-        try await feedback("The local check found at most 100 observations in at least one sample. Choose the branch for the distributions within groups.",
-                           "Large samples at 101 and 4 gave no feedback")
-        try check(true, "the large-sample branch needs more than 100 in each sample")
+        try await waitCard("independent-interval", ["Column 1: n = 101\nColumn 2: n = 4. Shapiro–Wilk W = 0.9929, P = 0.9719.",
+                                                   "No evidence against a normal distribution in column 2. No result for column 1."],
+                           "AE1:AF102 was not counted with the single-column verdict")
+        try await refusedAgain("large", smallConflict, "the large-sample branch needs more than 100 in each sample")
         try await select(cards, "selectCells({x:24,y:0,width:2,height:8})", "Selection: Cards!Y1:Z8")
-        try await waitCard("independent-interval", ["Use these as separate samples"], "Y1:Z8 was not counted again")
-        try click("check")
-        try await waitCard("independent-interval", ["Column 1: n = 7"], "Y1:Z8 was not confirmed again", absent: ["Selected columns, if they hold"])
+        try await waitCard("independent-interval", ["Column 1: n = 7", "Select one:"], "Y1:Z8 was not counted again")
         try click("normal")
         let unpairedT = try await offered("Unpaired Student t test")
         try check(unpairedT.contains("Menu: Analysis › Parametric › Unpaired t")
                   && unpairedT.contains("The unpaired t test compares means. Consider the spread in each group before using an equal-variance result."),
-                  "Small or medium offers the unpaired t test with Windows' advice")
-        // Pressed with the keyboard, Cancel passes the focus to the first of the general choices, which replace the offer and its card.
+                  "Small to medium offers the unpaired t test with Windows' advice")
         let cancelFocus: Bool = button("Cancel").map(pressWithFocus) ?? false
         try await wait("Cancel did not return to the general choices") { pane.offer == nil && shown("worksheet-ai-help-choose") }
         try check(pane.distribution == nil && card() == nil, "Cancel dismisses the offer and the card it came from")
@@ -2284,14 +2532,14 @@ extension WorksheetAIHarness {
         pane.input.string = "PAIRED_QO"
         pane.send()
         let local = try await waitCard("paired-interval", ["Local check found 9 complete pairs. Shapiro–Wilk W = 0.9393, P = 0.5746.",
-            "Suggested branch\nA paired t test answers the question about the mean difference. Shapiro–Wilk found no clear departure from normality, and the shape checks flagged no unusual differences. With this sample, those checks provide limited evidence."],
+            "Suggested branch\nNo evidence against a normal distribution of the differences."],
             "The question-only card did not check the whole columns")
         let localReply = await text(pane)
-        try check(local.titles == ["Large sample (more than 100 complete pairs)", "Suggested · Small or medium · Approximately normal differences",
-                                   "Non-normal differences", "Change design"] && localReply.contains("Decision card offered without workbook data."),
+        try check(local.titles == ["Suggested · Small to medium sample from a normal distribution",
+                                   "Small to medium sample from a non-normal distribution", "Change design"] && localReply.contains("Decision card offered without workbook data."),
                   "question only offers exactly the card's tool, answers every refused call with Windows' guidance-only texts (the help text for a tool not offered), and the card checks whole columns A:B to their last values")
         let quietQuestion = dataTraffic()
-        try click("large")
+        _ = await pane.answerCard("large", token: local.token)
         try await feedback("The local check found at most 100 complete pairs. Choose the branch for the distribution of the differences.", "Large sample at 9 pairs gave no feedback")
         try click("normal")
         let questionOffer = try await offered("Paired Student t test")
@@ -2303,11 +2551,12 @@ extension WorksheetAIHarness {
         try click("back")
         try await waitCard("choose", [chooseLine], "Change design did not work in question-only mode")
         try click("independent")
-        try await waitCard("independent-interval", ["Selected columns, if they hold the two samples separately:\nColumn 1: n = 9. Shapiro–Wilk W = 0.919, P = 0.3843.\nColumn 2: n = 9. Shapiro–Wilk W = 0.8906, P = 0.2023."],
+        try await waitCard("independent-interval", ["Column 1: n = 9. Shapiro–Wilk W = 0.919, P = 0.3843.\nColumn 2: n = 9. Shapiro–Wilk W = 0.8906, P = 0.2023.",
+                                                   "Both columns hold 9 observations.", "Yes, independent groups"],
                            "Separate groups did not count the private columns")
         try click("check")
-        try await waitCard("independent-interval", ["Column 2: n = 9. Shapiro–Wilk W = 0.8906, P = 0.2023."], "Use these as separate samples did not work in question-only mode",
-                           absent: ["Selected columns, if they hold"])
+        try await waitCard("independent-interval", ["Column 2: n = 9. Shapiro–Wilk W = 0.8906, P = 0.2023."], "Yes, independent groups did not work in question-only mode",
+                           absent: ["Both columns hold"])
         try click("back")
         try await waitCard("choose", [chooseLine], "Change design did not return again")
         try click("paired")
@@ -2376,7 +2625,7 @@ extension WorksheetAIHarness {
         pane.input.string = "PAIRED_QO"
         pane.send()
         let pefr = try await waitCard("paired-interval", ["Local check found 9 complete pairs. Shapiro–Wilk W = 0.9393, P = 0.5746.",
-                                                          "Suggested · Small or medium · Approximately normal differences"], "The example's PEFR columns were not checked")
+                                                          "Suggested · Small to medium sample from a normal distribution"], "The example's PEFR columns were not checked")
         try check(!pefr.choices.contains("check"), "the example's PEFR columns A:B give Windows' 9 pairs, W = 0.9393 and P = 0.5746 (R 4.6.1: 0.939305, 0.574604)")
         return (qz, pefr)
     }
@@ -2412,6 +2661,7 @@ extension WorksheetAIHarness {
 
         let fresh = try await openSharedExample()
         button("New conversation")?.performClick(nil)
+        try check(label("worksheet-ai-notice").isEmpty, "New conversation clears the example sharing notice")
         viewer.tabs.selectTabViewItem(copy.item)
         try await wait("AI Assist did not return to the unshared copy") { pane.workbookID == copy.id }
         viewer.tabs.selectTabViewItem(fresh.item)
@@ -2864,9 +3114,9 @@ extension WorksheetAIHarness {
 
     /// The keyboard alone, from a card to its method, with Keyboard navigation on: from the composer, Control-Tab and Tab to the
     /// study-design question's first answer and Space; the paired card is read with the focus on its first choice (as the mouse path
-    /// in designAndStaleClicks); Tab to the suggested branch and Space; the offer comes with the focus on Continue; Tab past Cancel to
+    /// in designAndStaleClicks); Space on the suggested first branch; the offer comes with the focus on Continue; Tab past Cancel to
     /// Change sample choice and Shift-Tab back to Continue (Change sample choice follows Continue and Cancel, on its own row); Tab to it
-    /// again and Space: the card comes back with the focus on its first choice; Tab and Space on the branch again, and Space on
+    /// again and Space: the card comes back with the focus on its first choice; Space on the branch again, and Space on
     /// Continue: the method opens for the selection with the report its offer names, as the preflight's mouse path checks.
     func keyboardOnlyPath(_ cards: Document) async throws {
         keyboardNavigation(true)
@@ -2889,13 +3139,12 @@ extension WorksheetAIHarness {
         await space()
         _ = try await waitCard("paired-interval", ["Local check found 4 complete pairs."], "Space on Same people or units did not read the paired card")
         try check(focusOnFirstChoice(), "Space on Same people or units reads the paired card with the focus on its first choice")
-        await tab()
         let onBranch = focused("normal")
         await space()
         let offer = try await offered("Paired Student t test")
         let proceed: NSButton? = control("worksheet-ai-continue", in: pane.view), sample: NSButton? = control("worksheet-ai-change-sample", in: pane.view)
         try check(onBranch && proceed != nil && viewer.window.firstResponder === proceed && offer.contains("Selection: Y1:Z8"),
-                  "Tab moves to the suggested branch, and Space on it offers the paired t test with the focus on Continue")
+                  "the first small-sample choice is the suggested branch, and Space on it offers the paired t test with the focus on Continue")
         await tab(); await tab()
         let onSample = sample != nil && viewer.window.firstResponder === sample
         await tab(back: true); await tab(back: true)
@@ -2903,8 +3152,7 @@ extension WorksheetAIHarness {
         await tab(); await tab()
         await space()
         _ = try await waitCard("paired-interval", ["Local check found 4 complete pairs."], "Space on Change sample choice did not return to the card")
-        try check(pane.offer == nil && focusOnFirstChoice(), "Space on Change sample choice returns to the card with the focus on its first choice")
-        await tab()
+        try check(pane.offer == nil && focused("normal"), "Space on Change sample choice returns to the card with the focus on its first choice")
         await space()
         _ = try await offered("Paired Student t test")
         let destination = viewer.currentReportDestination, before = viewer.documents.count
@@ -3215,7 +3463,7 @@ extension WorksheetAIHarness {
         try await select(cards, "selectCells({x:6,y:0,width:2,height:103})", "Selection: Cards!G1:H103")
         _ = try await waitCard("paired-interval", ["Local check found 101 complete pairs"], "The paired card for more than 100 pairs did not appear")
         try await measure("paired-large", "the paired card for more than 100 pairs", "Paired interval measurements")
-        try click("normal")
+        _ = await pane.answerCard("normal", token: pane.guidanceToken)
         try await feedback("The local check found more than 100 complete pairs. Choose the large-sample route for the mean difference or the non-normal route for Wilcoxon signed ranks.",
                            "The conflict feedback did not appear for the narrow checks")
         try await measure("paired-feedback", "the paired card with its conflict feedback", "Paired interval measurements")
@@ -3228,13 +3476,12 @@ extension WorksheetAIHarness {
         _ = try await waitCard("choose", [chooseLine], "Change design did not return for the narrow checks")
         try click("independent")
         _ = try await waitCard("independent-interval", [], "Separate groups did not draw the independent card")
-        try await select(cards, "selectCells({x:24,y:0,width:2,height:8})", "Selection: Cards!Y1:Z8")
-        // The counts are Y1:Z8's: the card for G1:H103 shows the same question until Y1:Z8 is read.
-        _ = try await waitCard("independent-interval", ["Selected columns, if they hold", "Column 1: n = 7", "Use these as separate samples"],
-                               "The independent card did not count Y1:Z8")
-        try await measure("independent-unconfirmed", "the independent card asking to use the columns as separate samples", "Independent interval measurements")
+        try await select(cards, "selectCells({x:0,y:0,width:2,height:13})", "Selection: Cards!A1:B13")
+        _ = try await waitCard("independent-interval", ["Both columns hold 12 observations.", "Yes, independent groups"],
+                               "The independent card did not ask about the equal sample sizes")
+        try await measure("independent-unconfirmed", "the independent card asking about pairing", "Independent interval measurements")
         try click("check")
-        _ = try await waitCard("independent-interval", ["Column 1: n = 7"], "The independent card was not confirmed", absent: ["Selected columns, if they hold"])
+        _ = try await waitCard("independent-interval", ["Column 1: n = 12"], "The independent card was not confirmed", absent: ["Both columns hold"])
         try await measure("independent-confirmed", "the independent card confirmed as separate samples", "Independent interval measurements")
         try click("non-normal")
         _ = try await offered("Mann-Whitney U (two-sample Wilcoxon) test")
@@ -3722,26 +3969,27 @@ extension WorksheetAIHarness {
         pane.confirm.performClick(nil)
         try check(pane.share.state == .on && pane.confirm.state == .on, "sharing is on again, confirmed, for the card workbook")
 
-        // Check on the independent card: the page held while it reads the selection as two separate samples (answerCard).
+        // Confirmation on the independent card: the page held while it reads equal-size samples again.
+        try await select(cards, "selectCells({x:0,y:0,width:2,height:13})", "Selection: Cards!A1:B13")
         pane.input.string = "DESIGN_A"
         pane.send()
         _ = try await waitCard("choose", [chooseLine], "The study-design question did not appear again for the held page")
         try click("independent")
-        let separate = try await waitCard("independent-interval", ["Selected columns, if they hold", "Column 1: n = 7", "Use these as separate samples"],
-                                          "The independent card did not count Y1:Z8 for the held page")
+        let separate = try await waitCard("independent-interval", ["Both columns hold 12 observations.", "Yes, independent groups"],
+                                          "The independent card did not ask about pairing for the held page")
         held = try await holdNext(cards, "aiMeasurementColumns")
         try click("check")
-        at = try await reportWhileHeld(held, "Use these as separate samples", named)
-        span = try await answered("Use these as separate samples")
+        at = try await reportWhileHeld(held, "Yes, independent groups", named)
+        span = try await answered("Yes, independent groups")
         await settle { notice() == activate }
-        try check(during(at, span) && notice() == activate && card()?.token == separate.token && card()?.text.contains("Selected columns, if they hold") == true,
-                  "Use these as separate samples, then the report brought in front while the page read the samples: refused with Windows' notice, "
+        try check(during(at, span) && notice() == activate && card()?.token == separate.token && card()?.text.contains("Both columns hold") == true,
+                  "Yes, independent groups, then the report brought in front while the page read the samples: refused with Windows' notice, "
                   + "the card kept unconfirmed with its token")
         try await toCards()
         try click("check")
-        _ = try await waitCard("independent-interval", ["Column 1: n = 7"], "Use these as separate samples was not taken with the workbook in front again",
-                               absent: ["Selected columns, if they hold"])
-        try check(notice().isEmpty, "with the workbook in front again, Use these as separate samples confirms the card and clears the notice")
+        _ = try await waitCard("independent-interval", ["Column 1: n = 12", "Select one:"], "Yes was not taken with the workbook in front again",
+                               absent: ["Both columns hold"])
+        try check(notice().isEmpty, "with the workbook in front again, Yes confirms the card and clears the notice")
 
         // A clarifying question's answer: clicked with the report in front (refused at once), then with the page held while it reads
         // the selection (answerClarification).

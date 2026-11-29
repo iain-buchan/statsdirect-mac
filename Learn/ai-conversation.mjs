@@ -3,10 +3,18 @@ import {richText,bindRichText} from './Upstream/Learning/rich-text.mjs';
 import {conversationReading,restoreConversationReading} from './Upstream/Learning/conversation-view.mjs';
 const messages=document.getElementById('messages');
 let generation=null;
+let lastUserID=null;
+let lastFollowedTop=null;
+function rememberBottom(){
+ if(messages.scrollHeight-messages.clientHeight-messages.scrollTop<3)lastFollowedTop=messages.scrollTop;
+}
+// WebKit can finish scrolling or laying out the native pane after render returns.
+messages.addEventListener('scroll',rememberBottom);
+new ResizeObserver(rememberBottom).observe(messages);
 const post=value=>window.webkit?.messageHandlers.statsDirectAI.postMessage(value);
 // Copy answers: the host copies its own text for the block shown, or says that it could not match it.
 const copyInHost=value=>{const handler=window.webkit?.messageHandlers.statsDirectAICopy;return handler?handler.postMessage(value).then(copied=>copied===true,()=>false):false;};
-// AI Assist's local receipt under a reply: the ranges its bounded reads used, or that it read no cells. It is built
+// AI Assist's local receipt under a reply: the ranges its bounded reads used. It is built
 // from text only (workbook and sheet names come from files) and stays outside the reply body, so the reading position
 // and the R block numbering are unaffected. The provider never receives it.
 function receipt(row,opened){
@@ -18,7 +26,6 @@ function receipt(row,opened){
   for(const line of row.dataUsed){const item=document.createElement('li');item.textContent=String(line);list.append(item);}
   details.append(summary,list);return details;
  }
- if(row.generalGuidance===true){const p=document.createElement('p');p.className='scope data-used-none';p.textContent='General guidance · No worksheet cells read for this reply';return p;}
  return null;
 }
 let startersShown=false;
@@ -39,7 +46,13 @@ function worksheetStarters(generation){
  return group;
 }
 function render(state){
- const reading=state.generation===generation?conversationReading(messages):null;
+ // A newly sent question resets the reading position; streaming then follows while at the foot.
+ const latestUser=state.messages.findLast(row=>row.role==='user')?.id??null;
+ const reading=state.generation===generation&&latestUser===lastUserID?conversationReading(messages):null;
+ // A status change can shrink the transcript without the reader having scrolled back.
+ const selection=messages.ownerDocument.defaultView.getSelection();
+ if(reading&&lastFollowedTop!==null&&Math.abs(reading.top-lastFollowedTop)<3&&(!selection||selection.isCollapsed))reading.follow=true;
+ lastUserID=latestUser;
  const expanded=state.generation===generation&&state.collapseR
   ?new Set(Array.from(messages.querySelectorAll('details[data-r-block][open]'),block=>block.dataset.rBlock))
   :new Set();
@@ -51,7 +64,7 @@ function render(state){
  if(!state.messages.length){const p=document.createElement('p');p.className='intro';p.textContent=state.introduction;fragment.append(p);}
  for(const row of state.messages){
   const article=document.createElement('article');article.className='message '+row.role;article.dataset.messageId=row.id;
-  const label=document.createElement('div');label.className='message-label';label.textContent=row.role==='user'?'You':'ChatGPT';article.append(label);
+  const label=document.createElement('div');label.className='message-label';label.textContent=row.role==='user'?'You':row.local?'StatsDirect':'ChatGPT';article.append(label);
   if(row.context){const scope=document.createElement('p');scope.className='scope';scope.textContent=row.context;article.append(scope);}
   const body=document.createElement('div');body.className='message-body';
   if(row.role==='assistant')body.innerHTML=richText(row.text);else {body.classList.add('user-text');body.textContent=row.text;}
@@ -86,6 +99,7 @@ function render(state){
  // The starters are new choices at the end of the conversation: bring them into view when they first appear.
  if(state.worksheetStarters&&!startersShown)messages.querySelector('.worksheet-starters')?.scrollIntoView({block:'nearest'});
  startersShown=!!state.worksheetStarters;
+ lastFollowedTop=(!reading||reading.follow)?Math.max(0,messages.scrollHeight-messages.clientHeight):null;
 }
 window.StatsDirectAIConversation={render,worksheetStarters};
 post({action:'ready'});

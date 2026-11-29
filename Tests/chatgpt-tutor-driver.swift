@@ -34,7 +34,11 @@ import Foundation
         precondition(tutor.account?.email == "learner@example.invalid")
         var partials:[String]=[]
         let reply = try await tutor.converse(context:"Fictional paired example; [Course: paired] Paired differences",messages:[["role":"user","text":"Explain pairing"]],progress:{partials.append($0)})
-        precondition(partials.contains("Analyse within-person ") && partials.last == "Analyse within-person differences.")
+        precondition(partials.contains("Analyse within-person") && partials.last == "Analyse within-person differences.")
+        let repeated = ["  Complete message. ", "Complete", "Complete message.", "New text."]
+        precondition(ChatGPTTutor.joinReplyTexts(repeated, streaming: true) == "Complete message.\n\nNew text.")
+        precondition(ChatGPTTutor.joinReplyTexts(repeated, streaming: false) == "Complete message.\n\nComplete\n\nNew text.")
+        print("PASS: repeated messages and partial repeats appear once while a reply streams")
         precondition(reply.text == "Analyse within-person differences." && reply.model == "fixture-model")
         _ = try await tutor.converse(context:"PRIVATE_SENTINEL_context",messages:[["role":"user","text":"PRIVATE_EVENT_TEST PRIVATE_SENTINEL_question"]])
         precondition(diagnostics.contains("event: other notification") && diagnostics.contains("event: thread/status/changed"))

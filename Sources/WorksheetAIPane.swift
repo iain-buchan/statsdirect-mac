@@ -1235,11 +1235,14 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                                           "incomplete": "true", "reads": reads])
                 }
                 if stopped {
+                    // An example workbook that changed during the reply stopped it (reviewExampleSharing). The notice that
+                    // says why its sharing is off stays: the notice about the stop would replace it a moment later.
+                    let explainsSharing = notice.stringValue == Self.exampleChangedNotice
                     // As on Windows, the question waits in the composer unless something else was typed since.
                     if input.string.isEmpty, workbookID == workbook.id {
                         input.string = question; chat.draft = question
-                        showNotice("Reply stopped. Your question is kept here.")
-                    } else { showNotice("Reply stopped.") }
+                        if !explainsSharing { showNotice("Reply stopped. Your question is kept here.") }
+                    } else if !explainsSharing { showNotice("Reply stopped.") }
                 } else {
                     showNotice(error.localizedDescription)
                     if input.string.isEmpty { input.string = question; chat.draft = question }

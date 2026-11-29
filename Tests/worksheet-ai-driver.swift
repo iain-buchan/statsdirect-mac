@@ -2936,9 +2936,20 @@ extension WorksheetAIHarness {
             try await wait("The renamed example sheet did not reach the native worksheet state") {
                 doc.aiWorksheet?.sheetNames.first == privateText
             }
-            try check(doc.gridVersion == 0 && !doc.isDistributedExample && pane.share.state == .off
-                      && pane.confirm.state == .off && label("worksheet-ai-notice") == WorksheetAIPane.exampleChangedNotice,
-                      "a sheet name alone retires automatic approval and explains why while the reply is active")
+            // The pane withdraws the sharing when the page's state reaches it, which is after the names reach the document:
+            // wait for that, and say what was seen if it does not come.
+            var seen = ""
+            do {
+                try await wait("") {
+                    seen = "grid version \(doc.gridVersion), still the example \(doc.isDistributedExample), share \(pane.share.state == .on), "
+                        + "confirm \(pane.confirm.state == .on), notice “\(label("worksheet-ai-notice"))”"
+                    return doc.gridVersion == 0 && !doc.isDistributedExample && pane.share.state == .off
+                        && pane.confirm.state == .off && label("worksheet-ai-notice") == WorksheetAIPane.exampleChangedNotice
+                }
+            } catch {
+                throw ChatGPTTutor.Failure(message: "A changed sheet name did not retire the example's automatic approval with its notice while the reply was active. Seen: " + seen)
+            }
+            try check(true, "a sheet name alone retires automatic approval and explains why while the reply is active")
         }
         try Data().write(to: storage.appendingPathComponent("example-\(action)-read-release"))
         try await wait("The mock did not observe refused reads after the example \(action)") {

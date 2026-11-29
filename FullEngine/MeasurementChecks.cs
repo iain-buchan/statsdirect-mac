@@ -10,7 +10,7 @@ using StatsDirect.Builtins;
 using StatsDirect.Templates;
 using StatsDirect.UI;
 
-// The local check behind AI Assist's distribution cards (Windows 5.3.22), exposed to the native pane as statsdirect_measurement_check.
+// The local check behind AI Assist's distribution cards (Windows 5.3.24), exposed to the native pane as statsdirect_measurement_check.
 // The Windows code is copied unchanged between windows-copy markers naming its lines in FullEngine/Upstream, and
 // Tests/test_measurement_check.py checks that the copies still match: the Windows grid's diagnostics of two selected columns
 // (frmSpreadsheetGear.MeasurementDiagnostics.cs) and the decision its pane draws as an interval card (IntervalDecision in
@@ -26,8 +26,9 @@ public static class MeasurementChecks {
     // Request: {design: "paired" | "independent", culture, separateSamples, read}. read is null when the grid could not read the
     // selection, {snapshot: path, pairs: n} or {differences: [...]} for paired measurements, and {samples: [{count, values}, {count,
     // values}]} for independent ones, with each column's values only when it has at most 100. separateSamples is the user's
-    // confirmation that independent columns hold the two samples. Reply: the card as Windows' Display gives it for the decision, with
-    // what the pane needs for the branch buttons and the unrounded values; or {error}.
+    // confirmation that independent columns of the same size are two samples and not pairs; columns of different sizes need none.
+    // Reply: the card as Windows' Display gives it for the decision, with what the pane needs for the branch buttons and the
+    // unrounded values; or {error}.
     public static string Execute(string input) {
         try {
             using var document = JsonDocument.Parse(input);
@@ -38,21 +39,27 @@ public static class MeasurementChecks {
             var previous = CultureInfo.CurrentCulture;
             try {
                 CultureInfo.CurrentCulture = Culture(request);
-                // The decision as Windows' ReadSelection leaves it (ScriptAIPane.WorksheetAnalysis.cs:57-59), from what the grid read;
+                // The decision as Windows' ReadSelection leaves it (ScriptAIPane.WorksheetAnalysis.cs:85-92), from what the grid read;
                 // unread when the grid could not read the selection.
                 var decision = new IntervalDecision(design == "paired");
-                if (request.TryGetProperty("read", out var read) && read.ValueKind != JsonValueKind.Null)
-                    decision = decision.Paired
-                        ? decision with { Pairs = MeasurementDiagnostics.CheckPairedDifferences(Differences(read)) }
-                        : decision with { Columns = Samples(read),
-                            SeparateSamples = request.TryGetProperty("separateSamples", out var separate) && separate.ValueKind == JsonValueKind.True };
+                if (request.TryGetProperty("read", out var read) && read.ValueKind != JsonValueKind.Null) {
+                    if (decision.Paired) decision = decision with { Pairs = MeasurementDiagnostics.CheckPairedDifferences(Differences(read)) };
+                    else {
+                        // Two columns of different sizes are the two samples; columns of the same size wait for the user's
+                        // answer to the pairing question, which the request carries as separateSamples (:89-91).
+                        var columns = Samples(read);
+                        bool confirmed = request.TryGetProperty("separateSamples", out var separate) && separate.ValueKind == JsonValueKind.True;
+                        decision = decision with { Columns = columns, SeparateSamples = confirmed || columns.First.Count != columns.Second.Count };
+                    }
+                }
+                // Display gives largeSample as the size the counts on the card imply (ShownLargeSample), the pairing question,
+                // the verdict on normality and the plot advice.
                 var card = new IntervalCard(decision.Kind, decision).Display();
-                // For the branch buttons: whether the size is known to be large, the method and advice of each branch, and the feedback
-                // for a branch of the other size (Windows refuses that branch, never non-normal).
-                card["largeSample"] = decision.LargeSample;
+                // For the branch buttons: the method and advice of each branch, and the feedback for a branch that contradicts the
+                // counts shown (Windows refuses that branch, never non-normal: ChooseWorksheetAction, :484-488).
                 card["methods"] = ByBranch(decision.Method);
                 card["advice"] = ByBranch(decision.Advice);
-                card["conflict"] = decision.LargeSample is bool large ? decision.Conflict(large) : null;
+                card["conflict"] = decision.ShownLargeSample is bool large ? decision.Conflict(large) : null;
                 card["values"] = Values(decision);
                 return card.ToJsonString();
             } finally { CultureInfo.CurrentCulture = previous; }
@@ -123,12 +130,12 @@ public static class MeasurementChecks {
     [UnmanagedCallersOnly]
     public static void Free(IntPtr result) => Marshal.FreeCoTaskMem(result);
 
-    // Windows' WorksheetAction for an interval card, as far as its Display (ScriptAIPane.WorksheetAnalysis.cs:162-196) shows the
+    // Windows' WorksheetAction for an interval card, as far as its Display (ScriptAIPane.WorksheetAnalysis.cs:219-254) shows the
     // decision; the Mac pane keeps the card's token and feedback itself.
     sealed record IntervalCard(string Kind, IntervalDecision Interval) {
         internal JsonObject Display() {
             var card = new JsonObject { ["kind"] = Kind };
-            // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:174-180
+            // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:232-238
             Interval?.AddDetails(card);
             if (Kind == "paired-interval" && Interval?.Pairs is { } pairs)
             {
@@ -141,9 +148,9 @@ public static class MeasurementChecks {
         }
     }
 
-    // The decision behind an interval card, as the Windows pane keeps it, without ReadSelection (:57-59), which reads the Windows
+    // The decision behind an interval card, as the Windows pane keeps it, without ReadSelection (:85-92), which reads the Windows
     // grid; Execute builds the decision from the request instead.
-    // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:44-55
+    // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:55-83
     private sealed record IntervalDecision(bool Paired, PairedDifferenceDiagnostics Pairs = null,
         IndependentSampleDiagnostics Columns = null, bool SeparateSamples = false)
     {
@@ -153,12 +160,29 @@ public static class MeasurementChecks {
 
         internal bool? LargeSample => Pairs is { } pairs
             ? pairs.Count > MeasurementDistributionDiagnostics.LargeSampleThreshold
-            : SeparateSamples && Columns is { } columns
-                ? Math.Min(columns.First.Count, columns.Second.Count) > MeasurementDistributionDiagnostics.LargeSampleThreshold
-                : null;
+            : SeparateSamples ? ColumnsLarge : null;
+
+        private bool? ColumnsLarge => Columns is { } columns
+            ? Math.Min(columns.First.Count, columns.Second.Count) > MeasurementDistributionDiagnostics.LargeSampleThreshold
+            : null;
+
+        /// <summary>
+        /// The size the counts on the card imply: the checked size, or, before the user confirms that the selected columns
+        /// are the two samples, the size of those columns. A branch that contradicts counts the card shows is refused.
+        /// </summary>
+        internal bool? ShownLargeSample => LargeSample ?? ColumnsLarge;
+
+        /// <summary>
+        /// Two columns of the same size may be paired measurements on the same people or units. Before the user has confirmed
+        /// them as separate samples, the independent card asks which they are, ahead of the distribution question.
+        /// </summary>
+        internal string PairingQuestion => !Paired && !SeparateSamples && Columns is { } columns
+            && columns.First.Count == columns.Second.Count && columns.First.Count > 0
+            ? $"Both columns hold {columns.First.Count} observation{(columns.First.Count == 1 ? "" : "s")}. Are you sure these are independent groups and not paired measurements on the same people or units?"
+            : null;
         // windows-copy end
 
-        // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:61-153
+        // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:94-209
         internal string Method(string branch) => (Paired, branch) switch
         {
             (true, "non-normal") => "Wilcoxon",
@@ -190,12 +214,15 @@ public static class MeasurementChecks {
         {
             card["sizeKnown"] = LargeSample.HasValue;
             card["canCheck"] = CanCheck;
+            // The page offers only the branches that fit the counts shown, and asks about pairing first when that applies.
+            card["largeSample"] = ShownLargeSample is bool shown ? JsonValue.Create(shown) : null;
+            card["pairingQuestion"] = PairingQuestion;
             if (Pairs is { } pairs)
             {
                 string summary = pairs.Count == 1 ? "Local check found 1 complete pair" : $"Local check found {pairs.Count} complete pairs";
                 summary += NormalityText(pairs.ShapiroWilkW, pairs.ShapiroWilkP);
                 if (pairs.ShapiroWilkW == null && LargeSample == false)
-                    summary += ". Shapiro–Wilk needs at least three finite differences with some variation.";
+                    summary += ". " + pairs.ShapiroWilkUnavailable;
                 var lines = new JsonArray(summary);
                 if (LargeSample == true && pairs.Shape is { } shape)
                 {
@@ -204,24 +231,44 @@ public static class MeasurementChecks {
                         lines.Add($"Skewness {skewness:G3} · Excess kurtosis {kurtosis:G3}");
                 }
                 card["diagnostics"] = lines;
+                card["plotAdvice"] = "Also look at a plot of the differences.";
             }
             else if (Columns is { } columns)
             {
                 var lines = new JsonArray();
-                if (!SeparateSamples)
-                    lines.Add("Selected columns, if they hold the two samples separately:");
                 lines.Add($"Column 1: n = {columns.First.Count}" + NormalityText(columns.First.ShapiroWilkW, columns.First.ShapiroWilkP));
                 lines.Add($"Column 2: n = {columns.Second.Count}" + NormalityText(columns.Second.ShapiroWilkW, columns.Second.ShapiroWilkP));
                 card["diagnostics"] = lines;
+                card["normality"] = NormalityInference(columns.First.ShapiroWilkP, columns.Second.ShapiroWilkP);
+                card["plotAdvice"] = "Also look at plots of the data.";
             }
+        }
+
+        /// <summary>The verdict of the two Shapiro–Wilk results on normality within each group, in one short sentence; null without a result.</summary>
+        internal static string NormalityInference(double? firstP, double? secondP)
+        {
+            const double level = 0.05;
+            bool? first = firstP is double p1 ? p1 < level : null, second = secondP is double p2 ? p2 < level : null;
+            return (first, second) switch
+            {
+                (null, null) => null,
+                (true, true) => "Evidence against a normal distribution in both columns.",
+                (true, false) => "Evidence against a normal distribution in column 1 only.",
+                (false, true) => "Evidence against a normal distribution in column 2 only.",
+                (false, false) => "No evidence against a normal distribution in either column.",
+                (true, null) => "Evidence against a normal distribution in column 1. No result for column 2.",
+                (false, null) => "No evidence against a normal distribution in column 1. No result for column 2.",
+                (null, true) => "Evidence against a normal distribution in column 2. No result for column 1.",
+                (null, false) => "No evidence against a normal distribution in column 2. No result for column 1."
+            };
         }
 
         internal static (string Branch, string Reason) SuggestPairedBranch(PairedDifferenceDiagnostics pairs)
         {
             if (pairs.Count < 3)
-                return (null, "There are too few complete pairs to assess the distribution. Check the selected measurements before choosing.");
+                return (null, "Too few complete pairs to assess the distribution.");
             if (!pairs.HasVariation)
-                return (null, "All the paired differences are the same, leaving zero variation for the test. Check the selected measurements.");
+                return (null, "All the differences are the same, so there is no variation to test.");
             if (pairs.Count > MeasurementDistributionDiagnostics.LargeSampleThreshold)
             {
                 var signals = new List<string>();
@@ -229,24 +276,24 @@ public static class MeasurementChecks {
                 if (pairs.HasSkewSignal) signals.Add("pronounced skew");
                 if (pairs.Shape?.HasHeavyTails == true) signals.Add("heavy tails");
                 if (signals.Count == 0)
-                    return ("large", "There are more than 100 complete pairs and the shape checks found no substantial departure. A paired t test answers the question about the mean difference.");
+                    return ("large", "The shape checks found no substantial departure from a normal distribution.");
 
-                string evidence = "The shape checks flagged " + string.Join(", ", signals) + ". ";
-                string signedRanks = pairs.HasSkewSignal
-                    ? "Wilcoxon signed ranks addresses a shift in location and assumes roughly symmetric differences. Pronounced skew makes that assumption doubtful."
-                    : "Consider Wilcoxon signed ranks for a shift in location if the differences look roughly symmetric.";
-                return (null, evidence + signedRanks + " A paired t test still answers the question about the mean difference. Review any influential differences before choosing.");
+                // The verdict only. The Help page carries the guidance on choosing between the paired t test and signed ranks.
+                return (null, "The shape checks flagged " + string.Join(", ", signals) + "." + (pairs.HasSkewSignal ? " " + SymmetryCondition : ""));
             }
             if (pairs.HasPotentialOutlier)
-                return (null, "The box-plot check flagged an unusually distant difference. Review whether it reflects a data error or strongly affects the mean before choosing.");
+                return (null, "The box-plot check flagged an unusually distant difference.");
             if (pairs.HasSkewSignal)
-                return (null, "The skewness check flagged an uneven shape. Examine the differences before choosing. Signed-rank inference about a shift in location requires roughly symmetric differences.");
+                return (null, "The skewness check flagged an uneven shape. " + SymmetryCondition);
             if (pairs.ShapiroWilkP is not double p)
-                return (null, "The normality check could not assess these differences. Look at their shape before choosing.");
+                return (null, "The normality check could not assess these differences.");
             if (p < 0.05)
-                return ("non-normal", "Shapiro–Wilk found evidence of non-normal differences. Consider Wilcoxon signed-rank if the differences look roughly symmetric and a shift in location answers your question.");
-            return ("normal", "A paired t test answers the question about the mean difference. Shapiro–Wilk found no clear departure from normality, and the shape checks flagged no unusual differences. With this sample, those checks provide limited evidence.");
+                return ("non-normal", "Evidence against a normal distribution of the differences.");
+            return ("normal", "No evidence against a normal distribution of the differences.");
         }
+
+        /// <summary>The one condition kept beside a skew verdict: the non-normal choice leads to Wilcoxon signed ranks.</summary>
+        private const string SymmetryCondition = "Wilcoxon signed ranks assumes roughly symmetric differences.";
 
         private static string NormalityText(double? w, double? p) => w.HasValue && p.HasValue
             ? $". Shapiro–Wilk W = {w.Value:G4}, P = {p.Value:G4}."
@@ -256,7 +303,7 @@ public static class MeasurementChecks {
 }
 
 namespace StatsDirect.UI {
-    // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:9-25
+    // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:9-34
     internal sealed record MeasurementDistributionDiagnostics(int Count, double? ShapiroWilkW, double? ShapiroWilkP)
     {
         internal const int LargeSampleThreshold = 100;
@@ -267,7 +314,16 @@ namespace StatsDirect.UI {
 
     internal sealed record PairedDifferenceDiagnostics(
         int Count, double? ShapiroWilkW, double? ShapiroWilkP,
-        bool HasVariation, bool HasPotentialOutlier, bool HasSkewSignal, PairedDifferenceShape Shape = null);
+        bool HasVariation, bool HasPotentialOutlier, bool HasSkewSignal, PairedDifferenceShape Shape = null)
+    {
+        /// <summary>
+        /// Why a sample of at most 100 differences shows no Shapiro–Wilk result: too few differences or no variation, or,
+        /// with at least three varying differences, a calculation that failed (their range can overflow, for example).
+        /// </summary>
+        internal string ShapiroWilkUnavailable => Count >= 3 && HasVariation
+            ? "Shapiro–Wilk could not be calculated for these differences."
+            : "Shapiro–Wilk needs at least three finite differences with some variation.";
+    }
 
     internal sealed record PairedDifferenceShape(
         double LowerQuartile, double UpperQuartile, double? Skewness, double? ExcessKurtosis, int FarOutCount)
@@ -276,15 +332,15 @@ namespace StatsDirect.UI {
     }
     // windows-copy end
 
-    // The Windows grid's checks of two selected columns (frmSpreadsheetGear.MeasurementDiagnostics.cs:29-56) on what the Mac grid
-    // reads from them: it drops the rows without two values and subtracts (:35-36), and sends a column's usable values only (:52-53).
+    // The Windows grid's checks of two selected columns (frmSpreadsheetGear.MeasurementDiagnostics.cs:38-65) on what the Mac grid
+    // reads from them: it drops the rows without two values and subtracts (:44-45), and sends a column's usable values only (:61-62).
     internal static class MeasurementDiagnostics {
-        // CheckSelectedPairedDifferences (:29-44), its row body from the difference on.
+        // CheckSelectedPairedDifferences (:38-53), its row body from the difference on.
         internal static PairedDifferenceDiagnostics CheckPairedDifferences(IEnumerable<double> supplied) {
             var differences = new List<double>();
             double minimum = double.PositiveInfinity, maximum = double.NegativeInfinity;
             foreach (double difference in supplied) {
-                // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:37-41
+                // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:46-50
                 if (RunRecord.Missing(difference))
                     throw new InvalidOperationException("A paired difference is too large to check. Rescale the measurements and try again.");
                 differences.Add(difference);
@@ -294,8 +350,8 @@ namespace StatsDirect.UI {
             }
             return SummarizePaired(differences, minimum, maximum);
         }
-        // CheckSelectedIndependentSamples (:46-56) for one column. The accumulator keeps the first 100 values, and Summarize gives a
-        // column of more than 100 its count alone (:84-102), so the grid sends no values for such a column.
+        // CheckSelectedIndependentSamples (:55-65) for one column. The accumulator keeps the first 100 values, and Summarize gives a
+        // column of more than 100 its count alone (:93-111), so the grid sends no values for such a column.
         internal static MeasurementDistributionDiagnostics SummarizeSample(int count, IReadOnlyList<double> values) {
             if (count > MeasurementDistributionDiagnostics.LargeSampleThreshold) return new MeasurementDistributionDiagnostics(count, null, null);
             var sample = new MeasurementAccumulator();
@@ -303,7 +359,7 @@ namespace StatsDirect.UI {
             return sample.Summarize();
         }
 
-        // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:84-173
+        // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:93-182
         private sealed class MeasurementAccumulator
         {
             private readonly List<double> smallSample = new(MeasurementDistributionDiagnostics.LargeSampleThreshold);

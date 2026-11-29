@@ -35,6 +35,11 @@ import WebKit
         }
         func js(_ doc: Document,_ script: String) async throws -> Any? { try await doc.web.evaluateJavaScript(script) }
         func click(_ doc: Document,_ command: String) async throws {
+            // A command not yet drawn, or still drawn disabled, ignores a click, and what follows then waits for nothing: the
+            // page's data can be a render ahead of its toolbar (Undo is enabled by the render after the edit it undoes).
+            try await wait("The \(command) command did not become available to click") {
+                (try? await js(doc,"(()=>{const b=document.querySelector('[data-command=\(command)]');return !!b&&!b.disabled;})()")) as? Bool == true
+            }
             _=try await js(doc,"(()=>{const b=document.querySelector('[data-command=\(command)]');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));b.click();})()")
         }
         func fit(_ doc:Document) async throws {

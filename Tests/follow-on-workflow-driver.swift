@@ -178,7 +178,12 @@ import WebKit
         snapshot["selection"] = [0, 1, 2]
         cox.operationSourceID = source.id; cox.operationSnapshotSourceID = source.id; cox.operationSourceSnapshot = snapshot
         cox.operationInputEntered = false; cox.operationInputRange = ["columns": [0, 1, 2], "firstRow": 2, "lastRow": 13]
-        _ = try await source.web.evaluateJavaScript("document.querySelectorAll('.sheetbar button')[1].click();true")
+        // The page reports the loaded workbook's first sheet before React has drawn its sheet tabs: wait for the tab, then click it.
+        func sheetTab(_ index: Int) async throws {
+            try await wait { try await source.web.evaluateJavaScript("document.querySelectorAll('.sheetbar button').length > \(index)") as? Bool == true }
+            _ = try await source.web.evaluateJavaScript("document.querySelectorAll('.sheetbar button')[\(index)].click();true")
+        }
+        try await sheetTab(1)
         try await wait { try await source.web.evaluateJavaScript("statsDirectGrid.analysisSource().sheetName==='Other'") as? Bool == true }
         let otherBefore = try await source.web.evaluateJavaScript("statsDirectGrid.csvData()") as! String
         let unrelated = v.newDocument(kind: "grid", title: "Unrelated workbook", url: v.root.appendingPathComponent("Grid/index.html"))
@@ -190,7 +195,7 @@ import WebKit
         let otherAfter = try await source.web.evaluateJavaScript("statsDirectGrid.csvData()") as! String
         let unrelatedAfter = try await unrelated.web.evaluateJavaScript("statsDirectGrid.csvData()") as! String
         try check(otherAfter == otherBefore && unrelatedAfter == unrelatedBefore, "Follow-on changed an unrelated sheet or workbook")
-        _ = try await source.web.evaluateJavaScript("document.querySelectorAll('.sheetbar button')[0].click();true")
+        try await sheetTab(0)
         try await wait { try await source.web.evaluateJavaScript("statsDirectGrid.analysisSource().sheetName==='Original'") as? Bool == true }
         let csv = try await source.web.evaluateJavaScript("statsDirectGrid.csvData()") as! String
         let headings = csv.components(separatedBy: .newlines)[0].components(separatedBy: ",")

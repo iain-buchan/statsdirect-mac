@@ -107,5 +107,6 @@ export function aiWorksheetState(workbook, sheetIndex, selection) {
   const sheet = workbook.sheets[sheetIndex], store = sheet.store;
   const {label, singleCell} = selectionAddress(selection, {columns: store.columns.length, rows: store.rows});
   // The "First row has column names" setting changes what the distribution card reads, so a change is posted too.
-  return {sheet: sheetIndex, sheetName: sheet.name, label, singleCell, hasData: workbookHasData(workbook), headerRow: !!store.headerRow};
+  return {sheet: sheetIndex, sheetName: sheet.name, sheetNames: workbook.sheets.map(sheet => sheet.name),
+    label, singleCell, hasData: workbookHasData(workbook), headerRow: !!store.headerRow};
 }

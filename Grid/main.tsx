@@ -208,6 +208,8 @@ function App() {
         attempt(()=>{if(store.apply(pending.edits))changed();setMessage('Selection cut to clipboard · Undo restores the cells');});
       },
       isWorkbookEdited: () => workbook.edited,
+      matchesWorksheetNames: (names: string[]) =>
+        names.length === workbook.sheets.length && names.every((name, index) => workbook.sheets[index].name === name),
       tutorInfo: () => tutorInfo(workbook,sheetIndex,{columns:selectionRef.current.columns.toArray(),rows:selectionRef.current.rows.toArray(),range:selectionRef.current.current?.range}),
       tutorData: (options: any = {}) => tutorData(workbook,sheetIndex,{columns:selectionRef.current.columns.toArray(),rows:selectionRef.current.rows.toArray(),range:selectionRef.current.current?.range},options),
       // The selection a method offer is made for, with the click fingerprint of the same moment (ai-selection.mjs).

@@ -6,24 +6,27 @@ import Cocoa
 struct WorksheetAIState: Equatable {
     let sheet: Int
     let sheetName: String
+    let sheetNames: [String]
     let label: String
     let singleCell: Bool
     let hasData: Bool
     /// "First row has column names": it changes what a distribution card reads, so a change is a new state.
     let headerRow: Bool
 
-    init(sheet: Int, sheetName: String, label: String, singleCell: Bool, hasData: Bool, headerRow: Bool) {
-        self.sheet = sheet; self.sheetName = sheetName; self.label = label; self.singleCell = singleCell; self.hasData = hasData
+    init(sheet: Int, sheetName: String, sheetNames: [String], label: String, singleCell: Bool, hasData: Bool, headerRow: Bool) {
+        self.sheet = sheet; self.sheetName = sheetName; self.sheetNames = sheetNames
+        self.label = label; self.singleCell = singleCell; self.hasData = hasData
         self.headerRow = headerRow
     }
 
     /// The page's message or bridge result, checked as GridHost checks every grid message.
     init?(_ body: [String: Any]) {
         guard let sheet = body["sheet"] as? Int, let name = body["sheetName"] as? String, name.count <= 256,
+              let names = body["sheetNames"] as? [String], names.indices.contains(sheet), names[sheet] == name,
               let label = body["label"] as? String, label.count <= 200,
               let single = body["singleCell"] as? Bool, let hasData = body["hasData"] as? Bool,
               let headerRow = body["headerRow"] as? Bool else { return nil }
-        self.init(sheet: sheet, sheetName: name, label: label, singleCell: single, hasData: hasData, headerRow: headerRow)
+        self.init(sheet: sheet, sheetName: name, sheetNames: names, label: label, singleCell: single, hasData: hasData, headerRow: headerRow)
     }
 
     /// "Selection: Sheet 1!A1:B20" or "Current cell: Sheet 1!B3", as the Windows pane writes it; nil when nothing is selected.
@@ -454,7 +457,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         selectionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         selectionLabel.textColor = .secondaryLabelColor
         selectionLabel.isHidden = true
-        let warning = NSTextField(wrappingLabelWithString: "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text. With sharing confirmed, AI Assist can also read analysis results in the report in front.")
+        let warning = NSTextField(wrappingLabelWithString: "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text. When you confirm workbook sharing yourself, AI Assist can also read analysis results in the report in front.")
         for box in [share, confirm, questionOnly] { box.wrapsTitle = true }
         warning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         for control in [warning, share, confirm, questionOnly] { sharingPanel.addArrangedSubview(control) }

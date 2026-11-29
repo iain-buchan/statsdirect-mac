@@ -40,7 +40,7 @@ final class ChatGPTTutor {
             case .questionOnly:
                 return """
                 Worksheet scope: Current question only.
-                In this mode you receive only the current question, with no earlier messages and no workbook details. Give method guidance from that question and the packaged Help. When clarification is needed, ask for all the missing non-confidential details together, and ask the user to restate the full question with them in one message. If the question depends on earlier messages, ask for a self-contained question. Use the study-design buttons if the current question establishes a quantitative outcome for a comparison of two groups or two sets of measurements and pairing is unclear. The buttons collect the next details locally, so ask the user to select a button instead of sending an answer that depends on an earlier message.
+                In this mode you receive only the current question, with no earlier messages and no workbook details. Give method guidance from that question and the packaged Help. When clarification is needed, ask for all the missing non-confidential details together, and ask the user to restate the full question with them in one message. If the question depends on earlier messages, ask for a self-contained question. Use the study-design buttons if the current question establishes an interval or ratio outcome for a comparison of two groups or two sets of measurements and pairing is unclear. The buttons collect the next details locally, so ask the user to select a button instead of sending an answer that depends on an earlier message.
                 """
             }
         }

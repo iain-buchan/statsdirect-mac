@@ -52,7 +52,7 @@ SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CL
           "READ_FAIL_A", "READ_BIG_A", "READ_MIX_A", "READ_PLACEHOLDER_A", "HOLD_A", "I want to compare independent groups.",
           "DESIGN_A", "PAIRED_A", "INDEPENDENT_A", "CLARIFY_THEN_CARD_A", "HOLD_CARD_A", "STOP_CARD_A", "AFTER_CARD_A", "NO_CARD_A",
           "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED",
-          "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_AUTO_EXAMPLE",
+          "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_AUTO_EXAMPLE",
           "REPORT_SWITCH", "REPORT_EDIT")
 WITHIN_ANSWER = "I want to compare measurements from the same people or units, such as before and after, or under different conditions."
 METHOD_SELECTION_QUESTION = "Help me choose a method. The variables are continuous and paired."
@@ -115,7 +115,7 @@ for line in sys.stdin:
         if stage == "closed":
             assert not result["success"], result
             (root / "close-read-rejected").touch()
-        elif stage in ("example-overview", "example-hold-save", "example-hold-edit"):
+        elif stage in ("example-overview", "example-hold-save", "example-hold-edit", "example-hold-rename"):
             assert result["success"], result
             documents = json.loads(result["contentItems"][0]["text"])["documents"]
             assert len(documents) == 1 and documents[0]["title"] == "test.xlsx", documents
@@ -186,7 +186,7 @@ for line in sys.stdin:
             assert json.loads(result["contentItems"][0]["text"]) == {
                 "total": 5, "offset": 20, "nextOffset": None, "results": [], "chartImagesIncluded": False
             }, result
-            finish(thread, "Read the front report results only.")
+            finish(thread, "Read the front report results only. The mean difference was 56.111111.")
         elif stage == "report-not-available":
             assert not result["success"], result
             assert "PRIVATE_" not in json.dumps(result), result
@@ -433,6 +433,7 @@ for line in sys.stdin:
             assert REPORT_TOOL not in threads[thread] and "statsdirect_read_document" not in threads[thread], threads[thread]
             if question == "REPORT_UNSHARED":
                 assert scopes[thread] == "question" and len(payload["conversation"]) == 1, payload
+                assert "56.111111" not in prompt and "REPORT_RESULTS" not in prompt, prompt
             else:
                 assert scopes[thread] == "workbook", payload
             assert "PRIVATE_" not in prompt, prompt
@@ -440,8 +441,8 @@ for line in sys.stdin:
         elif question in ("REPORT_RESULTS", "REPORT_SWITCH", "REPORT_EDIT"):
             assert scopes[thread] == "workbook" and REPORT_TOOL in threads[thread], threads[thread]
             assert "statsdirect_read_document" not in threads[thread] and "PRIVATE_" not in prompt, payload
-            assert "56.111111" not in prompt, "report results must only travel when requested by the tool"
             if question == "REPORT_RESULTS":
+                assert "56.111111" not in prompt, "report results must only travel when requested by the tool"
                 call(thread, "report-offset-type", REPORT_TOOL, {"offset": True}, "report")
             else:
                 held = "report-" + question.removeprefix("REPORT_").lower()
@@ -600,7 +601,7 @@ for line in sys.stdin:
             else:
                 assert scopes[thread] == "question" and texts == ["QZ_AFTER_CARDS"], payload
             finish(thread, "General guidance without workbook data.")
-        elif question in ("NEW_CHAT_A", "BOX_MIDCHAT", "EXAMPLE_AFTER_CHANGE"):
+        elif question in ("NEW_CHAT_A", "BOX_MIDCHAT", "EXAMPLE_AFTER_CHANGE", "EXAMPLE_RENAMED_SHEET"):
             # A new conversation after sharing was withdrawn starts clean; the box, ticked mid-chat, and an example workbook
             # that has changed after a shared send both leave the current question alone.
             expected = "conversation" if question == "NEW_CHAT_A" else "question"
@@ -609,10 +610,10 @@ for line in sys.stdin:
         elif question in ("EXAMPLE_RENAMED_COPY", "EXAMPLE_NEW_CONVERSATION", "EXAMPLE_AFTER_SAVE"):
             assert scopes[thread] == "conversation" and [m["text"] for m in payload["conversation"]] == [question], payload
             finish(thread, question + " answered.")
-        elif question in ("EXAMPLE_SHARED", "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT"):
+        elif question in ("EXAMPLE_SHARED", "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME"):
             assert scopes[thread] == "workbook" and {"statsdirect_workspace", "statsdirect_read_data"} <= threads[thread], threads[thread]
             stage = {"EXAMPLE_SHARED": "example-overview", "EXAMPLE_DURING_SAVE": "example-hold-save",
-                     "EXAMPLE_DURING_EDIT": "example-hold-edit"}[question]
+                     "EXAMPLE_DURING_EDIT": "example-hold-edit", "EXAMPLE_DURING_RENAME": "example-hold-rename"}[question]
             call(thread, stage, "statsdirect_workspace", {}, "Example")
         elif question == "AFTER_CARD_A":
             # Choosing on a card adds nothing to the conversation.

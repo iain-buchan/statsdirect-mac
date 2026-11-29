@@ -20,11 +20,18 @@ final class Document {
     var gridDirty = false
     var gridVersion = 0
     /// The workbook came through the bundled example action and its file was verified (DistributedExample).
-    var openedAsDistributedExample = false
-    /// Automatic sharing is available only after loading and ends on an edit or a successful Save As.
-    var isDistributedExample: Bool { openedAsDistributedExample && pendingWorkbook == nil && gridVersion == 0 }
+    var distributedExampleSheetNames: [String]?
+    /// Automatic sharing ends on an edit, a sheet name change or a successful Save As.
+    var isDistributedExample: Bool { distributedExampleSheetNames != nil && pendingWorkbook == nil && gridVersion == 0 }
     /// The grid page's latest selection and empty-workbook state for AI Assist (GridHost "aiWorksheet"); local only.
-    var aiWorksheet: WorksheetAIState?
+    var aiWorksheet: WorksheetAIState? {
+        didSet {
+            if pendingWorkbook == nil, let verifiedNames = distributedExampleSheetNames,
+               let aiWorksheet, aiWorksheet.sheetNames != verifiedNames {
+                distributedExampleSheetNames = nil
+            }
+        }
+    }
     var workbookID: String?
     var workbookName = "Untitled.xlsx"
     var workbookSourceURL: URL?
@@ -498,8 +505,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         doc.openedFileURL = url
         retitleDocument(doc, doc.kind == "grid" ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent)
         if doc.kind == "grid" {
-            if doc.openedAsDistributedExample {
-                doc.openedAsDistributedExample = false
+            if doc.distributedExampleSheetNames != nil {
+                doc.distributedExampleSheetNames = nil
                 worksheetAI?.worksheetStateChanged(doc)
             }
             worksheetAI?.updateControls()

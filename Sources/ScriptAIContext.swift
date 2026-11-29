@@ -127,9 +127,11 @@ struct WorksheetAIRead: Codable, Equatable {
         }
         if let workbook, workbook.gridVersion != version { throw ChatGPTTutor.Failure(message:"The workbook changed after confirmation. Send a new question to use its current contents.") }
     }
-    // Check the edit flag in the same WebKit evaluation as the read. The grid updates it before posting the native edit event.
+    // Check the edit flag and worksheet names in the same WebKit evaluation as the read, before a native state event arrives.
     private var exampleReadGuard: String {
-        automaticExample ? "if (grid.isWorkbookEdited?.() !== false) throw new Error('The example workbook has changed.'); " : ""
+        guard automaticExample else { return "" }
+        let names = (workbook?.distributedExampleSheetNames ?? []).map { viewer.jsString($0) }.joined(separator: ",")
+        return "if (grid.isWorkbookEdited?.() !== false || grid.matchesWorksheetNames?.([\(names)]) !== true) throw new Error('The example workbook has changed.'); "
     }
     func overview() async throws -> [String:Any] {
         try check(); var documents: [[String:Any]]=[]

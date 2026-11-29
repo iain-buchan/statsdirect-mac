@@ -125,7 +125,11 @@ extension Viewer {
                 doc.workbookDataCopy = workbook["dataCopy"] as? Bool == true
                 self.stageSnapshots(in: &workbook, for: doc)
                 doc.pendingWorkbook = workbook
-                doc.openedAsDistributedExample = verifiedCopy != nil && !doc.workbookDataCopy
+                if verifiedCopy != nil, !doc.workbookDataCopy,
+                   let sheets = workbook["sheets"] as? [[String: Any]], !sheets.isEmpty {
+                    let names = sheets.compactMap { $0["name"] as? String }
+                    if names.count == sheets.count { doc.distributedExampleSheetNames = names }
+                }
                 self.status.stringValue = "Opened \(url.lastPathComponent)"
             }
         }

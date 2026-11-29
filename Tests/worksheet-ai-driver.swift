@@ -1087,6 +1087,12 @@ extension WorksheetAIHarness {
         viewer.tabs.selectTabViewItem(workbook.item)
         try await wait("AI Assist did not return to the worksheet") { pane.workbookID == workbook.id && viewer.active === workbook }
         pane.sharingButton.performClick(nil)
+        let warning = "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text. When you confirm workbook sharing yourself, AI Assist can also read analysis results in the report in front."
+        try await wait("The expanded sharing options did not show the explicit report-approval warning") {
+            paneTexts(in: pane.view).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == warning }
+        }
+        try check(!paneTexts(in: pane.view).contains { $0.stringValue.contains("With sharing confirmed, AI Assist") },
+                  "the sharing warning specifies the user's own approval and removes the earlier report wording")
         pane.confirm.performClick(nil)
         try check(pane.share.state == .on && pane.confirm.state == .off && !pane.sendButton.isEnabled,
                   "clearing example confirmation requires the user's approval before sending")
@@ -1144,7 +1150,7 @@ extension WorksheetAIHarness {
         }
 
         start("REPORT_RESULTS")
-        try await awaitReply("Read the front report results only.")
+        try await awaitReply("Read the front report results only. The mean difference was 56.111111.")
         try check(true, "worksheet AI reads the current native result and earlier visible results only, with bounded pages")
 
         start("REPORT_SWITCH")
@@ -1171,7 +1177,8 @@ extension WorksheetAIHarness {
         try await waitForReport(report, entries: 6)
         start("REPORT_UNSHARED")
         try await awaitReply("The report tool was not available.")
-        try check(true, "revoking worksheet confirmation removes the report tool even when the report remains in front")
+        try check((await text(pane)).contains("The mean difference was 56.111111."),
+                  "turning sharing off retains the local transcript and withholds its quoted result and the report tool")
     }
 
     func startsWithSavedConnection() async throws {
@@ -1831,6 +1838,82 @@ extension WorksheetAIHarness {
             """)) as? [String] ?? []
     }
 
+    func checkWorkbookStarterPresentation(_ workbook: Document) async throws {
+        let web = pane.transcript.web!
+        let dock = pane.view.frame.width
+        defer { applySize("normal", dock: dock) }
+
+        let accessibility = """
+            (() => {
+                const group = document.querySelector('#messages .worksheet-starters');
+                const buttons = [...group.children];
+                const names = ['Open example workbook', 'Workbook help'];
+                const descriptions = ['Opens the bundled example workbook in a new tab.', 'Opens the Help topic about workbooks.'];
+                if (group.getAttribute('role') !== 'group' || group.getAttribute('aria-label') !== 'Getting started with a workbook'
+                    || group.closest('[aria-hidden=true]') || buttons.length !== 2) return false;
+                const previous = document.activeElement;
+                try {
+                    return buttons.every((button, index) => {
+                        button.focus({preventScroll: true});
+                        return button.tagName === 'BUTTON' && button.type === 'button' && !button.disabled && button.tabIndex === 0
+                            && button.textContent === names[index] && button.title === descriptions[index]
+                            && document.activeElement === button;
+                    });
+                } finally {
+                    document.activeElement?.blur();
+                    previous?.focus({preventScroll: true});
+                }
+            })()
+            """
+        try await wait("The empty workbook did not expose two named, described and focusable buttons in the starter group") {
+            (try? await web.evaluateJavaScript(accessibility)) as? Bool == true
+        }
+        try check(true, "the starter group and both controls expose accessible names, descriptions and keyboard focus in the transcript")
+        let narrowest = 340 - viewer.workspaceSplit.dividerThickness
+        let layout = """
+            (() => {
+                const messages = document.getElementById('messages');
+                const group = messages?.querySelector('.worksheet-starters');
+                if (!group || group.children.length !== 2) return null;
+                const viewport = messages.getBoundingClientRect();
+                const buttons = [...group.children];
+                const rects = buttons.map(button => button.getBoundingClientRect());
+                const [a, b] = rects;
+                const overlaps = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5
+                    && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+                const complete = buttons.every((button, index) => {
+                    const range = document.createRange();
+                    range.selectNodeContents(button);
+                    const words = [...range.getClientRects()];
+                    const rect = rects[index];
+                    return rect.width > 0 && rect.height > 0 && rect.left >= viewport.left - 0.5
+                        && rect.right <= viewport.right + 0.5 && words.length > 0 && words.every(word =>
+                            word.left >= rect.left - 0.5 && word.right <= rect.right + 0.5
+                            && word.top >= rect.top - 0.5 && word.bottom <= rect.bottom + 0.5);
+                });
+                return {width: window.innerWidth, fits: complete && !overlaps && messages.scrollWidth <= messages.clientWidth};
+            })()
+            """
+        for size in ["narrowest", "minimum"] {
+            applySize(size, dock: dock)
+            var observation = "no starter layout"
+            do {
+                try await wait("The starter buttons did not fit at \(size)") {
+                    guard let result = (try? await web.evaluateJavaScript(layout)) as? [String: Any] else { return false }
+                    observation = "layout \(result), native width \(web.bounds.width), dock \(pane.view.frame.width)"
+                    return pane.workbookID == workbook.id && viewer.active === workbook
+                        && abs(pane.view.frame.width - narrowest) <= 0.5
+                        && abs((result["width"] as? Double ?? 0) - Double(web.bounds.width)) < 2
+                        && result["fits"] as? Bool == true
+                }
+            } catch {
+                throw ChatGPTTutor.Failure(message: "\(error.localizedDescription): \(observation)")
+            }
+            try check(size != "minimum" || viewer.window.frame.size == viewer.window.minSize,
+                      "both starter buttons and all their text fit at \(size) width without overlap or horizontal scrolling")
+        }
+    }
+
     func emptyWorkbooks(_ first: Document) async throws {
         viewer.newWorksheet()
         guard let blank = viewer.documents.last(where: { $0.kind == "grid" && $0.openedFileURL == nil }) else {
@@ -1844,6 +1927,7 @@ extension WorksheetAIHarness {
         try check((await text(pane)).contains("This workbook is empty.")
                   && browse?.isHiddenOrHasHiddenAncestor != false && !shown("worksheet-ai-help-choose"),
                   "an empty workbook offers the example and workbook Help inside the chat")
+        try await checkWorkbookStarterPresentation(blank)
         _ = try await pane.transcript.web.evaluateJavaScript("window.oldStarter = document.querySelector('[data-worksheet-starter=workbookHelp]'); true")
         try await grid(blank, "statsDirectGrid.setCellText({col:0,row:0,text:'7'})")
         try await wait("Data did not bring back the general choices") {
@@ -1870,13 +1954,22 @@ extension WorksheetAIHarness {
             throw ChatGPTTutor.Failure(message: "The second new worksheet was not created")
         }
         try await wait("The second empty workbook's choices did not appear") {
-            guard pane.workbookID == blank2.id, blank2.pendingWorkbook == nil else { return false }
+            guard pane.workbookID == blank2.id, blank2.pendingWorkbook == nil, !pane.transcript.web.isHidden else { return false }
             return await starterButtons() == ["Open example workbook", "Workbook help"]
         }
-        _ = try await pane.transcript.web.evaluateJavaScript("window.oldStarter.click(); true")
-        // A same-page message is delivered before the following WebKit evaluation completes.
-        _ = try await pane.transcript.web.evaluateJavaScript("true")
-        try check(!viewer.helpPane.visible, "a starter from the previous workbook cannot replace this workbook's AI Assist")
+        // Queue an acknowledged, harmless message on the same WebKit bridge after the stale click.
+        let acknowledgment = try await pane.transcript.web.callAsyncJavaScript("""
+            if (!window.oldStarter || window.oldStarter.isConnected) throw Error('The stale starter was not detached');
+            window.oldStarter.click();
+            delete window.oldStarter;
+            return await window.webkit.messageHandlers.statsDirectAICopy.postMessage({});
+            """, arguments: [:], in: nil, contentWorld: .page) as? Bool
+        try check(acknowledgment == false, "WebKit acknowledged the probe queued after the detached starter click")
+        try await wait("The stale starter retargeted the dock or opened Help on the new empty workbook") {
+            guard pane.visible, pane.workbookID == blank2.id, viewer.active === blank2, !viewer.helpPane.visible else { return false }
+            return await starterButtons() == ["Open example workbook", "Workbook help"]
+        }
+        try check(true, "a starter from the previous workbook cannot replace the new workbook's AI Assist")
         _ = try await pane.transcript.web.evaluateJavaScript("document.querySelector('[data-worksheet-starter=openExample]').click(); true")
         try await wait("Open example workbook did not open test.xlsx in AI Assist") {
             guard let example = viewer.documents.last(where: { $0.kind == "grid" && $0.workbookName == "test.xlsx" }),
@@ -2709,8 +2802,9 @@ extension WorksheetAIHarness {
         try await exampleQuestion("EXAMPLE_AFTER_SAVE", privateTexts: [saved.lastPathComponent, "PEFR Before", "PEFR After"])
         viewer.remove(unedited)
 
-        try await exampleSharingDuringReply(saving: true, identitiesFile: identitiesFile)
-        try await exampleSharingDuringReply(saving: false, identitiesFile: identitiesFile)
+        for change in ExampleChange.allCases {
+            try await exampleSharingDuringReply(change, identitiesFile: identitiesFile)
+        }
         viewer.tabs.selectTabViewItem(previous.item)
         try await wait("The document in front before the example checks did not come back") {
             viewer.active === previous && !pane.isBusy && (previous.kind != "grid" || pane.workbookID == previous.id)
@@ -2800,25 +2894,51 @@ extension WorksheetAIHarness {
                   "a successful Save As under a private filename withdraws automatic example sharing")
     }
 
-    func exampleSharingDuringReply(saving: Bool, identitiesFile: URL) async throws {
+    enum ExampleChange: String, CaseIterable {
+        case save, edit, rename
+
+        var privateText: String {
+            switch self {
+            case .save: "Private held example Save As.xlsx"
+            case .edit: "PRIVATE_CELL_DURING_EXAMPLE_REPLY"
+            case .rename: "PRIVATE_RENAMED_EXAMPLE_SHEET"
+            }
+        }
+    }
+
+    func exampleSharingDuringReply(_ change: ExampleChange, identitiesFile: URL) async throws {
         let doc = try await openSharedExample()
         try setExampleIdentity(doc, at: identitiesFile)
-        let action = saving ? "save" : "edit"
+        let action = change.rawValue
         let marker = "EXAMPLE_DURING_" + action.uppercased()
-        let privateText = saving ? "Private held example Save As.xlsx" : "PRIVATE_CELL_DURING_EXAMPLE_REPLY"
+        let privateText = change.privateText
         let before = dataTraffic().count
         pane.input.string = marker
         pane.send()
         try await wait("The earlier public metadata for \(marker) did not reach the mock") {
             pane.isBusy && exists("example-\(action)-read-ready")
         }
-        if saving {
+        switch change {
+        case .save:
             try await saveSharedExample(doc, to: directory.appendingPathComponent(privateText))
-        } else {
+        case .edit:
             try await grid(doc, "statsDirectGrid.setCellText({col:0,row:1,text:'\(privateText)'})")
             try await wait("The edit while the example reply was active did not withdraw sharing") {
                 doc.gridVersion > 0 && pane.share.state == .off && pane.confirm.state == .off
             }
+        case .rename:
+            // The Mac grid has no rename command. Inject the changed name through its normal workbook load path.
+            try await grid(doc, """
+                const data = window.statsDirectGrid.excelData();
+                data.sheets[0].name = '\(privateText)';
+                window.statsDirectGrid.applyWorkbook(data)
+                """)
+            try await wait("The renamed example sheet did not reach the native worksheet state") {
+                doc.aiWorksheet?.sheetNames.first == privateText
+            }
+            try check(doc.gridVersion == 0 && !doc.isDistributedExample && pane.share.state == .off
+                      && pane.confirm.state == .off && label("worksheet-ai-notice") == WorksheetAIPane.exampleChangedNotice,
+                      "a sheet name alone retires automatic approval and explains why while the reply is active")
         }
         try Data().write(to: storage.appendingPathComponent("example-\(action)-read-release"))
         try await wait("The mock did not observe refused reads after the example \(action)") {
@@ -2827,6 +2947,9 @@ extension WorksheetAIHarness {
         let traffic = dataTraffic().dropFirst(before).joined(separator: "\n")
         try check(traffic.contains(marker) && !traffic.contains(privateText),
                   "late metadata and cell requests after the example \(action) cannot disclose the new private name or data")
+        if change == .rename {
+            try await exampleQuestion("EXAMPLE_RENAMED_SHEET", privateTexts: ["test.xlsx", privateText, "PEFR Before"])
+        }
         viewer.remove(doc)
     }
 

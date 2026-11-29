@@ -79,7 +79,8 @@ bundled example workbook is shared without asking while it is unchanged, and Sta
 still asks before AI Assist reads a report. Once a question has been sent with
 the workbook shared, turning sharing off limits later sends to the current question until
 you start a **New conversation** or share the workbook again, since earlier replies may
-quote worksheet data or report results.
+quote worksheet data or report results. A new conversation starts with the workbook's
+sharing off; share the workbook again to include its data.
 
 ## Conversation display
 

@@ -1060,14 +1060,16 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         chat.messages.removeAll()
         chat.hasSharedWorkbook = false
         chat.clarificationGoal = nil
-        chat.reportsAllowed.removeAll()
         chat.mayAutoShareExample = false
-        if chat.exampleShared {
-            chat.exampleShared = false
-            chat.share = false
-            chat.confirmed = false
-            expanded = true
-        }
+        // A new conversation starts with the workbook's sharing off, as on Windows (NewConversation), whether the user
+        // confirmed it or the example workbook was shared automatically: the workbook is shared again to include its data.
+        // The sharing options open when sharing was on, so that the change is seen. Turning sharing off also forgets the
+        // reports the user allowed.
+        if chat.share || chat.exampleShared { expanded = true }
+        chat.exampleShared = false
+        chat.share = false
+        chat.confirmed = false
+        chat.reportsAllowed.removeAll()
         chat.draft = ""
         input.string = ""
         showNotice("")

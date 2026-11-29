@@ -1297,8 +1297,13 @@ extension WorksheetAIHarness {
             throw ChatGPTTutor.Failure(message: "New conversation is unavailable with the report in front")
         }
         fresh.performClick(nil)
-        try check(pane.share.state == .on && pane.confirm.state == .on, "the user's own confirmation of the workbook outlasts New conversation on the Mac")
-        try await asksFirst("REPORT_ASK_AGAIN", report, "in a new conversation")
+        try check(pane.share.state == .off && pane.confirm.state == .off && pane.sendButton.title == "Send without workbook"
+                  && !pane.share.isHiddenOrHasHiddenAncestor,
+                  "New conversation turns off the sharing of a workbook the user confirmed, as on Windows, and shows the sharing options")
+        pane.share.performClick(nil)
+        pane.confirm.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled, "the workbook is shared again in the new conversation")
+        try await asksFirst("REPORT_ASK_AGAIN", report, "in a new conversation, with the workbook shared again")
         try await refuses("in the new conversation")
     }
 
@@ -2603,7 +2608,16 @@ extension WorksheetAIHarness {
             pane.send()
             try await waitCard("choose", [chooseLine], "The study-design question did not appear before " + retire)
             switch retire {
-            case "New conversation": button("New conversation")?.performClick(nil)
+            case "New conversation":
+                let wasShared = pane.share.state == .on && pane.confirm.state == .on
+                button("New conversation")?.performClick(nil)
+                // A new conversation starts with the workbook's sharing off, as on Windows. The checks that follow share
+                // the card workbook, so it is shared again here.
+                try check(wasShared && pane.share.state == .off && pane.confirm.state == .off && pane.sendButton.title == "Send without workbook",
+                          "New conversation turns off the sharing of the card workbook, which the user had confirmed")
+                pane.share.performClick(nil)
+                pane.confirm.performClick(nil)
+                try check(pane.share.state == .on && pane.confirm.state == .on, "the card workbook is shared again after New conversation")
             case "Close":
                 pane.hide()
                 try await toolbar(cards, "worksheetAI")

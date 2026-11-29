@@ -207,6 +207,7 @@ function App() {
         if(pending.store!==store||pending.version!==store.version||pending.revision!==workbook.revision){setMessage('Selection copied; the worksheet changed, so no cells were cleared.');return;}
         attempt(()=>{if(store.apply(pending.edits))changed();setMessage('Selection cut to clipboard · Undo restores the cells');});
       },
+      isWorkbookEdited: () => workbook.edited,
       tutorInfo: () => tutorInfo(workbook,sheetIndex,{columns:selectionRef.current.columns.toArray(),rows:selectionRef.current.rows.toArray(),range:selectionRef.current.current?.range}),
       tutorData: (options: any = {}) => tutorData(workbook,sheetIndex,{columns:selectionRef.current.columns.toArray(),rows:selectionRef.current.rows.toArray(),range:selectionRef.current.current?.range},options),
       // The selection a method offer is made for, with the click fingerprint of the same moment (ai-selection.mjs).

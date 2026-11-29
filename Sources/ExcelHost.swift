@@ -82,13 +82,35 @@ extension Viewer {
             if response == .OK, let url = panel.url { self.openExcelURL(url) }
         }
     }
-    @objc func openExampleWorkbook() { openExcelURL(root.appendingPathComponent("Examples/test.xlsx")) }
+    @objc func openExampleWorkbook() {
+        let url = root.appendingPathComponent("Examples/test.xlsx")
+        guard let contents = DistributedExample.verifiedContents(url) else { openExcelURL(url); return }
+        // The engine opens on its worker queue. Give it exactly the bytes we checked, even if the bundle file changes.
+        let folder = SnapshotStore.shared.directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let verifiedCopy = folder.appendingPathComponent(url.lastPathComponent)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            try contents.write(to: verifiedCopy)
+            openExcelURL(url, password: nil, verifiedCopy: verifiedCopy)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            openExcelURL(url)
+        }
+    }
     func openExcelURL(_ url: URL, password: String? = nil) {
+        openExcelURL(url, password: password, verifiedCopy: nil)
+    }
+    private func openExcelURL(_ url: URL, password: String?, verifiedCopy: URL?) {
         status.stringValue = "Opening \(url.lastPathComponent)…"
+        let source = url.resolvingSymlinksInPath()
         // The engine writes each sheet's cells to a typed snapshot file; the grid fetches them by id.
-        var request: [String: Any] = ["action": "open", "path": url.resolvingSymlinksInPath().path, "snapshot": SnapshotStore.shared.directory.path]
+        var request: [String: Any] = ["action": "open", "path": (verifiedCopy ?? source).path, "snapshot": SnapshotStore.shared.directory.path]
         if let password { request["password"] = password }
         workbookRequest(request) { result in
+            defer {
+                if let verifiedCopy { try? FileManager.default.removeItem(at: verifiedCopy.deletingLastPathComponent()) }
+            }
             switch result {
             case .failure(let error):
                 if (error as NSError).userInfo["workbookErrorCode"] as? String == "workbookPassword" {
@@ -98,14 +120,12 @@ extension Viewer {
                 let doc = self.newDocument(kind: "grid", title: url.lastPathComponent, url: self.root.appendingPathComponent("Grid/index.html"))
                 doc.workbookID = workbook["id"] as? String
                 doc.workbookName = url.lastPathComponent
-                doc.workbookSourceURL = url.resolvingSymlinksInPath()
+                doc.workbookSourceURL = source
                 doc.openedFileURL = url
                 doc.workbookDataCopy = workbook["dataCopy"] as? Bool == true
-                doc.openedAsDistributedExample = DistributedExample.matches(url.resolvingSymlinksInPath())
-                // AI Assist, if shown, followed the new document before this was known.
-                self.worksheetAI?.exampleWorkbookOpened(doc)
                 self.stageSnapshots(in: &workbook, for: doc)
                 doc.pendingWorkbook = workbook
+                doc.openedAsDistributedExample = verifiedCopy != nil && !doc.workbookDataCopy
                 self.status.stringValue = "Opened \(url.lastPathComponent)"
             }
         }
@@ -156,7 +176,12 @@ extension Viewer {
             for id in doc.snapshotIDs { SnapshotStore.shared.forget(id) }; doc.snapshotIDs = []
             switch result {
             case .failure(let error): self.showError("The worksheet could not be displayed: " + self.javaScriptMessage(error))
-            case .success: doc.pendingWorkbook = nil; doc.aiWorksheet = nil; self.worksheetAI?.refreshWorksheetState(doc); self.didOpenDocument(doc)
+            case .success:
+                doc.pendingWorkbook = nil
+                doc.aiWorksheet = nil
+                self.worksheetAI?.exampleWorkbookOpened(doc)
+                self.worksheetAI?.refreshWorksheetState(doc)
+                self.didOpenDocument(doc)
             }
         }
     }

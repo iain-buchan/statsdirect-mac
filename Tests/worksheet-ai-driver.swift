@@ -131,6 +131,7 @@ import WebKit
         try await h.methodMarkers()
         try await h.selectionAndOverview(first)
         try await h.clarificationCard(first)
+        try await h.agreementHelp(first)
         try await h.stoppedAndRefusedReads(first)
         try await h.headingsAndHeldReads(first)
         try await h.emptyWorkbooks(first)
@@ -1410,6 +1411,61 @@ extension WorksheetAIHarness {
                   "choosing an answer sends its sentence with the conversation and retires the card")
     }
 
+    func agreementHelp(_ previous: Document) async throws {
+        viewer.newWorksheet()
+        guard let workbook = viewer.active, workbook !== previous, workbook.kind == "grid" else {
+            throw ChatGPTTutor.Failure(message: "The agreement Help fixture did not open a worksheet")
+        }
+        try await wait("AI Assist did not follow the agreement Help worksheet") {
+            pane.visible && pane.workbookID == workbook.id && workbook.pendingWorkbook == nil && !workbook.web.isLoading
+        }
+        try await grid(workbook, "statsDirectGrid.setCellText({col:0,row:0,text:'7'})")
+        try await wait("The agreement Help worksheet did not receive data") { workbook.aiWorksheet?.hasData == true }
+        try await select(workbook, "selectCells({x:0,y:0,width:1,height:2})", "Selection: Sheet 1!A1:A2")
+        try check(pane.share.state == .off, "the agreement Help regression uses a workbook with sharing off")
+
+        func clickAnswer(_ choice: String, for dimension: String) async throws {
+            try await wait("The agreement Help flow did not show its \(dimension) card") {
+                !pane.isBusy && pane.clarification?.card.dimension == dimension && pane.guidanceFingerprint != nil
+            }
+            guard let answer: NSButton = control("worksheet-ai-choice-" + choice, in: pane.view),
+                  answer.isEnabled, !answer.isHiddenOrHasHiddenAncestor else {
+                throw ChatGPTTutor.Failure(message: "The agreement Help flow did not show the \(choice) answer")
+            }
+            answer.performClick(nil)
+        }
+
+        pane.input.string = "Help me choose a method for two measurements."
+        pane.send()
+        try await clickAnswer("agreement", for: "goal")
+        try await clickAnswer("unsure", for: "scale")
+        try await wait("The unsure agreement answer did not send the Agreement Help topic") {
+            guard !pane.isBusy else { return false }
+            return (await text(pane)).contains("Agreement Help reached the provider.")
+        }
+        try check(pane.share.state == .off && pane.clarification == nil,
+                  "Assess agreement then I’m not sure sends the packaged Agreement Help on the scale follow-up, without workbook data")
+
+        guard let newConversation = button("New conversation") else {
+            throw ChatGPTTutor.Failure(message: "New conversation is unavailable in the agreement Help flow")
+        }
+        newConversation.performClick(nil)
+        pane.input.string = "For a new investigation, help me identify the measurement scale."
+        pane.send()
+        try await clickAnswer("unsure", for: "scale")
+        try await wait("The new conversation still used the previous agreement goal") {
+            guard !pane.isBusy else { return false }
+            return (await text(pane)).contains("Only general Help reached the provider.")
+        }
+        try check(true, "New conversation clears the agreement goal for other measurement-scale follow-ups")
+
+        viewer.tabs.selectTabViewItem(previous.item)
+        try await wait("AI Assist did not return to the worksheet before the agreement Help check") {
+            pane.workbookID == previous.id
+        }
+        viewer.remove(workbook)
+    }
+
     func stoppedAndRefusedReads(_ first: Document) async throws {
         pane.input.string = "READ_STOP_A"
         pane.send()
@@ -2325,56 +2381,203 @@ extension WorksheetAIHarness {
         return (qz, pefr)
     }
 
-    /// The example workbook as distributed starts shared and confirmed; any change withdraws that (Windows 5.3.24).
+    /// Automatic approval belongs only to the first conversation of an official example opened in StatsDirect.
     func exampleSharing(returningTo previous: Document) async throws {
-        let location = directory.appendingPathComponent("Example as distributed", isDirectory: true)
-        try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true)
-        let file = location.appendingPathComponent("Example copy.xlsx")
-        try FileManager.default.copyItem(at: viewer.root.appendingPathComponent("Examples/test.xlsx"), to: file)
-        try check(DistributedExample.matches(viewer.root.appendingPathComponent("Examples/test.xlsx")) && DistributedExample.matches(file)
-                  && !DistributedExample.matches(viewer.root.appendingPathComponent("Grid/index.html")),
-                  "the packaged example workbook, and a copy of it, have the distributed example's length and SHA-256; another file has not")
-        viewer.openExcelURL(file)
-        try await wait("AI Assist did not follow the copy of the example workbook") {
-            guard let doc = viewer.active, doc.workbookName == "Example copy.xlsx", doc.pendingWorkbook == nil else { return false }
+        let original = viewer.root.appendingPathComponent("Examples/test.xlsx")
+        let copyFile = directory.appendingPathComponent("Example copy.xlsx")
+        try FileManager.default.copyItem(at: original, to: copyFile)
+        try check(DistributedExample.verifiedContents(original) != nil && DistributedExample.verifiedContents(copyFile) != nil
+                  && DistributedExample.verifiedContents(viewer.root.appendingPathComponent("Grid/index.html")) == nil,
+                  "the packaged example and its renamed copy match the hash, while an unrelated file does not")
+        let privateFile = storage.appendingPathComponent("private.json")
+        let identitiesFile = storage.appendingPathComponent("workbooks.json")
+        let oldPrivate = try? Data(contentsOf: privateFile)
+        let oldIdentities = try Data(contentsOf: identitiesFile)
+        defer {
+            if let oldPrivate { try? oldPrivate.write(to: privateFile) }
+            else { try? FileManager.default.removeItem(at: privateFile) }
+            try? oldIdentities.write(to: identitiesFile)
+        }
+
+        viewer.openExcelURL(copyFile)
+        try await wait("AI Assist did not follow the renamed example copy") {
+            guard let doc = viewer.active, doc.openedFileURL == copyFile, doc.pendingWorkbook == nil else { return false }
             return pane.workbookID == doc.id && doc.aiWorksheet?.hasData == true
         }
         let copy = viewer.active!
-        try check(copy.isDistributedExample && pane.share.state == .on && pane.confirm.state == .on
-                  && pane.share.title == "Share open workbook data (Example copy.xlsx)" && pane.sendButton.title == "Send with selected context"
-                  && label("worksheet-ai-notice") == WorksheetAIPane.exampleSharedNotice,
-                  "an unchanged copy of the example workbook starts shared and confirmed, and AI Assist says why")
+        try check(!copy.isDistributedExample && pane.share.state == .off && pane.confirm.state == .off
+                  && pane.sendButton.title == "Send without workbook",
+                  "normal Open never approves a byte-identical example under a different filename")
+        try await exampleQuestion("EXAMPLE_RENAMED_COPY", privateTexts: [copyFile.lastPathComponent, "PEFR Before", "PEFR After"])
+
+        let fresh = try await openSharedExample()
+        button("New conversation")?.performClick(nil)
+        viewer.tabs.selectTabViewItem(copy.item)
+        try await wait("AI Assist did not return to the unshared copy") { pane.workbookID == copy.id }
+        viewer.tabs.selectTabViewItem(fresh.item)
+        try await wait("AI Assist did not return to the example's new conversation") { pane.workbookID == fresh.id }
+        try check(pane.share.state == .off && pane.confirm.state == .off && pane.sendButton.title == "Send without workbook",
+                  "a new conversation starts unshared before the first send and stays unshared when the workbook is reselected")
+        let freshEdit = "PRIVATE_CELL_AFTER_NEW_EXAMPLE_CHAT"
+        try await grid(fresh, "statsDirectGrid.setCellText({col:0,row:1,text:'\(freshEdit)'})")
+        try await wait("The edit in the new example conversation was not registered") { fresh.gridVersion > 0 }
+        try await exampleQuestion("EXAMPLE_NEW_CONVERSATION", privateTexts: ["test.xlsx", freshEdit, "PEFR Before"])
+        try testExampleShareNeedsConfirmation()
+        viewer.remove(fresh)
+        viewer.remove(copy)
+
+        let edited = try await openSharedExample()
+        try setExampleIdentity(edited, at: identitiesFile)
         pane.input.string = "EXAMPLE_SHARED"
         pane.send()
         try await wait("The question about the shared example workbook was not answered") {
             guard !pane.isBusy else { return false }
             return (await text(pane)).contains("Example shared reply.")
         }
-        try check(true, "a question about the unchanged example workbook goes with the workbook and its reading tools")
-        try await grid(copy, "statsDirectGrid.setCellText({col:7,row:40,text:'changed'})")
+        try check(true, "a question about the verified bundled example offers the workbook's reading tools")
+        let exampleVersion = edited.gridVersion
+        let automaticContext = ScriptAIContext(viewer: viewer, script: nil, workbook: edited,
+                                               usesSessionConsent: false, worksheetAssist: true, automaticExample: true) { true }
+        let changed = "PRIVATE_CELL_AFTER_EXAMPLE_EDIT"
+        try await grid(edited, "statsDirectGrid.setCellText({col:0,row:1,text:'\(changed)'})")
         try await wait("A change to the example workbook did not withdraw its sharing") {
-            !copy.isDistributedExample && pane.share.state == .off && pane.confirm.state == .off
+            !edited.isDistributedExample && pane.share.state == .off && pane.confirm.state == .off
                 && label("worksheet-ai-notice") == WorksheetAIPane.exampleChangedNotice
         }
         try check(pane.sendButton.title == "Send question only",
-                  "any change ends the example workbook's sharing, withdraws the confirmation and says so; earlier shared messages stay behind")
-        pane.input.string = "EXAMPLE_AFTER_CHANGE"
-        pane.send()
-        try await wait("The question after the example workbook changed was not answered") {
-            guard !pane.isBusy else { return false }
-            return (await text(pane)).contains("EXAMPLE_AFTER_CHANGE answered.")
-        }
-        pane.share.performClick(nil)
-        try check(pane.share.state == .on && pane.confirm.state == .off && !pane.sendButton.isEnabled,
-                  "sharing the changed example workbook again takes the user's own confirmation")
-        pane.confirm.performClick(nil)
-        try check(pane.confirm.state == .on && pane.sendButton.isEnabled && pane.sendButton.title == "Send with selected context",
-                  "the user's own confirmation shares it as it shares any workbook")
-        pane.share.performClick(nil)
+                  "editing the shared example withdraws confirmation and keeps earlier shared messages behind")
+        try await examplePageRejectsPrematureRead(automaticContext, workbook: edited, before: exampleVersion)
+        try await exampleQuestion("EXAMPLE_AFTER_CHANGE", privateTexts: ["test.xlsx", changed, "PEFR Before"])
+        try testExampleShareNeedsConfirmation()
+        viewer.remove(edited)
+
+        let unedited = try await openSharedExample()
+        let saved = directory.appendingPathComponent("Private example Save As.xlsx")
+        try await saveSharedExample(unedited, to: saved)
+        try check(DistributedExample.verifiedContents(saved) != nil,
+                  "Save As withdraws automatic approval even when the saved workbook is still byte-identical")
+        try await exampleQuestion("EXAMPLE_AFTER_SAVE", privateTexts: [saved.lastPathComponent, "PEFR Before", "PEFR After"])
+        viewer.remove(unedited)
+
+        try await exampleSharingDuringReply(saving: true, identitiesFile: identitiesFile)
+        try await exampleSharingDuringReply(saving: false, identitiesFile: identitiesFile)
         viewer.tabs.selectTabViewItem(previous.item)
-        try await wait("The document in front before the example copy did not come back") {
+        try await wait("The document in front before the example checks did not come back") {
             viewer.active === previous && !pane.isBusy && (previous.kind != "grid" || pane.workbookID == previous.id)
         }
+    }
+
+    func openSharedExample() async throws -> Document {
+        let oldIDs = Set(viewer.documents.map(\.id))
+        viewer.openExampleWorkbook()
+        try await wait("AI Assist did not follow the new bundled example") {
+            guard let doc = viewer.active, doc.workbookName == "test.xlsx", !oldIDs.contains(doc.id),
+                  doc.pendingWorkbook == nil, doc.aiWorksheet?.hasData == true else { return false }
+            return pane.workbookID == doc.id && pane.share.state == .on && pane.confirm.state == .on
+        }
+        let doc = viewer.active!
+        try check(doc.isDistributedExample && pane.sendButton.title == "Send with selected context"
+                  && label("worksheet-ai-notice") == WorksheetAIPane.exampleSharedNotice
+                  && !viewer.aiSharing.accepts([doc.id]),
+                  "the verified example opened through the Help action starts shared only in its worksheet conversation")
+        return doc
+    }
+
+    func setExampleIdentity(_ doc: Document, at file: URL) throws {
+        let data = try Data(contentsOf: file)
+        guard var identities = try JSONSerialization.jsonObject(with: data) as? [String: String] else {
+            throw ChatGPTTutor.Failure(message: "Worksheet mock workbook identities are unavailable")
+        }
+        identities["Example"] = doc.id
+        try JSONSerialization.data(withJSONObject: identities).write(to: file, options: .atomic)
+    }
+
+    func exampleQuestion(_ question: String, privateTexts: [String]) async throws {
+        try JSONSerialization.data(withJSONObject: privateTexts)
+            .write(to: storage.appendingPathComponent("private.json"), options: .atomic)
+        let before = dataTraffic().count
+        pane.input.string = question
+        pane.send()
+        try await wait("The unshared example question \(question) was not answered") {
+            guard !pane.isBusy else { return false }
+            return (await text(pane)).contains(question + " answered.")
+        }
+        let traffic = dataTraffic().dropFirst(before).joined(separator: "\n")
+        try check(traffic.contains(question) && !privateTexts.contains(where: traffic.contains),
+                  "the unshared \(question) request contains neither the workbook name nor its protected contents")
+    }
+
+    func examplePageRejectsPrematureRead(_ context: ScriptAIContext, workbook: Document, before: Int) async throws {
+        let editedVersion = workbook.gridVersion
+        // The edit has reached WebKit, but model the interval before its change notification reaches the Swift host.
+        workbook.gridVersion = before
+        defer { workbook.gridVersion = editedVersion }
+        try context.check()
+        let requests: [(String, [String: Any])] = [
+            ("statsdirect_workspace", [:]),
+            ("statsdirect_read_data", ["documentId": workbook.id, "columns": [0], "firstRow": 2, "lastRow": 2]),
+        ]
+        for (name, arguments) in requests {
+            var pageError: String?
+            do { _ = try await context.call(name, arguments) }
+            catch { pageError = viewer.javaScriptMessage(error) }
+            try check(pageError?.localizedCaseInsensitiveContains("example workbook has changed") == true,
+                      "\(name) is refused by WebKit while the native example version still appears unedited: \(pageError ?? "no refusal")")
+        }
+    }
+
+    func testExampleShareNeedsConfirmation() throws {
+        pane.share.performClick(nil)
+        let before = requestLines().count
+        pane.input.string = "EXAMPLE_SHARE_WITHOUT_CONFIRMATION"
+        pane.send()
+        try check(pane.share.state == .on && pane.confirm.state == .off && !pane.sendButton.isEnabled
+                  && !pane.isBusy && requestLines().count == before && pane.input.string == "EXAMPLE_SHARE_WITHOUT_CONFIRMATION",
+                  "checking Share after an edit sends neither the question nor cells until the user confirms")
+        pane.confirm.performClick(nil)
+        try check(pane.confirm.state == .on && pane.sendButton.isEnabled && pane.sendButton.title == "Send with selected context",
+                  "explicit confirmation can share the edited example as an ordinary workbook")
+        pane.share.performClick(nil)
+    }
+
+    func saveSharedExample(_ doc: Document, to destination: URL) async throws {
+        viewer.saveExcel(doc, to: destination)
+        try await wait("Save As did not complete for the bundled example") {
+            !doc.fileBusy && doc.openedFileURL == destination
+        }
+        try check(FileManager.default.fileExists(atPath: destination.path) && !doc.isDistributedExample
+                  && pane.share.state == .off && pane.confirm.state == .off,
+                  "a successful Save As under a private filename withdraws automatic example sharing")
+    }
+
+    func exampleSharingDuringReply(saving: Bool, identitiesFile: URL) async throws {
+        let doc = try await openSharedExample()
+        try setExampleIdentity(doc, at: identitiesFile)
+        let action = saving ? "save" : "edit"
+        let marker = "EXAMPLE_DURING_" + action.uppercased()
+        let privateText = saving ? "Private held example Save As.xlsx" : "PRIVATE_CELL_DURING_EXAMPLE_REPLY"
+        let before = dataTraffic().count
+        pane.input.string = marker
+        pane.send()
+        try await wait("The earlier public metadata for \(marker) did not reach the mock") {
+            pane.isBusy && exists("example-\(action)-read-ready")
+        }
+        if saving {
+            try await saveSharedExample(doc, to: directory.appendingPathComponent(privateText))
+        } else {
+            try await grid(doc, "statsDirectGrid.setCellText({col:0,row:1,text:'\(privateText)'})")
+            try await wait("The edit while the example reply was active did not withdraw sharing") {
+                doc.gridVersion > 0 && pane.share.state == .off && pane.confirm.state == .off
+            }
+        }
+        try Data().write(to: storage.appendingPathComponent("example-\(action)-read-release"))
+        try await wait("The mock did not observe refused reads after the example \(action)") {
+            !pane.isBusy && exists("example-\(action)-read-refused")
+        }
+        let traffic = dataTraffic().dropFirst(before).joined(separator: "\n")
+        try check(traffic.contains(marker) && !traffic.contains(privateText),
+                  "late metadata and cell requests after the example \(action) cannot disclose the new private name or data")
+        viewer.remove(doc)
     }
 
     func policyAndCleanup(_ first: Document, _ cards: Document, _ qz: Document, _ report: Document, pefrToken: String) async throws {

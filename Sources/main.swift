@@ -19,11 +19,10 @@ final class Document {
     var rConsolePane: RConsolePane?
     var gridDirty = false
     var gridVersion = 0
-    /// The workbook was opened from a file with the distributed example's length and SHA-256 (DistributedExample).
+    /// The workbook came through the bundled example action and its file was verified (DistributedExample).
     var openedAsDistributedExample = false
-    /// True while this document holds the example workbook exactly as distributed: opened from that file, and no cell
-    /// changed since (every change raises gridVersion, which never falls). Any change ends it for good, as on Windows.
-    var isDistributedExample: Bool { openedAsDistributedExample && gridVersion == 0 }
+    /// Automatic sharing is available only after loading and ends on an edit or a successful Save As.
+    var isDistributedExample: Bool { openedAsDistributedExample && pendingWorkbook == nil && gridVersion == 0 }
     /// The grid page's latest selection and empty-workbook state for AI Assist (GridHost "aiWorksheet"); local only.
     var aiWorksheet: WorksheetAIState?
     var workbookID: String?
@@ -498,7 +497,13 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     func noteDocumentSaved(_ doc: Document, at url: URL) {
         doc.openedFileURL = url
         retitleDocument(doc, doc.kind == "grid" ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent)
-        if doc.kind == "grid" { worksheetAI?.updateControls() }
+        if doc.kind == "grid" {
+            if doc.openedAsDistributedExample {
+                doc.openedAsDistributedExample = false
+                worksheetAI?.worksheetStateChanged(doc)
+            }
+            worksheetAI?.updateControls()
+        }
     }
     @objc func selectDocumentTab(_ sender: NSButton) {
         if let doc = documents.first(where: { $0.id == sender.identifier?.rawValue }) { tabs.selectTabViewItem(doc.item) }

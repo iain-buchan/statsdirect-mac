@@ -61,16 +61,19 @@ struct WorksheetAIRead: Codable, Equatable {
     /// AI Assist's rules (the Windows LearningInfo boundary): the overview gives the workbook's structure only, so row-1
     /// headings and cell values travel only through the bounded read, and every read is recorded for the receipt.
     let worksheetAssist: Bool
+    private let automaticExample: Bool
     /// The bounded reads whose results ChatGPTTutor sent for this question, in order and without repeats (worksheetAssist only).
     private(set) var reads: [WorksheetAIRead] = []
     /// Reads made but not yet reported sent, by datasetId: their R data and receipt join the reply only in delivered(_:_:).
     private var pendingReads: [String:(code: String, receipt: WorksheetAIRead?)] = [:]
     private let active: () -> Bool
     init(viewer: Viewer, script: Document?, workbook: Document?, report: Document? = nil, reportResultID: String? = nil,
-         usesSessionConsent: Bool = true, worksheetAssist: Bool = false, active: @escaping () -> Bool) {
+         usesSessionConsent: Bool = true, worksheetAssist: Bool = false, automaticExample: Bool = false,
+         active: @escaping () -> Bool) {
         self.rSource=script?.rConsolePane?.sourceText ?? (script?.rPane?.language == "R" ? script?.rPane?.editor.string ?? "" : "")
         self.consentRevision=usesSessionConsent ? viewer.aiSharing.revision : nil
         self.worksheetAssist=worksheetAssist
+        self.automaticExample=automaticExample
         self.viewer=viewer; self.script=script; self.workbook=workbook; self.version=workbook?.gridVersion; self.active=active
         self.report=report; self.reportRevision=report?.reportRevision; self.reportResultID=reportResultID
         if let script, let pane=script.rConsolePane {
@@ -112,14 +115,22 @@ struct WorksheetAIRead: Codable, Equatable {
         for doc in [script,report,workbook].compactMap({$0}) {
             guard viewer.documents.contains(where:{$0 === doc}) else { throw ChatGPTTutor.Failure(message:"A shared document was closed. Send again to choose the current context.") }
         }
+        if automaticExample, workbook?.isDistributedExample != true || workbook?.fileBusy != false {
+            throw ChatGPTTutor.Failure(message: "The example workbook is no longer available for automatic sharing.")
+        }
         if let workbook, workbook.gridVersion != version { throw ChatGPTTutor.Failure(message:"The workbook changed after confirmation. Send a new question to use its current contents.") }
+    }
+    // Check the edit flag in the same WebKit evaluation as the read. The grid updates it before posting the native edit event.
+    private var exampleReadGuard: String {
+        automaticExample ? "if (grid.isWorkbookEdited?.() !== false) throw new Error('The example workbook has changed.'); " : ""
     }
     func overview() async throws -> [String:Any] {
         try check(); var documents: [[String:Any]]=[]
         if let script { documents.append(["documentId":script.id,"title":script.title,"kind":"script","language":scriptSnapshot?["language"] as? String ?? "R","operation":script.operationName ?? ""]) }
         if let report { documents.append(["documentId":report.id,"title":reportSnapshot?["title"] as? String ?? String(report.title.prefix(200)),"kind":"report"]) }
         if let workbook {
-            let info=try await viewer.learningJavaScript(workbook,"window.statsDirectGrid.tutorInfo()")
+            let info=try await viewer.learningJavaScript(workbook,
+                "(() => { const grid = window.statsDirectGrid; \(exampleReadGuard)return grid.tutorInfo(); })()")
             try check()
             documents.append(["documentId":workbook.id,"title":workbook.title,"kind":"grid","worksheet":worksheetAssist ? Self.structure(info) : info])
         }
@@ -198,7 +209,8 @@ struct WorksheetAIRead: Codable, Equatable {
             // The sheet's used range comes from the same evaluation as the read, so the receipt's "part of the used range"
             // agrees with the cells read. Only `data` is returned to the provider; `used` stays here.
             let evaluated=try await viewer.learningJavaScript(workbook,"""
-                (() => { const grid = window.statsDirectGrid, data = grid.tutorData(\(json)), sheet = grid.tutorInfo().sheets[data.sheetIndex];
+                (() => { const grid = window.statsDirectGrid; \(exampleReadGuard)
+                  const data = grid.tutorData(\(json)), sheet = grid.tutorInfo().sheets[data.sheetIndex];
                   return {data, used: {firstDataRow: sheet.firstDataRow, lastDataRow: sheet.lastDataRow, columnCount: sheet.columnCount, columns: sheet.columns.map(c => c.index)},
                           headings: data.headerRow ? grid.aiHeadingCells(data.sheetIndex, data.columns.map(c => c.index)) : []}; })()
                 """)

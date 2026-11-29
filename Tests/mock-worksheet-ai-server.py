@@ -49,9 +49,15 @@ CARD_WORDS = ("Suggested · ", "Suggested branch", "Review the differences", "Us
 SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CLARIFY_A", "READ_STOP_A", "READ_TEXT_STOP_A",
           "READ_FAIL_A", "READ_BIG_A", "READ_MIX_A", "READ_PLACEHOLDER_A", "HOLD_A", "I want to compare independent groups.",
           "DESIGN_A", "PAIRED_A", "INDEPENDENT_A", "CLARIFY_THEN_CARD_A", "HOLD_CARD_A", "STOP_CARD_A", "AFTER_CARD_A", "NO_CARD_A",
-          "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED")
+          "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED",
+          "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT")
 WITHIN_ANSWER = "I want to compare measurements from the same people or units, such as before and after, or under different conditions."
 METHOD_SELECTION_QUESTION = "Help me choose a method. The variables are continuous and paired."
+AGREEMENT_QUESTION = "Help me choose a method for two measurements."
+AGREEMENT_GOAL = "I want to assess agreement between measurements."
+SCALE_WITHOUT_GOAL = "For a new investigation, help me identify the measurement scale."
+SCALE_UNSURE = "I am not sure of the outcome scale. Help me identify it."
+AGREEMENT_HELP = "Packaged Agreement Analyses guide (agreement/agreement_analyses.htm):"
 
 
 def private():
@@ -106,6 +112,38 @@ for line in sys.stdin:
         if stage == "closed":
             assert not result["success"], result
             (root / "close-read-rejected").touch()
+        elif stage in ("example-overview", "example-hold-save", "example-hold-edit"):
+            assert result["success"], result
+            documents = json.loads(result["contentItems"][0]["text"])["documents"]
+            assert len(documents) == 1 and documents[0]["title"] == "test.xlsx", documents
+            assert documents[0]["documentId"] == identities["Example"], documents
+            if stage == "example-overview":
+                parametric = next(s["index"] for s in documents[0]["worksheet"]["sheets"] if s["name"] == "Parametric")
+                call(thread, "example-data", "statsdirect_read_data",
+                     {"documentId": identities["Example"], "sheetIndex": parametric,
+                      "columns": [0, 1], "firstRow": 2, "lastRow": 3}, "Example")
+            else:
+                action = stage.removeprefix("example-hold-")
+                (root / f"example-{action}-read-ready").touch()
+                deadline = time.monotonic() + 12
+                while not (root / f"example-{action}-read-release").exists():
+                    assert time.monotonic() < deadline, f"Timed out waiting for example {action}"
+                    time.sleep(0.02)
+                call(thread, f"example-late-{action}-overview", "statsdirect_workspace", {}, "Example")
+                call(thread, f"example-late-{action}-data", "statsdirect_read_data",
+                     {"documentId": identities["Example"], "columns": [0], "firstRow": 2, "lastRow": 2}, "Example")
+        elif stage == "example-data":
+            assert result["success"], result
+            columns = json.loads(result["contentItems"][0]["text"])["columns"]
+            assert [c["title"] for c in columns] == ["PEFR Before", "PEFR After"], columns
+            assert all(len(c["values"]) == 2 and any(c["values"]) for c in columns), columns
+            finish(thread, "Example shared reply.")
+        elif stage.startswith("example-late-"):
+            assert not result["success"], result
+            _, _, action, kind = stage.split("-")
+            (root / f"example-{action}-{kind}-refused").touch()
+            if all((root / f"example-{action}-{k}-refused").exists() for k in ("data", "overview")):
+                (root / f"example-{action}-read-refused").touch()
         elif stage == "overview":
             # AI Assist's overview is structure only: no column titles and no heading or cell text.
             assert result["success"], result
@@ -242,6 +280,9 @@ for line in sys.stdin:
         elif stage == "unshared-method-goal":
             assert result["success"] and json.loads(result["contentItems"][0]["text"])["state"] == "awaiting_clarification", result
             finish(thread, "Choose what you want to compare.")
+        elif stage in ("agreement-goal", "agreement-scale", "scale-without-goal"):
+            assert result["success"] and json.loads(result["contentItems"][0]["text"])["state"] == "awaiting_clarification", result
+            finish(thread, "Choose your investigation." if stage == "agreement-goal" else "Choose a measurement scale.")
         elif stage == "unshared-method-paired":
             staged(result, DISTRIBUTION)
             (root / "method-history-checked").touch()
@@ -368,6 +409,33 @@ for line in sys.stdin:
         elif question == METHOD_SELECTION_QUESTION:
             assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}
             call(thread, "unshared-method-goal", CLARIFY, {"dimension": "goal"}, "Q")
+        elif question in (AGREEMENT_QUESTION, AGREEMENT_GOAL, SCALE_WITHOUT_GOAL):
+            assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}, payload
+            assert AGREEMENT_HELP not in payload["referenceContext"], payload
+            if question == AGREEMENT_GOAL:
+                assert [m["text"] for m in payload["conversation"]] == [
+                    AGREEMENT_QUESTION, "Choose your investigation.", AGREEMENT_GOAL
+                ], payload
+            stage, dimension = {
+                AGREEMENT_QUESTION: ("agreement-goal", "goal"),
+                AGREEMENT_GOAL: ("agreement-scale", "scale"),
+                SCALE_WITHOUT_GOAL: ("scale-without-goal", "scale"),
+            }[question]
+            call(thread, stage, CLARIFY, {"dimension": dimension}, "Q")
+        elif question == SCALE_UNSURE:
+            assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}, payload
+            conversation = [m["text"] for m in payload["conversation"]]
+            reference = payload["referenceContext"]
+            if conversation[0] == AGREEMENT_QUESTION:
+                assert conversation == [AGREEMENT_QUESTION, "Choose your investigation.", AGREEMENT_GOAL,
+                                        "Choose a measurement scale.", SCALE_UNSURE], payload
+                assert reference.count(AGREEMENT_HELP) == 1, payload
+                assert "intra-class correlation" in reference and "kappa etc." in reference, payload
+                finish(thread, "Agreement Help reached the provider.")
+            else:
+                assert conversation == [SCALE_WITHOUT_GOAL, "Choose a measurement scale.", SCALE_UNSURE], payload
+                assert AGREEMENT_HELP not in reference, payload
+                finish(thread, "Only general Help reached the provider.")
         elif question == WITHIN_ANSWER and scopes[thread] == "conversation":
             assert [m["text"] for m in payload["conversation"]] == [METHOD_SELECTION_QUESTION,
                 "Choose what you want to compare.", WITHIN_ANSWER], payload
@@ -441,9 +509,14 @@ for line in sys.stdin:
             expected = "conversation" if question == "NEW_CHAT_A" else "question"
             assert scopes[thread] == expected and [m["text"] for m in payload["conversation"]] == [question], payload
             finish(thread, question + " answered.")
-        elif question == "EXAMPLE_SHARED":
-            assert scopes[thread] == "workbook" and "statsdirect_read_data" in threads[thread], threads[thread]
-            finish(thread, "Example shared reply.")
+        elif question in ("EXAMPLE_RENAMED_COPY", "EXAMPLE_NEW_CONVERSATION", "EXAMPLE_AFTER_SAVE"):
+            assert scopes[thread] == "conversation" and [m["text"] for m in payload["conversation"]] == [question], payload
+            finish(thread, question + " answered.")
+        elif question in ("EXAMPLE_SHARED", "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT"):
+            assert scopes[thread] == "workbook" and {"statsdirect_workspace", "statsdirect_read_data"} <= threads[thread], threads[thread]
+            stage = {"EXAMPLE_SHARED": "example-overview", "EXAMPLE_DURING_SAVE": "example-hold-save",
+                     "EXAMPLE_DURING_EDIT": "example-hold-edit"}[question]
+            call(thread, stage, "statsdirect_workspace", {}, "Example")
         elif question == "AFTER_CARD_A":
             # Choosing on a card adds nothing to the conversation.
             assert not any(m["text"] in ("Same people or units", "Separate groups") for m in payload["conversation"]), payload

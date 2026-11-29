@@ -224,7 +224,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         var confirmed = false
         var sendCurrentQuestionOnly = false
         var hasSharedWorkbook = false
-        /// Sharing was turned on and confirmed for the example workbook as distributed, not by the user (select).
+        var clarificationGoal: String?
+        var mayAutoShareExample = true
+        /// The bundled example was approved by the app for this conversation.
         var exampleShared = false
 
         var scope: ChatGPTTutor.WorksheetScope {
@@ -653,6 +655,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             if viewer.documents.first(where: { $0.id == id })?.isDistributedExample == true { continue }
             let current = id == workbookID
             if current, !visible { continue }
+            chat.mayAutoShareExample = false
             chat.exampleShared = false
             chat.share = false
             chat.confirmed = false
@@ -674,8 +677,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     /// shown, has followed the new document and started its conversation. A conversation not yet used takes the example's
     /// sharing then.
     func exampleWorkbookOpened(_ doc: Document) {
-        guard !TutorPolicy.disabled, doc.isDistributedExample, let chat = conversations[doc.id], chat.messages.isEmpty,
-              !chat.share, !chat.sendCurrentQuestionOnly, !chat.exampleShared else { return }
+        guard !TutorPolicy.disabled, doc.isDistributedExample, let chat = conversations[doc.id], chat.mayAutoShareExample,
+              chat.messages.isEmpty, !chat.share, !chat.sendCurrentQuestionOnly else { return }
         chat.share = true
         chat.confirmed = true
         chat.exampleShared = true
@@ -918,7 +921,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     @objc private func sharingChanged() {
         guard let chat = conversation, !isBusy else { return }
         let previousScope = chat.scope
-        // The user's own choice replaces the automatic sharing of an unchanged example workbook.
+        // The user's own choice replaces automatic approval.
+        chat.mayAutoShareExample = false
         chat.exampleShared = false
         chat.share = share.state == .on
         chat.confirmed = chat.share && confirm.state == .on
@@ -942,6 +946,14 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         chat.generation = UUID().uuidString
         chat.messages.removeAll()
         chat.hasSharedWorkbook = false
+        chat.clarificationGoal = nil
+        chat.mayAutoShareExample = false
+        if chat.exampleShared {
+            chat.exampleShared = false
+            chat.share = false
+            chat.confirmed = false
+            expanded = true
+        }
         chat.draft = ""
         input.string = ""
         showNotice("")
@@ -1003,10 +1015,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     /// Sends a question: one the user typed, or a fixed sentence from a button (the guidance question or a
     /// clarification answer), which leaves the user's draft in the composer. Returns whether it was sent.
     @discardableResult
-    private func submit(_ question: String, typed: Bool) -> Bool {
+    private func submit(_ question: String, typed: Bool, includeAgreementHelp: Bool = false) -> Bool {
         guard visible, !isBusy, !TutorPolicy.disabled, let workbook, let chat = conversation else { return false }
         // An example workbook that has changed is no longer shared: the question waits for the user to look again.
         if reviewExampleSharing() { return false }
+        if chat.exampleShared, workbook.fileBusy { showNotice("Wait for the example workbook to finish saving."); return false }
         guard !question.isEmpty else { showNotice("Enter a question for AI."); return false }
         guard question.count <= 8000 else { showNotice("Shorten the question to 8,000 characters."); return false }
         guard viewer.chatGPTTutor.account != nil else {
@@ -1036,7 +1049,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         partial = ""
         if typed { input.string = ""; chat.draft = "" }
         let context = ScriptAIContext(viewer: viewer, script: nil, workbook: shared ? workbook : nil,
-                                      usesSessionConsent: false, worksheetAssist: true) { [weak self] in self?.acceptsRequest(token) == true }
+                                      usesSessionConsent: false, worksheetAssist: true, automaticExample: shared && chat.exampleShared) {
+            [weak self] in self?.acceptsRequest(token) == true
+        }
         // The distribution cards are offered in both modes, as on Windows: they are completed on this Mac and send
         // nothing. They need the workbook in front, with data, and not being opened or saved.
         func cardReady() -> Bool { !TutorPolicy.disabled && viewer.active === workbook && hasData(workbook) && !workbook.fileBusy }
@@ -1045,7 +1060,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let offersClarification = !currentQuestionOnly && offersCard
         let tools = (shared ? context.tools : []) + (offersCard ? [WorksheetAIDistribution.definition] : [])
             + (offersClarification ? [WorksheetAIClarification.definition] : [])
-        let reference = methodReference()
+        let reference = methodReference(includeAgreementHelp: includeAgreementHelp)
         let staged = RequestState()
         // Stages a distribution card for the reply to show, in Windows' order of checks (ScriptAIPane.cs). The result
         // tells the assistant only that the card waits for the user.
@@ -1191,12 +1206,19 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         return name + "\n" + location
     }
 
-    private func methodReference() -> String {
+    private func methodReference(includeAgreementHelp: Bool) -> String {
         let url = viewer.root.appendingPathComponent("Help/methods/method_selection.htm")
         let guide = (try? String(contentsOf: url, encoding: .utf8)).map(LearningWorkspace.plain) ?? ""
+        let guideLimit = includeAgreementHelp ? 5_000 : 9_000
+        var reference = "Packaged Method Selection guide:\n" + String(guide.prefix(guideLimit))
+        if includeAgreementHelp {
+            let path = "agreement/agreement_analyses.htm"
+            if let html = try? String(contentsOf: viewer.root.appendingPathComponent("Help/" + path), encoding: .utf8) {
+                reference += "\n\nPackaged Agreement Analyses guide (\(path)):\n" + String(LearningWorkspace.plain(html).prefix(5_000))
+            }
+        }
         let catalogue = viewer.worksheetAIMethods.map { $0.id + ": " + $0.title }.joined(separator: "\n")
-        return "Packaged Method Selection guide:\n" + String(guide.prefix(9_000))
-            + "\n\nEnabled StatsDirect method catalogue:\n" + String(catalogue.prefix(21_000))
+        return reference + "\n\nEnabled StatsDirect method catalogue:\n" + String(catalogue.prefix(21_000))
     }
 
     private func latestReply() -> [String: String]? {
@@ -1530,27 +1552,30 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     /// a change the caption does not show. A refused card is drawn again with a new token. Returns whether it was sent.
     @discardableResult
     func answerClarification(_ choice: String, token: String) async -> Bool {
-        func current() -> (Document, WorksheetAIClarification.Option)? {
+        func current() -> (Document, String, WorksheetAIClarification.Option)? {
             guard visible, !isBusy, !TutorPolicy.disabled, token == guidanceToken, let workbook, workbookID == workbook.id,
                   let pending = clarification, pending.workbookID == workbook.id,
                   let option = pending.card.options.first(where: { $0.id == choice }) else { return nil }
-            return (workbook, option)
+            return (workbook, pending.card.dimension, option)
         }
         guard let before = current(), inFront(before.0), let expected = guidanceFingerprint else { return false }
         let live = await selectionFingerprint(before.0)
         guard let after = current(), after.0 === before.0, let chat = conversation else { return false }
-        let option = after.1
+        let (document, dimension, option) = after
         guard live == expected else {
             issueGuidanceToken()
             renderGuidance()
             return false
         }
-        guard inFront(after.0) else { return false }
+        guard inFront(document) else { return false }
         guard chat.scope != .questionOnly else {
             showNotice("Type your full question in question-only mode."); return false
         }
+        let agreementHelp = dimension == "scale" && option.id == "unsure" && chat.clarificationGoal == "agreement"
         // submit retires the card once the answer is on its way; a send it refuses keeps the card for another try.
-        return submit(option.answer, typed: false)
+        guard submit(option.answer, typed: false, includeAgreementHelp: agreementHelp) else { return false }
+        if dimension == "goal" { chat.clarificationGoal = option.id }
+        return true
     }
 
     /// Help me choose a method (Windows' compare "guide"): the workbook is brought forward before the question is sent, as Windows

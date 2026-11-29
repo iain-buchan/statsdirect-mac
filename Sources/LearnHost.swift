@@ -175,7 +175,7 @@ extension Viewer {
                 alert.messageText = "Connected to ChatGPT"
                 let identity = account.email.isEmpty ? "Your ChatGPT account" : account.email
                 let sharing = doc.kind == "grid"
-                    ? "Send question only shares the current question and packaged method guidance with OpenAI. When you confirm sharing for the named workbook, AI Assist can read that workbook and use its conversation. Each workbook needs separate confirmation."
+                    ? "Send without workbook shares your question, recent chat and packaged method guidance with OpenAI. Select Send only the current question in Sharing options to keep earlier messages local. When you confirm sharing for the named workbook, AI Assist can also read its data. Each workbook needs separate confirmation. Turning off workbook sharing keeps earlier messages local until you start a new conversation."
                     : "Each Send shares your question and recent conversation with OpenAI. Learning also includes relevant learning options and course excerpts. Share documents only by selecting their context and confirming. This confirmation applies across Report, Script and Learning until you restart StatsDirect or select another data document. The Learning tutor can request StatsDirect calculations. Report and Script assistance can read selected context."
                 alert.informativeText = "\(identity)\(account.plan.isEmpty ? "" : " · " + account.plan.capitalized)\n\n\(accountUse)\n\n\(sharing)\n\nYour learning record stays on this Mac when you sign out."
                 alert.addButton(withTitle:"Done"); alert.addButton(withTitle:"Sign Out")

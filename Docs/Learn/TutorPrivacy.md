@@ -60,6 +60,18 @@ Unlike the Learning portfolio, script conversations are held in memory only and 
 discarded when their script closes or StatsDirect quits. They are not saved in the R
 script or included in the learning record. No chat logging or provider key is added.
 
+## Worksheet AI Assist
+
+**Send without workbook** sends the question and recent messages from this workbook's
+conversation, with the packaged method guide. The assistant can ask a follow-up with
+clickable choices. Worksheet cells, headings and selection details stay local. A choice
+to check paired or independent samples can use the selection locally.
+
+To keep earlier messages local, select **Send only the current question** in **Sharing
+options**. **Share workbook data** requires confirmation for the named workbook.
+Turning workbook sharing off limits subsequent sends to the current question until
+you start a **New conversation**, since earlier replies may quote worksheet data.
+
 ## Conversation display
 
 Report and Script AI replies are rendered in a local, nonpersistent WKWebView. Headings,

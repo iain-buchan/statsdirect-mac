@@ -123,6 +123,7 @@ import WebKit
         viewer.window.setContentSize(NSSize(width: 1350, height: 850))
 
         let h = WorksheetAIHarness(viewer: viewer, directory: directory, storage: storage, root: root)
+        try await h.startsWithSavedConnection()
         let (first, second) = try await h.sharedReads()
         try await h.methodPicker(first, second)
         let report = try await h.followsWorkbooks(first, second)
@@ -1019,6 +1020,47 @@ import WebKit
 }
 
 extension WorksheetAIHarness {
+    func startsWithSavedConnection() async throws {
+        guard let blank = viewer.active, blank.kind == "grid", blank.openedFileURL == nil else {
+            throw ChatGPTTutor.Failure(message: "StatsDirect did not start with a blank worksheet")
+        }
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        try Data().write(to: storage.appendingPathComponent("saved-account"))
+        let hold = storage.appendingPathComponent("hold-account-read")
+        try Data().write(to: hold)
+        defer { try? FileManager.default.removeItem(at: hold) }
+        try await wait("The startup worksheet toolbar did not load") {
+            (try? await blank.web.evaluateJavaScript("!!document.querySelector('[data-command=worksheetAI]')")) as? Bool == true
+        }
+        try await toolbar(blank, "worksheetAI")
+        try await wait("The saved account check did not start") {
+            viewer.worksheetAI != nil
+                && FileManager.default.fileExists(atPath: storage.appendingPathComponent("account-read-started").path)
+        }
+        guard let button: NSButton = control("worksheet-ai-connection", in: pane.view) else {
+            throw ChatGPTTutor.Failure(message: "The AI Assist connection button is missing")
+        }
+        try check(button.title == "Starting ChatGPT…" && !button.isEnabled && !pane.sendButton.isEnabled,
+                  "AI Assist shows a disabled starting button while a saved account is checked")
+        button.performClick(nil)
+        try check(!viewer.openingTutorConnection && viewer.window.attachedSheet == nil,
+                  "the starting button cannot open the connection dialog")
+        try await wait("The local workbook starters were not available during the account check") {
+            await starterButtons() == ["Open example workbook", "Workbook help"]
+        }
+        try FileManager.default.removeItem(at: hold)
+        try await wait("The saved ChatGPT account did not become ready") {
+            button.title == "ChatGPT connection…" && button.isEnabled && pane.sendButton.isEnabled
+        }
+        let loggedInAgain = requestLines().contains { line in
+            let request = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any]
+            return request?["method"] as? String == "account/login/start"
+        }
+        try check(viewer.chatGPTTutor.account != nil && !loggedInAgain,
+                  "the existing ChatGPT account becomes usable without signing in again")
+        pane.hide()
+    }
+
     func sharedReads() async throws -> (Document, Document) {
         let first = try await openWorkbook(in: "Workbook A", value: "142741")
         try await toolbar(first, "worksheetAI")
@@ -1032,8 +1074,8 @@ extension WorksheetAIHarness {
                   "the sharing label distinguishes same-named Excel files by folder")
         try JSONSerialization.data(withJSONObject: ["A": first.id, "B": second.id])
             .write(to: storage.appendingPathComponent("workbooks.json"))
-        _ = try await viewer.chatGPTTutor.signIn()
         try await viewer.chatGPTTutor.refreshAccount()
+        try await wait("ChatGPT was still checking the saved account") { !viewer.chatGPTTutor.isCheckingAccount }
 
         for (doc, name) in [(first, "A"), (second, "B")] {
             viewer.tabs.selectTabViewItem(doc.item)
@@ -1171,7 +1213,7 @@ extension WorksheetAIHarness {
         }
         pane.sharingButton.performClick(nil)
         pane.share.performClick(nil)
-        let questionHint: NSTextField? = control("worksheet-ai-question-only-hint", in: pane.view)
+        let questionHint: NSTextField? = control("worksheet-ai-conversation-hint", in: pane.view)
         try check(questionHint?.isHiddenOrHasHiddenAncestor == false
                   && questionHint?.stringValue.localizedCaseInsensitiveContains("full question each time") == true,
                   "question-only mode explains that each send needs the full question")
@@ -1491,25 +1533,33 @@ extension WorksheetAIHarness {
                   "no receipt reaches the provider in any request, including the shared follow-ups after it")
     }
 
+    func starterButtons() async -> [String] {
+        (try? await pane.transcript.web.evaluateJavaScript("""
+            [...document.querySelectorAll('#messages [role="group"][aria-label="Getting started with a workbook"] > button')]
+                .filter(button => button.getClientRects().length && !button.disabled)
+                .map(button => button.textContent)
+            """)) as? [String] ?? []
+    }
+
     func emptyWorkbooks(_ first: Document) async throws {
         viewer.newWorksheet()
         guard let blank = viewer.documents.last(where: { $0.kind == "grid" && $0.openedFileURL == nil }) else {
             throw ChatGPTTutor.Failure(message: "The new worksheet was not created")
         }
         try await wait("The empty workbook's choices did not appear") {
-            let example: NSButton? = control("worksheet-ai-open-example", in: pane.view)
-            return pane.workbookID == blank.id && blank.pendingWorkbook == nil && example?.isHiddenOrHasHiddenAncestor == false
+            guard pane.workbookID == blank.id, blank.pendingWorkbook == nil else { return false }
+            return await starterButtons() == ["Open example workbook", "Workbook help"]
         }
-        let workbookHelp: NSButton? = control("worksheet-ai-workbook-help", in: pane.view)
         let browse: NSButton? = control("worksheet-ai-choose-method", in: pane.view)
-        try check((await text(pane)).contains("This workbook is empty.") && workbookHelp?.isHiddenOrHasHiddenAncestor == false
+        try check((await text(pane)).contains("This workbook is empty.")
                   && browse?.isHiddenOrHasHiddenAncestor != false && !shown("worksheet-ai-help-choose"),
-                  "an empty workbook offers the example workbook and the workbook Help instead of method guidance")
-        try checkAccessibility("an empty workbook's choices", group: "Getting started with a workbook")
+                  "an empty workbook offers the example and workbook Help inside the chat")
+        _ = try await pane.transcript.web.evaluateJavaScript("window.oldStarter = document.querySelector('[data-worksheet-starter=workbookHelp]'); true")
         try await grid(blank, "statsDirectGrid.setCellText({col:0,row:0,text:'7'})")
         try await wait("Data did not bring back the general choices") {
             let guide: NSButton? = control("worksheet-ai-help-choose", in: pane.view)
-            return guide?.isHiddenOrHasHiddenAncestor == false
+            guard guide?.isHiddenOrHasHiddenAncestor == false else { return false }
+            return await starterButtons().isEmpty
         }
         let titled: NSButton? = control("worksheet-ai-help-choose", in: pane.view), chooser: NSButton? = control("worksheet-ai-choose-method", in: pane.view)
         try check(!(await text(pane)).contains("This workbook is empty.") && titled?.title == "Help me choose a method"
@@ -1523,17 +1573,21 @@ extension WorksheetAIHarness {
             return shown.contains("Help me choose a statistical method.") && shown.contains("General guidance without workbook data.")
         }
         try check((await text(pane)).contains("General guidance · No worksheet cells read for this reply"),
-                  "Help me choose a method asks in question-only mode, which sends nothing about the workbook and reads no cells")
+                  "Help me choose a method sends nothing about the workbook and reads no cells")
 
         viewer.newWorksheet()
         guard let blank2 = viewer.documents.last(where: { $0.kind == "grid" && $0.openedFileURL == nil && $0 !== blank }) else {
             throw ChatGPTTutor.Failure(message: "The second new worksheet was not created")
         }
         try await wait("The second empty workbook's choices did not appear") {
-            let example: NSButton? = control("worksheet-ai-open-example", in: pane.view)
-            return pane.workbookID == blank2.id && blank2.pendingWorkbook == nil && example?.isHiddenOrHasHiddenAncestor == false
+            guard pane.workbookID == blank2.id, blank2.pendingWorkbook == nil else { return false }
+            return await starterButtons() == ["Open example workbook", "Workbook help"]
         }
-        (control("worksheet-ai-open-example", in: pane.view) as NSButton?)?.performClick(nil)
+        _ = try await pane.transcript.web.evaluateJavaScript("window.oldStarter.click(); true")
+        // A same-page message is delivered before the following WebKit evaluation completes.
+        _ = try await pane.transcript.web.evaluateJavaScript("true")
+        try check(!viewer.helpPane.visible, "a starter from the previous workbook cannot replace this workbook's AI Assist")
+        _ = try await pane.transcript.web.evaluateJavaScript("document.querySelector('[data-worksheet-starter=openExample]').click(); true")
         try await wait("Open example workbook did not open test.xlsx in AI Assist") {
             guard let example = viewer.documents.last(where: { $0.kind == "grid" && $0.workbookName == "test.xlsx" }),
                   example.pendingWorkbook == nil, pane.workbookID == example.id else { return false }
@@ -1541,12 +1595,16 @@ extension WorksheetAIHarness {
             return choices?.isHiddenOrHasHiddenAncestor == false
         }
         try check(true, "Open example workbook opens test.xlsx, which AI Assist follows with its general choices")
+        guard let example = viewer.active, example.workbookName == "test.xlsx" else {
+            throw ChatGPTTutor.Failure(message: "The example workbook is no longer active")
+        }
+        try await conversationMethodSelection(example)
         viewer.tabs.selectTabViewItem(blank2.item)
         try await wait("AI Assist did not follow the empty workbook again") {
-            let help: NSButton? = control("worksheet-ai-workbook-help", in: pane.view)
-            return pane.workbookID == blank2.id && help?.isHiddenOrHasHiddenAncestor == false
+            guard pane.workbookID == blank2.id else { return false }
+            return await starterButtons() == ["Open example workbook", "Workbook help"]
         }
-        (control("worksheet-ai-workbook-help", in: pane.view) as NSButton?)?.performClick(nil)
+        _ = try await pane.transcript.web.evaluateJavaScript("document.querySelector('[data-worksheet-starter=workbookHelp]').click(); true")
         try await wait("Workbook help did not open the workbook topic") {
             viewer.helpPane.visible && viewer.helpPane.web.url?.path.hasSuffix("basics/worksheet.htm") == true
         }
@@ -1554,6 +1612,26 @@ extension WorksheetAIHarness {
         viewer.tabs.selectTabViewItem(first.item)
         try await toolbar(first, "worksheetAI")
         try await wait("AI Assist did not reopen on workbook A") { pane.visible && pane.workbookID == first.id }
+    }
+
+    func conversationMethodSelection(_ example: Document) async throws {
+        try await select(example, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        try check(pane.share.state == .off && pane.sendButton.title == "Send without workbook",
+                  "the default worksheet chat has follow-up context while workbook sharing stays off")
+        pane.input.string = "Help me choose a method. The variables are continuous and paired."
+        pane.send()
+        try await wait("The unshared method question did not offer clickable goals") {
+            !pane.isBusy && pane.clarification?.card.dimension == "goal" && pane.guidanceFingerprint != nil
+        }
+        let means: NSButton? = control("worksheet-ai-choice-means", in: pane.view)
+        try check(means?.title == "Compare means" && means?.isHiddenOrHasHiddenAncestor == false,
+                  "clarification offers a clickable Compare means answer with sharing off")
+        means?.performClick(nil)
+        _ = try await waitCard("paired-interval", ["Local check found 9 complete pairs."],
+                               "The short answer did not advance to the paired check")
+        try check(FileManager.default.fileExists(atPath: storage.appendingPathComponent("method-history-checked").path)
+                  && pane.clarification == nil && pane.share.state == .off,
+                  "the answer uses the earlier continuous and paired details, advances to the paired check, and shares no worksheet data")
     }
 
     func cardWorkbook() async throws -> Document {
@@ -2116,6 +2194,8 @@ extension WorksheetAIHarness {
             pane.workbookID == qz.id && qz.pendingWorkbook == nil && qz.aiWorksheet?.hasData == true
         }
         try await select(qz, "selectColumns([[0,2]])", "Selection: QZPRIVATE_SHEET!A:B")
+        pane.questionOnly.performClick(nil)
+        try check(pane.sendButton.title == "Send question only", "current-question mode remains available without workbook sharing")
         let start = requestLines().count
         pane.input.string = "PAIRED_QO"
         pane.send()
@@ -2303,7 +2383,7 @@ extension WorksheetAIHarness {
             guard let box: NSView = control(id, in: pane.view) else { return [] }
             return controls.filter { $0.isDescendant(of: box) }
         }
-        let choices: [NSButton] = [pane.openExample, pane.workbookHelp, pane.helpChoose, pane.chooseMethod]
+        let choices: [NSButton] = [pane.helpChoose, pane.chooseMethod]
         let general: [NSView] = controls.filter { control in choices.contains { $0 === control } }
         let proceed: NSButton? = control("worksheet-ai-continue", in: pane.view)
         let offer: [NSView] = proceed?.superview?.superview.map { panel in controls.filter { $0.isDescendant(of: panel) } } ?? []
@@ -2670,7 +2750,7 @@ extension WorksheetAIHarness {
             let proceed: NSButton? = control("worksheet-ai-continue", in: pane.view)
             let parts: [(String, NSView?)] = [("the card", control("worksheet-ai-distribution", in: pane.view)),
                                               ("the clarifying question", control("worksheet-ai-clarification", in: pane.view)),
-                                              ("the general choices", pane.helpChoose.superview), ("the empty workbook's choices", pane.openExample.superview),
+                                              ("the general choices", pane.helpChoose.superview),
                                               ("the offer", proceed?.superview?.superview)]
             for (name, part) in parts {
                 guard let part, !part.isHiddenOrHasHiddenAncestor, part.window != nil else { continue }

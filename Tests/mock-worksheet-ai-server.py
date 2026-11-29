@@ -10,9 +10,10 @@ root = Path(os.environ["CODEX_HOME"])
 assert root.name == "chatgpt-mock"
 assert "OPENAI_API_KEY" not in os.environ
 threads = {}
+scopes = {}
 pending = {}
 closing = set()
-signed = False
+signed = (root / "saved-account").exists()
 T_TEST = "statsdirect_choose_worksheet_t_test"
 CLARIFY = "statsdirect_clarify_worksheet_analysis"
 # Windows' tool (ScriptAIPane.cs) and its results: the card is staged, and nothing about the selection is returned.
@@ -43,10 +44,7 @@ CARD_WORDS = ("Suggested · ", "Suggested branch", "Review the differences", "Us
               "The Help routes large", "The unpaired t test compares means", "compares relative ordering",
               "is not numeric", "too large to check", "The selection contains Excel errors", "before analysing formula cells",
               "Menu: ")
-SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CLARIFY_A", "READ_STOP_A", "READ_TEXT_STOP_A",
-          "READ_FAIL_A", "READ_BIG_A", "READ_MIX_A", "READ_PLACEHOLDER_A", "HOLD_A", "I want to compare means.",
-          "DESIGN_A", "PAIRED_A", "INDEPENDENT_A", "CLARIFY_THEN_CARD_A", "HOLD_CARD_A", "STOP_CARD_A", "AFTER_CARD_A", "NO_CARD_A",
-          "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS")
+METHOD_SELECTION_QUESTION = "Help me choose a method. The variables are continuous and paired."
 
 
 def private():
@@ -95,8 +93,8 @@ for line in sys.stdin:
         thread, stage, slot = pending.pop(request["id"])
         result = request["result"]
         identities = json.loads((root / "workbooks.json").read_text())
-        if threads[thread] <= {T_TEST}:
-            # A question-only result carries nothing from the workbook either.
+        if scopes[thread] != "workbook":
+            # Local actions in unshared modes carry nothing from the workbook.
             assert not any(s in json.dumps(result, ensure_ascii=False) for s in private()), result
         if stage == "closed":
             assert not result["success"], result
@@ -234,6 +232,16 @@ for line in sys.stdin:
         elif stage == "qo-read":
             refused(result, "This help request could not be completed.")
             finish(thread, "Decision card offered without workbook data.")
+        elif stage == "unshared-method-goal":
+            assert result["success"] and json.loads(result["contentItems"][0]["text"])["state"] == "awaiting_clarification", result
+            finish(thread, "Choose what you want to compare.")
+        elif stage == "unshared-method-paired":
+            staged(result, DISTRIBUTION)
+            (root / "method-history-checked").touch()
+            finish(thread, "Use the paired check to review the mean difference.")
+        elif stage == "unshared-example-paired":
+            staged(result, DISTRIBUTION)
+            finish(thread, "Decision card offered without workbook data.")
         elif stage in ("fixture-paired", "fixture-independent"):
             # The preflight's cases are checked on the Mac; the result is the card's state and message, nothing of the selection.
             staged(result, DISTRIBUTION)
@@ -252,6 +260,12 @@ for line in sys.stdin:
         signed = True
         result = {"type": "chatgpt", "loginId": "login", "authUrl": "https://auth.openai.com/authorize?state=fixture"}
     elif method == "account/read":
+        if (root / "hold-account-read").exists():
+            (root / "account-read-started").touch()
+        for _ in range(600):
+            if not (root / "hold-account-read").exists():
+                break
+            time.sleep(0.02)
         result = {"account": {"type": "chatgpt", "email": "fixture@example.invalid"} if signed else None}
     elif method == "thread/start":
         assert params["serviceName"] == "statsdirect-worksheet-assistant", params
@@ -263,15 +277,18 @@ for line in sys.stdin:
                 assert "no column headings" in tool["description"], tool
             if tool["name"] == T_TEST:
                 assert tool == T_TEST_TOOL, tool
-        # The worksheet instructions the Mac sends: the clarification tool, the structure-only overview, no pasted data,
-        # and Windows' sentences on the study-design card, with the question-only ones.
-        assert all(s in params["baseInstructions"] for s in (CLARIFY, "but not column headings or cell values", "Never ask the user to paste",
-                                                             T_TEST + " without arguments to offer Same people or units and Separate groups",
-                                                             "pass design paired to the same tool", "pass design independent",
-                                                             "The buttons collect the next details locally",
-                                                             "It does not share workbook data or results.")), params["baseInstructions"][:300]
+        instructions = params["baseInstructions"]
+        assert all(s in instructions for s in (CLARIFY, "but not column headings or cell values", "Never ask the user to paste",
+                                               T_TEST + " without arguments to offer Same people or units and Separate groups")), instructions[:300]
+        scope_text = {"workbook": "Workbook and conversation.", "conversation": "Conversation without workbook data.",
+                      "question": "Current question only."}
+        scopes_found = [name for name, text in scope_text.items() if "Worksheet scope: " + text in instructions]
+        assert len(scopes_found) == 1, scopes_found
+        scope = scopes_found[0]
+        assert ("restate the full question" in instructions) == (scope == "question")
         thread = f"worksheet-{len(threads) + 1}"
         threads[thread] = tools
+        scopes[thread] = scope
         result = {"thread": {"id": thread}, "model": "worksheet-fixture"}
     elif method == "turn/start":
         thread = params["threadId"]
@@ -284,15 +301,18 @@ for line in sys.stdin:
         assert all(set(m) == {"role", "text"} for m in payload["conversation"]), payload
         prompt = params["input"][0]["text"]
         assert not any(s in prompt for s in ("Data used", "(headings)", "part of the worksheet", "General guidance ·") + CARD_WORDS), prompt
-        if payload["conversation"][-1]["text"] not in SHARED:
-            # Question only: the study-design card's tool at most, which shares nothing, and the current question alone.
-            assert threads[thread] <= {T_TEST} and len(payload["conversation"]) == 1, payload
+        if scopes[thread] != "workbook":
+            assert threads[thread] <= {T_TEST, CLARIFY}, payload
+            if scopes[thread] == "question":
+                assert threads[thread] <= {T_TEST} and len(payload["conversation"]) == 1, payload
             # Nothing about the workbook, its sheets, headings, selection or cells.
             request_text = json.dumps(params, ensure_ascii=False)
             assert not any(s in prompt for s in ("Fictional", "Qzheading", "Parametric!", "Untitled")), prompt
             assert not any(s in request_text for s in private()), request_text
         send({"id": request["id"], "result": {"turn": {"id": "turn"}}})
         question = payload["conversation"][-1]["text"]
+        if question == "QUESTION_ONLY":
+            assert scopes[thread] == "question", "Turning off workbook sharing must withhold the earlier conversation"
         if question in ("READ_A", "READ_B"):
             slot = question[-1]
             foreign = "B" if slot == "A" else "A"
@@ -320,6 +340,14 @@ for line in sys.stdin:
         elif question == "CLARIFY_A":
             assert "statsdirect_clarify_worksheet_analysis" in threads[thread], threads[thread]
             call(thread, "clarify-bad", "statsdirect_clarify_worksheet_analysis", {"dimension": "colour"}, "A")
+        elif question == METHOD_SELECTION_QUESTION:
+            assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}
+            call(thread, "unshared-method-goal", CLARIFY, {"dimension": "goal"}, "Q")
+        elif question == "I want to compare means." and scopes[thread] == "conversation":
+            assert [m["text"] for m in payload["conversation"]] == [METHOD_SELECTION_QUESTION,
+                "Choose what you want to compare.", "I want to compare means."], payload
+            assert threads[thread] == {T_TEST, CLARIFY}
+            call(thread, "unshared-method-paired", T_TEST, {"design": "paired"}, "Q")
         elif question in ("READ_STOP_A", "READ_TEXT_STOP_A", "READ_FAIL_A"):
             identities = json.loads((root / "workbooks.json").read_text())
             stage = {"READ_STOP_A": "read-stop", "READ_TEXT_STOP_A": "text-stop", "READ_FAIL_A": "read-fail"}[question]
@@ -364,9 +392,13 @@ for line in sys.stdin:
         elif question in ("HOLD_CARD_A", "STOP_CARD_A"):
             call(thread, "hold-card" if question == "HOLD_CARD_A" else "stop-card", T_TEST, {"design": "paired"}, "A")
         elif question == "PAIRED_QO":
-            # Question only offers exactly the card's tool (Windows GuidanceOnly: the clarifying question is not offered).
-            assert threads[thread] == {T_TEST}, threads[thread]
-            call(thread, "qo-clarify", CLARIFY, {"dimension": "design"}, "Q")
+            if scopes[thread] == "conversation":
+                assert threads[thread] == {T_TEST, CLARIFY}, threads[thread]
+                call(thread, "unshared-example-paired", T_TEST, {"design": "paired"}, "Q")
+            else:
+                # Strict question-only mode does not offer generic clarification.
+                assert scopes[thread] == "question" and threads[thread] == {T_TEST}, threads[thread]
+                call(thread, "qo-clarify", CLARIFY, {"dimension": "design"}, "Q")
         elif question == "AFTER_CARD_A":
             # Choosing on a card adds nothing to the conversation.
             assert not any(m["text"] in ("Same people or units", "Separate groups") for m in payload["conversation"]), payload

@@ -20347,6 +20347,21 @@ ${content}</tr>
     }
     return null;
   }
+  function worksheetStarters(generation2) {
+    const group = document.createElement("div");
+    group.className = "worksheet-starters";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Getting started with a workbook");
+    for (const [starter, label] of [["openExample", "Open example workbook"], ["workbookHelp", "Workbook help"]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.worksheetStarter = starter;
+      button.textContent = label;
+      button.addEventListener("click", () => post({ action: "worksheetStarter", generation: generation2, starter }));
+      group.append(button);
+    }
+    return group;
+  }
   function render3(state) {
     const reading = state.generation === generation ? conversationReading(messages) : null;
     const expanded = state.generation === generation && state.collapseR ? new Set(Array.from(messages.querySelectorAll("details[data-r-block][open]"), (block2) => block2.dataset.rBlock)) : /* @__PURE__ */ new Set();
@@ -20407,10 +20422,11 @@ ${content}</tr>
       });
       if (row.pending) body.querySelectorAll("[data-code]").forEach((button) => button.disabled = true);
     }
+    if (state.worksheetStarters) fragment.append(worksheetStarters(state.generation));
     messages.replaceChildren(fragment);
     restoreConversationReading(messages, reading);
   }
-  window.StatsDirectAIConversation = { render: render3 };
+  window.StatsDirectAIConversation = { render: render3, worksheetStarters };
   post({ action: "ready" });
 })();
 /*! Bundled license information:

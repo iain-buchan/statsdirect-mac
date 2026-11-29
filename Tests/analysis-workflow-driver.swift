@@ -66,8 +66,10 @@ import PDFKit
         func matches(_ source:[String:Any]) -> Bool {
             source["selection"] as? [Int] == expectedColumns && source["range"] as? [String:Int] == expectedRange
         }
-        func select(_ last: Int, rectangle: Bool = false) async throws {
-            expectedColumns=Array(0...last); expectedRange=rectangle ? ["first":2,"last":3] : nil
+        // Whole columns 0...last, or the rectangle over 0-based grid rows `rows` of them (`rectangle` is rows 1...2, A2:B3).
+        func select(_ last: Int, rectangle: Bool = false, rows span: ClosedRange<Int>? = nil) async throws {
+            let rows = span ?? (rectangle ? 1...2 : nil)
+            expectedColumns=Array(0...last); expectedRange=rows.map { ["first": $0.lowerBound + 1, "last": $0.upperBound + 1] }
             v.window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true)
             v.tabs.selectTabViewItem(grid.item)
             v.window.contentView!.layoutSubtreeIfNeeded()
@@ -91,7 +93,7 @@ import PDFKit
             };
             await settle();
             const b=document.querySelector('canvas').getBoundingClientRect(),x=c=>b.x+48+c*178+89;
-            const y=r=>b.y+(r<0?18:36+r*29+14),startRow=rectangle?1:-1,endRow=rectangle?2:-1;
+            const y=r=>b.y+(r<0?18:36+r*29+14);
             window.analysisGesture.bounds=b.toJSON();
             const send=(type,c,r,buttons,shiftKey=false)=>{
               const target=document.elementFromPoint(x(c),y(r));if(!target)throw new Error('Worksheet gesture has no hit target');
@@ -105,7 +107,7 @@ import PDFKit
             // native caller waits for actual selection state; WebKit can pause
             // frame callbacks when the user returns to another app after mouse-up.
             window.analysisGesture.after=statsDirectGrid.analysisSource();return true;
-            """, arguments: ["last":last, "rectangle":rectangle], in:nil, contentWorld:.page)
+            """, arguments: ["last":last, "rectangle":rows != nil, "startRow":rows?.lowerBound ?? -1, "endRow":rows?.upperBound ?? -1], in:nil, contentWorld:.page)
             try await wait { matches(try await js(grid,"statsDirectGrid.analysisSource()") as? [String:Any] ?? [:]) }
             try check(matches(try await js(grid,"statsDirectGrid.analysisSource()") as? [String:Any] ?? [:]),"one worksheet gesture selects \(expectedColumns), range \(expectedRange as Any), before analysis")
         }
@@ -266,6 +268,28 @@ import PDFKit
         v.tabs.selectTabViewItem(grid.item)
         try await refuses(staleReport, "the report destination changes")
 
+        // The report the offer names in front of the worksheet when the page answers: Windows refuses Continue while another
+        // window is in front (ScriptAIPane.WorksheetAnalysis.cs:331-335). Nothing opens from the report's tab, and the offer is
+        // not used up, so Continue takes it once the worksheet is in front again.
+        try await select(1, rectangle: true)
+        let behind = try await prepare()
+        v.tabs.selectTabViewItem(otherReport.item)
+        let beforeBehind = v.documents.count
+        do {
+            try await v.continueWorksheetAIAnalysis(behind, for: grid, isCurrent: { true })
+            try check(false, "Worksheet AI opened an analysis with the report its offer names in front of the worksheet")
+        } catch is WorksheetAINotInFront {
+            try check(v.documents.count == beforeBehind && v.active === otherReport,
+                      "Worksheet AI opens nothing while the report its offer names is in front of the worksheet")
+        }
+        try await select(1, rectangle: true)
+        try await v.continueWorksheetAIAnalysis(behind, for: grid, isCurrent: { true })
+        guard let reopened = v.active, reopened.kind == "operation" else { try check(false, "Worksheet AI did not open the kept offer"); return }
+        try check(v.documents.count == beforeBehind + 1 && reopened.operationSourceID == grid.id
+                  && reopened.operationReportDestination == .existing(id: otherReport.id, title: otherReport.title),
+                  "the offer refused with the report in front is not used up: with the worksheet in front, Continue opens it for that report")
+        v.remove(reopened)
+
         try await select(1, rectangle: true)
         let confirmed = try await prepare()
         try check(confirmed.worksheetName == "Data" && confirmed.selectionLabel == "A2:B3"
@@ -302,5 +326,145 @@ import PDFKit
         try await wait { v.documents.filter { $0.kind == "grid" }.count == gridsBeforeOutput + 1 }
         try check(grid.gridVersion == versionBeforeOutput && otherReport.reportEntries?.count == 2,
                   "Worksheet AI routes output columns to a separate workbook and leaves the source unchanged")
+
+        // A selection of the column names alone, A1:B1 with First row has column names ticked, contains no data, though row 2
+        // holds 12 and 8. The form asks the worksheet for no row (Grid/operation-data.mjs worksheetRows), says why and lets the
+        // user select data; a rectangle that takes in data rows reads exactly those rows. Each read recorded is the form's own
+        // request as the grid takes it (OperationHost fetchOperationColumns calls statsDirectGrid.columnValues), so the test
+        // cannot pass on a form that read row 2 and then had its one pair refused.
+        // (Each check is built in steps: Swift 6.1, as on GitHub's runner, cannot type-check long single expressions in time.)
+        func recordColumnReads() async throws {
+            _ = try await grid.web.callAsyncJavaScript("""
+                if (!window.statsDirectColumnReads) {
+                  window.statsDirectColumnReads = [];
+                  // The page assigns statsDirectGrid again as it draws, so each grid it assigns is recorded too.
+                  let current = window.statsDirectGrid;
+                  const record = grid => {
+                    if (!grid || typeof grid.columnValues !== 'function' || grid.columnValues.recorded) return grid;
+                    const original = grid.columnValues;
+                    grid.columnValues = Object.assign(function (request) {
+                      window.statsDirectColumnReads.push(JSON.parse(JSON.stringify(request)));
+                      return original.apply(this, arguments);
+                    }, {recorded: true});
+                    return grid;
+                  };
+                  Object.defineProperty(window, 'statsDirectGrid', {configurable: true, enumerable: true, get: () => current, set: grid => { current = record(grid); }});
+                  current = record(current);
+                }
+                window.statsDirectColumnReads.length = 0;
+                return true;
+                """, arguments: [:], in: nil, contentWorld: .page)
+        }
+        // The reads recorded since recordColumnReads, as "columns [0, 1] rows 2–3; …", or "none".
+        func columnReads() async throws -> String {
+            let reads: [[String: Any]] = try await js(grid, "window.statsDirectColumnReads") as? [[String: Any]] ?? []
+            var parts: [String] = []
+            for request in reads {
+                let columns: [Int] = request["columns"] as? [Int] ?? []
+                let first: Int = request["first"] as? Int ?? 0
+                let last: Int = request["last"] as? Int ?? 0
+                parts.append("columns \(columns) rows \(first)–\(last)")
+            }
+            return parts.isEmpty ? "none" : parts.joined(separator: "; ")
+        }
+        func results() -> Int {
+            var count = 0
+            for doc in v.documents where doc.kind == "report" { count += doc.reportEntries?.count ?? 0 }
+            return count
+        }
+        func explains(_ doc: Document) async throws -> Bool {
+            try await yes(doc, "[...document.querySelectorAll('.no-data[role=alert]')].some(e=>e.textContent.startsWith('The selection holds only the column names in row 1, so it contains no data.'))")
+        }
+        func alerts(_ doc: Document) async throws -> Int { try await js(doc, "document.querySelectorAll('[role=alert]').length") as? Int ?? -1 }
+        func pointed(_ doc: Document) async throws -> Bool { try await yes(doc, "document.activeElement?.classList.contains('no-data')===true") }
+        func pressRun(_ doc: Document) async throws {
+            _ = try await js(doc, "document.querySelector('.paired-inputs button[type=submit]').click();true")
+        }
+
+        // The paired t test from Analyse: no worksheet rows shown, the reason instead, and Run reads nothing.
+        try await select(1, rows: 0...0)
+        let resultsBefore = results()
+        try await recordColumnReads()
+        let headings = try await open("TPaired")
+        try await wait { try await yes(headings, "!!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')") }
+        try await pressRun(headings)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        let headingReads = try await columnReads()
+        let headingsUnread: Bool = headingReads == "none" && headings.completedJobID == nil && results() == resultsBefore
+        try check(headingsUnread, "Run in the paired t test asks the worksheet for no row of the column names alone (A1:B1), so not for row 2's 12 and 8 (reads: \(headingReads))")
+        try await wait { try await explains(headings) }
+        let noRowsShown = try await yes(headings, "!document.body.innerText.includes('Worksheet rows')&&[...document.querySelectorAll('.row-range input')].every(i=>i.value==='')")
+        let headingAlerts = try await alerts(headings), headingPointed = try await pointed(headings)
+        let saidOnce: Bool = headingAlerts == 1 && headingPointed
+        try check(noRowsShown && saidOnce, "the form shows no worksheet rows for them and says once that the selection contains no data, with Refresh worksheet to take a new one; Run points to it (alerts: \(headingAlerts))")
+
+        // Selecting the data and pressing Refresh worksheet lets the same form read exactly the rows selected.
+        try await select(1, rows: 0...2)
+        v.tabs.selectTabViewItem(headings.item)
+        try await recordColumnReads()
+        _ = try await js(headings, "[...document.querySelectorAll('button')].find(b=>b.textContent==='Refresh worksheet').click();true")
+        try await wait { try await yes(headings, "document.body.innerText.includes('Worksheet rows 2–3')") }
+        try await pressRun(headings)
+        try await wait { headings.completedJobID != nil }
+        let refreshedReads = try await columnReads()
+        let reported: Bool = refreshedReads == "columns [0, 1] rows 2–3" && results() == resultsBefore + 1
+        try check(reported, "with the names and two data rows (A1:B3) selected and the worksheet refreshed, the same form reads exactly rows 2–3 and reports the paired t test (reads: \(refreshedReads))")
+        v.remove(headings)
+
+        // The unpaired t test takes two selected columns without asking. For the column names alone it reads no row and says why
+        // once; its Continue reads nothing either and points to the reason; with data selected and the worksheet refreshed, it takes
+        // the selection without asking again.
+        try await select(1, rows: 0...0)
+        try await recordColumnReads()
+        let unpairedHeadings = try await open("TUnpaired")
+        try await wait { try await explains(unpairedHeadings) }
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        let unpairedReads = try await columnReads(), unpairedAlerts = try await alerts(unpairedHeadings)
+        let unpairedQuiet: Bool = unpairedReads == "none" && unpairedAlerts == 1
+        let unpairedWaiting: Bool = unpairedHeadings.completedJobID == nil && results() == resultsBefore + 1
+        try check(unpairedQuiet && unpairedWaiting, "the unpaired t test, which takes two selected columns without asking, reads no row of the column names alone and says why once (reads: \(unpairedReads); alerts: \(unpairedAlerts))")
+        _ = try await js(unpairedHeadings, "document.querySelector('.actions button.primary[type=submit]').click();true")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let continuedReads = try await columnReads(), continuedAlerts = try await alerts(unpairedHeadings), continuedPointed = try await pointed(unpairedHeadings)
+        let continued: Bool = continuedReads == "none" && continuedAlerts == 1 && continuedPointed
+        try check(continued, "its Continue reads nothing either and points to the reason, without saying it twice (reads: \(continuedReads); alerts: \(continuedAlerts))")
+        try await select(1, rows: 0...2)
+        v.tabs.selectTabViewItem(unpairedHeadings.item)
+        try await recordColumnReads()
+        _ = try await js(unpairedHeadings, "[...document.querySelectorAll('button')].find(b=>b.textContent==='Refresh worksheet').click();true")
+        try await wait { unpairedHeadings.completedJobID != nil }
+        let unpairedRefreshed = try await columnReads(), resultsAfterUnpaired: Int = resultsBefore + 2
+        let unpairedRan: Bool = unpairedRefreshed == "columns [0, 1] rows 2–3" && results() == resultsAfterUnpaired
+        try check(unpairedRan, "with A1:B3 selected and the worksheet refreshed, the unpaired t test takes the selection without asking again: exactly rows 2–3, reported (reads: \(unpairedRefreshed))")
+        v.remove(unpairedHeadings)
+
+        // Continue from Worksheet AI opens the paired t test for the column names alone, which reads none of the rows below them.
+        try await select(1, rows: 0...0)
+        try await recordColumnReads()
+        let headingOffer = try await prepare()
+        try await v.continueWorksheetAIAnalysis(headingOffer, for: grid, isCurrent: { true })
+        guard let aiHeadings = v.active, aiHeadings.kind == "operation" else { try check(false, "Worksheet AI did not open the paired t test for A1:B1"); return }
+        try await wait { try await yes(aiHeadings, "!!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')") }
+        try await pressRun(aiHeadings)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        let aiReads = try await columnReads()
+        let aiUnread: Bool = aiReads == "none" && aiHeadings.completedJobID == nil
+        try check(aiUnread, "Continue from Worksheet AI on the column names alone opens the paired t test, whose Run reads no worksheet row (reads: \(aiReads))")
+        try await wait { try await explains(aiHeadings) }
+        let aiAlerts = try await alerts(aiHeadings), aiPointed = try await pointed(aiHeadings)
+        let aiHeadingsWaiting: Bool = aiAlerts == 1 && aiPointed && aiHeadings.completedJobID == nil
+        try check(aiHeadingsWaiting, "it says once that the selection contains no data, as the form opened from Analyse does, and Run points to it (alerts: \(aiAlerts))")
+        v.remove(aiHeadings)
+
+        // A rectangle of the names and one data row reads exactly that row.
+        try await select(1, rows: 0...1)
+        try await recordColumnReads()
+        let oneRow = try await open("TPaired")
+        try await wait { try await yes(oneRow, "document.body.innerText.includes('Worksheet rows 2–2')") }
+        try await pressRun(oneRow)
+        try await wait { try await columnReads() != "none" }
+        let oneRowReads = try await columnReads()
+        try check(oneRowReads == "columns [0, 1] rows 2–2", "a rectangle of the names and one data row (A1:B2) reads exactly row 2 of the selected columns (reads: \(oneRowReads))")
+        v.remove(oneRow)
     }
 }

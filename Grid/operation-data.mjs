@@ -5,8 +5,15 @@ export function worksheetSelection(columns, range) {
   if (!range) return {selection:[]};
   return {selection:Array.from({length:range.width},(_,i)=>range.x+i),range:{first:range.y+1,last:range.y+range.height}};
 }
+// A rectangle wholly in row 1 while row 1 holds the column names ("First row has column names") contains no data. An analysis
+// reads inside the selection only, so it reads no row for it, none of the unselected rows below it, and the data chooser says
+// so beside its rows (operation.tsx DataInput) until the user selects data or enters the rows.
+export const HEADINGS_ONLY='The selection holds only the column names in row 1, so it contains no data. Select the data below them in the worksheet, then press Refresh worksheet.';
+export function headingsOnly(source){return !!source?.range&&source.range.last<(source.firstRow??1);}
 export function worksheetRows(source, selected, requiredLength) {
   const first=Math.max(source?.firstRow??1,source?.range?.first??1);
+  // No rows, whatever length the prompt asks for: `last` before `first`, which worksheetInput refuses, so nothing is read.
+  if (headingsOnly(source)) return {first,last:first-1,none:true};
   if (requiredLength) return {first,last:first+requiredLength-1};
   if (source?.range) return {first,last:Math.max(first,Math.min(source.rows,source.range.last))};
   if (source?.columnEnds) return {first,last:selected.reduce((end,c)=>Math.max(end,source.columnEnds[c]??0),first)};

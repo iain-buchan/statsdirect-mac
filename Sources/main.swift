@@ -19,6 +19,11 @@ final class Document {
     var rConsolePane: RConsolePane?
     var gridDirty = false
     var gridVersion = 0
+    /// The workbook was opened from a file with the distributed example's length and SHA-256 (DistributedExample).
+    var openedAsDistributedExample = false
+    /// True while this document holds the example workbook exactly as distributed: opened from that file, and no cell
+    /// changed since (every change raises gridVersion, which never falls). Any change ends it for good, as on Windows.
+    var isDistributedExample: Bool { openedAsDistributedExample && gridVersion == 0 }
     /// The grid page's latest selection and empty-workbook state for AI Assist (GridHost "aiWorksheet"); local only.
     var aiWorksheet: WorksheetAIState?
     var workbookID: String?

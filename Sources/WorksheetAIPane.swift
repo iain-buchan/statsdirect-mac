@@ -50,8 +50,9 @@ struct WorksheetAIClarification: Equatable {
         switch dimension {
         case "goal":
             return .init(dimension: dimension, question: "What would you like to find out?", options: [
-                .init(id: "means", label: "Compare means", answer: "I want to compare means."),
-                .init(id: "ordered", label: "Compare ordered scores", answer: "I want to compare ordered scores or relative ordering."),
+                // As the Help's decision tree: the design first. The scale and the distribution follow on later cards.
+                .init(id: "independent", label: "Compare independent groups", answer: "I want to compare independent groups."),
+                .init(id: "within", label: "Compare differences within a group", answer: "I want to compare measurements from the same people or units, such as before and after, or under different conditions."),
                 .init(id: "proportions", label: "Compare proportions", answer: "I want to compare proportions."),
                 .init(id: "association", label: "Assess association", answer: "I want to assess an association between variables."),
                 .init(id: "agreement", label: "Assess agreement", answer: "I want to assess agreement between measurements."),
@@ -171,7 +172,7 @@ class WorksheetAIWrappingButton: NSButton {
     var wrapsTitle = false {
         didSet {
             guard wrapsTitle else { return }
-            bezelStyle = .flexiblePush
+            if !(self is WorksheetAIWrappingCheckbox) { bezelStyle = .flexiblePush }
             cell?.wraps = true
             cell?.lineBreakMode = .byWordWrapping
             setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -196,6 +197,10 @@ class WorksheetAIWrappingButton: NSButton {
     }
 }
 
+/// A check box whose title wraps to the pane's width: the sharing panel's confirmations are sentences, and the first names
+/// the workbook.
+final class WorksheetAIWrappingCheckbox: WorksheetAIWrappingButton {}
+
 /// An answer button on the clarification or distribution card. It belongs to the card it was drawn for: a selection
 /// change, an edit or a new card retires the token, so a click that arrives late is refused rather than sent.
 final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
@@ -219,6 +224,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         var confirmed = false
         var sendCurrentQuestionOnly = false
         var hasSharedWorkbook = false
+        /// Sharing was turned on and confirmed for the example workbook as distributed, not by the user (select).
+        var exampleShared = false
 
         var scope: ChatGPTTutor.WorksheetScope {
             if confirmed { return .workbook }
@@ -254,9 +261,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     let view = NSView()
     let transcript: AIConversationView
     let input = AIComposerInput()
-    let share = NSButton(checkboxWithTitle: "Share workbook data", target: nil, action: nil)
-    let confirm = NSButton(checkboxWithTitle: "I have checked for person-identifiable data.", target: nil, action: nil)
-    let questionOnly = NSButton(checkboxWithTitle: "Send only the current question", target: nil, action: nil)
+    /// Windows' wording (ScriptAIPane.cs, the worksheet pane): the workbook's name follows in plain parentheses (updateControls).
+    static let shareTitle = "Share open workbook data"
+    let share = WorksheetAIWrappingCheckbox(checkboxWithTitle: WorksheetAIPane.shareTitle, target: nil, action: nil)
+    let confirm = WorksheetAIWrappingCheckbox(checkboxWithTitle: "I confirm this workbook does not contain person identifiable information.", target: nil, action: nil)
+    let questionOnly = WorksheetAIWrappingCheckbox(checkboxWithTitle: "Send only the current question", target: nil, action: nil)
     let sendButton = NSButton(title: "Send without workbook", target: nil, action: nil)
     let stopButton = NSButton(title: "Stop", target: nil, action: nil)
     let replyActivity = NSTextField(labelWithString: "Reply in progress…")
@@ -357,7 +366,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         selectionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         selectionLabel.textColor = .secondaryLabelColor
         selectionLabel.isHidden = true
-        let warning = NSTextField(wrappingLabelWithString: "Share the named workbook with ChatGPT only after removing names, dates of birth, patient IDs and identifying free text.")
+        let warning = NSTextField(wrappingLabelWithString: "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text.")
+        for box in [share, confirm, questionOnly] { box.wrapsTitle = true }
         warning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         for control in [warning, share, confirm, questionOnly] { sharingPanel.addArrangedSubview(control) }
         sharingPanel.orientation = .vertical
@@ -587,10 +597,24 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         cardFocus = false
         clarification = nil
         distribution = nil
-        if conversations[id] == nil { conversations[id] = Conversation() }
+        var opening = ""
+        if conversations[id] == nil {
+            let chat = Conversation()
+            // The example workbook as distributed holds the published example data only, so its conversation starts with
+            // sharing on and confirmed, as on Windows (ScriptAIPane.cs Open). A change to the workbook withdraws that
+            // (reviewExampleSharing).
+            if !TutorPolicy.disabled, viewer.documents.first(where: { $0.id == id })?.isDistributedExample == true {
+                chat.share = true
+                chat.confirmed = true
+                chat.exampleShared = true
+                opening = Self.exampleSharedNotice
+            }
+            conversations[id] = chat
+        }
+        if reviewExampleSharing(announce: false) { opening = Self.exampleChangedNotice }
         input.string = conversation?.draft ?? ""
         expanded = conversation?.confirmed != true
-        showNotice("")
+        showNotice(opening)
         if let doc = workbook, doc.aiWorksheet == nil { refreshWorksheetState(doc) }
         render()
     }
@@ -615,7 +639,54 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
 
     /// The grid page reported a new selection, an edit, a load, a sheet switch or a change of "First row has column
     /// names" (GridHost "aiWorksheet").
+    static let exampleSharedNotice = "The example workbook is shared, because it holds example data only."
+    static let exampleChangedNotice = "The example workbook has changed, so its sharing is off. Check its data and confirm sharing again."
+
+    /// Ends the automatic sharing of an example workbook that is no longer as distributed, as Windows' ReviewExampleSharing
+    /// does. Sharing it again then takes the user's own confirmation, as for any workbook. Returns whether the sharing of
+    /// the conversation shown ended. While the pane is hidden that conversation waits: nothing is sent from a hidden pane,
+    /// and shown again it says why its sharing is off.
+    @discardableResult
+    private func reviewExampleSharing(announce: Bool = true) -> Bool {
+        var currentEnded = false
+        for (id, chat) in conversations where chat.exampleShared {
+            if viewer.documents.first(where: { $0.id == id })?.isDistributedExample == true { continue }
+            let current = id == workbookID
+            if current, !visible { continue }
+            chat.exampleShared = false
+            chat.share = false
+            chat.confirmed = false
+            guard current else { continue }
+            currentEnded = true
+            guard announce else { continue }
+            stop()
+            cancelAnalysis()
+            clarification = nil
+            distribution = nil
+            expanded = true
+            showNotice(Self.exampleChangedNotice)
+            render()
+        }
+        return currentEnded
+    }
+
+    /// A workbook is known to be the distributed example only once its file has been checked, which is after AI Assist, if
+    /// shown, has followed the new document and started its conversation. A conversation not yet used takes the example's
+    /// sharing then.
+    func exampleWorkbookOpened(_ doc: Document) {
+        guard !TutorPolicy.disabled, doc.isDistributedExample, let chat = conversations[doc.id], chat.messages.isEmpty,
+              !chat.share, !chat.sendCurrentQuestionOnly, !chat.exampleShared else { return }
+        chat.share = true
+        chat.confirmed = true
+        chat.exampleShared = true
+        guard doc.id == workbookID else { return }
+        expanded = false
+        showNotice(Self.exampleSharedNotice)
+        updateControls()
+    }
+
     func worksheetStateChanged(_ doc: Document) {
+        reviewExampleSharing()
         guard visible, doc.id == workbookID else { return }
         // A card belongs to the selection and contents it was drawn for: a late click on its previous buttons is
         // refused, and the card is drawn again with a new token (an interval card once it has been read again, unless
@@ -807,7 +878,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let width = max(0, content.bounds.width - 2 * horizontalInset)
         guard width != availableChoiceWidth else { return }
         availableChoiceWidth = width
-        for stack in [methods, distributionBox] {
+        for stack in [methods, distributionBox, sharingPanel] {
             for case let button as WorksheetAIWrappingButton in stack.arrangedSubviews {
                 button.availableTitleWidth = width
             }
@@ -847,6 +918,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     @objc private func sharingChanged() {
         guard let chat = conversation, !isBusy else { return }
         let previousScope = chat.scope
+        // The user's own choice replaces the automatic sharing of an unchanged example workbook.
+        chat.exampleShared = false
         chat.share = share.state == .on
         chat.confirmed = chat.share && confirm.state == .on
         chat.sendCurrentQuestionOnly = questionOnly.state == .on
@@ -886,6 +959,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let caption = workbook?.aiWorksheet?.caption
         selectionLabel.stringValue = caption ?? ""
         selectionLabel.isHidden = caption == nil || disabled
+        share.title = workbook == nil ? Self.shareTitle : Self.shareTitle + " (" + name + ")"
         share.state = chat?.share == true ? .on : .off
         confirm.state = chat?.confirmed == true ? .on : .off
         share.isEnabled = !disabled && !isBusy && chat != nil
@@ -931,6 +1005,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     @discardableResult
     private func submit(_ question: String, typed: Bool) -> Bool {
         guard visible, !isBusy, !TutorPolicy.disabled, let workbook, let chat = conversation else { return false }
+        // An example workbook that has changed is no longer shared: the question waits for the user to look again.
+        if reviewExampleSharing() { return false }
         guard !question.isEmpty else { showNotice("Enter a question for AI."); return false }
         guard question.count <= 8000 else { showNotice("Shorten the question to 8,000 characters."); return false }
         guard viewer.chatGPTTutor.account != nil else {

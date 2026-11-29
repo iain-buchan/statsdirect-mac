@@ -151,6 +151,7 @@ import WebKit
         try await h.designAndActivation(cards, report)
         try await h.heldPage(cards)
         try await h.cardNeedsWorkbookInFront(cards, report)
+        try await h.exampleSharing(returningTo: viewer.active!)
         let (qz, pefr) = try await h.questionOnlyCards()
 
         // Codex's preflight of the distribution cards through the worksheet UI, with Continue to the report its offer names. It is a
@@ -1226,6 +1227,16 @@ extension WorksheetAIHarness {
         try check(true, "question-only payload omits workbook, data tools and earlier chat")
         let questionOnlyReceipt = await lastReceipt()
         try check(questionOnlyReceipt.none && questionOnlyReceipt.lines.isEmpty, "a reply that read no cells says so under it")
+        // New conversation ends that: with nothing shared in the new conversation, the chat is sent again, from its start.
+        button("New conversation")?.performClick(nil)
+        try check(pane.sendButton.title == "Send without workbook", "a new conversation after sharing was withdrawn returns to the chat without workbook")
+        pane.input.string = "NEW_CHAT_A"
+        pane.send()
+        try await wait("The new conversation's first question was not answered") {
+            guard !pane.isBusy else { return false }
+            return (await text(pane)).contains("NEW_CHAT_A answered.")
+        }
+        try check(true, "the new conversation sends none of the earlier, shared conversation")
     }
 
     func methodMarkers() async throws {
@@ -1315,19 +1326,21 @@ extension WorksheetAIHarness {
         pane.send()
         try await wait("The clarifying question did not appear") { !pane.isBusy && pane.clarification != nil }
         let question: NSTextField? = control("worksheet-ai-clarification-question", in: pane.view)
-        let means: NSButton? = control("worksheet-ai-choice-means", in: pane.view), unsure: NSButton? = control("worksheet-ai-choice-unsure", in: pane.view)
+        let independent: NSButton? = control("worksheet-ai-choice-independent", in: pane.view), unsure: NSButton? = control("worksheet-ai-choice-unsure", in: pane.view)
+        let removed: [NSButton?] = [control("worksheet-ai-choice-means", in: pane.view), control("worksheet-ai-choice-ordered", in: pane.view)]
         let general: NSButton? = control("worksheet-ai-help-choose", in: pane.view)
-        try check(question?.stringValue == "What would you like to find out?" && means?.title == "Compare means" && unsure?.title == "I’m not sure"
-                  && means?.isHiddenOrHasHiddenAncestor == false && general?.isHiddenOrHasHiddenAncestor != false,
+        try check(question?.stringValue == "What would you like to find out?" && independent?.title == "Compare independent groups" && unsure?.title == "I’m not sure"
+                  && removed.allSatisfy({ $0 == nil }) && pane.clarification?.card.options.map(\.id) == ["independent", "within", "proportions", "association", "agreement", "unsure"]
+                  && independent?.isHiddenOrHasHiddenAncestor == false && general?.isHiddenOrHasHiddenAncestor != false,
                   "the assistant's clarifying question shows its fixed answers below the reply, in place of the general choices"
-                  + " (\(question?.stringValue ?? "no question"); \(means?.title ?? "no means"); \(unsure?.title ?? "no unsure"); general shown: \(general?.isHiddenOrHasHiddenAncestor == false))")
+                  + " (\(question?.stringValue ?? "no question"); \(independent?.title ?? "no first answer"); \(unsure?.title ?? "no unsure"); general shown: \(general?.isHiddenOrHasHiddenAncestor == false))")
         try await wait("The card's selection was not read") { pane.guidanceFingerprint != nil }
         // A click that arrives before the page reports a new selection, which it does once the selection settles.
         let earlyToken = pane.guidanceToken
         try await grid(first, "statsDirectGrid.selectCells({x:1,y:1,width:1,height:2})")
-        let early = await pane.answerClarification("means", token: earlyToken)
+        let early = await pane.answerClarification("independent", token: earlyToken)
         let earlyTranscript = await text(pane)
-        try check(!early && pane.clarification != nil && !pane.isBusy && !earlyTranscript.contains("I want to compare means."),
+        try check(!early && pane.clarification != nil && !pane.isBusy && !earlyTranscript.contains("I want to compare independent groups."),
                   "a click delivered before the page reports a new selection is refused against the live grid")
         // Five areas read "A1,B1,C1,D1,…", so a change to the fifth leaves the caption, and the page, quiet.
         try await grid(first, "statsDirectGrid.selectCells({x:0,y:0,width:1,height:1,stack:[1,2,3,4].map(x => ({x, y:0, width:1, height:1}))})")
@@ -1337,7 +1350,7 @@ extension WorksheetAIHarness {
         try await grid(first, "statsDirectGrid.selectCells({x:0,y:0,width:1,height:1,stack:[1,2,3,5].map(x => ({x, y:0, width:1, height:1}))})")
         try await Task.sleep(for: .milliseconds(400))
         try check(pane.guidanceToken == captionToken, "the page reports nothing for a change its short caption does not show")
-        let hidden = await pane.answerClarification("means", token: captionToken)
+        let hidden = await pane.answerClarification("independent", token: captionToken)
         try check(!hidden && pane.clarification != nil && !pane.isBusy, "a click after a change the caption does not show is refused against the live grid")
         // Sparse whole rows: 2, 3, 6 and 2, 4, 6 share the caption "2:6 (some rows)" but not the fingerprint.
         try await grid(first, "statsDirectGrid.selectRows([[1,3],[5,6]])")
@@ -1347,7 +1360,7 @@ extension WorksheetAIHarness {
         try await grid(first, "statsDirectGrid.selectRows([[1,2],[3,4],[5,6]])")
         try await Task.sleep(for: .milliseconds(400))
         try check(pane.guidanceToken == rowsToken, "the page reports nothing when sparse rows change under the same caption")
-        let sparse = await pane.answerClarification("means", token: rowsToken)
+        let sparse = await pane.answerClarification("independent", token: rowsToken)
         try check(!sparse && pane.clarification != nil, "a click after sparse rows changed under the same caption is refused against the live grid")
         // The header-row setting changes what a read sends without advancing any revision. The page reports it, as a
         // distribution card must be read again, and the live grid would refuse the click anyway.
@@ -1356,7 +1369,7 @@ extension WorksheetAIHarness {
         try await grid(first, "document.querySelector('.worksheet-options input[type=checkbox]').click()")
         try await Task.sleep(for: .milliseconds(400))
         try check(pane.guidanceToken != headerToken, "the page reports a change of the header-row setting, which draws the card again")
-        let afterToggle = await pane.answerClarification("means", token: headerToken)
+        let afterToggle = await pane.answerClarification("independent", token: headerToken)
         try check(!afterToggle && pane.clarification != nil, "a click after the header-row setting changed is refused against the live grid")
         try await grid(first, "document.querySelector('.worksheet-options input[type=checkbox]').click()")
         let headerRestored = try await first.web.evaluateJavaScript("document.querySelector('.worksheet-options input[type=checkbox]').checked") as? Bool
@@ -1364,36 +1377,36 @@ extension WorksheetAIHarness {
         let staleToken = pane.guidanceToken
         try await grid(first, "statsDirectGrid.selectCells({x:0,y:1,width:1,height:3})")
         try await wait("A selection change did not retire the card's token") { pane.guidanceToken != staleToken }
-        let afterSelection = await pane.answerClarification("means", token: staleToken)
+        let afterSelection = await pane.answerClarification("independent", token: staleToken)
         try check(!afterSelection && pane.clarification != nil && !pane.isBusy,
                   "a late click on the card drawn before the selection changed is refused")
         let editToken = pane.guidanceToken, beforeEdit = first.gridVersion
         try await grid(first, "statsDirectGrid.setCellText({col:2,row:4,text:'5'})")
         try await wait("An edit did not retire the card's token") { first.gridVersion > beforeEdit && pane.guidanceToken != editToken }
-        let afterEdit = await pane.answerClarification("means", token: editToken)
+        let afterEdit = await pane.answerClarification("independent", token: editToken)
         try check(!afterEdit && pane.clarification != nil, "a late click on the card drawn before an edit is refused")
         try await wait("The card's selection was not read after the edit") { pane.guidanceFingerprint != nil }
         // Keyboard focus on an answer stays on it when the card is drawn again. Buttons take focus only with Full
         // Keyboard Access, so without it the check is reported and skipped.
-        let focusTarget: NSButton? = control("worksheet-ai-choice-ordered", in: pane.view)
+        let focusTarget: NSButton? = control("worksheet-ai-choice-within", in: pane.view)
         if let focusTarget, viewer.window.makeFirstResponder(focusTarget), viewer.window.firstResponder === focusTarget {
             let focusToken = pane.guidanceToken
             try await grid(first, "statsDirectGrid.selectCells({x:2,y:2,width:1,height:1})")
             try await wait("A selection change did not draw the card again") { pane.guidanceToken != focusToken }
             let responder = viewer.window.firstResponder as? WorksheetAIChoiceButton
-            try check(responder?.choice == "ordered" && responder?.token == pane.guidanceToken && responder !== focusTarget,
+            try check(responder?.choice == "within" && responder?.token == pane.guidanceToken && responder !== focusTarget,
                       "keyboard focus stays on the same answer when the card is drawn again")
             try await wait("The card's selection was not read after the redraw") { pane.guidanceFingerprint != nil }
         } else {
             print("INFO: answer buttons do not take keyboard focus here (Full Keyboard Access is off); focus across a redraw not exercised")
         }
-        let current: NSButton? = control("worksheet-ai-choice-means", in: pane.view)
+        let current: NSButton? = control("worksheet-ai-choice-independent", in: pane.view)
         current?.performClick(nil)
         try await wait("The chosen answer was not sent") {
             guard !pane.isBusy else { return false }
-            return (await text(pane)).contains("Means noted.")
+            return (await text(pane)).contains("Goal noted.")
         }
-        try check((await text(pane)).contains("I want to compare means.") && pane.clarification == nil,
+        try check((await text(pane)).contains("I want to compare independent groups.") && pane.clarification == nil,
                   "choosing an answer sends its sentence with the conversation and retires the card")
     }
 
@@ -1616,17 +1629,24 @@ extension WorksheetAIHarness {
 
     func conversationMethodSelection(_ example: Document) async throws {
         try await select(example, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        try check(example.isDistributedExample && pane.share.state == .on && pane.confirm.state == .on
+                  && pane.share.title == "Share open workbook data (test.xlsx)" && pane.sendButton.title == "Send with selected context"
+                  && label("worksheet-ai-notice") == WorksheetAIPane.exampleSharedNotice,
+                  "the example workbook as distributed starts shared and confirmed, and AI Assist says why")
+        pane.share.performClick(nil)
         try check(pane.share.state == .off && pane.sendButton.title == "Send without workbook",
-                  "the default worksheet chat has follow-up context while workbook sharing stays off")
+                  "with its sharing turned off by the user, the worksheet chat has follow-up context and no workbook")
+        // From here the example's own names are private: the chat that follows carries its conversation, and none of them.
+        try JSONSerialization.data(withJSONObject: ["PEFR Before", "PEFR After", "test.xlsx", "Local check found"]).write(to: storage.appendingPathComponent("private.json"))
         pane.input.string = "Help me choose a method. The variables are continuous and paired."
         pane.send()
         try await wait("The unshared method question did not offer clickable goals") {
             !pane.isBusy && pane.clarification?.card.dimension == "goal" && pane.guidanceFingerprint != nil
         }
-        let means: NSButton? = control("worksheet-ai-choice-means", in: pane.view)
-        try check(means?.title == "Compare means" && means?.isHiddenOrHasHiddenAncestor == false,
-                  "clarification offers a clickable Compare means answer with sharing off")
-        means?.performClick(nil)
+        let within: NSButton? = control("worksheet-ai-choice-within", in: pane.view)
+        try check(within?.title == "Compare differences within a group" && within?.isHiddenOrHasHiddenAncestor == false,
+                  "clarification offers a clickable Compare differences within a group answer with sharing off")
+        within?.performClick(nil)
         _ = try await waitCard("paired-interval", ["Local check found 9 complete pairs."],
                                "The short answer did not advance to the paired check")
         try check(FileManager.default.fileExists(atPath: storage.appendingPathComponent("method-history-checked").path)
@@ -2175,27 +2195,35 @@ extension WorksheetAIHarness {
         try check(pane.workbookID == cards.id, "with another document in front, neither mode offers the card's tool, nor the clarifying question's")
     }
 
-    func questionOnlyCards() async throws -> (Document, WorksheetAIHarness.Card) {
-        // Question only (Windows guidance-only): the card's tool alone, completed on this Mac, and nothing about the
-        // workbook in any request. The PEFR values of the example workbook, shifted, under private names.
+    /// A private workbook's cards without sharing, in one of the two modes: the chat without workbook (the default; the
+    /// conversation travels) or the current question alone (Windows guidance-only: the card's tool alone). The cards are
+    /// completed on this Mac and nothing about the workbook is in any request. The PEFR values of the example workbook,
+    /// shifted, under private names.
+    func privateCards(strict: Bool) async throws -> Document {
+        let tag = strict ? "QZPRIVATE" : "QZCHAT"
         var privateCells: [[String: Any]] = [["col": 0, "row": 0, "text": "Qzbefore", "kind": "text"], ["col": 1, "row": 0, "text": "Qzafter", "kind": "text"]]
         for (row, pair) in zip([312, 242, 340, 388, 296, 254, 391, 402, 290], [300, 201, 232, 312, 220, 256, 328, 330, 231]).enumerated() {
             privateCells += [["col": 0, "row": row + 1, "text": String(100_000 + pair.0), "kind": "number"],
                              ["col": 1, "row": row + 1, "text": String(100_000 + pair.1), "kind": "number"]]
         }
-        let secret = ["QZPRIVATE_BOOK", "QZPRIVATE_SHEET", "Qzbefore", "Qzafter", "100312", "100300", "Local check found", "W = 0.9393",
+        let secret = [tag + "_BOOK", tag + "_SHEET", "Qzbefore", "Qzafter", "100312", "100300", "Local check found", "W = 0.9393",
                       "W = 0.919", "W = 0.8906"]
         try JSONSerialization.data(withJSONObject: secret).write(to: storage.appendingPathComponent("private.json"))
-        let qz = viewer.newDocument(kind: "grid", title: "QZPRIVATE_BOOK", url: viewer.root.appendingPathComponent("Grid/index.html"))
-        qz.workbookName = "QZPRIVATE_BOOK.xlsx"
-        qz.pendingWorkbook = ["name": "QZPRIVATE_BOOK", "formulaCount": 0,
-                              "sheets": [["name": "QZPRIVATE_SHEET", "rows": 100, "columns": 8, "headerRow": true, "cells": privateCells]]]
+        let qz = viewer.newDocument(kind: "grid", title: tag + "_BOOK", url: viewer.root.appendingPathComponent("Grid/index.html"))
+        qz.workbookName = tag + "_BOOK.xlsx"
+        qz.pendingWorkbook = ["name": tag + "_BOOK", "formulaCount": 0,
+                              "sheets": [["name": tag + "_SHEET", "rows": 100, "columns": 8, "headerRow": true, "cells": privateCells]]]
         try await wait("AI Assist did not follow the private workbook") {
             pane.workbookID == qz.id && qz.pendingWorkbook == nil && qz.aiWorksheet?.hasData == true
         }
-        try await select(qz, "selectColumns([[0,2]])", "Selection: QZPRIVATE_SHEET!A:B")
-        pane.questionOnly.performClick(nil)
-        try check(pane.sendButton.title == "Send question only", "current-question mode remains available without workbook sharing")
+        try await select(qz, "selectColumns([[0,2]])", "Selection: " + tag + "_SHEET!A:B")
+        if strict {
+            pane.questionOnly.performClick(nil)
+            try check(pane.sendButton.title == "Send question only", "current-question mode remains available without workbook sharing")
+        } else {
+            try check(pane.share.state == .off && pane.questionOnly.state == .off && pane.sendButton.title == "Send without workbook",
+                      "a private workbook starts unshared, in the chat without workbook")
+        }
         let start = requestLines().count
         pane.input.string = "PAIRED_QO"
         pane.send()
@@ -2247,9 +2275,39 @@ extension WorksheetAIHarness {
             guard !pane.isBusy else { return false }
             return (await text(pane)).contains("General guidance without workbook data.")
         }
-        try check(pane.distribution == nil && pane.offer == nil, "a question-only question after the private card's choices is answered with no card")
+        try check(pane.distribution == nil && pane.offer == nil, "a question after the private card's choices is answered with no card")
+        if !strict {
+            // The box, ticked mid-chat: the next send is the current question alone.
+            pane.sharingButton.performClick(nil)
+            // The sharing panel's sentences wrap to the pane's width instead of widening it or being cut short.
+            let oneLine = NSButton(checkboxWithTitle: "x", target: nil, action: nil).intrinsicContentSize.height
+            let width = pane.confirm.availableTitleWidth
+            pane.confirm.availableTitleWidth = 180
+            let wrapped = pane.confirm.intrinsicContentSize.height
+            pane.confirm.availableTitleWidth = width
+            try check(pane.confirm.title == "I confirm this workbook does not contain person identifiable information."
+                      && wrapped >= 2 * oneLine - 4 && pane.share.title == "Share open workbook data (" + tag + "_BOOK)",
+                      "the sharing check boxes carry Windows' wording, name the workbook, and wrap in a narrow pane (one line \(oneLine), wrapped \(wrapped))")
+            pane.questionOnly.performClick(nil)
+            try check(pane.sendButton.title == "Send question only", "Send only the current question can be ticked during a chat")
+            pane.input.string = "BOX_MIDCHAT"
+            pane.send()
+            try await wait("The question after ticking the box was not answered") {
+                guard !pane.isBusy else { return false }
+                return (await text(pane)).contains("BOX_MIDCHAT answered.")
+            }
+        }
         let questionLog = requestLines()[start...].joined(separator: "\n")
-        try check(!secret.contains(where: questionLog.contains), "no question-only request carries the workbook, its sheet, headings, cells or the card's wording")
+        try check(!secret.contains(where: questionLog.contains),
+                  "no request \(strict ? "in question-only mode" : "in the chat without workbook, whose conversation travels,") carries the workbook, its sheet, headings, cells or the card's wording")
+        return qz
+    }
+
+    func questionOnlyCards() async throws -> (Document, WorksheetAIHarness.Card) {
+        // The default mode first, then the current question alone, each on a private workbook of its own.
+        let chat = try await privateCards(strict: false)
+        viewer.remove(chat)
+        let qz = try await privateCards(strict: true)
 
         // The example workbook's PEFR columns, whole (Windows' A:B case): nine pairs, as Windows and R give them.
         guard let example = viewer.documents.last(where: { $0.kind == "grid" && $0.workbookName == "test.xlsx" }) else {
@@ -2265,6 +2323,58 @@ extension WorksheetAIHarness {
                                                           "Suggested · Small or medium · Approximately normal differences"], "The example's PEFR columns were not checked")
         try check(!pefr.choices.contains("check"), "the example's PEFR columns A:B give Windows' 9 pairs, W = 0.9393 and P = 0.5746 (R 4.6.1: 0.939305, 0.574604)")
         return (qz, pefr)
+    }
+
+    /// The example workbook as distributed starts shared and confirmed; any change withdraws that (Windows 5.3.24).
+    func exampleSharing(returningTo previous: Document) async throws {
+        let location = directory.appendingPathComponent("Example as distributed", isDirectory: true)
+        try FileManager.default.createDirectory(at: location, withIntermediateDirectories: true)
+        let file = location.appendingPathComponent("Example copy.xlsx")
+        try FileManager.default.copyItem(at: viewer.root.appendingPathComponent("Examples/test.xlsx"), to: file)
+        try check(DistributedExample.matches(viewer.root.appendingPathComponent("Examples/test.xlsx")) && DistributedExample.matches(file)
+                  && !DistributedExample.matches(viewer.root.appendingPathComponent("Grid/index.html")),
+                  "the packaged example workbook, and a copy of it, have the distributed example's length and SHA-256; another file has not")
+        viewer.openExcelURL(file)
+        try await wait("AI Assist did not follow the copy of the example workbook") {
+            guard let doc = viewer.active, doc.workbookName == "Example copy.xlsx", doc.pendingWorkbook == nil else { return false }
+            return pane.workbookID == doc.id && doc.aiWorksheet?.hasData == true
+        }
+        let copy = viewer.active!
+        try check(copy.isDistributedExample && pane.share.state == .on && pane.confirm.state == .on
+                  && pane.share.title == "Share open workbook data (Example copy.xlsx)" && pane.sendButton.title == "Send with selected context"
+                  && label("worksheet-ai-notice") == WorksheetAIPane.exampleSharedNotice,
+                  "an unchanged copy of the example workbook starts shared and confirmed, and AI Assist says why")
+        pane.input.string = "EXAMPLE_SHARED"
+        pane.send()
+        try await wait("The question about the shared example workbook was not answered") {
+            guard !pane.isBusy else { return false }
+            return (await text(pane)).contains("Example shared reply.")
+        }
+        try check(true, "a question about the unchanged example workbook goes with the workbook and its reading tools")
+        try await grid(copy, "statsDirectGrid.setCellText({col:7,row:40,text:'changed'})")
+        try await wait("A change to the example workbook did not withdraw its sharing") {
+            !copy.isDistributedExample && pane.share.state == .off && pane.confirm.state == .off
+                && label("worksheet-ai-notice") == WorksheetAIPane.exampleChangedNotice
+        }
+        try check(pane.sendButton.title == "Send question only",
+                  "any change ends the example workbook's sharing, withdraws the confirmation and says so; earlier shared messages stay behind")
+        pane.input.string = "EXAMPLE_AFTER_CHANGE"
+        pane.send()
+        try await wait("The question after the example workbook changed was not answered") {
+            guard !pane.isBusy else { return false }
+            return (await text(pane)).contains("EXAMPLE_AFTER_CHANGE answered.")
+        }
+        pane.share.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .off && !pane.sendButton.isEnabled,
+                  "sharing the changed example workbook again takes the user's own confirmation")
+        pane.confirm.performClick(nil)
+        try check(pane.confirm.state == .on && pane.sendButton.isEnabled && pane.sendButton.title == "Send with selected context",
+                  "the user's own confirmation shares it as it shares any workbook")
+        pane.share.performClick(nil)
+        viewer.tabs.selectTabViewItem(previous.item)
+        try await wait("The document in front before the example copy did not come back") {
+            viewer.active === previous && !pane.isBusy && (previous.kind != "grid" || pane.workbookID == previous.id)
+        }
     }
 
     func policyAndCleanup(_ first: Document, _ cards: Document, _ qz: Document, _ report: Document, pefrToken: String) async throws {

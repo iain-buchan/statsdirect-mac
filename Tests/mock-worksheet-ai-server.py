@@ -44,6 +44,13 @@ CARD_WORDS = ("Suggested · ", "Suggested branch", "Review the differences", "Us
               "The Help routes large", "The unpaired t test compares means", "compares relative ordering",
               "is not numeric", "too large to check", "The selection contains Excel errors", "before analysing formula cells",
               "Menu: ")
+# The questions the driver sends with a workbook shared. Any other question must arrive without the workbook: the scope the
+# app declares in its instructions is checked against this list, which the app cannot influence.
+SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CLARIFY_A", "READ_STOP_A", "READ_TEXT_STOP_A",
+          "READ_FAIL_A", "READ_BIG_A", "READ_MIX_A", "READ_PLACEHOLDER_A", "HOLD_A", "I want to compare independent groups.",
+          "DESIGN_A", "PAIRED_A", "INDEPENDENT_A", "CLARIFY_THEN_CARD_A", "HOLD_CARD_A", "STOP_CARD_A", "AFTER_CARD_A", "NO_CARD_A",
+          "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED")
+WITHIN_ANSWER = "I want to compare measurements from the same people or units, such as before and after, or under different conditions."
 METHOD_SELECTION_QUESTION = "Help me choose a method. The variables are continuous and paired."
 
 
@@ -239,8 +246,24 @@ for line in sys.stdin:
             staged(result, DISTRIBUTION)
             (root / "method-history-checked").touch()
             finish(thread, "Use the paired check to review the mean difference.")
+        elif stage == "conv-clarify-bad":
+            refused(result, "The analysis proposal could not be staged.")
+            call(thread, "conv-design-bad", T_TEST, {"design": "paired maybe"}, slot)
+        elif stage == "conv-design-bad":
+            refused(result, "The analysis proposal could not be staged.")
+            call(thread, "unshared-example-paired", T_TEST, {"design": "paired"}, slot)
         elif stage == "unshared-example-paired":
             staged(result, DISTRIBUTION)
+            # With the card waiting, the clarifying question and a second card are refused, in the same words.
+            call(thread, "conv-clarify-late", CLARIFY, {"dimension": "design"}, slot)
+        elif stage == "conv-clarify-late":
+            refused(result, "The analysis proposal could not be staged.")
+            call(thread, "conv-again", T_TEST, {}, slot)
+        elif stage == "conv-again":
+            refused(result, "The analysis proposal could not be staged.")
+            call(thread, "conv-read", "statsdirect_read_data", {"documentId": "Q"}, slot)
+        elif stage == "conv-read":
+            refused(result, "This help request could not be completed.")
             finish(thread, "Decision card offered without workbook data.")
         elif stage in ("fixture-paired", "fixture-independent"):
             # The preflight's cases are checked on the Mac; the result is the card's state and message, nothing of the selection.
@@ -311,6 +334,8 @@ for line in sys.stdin:
             assert not any(s in request_text for s in private()), request_text
         send({"id": request["id"], "result": {"turn": {"id": "turn"}}})
         question = payload["conversation"][-1]["text"]
+        if question not in SHARED:
+            assert scopes[thread] != "workbook", "sent with the workbook, which this question never shares: " + question
         if question == "QUESTION_ONLY":
             assert scopes[thread] == "question", "Turning off workbook sharing must withhold the earlier conversation"
         if question in ("READ_A", "READ_B"):
@@ -343,9 +368,9 @@ for line in sys.stdin:
         elif question == METHOD_SELECTION_QUESTION:
             assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}
             call(thread, "unshared-method-goal", CLARIFY, {"dimension": "goal"}, "Q")
-        elif question == "I want to compare means." and scopes[thread] == "conversation":
+        elif question == WITHIN_ANSWER and scopes[thread] == "conversation":
             assert [m["text"] for m in payload["conversation"]] == [METHOD_SELECTION_QUESTION,
-                "Choose what you want to compare.", "I want to compare means."], payload
+                "Choose what you want to compare.", WITHIN_ANSWER], payload
             assert threads[thread] == {T_TEST, CLARIFY}
             call(thread, "unshared-method-paired", T_TEST, {"design": "paired"}, "Q")
         elif question in ("READ_STOP_A", "READ_TEXT_STOP_A", "READ_FAIL_A"):
@@ -367,9 +392,9 @@ for line in sys.stdin:
                  {"documentId": identities["A"], "columns": [0], "firstRow": 2, "lastRow": 2}, "A")
         elif question == "HOLD_A":
             pass  # nothing until the test presses Stop
-        elif question == "I want to compare means.":
+        elif question == "I want to compare independent groups.":
             assert len(payload["conversation"]) > 1, payload
-            finish(thread, "Means noted.")
+            finish(thread, "Goal noted.")
         elif question == "INLINE_MARKER":
             # A real reply does not always put a marker on a line of its own.
             finish(thread, "Marker reply for the paired design. [[method:TPaired]]\n\n"
@@ -394,11 +419,31 @@ for line in sys.stdin:
         elif question == "PAIRED_QO":
             if scopes[thread] == "conversation":
                 assert threads[thread] == {T_TEST, CLARIFY}, threads[thread]
-                call(thread, "unshared-example-paired", T_TEST, {"design": "paired"}, "Q")
+                # The failure paths first: without sharing, the tutor's masking is the only one, so every refusal must
+                # arrive as Windows' guidance-only text and say nothing of the workbook.
+                call(thread, "conv-clarify-bad", CLARIFY, {"dimension": "colour"}, "Q")
             else:
                 # Strict question-only mode does not offer generic clarification.
                 assert scopes[thread] == "question" and threads[thread] == {T_TEST}, threads[thread]
                 call(thread, "qo-clarify", CLARIFY, {"dimension": "design"}, "Q")
+        elif question == "QZ_AFTER_CARDS":
+            texts = [m["text"] for m in payload["conversation"]]
+            if scopes[thread] == "conversation":
+                # The default mode sends the conversation: the typed questions and the reply, and nothing the cards
+                # showed or the user chose on them.
+                assert texts == ["PAIRED_QO", "Decision card offered without workbook data.", "QZ_AFTER_CARDS"], payload
+            else:
+                assert scopes[thread] == "question" and texts == ["QZ_AFTER_CARDS"], payload
+            finish(thread, "General guidance without workbook data.")
+        elif question in ("NEW_CHAT_A", "BOX_MIDCHAT", "EXAMPLE_AFTER_CHANGE"):
+            # A new conversation after sharing was withdrawn starts clean; the box, ticked mid-chat, and an example workbook
+            # that has changed after a shared send both leave the current question alone.
+            expected = "conversation" if question == "NEW_CHAT_A" else "question"
+            assert scopes[thread] == expected and [m["text"] for m in payload["conversation"]] == [question], payload
+            finish(thread, question + " answered.")
+        elif question == "EXAMPLE_SHARED":
+            assert scopes[thread] == "workbook" and "statsdirect_read_data" in threads[thread], threads[thread]
+            finish(thread, "Example shared reply.")
         elif question == "AFTER_CARD_A":
             # Choosing on a card adds nothing to the conversation.
             assert not any(m["text"] in ("Same people or units", "Separate groups") for m in payload["conversation"]), payload

@@ -101,6 +101,9 @@ extension Viewer {
                 doc.workbookSourceURL = url.resolvingSymlinksInPath()
                 doc.openedFileURL = url
                 doc.workbookDataCopy = workbook["dataCopy"] as? Bool == true
+                doc.openedAsDistributedExample = DistributedExample.matches(url.resolvingSymlinksInPath())
+                // AI Assist, if shown, followed the new document before this was known.
+                self.worksheetAI?.exampleWorkbookOpened(doc)
                 self.stageSnapshots(in: &workbook, for: doc)
                 doc.pendingWorkbook = workbook
                 self.status.stringValue = "Opened \(url.lastPathComponent)"

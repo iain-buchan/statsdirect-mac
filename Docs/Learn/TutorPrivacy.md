@@ -68,7 +68,7 @@ clickable choices. Worksheet cells, headings and selection details stay local. A
 to check paired or independent samples can use the selection locally.
 
 To keep earlier messages local, select **Send only the current question** in **Sharing
-options**. **Share workbook data** requires confirmation for the named workbook.
+options**. **Share open workbook data** requires confirmation for the named workbook.
 Once a question has been sent with the workbook shared, turning sharing off limits later
 sends to the current question until you start a **New conversation** or share the workbook
 again, since earlier replies may quote worksheet data.

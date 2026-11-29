@@ -11,6 +11,7 @@ assert root.name == "chatgpt-mock"
 assert "OPENAI_API_KEY" not in os.environ
 threads = {}
 scopes = {}
+params_tools = {}
 pending = {}
 closing = set()
 signed = (root / "saved-account").exists()
@@ -53,7 +54,10 @@ SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CL
           "DESIGN_A", "PAIRED_A", "INDEPENDENT_A", "CLARIFY_THEN_CARD_A", "HOLD_CARD_A", "STOP_CARD_A", "AFTER_CARD_A", "NO_CARD_A",
           "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED",
           "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_AUTO_EXAMPLE",
-          "REPORT_SWITCH", "REPORT_EDIT")
+          "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "Yes, read the report.")
+# The reports' titles in the driver: StatsDirect's question about a report names it on a card, and the title is never sent.
+REPORT_TITLE = "QZREPORTTITLE"
+READ_NOTE = "I have read the worksheet cells listed under Data used."
 WITHIN_ANSWER = "I want to compare measurements from the same people or units, such as before and after, or under different conditions."
 METHOD_SELECTION_QUESTION = "Help me choose a method. The variables are continuous and paired."
 AGREEMENT_QUESTION = "Help me choose a method for two measurements."
@@ -191,6 +195,31 @@ for line in sys.stdin:
             assert not result["success"], result
             assert "PRIVATE_" not in json.dumps(result), result
             finish(thread, "The report tool was not available.")
+        elif stage == "report-ask":
+            # The first call for a report the user has not allowed: nothing of the report, and StatsDirect asks the user itself.
+            assert result["success"], result
+            assert json.loads(result["contentItems"][0]["text"]) == {
+                "state": "awaiting_permission",
+                "message": "StatsDirect is asking the user whether you may read this report. Nothing was read. Stop and wait for their answer."
+            }, result
+            # The app ends the turn; whatever the assistant goes on to say is not shown.
+            finish(thread, "MODEL_WORDS_AFTER_REPORT_ASK")
+        elif stage == "report-after-overview":
+            assert result["success"], result
+            documents = json.loads(result["contentItems"][0]["text"])["documents"]
+            assert len(documents) == 1 and documents[0]["title"] == "test.xlsx", documents
+            parametric = next(s["index"] for s in documents[0]["worksheet"]["sheets"] if s["name"] == "Parametric")
+            call(thread, "report-after-data", "statsdirect_read_data",
+                 {"documentId": documents[0]["documentId"], "sheetIndex": parametric, "columns": [0, 1], "firstRow": 2, "lastRow": 3}, "report")
+        elif stage == "report-after-data":
+            assert result["success"], result
+            call(thread, "report-ask", REPORT_TOOL, {}, "report")
+        elif stage == "report-again":
+            assert result["success"], result
+            payload = json.loads(result["contentItems"][0]["text"])
+            assert payload["offset"] == 0 and payload["total"] == 5 and len(payload["results"]) == 4, payload
+            assert "PRIVATE_" not in json.dumps(payload) and REPORT_TITLE not in json.dumps(payload), payload
+            finish(thread, "Read the report again after asking again.")
         elif stage in ("report-switch", "report-edit"):
             refused(result, "The report in front has changed. Send your question again with the report you want to use in front.")
             finish(thread, "The changed report was refused.")
@@ -402,6 +431,7 @@ for line in sys.stdin:
         assert ("restate the full question" in instructions) == (scope == "question")
         thread = f"worksheet-{len(threads) + 1}"
         threads[thread] = tools
+        params_tools[thread] = params["dynamicTools"]
         scopes[thread] = scope
         result = {"thread": {"id": thread}, "model": "worksheet-fixture"}
     elif method == "turn/start":
@@ -414,7 +444,9 @@ for line in sys.stdin:
         # Receipts and other local fields never travel: each row is its role and text, and no receipt wording appears.
         assert all(set(m) == {"role", "text"} for m in payload["conversation"]), payload
         prompt = params["input"][0]["text"]
-        assert not any(s in prompt for s in ("Data used", "(headings)", "part of the worksheet", "General guidance ·") + CARD_WORDS), prompt
+        # One sentence of StatsDirect's own names the receipt: the line a turn keeps when it read worksheet cells and then asked
+        # for a report (Windows WorksheetReadBeforeReportNote). It is an ordinary message of the conversation.
+        assert not any(s in prompt.replace(READ_NOTE, "") for s in ("Data used", "(headings)", "part of the worksheet", "General guidance ·") + CARD_WORDS), prompt
         if scopes[thread] != "workbook":
             assert threads[thread] <= {T_TEST, CLARIFY}, payload
             if scopes[thread] == "question":
@@ -429,7 +461,31 @@ for line in sys.stdin:
             assert scopes[thread] != "workbook", "sent with the workbook, which this question never shares: " + question
         if question == "QUESTION_ONLY":
             assert scopes[thread] == "question", "Turning off workbook sharing must withhold the earlier conversation"
-        if question in ("REPORT_AUTO_EXAMPLE", "REPORT_FROM_WORKSHEET", "REPORT_UNSHARED"):
+        # The report's title is on StatsDirect's card only: no request carries it, whatever the question.
+        assert REPORT_TITLE not in json.dumps(params, ensure_ascii=False), params
+        if question in ("REPORT_AUTO_EXAMPLE", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ"):
+            # Shared by the example's automatic sharing or by the user's own confirmation, with a report in front that the
+            # user has not allowed: the tool is offered, and its first call reads nothing.
+            assert scopes[thread] == "workbook" and REPORT_TOOL in threads[thread], threads[thread]
+            assert "statsdirect_read_document" not in threads[thread] and "PRIVATE_" not in prompt, payload
+            description = next(tool["description"] for tool in params_tools[thread] if tool["name"] == REPORT_TOOL)
+            assert "StatsDirect asks the user for permission itself before the first read of a report." in description, description
+            if question == "REPORT_AFTER_READ":
+                call(thread, "report-after-overview", "statsdirect_workspace", {}, "report")
+            else:
+                call(thread, "report-ask", REPORT_TOOL, {}, "report")
+        elif question == "Yes, read the report.":
+            # The user's Yes to StatsDirect's question: the assistant reads the report it asked for.
+            assert scopes[thread] == "workbook" and REPORT_TOOL in threads[thread], threads[thread]
+            assert "PRIVATE_" not in prompt, prompt
+            asked = [m["text"] for m in payload["conversation"][:-1] if m["role"] == "user"][-1]
+            if asked == "REPORT_RESULTS":
+                assert "56.111111" not in prompt, "report results must only travel when requested by the tool"
+                call(thread, "report-offset-type", REPORT_TOOL, {"offset": True}, "report")
+            else:
+                assert asked == "REPORT_ASK_AGAIN", asked
+                call(thread, "report-again", REPORT_TOOL, {}, "report")
+        elif question in ("REPORT_FROM_WORKSHEET", "REPORT_UNSHARED"):
             assert REPORT_TOOL not in threads[thread] and "statsdirect_read_document" not in threads[thread], threads[thread]
             if question == "REPORT_UNSHARED":
                 assert scopes[thread] == "question" and len(payload["conversation"]) == 1, payload
@@ -442,8 +498,9 @@ for line in sys.stdin:
             assert scopes[thread] == "workbook" and REPORT_TOOL in threads[thread], threads[thread]
             assert "statsdirect_read_document" not in threads[thread] and "PRIVATE_" not in prompt, payload
             if question == "REPORT_RESULTS":
+                # Not yet allowed: StatsDirect asks. The read follows the user's Yes.
                 assert "56.111111" not in prompt, "report results must only travel when requested by the tool"
-                call(thread, "report-offset-type", REPORT_TOOL, {"offset": True}, "report")
+                call(thread, "report-ask", REPORT_TOOL, {}, "report")
             else:
                 held = "report-" + question.removeprefix("REPORT_").lower()
                 (root / (held + "-ready")).touch()

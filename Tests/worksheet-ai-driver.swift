@@ -1056,6 +1056,8 @@ extension WorksheetAIHarness {
             viewer.tabs.selectTabViewItem(previous.item)
         }
         let decoy = viewer.makeReport()
+        // The reports' titles are marked: StatsDirect's question names the report on its card, and no request may carry it.
+        decoy.title = "QZREPORTTITLE Decoy"
         fixtures.append(decoy)
         let other = ReportEntry(id: UUID().uuidString, title: "Another result", operation: "TPaired",
                                 body: "<p>PRIVATE_OTHER_REPORT_VALUE</p>", record: nil)
@@ -1080,30 +1082,89 @@ extension WorksheetAIHarness {
             }
         }
 
+        // StatsDirect's own question before AI Assist first reads a report (Windows 5.3.24): the card alone, naming the
+        // report, with Yes and No.
+        func awaitReportCard(_ report: Document, _ what: String) async throws {
+            let question = "May I read the report “\(report.title)”?"
+            try await wait("StatsDirect did not ask before reading the report: " + what) {
+                guard !pane.isBusy, pane.clarification?.card.reportID == report.id else { return false }
+                return label("worksheet-ai-clarification-question") == question
+                    && (control("worksheet-ai-choice-yes", in: pane.view) as NSButton?)?.title == "Yes"
+                    && (control("worksheet-ai-choice-no", in: pane.view) as NSButton?)?.title == "No"
+            }
+        }
+        func answerReport(_ id: String) throws {
+            guard let answer: NSButton = control("worksheet-ai-choice-" + id, in: pane.view),
+                  !answer.isHiddenOrHasHiddenAncestor, answer.isEnabled else {
+                throw ChatGPTTutor.Failure(message: "The question about the report does not show its answer " + id)
+            }
+            answer.performClick(nil)
+        }
+        func sentNothingOfReports() -> Bool {
+            let sent = requestLines().joined(separator: "\n")
+            return !sent.contains("QZREPORTTITLE") && !sent.contains("PRIVATE_OTHER_REPORT_VALUE") && !sent.contains("_REPORT_NOTE")
+                && !sent.contains("PRIVATE_CHART_LABEL") && !sent.contains("PRIVATE_NATIVE_RECORD_VALUE")
+        }
+        // A reply that is new: the same words may already stand in the conversation from an earlier turn.
+        func awaitNewReply(_ expected: String, after replies: Int) async throws {
+            try await wait("The report results request did not finish: " + expected) {
+                guard !pane.isBusy, (await assistantRows()) > replies else { return false }
+                return (await text(pane)).contains(expected)
+            }
+        }
+        // Asks about a report the user has not allowed and checks what the turn left: the question kept, no assistant
+        // message, nothing of the report sent, and the card.
+        func asksFirst(_ marker: String, _ report: Document, _ what: String) async throws {
+            let replies = await assistantRows()
+            start(marker)
+            try await awaitReportCard(report, what)
+            let shown = await text(pane)
+            let after = await assistantRows()
+            try check(after == replies && shown.contains(marker) && !shown.contains("MODEL_WORDS_AFTER_REPORT_ASK")
+                      && !shown.contains(report.title) && pane.input.string.isEmpty && label("worksheet-ai-notice").isEmpty
+                      && sentNothingOfReports(),
+                      what + ": the first request for a report's results reads nothing; StatsDirect asks “May I read the report” on a card, adds no reply of its own, and sends neither the report's title nor anything in it")
+        }
+        func refuses(_ what: String) async throws {
+            let quiet = requestLines().count
+            let replies = await assistantRows()
+            try answerReport("no")
+            try await wait("No did not answer the question about the report") {
+                guard pane.clarification == nil else { return false }
+                return (await assistantRows()) == replies + 1
+            }
+            let shown = await text(pane)
+            try check(shown.contains("No, do not read the report.") && shown.contains(WorksheetAIPane.reportNotReadReply)
+                      && requestLines().count == quiet && !pane.isBusy,
+                      what + ": No is answered on this Mac with “I have not read the report.” and nothing is sent")
+        }
+
         try await waitForReport(decoy, entries: 1)
-        start("REPORT_AUTO_EXAMPLE")
-        try await awaitReply("The report tool was not available.")
-        try check(true, "automatic example-only consent grants no report tool, even with a report in front")
+        try await asksFirst("REPORT_AUTO_EXAMPLE", decoy, "under the example workbook's automatic sharing")
+        try await refuses("under the example workbook's automatic sharing")
+        try await asksFirst("REPORT_AUTO_EXAMPLE", decoy, "after No, the next question about results")
+        try await refuses("asked a second time")
         viewer.tabs.selectTabViewItem(workbook.item)
         try await wait("AI Assist did not return to the worksheet") { pane.workbookID == workbook.id && viewer.active === workbook }
         pane.sharingButton.performClick(nil)
-        let warning = "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text. When you confirm workbook sharing yourself, AI Assist can also read analysis results in the report in front."
-        try await wait("The expanded sharing options did not show the explicit report-approval warning") {
+        let warning = "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text."
+        try await wait("The expanded sharing options did not show the sharing warning") {
             paneTexts(in: pane.view).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == warning }
         }
-        try check(!paneTexts(in: pane.view).contains { $0.stringValue.contains("With sharing confirmed, AI Assist") },
-                  "the sharing warning specifies the user's own approval and removes the earlier report wording")
+        try check(!paneTexts(in: pane.view).contains { $0.stringValue.contains("report in front") || $0.stringValue.contains("With sharing confirmed, AI Assist") },
+                  "the sharing warning ends at identifying free text: StatsDirect asks about a report when it is needed, so the notice has no sentence about reports")
         pane.confirm.performClick(nil)
         try check(pane.share.state == .on && pane.confirm.state == .off && !pane.sendButton.isEnabled,
                   "clearing example confirmation requires the user's approval before sending")
         pane.confirm.performClick(nil)
         try check(pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled,
-                  "reselecting the existing confirmation makes the example grant explicit for report interpretation")
+                  "reselecting the confirmation makes the example's sharing the user's own")
         start("REPORT_FROM_WORKSHEET")
         try await awaitReply("The report tool was not available.")
         try check(true, "the last report destination does not authorise a report when the worksheet is in front")
 
         let report = viewer.makeReport()
+        report.title = "QZREPORTTITLE Results"
         fixtures.append(report)
         let older = (1...4).map { index in
             let long = index == 1 ? "<p>" + String(repeating: "x", count: 7_000) + "</p>" : ""
@@ -1149,9 +1210,12 @@ extension WorksheetAIHarness {
             (try? await report.web.evaluateJavaScript("document.getElementById('report-results').innerText.includes('44.5')")) as? Bool == true
         }
 
-        start("REPORT_RESULTS")
+        try await asksFirst("REPORT_RESULTS", report, "under the user's own confirmation")
+        try answerReport("yes")
         try await awaitReply("Read the front report results only. The mean difference was 56.111111.")
-        try check(true, "worksheet AI reads the current native result and earlier visible results only, with bounded pages")
+        try check((await text(pane)).contains("Yes, read the report.") && pane.clarification == nil
+                  && !requestLines().joined(separator: "\n").contains("QZREPORTTITLE"),
+                  "Yes sends “Yes, read the report.” and worksheet AI then reads the current native result and earlier visible results only, with bounded pages; the report's title is still not sent")
 
         start("REPORT_SWITCH")
         try await wait("The provider did not hold the report read for a tab change") { pane.isBusy && exists("report-switch-ready") }
@@ -1169,9 +1233,43 @@ extension WorksheetAIHarness {
         try await awaitReply("The changed report was refused.")
         try check(true, "a report changed after sending cannot be read by that request")
 
+        // Yes is for one report: another report in front is asked about on its own.
+        viewer.updateReportText(report, id: older[3].id, html: "<p>Edited displayed statistic 44.5</p>", refresh: true)
+        viewer.tabs.selectTabViewItem(decoy.item)
+        try await waitForReport(decoy, entries: 1)
+        try await asksFirst("REPORT_ASK_AGAIN", decoy, "another report, while the first is allowed")
+        try await refuses("for the other report")
+
+        // A turn that had already read worksheet cells keeps one line for its Data used note, above the question.
+        let beforeNote = await assistantRows()
+        start("REPORT_AFTER_READ")
+        try await awaitReportCard(decoy, "after the assistant read worksheet cells in the same turn")
+        let noteReceipt = await lastReceipt()
+        let noteRows = await assistantRows()
+        let noteText = await text(pane)
+        try check(noteRows == beforeNote + 1 && noteText.contains(WorksheetAIPane.worksheetReadBeforeReportNote)
+                  && !noteReceipt.none && !noteReceipt.lines.isEmpty && !noteText.contains("MODEL_WORDS_AFTER_REPORT_ASK"),
+                  "a turn that read worksheet cells before asking for the report keeps “I have read the worksheet cells listed under Data used.” with its receipt")
+        try await refuses("after the worksheet read")
+
+        // Clearing the confirmation forgets the answer: StatsDirect asks again for the report it had been allowed to read.
+        viewer.tabs.selectTabViewItem(workbook.item)
+        try await wait("The worksheet did not return before the confirmation was cleared") { pane.workbookID == workbook.id && viewer.active === workbook }
+        if pane.confirm.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+        pane.confirm.performClick(nil)
+        pane.confirm.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .on, "the confirmation was cleared and given again")
+        viewer.tabs.selectTabViewItem(report.item)
+        try await waitForReport(report, entries: 6)
+        try await asksFirst("REPORT_ASK_AGAIN", report, "after the confirmation was cleared and given again")
+        var repliesBeforeYes = await assistantRows()
+        try answerReport("yes")
+        try await awaitNewReply("Read the report again after asking again.", after: repliesBeforeYes)
+        try check(true, "Yes after asking again lets the assistant read the report")
+
         viewer.tabs.selectTabViewItem(workbook.item)
         try await wait("The original worksheet did not return") { pane.workbookID == workbook.id && viewer.active === workbook }
-        pane.sharingButton.performClick(nil)
+        if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
         pane.share.performClick(nil)
         viewer.tabs.selectTabViewItem(report.item)
         try await waitForReport(report, entries: 6)
@@ -1179,6 +1277,29 @@ extension WorksheetAIHarness {
         try await awaitReply("The report tool was not available.")
         try check((await text(pane)).contains("The mean difference was 56.111111."),
                   "turning sharing off retains the local transcript and withholds its quoted result and the report tool")
+
+        // Turning sharing off forgot the answer too: with sharing on again StatsDirect asks again.
+        viewer.tabs.selectTabViewItem(workbook.item)
+        try await wait("The worksheet did not return before sharing was turned on again") { pane.workbookID == workbook.id && viewer.active === workbook }
+        if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+        pane.share.performClick(nil)
+        pane.confirm.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled, "sharing was turned on and confirmed again")
+        viewer.tabs.selectTabViewItem(report.item)
+        try await waitForReport(report, entries: 6)
+        try await asksFirst("REPORT_ASK_AGAIN", report, "after sharing was turned off and on again")
+        repliesBeforeYes = await assistantRows()
+        try answerReport("yes")
+        try await awaitNewReply("Read the report again after asking again.", after: repliesBeforeYes)
+
+        // A new conversation starts without any allowed report.
+        guard let fresh = button("New conversation") else {
+            throw ChatGPTTutor.Failure(message: "New conversation is unavailable with the report in front")
+        }
+        fresh.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .on, "the user's own confirmation of the workbook outlasts New conversation on the Mac")
+        try await asksFirst("REPORT_ASK_AGAIN", report, "in a new conversation")
+        try await refuses("in the new conversation")
     }
 
     func startsWithSavedConnection() async throws {
@@ -1825,7 +1946,10 @@ extension WorksheetAIHarness {
         pane.stop()
         try await wait("Stop did not end the held reply") { !pane.isBusy }
         try check(await assistantRows() == rowsBefore && pane.replyActivity.isHidden, "Stop before any read or text adds no reply and no receipt")
-        let log = (try? String(contentsOf: storage.appendingPathComponent("requests.jsonl"), encoding: .utf8)) ?? ""
+        // One sentence of StatsDirect's own names the receipt and is an ordinary message of the conversation: the line a turn
+        // keeps when it read worksheet cells and then asked for a report. It is set aside before looking for receipt wording.
+        let log = ((try? String(contentsOf: storage.appendingPathComponent("requests.jsonl"), encoding: .utf8)) ?? "")
+            .replacingOccurrences(of: WorksheetAIPane.worksheetReadBeforeReportNote, with: "")
         try check(!log.isEmpty && !log.contains("Data used") && !log.contains("(headings)") && !log.contains("part of the worksheet"),
                   "no receipt reaches the provider in any request, including the shared follow-ups after it")
     }

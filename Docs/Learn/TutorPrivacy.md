@@ -69,10 +69,14 @@ to check paired or independent samples can use the selection locally.
 
 To keep earlier messages local, select **Send only the current question** in **Sharing
 options**. **Share open workbook data** requires confirmation for the named workbook.
-When you confirm workbook sharing yourself, AI Assist can also read displayed analysis
-results from the report in front when you ask about them. Worksheet notes, report notes,
-chart images, and hidden analysis records are outside this report read. The bundled example
-workbook's automatic approval covers its own data only. Once a question has been sent with
+When workbook sharing is on and a report is in front, AI Assist can read the displayed
+analysis results of that report when you ask about them. Before it first reads a report,
+StatsDirect asks **May I read the report**, followed by the report's name, with **Yes** and
+**No**. Yes holds for that report until you start a new conversation or turn sharing off.
+No reads nothing and sends nothing. The report's name stays on this Mac. Worksheet notes,
+report notes, chart images, and hidden analysis records are outside this report read. The
+bundled example workbook is shared without asking while it is unchanged, and StatsDirect
+still asks before AI Assist reads a report. Once a question has been sent with
 the workbook shared, turning sharing off limits later sends to the current question until
 you start a **New conversation** or share the workbook again, since earlier replies may
 quote worksheet data or report results.

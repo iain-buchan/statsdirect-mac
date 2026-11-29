@@ -46,6 +46,18 @@ struct WorksheetAIClarification: Equatable {
     let dimension: String
     let question: String
     let options: [Option]
+    /// The report that StatsDirect's own question about reading its results is for; nil on every other card.
+    var reportID: String? = nil
+
+    /// StatsDirect's own question before AI Assist first reads a report's results (Windows ReportPermissionCard): one line
+    /// that names the report, with Yes and No. It is a card, drawn on this Mac and never sent, so the report's title does
+    /// not join the conversation.
+    @MainActor static func reportPermission(for report: Document) -> WorksheetAIClarification {
+        .init(dimension: "report", question: "May I read the report “\(report.title)”?", options: [
+            .init(id: "yes", label: "Yes", answer: "Yes, read the report."),
+            .init(id: "no", label: "No", answer: "No, do not read the report.")
+        ], reportID: report.id)
+    }
 
     static let tool = "statsdirect_clarify_worksheet_analysis"
     static var definition: [String: Any] {
@@ -309,8 +321,12 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         var generation = UUID().uuidString
         var messages: [[String: String]] = []
         var draft = ""
-        var share = false
-        var confirmed = false
+        // Turning the workbook's sharing off, or clearing its confirmation, forgets the reports the user allowed.
+        var share = false { didSet { if !share { reportsAllowed.removeAll() } } }
+        var confirmed = false { didSet { if !confirmed { reportsAllowed.removeAll() } } }
+        /// The reports whose analysis results the user has said AI Assist may read, by document ID. A new conversation
+        /// starts without any, so that StatsDirect asks again.
+        var reportsAllowed: Set<String> = []
         var sendCurrentQuestionOnly = false
         var hasSharedWorkbook = false
         var clarificationGoal: String?
@@ -328,6 +344,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         var clarification: WorksheetAIClarification?
         var distribution: WorksheetAIDistribution.Kind?
         var waiting: Bool { clarification != nil || distribution != nil }
+        /// The report the assistant asked to read before the user had allowed it: the turn ends on StatsDirect's question.
+        var reportToAsk: Document?
     }
     /// The distribution card a method offer was chosen from: the branch, the selection the card was read for and the
     /// token it was drawn with. Change sample choice returns to it; any other end of the offer retires it.
@@ -346,6 +364,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
 
     static let guidanceQuestion = "Help me choose a statistical method."
     static let stoppedBeforeText = "[Reply stopped before any text.]"
+    /// Windows' texts around the question about a report (ScriptAIPane.WorksheetAnalysis.cs:267-268).
+    static let reportNotReadReply = "I have not read the report."
+    static let worksheetReadBeforeReportNote = "I have read the worksheet cells listed under Data used."
     static let noReply = "[No reply was received.]"
 
     unowned let viewer: Viewer
@@ -457,7 +478,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         selectionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         selectionLabel.textColor = .secondaryLabelColor
         selectionLabel.isHidden = true
-        let warning = NSTextField(wrappingLabelWithString: "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text. When you confirm workbook sharing yourself, AI Assist can also read analysis results in the report in front.")
+        let warning = NSTextField(wrappingLabelWithString: "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text.")
         for box in [share, confirm, questionOnly] { box.wrapsTitle = true }
         warning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         for control in [warning, share, confirm, questionOnly] { sharingPanel.addArrangedSubview(control) }
@@ -1039,6 +1060,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         chat.messages.removeAll()
         chat.hasSharedWorkbook = false
         chat.clarificationGoal = nil
+        chat.reportsAllowed.removeAll()
         chat.mayAutoShareExample = false
         if chat.exampleShared {
             chat.exampleShared = false
@@ -1140,10 +1162,22 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         stopRequested = false
         partial = ""
         if typed { input.string = ""; chat.draft = "" }
-        let reportInFront = shared && !chat.exampleShared && viewer.active?.reportEntries != nil ? viewer.active : nil
+        // The report in front is offered whenever the workbook is shared, by the user's own confirmation or by the automatic
+        // sharing of the unchanged example workbook. The first call for a report the user has not allowed reads nothing:
+        // the turn is ended here and StatsDirect asks its own question (Windows ScriptAIPane.cs ReadWorksheetReportAsync).
+        let reportInFront = shared && viewer.active?.reportEntries != nil ? viewer.active : nil
+        let staged = RequestState()
         let context = ScriptAIContext(viewer: viewer, script: nil, workbook: shared ? workbook : nil,
                                       usesSessionConsent: false, worksheetAssist: true, automaticExample: shared && chat.exampleShared,
-                                      worksheetReport: reportInFront) { [weak self, weak chat] in
+                                      worksheetReport: reportInFront, worksheetReportAllowed: { [weak self, weak chat] report in
+            if chat?.reportsAllowed.contains(report.id) == true { return true }
+            staged.reportToAsk = report
+            Task { @MainActor [weak self] in
+                guard let self, self.requestID == token else { return }
+                self.task?.cancel()
+            }
+            return false
+        }) { [weak self, weak chat] in
             guard self?.acceptsRequest(token) == true, let chat else { return false }
             return !shared || (chat.share && chat.confirmed)
         }
@@ -1156,7 +1190,6 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let tools = (shared ? context.tools : []) + (offersCard ? [WorksheetAIDistribution.definition] : [])
             + (offersClarification ? [WorksheetAIClarification.definition] : [])
         let reference = methodReference(helpTopic: helpTopic)
-        let staged = RequestState()
         // Stages a distribution card for the reply to show, in Windows' order of checks (ScriptAIPane.cs). The result
         // tells the assistant only that the card waits for the user.
         let stageCard: ChatGPTTutor.ToolHandler = { _, args in
@@ -1210,6 +1243,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                     progress: progress, toolHandler: handler, toolDelivered: delivered,
                     guidanceRefusal: shared ? nil : WorksheetAIDistribution.questionOnlyRefusal, worksheetScope: scope)
                 try context.check()
+                // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
+                if let report = staged.reportToAsk {
+                    askToReadReport(report, in: chat, context: context, replyID: replyID, workbook: workbook)
+                    return
+                }
                 chat.messages.append(["id": replyID, "role": "assistant", "text": reply.text, "rData": context.rData,
                                       "reads": Self.encode(context.reads)])
                 if let card = staged.clarification, workbookID == workbook.id {
@@ -1226,6 +1264,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 // The receipt survives a reply that stops or fails once cells have been read, as on Windows. Its fields
                 // stay in the app: ChatGPTTutor sends only each row's role and text.
                 let stopped = Task.isCancelled || error is CancellationError
+                if stopped, let report = staged.reportToAsk {
+                    // StatsDirect stopped the turn itself, to ask whether the report may be read.
+                    askToReadReport(report, in: chat, context: context, replyID: replyID, workbook: workbook)
+                    return
+                }
                 let reads = Self.encode(context.reads)
                 if !partial.isEmpty {
                     chat.messages.append(["id": replyID, "role": "assistant", "text": partial + "\n[Reply stopped before completion.]",
@@ -1254,6 +1297,47 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             : currentQuestionOnly ? "Sending your question only…" : "Sending without workbook data…")
         render()
         return true
+    }
+
+    /// StatsDirect's question about the report is its card alone (Windows AskToReadReport): no assistant message is added
+    /// for it, so the report's title is never sent. A turn that had already read worksheet cells keeps a line for its Data
+    /// used note. The question the user asked stays in the conversation.
+    private func askToReadReport(_ report: Document, in chat: Conversation, context: ScriptAIContext, replyID: String, workbook: Document) {
+        if !context.reads.isEmpty {
+            chat.messages.append(["id": replyID, "role": "assistant", "text": Self.worksheetReadBeforeReportNote,
+                                  "reads": Self.encode(context.reads)])
+        }
+        partial = ""
+        if conversation === chat, workbookID == workbook.id, viewer.documents.contains(where: { $0 === report }) {
+            distribution = nil
+            clarification = (.reportPermission(for: report), workbook.id)
+            issueGuidanceToken()
+        }
+        showNotice("")
+    }
+
+    /// The user's answer to StatsDirect's question about the report (Windows AnswerReportPermission). Yes is remembered for
+    /// that report in this conversation and the answer goes to the assistant, which can now read it. No reads nothing and
+    /// sends nothing. The report is in front while the card is answered, so the answer does not wait for the workbook.
+    private func answerReportPermission(_ choice: String, token: String) -> Bool {
+        guard visible, !isBusy, !TutorPolicy.disabled, token == guidanceToken, let workbook, workbookID == workbook.id,
+              let pending = clarification, pending.workbookID == workbook.id, let reportID = pending.card.reportID,
+              let option = pending.card.options.first(where: { $0.id == choice }), let chat = conversation else { return false }
+        cardFocus = false
+        clarification = nil
+        guard choice == "yes" else {
+            appendLocalExchange(option.answer, reply: Self.reportNotReadReply, in: chat)
+            render()
+            return false
+        }
+        guard chat.scope == .workbook, let report = viewer.active, report.reportEntries != nil, report.id == reportID else {
+            render()
+            showNotice("Bring the report to the front and send your question again.")
+            return false
+        }
+        chat.reportsAllowed.insert(reportID)
+        render()
+        return submit(option.answer, typed: false)
     }
 
     @objc func stop() {
@@ -1417,7 +1501,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         }
         // Nothing is drawn while an offer or a reply is shown: focus on a card that goes waits for the offer to take it. It
         // does not follow a card across a reply, as on Windows.
-        guard visible, !isBusy, offer == nil, !TutorPolicy.disabled, let workbook, hasData(workbook) else {
+        // The question about a report does not depend on what the workbook holds (Windows VisibleWorksheetAction).
+        let asksAboutReport = clarification.map { $0.card.reportID != nil && $0.workbookID == workbookID } ?? false
+        guard visible, !isBusy, offer == nil, !TutorPolicy.disabled, let workbook, hasData(workbook) || asksAboutReport else {
             for part in [compareRow, clarifyBox, distributionBox] { part.isHidden = true }
             guidance.isHidden = true
             drawnGuidance = ""
@@ -1702,6 +1788,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     /// a change the caption does not show. A refused card is drawn again with a new token. Returns whether it was sent.
     @discardableResult
     func answerClarification(_ choice: String, token: String) async -> Bool {
+        if clarification?.card.reportID != nil { return answerReportPermission(choice, token: token) }
         func current() -> (Document, String, WorksheetAIClarification.Option)? {
             guard visible, !isBusy, !TutorPolicy.disabled, token == guidanceToken, let workbook, workbookID == workbook.id,
                   let pending = clarification, pending.workbookID == workbook.id,

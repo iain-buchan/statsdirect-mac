@@ -59,6 +59,9 @@ struct WorksheetAIRead: Codable, Equatable {
     private let reportResultID: String?
     private let worksheetReport: Document?
     private let worksheetReportRevision: Int?
+    /// Whether the user has said in this conversation that AI Assist may read this report. When they have not, the pane
+    /// is told to ask them (it ends the turn and shows StatsDirect's own question), and nothing of the report is read.
+    private let worksheetReportAllowed: ((Document) -> Bool)?
     let rSource: String
     private(set) var rData = ""
     /// AI Assist's rules (the Windows LearningInfo boundary): the overview gives the workbook's structure only, so row-1
@@ -72,15 +75,19 @@ struct WorksheetAIRead: Codable, Equatable {
     private let active: () -> Bool
     init(viewer: Viewer, script: Document?, workbook: Document?, report: Document? = nil, reportResultID: String? = nil,
          usesSessionConsent: Bool = true, worksheetAssist: Bool = false, automaticExample: Bool = false,
-         worksheetReport: Document? = nil, active: @escaping () -> Bool) {
+         worksheetReport: Document? = nil, worksheetReportAllowed: ((Document) -> Bool)? = nil, active: @escaping () -> Bool) {
         self.rSource=script?.rConsolePane?.sourceText ?? (script?.rPane?.language == "R" ? script?.rPane?.editor.string ?? "" : "")
         self.consentRevision=usesSessionConsent ? viewer.aiSharing.revision : nil
         self.worksheetAssist=worksheetAssist
         self.automaticExample=automaticExample
         self.viewer=viewer; self.script=script; self.workbook=workbook; self.version=workbook?.gridVersion; self.active=active
         self.report=report; self.reportRevision=report?.reportRevision; self.reportResultID=reportResultID
-        let resultsReport = worksheetAssist && workbook != nil && !automaticExample ? worksheetReport : nil
+        // The report in front is offered whenever the workbook is shared, by the user's own confirmation or by the automatic
+        // sharing of the unchanged example workbook. Its results are read only after the user has answered Yes to
+        // StatsDirect's own question about that report (Windows ScriptAIPane.cs, Iain's ruling of 29 November 2026).
+        let resultsReport = worksheetAssist && workbook != nil ? worksheetReport : nil
         self.worksheetReport = resultsReport
+        self.worksheetReportAllowed = resultsReport == nil ? nil : worksheetReportAllowed
         self.worksheetReportRevision = resultsReport?.reportRevision
         if let script, let pane=script.rConsolePane {
             let source=pane.sourceText, output=pane.outputText
@@ -105,13 +112,13 @@ struct WorksheetAIRead: Codable, Equatable {
             case "statsdirect_workspace": tool["description"]="List only documents approved for this question, with worksheet headings and selections. No unapproved documents are exposed."
             case "statsdirect_read_document": tool["description"]="Read the approved, fixed report or script/output snapshot. Returns explicit bounds and truncation. Does not read other documents, run R or alter content."
             case "statsdirect_read_data" where worksheetAssist:
-                tool["description"]="Read cells from the approved workbook. Defaults to its selected or used range. Rows are 1-based worksheet numbers; columns and sheetIndex are 0-based. When the first row holds column names, each column's heading is returned as its title. Values preserve missing cells and their original text. At most 32 columns and 4,000 cells per read; never silently sampled. StatsDirect shows the user the ranges each reply read. No engine execution is available."
-            case "statsdirect_read_data": tool["description"]="Read cells from the approved workbook. Defaults to its selected or used range. Rows are 1-based worksheet numbers; columns and sheetIndex are 0-based. Values preserve missing cells and their original text. At most 32 columns and 4,000 cells per read; never silently sampled. No engine execution is available."
+                tool["description"]="Read cells from the approved workbook. Defaults to its selected or used range. Rows are 1-based worksheet numbers; columns and sheetIndex are 0-based. When the first row holds column names, each column's heading is returned as its title. Values preserve missing cells and their original text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. At most 32 columns and 4,000 cells per read; never silently sampled. StatsDirect shows the user the ranges each reply read. No engine execution is available."
+            case "statsdirect_read_data": tool["description"]="Read cells from the approved workbook. Defaults to its selected or used range. Rows are 1-based worksheet numbers; columns and sheetIndex are 0-based. Values preserve missing cells and their original text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. At most 32 columns and 4,000 cells per read; never silently sampled. No engine execution is available."
             default: break
             }
             return tool
         }
-        return worksheetReport == nil ? standard : standard + [ReportAIContext.analysisResultsTool]
+        return worksheetReport == nil ? standard : standard + [ReportAIContext.worksheetAnalysisResultsTool]
     }
     func check() throws {
         try TutorPolicy.check(); try Task.checkCancellation()
@@ -211,6 +218,11 @@ struct WorksheetAIRead: Codable, Equatable {
             }
         }
         try checkReport()
+        guard worksheetReportAllowed?(report) == true else {
+            // Nothing of the report is read or sent. The pane ends the turn here and StatsDirect asks the user itself.
+            return ["state": "awaiting_permission",
+                    "message": "StatsDirect is asking the user whether you may read this report. Nothing was read. Stop and wait for their answer."]
+        }
         let results = try await ReportAIContext.analysisResults(viewer: viewer, document: report, offset: offset)
         try checkReport()
         return results

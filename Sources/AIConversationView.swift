@@ -81,6 +81,10 @@ import WebKit
         guard !stopped,target === web,!ready,failureNotice.isHidden else { return }
         ready=true;displayTimeout?.cancel();flush()
     }
+    /// Moves the keyboard focus to the first starter button drawn in the page, after the page itself has been made first responder.
+    func focusWorksheetStarter() {
+        web.evaluateJavaScript("document.querySelector('[data-worksheet-starter]')?.focus()")
+    }
     func render(_ value: [String:Any]) {
         if value["generation"] as? String != state["generation"] as? String {
             retried=false

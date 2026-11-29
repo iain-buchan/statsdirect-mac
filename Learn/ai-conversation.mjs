@@ -21,16 +21,18 @@ function receipt(row,opened){
  if(row.generalGuidance===true){const p=document.createElement('p');p.className='scope data-used-none';p.textContent='General guidance · No worksheet cells read for this reply';return p;}
  return null;
 }
+let startersShown=false;
 function worksheetStarters(generation){
  const group=document.createElement('div');
  group.className='worksheet-starters';
  group.setAttribute('role','group');
  group.setAttribute('aria-label','Getting started with a workbook');
- for(const [starter,label] of [['openExample','Open example workbook'],['workbookHelp','Workbook help']]){
+ for(const [starter,label,help] of [['openExample','Open example workbook','Opens the bundled example workbook in a new tab.'],['workbookHelp','Workbook help','Opens the Help topic about workbooks.']]){
   const button=document.createElement('button');
   button.type='button';
   button.dataset.worksheetStarter=starter;
   button.textContent=label;
+  button.title=help;
   button.addEventListener('click',()=>post({action:'worksheetStarter',generation,starter}));
   group.append(button);
  }
@@ -81,6 +83,9 @@ function render(state){
  if(state.worksheetStarters)fragment.append(worksheetStarters(state.generation));
  messages.replaceChildren(fragment);
  restoreConversationReading(messages,reading);
+ // The starters are new choices at the end of the conversation: bring them into view when they first appear.
+ if(state.worksheetStarters&&!startersShown)messages.querySelector('.worksheet-starters')?.scrollIntoView({block:'nearest'});
+ startersShown=!!state.worksheetStarters;
 }
 window.StatsDirectAIConversation={render,worksheetStarters};
 post({action:'ready'});

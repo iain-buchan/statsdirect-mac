@@ -832,9 +832,12 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         if let workbook { viewer.configureLearningAI(workbook) }
     }
 
+    /// A saved account is being looked up and none is known yet. A later check of a known account (each send makes one)
+    /// changes nothing the user can see.
     private var waitingForChatGPT: Bool {
-        checkingAccountOnOpen || viewer.chatGPTTutor.isCheckingAccount
+        viewer.chatGPTTutor.account == nil && (checkingAccountOnOpen || viewer.chatGPTTutor.isCheckingAccount)
     }
+    static let startingNotice = "ChatGPT is starting. Send again in a moment."
 
     @objc private func toggleSharingOptions() {
         expanded.toggle()
@@ -913,6 +916,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         chooseMethod.isEnabled = !isBusy && !disabled && workbook != nil
         helpChoose.isEnabled = !isBusy && !disabled && chat != nil && (tutor.account != nil || !waitingForChatGPT)
         if disabled { showNotice(TutorPolicy.message) }
+        else if !waitingForChatGPT, notice.stringValue == Self.startingNotice { showNotice("") }
         // A policy that disables AI reaches the pane here: the card and the other choices go with it.
         if renderedStarters != canShowWorkbookStarters { render() }
         else if disabled, !guidance.isHidden { renderGuidance() }
@@ -930,7 +934,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         guard !question.isEmpty else { showNotice("Enter a question for AI."); return false }
         guard question.count <= 8000 else { showNotice("Shorten the question to 8,000 characters."); return false }
         guard viewer.chatGPTTutor.account != nil else {
-            guard !waitingForChatGPT else { return false }
+            // The typed question stays in the composer and a clicked answer keeps its card.
+            guard !waitingForChatGPT else { showNotice(Self.startingNotice); return false }
             if !typed, input.string.isEmpty { input.string = question; chat.draft = question }
             showNotice("Choose Use my ChatGPT first."); return false
         }
@@ -1203,6 +1208,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             drawnGuidance = ""
             if follows, canShowWorkbookStarters {
                 passCardFocus(to: transcript.web)
+                transcript.focusWorksheetStarter()
                 cardFocus = false
             } else if focused != nil, !isBusy { cardFocus = true }
             return

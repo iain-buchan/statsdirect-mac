@@ -20347,16 +20347,18 @@ ${content}</tr>
     }
     return null;
   }
+  var startersShown = false;
   function worksheetStarters(generation2) {
     const group = document.createElement("div");
     group.className = "worksheet-starters";
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", "Getting started with a workbook");
-    for (const [starter, label] of [["openExample", "Open example workbook"], ["workbookHelp", "Workbook help"]]) {
+    for (const [starter, label, help] of [["openExample", "Open example workbook", "Opens the bundled example workbook in a new tab."], ["workbookHelp", "Workbook help", "Opens the Help topic about workbooks."]]) {
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.worksheetStarter = starter;
       button.textContent = label;
+      button.title = help;
       button.addEventListener("click", () => post({ action: "worksheetStarter", generation: generation2, starter }));
       group.append(button);
     }
@@ -20425,6 +20427,8 @@ ${content}</tr>
     if (state.worksheetStarters) fragment.append(worksheetStarters(state.generation));
     messages.replaceChildren(fragment);
     restoreConversationReading(messages, reading);
+    if (state.worksheetStarters && !startersShown) messages.querySelector(".worksheet-starters")?.scrollIntoView({ block: "nearest" });
+    startersShown = !!state.worksheetStarters;
   }
   window.StatsDirectAIConversation = { render: render3, worksheetStarters };
   post({ action: "ready" });

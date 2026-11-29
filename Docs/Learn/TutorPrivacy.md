@@ -69,8 +69,9 @@ to check paired or independent samples can use the selection locally.
 
 To keep earlier messages local, select **Send only the current question** in **Sharing
 options**. **Share workbook data** requires confirmation for the named workbook.
-Turning workbook sharing off limits subsequent sends to the current question until
-you start a **New conversation**, since earlier replies may quote worksheet data.
+Once a question has been sent with the workbook shared, turning sharing off limits later
+sends to the current question until you start a **New conversation** or share the workbook
+again, since earlier replies may quote worksheet data.
 
 ## Conversation display
 

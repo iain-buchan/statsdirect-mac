@@ -406,7 +406,18 @@ import WebKit
         try await wait { (try? await js(paired,"!!document.querySelector('.paired-inputs button[type=submit]')")) as? Bool == true }
         let source=paired.operationSourceSnapshot ?? [:]
         try check(v.documents.count == originalCount+1 && paired.operationSourceID == grid.id && source["selection"] as? [Int] == [0,1] && source["range"] as? [String:Int] == ["first":2,"last":4],"Enter starts the paired t form with the exact originating worksheet, columns and selected rows")
-        try check(try await js(paired,"document.querySelector('.paired-inputs').textContent.includes('Before → After') && document.querySelector('.paired-inputs').textContent.includes('rows 2–4') && !document.querySelector('.column-chooser')") as? Bool == true,"paired t opens ready for Run without an extra column-selection step")
+        // This check failed once in four runs on 29 November 2026 when it read the form a single time, straight after its Run
+        // button appeared; what the form showed then was not recorded. It now waits for the compact form and, if that never
+        // comes, reports what the form shows.
+        do {
+            try await wait("paired t did not open ready for Run") {
+                (try? await js(paired,"document.querySelector('.paired-inputs').textContent.includes('Before → After') && document.querySelector('.paired-inputs').textContent.includes('rows 2–4') && !document.querySelector('.column-chooser')")) as? Bool == true
+            }
+        } catch {
+            let shown=(try? await js(paired,"(()=>{const form=document.querySelector('.paired-inputs');return JSON.stringify({text:(form?.innerText??'no form').slice(0,400),chooser:!!document.querySelector('.column-chooser')});})()")) as? String ?? "the form could not be read"
+            throw NSError(domain:"ToolbarChecks",code:2,userInfo:[NSLocalizedDescriptionKey:"paired t did not open ready for Run without an extra column-selection step; the form showed "+shown])
+        }
+        try check(true,"paired t opens ready for Run without an extra column-selection step")
         v.remove(paired);v.tabs.selectTabViewItem(grid.item)
         try check(try await js(grid,selected) as? Bool == true,"Opening and closing the analysis form retains the worksheet highlight")
 

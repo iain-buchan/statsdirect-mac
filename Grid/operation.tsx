@@ -1,4 +1,4 @@
-import React,{useState,useEffect,useRef} from 'react';
+import React,{useState,useEffect,useLayoutEffect,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import DataEditor,{GridCellKind,CompactSelection,type GridSelection,type DataEditorRef} from '@glideapps/glide-data-grid';
 import '@glideapps/glide-data-grid/dist/index.css';
@@ -78,7 +78,10 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
   const [c,r]=selection.current?.cell??[0,0];
   useEffect(()=>{setCell(store.get(c,r));},[r,c,table,revision]);
   useEffect(()=>{const observer=new ResizeObserver(([e])=>setWidth(Math.floor(e.contentRect.width)));if(container.current)observer.observe(container.current);return()=>observer.disconnect();},[useSheet]);
-  useEffect(()=>{
+  // The reader is handed over as the form is drawn (a layout effect), not after it has been painted: a Run or Continue
+  // pressed in the instant between the two would otherwise find the owner's placeholder reader and show its message
+  // ("Choose the paired measurements.", "Enter or select data.") beside a form that already shows the data.
+  useLayoutEffect(()=>{
     onChange(()=> longOnly&&!longLayout ? {layout:"columns"} : useSheet ? (noData ? noRows(()=>setNoDataPointed(n=>n+1)) : worksheetInput(source,selected,Number(first),Number(last),longLayout)) : table.input());
   },[useSheet,source,selected,first,last,noData,table,revision,byIdentifier,dataCol,idCols,blockCol,outcomeCols]);
   const apply=(change:()=>void)=>{try{if(loading)return;change();table.error='';setError('');refresh(n=>n+1);}catch(e){setError((e as Error).message);}};
@@ -129,7 +132,7 @@ function OptionFields({fields,value,setValue}:{fields:any[],value:any,setValue:(
 function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register}:{p:any,source:any,onSubmit:(v:any)=>void,onCancel:()=>void,initial:any,busy:boolean,embedded?:boolean,register?:(reader:()=>any)=>void}) {
   const initialValue=()=>initial??(p.kind==='options'?Object.fromEntries(p.options.map((o:any)=>[o.value,o.selected])):['fields','settings'].includes(p.kind)?p.initial??Object.fromEntries(p.fields.map((o:any)=>[o.name,o.defaultValue??''])):p.kind==='selectList'?(p.defaultValue??[]):p.defaultValue??(p.kind==='option'?p.options[0]?.value:'')??'');
   const [value,setValue]=useState<any>(initialValue),[error,setError]=useState(''); const gridValue=useRef<()=>any>(()=>{throw new Error('Enter or select data.');}); const resolving=useRef(false);
-  useEffect(()=>{register?.(()=>p.kind==='grid'?gridValue.current():value);},[value,p.kind,register]);
+  useLayoutEffect(()=>{register?.(()=>p.kind==='grid'?gridValue.current():value);},[value,p.kind,register]);
   const tutorKey=useRef(Symbol());
   useEffect(()=>{tutorInputs.set(tutorKey.current,()=>({prompt:p.prompt,name:p.name,kind:p.kind,value:p.kind==='grid'?gridValue.current():value}));return()=>{tutorInputs.delete(tutorKey.current);};},[p,value]);
   const Container=embedded?'div':'form';
@@ -188,7 +191,7 @@ function AnalysisForm({p,source,busy,initial,onSubmit,embedded=false,register}:{
     return {values:next,preview};
   };
   const latest=useRef({p,busy,onSubmit});latest.current={p,busy,onSubmit};
-  useEffect(()=>{register?.(()=>read());});
+  useLayoutEffect(()=>{register?.(()=>read());});
   useEffect(()=>()=>clearTimeout(timer.current),[]);
   async function submit(preview=false) {
     clearTimeout(timer.current);if(resolving.current||latest.current.busy)return;

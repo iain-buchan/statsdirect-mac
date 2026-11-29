@@ -289,7 +289,10 @@ import WebKit
         first.rPane!.editor.string="before <- c(312,242,340,388,296,254,391,402,290)\nafter <- c(300,201,232,312,220,256,328,330,231)"
         ai.shareScript.state = .on;ai.sharingChanged();if !v.aiSharing.accepted { ai.acknowledgement.performClick(nil) }
         ai.input.string="PEFR_CONTEXT";ai.sendButton.performClick(nil)
+        try check(ai.isBusy && !ai.copyCodeButton.isEnabled && !ai.openCodeButton.isEnabled,"while a reply is being written, Copy R code and Open R code are greyed, as on Windows")
         try await wait { (await text(ai)).contains("wilcox.test") }
+        // The conversation is drawn for the last time while its reply still counts as being written: the buttons return when it ends.
+        try await wait { !ai.isBusy && ai.copyCodeButton.isEnabled && ai.openCodeButton.isEnabled }
         let chat=ai.conversations[first.id]!,reply=chat.messages.last!,generation=chat.generation
         let board=NSPasteboard.general
         let saved=board.pasteboardItems?.map { item in item.types.reduce(into:[NSPasteboard.PasteboardType:Data]()){$0[$1]=item.data(forType:$1)} } ?? []

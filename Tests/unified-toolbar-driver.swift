@@ -196,8 +196,10 @@ import WebKit
                 return analyse?.textContent.trim()==='Analyse'&&r?.previousElementSibling===analyse&&external?.previousElementSibling===r&&
                     learn?.previousElementSibling===external&&ai?.previousElementSibling===learn&&help?.previousElementSibling===ai&&
                     learn.hasAttribute('data-group-start')&&help.hasAttribute('data-group-start')&&learn.textContent.trim()==='Learn'&&
+                    ai.textContent.trim()==='Assist'&&ai.title==='AI Assist'&&ai.querySelector('svg')&&
+                    help.textContent.trim()==='Help'&&help.title==='Worksheet help'&&help.querySelector('svg')&&
                     [r,external,learn,ai,help].every(b=>b.title===b.getAttribute('aria-label')&&b.title.length>0);})()
-            """) as? Bool == true,"worksheet groups Analyse, R and R+ before Learning, AI Assist and Help")
+            """) as? Bool == true,"worksheet groups Analyse, R and R+ before Learn, Assist and Help, with icons and full accessible names")
 
         let originalCount=v.documents.count
         try await click(grid,"analyse")
@@ -432,7 +434,82 @@ import WebKit
         let selectionAfterHelp=try await js(grid,selected) as? Bool == true
         try check(v.active === grid && v.documents.count == originalCount && selectionAfterHelp,"worksheet Help reuses the existing dock without creating a document or changing the selection")
         v.helpPane.hide();v.window.contentView!.layoutSubtreeIfNeeded()
+        try await worksheetHelpAndAssist(v, grid: grid, js: js)
+        try check(try await js(grid,selected) as? Bool == true && v.active === grid && v.documents.count == originalCount,
+                  "using Assist and Help preserves the active worksheet and selection")
         try await worksheetRTools(v, grid: grid, js: js, click: click, selected: selected)
+    }
+
+    @MainActor static func worksheetHelpAndAssist(_ v: Viewer, grid: Document,
+        js: (Document, String) async throws -> Any?) async throws {
+        func press(_ code: UInt16, _ characters: String) {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.window.windowNumber,
+                    context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                    isARepeat: false, keyCode: code)!
+                v.window.sendEvent(event)
+            }
+        }
+        func activate(_ id: String) async throws {
+            v.window.makeFirstResponder(grid.web)
+            try await wait("Keyboard focus did not reach " + id) {
+                (try? await js(grid,"document.querySelector('[data-command=\(id)]').focus(); document.hasFocus() && document.activeElement.dataset.command === '\(id)'")) as? Bool == true
+            }
+            press(49, " ")
+        }
+        func narrow() async throws {
+            // Resize without a focused toolbar button. The toolbar deliberately keeps focused controls where they are.
+            _ = try await js(grid,"""
+                if (!document.getElementById('grid-more-tools').hidden) document.querySelector('[data-command=more]').click();
+                document.activeElement?.blur();
+                """)
+            v.helpLibrary()
+            v.workspaceSplit.setPosition(330, ofDividerAt: 0)
+            v.window.contentView!.layoutSubtreeIfNeeded()
+            try await wait("Assist and Help did not move into worksheet More") {
+                (try? await js(grid,"['worksheetAI','worksheetHelp'].every(id => document.querySelector('#grid-more-tools [data-command='+id+']'))")) as? Bool == true
+            }
+        }
+        try await activate("worksheetAI")
+        try await wait("Space on Assist did not open AI Assist") { v.worksheetAI?.visible == true && v.worksheetAI?.workbookID == grid.id }
+        try check(true,"the wide worksheet's Assist button opens the active worksheet's AI pane by keyboard")
+        v.worksheetAI?.hide()
+
+        try await narrow()
+        try await activate("more")
+        try await wait("Keyboard activation did not open worksheet More") {
+            (try? await js(grid,"!document.getElementById('grid-more-tools').hidden")) as? Bool == true
+        }
+        try check(try await js(grid,"""
+            (() => {
+                const menu = document.getElementById('grid-more-tools');
+                return [['worksheetAI','Assist','AI Assist'],['worksheetHelp','Help','Worksheet help']].every(([id,text,name]) => {
+                    const button = menu.querySelector('[data-command='+id+']');
+                    const frame = button?.getBoundingClientRect(), bounds = menu.getBoundingClientRect();
+                    return button?.textContent.trim() === text && button.title === name && button.getAttribute('aria-label') === name
+                        && frame.width >= button.scrollWidth && frame.left >= bounds.left && frame.right <= bounds.right;
+                });
+            })()
+            """) as? Bool == true,"worksheet More shows the complete Assist and Help labels and retains their full accessible names")
+        press(53, "\u{1b}")
+        try await wait("Escape did not close the worksheet More menu and restore focus") {
+            (try? await js(grid,"document.getElementById('grid-more-tools').hidden && document.activeElement.dataset.command === 'more'")) as? Bool == true
+        }
+        try check(true,"Escape closes worksheet More and returns keyboard focus")
+        try await activate("more")
+        try await wait { (try? await js(grid,"!document.getElementById('grid-more-tools').hidden")) as? Bool == true }
+        try await activate("worksheetAI")
+        try await wait("Assist in More did not open its native pane") { v.worksheetAI?.visible == true && v.worksheetAI?.workbookID == grid.id }
+        v.worksheetAI?.hide()
+        try await narrow()
+        try await activate("more")
+        try await wait { (try? await js(grid,"!document.getElementById('grid-more-tools').hidden")) as? Bool == true }
+        try await activate("worksheetHelp")
+        try await wait("Help in More did not open the worksheet topic") { v.helpPane.visible && v.helpPane.web.url?.path == "/basics/worksheet.htm" }
+        try check(true,"the narrow worksheet's Assist and Help buttons work from More by keyboard")
+        v.helpPane.hide()
+        v.window.contentView!.layoutSubtreeIfNeeded()
     }
 
     @MainActor static func worksheetRTools(_ v: Viewer, grid: Document,

@@ -384,8 +384,8 @@ function App() {
     {id:'worksheetR',label:'Open in StatsDirect R',icon:'r',priority:25,run:()=>native('worksheetR',{external:false})},
     {id:'worksheetRPlus',label:'Open in R or RStudio',icon:'rPlus',priority:25,run:()=>native('worksheetR',{external:true})},
     {id:'worksheetLearn',label:'Learning',text:'Learn',icon:'learn',priority:35,group:true,run:()=>native('worksheetLearn')},
-    {id:'worksheetAI',label:'AI Assist',icon:'ai',priority:35,run:()=>native('worksheetAI')},
-    {id:'worksheetHelp',label:'Worksheet help',icon:'help',priority:25,group:true,run:()=>native('worksheetHelp')}
+    {id:'worksheetAI',label:'AI Assist',text:'Assist',icon:'ai',priority:35,run:()=>native('worksheetAI')},
+    {id:'worksheetHelp',label:'Worksheet help',text:'Help',icon:'help',priority:25,group:true,run:()=>native('worksheetHelp')}
   ]} moreActions={[
     {id:'addRows',label:'Add 100 rows',icon:'addRows',priority:60,disabled:store.rows>=MAX_ROWS,run:()=>attempt(()=>{if(store.apply([],Math.min(MAX_ROWS,store.rows+100)))changed();})},
     {id:'addColumn',label:'Add column',icon:'addColumn',priority:60,disabled:store.columns.length>=MAX_COLS,run:()=>attempt(()=>{if(store.apply([],store.rows,store.columns.length+1))changed();})}

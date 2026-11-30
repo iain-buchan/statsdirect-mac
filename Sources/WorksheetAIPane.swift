@@ -403,8 +403,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private let changeSample = NSButton(title: "Change sample choice", target: nil, action: nil)
     private let changeDesign = NSButton(title: "Change design", target: nil, action: nil)
     private let offerPanel = NSStackView()
-    private let nativeOffer = NSStackView()
-    private let nativeActions = NSStackView()
+    private let paneStack = NSStackView()
+    private var nativeActionWidths: [NSLayoutConstraint] = []
     private var nativeActionFallback = false
     private var inlineButtons: [String: (token: String, button: NSButton)] = [:]
     private let openCode = NSButton(title: "Open in R", target: nil, action: nil)
@@ -585,19 +585,12 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         conversationHint.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-conversation-hint")
         conversationHint.font = notice.font
         conversationHint.textColor = .secondaryLabelColor
-        for (surface, parts) in [(nativeOffer, [offerPanel]), (nativeActions, [guidance, methods])] {
-            surface.orientation = .vertical
-            surface.alignment = .leading
-            surface.detachesHiddenViews = true
-            surface.isHidden = true
-            for part in parts {
-                surface.addArrangedSubview(part)
-                part.widthAnchor.constraint(equalTo: surface.widthAnchor).isActive = true
-            }
-        }
         let history = transcript.view
-        let stack = NSStackView(views: [header, workbookLabel, selectionLabel, nativeOffer, connection, sharingButton, sharingPanel,
-                                       conversationHint, composer, actions, notice, history, nativeActions, openCode])
+        let stack = paneStack
+        for part in [header, workbookLabel, selectionLabel, connection, sharingButton, sharingPanel,
+                     conversationHint, composer, actions, notice, history, openCode] {
+            stack.addArrangedSubview(part)
+        }
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 7
@@ -620,7 +613,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                                                name: NSView.frameDidChangeNotification, object: content)
         scroller.documentView = content
         view.addSubview(scroller)
-        for item in [header, workbookLabel, selectionLabel, nativeOffer, sharingPanel, conversationHint, composer, notice, history, nativeActions] {
+        for item in [header, workbookLabel, selectionLabel, sharingPanel, conversationHint, composer, notice, history] {
             item.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         warning.widthAnchor.constraint(equalTo: sharingPanel.widthAnchor).isActive = true
@@ -1517,14 +1510,27 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     func setNativeActionFallback(_ shown: Bool) {
         guard nativeActionFallback != shown else { return }
         nativeActionFallback = shown
-        updateFallbackLayout()
+        let parts = [(offerPanel, connection as NSView), (guidance, openCode as NSView), (methods, openCode as NSView)]
+        if shown {
+            paneStack.detachesHiddenViews = false
+            defer { paneStack.detachesHiddenViews = true }
+            for (part, before) in parts {
+                guard let index = paneStack.arrangedSubviews.firstIndex(of: before) else { continue }
+                paneStack.insertArrangedSubview(part, at: index)
+                let width = part.widthAnchor.constraint(equalTo: paneStack.widthAnchor)
+                width.isActive = true
+                nativeActionWidths.append(width)
+            }
+        } else {
+            NSLayoutConstraint.deactivate(nativeActionWidths)
+            nativeActionWidths.removeAll()
+            for (part, _) in parts {
+                paneStack.removeArrangedSubview(part)
+                part.removeFromSuperview()
+            }
+        }
         linkKeyViews()
         refreshInlineActions()
-    }
-
-    private func updateFallbackLayout() {
-        nativeOffer.isHidden = !nativeActionFallback || offerPanel.isHidden
-        nativeActions.isHidden = !nativeActionFallback || (guidance.isHidden && methods.isHidden)
     }
 
     private func refreshInlineActions() {
@@ -1586,7 +1592,6 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     /// One card at a time, as on Windows, and none while a reply runs or a method waits for confirmation.
     private func renderGuidance(refreshTranscript: Bool = true) {
         defer {
-            updateFallbackLayout()
             linkKeyViews()
             if refreshTranscript { refreshInlineActions() }
         }

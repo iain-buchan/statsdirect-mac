@@ -25,9 +25,9 @@
     mod
   ));
 
-  // ../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/lib/core.js
+  // Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/lib/core.js
   var require_core = __commonJS({
-    "../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/lib/core.js"(exports, module) {
+    "Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/lib/core.js"(exports, module) {
       function deepFreeze(obj) {
         if (obj instanceof Map) {
           obj.clear = obj.delete = obj.set = function() {
@@ -1579,7 +1579,7 @@
     }
   });
 
-  // ../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/marked@4.3.0/node_modules/marked/lib/marked.esm.js
+  // Learn/node_modules/.pnpm/marked@4.3.0/node_modules/marked/lib/marked.esm.js
   function getDefaults() {
     return {
       async: false,
@@ -3741,7 +3741,7 @@ ${content}</tr>
   var parser = Parser.parse;
   var lexer = Lexer.lex;
 
-  // ../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/dompurify@3.4.17/node_modules/dompurify/dist/purify.es.mjs
+  // Learn/node_modules/.pnpm/dompurify@3.4.17/node_modules/dompurify/dist/purify.es.mjs
   function _OverloadYield(e, d) {
     this.v = e, this.k = d;
   }
@@ -5798,7 +5798,7 @@ ${content}</tr>
   }
   var purify_default = createDOMPurify();
 
-  // ../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/katex@0.19.0/node_modules/katex/dist/katex.mjs
+  // Learn/node_modules/.pnpm/katex@0.19.0/node_modules/katex/dist/katex.mjs
   var ParseError = class _ParseError extends Error {
     // The underlying error message without any context added.
     constructor(message, token) {
@@ -20006,11 +20006,11 @@ ${content}</tr>
     __domTree
   };
 
-  // ../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/es/core.js
+  // Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/es/core.js
   var import_core = __toESM(require_core(), 1);
   var core_default = import_core.default;
 
-  // ../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/es/languages/r.js
+  // Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/es/languages/r.js
   function r(hljs) {
     const regex = hljs.regex;
     const IDENT_RE = /(?:(?:[a-zA-Z]|\.[._a-zA-Z])[._a-zA-Z0-9]*)|\.(?!\d)/;

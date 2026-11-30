@@ -2492,12 +2492,15 @@ extension WorksheetAIHarness {
                   && pane.sharingButton.title == publicTitle && !shown(warning) && label("worksheet-ai-notice").isEmpty,
                   "the verified example starts shared with the public workbook wording in the sharing control")
         pane.sharingButton.performClick(nil)
-        viewer.window.contentView?.layoutSubtreeIfNeeded()
+        try await wait("The Example sharing controls did not expand") {
+            viewer.window.contentView?.layoutSubtreeIfNeeded()
+            return pane.share.window != nil && pane.confirm.window != nil
+                && !pane.share.isHiddenOrHasHiddenAncestor && !pane.confirm.isHiddenOrHasHiddenAncestor
+        }
         let titles = views(NSButton.self, in: pane.view).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.title)
-        let labels = views(NSTextField.self, in: pane.view).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
+        let labels = paneTexts(in: pane.view).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
         let transcript = await text(pane)
-        try check((titles + labels).filter { $0 == publicTitle }.count == 1 && !transcript.contains(publicTitle)
-                  && !pane.share.isHiddenOrHasHiddenAncestor && !pane.confirm.isHiddenOrHasHiddenAncestor && !shown(warning),
+        try check((titles + labels).filter { $0 == publicTitle }.count == 1 && !transcript.contains(publicTitle) && !shown(warning),
                   "the expanded Example sharing controls show the wording once and omit the ordinary warning")
         pane.share.performClick(nil)
         try check(pane.share.state == .off && pane.sendButton.title == "Send without workbook"

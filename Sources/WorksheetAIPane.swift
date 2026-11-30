@@ -395,6 +395,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private let workbookLabel = NSTextField(wrappingLabelWithString: "")
     let sharingButton = NSButton(title: "Sharing options", target: nil, action: nil)
     private let sharingPanel = NSStackView()
+    private let sharingWarning = NSTextField(wrappingLabelWithString: "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text.")
     private let conversationHint = NSTextField(wrappingLabelWithString: "")
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let methods = NSStackView()
@@ -485,10 +486,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         selectionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         selectionLabel.textColor = .secondaryLabelColor
         selectionLabel.isHidden = true
-        let warning = NSTextField(wrappingLabelWithString: "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text.")
+        sharingWarning.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-sharing-warning")
         for box in [share, confirm, questionOnly] { box.wrapsTitle = true }
-        warning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        for control in [warning, share, confirm, questionOnly] { sharingPanel.addArrangedSubview(control) }
+        sharingWarning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        for control in [sharingWarning, share, confirm, questionOnly] { sharingPanel.addArrangedSubview(control) }
+        sharingButton.imagePosition = .imageTrailing
         sharingPanel.orientation = .vertical
         sharingPanel.alignment = .leading
         sharingPanel.spacing = 5
@@ -619,7 +621,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         for item in [header, workbookLabel, selectionLabel, sharingPanel, conversationHint, composer, notice, history] {
             item.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
-        warning.widthAnchor.constraint(equalTo: sharingPanel.widthAnchor).isActive = true
+        sharingWarning.widthAnchor.constraint(equalTo: sharingPanel.widthAnchor).isActive = true
         let clip = scroller.contentView
         let fill = content.heightAnchor.constraint(equalTo: clip.heightAnchor)
         fill.priority = NSLayoutConstraint.Priority(rawValue: NSLayoutConstraint.Priority.defaultLow.rawValue + 1)
@@ -642,7 +644,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             composer.heightAnchor.constraint(equalToConstant: 68),
             history.heightAnchor.constraint(greaterThanOrEqualToConstant: 90)
         ])
-        for item in [workbookLabel, selectionLabel, warning, offerLabel, offerDetails, conversationHint, notice] {
+        for item in [workbookLabel, selectionLabel, sharingWarning, offerLabel, offerDetails, conversationHint, notice] {
             item.setContentCompressionResistancePriority(.required, for: .vertical)
         }
         history.setContentHuggingPriority(.defaultLow, for: .vertical)
@@ -740,7 +742,6 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 chat.share = true
                 chat.confirmed = true
                 chat.exampleShared = true
-                opening = Self.exampleSharedNotice
             }
             conversations[id] = chat
         }
@@ -772,7 +773,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
 
     /// The grid page reported a new selection, an edit, a load, a sheet switch or a change of "First row has column
     /// names" (GridHost "aiWorksheet").
-    static let exampleSharedNotice = "The example workbook is shared, because it holds example data only."
+    static let publicExampleSharingTitle = "Sharing the public Example workbook"
     static let exampleChangedNotice = "The example workbook has changed, so its sharing is off. Check its data and confirm sharing again."
 
     /// Ends the automatic sharing of an example workbook that is no longer as distributed, as Windows' ReviewExampleSharing
@@ -815,7 +816,6 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         chat.exampleShared = true
         guard doc.id == workbookID else { return }
         expanded = false
-        showNotice(Self.exampleSharedNotice)
         updateControls()
     }
 
@@ -1061,7 +1061,6 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         chat.confirmed = chat.share && confirm.state == .on
         chat.sendCurrentQuestionOnly = questionOnly.state == .on
         if chat.confirmed { expanded = false }
-        if notice.stringValue == Self.exampleSharedNotice { showNotice("") }
         // A clarification belongs to the scope in which it was asked.
         if chat.scope != previousScope, clarification?.workbookID == workbookID {
             clarification = nil
@@ -1124,9 +1123,17 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         conversationHint.stringValue = scope == .questionOnly
             ? "Include the full question each time. Earlier messages aren’t sent."
             : "Your question and recent chat are sent. Workbook data stays on this Mac."
-        sharingButton.title = expanded ? "Sharing for this workbook ▾"
-            : chat?.confirmed == true ? "Sharing: this workbook ▸"
-            : scope == .questionOnly ? "Question only · Sharing options ▸" : "Chat only · Sharing options ▸"
+        let sharesPublicExample = !disabled && scope == .workbook && workbook?.isDistributedExample == true
+        sharingWarning.isHidden = sharesPublicExample
+        if sharesPublicExample {
+            sharingButton.title = Self.publicExampleSharingTitle
+            sharingButton.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+        } else {
+            sharingButton.image = nil
+            sharingButton.title = expanded ? "Sharing for this workbook ▾"
+                : chat?.confirmed == true ? "Sharing: this workbook ▸"
+                : scope == .questionOnly ? "Question only · Sharing options ▸" : "Chat only · Sharing options ▸"
+        }
         if disabled { connection.title = "AI disabled by policy" }
         else if waitingForChatGPT { connection.title = "Connecting to ChatGPT…" }
         else { connection.title = tutor.account != nil ? "ChatGPT connection…" : "Use my ChatGPT" }

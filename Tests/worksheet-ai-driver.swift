@@ -128,7 +128,8 @@ import WebKit
             return
         }
         h.pane.setNativeActionFallback(true)
-        if CommandLine.arguments.contains("--report-r-only") {
+        let arguments = CommandLine.arguments
+        if arguments.contains("--report-r-only") || arguments.contains("--public-sharing-only") {
             guard let previous = viewer.active else {
                 throw ChatGPTTutor.Failure(message: "The startup worksheet is unavailable")
             }
@@ -137,7 +138,20 @@ import WebKit
             try await h.wait("AI Assist did not reopen for the report check") {
                 h.pane.visible && h.pane.workbookID == previous.id
             }
-            try await h.reportResults(previous, pairedROnly: true)
+            if arguments.contains("--public-sharing-only") {
+                let example = try await h.openSharedExample()
+                try await h.checkPublicExampleSharing(example)
+                let edited = try await h.openSharedExample()
+                try await h.grid(edited, "statsDirectGrid.setCellText({col:0,row:1,text:'723'})")
+                try await h.wait("The edited example did not return to its ordinary warning") {
+                    !edited.isDistributedExample && h.pane.share.state == .off && h.pane.confirm.state == .off
+                        && h.pane.sharingButton.title == "Sharing for this workbook ▾" && h.shown("worksheet-ai-sharing-warning")
+                        && h.label("worksheet-ai-notice") == WorksheetAIPane.exampleChangedNotice
+                }
+                try check(true, "editing the example withdraws approval and restores the ordinary warning")
+            } else {
+                try await h.reportResults(previous, pairedROnly: true)
+            }
             return
         }
         let (first, second) = try await h.sharedReads()
@@ -1167,14 +1181,15 @@ extension WorksheetAIHarness {
         try await wait("AI Assist did not return to the worksheet") { pane.workbookID == workbook.id && viewer.active === workbook }
         pane.sharingButton.performClick(nil)
         let warning = "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text."
-        try await wait("The expanded sharing options did not show the sharing warning") {
-            paneTexts(in: pane.view).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == warning }
-        }
-        try check(!paneTexts(in: pane.view).contains { $0.stringValue.contains("report in front") || $0.stringValue.contains("With sharing confirmed, AI Assist") },
-                  "the sharing warning ends at identifying free text: StatsDirect asks about a report when it is needed, so the notice has no sentence about reports")
+        try await wait("The expanded example sharing options are unavailable") { !pane.confirm.isHiddenOrHasHiddenAncestor }
+        try check(pane.sharingButton.title == "Sharing the public Example workbook" && !shown("worksheet-ai-sharing-warning"),
+                  "the approved example uses the brief sharing wording while report approval remains separate")
         pane.confirm.performClick(nil)
         try check(pane.share.state == .on && pane.confirm.state == .off && !pane.sendButton.isEnabled,
                   "clearing example confirmation requires the user's approval before sending")
+        try await wait("Clearing confirmation did not restore the ordinary warning") {
+            paneTexts(in: pane.view).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == warning }
+        }
         pane.confirm.performClick(nil)
         try check(pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled,
                   "reselecting the confirmation makes the example's sharing the user's own")
@@ -2418,16 +2433,38 @@ extension WorksheetAIHarness {
         try await wait("AI Assist did not reopen on workbook A") { pane.visible && pane.workbookID == first.id }
     }
 
-    func conversationMethodSelection(_ example: Document) async throws {
-        try await select(example, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+    func checkPublicExampleSharing(_ example: Document) async throws {
+        let publicTitle = "Sharing the public Example workbook"
+        let warning = "worksheet-ai-sharing-warning"
         try check(example.isDistributedExample && pane.share.state == .on && pane.confirm.state == .on
                   && pane.share.title == "Share open workbook data (test.xlsx)" && pane.sendButton.title == "Send with selected context"
-                  && label("worksheet-ai-notice") == WorksheetAIPane.exampleSharedNotice,
-                  "the example workbook as distributed starts shared and confirmed, and AI Assist says why")
+                  && pane.sharingButton.title == publicTitle && !shown(warning) && label("worksheet-ai-notice").isEmpty,
+                  "the verified example starts shared with the public workbook wording in the sharing control")
+        pane.sharingButton.performClick(nil)
+        viewer.window.contentView?.layoutSubtreeIfNeeded()
+        let titles = views(NSButton.self, in: pane.view).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.title)
+        let labels = views(NSTextField.self, in: pane.view).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
+        let transcript = await text(pane)
+        try check((titles + labels).filter { $0 == publicTitle }.count == 1 && !transcript.contains(publicTitle)
+                  && !pane.share.isHiddenOrHasHiddenAncestor && !pane.confirm.isHiddenOrHasHiddenAncestor && !shown(warning),
+                  "the expanded Example sharing controls show the wording once and omit the ordinary warning")
         pane.share.performClick(nil)
         try check(pane.share.state == .off && pane.sendButton.title == "Send without workbook"
-                  && label("worksheet-ai-notice").isEmpty,
-                  "turning sharing off clears the example notice and keeps the worksheet chat without workbook context")
+                  && pane.sharingButton.title == "Sharing for this workbook ▾" && shown(warning) && label("worksheet-ai-notice").isEmpty,
+                  "turning sharing off returns the ordinary disclosure and worksheet warning")
+        pane.share.performClick(nil)
+        try check(pane.confirm.state == .off && pane.sharingButton.title != publicTitle && shown(warning) && !pane.sendButton.isEnabled,
+                  "the Example shows the ordinary warning while explicit sharing awaits confirmation")
+        pane.confirm.performClick(nil)
+        try check(pane.sharingButton.title == publicTitle && pane.confirm.state == .on && pane.sendButton.isEnabled,
+                  "manual approval for the unchanged Example restores the public workbook wording")
+        pane.sharingButton.performClick(nil)
+        pane.share.performClick(nil)
+    }
+
+    func conversationMethodSelection(_ example: Document) async throws {
+        try await select(example, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        try await checkPublicExampleSharing(example)
         // From here the example's own names are private: the chat that follows carries its conversation, and none of them.
         try JSONSerialization.data(withJSONObject: ["PEFR Before", "PEFR After", "test.xlsx", "Local check found"]).write(to: storage.appendingPathComponent("private.json"))
         try await select(example, "selectCells({x:0,y:1,width:1,height:2})", "Selection: Parametric!A2:A3")
@@ -3179,13 +3216,15 @@ extension WorksheetAIHarness {
         }
         let copy = viewer.active!
         try check(!copy.isDistributedExample && pane.share.state == .off && pane.confirm.state == .off
-                  && pane.sendButton.title == "Send without workbook",
-                  "normal Open never approves a byte-identical example under a different filename")
+                  && pane.sendButton.title == "Send without workbook"
+                  && pane.sharingButton.title != "Sharing the public Example workbook" && shown("worksheet-ai-sharing-warning"),
+                  "normal Open never approves or applies the Example wording to a byte-identical copy")
         try await exampleQuestion("EXAMPLE_RENAMED_COPY", privateTexts: [copyFile.lastPathComponent, "PEFR Before", "PEFR After"])
 
         let fresh = try await openSharedExample()
         button("New conversation")?.performClick(nil)
-        try check(label("worksheet-ai-notice").isEmpty, "New conversation clears the example sharing notice")
+        try check(label("worksheet-ai-notice").isEmpty && pane.sharingButton.title != "Sharing the public Example workbook"
+                  && shown("worksheet-ai-sharing-warning"), "New conversation returns the ordinary warning and sharing wording")
         viewer.tabs.selectTabViewItem(copy.item)
         try await wait("AI Assist did not return to the unshared copy") { pane.workbookID == copy.id }
         viewer.tabs.selectTabViewItem(fresh.item)
@@ -3218,8 +3257,9 @@ extension WorksheetAIHarness {
             !edited.isDistributedExample && pane.share.state == .off && pane.confirm.state == .off
                 && label("worksheet-ai-notice") == WorksheetAIPane.exampleChangedNotice
         }
-        try check(pane.sendButton.title == "Send question only",
-                  "editing the shared example withdraws confirmation and keeps earlier shared messages behind")
+        try check(pane.sendButton.title == "Send question only"
+                  && pane.sharingButton.title != "Sharing the public Example workbook" && shown("worksheet-ai-sharing-warning"),
+                  "editing the shared example restores the ordinary warning and keeps earlier shared messages behind")
         try await examplePageRejectsPrematureRead(automaticContext, workbook: edited, before: exampleVersion)
         try await exampleQuestion("EXAMPLE_AFTER_CHANGE", privateTexts: ["test.xlsx", changed, "PEFR Before"])
         try testExampleShareNeedsConfirmation()
@@ -3252,7 +3292,7 @@ extension WorksheetAIHarness {
         }
         let doc = viewer.active!
         try check(doc.isDistributedExample && pane.sendButton.title == "Send with selected context"
-                  && label("worksheet-ai-notice") == WorksheetAIPane.exampleSharedNotice
+                  && pane.sharingButton.title == "Sharing the public Example workbook" && label("worksheet-ai-notice").isEmpty
                   && !viewer.aiSharing.accepts([doc.id]),
                   "the verified example opened through the Help action starts shared only in its worksheet conversation")
         return doc
@@ -3310,7 +3350,8 @@ extension WorksheetAIHarness {
                   && !pane.isBusy && requestLines().count == before && pane.input.string == "EXAMPLE_SHARE_WITHOUT_CONFIRMATION",
                   "checking Share after an edit sends neither the question nor cells until the user confirms")
         pane.confirm.performClick(nil)
-        try check(pane.confirm.state == .on && pane.sendButton.isEnabled && pane.sendButton.title == "Send with selected context",
+        try check(pane.confirm.state == .on && pane.sendButton.isEnabled && pane.sendButton.title == "Send with selected context"
+                  && pane.sharingButton.title == "Sharing: this workbook ▸",
                   "explicit confirmation can share the edited example as an ordinary workbook")
         pane.share.performClick(nil)
     }
@@ -3321,7 +3362,8 @@ extension WorksheetAIHarness {
             !doc.fileBusy && doc.openedFileURL == destination
         }
         try check(FileManager.default.fileExists(atPath: destination.path) && !doc.isDistributedExample
-                  && pane.share.state == .off && pane.confirm.state == .off,
+                  && pane.share.state == .off && pane.confirm.state == .off
+                  && pane.sharingButton.title != "Sharing the public Example workbook" && shown("worksheet-ai-sharing-warning"),
                   "a successful Save As under a private filename withdraws automatic example sharing")
     }
 

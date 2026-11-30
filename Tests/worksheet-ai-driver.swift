@@ -128,6 +128,18 @@ import WebKit
             return
         }
         h.pane.setNativeActionFallback(true)
+        if CommandLine.arguments.contains("--report-r-only") {
+            guard let previous = viewer.active else {
+                throw ChatGPTTutor.Failure(message: "The startup worksheet is unavailable")
+            }
+            try Data("{}".utf8).write(to: storage.appendingPathComponent("workbooks.json"))
+            try await h.toolbar(previous, "worksheetAI")
+            try await h.wait("AI Assist did not reopen for the report check") {
+                h.pane.visible && h.pane.workbookID == previous.id
+            }
+            try await h.reportResults(previous, pairedROnly: true)
+            return
+        }
         let (first, second) = try await h.sharedReads()
         try await h.methodPicker(first, second)
         let report = try await h.followsWorkbooks(first, second)
@@ -1053,12 +1065,14 @@ import WebKit
 }
 
 extension WorksheetAIHarness {
-    func reportResults(_ previous: Document) async throws {
+    func reportResults(_ previous: Document, pairedROnly: Bool = false) async throws {
         let workbook = try await openSharedExample()
         var fixtures = [workbook]
         defer {
-            for doc in fixtures.reversed() where viewer.documents.contains(where: { $0 === doc }) { viewer.remove(doc) }
-            viewer.tabs.selectTabViewItem(previous.item)
+            if !pairedROnly {
+                for doc in fixtures.reversed() where viewer.documents.contains(where: { $0 === doc }) { viewer.remove(doc) }
+                viewer.tabs.selectTabViewItem(previous.item)
+            }
         }
         let decoy = viewer.makeReport()
         // The reports' titles are marked: StatsDirect's question names the report on its card, and no request may carry it.
@@ -1198,16 +1212,30 @@ extension WorksheetAIHarness {
             throw ChatGPTTutor.Failure(message: "Worksheet report interpretation could not open the native paired t test.")
         }
         fixtures.append(operation)
-        try await wait("The paired t test did not offer Run") {
-            (try? await operation.web.evaluateJavaScript("!!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')")) as? Bool == true
+        try await wait("The paired t test did not offer Run and Agreement analysis") {
+            (try? await operation.web.evaluateJavaScript("""
+                !!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')
+                  && !!document.querySelector('input[name=paired-agreement]:not(:disabled)')
+                """)) as? Bool == true
+        }
+        _ = try await operation.web.evaluateJavaScript("""
+            if (!document.querySelector('input[name=paired-agreement]').checked) {
+                document.querySelector('input[name=paired-agreement]').click();
+            }
+            true
+            """)
+        try await wait("Agreement analysis was not checked") {
+            (try? await operation.web.evaluateJavaScript("document.querySelector('input[name=paired-agreement]').checked")) as? Bool == true
         }
         _ = try await operation.web.evaluateJavaScript("document.querySelector('.paired-inputs button[type=submit]').click(); true")
         try await wait("The native paired t test did not append its result to the selected report") {
             operation.completedJobID != nil && report.reportEntries?.count == 6
         }
         try await waitForReport(report, entries: 6)
-        try check(report.reportEntries?.last?.body.contains("56.111111") == true && dataTraffic() == quiet,
-                  "running the native paired t test adds 56.111111 to the report without sending data to the provider")
+        let resultBody = report.reportEntries?.last?.body ?? ""
+        try check(resultBody.contains("56.111111") && resultBody.contains("123.090887") && resultBody.contains("<svg")
+                  && dataTraffic() == quiet,
+                  "running the native paired t test adds the mean difference and agreement chart to the report without sending data")
         viewer.updateReportText(report, id: older[3].id,
                                 html: "<p>Edited displayed statistic 44.5</p><p class='report-note'>PRIVATE_EMBEDDED_REPORT_NOTE</p>",
                                 refresh: true)
@@ -1221,6 +1249,51 @@ extension WorksheetAIHarness {
         try check((await text(pane)).contains("Yes, read the report.") && pane.clarification == nil
                   && !requestLines().joined(separator: "\n").contains("QZREPORTTITLE"),
                   "Yes sends “Yes, read the report.” and worksheet AI then reads the current native result and earlier visible results only, with bounded pages; the report's title is still not sent")
+
+        if pairedROnly { pane.setNativeActionFallback(false) }
+        start("REPORT_PAIRED_R")
+        try await awaitReply("Paired PEFR posterior and agreement in base R.")
+        let inlineMethodsAbsent = try await pane.transcript.web.evaluateJavaScript("""
+            !document.querySelector('#messages [data-worksheet-action=compare], #messages [data-worksheet-action=methods]')
+            """) as? Bool
+        try check(inlineMethodsAbsent == true && !shown("TPaired")
+                  && !shown("worksheet-ai-help-choose") && !shown("worksheet-ai-choose-method"),
+                  "the report follow-up shows its R explanation without a paired t test suggestion or repeated method starters")
+        let pairedReceipt = await lastReceipt()
+        try check(pairedReceipt.lines.count == 1 && pairedReceipt.lines[0].contains("A2:B10"),
+                  "the report follow-up reads both paired columns together and records their range")
+        _ = try await pane.transcript.web.evaluateJavaScript("""
+            (() => {
+              const reply = document.querySelector('article.assistant:last-of-type');
+              reply.querySelector('details[data-r-block]').open = true;
+              reply.querySelector('[data-code=r]').click();
+              return true;
+            })()
+            """)
+        try await wait("Open in R did not create a ready review tab for the paired analysis") {
+            guard let review = viewer.active, let console = review.rConsolePane, console.session.state == "ready" else { return false }
+            return !review.web.isLoading
+        }
+        let review = viewer.active!
+        fixtures.append(review)
+        let source = review.rConsolePane?.sourceText ?? ""
+        let datasetAssignment = source.split(separator: "\n").first { $0.hasPrefix(".statsdirect_data[[") }
+        let binding = datasetAssignment?.components(separatedBy: " <- ").first
+        try check(binding.map { source.contains("pefr <- " + $0) } == true
+                  && source.contains("c(312, 242, 340, 388, 296, 254, 391, 402, 290)")
+                  && source.contains("c(300, 201, 232, 312, 220, 256, 328, 330, 231)")
+                  && source.contains("before <- pefr[[\"column_0\"]]")
+                  && source.contains("after <- pefr[[\"column_1\"]]")
+                  && source.contains("difference <- before[keep] - after[keep]")
+                  && source.contains("agreement <- bias + qnorm")
+                  && !source.contains("install.packages") && !source.contains("BayesFactor")
+                  && review.rConsolePane?.hasWorkspace == false && pane.workbookID == workbook.id,
+                  "Open in R carries all nine frozen pairs, the posterior and Bland–Altman code, with no package dependency or execution")
+        // In the dedicated app, let normal shutdown close the freshly opened WebKit review.
+        if pairedROnly { return }
+        viewer.tabs.selectTabViewItem(report.item)
+        try await waitForReport(report, entries: 6)
+        viewer.remove(review)
 
         start("REPORT_SWITCH")
         try await wait("The provider did not hold the report read for a tab change") { pane.isBusy && exists("report-switch-ready") }
@@ -1408,6 +1481,14 @@ extension WorksheetAIHarness {
                   "Open in R creates an unexecuted review tab without retargeting the worksheet dock")
         viewer.remove(review)
         viewer.tabs.selectTabViewItem(second.item)
+        try check(!shown("worksheet-ai-help-choose") && !shown("worksheet-ai-choose-method"),
+                  "an ordinary reply leaves the worksheet conversation free of the opening method shortcuts")
+        button("New conversation")?.performClick(nil)
+        try await wait("New conversation did not restore the opening choices") {
+            shown("worksheet-ai-help-choose") && shown("worksheet-ai-choose-method")
+        }
+        pane.share.performClick(nil)
+        pane.confirm.performClick(nil)
         let count = viewer.documents.count
         _ = try await second.web.evaluateJavaScript("window.statsDirectGrid.editCommand('selectAll', '')")
         pane.chooseMethod.performClick(nil)
@@ -2796,9 +2877,10 @@ extension WorksheetAIHarness {
             return (await text(pane)).contains("Card staged before Stop.")
         }
         pane.stop()
-        try await wait("Stop did not end the card reply") { !pane.isBusy && shown("worksheet-ai-help-choose") }
+        try await wait("Stop did not end the card reply") { !pane.isBusy }
         let stoppedCard = await text(pane)
-        try check(pane.distribution == nil && stoppedCard.contains("[Reply stopped before completion.]"), "a card staged by a stopped reply is dropped")
+        try check(pane.distribution == nil && stoppedCard.contains("[Reply stopped before completion.]")
+                  && !shown("worksheet-ai-help-choose"), "Stop drops the pending card without repeating the opening shortcuts")
     }
 
     func cardsStayLocal(_ first: Document, _ cards: Document) async throws {
@@ -4258,8 +4340,7 @@ extension WorksheetAIHarness {
     /// and keep their card, question or offer, Continue's offer unconsumed; a card's answer or a question's answer clicked with the
     /// report in front is refused at once, before the page is asked. With the workbook in front again each is taken. A second
     /// Continue, or Change design, while Continue waits is dropped, as Windows retires the confirmation before it opens the method
-    /// (:393-397); Continue clears the notice (:441-445); and Help me choose a method brings the workbook forward before it sends,
-    /// as Windows' guide choice does (:323-330), so that its question is offered the card and the clarifying question.
+    /// (:393-397); Continue clears the notice (:441-445) and retires the opening method shortcuts.
     func heldPage(_ cards: Document) async throws {
         func notice() -> String { label("worksheet-ai-notice") }
         func toCards() async throws {
@@ -4426,31 +4507,10 @@ extension WorksheetAIHarness {
         viewer.remove(designRun)
         try await toCards()
 
-        // Help me choose a method with the report in front, in question-only mode, where the mock holds the question to that mode's
-        // checks: the workbook comes forward first, and the question is offered the card's tool, which needs the workbook in front, as
-        // Windows' guide choice sends with the grid active. Sharing is turned on again afterwards, confirmed, for the parts that follow.
-        pane.share.state = .on
-        pane.share.performClick(nil)
-        try check(pane.share.state == .off, "sharing is off for Help me choose a method")
         try await toReport(named)
-        try check(shown("worksheet-ai-help-choose"), "the general choices are shown with \(named.title) in front")
-        let starts = startedTools().count
-        let replies = (await text(pane)).components(separatedBy: "General guidance without workbook data.").count
-        pane.helpChoose.performClick(nil)
-        let forward = viewer.active === cards
-        try await wait("Help me choose a method was not answered") {
-            guard !pane.isBusy, startedTools().count > starts else { return false }
-            return (await text(pane)).components(separatedBy: "General guidance without workbook data.").count > replies
-        }
-        let guided = startedTools().last ?? []
-        try check(forward && guided == ["statsdirect_choose_worksheet_t_test"],
-                  "Help me choose a method with \(named.title) in front brings the workbook forward first, as Windows' guide choice does, so its question "
-                  + "is offered the card's tool: \(guided.sorted())")
-        pane.share.state = .off
-        pane.share.performClick(nil)
-        pane.confirm.state = .off
-        pane.confirm.performClick(nil)
-        try check(pane.share.state == .on && pane.confirm.state == .on, "sharing is on again, confirmed, for the card workbook")
+        try check(!shown("worksheet-ai-help-choose") && !shown("worksheet-ai-choose-method"),
+                  "after the method opens, its report has no repeated opening shortcuts")
+        try await toCards()
 
         // Confirmation on the independent card: the page held while it reads equal-size samples again.
         try await select(cards, "selectCells({x:0,y:0,width:2,height:13})", "Selection: Cards!A1:B13")

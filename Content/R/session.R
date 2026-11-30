@@ -14,7 +14,21 @@ local({
 local({
   args <- commandArgs(trailingOnly = TRUE)
   marker <- args[1L]
-  results_only <- identical(args[2L], "results-only")
+  results_only <- "results-only" %in% args[-1L]
+  prepare_packages <- "prepare-ai-packages" %in% args[-1L]
+  run_script <- function(path) {
+    if (!prepare_packages) return(source(path, local = .GlobalEnv, echo = !results_only, print.eval = TRUE))
+    this_script <- sub("^--file=", "", grep("^--file=", commandArgs(), value = TRUE)[[1L]])
+    helper <- file.path(dirname(this_script), "script-packages.R")
+    setup <- source(helper, local = new.env(parent = baseenv()))$value
+    expressions <- parse(file = path, keep.source = TRUE)
+    for (i in seq_along(expressions)) {
+      expr <- expressions[[i]]
+      if (is.call(expr)) expressions[[i]] <- as.call(list(quote(`{`), as.call(list(setup, expr)), expr))
+    }
+    # Keep the source references so source() still echoes the original script.
+    source(exprs = expressions, local = .GlobalEnv, echo = !results_only, print.eval = TRUE)
+  }
   if (!results_only) {
     cat(R.version.string, "\n", sep = "")
     cat("Working directory: ", getwd(), "\n", sep = "")
@@ -44,7 +58,7 @@ local({
     formals(automatic_device) <- formals(grDevices::pdf)
     options(device = automatic_device)
     devices_before <- grDevices::dev.list()
-    tryCatch(source(path, local = .GlobalEnv, echo = !results_only, print.eval = TRUE),
+    tryCatch(run_script(path),
       error = function(e) cat("Error: ", conditionMessage(e), "\n", sep = ""),
       interrupt = function(e) cat("Interrupted\n"))
     # Flush every device opened by this run, including explicitly named PDFs,

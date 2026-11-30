@@ -93,6 +93,8 @@ for line in sys.stdin:
     elif method == 'thread/start':
         assert params['ephemeral'] and params['approvalPolicy'] == 'never' and params['sandbox'] == 'read-only'
         assert "biostatistics tutor" in params['baseInstructions']
+        assert "Use base R or packages supplied with R" in params['baseInstructions']
+        assert "Avoid placeholder vectors such as c(...)" in params['baseInstructions']
         assert params['environments'] == []
         assert 'model' not in params and params['cwd'].endswith('/Workspace')
         if params.get('dynamicTools'):

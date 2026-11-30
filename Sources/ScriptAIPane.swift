@@ -370,7 +370,7 @@ import WebKit
         }
         do {
             let code=try ConversationRScript.build(chat.messages,messageIndex:index,blockIndex:block)
-            viewer.makeRScript(script:code,title:"AI suggestion",saved:false)
+            viewer.makeRScript(script:code,title:"AI suggestion",saved:false,prepareAIScriptPackages:true)
             viewer.status.stringValue="Review the source, earlier examples and suggested R code before choosing Run"
         } catch { showNotice(error.localizedDescription) }
     }
@@ -394,7 +394,7 @@ import WebKit
         }
         do {
             let code=try ConversationRScript.executionCode(chat.messages,messageIndex:index,blockIndex:block)
-            if session.submit(source:code,origin:"script") {
+            if session.submit(source:code,origin:"script",preparePackages:true) {
                 pane.showConsoleOutput()
                 showNotice("Running the suggestion in this R session…")
             } else { showNotice("R could not accept the suggestion. Check the console.") }

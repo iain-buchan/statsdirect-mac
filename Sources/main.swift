@@ -620,15 +620,18 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     @objc func newCSharpScript() { makeRScript(language: "CSharp") }
     @objc func newVBScript() { makeRScript(language: "VB") }
     @discardableResult func makeRScript(script: String = "", title: String? = nil, saved: Bool = false, language: String = "R",
-                                        allowReportOutput: Bool = false) -> Document {
+                                        allowReportOutput: Bool = false, prepareAIScriptPackages: Bool = false) -> Document {
         if language == "R", InteractiveRConsole.enabled {
-            return makeRConsole(script: script, title: title, saved: saved, startInScript: true, allowReportOutput: allowReportOutput)
+            let doc = makeRConsole(script: script, title: title, saved: saved, startInScript: true, allowReportOutput: allowReportOutput)
+            doc.rConsolePane?.prepareAIScriptPackages = prepareAIScriptPackages
+            return doc
         }
         var number = 1
         while documents.contains(where: { $0.kind == "r" && ($0.title == "R Script \(number)" || $0.title.hasPrefix("R Script \(number): ")) }) { number += 1 }
         let name = "R Script \(number)" + (title.map { ": " + $0 } ?? "")
         let doc = newDocument(kind: "r", title: name)
         let pane = RPane(script: script, saved: saved, allowReportOutput: allowReportOutput); pane.scriptName = name
+        pane.prepareAIScriptPackages = prepareAIScriptPackages
         doc.rPane = pane; doc.item.view = pane.view
         if allowReportOutput {
             pane.reportOutput = { [weak self, weak doc, weak pane] parts, generation, revision in

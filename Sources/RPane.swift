@@ -105,6 +105,7 @@ final class RPane: NSObject, NSTextViewDelegate {
     private var busy = false
     private var savedScript = ""
     var scriptFileName = "analysis.R"
+    var prepareAIScriptPackages = false
     private(set) var language = "R"
     private let languageButton = NSPopUpButton(frame: .zero, pullsDown: false)
     private let languageLabel = NSTextField(labelWithString: "R script · Variables persist between runs. Stop / Reset clears the session.")
@@ -323,6 +324,7 @@ final class RPane: NSObject, NSTextViewDelegate {
             let child = Process(), incoming = Pipe(), outgoing = Pipe()
             child.executableURL = URL(fileURLWithPath: executable); child.arguments = ["--vanilla", script.path, marker]
             if allowReportOutput { child.arguments?.append("results-only") }
+            if prepareAIScriptPackages { child.arguments?.append("prepare-ai-packages") }
             child.currentDirectoryURL = folder
             child.standardInput = incoming; child.standardOutput = outgoing; child.standardError = outgoing
             outgoing.fileHandleForReading.readabilityHandler = { [weak self] handle in

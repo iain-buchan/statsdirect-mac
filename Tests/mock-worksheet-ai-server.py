@@ -421,6 +421,8 @@ for line in sys.stdin:
             if tool["name"] == T_TEST:
                 assert tool == T_TEST_TOOL, tool
         instructions = params["baseInstructions"]
+        assert "Use base R or packages supplied with R" in instructions
+        assert "Avoid placeholder vectors such as c(...)" in instructions
         assert all(s in instructions for s in (CLARIFY, "but not column headings or cell values", "Never ask the user to paste",
                                                T_TEST + " without arguments to offer Same people or units and Separate groups")), instructions[:300]
         scope_text = {"workbook": "Workbook and conversation.", "conversation": "Conversation without workbook data.",

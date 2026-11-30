@@ -20,7 +20,7 @@ R_HOME = subprocess.check_output([R_BIN, 'RHOME'], text=True).strip()
 
 
 class Worker:
-    def __init__(self):
+    def __init__(self, bootstrap=ROOT / 'Content/R/console-bootstrap.R'):
         self.temp = tempfile.TemporaryDirectory(prefix='statsdirect-r-console-')
         self.root = Path(self.temp.name)
         self.input = self.root / 'input.fifo'
@@ -38,7 +38,7 @@ class Worker:
         self.process = subprocess.Popen([
             str(WORKER), '--r-home', R_HOME, '--input', str(self.input),
             '--events', str(self.events_file), '--workdir', str(self.data),
-            '--bootstrap', str(ROOT / 'Content/R/console-bootstrap.R'), '--session', self.session,
+            '--bootstrap', str(bootstrap), '--session', self.session,
         ], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.wait(lambda e: e.get('type') == 'state' and e.get('state') == 'ready')
 
@@ -72,16 +72,16 @@ class Worker:
             count = os.write(self.writer, packet)
             packet = packet[count:]
 
-    def begin(self, code, command=None):
+    def begin(self, code, command=None, operation='E'):
         if command is None:
             self.number += 1
             command = f'command-{self.number}'
         start = len(self.events)
-        self.send('E', command + '\n' + code)
+        self.send(operation, command + '\n' + code)
         return command, start
 
-    def execute(self, code):
-        command, start = self.begin(code)
+    def execute(self, code, operation='E'):
+        command, start = self.begin(code, operation=operation)
         done = self.wait(lambda e: e.get('type') == 'commandFinished' and e.get('commandId') == command, start)
         return done, ''.join(e.get('text', '') for e in self.events[start:] if e['type'] == 'output'), self.events[start:]
 
@@ -418,3 +418,28 @@ finally:
 
 check_abrupt_parent_exit()
 check_abrupt_parent_exit(during_input=True)
+
+# Verify the native source flag without contacting CRAN or changing a real
+# library. Use the real worker/evaluator with a recording setup closure.
+with tempfile.TemporaryDirectory(prefix='statsdirect-ai-r-worker-') as folder:
+    bootstrap = Path(folder) / 'console-bootstrap.R'
+    shutil.copyfile(ROOT / 'Content/R/console-bootstrap.R', bootstrap)
+    bootstrap.with_name('script-packages.R').write_text(
+        'function(expression) message("PACKAGE_PREPARE ", deparse1(substitute(expression)))\n')
+    worker = Worker(bootstrap)
+    try:
+        done, output, _ = worker.execute('cat("ORDINARY_INPUT\\n")')
+        check(done['status'] == 'ok' and 'ORDINARY_INPUT' in output and 'PACKAGE_PREPARE' not in output,
+              'normal input bypasses AI dependency preparation')
+        command, start = worker.begin('value <- (11', operation='P')
+        worker.wait(lambda e: e.get('type') == 'state' and e.get('state') == 'continuation', start)
+        worker.begin('+ 6)', command=command)
+        done = worker.wait(lambda e: e.get('type') == 'commandFinished' and e.get('commandId') == command, start)
+        output = ''.join(e.get('text', '') for e in worker.events[start:] if e['type'] == 'output')
+        check(done['status'] == 'ok' and 'PACKAGE_PREPARE value <- (11 + 6)' in output,
+              'AI dependency preparation waits for a complete parsed expression across continuation')
+        done, output, _ = worker.execute('print(value)')
+        check(done['status'] == 'ok' and '[1] 17' in output and 'PACKAGE_PREPARE' not in output,
+              'AI preparation preserves the workspace and is not applied to the next ordinary command')
+    finally:
+        worker.close()

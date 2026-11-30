@@ -25,9 +25,9 @@
     mod
   ));
 
-  // Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/lib/core.js
+  // ../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/lib/core.js
   var require_core = __commonJS({
-    "Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/lib/core.js"(exports, module) {
+    "../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/lib/core.js"(exports, module) {
       function deepFreeze(obj) {
         if (obj instanceof Map) {
           obj.clear = obj.delete = obj.set = function() {
@@ -1579,7 +1579,7 @@
     }
   });
 
-  // Learn/node_modules/.pnpm/marked@4.3.0/node_modules/marked/lib/marked.esm.js
+  // ../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/marked@4.3.0/node_modules/marked/lib/marked.esm.js
   function getDefaults() {
     return {
       async: false,
@@ -3741,7 +3741,7 @@ ${content}</tr>
   var parser = Parser.parse;
   var lexer = Lexer.lex;
 
-  // Learn/node_modules/.pnpm/dompurify@3.4.17/node_modules/dompurify/dist/purify.es.mjs
+  // ../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/dompurify@3.4.17/node_modules/dompurify/dist/purify.es.mjs
   function _OverloadYield(e, d) {
     this.v = e, this.k = d;
   }
@@ -5798,7 +5798,7 @@ ${content}</tr>
   }
   var purify_default = createDOMPurify();
 
-  // Learn/node_modules/.pnpm/katex@0.19.0/node_modules/katex/dist/katex.mjs
+  // ../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/katex@0.19.0/node_modules/katex/dist/katex.mjs
   var ParseError = class _ParseError extends Error {
     // The underlying error message without any context added.
     constructor(message, token) {
@@ -20006,11 +20006,11 @@ ${content}</tr>
     __domTree
   };
 
-  // Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/es/core.js
+  // ../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/es/core.js
   var import_core = __toESM(require_core(), 1);
   var core_default = import_core.default;
 
-  // Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/es/languages/r.js
+  // ../../../../Library/Application Support/Claude/scratch-workspaces/4cb5c5de-4f69-451f-9bac-e682075f39ae/c4fe9aa5-a78b-4285-bbb1-cafb2f453ced/scratch-2026-09-12-b8d8c1/statsdirect-mac/Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/es/languages/r.js
   function r(hljs) {
     const regex = hljs.regex;
     const IDENT_RE = /(?:(?:[a-zA-Z]|\.[._a-zA-Z])[._a-zA-Z0-9]*)|\.(?!\d)/;
@@ -20349,6 +20349,7 @@ ${content}</tr>
     return null;
   }
   var startersShown = false;
+  var actionsShown = false;
   function worksheetStarters(generation2) {
     const group = document.createElement("div");
     group.className = "worksheet-starters";
@@ -20365,11 +20366,58 @@ ${content}</tr>
     }
     return group;
   }
+  function worksheetActions(cards, generation2) {
+    const fragment = document.createDocumentFragment();
+    for (const card of cards) {
+      const group = document.createElement("section");
+      group.className = "worksheet-action";
+      group.dataset.worksheetAction = card.id;
+      group.dataset.token = card.token;
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", card.label);
+      for (const item of card.items) {
+        if (item.kind === "button") {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.id = item.id;
+          button.dataset.worksheetAction = item.id;
+          button.textContent = item.text;
+          if (item.help) {
+            button.title = item.help;
+            button.setAttribute("aria-description", item.help);
+          }
+          button.disabled = item.enabled !== true;
+          button.addEventListener("click", () => post({ action: "worksheetAction", generation: generation2, token: card.token, id: item.id }));
+          group.append(button);
+        } else if (item.kind === "text") {
+          const line = document.createElement("p");
+          line.className = "worksheet-action-text";
+          line.id = item.id;
+          line.textContent = item.text;
+          if (["heading", "secondary", "status"].includes(item.emphasis)) line.dataset.emphasis = item.emphasis;
+          group.append(line);
+        }
+      }
+      fragment.append(group);
+    }
+    return fragment;
+  }
+  function focusWorksheetAction(cardID, itemID) {
+    const buttons = [...messages.querySelectorAll("button[data-worksheet-action]:enabled")];
+    const target = buttons.find((button) => button.dataset.worksheetAction === itemID && button.closest("section[data-worksheet-action]").dataset.worksheetAction === cardID) ?? buttons.find((button) => button.closest("section[data-worksheet-action]").dataset.worksheetAction === cardID) ?? buttons[0];
+    if (!target) return false;
+    target.focus({ preventScroll: true });
+    return true;
+  }
   function render3(state) {
+    const newConversation = state.generation !== generation;
+    const focused = !newConversation ? messages.ownerDocument.activeElement?.closest("button[data-worksheet-action]") : null;
+    const focusedCard = focused?.closest("section[data-worksheet-action]")?.dataset.worksheetAction;
     const latestUser = state.messages.findLast((row) => row.role === "user")?.id ?? null;
     const reading = state.generation === generation && latestUser === lastUserID ? conversationReading(messages) : null;
     const selection = messages.ownerDocument.defaultView.getSelection();
-    if (reading && lastFollowedTop !== null && Math.abs(reading.top - lastFollowedTop) < 3 && (!selection || selection.isCollapsed)) reading.follow = true;
+    const hasSelection = selection && !selection.isCollapsed;
+    if (reading && lastFollowedTop !== null && Math.abs(reading.top - lastFollowedTop) < 3 && !hasSelection) reading.follow = true;
     lastUserID = latestUser;
     const expanded = state.generation === generation && state.collapseR ? new Set(Array.from(messages.querySelectorAll("details[data-r-block][open]"), (block2) => block2.dataset.rBlock)) : /* @__PURE__ */ new Set();
     const opened = state.generation === generation ? new Set(Array.from(messages.querySelectorAll("article>details[data-receipt][open]"), (block2) => block2.dataset.receipt)) : /* @__PURE__ */ new Set();
@@ -20429,14 +20477,21 @@ ${content}</tr>
       });
       if (row.pending) body.querySelectorAll("[data-code]").forEach((button) => button.disabled = true);
     }
+    fragment.append(worksheetActions(state.worksheetActions ?? [], state.generation));
     if (state.worksheetStarters) fragment.append(worksheetStarters(state.generation));
     messages.replaceChildren(fragment);
     restoreConversationReading(messages, reading);
-    if (state.worksheetStarters && !startersShown) messages.querySelector(".worksheet-starters")?.scrollIntoView({ block: "nearest" });
+    if (focusedCard !== void 0 && !hasSelection) focusWorksheetAction(focusedCard, focused.dataset.worksheetAction);
+    if (state.worksheetStarters && (!startersShown || state.revealWorksheetActions)) {
+      messages.querySelector(".worksheet-starters")?.scrollIntoView({ block: "nearest" });
+    } else if (state.worksheetActions?.length && (state.revealWorksheetActions || !state.messages.length && (newConversation || !actionsShown))) {
+      messages.querySelector(".worksheet-action")?.scrollIntoView({ block: "nearest" });
+    }
     startersShown = !!state.worksheetStarters;
+    actionsShown = !!state.worksheetActions?.length;
     lastFollowedTop = !reading || reading.follow ? Math.max(0, messages.scrollHeight - messages.clientHeight) : null;
   }
-  window.StatsDirectAIConversation = { render: render3, worksheetStarters };
+  window.StatsDirectAIConversation = { render: render3, worksheetStarters, worksheetActions, focusWorksheetAction };
   post({ action: "ready" });
 })();
 /*! Bundled license information:

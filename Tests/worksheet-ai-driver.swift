@@ -123,6 +123,11 @@ import WebKit
 
         let h = WorksheetAIHarness(viewer: viewer, directory: directory, storage: storage, root: root)
         try await h.startsWithSavedConnection()
+        if CommandLine.arguments.contains("--inline-worksheet-only") {
+            try await h.inlineWorksheetControls()
+            return
+        }
+        h.pane.setNativeActionFallback(true)
         let (first, second) = try await h.sharedReads()
         try await h.methodPicker(first, second)
         let report = try await h.followsWorkbooks(first, second)
@@ -2041,6 +2046,184 @@ extension WorksheetAIHarness {
             try check(size != "minimum" || viewer.window.frame.size == viewer.window.minSize,
                       "both starter buttons and all their text fit at \(size) width without overlap or horizontal scrolling")
         }
+    }
+
+    // Exercise the normal WebKit controls before selecting the native recovery controls for the existing suites.
+    func inlineWorksheetControls() async throws {
+        guard let original = viewer.active else {
+            throw ChatGPTTutor.Failure(message: "The startup worksheet was unavailable for the inline tests")
+        }
+        let originalIDs = Set(viewer.documents.map(\.id))
+        // This native check runs in its own test app process, which closes the test
+        // documents after the form has been exercised.
+        func action(_ kind: String, has id: String, after reply: String = "") async -> String? {
+            let value = try? await pane.transcript.web.callAsyncJavaScript("""
+                const transcript = document.getElementById('messages');
+                const section = transcript?.querySelector('section[data-worksheet-action]');
+                const control = document.getElementById(id);
+                if (section?.dataset.worksheetAction !== kind || !section.contains(control) || !control.getClientRects().length)
+                    return null;
+                if (reply && (!section.previousElementSibling?.matches('article.assistant')
+                    || !section.previousElementSibling.innerText.includes(reply))) return null;
+                return section.dataset.token ?? null;
+                """, arguments: ["kind": kind, "id": id, "reply": reply], in: nil, contentWorld: .page)
+            return value as? String
+        }
+
+        func pressInline(_ id: String) async throws {
+            _ = try await pane.transcript.web.callAsyncJavaScript("""
+                const button = document.getElementById(id);
+                if (!(button instanceof HTMLButtonElement) || button.disabled
+                    || !button.closest('#messages section[data-worksheet-action]')) throw Error('No active inline action: ' + id);
+                button.click();
+                return true;
+                """, arguments: ["id": id], in: nil, contentWorld: .page)
+        }
+
+        func buttonsInViewport(_ kind: String, names: [String]) async -> Bool {
+            let web = pane.transcript.web!
+            let clip = web.visibleRect
+            guard !web.isHiddenOrHasHiddenAncestor, !clip.isEmpty else { return false }
+            let top = web.isFlipped ? clip.minY - web.bounds.minY : web.bounds.maxY - clip.maxY
+            let visible = try? await web.callAsyncJavaScript("""
+                const transcript = document.getElementById('messages');
+                const section = transcript?.querySelector(kind === 'empty' ? '.worksheet-starters' : 'section[data-worksheet-action]');
+                if (!section || (kind !== 'empty' && section.dataset.worksheetAction !== kind)) return false;
+                const bounds = transcript.getBoundingClientRect();
+                const buttons = [...section.querySelectorAll('button')];
+                return buttons.length === names.length && buttons.every((button, index) => {
+                    const frame = button.getBoundingClientRect();
+                    return button.textContent.trim() === names[index] && frame.width > 0 && frame.height > 0
+                        && frame.top >= Math.max(bounds.top, nativeTop) - 1
+                        && frame.bottom <= Math.min(bounds.bottom, nativeBottom) + 1
+                        && frame.left >= bounds.left - 1 && frame.right <= bounds.right + 1;
+                });
+                """, arguments: ["kind": kind, "names": names, "nativeTop": Double(top), "nativeBottom": Double(top + clip.height)],
+                in: nil, contentWorld: .page)
+            return visible as? Bool == true
+        }
+
+        viewer.newWorksheet()
+        guard let blank = viewer.active, blank.kind == "grid", blank !== original else {
+            throw ChatGPTTutor.Failure(message: "The inline tests could not create a new blank worksheet")
+        }
+        try await wait("The blank worksheet's AI Assist toolbar command did not load") {
+            (try? await blank.web.evaluateJavaScript("""
+                !!document.querySelector('[data-command=worksheetAI]:not([disabled])')
+                """)) as? Bool == true
+        }
+        try await toolbar(blank, "worksheetAI")
+        let starters = ["Open example workbook", "Workbook help"]
+        try await wait("The first blank conversation did not show both starters in its visible transcript") {
+            guard pane.visible, pane.workbookID == blank.id, !pane.isBusy else { return false }
+            return await buttonsInViewport("empty", names: starters)
+        }
+        try check(!shown("worksheet-ai-open-example") && !shown("worksheet-ai-workbook-help"),
+                  "normal blank AI Assist opens with both starters visible in the transcript and no native footer duplicates")
+
+        pane.input.string = "SCROLL_LONG"
+        pane.send()
+        try await wait("The long mock reply did not settle on a blank worksheet with its inline starters") {
+            guard !pane.isBusy, (await text(pane)).contains("End of the first long reply.") else { return false }
+            return await starterButtons() == starters
+        }
+        let earlier = try await pane.transcript.web.evaluateJavaScript("""
+            (() => {
+                const transcript = document.getElementById('messages');
+                const section = transcript.querySelector('.worksheet-starters');
+                transcript.scrollTop = 0;
+                return transcript.scrollTop === 0 && section.getBoundingClientRect().top > transcript.getBoundingClientRect().bottom;
+            })()
+            """) as? Bool
+        try check(earlier == true, "scrolling back in a long blank-workbook chat can take both starters out of view")
+        pane.hide()
+        try await toolbar(blank, "worksheetAI")
+        try await wait("Reopening a blank workbook left its starters below the reading position") {
+            guard pane.visible, pane.workbookID == blank.id else { return false }
+            return await buttonsInViewport("empty", names: starters)
+        }
+        try check(true, "reopening AI Assist on the same blank workbook brings its starters into view without user scrolling")
+
+        _ = try await pane.transcript.web.evaluateJavaScript("""
+            document.querySelector('#messages .worksheet-starters [data-worksheet-starter=openExample]:enabled').click()
+            """)
+        try await wait("The inline Open example workbook button did not open the bundled workbook") {
+            guard let doc = viewer.active, doc.workbookName == "test.xlsx", !originalIDs.contains(doc.id),
+                  pane.workbookID == doc.id, doc.pendingWorkbook == nil, doc.aiWorksheet?.hasData == true else { return false }
+            return await buttonsInViewport("compare", names: ["Help me choose a method", "Browse methods"])
+        }
+        guard let example = viewer.active else {
+            throw ChatGPTTutor.Failure(message: "The bundled workbook did not stay in front for the inline tests")
+        }
+        let welcome = await text(pane)
+        try check(welcome.contains("Ask for help analysing this workbook.")
+                  && !shown("worksheet-ai-help-choose") && !shown("worksheet-ai-choose-method"),
+                  "both populated-workbook actions are visible with the welcome text and have no native footer duplicates")
+
+        try await select(example, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        let quiet = dataTraffic()
+        try await pressInline("worksheet-ai-help-choose")
+        let goal = "What sort of investigation are you tackling?"
+        try await wait("The investigation answers did not follow the local question in the transcript") {
+            guard pane.clarification?.card.dimension == "goal", pane.guidanceFingerprint != nil else { return false }
+            return await action("clarify", has: "worksheet-ai-choice-within", after: goal) != nil
+        }
+        try check(!shown("worksheet-ai-choice-within"), "the investigation answer is an inline button beneath the local question")
+        try await pressInline("worksheet-ai-choice-within")
+
+        let scale = "Select a measurement scale for the outcome."
+        try await wait("The selected investigation did not show the inline scale answers") {
+            guard pane.clarification?.card.dimension == "scale", pane.guidanceFingerprint != nil else { return false }
+            return await action("clarify", has: "worksheet-ai-choice-interval", after: scale) != nil
+        }
+        // A stale ordinal answer would send to the provider. The live interval choice below stays local.
+        let oldToken = try await pane.transcript.web.evaluateJavaScript("""
+            (() => {
+                const button = document.getElementById('worksheet-ai-choice-ordinal');
+                window.oldInlineScaleAnswer = button;
+                return button.closest('section[data-worksheet-action]').dataset.token;
+            })()
+            """) as? String
+        try await select(example, "selectCells({x:0,y:0,width:2,height:10})", "Selection: Parametric!A1:B10")
+        try await wait("The inline scale answer retained its old token after selecting a different range") {
+            guard pane.guidanceFingerprint != nil,
+                  let token = await action("clarify", has: "worksheet-ai-choice-interval", after: scale) else { return false }
+            return token != oldToken
+        }
+        let acknowledged = try await pane.transcript.web.callAsyncJavaScript("""
+            const stale = window.oldInlineScaleAnswer;
+            if (!stale || stale.isConnected) throw Error('The old inline scale answer was not detached');
+            stale.click();
+            delete window.oldInlineScaleAnswer;
+            return await window.webkit.messageHandlers.statsDirectAICopy.postMessage({});
+            """, arguments: [:], in: nil, contentWorld: .page) as? Bool
+        try check(acknowledged == false && pane.clarification?.card.dimension == "scale" && pane.distribution == nil,
+                  "the native bridge refuses the detached scale answer carrying the former selection token")
+
+        try await pressInline("worksheet-ai-choice-interval")
+        try await wait("The live interval answer did not open the paired card under the local reply") {
+            guard pane.distribution?.card.kind.rawValue == "paired-interval",
+                  (await text(pane)).contains("Local check found 9 complete pairs.") else { return false }
+            return await action("paired-interval", has: "worksheet-ai-card-normal", after: "It has checked your two selected columns") != nil
+        }
+        try check(!shown("worksheet-ai-card-normal"), "the paired diagnostics and method choices appear under their reply in the transcript")
+
+        try await pressInline("worksheet-ai-card-normal")
+        try await wait("The paired branch did not show its worksheet confirmation inside the transcript") {
+            guard pane.offer?.methodTitle == "Paired Student t test",
+                  let token = await action("confirm", has: "worksheet-ai-confirmation") else { return false }
+            let reply = await text(pane)
+            return !token.isEmpty && reply.contains("A1:B10")
+        }
+        try check(!shown("worksheet-ai-continue"), "the method confirmation and Continue are part of the transcript")
+        try await pressInline("worksheet-ai-continue")
+        try await wait("The inline Continue button did not render paired t for the selected workbook") {
+            guard let operation = viewer.active, operation.operationName == "TPaired",
+                  operation.operationSourceID == example.id, !operation.web.isLoading, pane.offer == nil else { return false }
+            return (try? await operation.web.evaluateJavaScript(
+                "!!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')")) as? Bool == true
+        }
+        try check(dataTraffic() == quiet, "the full inline method sequence opens the local analysis without sending worksheet data")
     }
 
     func emptyWorkbooks(_ first: Document) async throws {

@@ -24,6 +24,8 @@ import WebKit
     /// Copy on a block: generation, message and the code as the page shows it. Answers whether anything was copied.
     var copyCode: ((String,String,String)->Bool)?
     var worksheetStarter: ((String, WorksheetStarter) -> Void)?
+    var worksheetAction: ((String, String, String) -> Void)?
+    var worksheetDisplayFailed: ((Bool) -> Void)?
     init(root: URL) {
         // WebKit checks the requested file against its read-access directory.
         // Use the same path spelling for both (including /private/var aliases).
@@ -49,6 +51,7 @@ import WebKit
             web.configuration.userContentController.removeScriptMessageHandler(forName:"statsDirectAICopy",contentWorld:.page);web.removeFromSuperview()
         }
         ready=false;failureNotice.isHidden=true
+        worksheetDisplayFailed?(false)
         let config=WKWebViewConfiguration();config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically=false
         config.mediaTypesRequiringUserActionForPlayback = .all
@@ -76,6 +79,7 @@ import WebKit
         ready=false;displayTimeout?.cancel();renderInFlight=false
         if !retried { retried=true;install();return }
         target.stopLoading();target.isHidden=true;failureNotice.isHidden=false
+        worksheetDisplayFailed?(true)
     }
     private func displayReady(_ target: WKWebView) {
         guard !stopped,target === web,!ready,failureNotice.isHidden else { return }
@@ -92,12 +96,28 @@ import WebKit
             // on screen while the new conversation is loaded.
             web.isHidden=true
         }
-        state=value;renderPending=true;flush()
+        let revealActions = state["revealWorksheetActions"]
+        state=value
+        if let revealActions { state["revealWorksheetActions"] = revealActions }
+        renderPending=true;flush()
+    }
+    func updateWorksheetActions(_ actions: [[String: Any]], generation: String) {
+        guard state["generation"] as? String == generation,
+              !NSArray(array: actions).isEqual(to: state["worksheetActions"] as? [Any] ?? []) else { return }
+        state["worksheetActions"] = actions
+        renderPending = true
+        flush()
+    }
+    func revealWorksheetActions() {
+        state["revealWorksheetActions"] = true
+        renderPending = true
+        flush()
     }
     private func flush() {
         guard ready,!state.isEmpty,!renderInFlight else { return }
         renderPending=false;renderInFlight=true
         let target=web!,payload=state
+        state.removeValue(forKey: "revealWorksheetActions")
         watchDisplay(target)
         // A formatting error must not hide a received reply. Render text
         // safely in the local browser if the rich renderer fails.
@@ -140,6 +160,9 @@ import WebKit
                     if (payload.worksheetStarters && window.StatsDirectAIConversation?.worksheetStarters) {
                         fragment.append(window.StatsDirectAIConversation.worksheetStarters(payload.generation));
                     }
+                    if (payload.worksheetActions && window.StatsDirectAIConversation?.worksheetActions) {
+                        fragment.append(window.StatsDirectAIConversation.worksheetActions(payload.worksheetActions, payload.generation));
+                    }
                     container.replaceChildren(fragment);
                     container.scrollTop = container.scrollHeight;
                 }
@@ -161,6 +184,12 @@ import WebKit
             guard generation == state["generation"] as? String, state["worksheetStarters"] as? Bool == true,
                   let name = body["starter"] as? String, let starter = WorksheetStarter(rawValue: name) else { return }
             worksheetStarter?(generation, starter)
+            return
+        }
+        if action == "worksheetAction" {
+            guard generation == state["generation"] as? String,
+                  let token = body["token"] as? String, let id = body["id"] as? String else { return }
+            worksheetAction?(generation, token, id)
             return
         }
         guard let id=body["messageID"] as? String else { return }

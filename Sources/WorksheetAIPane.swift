@@ -722,6 +722,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         guard workbookID != id else { updateControls(); return }
         conversation?.draft = input.string
         workbookID = id
+        guidanceToken = UUID().uuidString
+        guidanceFingerprint = nil
         cardFocus = false
         clarification = nil
         distribution = nil
@@ -1578,7 +1580,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 add(kind, card.accessibilityLabel, guidanceToken, distributionBox)
             } else { add("compare", "Choose a worksheet method", guidanceToken, compareRow) }
         }
-        if let id = latestReply()?["id"] { add("methods", "Suggested methods", id, methods) }
+        if let id = latestReply()?["id"] { add("methods", "Suggested methods", guidanceToken + ":" + id, methods) }
         return cards
     }
 

@@ -2160,6 +2160,34 @@ extension WorksheetAIHarness {
                   && !shown("worksheet-ai-help-choose") && !shown("worksheet-ai-choose-method"),
                   "both populated-workbook actions are visible with the welcome text and have no native footer duplicates")
 
+        let firstGuide = try await pane.transcript.web.evaluateJavaScript("""
+            (() => {
+                const button = document.getElementById('worksheet-ai-help-choose');
+                window.oldInlineGuide = button;
+                return button.closest('section[data-worksheet-action]').dataset.token;
+            })()
+            """) as? String
+        viewer.tabs.selectTabViewItem(blank.item)
+        try await wait("AI Assist did not switch to the blank workbook") {
+            guard pane.workbookID == blank.id else { return false }
+            return await starterButtons() == starters
+        }
+        viewer.tabs.selectTabViewItem(example.item)
+        try await wait("Returning to a workbook did not renew its worksheet action token") {
+            guard pane.workbookID == example.id,
+                  let token = await action("compare", has: "worksheet-ai-help-choose") else { return false }
+            return token != firstGuide
+        }
+        let oldGuideRefused = try await pane.transcript.web.callAsyncJavaScript("""
+            const stale = window.oldInlineGuide;
+            if (!stale || stale.isConnected) throw Error('The previous workbook button was not detached');
+            stale.click();
+            delete window.oldInlineGuide;
+            return await window.webkit.messageHandlers.statsDirectAICopy.postMessage({});
+            """, arguments: [:], in: nil, contentWorld: .page) as? Bool
+        try check(oldGuideRefused == false && pane.clarification == nil,
+                  "a detached workbook button stays stale when switching away and back")
+
         try await select(example, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
         let quiet = dataTraffic()
         try await pressInline("worksheet-ai-help-choose")

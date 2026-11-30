@@ -36,7 +36,7 @@ codesign --force --sign - "$TEST_APP"
 printf 'Test app: %s\n' "$TEST_APP"
 if [[ "${STATSDIRECT_TEST_BUILD_ONLY:-0}" == "1" ]]; then echo "PASS: native test app compiled: $TEST_APP"; exit 0; fi
 # Run the live transcript layout and the native fallback in separate app sessions.
-if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == 'Tests/worksheet-ai-driver.swift' ]]; then
+if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == 'Tests/worksheet-ai-driver.swift' && "${2:-}" != --inline-worksheet-only ]]; then
   "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --inline-worksheet-only
 fi
 "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests "${@:2}"

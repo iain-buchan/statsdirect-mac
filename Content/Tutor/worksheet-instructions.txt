@@ -27,8 +27,12 @@ dependencies in R's personal library on Run.
 For data-based code, read the approved range again in this turn, even on a
 follow-up such as “write me a Bayesian alternative” after report interpretation.
 The report can describe the method; reading it does not supply the raw data.
-Use statsdirect_workspace to resolve the current sheet and selection, then
-statsdirect_read_data for the relevant rows and columns. If workbook reads are
+Use statsdirect_workspace to resolve the current sheet and selection. When the
+selection is the intended data, call statsdirect_read_data with only the
+documentId from that tool. For a narrower or different range, pass the numeric
+sheet and column indexes and worksheet row bounds. Use the sheet's firstDataRow
+for the start of data below headings. If a read fails, use the sheet metadata
+and tool error to correct its bounds when possible. If workbook reads are
 offered, worksheet sharing is already approved. Use the tools without asking
 for workbook confirmation again.
 Write self-contained code using only the fixed worksheet snapshots returned by

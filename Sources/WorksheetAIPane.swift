@@ -346,6 +346,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private final class RequestState {
         var clarification: WorksheetAIClarification?
         var distribution: WorksheetAIDistribution.Kind?
+        var requestedWorksheetData = false
         var waiting: Bool { clarification != nil || distribution != nil }
         /// The report the assistant asked to read before the user had allowed it: the turn ends on StatsDirect's question.
         var reportToAsk: Document?
@@ -1256,6 +1257,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                             "message": "The question and its answers are shown in the chat. Ask the user to choose an answer."]
                 }
                 guard shared else { throw ChatGPTTutor.Failure(message: WorksheetAIDistribution.questionOnlyRefusal) }
+                if name == "statsdirect_read_data" { staged.requestedWorksheetData = true }
                 return try await context.call(name, args)
             }
         } else { handler = nil }
@@ -1283,8 +1285,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                     askToReadReport(report, in: chat, context: context, replyID: replyID, workbook: workbook)
                     return
                 }
-                chat.messages.append(["id": replyID, "role": "assistant", "text": reply.text, "rData": context.rData,
-                                      "reads": Self.encode(context.reads), "fromReport": fromReport ? "true" : "false"])
+                var row = ["id": replyID, "role": "assistant", "text": reply.text, "rData": context.rData,
+                           "reads": Self.encode(context.reads), "fromReport": fromReport ? "true" : "false"]
+                // A reply that tried to use worksheet inputs without receiving any can still explain the method.
+                if staged.requestedWorksheetData && context.rData.isEmpty { row["unavailableRInputs"] = "true" }
+                chat.messages.append(row)
                 if let card = staged.clarification, workbookID == workbook.id {
                     clarification = (card, workbook.id)
                     issueGuidanceToken()
@@ -1471,7 +1476,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             if distribution?.workbookID == workbookID { distribution = nil }
             showNotice("")
         }
-        openCode.isHidden = latest.map { ConversationRScript.blocks($0["text"] ?? "").isEmpty } ?? true
+        openCode.isHidden = latest.map {
+            $0["unavailableRInputs"] == "true" || ConversationRScript.blocks($0["text"] ?? "").isEmpty
+        } ?? true
         openCode.isEnabled = !isBusy && !TutorPolicy.disabled
         for button in methods.arrangedSubviews { methods.removeArrangedSubview(button); button.removeFromSuperview() }
         if !isBusy, offer == nil, !empty, let latest, latest["fromReport"] != "true",
@@ -1504,6 +1511,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             var shown: [String: Any] = ["id": row["id"] ?? "", "role": row["role"] ?? "assistant", "text": stripped,
                                         "context": row["context"] ?? "", "pending": row["incomplete"] == "true"]
             if row["local"] == "true" { shown["local"] = true }
+            if row["unavailableRInputs"] == "true" { shown["unavailableRInputs"] = true }
             if row["role"] == "assistant", let reads = row["reads"].flatMap(Self.decode), !reads.isEmpty {
                 shown["dataUsed"] = reads.map(\.line)
             }
@@ -2253,6 +2261,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private func openReply(_ generation: String, _ messageID: String, _ blockIndex: Int, _ shown: String?) {
         guard !TutorPolicy.disabled, !isBusy, let chat = conversation, chat.generation == generation,
               let index = chat.messages.firstIndex(where: { $0["id"] == messageID && $0["role"] == "assistant" && $0["incomplete"] != "true" }) else { return }
+        guard chat.messages[index]["unavailableRInputs"] != "true" else { return }
         var block = blockIndex
         if let shown {
             block = ConversationRScript.findBlock(ConversationRScript.readBlocks(chat.messages[index]["text"] ?? ""), position: blockIndex, shown: shown)

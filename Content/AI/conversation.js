@@ -20470,6 +20470,7 @@ ${content}</tr>
           block2.replaceWith(disclosure);
           disclosure.append(summary, block2);
         }
+        if (row.unavailableRInputs) button.remove();
       }
       bindRichText(body, {
         copy: (code) => copyInHost({ generation: approvedGeneration, messageID: row.id, code }),

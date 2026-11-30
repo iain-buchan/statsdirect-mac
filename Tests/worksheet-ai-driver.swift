@@ -1180,19 +1180,24 @@ extension WorksheetAIHarness {
         viewer.tabs.selectTabViewItem(workbook.item)
         try await wait("AI Assist did not return to the worksheet") { pane.workbookID == workbook.id && viewer.active === workbook }
         pane.sharingButton.performClick(nil)
-        let warning = "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text."
         try await wait("The expanded example sharing options are unavailable") { !pane.confirm.isHiddenOrHasHiddenAncestor }
         try check(pane.sharingButton.title == "Sharing the public Example workbook" && !shown("worksheet-ai-sharing-warning"),
                   "the approved example uses the brief sharing wording while report approval remains separate")
-        pane.confirm.performClick(nil)
-        try check(pane.share.state == .on && pane.confirm.state == .off && !pane.sendButton.isEnabled,
-                  "clearing example confirmation requires the user's approval before sending")
-        try await wait("Clearing confirmation did not restore the ordinary warning") {
-            paneTexts(in: pane.view).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == warning }
+        if pairedROnly {
+            // The reported failure happened with the Example's original automatic sharing still active.
+            pane.sharingButton.performClick(nil)
+        } else {
+            let warning = "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text."
+            pane.confirm.performClick(nil)
+            try check(pane.share.state == .on && pane.confirm.state == .off && !pane.sendButton.isEnabled,
+                      "clearing example confirmation requires the user's approval before sending")
+            try await wait("Clearing confirmation did not restore the ordinary warning") {
+                paneTexts(in: pane.view).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == warning }
+            }
+            pane.confirm.performClick(nil)
+            try check(pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled,
+                      "reselecting the confirmation makes the example's sharing the user's own")
         }
-        pane.confirm.performClick(nil)
-        try check(pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled,
-                  "reselecting the confirmation makes the example's sharing the user's own")
         start("REPORT_FROM_WORKSHEET")
         try await awaitReply("The report tool was not available.")
         try check(true, "the last report destination does not authorise a report when the worksheet is in front")
@@ -1258,7 +1263,8 @@ extension WorksheetAIHarness {
             (try? await report.web.evaluateJavaScript("document.getElementById('report-results').innerText.includes('44.5')")) as? Bool == true
         }
 
-        try await asksFirst("REPORT_RESULTS", report, "under the user's own confirmation")
+        try await asksFirst("REPORT_RESULTS", report,
+                            pairedROnly ? "under the Example's automatic sharing" : "under the user's own confirmation")
         try answerReport("yes")
         try await awaitReply("Read the front report results only. The mean difference was 56.111111.")
         try check((await text(pane)).contains("Yes, read the report.") && pane.clarification == nil
@@ -1275,8 +1281,9 @@ extension WorksheetAIHarness {
                   && !shown("worksheet-ai-help-choose") && !shown("worksheet-ai-choose-method"),
                   "the report follow-up shows its R explanation without a paired t test suggestion or repeated method starters")
         let pairedReceipt = await lastReceipt()
-        try check(pairedReceipt.lines.count == 1 && pairedReceipt.lines[0].contains("A2:B10"),
-                  "the report follow-up reads both paired columns together and records their range")
+        try check(pairedReceipt.lines.count == 1 && pairedReceipt.lines[0].contains("A1:B1 (headings), A2:B10")
+                  && !pairedReceipt.lines[0].contains("B11"),
+                  "the report follow-up records headings separately and reads nine paired data rows without the trailing blank")
         _ = try await pane.transcript.web.evaluateJavaScript("""
             (() => {
               const reply = document.querySelector('article.assistant:last-of-type');
@@ -1304,10 +1311,54 @@ extension WorksheetAIHarness {
                   && !source.contains("install.packages") && !source.contains("BayesFactor")
                   && review.rConsolePane?.hasWorkspace == false && pane.workbookID == workbook.id,
                   "Open in R carries all nine frozen pairs, the posterior and Bland–Altman code, with no package dependency or execution")
-        // In the dedicated app, let normal shutdown close the freshly opened WebKit review.
-        if pairedROnly { return }
+        if pairedROnly, let console = review.rConsolePane {
+            let ran = try await review.web.evaluateJavaScript("""
+                (() => {
+                  const run = document.getElementById('run');
+                  if (!window.StatsDirectRConsole || !run || run.disabled) return false;
+                  window.StatsDirectRConsole.setMode('script');
+                  run.click();
+                  return true;
+                })()
+                """) as? Bool
+            try check(ran == true, "Run starts the exported script in the real R console")
+            let expected = ["29.84266", "82.37956", "0.9994222", "-26.95702", "139.17924", "-10.86866", "123.09089"]
+            try await wait("The exported script did not produce the expected posterior, agreement limits and chart in R") {
+                guard console.session.state == "ready" && console.hasWorkspace
+                    && !console.outputText.contains("Error")
+                    && expected.allSatisfy({ console.outputText.contains($0) }) else { return false }
+                return (try? await review.web.evaluateJavaScript("""
+                    Array.from(document.querySelectorAll('figure.plot img')).some(image => image.complete && image.naturalWidth > 0)
+                    """)) as? Bool == true
+            }
+            try check(true, "real R runs the frozen nine pairs and gives the expected credible interval, probability, prediction interval, agreement limits and plot")
+        }
         viewer.tabs.selectTabViewItem(report.item)
         try await waitForReport(report, entries: 6)
+        if pairedROnly {
+            // Leave the valid review open so this check also catches use of an earlier reply's snapshot.
+            let documentCount = viewer.documents.count
+            start("REPORT_HEADING_ONLY_R")
+            try await awaitReply("The worksheet read returned no observations.")
+            let noRead = await lastReceipt()
+            let referenceOnly = try await pane.transcript.web.evaluateJavaScript("""
+                (() => {
+                  const reply = document.querySelector('article.assistant:last-of-type');
+                  const disclosure = reply?.querySelector('details[data-r-block]');
+                  if (disclosure) disclosure.open = true;
+                  const open = reply?.querySelector('[data-code=r]');
+                  return reply?.querySelector('code')?.textContent.includes('difference <- before - after')
+                    && (!open || open.disabled || !open.getClientRects().length);
+                })()
+                """) as? Bool
+            try check(referenceOnly == true && button("Open in R")?.isEnabled != true && noRead.none && noRead.lines.isEmpty
+                      && viewer.active === report && viewer.documents.count == documentCount && report.reportEntries?.count == 6
+                      && pane.workbookID == workbook.id && pane.share.state == .on && pane.confirm.state == .on
+                      && pane.clarification == nil,
+                      "a headings-only read leaves the code as reference, disables both Open in R actions, and preserves report and consent")
+            // Let normal shutdown close the review window.
+            return
+        }
         viewer.remove(review)
 
         start("REPORT_SWITCH")

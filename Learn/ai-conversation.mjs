@@ -139,6 +139,7 @@ function render(state){
     block.replaceWith(disclosure);
     disclosure.append(summary,block);
    }
+   if(row.unavailableRInputs)button.remove();
   }
   // Both buttons send the block's text as shown; the host uses only its own reading of the saved reply (code-blocks.mjs).
   bindRichText(body,{copy:code=>copyInHost({generation:approvedGeneration,messageID:row.id,code}),

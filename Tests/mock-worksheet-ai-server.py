@@ -54,7 +54,8 @@ SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CL
           "DESIGN_A", "PAIRED_A", "INDEPENDENT_A", "CLARIFY_THEN_CARD_A", "HOLD_CARD_A", "STOP_CARD_A", "AFTER_CARD_A", "NO_CARD_A",
           "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED",
           "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_AUTO_EXAMPLE",
-          "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "REPORT_PAIRED_R", "Yes, read the report.")
+          "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "REPORT_PAIRED_R",
+          "REPORT_HEADING_ONLY_R", "Yes, read the report.")
 # The reports' titles in the driver: StatsDirect's question about a report names it on a card, and the title is never sent.
 REPORT_TITLE = "QZREPORTTITLE"
 READ_NOTE = "I have read the worksheet cells listed under Data used."
@@ -191,24 +192,41 @@ for line in sys.stdin:
                 "total": 5, "offset": 20, "nextOffset": None, "results": [], "chartImagesIncluded": False
             }, result
             finish(thread, "Read the front report results only. The mean difference was 56.111111.")
-        elif stage == "report-paired-r-result":
+        elif stage in ("report-paired-r-result", "report-heading-only-r-result"):
             assert result["success"], result
             payload = json.loads(result["contentItems"][0]["text"])
             assert payload["results"][0]["operation"] == "TPaired", payload
             assert all(value in payload["results"][0]["text"] for value in ("56.111111", "123.090887")), payload
-            call(thread, "report-paired-r-overview", "statsdirect_workspace", {}, "report")
-        elif stage == "report-paired-r-overview":
+            call(thread, stage.removesuffix("result") + "overview", "statsdirect_workspace", {}, "report")
+        elif stage in ("report-paired-r-overview", "report-heading-only-r-overview"):
             assert result["success"], result
             documents = json.loads(result["contentItems"][0]["text"])["documents"]
             assert len(documents) == 1 and documents[0]["title"] == "test.xlsx", documents
-            parametric = next(s["index"] for s in documents[0]["worksheet"]["sheets"] if s["name"] == "Parametric")
-            call(thread, "report-paired-r-data", "statsdirect_read_data",
-                 {"documentId": documents[0]["documentId"], "sheetIndex": parametric,
-                  "columns": [0, 1], "firstRow": 2, "lastRow": 10}, "report")
+            worksheet = documents[0]["worksheet"]
+            parametric = next(s for s in worksheet["sheets"] if s["name"] == "Parametric")
+            assert worksheet["activeSheet"] == parametric["index"] == 0, worksheet
+            assert parametric["firstDataRow"] == 2 and parametric["selection"] == [0, 1], parametric
+            whole = stage == "report-paired-r-overview"
+            # The real provider requested A1:B11 with the report in front, including headings and a final blank row.
+            call(thread, stage.removesuffix("overview") + "data", "statsdirect_read_data",
+                 {"documentId": documents[0]["documentId"], "sheetIndex": parametric["index"],
+                  "columns": [0, 1], "firstRow": 1, "lastRow": 11 if whole else 1}, "report")
+        elif stage == "report-heading-only-r-data":
+            assert not result["success"], result
+            assert "datasetId" not in result["contentItems"][0]["text"], result
+            finish(thread, """The worksheet read returned no observations. This code requires the paired columns.
+
+```r
+difference <- before - after
+print(mean(difference))
+```""")
         elif stage == "report-paired-r-data":
             assert result["success"], result
             data = json.loads(result["contentItems"][0]["text"])
             assert data["sheet"] == "Parametric" and data["firstRow"] == 2 and data["lastRow"] == 10, data
+            assert data["headerRow"] and "Row 1 is configured as column headings" in data["headingsOmitted"], data
+            assert data["blankRowsOmitted"] == "Rows 11 to 11 are blank in every requested column and were left out.", data
+            assert data["rowCount"] == 9, data
             assert [(c["index"], c["title"], len(c["values"])) for c in data["columns"]] == [
                 (0, "PEFR Before", 9), (1, "PEFR After", 9)
             ], data
@@ -546,12 +564,13 @@ abline(h = agreement, lty = 2)
             else:
                 assert asked == "REPORT_ASK_AGAIN", asked
                 call(thread, "report-again", REPORT_TOOL, {}, "report")
-        elif question == "REPORT_PAIRED_R":
+        elif question in ("REPORT_PAIRED_R", "REPORT_HEADING_ONLY_R"):
             assert scopes[thread] == "workbook", payload
             assert {REPORT_TOOL, "statsdirect_workspace", "statsdirect_read_data"} <= threads[thread], threads[thread]
             read_tool = next(tool for tool in params_tools[thread] if tool["name"] == "statsdirect_read_data")
             assert "rCode" in read_tool["description"], read_tool
-            call(thread, "report-paired-r-result", REPORT_TOOL, {}, "report")
+            stage = "report-paired-r-result" if question == "REPORT_PAIRED_R" else "report-heading-only-r-result"
+            call(thread, stage, REPORT_TOOL, {}, "report")
         elif question in ("REPORT_FROM_WORKSHEET", "REPORT_UNSHARED"):
             assert REPORT_TOOL not in threads[thread] and "statsdirect_read_document" not in threads[thread], threads[thread]
             if question == "REPORT_UNSHARED":

@@ -123,8 +123,18 @@ import Foundation
         try runR(ConversationRScript.executionCode(liveMessages,messageIndex:3), "live-reply",
                  "stopifnot(first == 1L, second == 4.5)")
         let review=try ConversationRScript.build(liveMessages,messageIndex:3,currentReplyOnly:true)
-        try check(review.contains(currentData) && !review.contains("earlier assistant block") && !review.contains(rData),
+        try check(review.contains("# Frozen worksheet data and R code from this reply.") && review.contains(currentData)
+                  && !review.contains("earlier assistant block") && !review.contains(rData),
                   "worksheet review includes only the current reply's code and frozen data")
+        let selfContainedMessages = [
+            ["role":"assistant", "rData":rData, "text":"Earlier worksheet reply"],
+            ["role":"assistant", "text":"```r\nexample_mean <- mean(c(2, 4, 6))\n```"]
+        ]
+        let selfContained = try ConversationRScript.build(selfContainedMessages, messageIndex: 1, currentReplyOnly: true)
+        try check(selfContained.contains("# No frozen worksheet data was captured for this reply.")
+                    && !selfContained.contains("# Frozen worksheet data and R code from this reply.") && !selfContained.contains(rData),
+                  "worksheet review identifies when a self-contained reply has no worksheet data")
+        try runR(selfContained, "worksheet-without-data", "stopifnot(example_mean == 4, !exists('.statsdirect_data'))")
         for index in [0,2] {
             var rejected=false
             do { _=try ConversationRScript.executionCode(liveMessages,messageIndex:index) }
@@ -135,6 +145,6 @@ import Foundation
         rejected=false; do { _=try ConversationRScript.build([["role":"assistant","rSource":String(repeating:"x",count:2_000_001),"text":"```r\nx\n```"]],messageIndex:0) } catch is ConversationRScript.Failure { rejected=true }; try check(rejected,"oversized replay is rejected")
         let long=String(repeating:"# full local source\n",count:1000) + source
         try runR(ConversationRScript.build([["role":"user","text":"Long source","rSource":long],["role":"assistant","text":"```r\nd <- before-after\n```"]],messageIndex:1),"full-local-source","stopifnot(length(d)==9)")
-        print("PASS: \(checks) conversation R checks, including nine fresh real-R executions")
+        print("PASS: \(checks) conversation R checks, including ten fresh real-R executions")
     }
 }

@@ -37,6 +37,7 @@ std::string inputRequestID;
 std::uint64_t sequence = 0, inputSequence = 0;
 std::size_t commandOutput = 0, sessionOutput = 0;
 bool outputNotice = false, quitRequested = false, commandError = false, incomplete = false;
+bool preparePackages = false;
 volatile sig_atomic_t interrupted = 0;
 int *interruptPending = nullptr;
 
@@ -63,7 +64,7 @@ struct RAPI {
     Rboolean *visible, *interactive;
     int *signalHandlers;
     int (*readConsole)(const char *, unsigned char *, int, int) = nullptr;
-    SEXP capture = nullptr;
+    SEXP capture = nullptr, packageSetup = nullptr;
     explicit RAPI(const std::string &home) {
         library = dlopen((home + "/lib/libR.dylib").c_str(), RTLD_NOW | RTLD_GLOBAL);
         if (!library) throw std::runtime_error(dlerror());
@@ -303,9 +304,20 @@ void evaluate(void *) {
         commandError = true; r->unprotect(2); return;
     }
     for (R_xlen_t i=0;i<r->length(expressions);++i) {
+        SEXP expression = r->vectorAt(expressions,i);
+        if (preparePackages) {
+            if (!r->packageSetup) {
+                output("The AI R package helper is missing. Reinstall StatsDirect and run the suggestion again.\n",1);
+                commandError = true; break;
+            }
+            // R checks the parsed expression as a promise but does not evaluate it.
+            SEXP check = r->protect(r->lang2(r->packageSetup,expression));
+            r->eval(check,*r->global);
+            r->unprotect(1);
+        }
         // R_tryEval restores R_Visible to TRUE; use eval inside the outer
         // R_ToplevelExec boundary so assignments and invisible() stay invisible.
-        SEXP result = r->protect(r->eval(r->vectorAt(expressions,i),*r->global));
+        SEXP result = r->protect(r->eval(expression,*r->global));
         if (interrupted) { commandError=true; r->unprotect(1); break; }
         if (*r->visible) r->print(result);
         r->unprotect(1);
@@ -321,19 +333,23 @@ void finish(bool wasInterrupted) {
     if (wasInterrupted) output("Interrupted\n",1);
     emit("\"type\":\"commandFinished\",\"commandId\":" + json(commandID) + ",\"status\":" +
          json(wasInterrupted ? "interrupted" : commandError ? "error" : "ok") + ",\"source\":" + json(pendingCode));
-    pendingCode.clear(); pendingID.clear(); commandID.clear(); interrupted = 0; *interruptPending = 0;
+    pendingCode.clear(); pendingID.clear(); commandID.clear(); preparePackages = false; interrupted = 0; *interruptPending = 0;
     state("ready",prompt("prompt","> "));
 }
+struct Bootstrap {
+    const std::string &code;
+    SEXP &function;
+};
 void loadBootstrap(void *data) {
-    const auto &code = *static_cast<std::string *>(data); ParseStatus status;
-    SEXP source = r->protect(makeText(code));
+    const auto &file = *static_cast<Bootstrap *>(data); ParseStatus status;
+    SEXP source = r->protect(makeText(file.code));
     SEXP expressions = r->protect(r->parse(source,-1,&status,*r->nil));
     if (status != PARSE_OK) { commandError = true; r->unprotect(2); return; }
     SEXP env = r->protect(r->newEnv(*r->base,TRUE,29));
     for (R_xlen_t i=0;i<r->length(expressions);++i) {
         int error = 0; SEXP value = r->tryEval(r->vectorAt(expressions,i),env,&error);
         if (error) { commandError = true; break; }
-        if (i == r->length(expressions)-1) { r->protect(value); r->capture = value; r->preserve(value); r->unprotect(1); }
+        if (i == r->length(expressions)-1) { r->protect(value); file.function = value; r->preserve(value); r->unprotect(1); }
     }
     r->unprotect(3);
 }
@@ -374,7 +390,14 @@ int main(int argc, char **argv) {
         *r->interactive=TRUE; r->setup();
         installInterruptHandler();
         std::ifstream file(bootstrap); std::string init((std::istreambuf_iterator<char>(file)),{});
-        if (init.empty() || !r->topLevel(loadBootstrap,&init) || commandError || !r->capture) throw std::runtime_error("The console graphics bootstrap could not be loaded.");
+        Bootstrap graphics{init,r->capture};
+        if (init.empty() || !r->topLevel(loadBootstrap,&graphics) || commandError || !r->capture) throw std::runtime_error("The console graphics bootstrap could not be loaded.");
+        const auto resources = bootstrap.substr(0,bootstrap.find_last_of('/')+1);
+        std::ifstream packages(resources + "script-packages.R");
+        const std::string packageCode((std::istreambuf_iterator<char>(packages)),{});
+        Bootstrap packageSetup{packageCode,r->packageSetup};
+        if (!packageCode.empty() && (!r->topLevel(loadBootstrap,&packageSetup) || commandError || !r->packageSetup))
+            throw std::runtime_error("The AI R package helper could not be loaded.");
         emit("\"type\":\"started\",\"capabilities\":{\"plotMimes\":[\"image/svg+xml\"],\"interactiveInput\":true,\"interrupt\":true,\"interruptSignal\":\"SIGUSR1\"}");
         state("ready",prompt("prompt","> "));
         Frame request;
@@ -390,10 +413,11 @@ int main(int argc, char **argv) {
             }
             if (request.kind=='Q') break;
             std::string id, code;
-            if (request.kind!='E'||!identity(request.payload,id,code)||(!pendingID.empty()&&pendingID!=id)) {
+            if ((request.kind!='E' && request.kind!='P')||!identity(request.payload,id,code)||(!pendingID.empty()&&pendingID!=id)) {
                 emit("\"type\":\"requestRejected\",\"reason\":\"Stale or invalid command.\""); continue;
             }
             if (pendingCode.size()+code.size()+1>maxFrame) { output("R input exceeds the prototype command limit.\n",1); commandError=true; finish(false); continue; }
+            if (pendingID.empty()) preparePackages = request.kind=='P';
             commandID=id; pendingID=id; pendingCode+=code; pendingCode+='\n';
             commandError=false; incomplete=false; commandOutput=0; outputNotice=false;
             emit("\"type\":\"commandAccepted\",\"commandId\":"+json(commandID)); state("busy","");
@@ -415,6 +439,7 @@ int main(int argc, char **argv) {
             }
         }
         if (r->capture) r->release(r->capture);
+        if (r->packageSetup) r->release(r->packageSetup);
         r->end(0); state("stopped","");
         close(inputFD); close(eventFD); return 0;
     } catch (const std::exception &error) {

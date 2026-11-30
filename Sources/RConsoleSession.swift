@@ -144,7 +144,7 @@ import CoreFoundation
         }
     }
 
-    @discardableResult func submit(source: String, origin: String = "console") -> Bool {
+    @discardableResult func submit(source: String, origin: String = "console", preparePackages: Bool = false) -> Bool {
         guard ["ready", "continuation"].contains(state), !interruptRequested,
               process?.isRunning == true, let channel else {
             emit(["type": "notice", "text": "Wait for R's input prompt before submitting another command."]); publishCurrentState(); return false
@@ -161,7 +161,8 @@ import CoreFoundation
         emit(["type": "inputEcho", "text": source, "prompt": prompt, "origin": origin, "commandId": id])
         emit(["type": "state", "state": state, "commandId": id])
         let token = lifecycle
-        channel.send(operation: 69, payload: payload) { [weak self] error in
+        // Only native AI actions select P. Ordinary console input always uses E.
+        channel.send(operation: preparePackages ? 80 : 69, payload: payload) { [weak self] error in
             guard let self, self.lifecycle == token, let error else { return }
             self.fail("R input could not be delivered: " + error)
         }

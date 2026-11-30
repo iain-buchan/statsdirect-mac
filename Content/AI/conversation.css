@@ -9,3 +9,37 @@
     max-width: 100%;
     white-space: normal;
 }
+
+.worksheet-action {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 8px 0;
+    padding: 8px;
+    border: 1px solid #8885;
+    border-radius: 6px;
+}
+.worksheet-action-text {
+    flex: 0 0 100%;
+    min-width: 0;
+    margin: 0;
+    white-space: pre-line;
+}
+.worksheet-action-text[data-emphasis="heading"] {
+    font-weight: 600;
+}
+.worksheet-action-text[data-emphasis="secondary"] {
+    opacity: .8;
+    font-size: 12px;
+}
+.worksheet-action-text[data-emphasis="status"] {
+    font-weight: 600;
+    color: light-dark(#823d12, #ffbc96);
+}
+.worksheet-action button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+}

@@ -54,7 +54,8 @@ SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CL
           "DESIGN_A", "PAIRED_A", "INDEPENDENT_A", "CLARIFY_THEN_CARD_A", "HOLD_CARD_A", "STOP_CARD_A", "AFTER_CARD_A", "NO_CARD_A",
           "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED",
           "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_AUTO_EXAMPLE",
-          "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "Yes, read the report.")
+          "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "REPORT_PAIRED_R",
+          "REPORT_HEADING_ONLY_R", "Yes, read the report.")
 # The reports' titles in the driver: StatsDirect's question about a report names it on a card, and the title is never sent.
 REPORT_TITLE = "QZREPORTTITLE"
 READ_NOTE = "I have read the worksheet cells listed under Data used."
@@ -191,6 +192,72 @@ for line in sys.stdin:
                 "total": 5, "offset": 20, "nextOffset": None, "results": [], "chartImagesIncluded": False
             }, result
             finish(thread, "Read the front report results only. The mean difference was 56.111111.")
+        elif stage in ("report-paired-r-result", "report-heading-only-r-result"):
+            assert result["success"], result
+            payload = json.loads(result["contentItems"][0]["text"])
+            assert payload["results"][0]["operation"] == "TPaired", payload
+            assert all(value in payload["results"][0]["text"] for value in ("56.111111", "123.090887")), payload
+            call(thread, stage.removesuffix("result") + "overview", "statsdirect_workspace", {}, "report")
+        elif stage in ("report-paired-r-overview", "report-heading-only-r-overview"):
+            assert result["success"], result
+            documents = json.loads(result["contentItems"][0]["text"])["documents"]
+            assert len(documents) == 1 and documents[0]["title"] == "test.xlsx", documents
+            worksheet = documents[0]["worksheet"]
+            parametric = next(s for s in worksheet["sheets"] if s["name"] == "Parametric")
+            assert worksheet["activeSheet"] == parametric["index"] == 0, worksheet
+            assert parametric["firstDataRow"] == 2 and parametric["selection"] == [0, 1], parametric
+            whole = stage == "report-paired-r-overview"
+            # The real provider requested A1:B11 with the report in front, including headings and a final blank row.
+            call(thread, stage.removesuffix("overview") + "data", "statsdirect_read_data",
+                 {"documentId": documents[0]["documentId"], "sheetIndex": parametric["index"],
+                  "columns": [0, 1], "firstRow": 1, "lastRow": 11 if whole else 1}, "report")
+        elif stage == "report-heading-only-r-data":
+            assert not result["success"], result
+            assert "datasetId" not in result["contentItems"][0]["text"], result
+            finish(thread, """The worksheet read returned no observations. This code requires the paired columns.
+
+```r
+difference <- before - after
+print(mean(difference))
+```""")
+        elif stage == "report-paired-r-data":
+            assert result["success"], result
+            data = json.loads(result["contentItems"][0]["text"])
+            assert data["sheet"] == "Parametric" and data["firstRow"] == 2 and data["lastRow"] == 10, data
+            assert data["headerRow"] and "Row 1 is configured as column headings" in data["headingsOmitted"], data
+            assert data["blankRowsOmitted"] == "Rows 11 to 11 are blank in every requested column and were left out.", data
+            assert data["rowCount"] == 9, data
+            assert [(c["index"], c["title"], len(c["values"])) for c in data["columns"]] == [
+                (0, "PEFR Before", 9), (1, "PEFR After", 9)
+            ], data
+            binding = f'.statsdirect_data[[{json.dumps(data["datasetId"])}]]'
+            assert f"{binding} <-" in data["rCode"] and 'c("column_0", "column_1")' in data["rCode"], data
+            finish(thread, f"""Paired PEFR posterior and agreement in base R.
+
+```r
+pefr <- {binding}
+before <- pefr[["column_0"]]
+after <- pefr[["column_1"]]
+keep <- complete.cases(before, after)
+difference <- before[keep] - after[keep]
+# Normal differences and the reference prior p(mu, sigma^2) proportional to 1/sigma^2.
+n <- length(difference)
+bias <- mean(difference)
+spread <- sd(difference)
+probabilities <- c(.025, .975)
+t_quantiles <- qt(probabilities, n - 1L)
+print(bias + t_quantiles * spread / sqrt(n))
+print(pt(bias / (spread / sqrt(n)), n - 1L))
+print(bias + t_quantiles * spread * sqrt(1 + 1 / n))
+# Bland–Altman limits and plot.
+agreement <- bias + qnorm(c(.025, .975)) * spread
+print(agreement)
+plot((before[keep] + after[keep]) / 2, difference, ylim = range(difference, agreement))
+abline(h = bias)
+abline(h = agreement, lty = 2)
+```
+
+[[method:TPaired]]""")
         elif stage == "report-not-available":
             assert not result["success"], result
             assert "PRIVATE_" not in json.dumps(result), result
@@ -421,6 +488,18 @@ for line in sys.stdin:
             if tool["name"] == T_TEST:
                 assert tool == T_TEST_TOOL, tool
         instructions = params["baseInstructions"]
+        guidance = " ".join(instructions.split())
+        assert all(rule in guidance for rule in (
+            "Use familiar base R where it gives the requested result.",
+            "CRAN package only when a short solution with the packages supplied with R cannot give the requested result.",
+            "read the approved range again in this turn",
+            "The report can describe the method; reading it does not supply the raw data.",
+            "worksheet sharing is already approved. Use the tools without asking for workbook confirmation again.",
+            "Leave markers and method-selection prompts out of result interpretations and R alternatives.",
+            "Reference their .statsdirect_data[[datasetId]] entries and column names exactly,",
+            "placeholder vectors such as c(...), or input-dependent templates as runnable code.",
+            "ordinary limits of agreement, an interval for the mean, and a posterior predictive interval for a future pair."
+        )), instructions
         assert all(s in instructions for s in (CLARIFY, "but not column headings or cell values", "Never ask the user to paste",
                                                T_TEST + " without arguments to offer Same people or units and Separate groups")), instructions[:300]
         scope_text = {"workbook": "Workbook and conversation.", "conversation": "Conversation without workbook data.",
@@ -485,6 +564,13 @@ for line in sys.stdin:
             else:
                 assert asked == "REPORT_ASK_AGAIN", asked
                 call(thread, "report-again", REPORT_TOOL, {}, "report")
+        elif question in ("REPORT_PAIRED_R", "REPORT_HEADING_ONLY_R"):
+            assert scopes[thread] == "workbook", payload
+            assert {REPORT_TOOL, "statsdirect_workspace", "statsdirect_read_data"} <= threads[thread], threads[thread]
+            read_tool = next(tool for tool in params_tools[thread] if tool["name"] == "statsdirect_read_data")
+            assert "rCode" in read_tool["description"], read_tool
+            stage = "report-paired-r-result" if question == "REPORT_PAIRED_R" else "report-heading-only-r-result"
+            call(thread, stage, REPORT_TOOL, {}, "report")
         elif question in ("REPORT_FROM_WORKSHEET", "REPORT_UNSHARED"):
             assert REPORT_TOOL not in threads[thread] and "statsdirect_read_document" not in threads[thread], threads[thread]
             if question == "REPORT_UNSHARED":

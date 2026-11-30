@@ -45,6 +45,7 @@ enum InteractiveRConsole {
     private var journalBytes = 0
     private var sequence = -1
     private var hasExecuted = false
+    var prepareAIScriptPackages = false
     private struct Plot { let url: URL; let page: Int; let mime: String; let commandID: String? }
     private struct ReportRun {
         let commandID: String
@@ -154,7 +155,11 @@ enum InteractiveRConsole {
                 chartContextKey = id + ":" + String(revision)
             }
         case "submit":
-            if let text = body["source"] as? String { _ = session.submit(source: text, origin: body["origin"] as? String == "script" ? "script" : "console") }
+            if let text = body["source"] as? String {
+                let scriptRun = body["origin"] as? String == "script"
+                session.submit(source: text, origin: scriptRun ? "script" : "console",
+                               preparePackages: scriptRun && prepareAIScriptPackages)
+            }
         case "inputReply":
             if let id = body["requestId"] as? String, let text = body["text"] as? String { session.reply(requestId: id, text: text) }
         case "interrupt": session.interrupt()

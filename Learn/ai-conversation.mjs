@@ -29,6 +29,7 @@ function receipt(row,opened){
  return null;
 }
 let startersShown=false;
+let actionsShown=false;
 function worksheetStarters(generation){
  const group=document.createElement('div');
  group.className='worksheet-starters';
@@ -45,13 +46,64 @@ function worksheetStarters(generation){
  }
  return group;
 }
+function worksheetActions(cards,generation){
+ const fragment=document.createDocumentFragment();
+ for(const card of cards){
+  const group=document.createElement('section');
+  group.className='worksheet-action';
+  group.dataset.worksheetAction=card.id;
+  group.dataset.token=card.token;
+  group.setAttribute('role','group');
+  group.setAttribute('aria-label',card.label);
+  for(const item of card.items){
+   if(item.kind==='button'){
+    const button=document.createElement('button');
+    button.type='button';
+    button.id=item.id;
+    button.dataset.worksheetAction=item.id;
+    button.textContent=item.text;
+    if(item.help){
+     button.title=item.help;
+     button.setAttribute('aria-description',item.help);
+    }
+    button.disabled=item.enabled!==true;
+    button.addEventListener('click',()=>post({action:'worksheetAction',generation,token:card.token,id:item.id}));
+    group.append(button);
+   }else if(item.kind==='text'){
+    const line=document.createElement('p');
+    line.className='worksheet-action-text';
+    line.id=item.id;
+    line.textContent=item.text;
+    if(['heading','secondary','status'].includes(item.emphasis))line.dataset.emphasis=item.emphasis;
+    group.append(line);
+   }
+  }
+  fragment.append(group);
+ }
+ return fragment;
+}
+function focusWorksheetAction(cardID,itemID){
+ const buttons=[...messages.querySelectorAll('button[data-worksheet-action]:enabled')];
+ const target=buttons.find(button=>button.dataset.worksheetAction===itemID
+   &&button.closest('section[data-worksheet-action]').dataset.worksheetAction===cardID)
+   ??buttons.find(button=>button.closest('section[data-worksheet-action]').dataset.worksheetAction===cardID)
+   ??buttons[0];
+ if(!target)return false;
+ target.focus({preventScroll:true});
+ return true;
+}
 function render(state){
+ const newConversation=state.generation!==generation;
+ const focused=!newConversation
+  ?messages.ownerDocument.activeElement?.closest('button[data-worksheet-action]'):null;
+ const focusedCard=focused?.closest('section[data-worksheet-action]')?.dataset.worksheetAction;
  // A newly sent question resets the reading position; streaming then follows while at the foot.
  const latestUser=state.messages.findLast(row=>row.role==='user')?.id??null;
  const reading=state.generation===generation&&latestUser===lastUserID?conversationReading(messages):null;
  // A status change can shrink the transcript without the reader having scrolled back.
  const selection=messages.ownerDocument.defaultView.getSelection();
- if(reading&&lastFollowedTop!==null&&Math.abs(reading.top-lastFollowedTop)<3&&(!selection||selection.isCollapsed))reading.follow=true;
+ const hasSelection=selection&&!selection.isCollapsed;
+ if(reading&&lastFollowedTop!==null&&Math.abs(reading.top-lastFollowedTop)<3&&!hasSelection)reading.follow=true;
  lastUserID=latestUser;
  const expanded=state.generation===generation&&state.collapseR
   ?new Set(Array.from(messages.querySelectorAll('details[data-r-block][open]'),block=>block.dataset.rBlock))
@@ -87,19 +139,29 @@ function render(state){
     block.replaceWith(disclosure);
     disclosure.append(summary,block);
    }
+   if(row.unavailableRInputs)button.remove();
   }
   // Both buttons send the block's text as shown; the host uses only its own reading of the saved reply (code-blocks.mjs).
   bindRichText(body,{copy:code=>copyInHost({generation:approvedGeneration,messageID:row.id,code}),
    openR:(code,info)=>post({action:state.runRInSession?'runR':'openR',generation:approvedGeneration,messageID:info.messageID,blockIndex:info.blockIndex,code})});
   if(row.pending)body.querySelectorAll('[data-code]').forEach(button=>button.disabled=true);
  }
+ fragment.append(worksheetActions(state.worksheetActions??[],state.generation));
  if(state.worksheetStarters)fragment.append(worksheetStarters(state.generation));
  messages.replaceChildren(fragment);
  restoreConversationReading(messages,reading);
- // The starters are new choices at the end of the conversation: bring them into view when they first appear.
- if(state.worksheetStarters&&!startersShown)messages.querySelector('.worksheet-starters')?.scrollIntoView({block:'nearest'});
+ // Focusing a card button can collapse the reader's selected reply text in WebKit.
+ if(focusedCard!==undefined&&!hasSelection)focusWorksheetAction(focusedCard,focused.dataset.worksheetAction);
+ // Show the workbook starters on arrival and when the host explicitly reopens them.
+ if(state.worksheetStarters&&(!startersShown||state.revealWorksheetActions)){
+  messages.querySelector('.worksheet-starters')?.scrollIntoView({block:'nearest'});
+ }else if(state.worksheetActions?.length&&(state.revealWorksheetActions
+   ||(!state.messages.length&&(newConversation||!actionsShown)))){
+  messages.querySelector('.worksheet-action')?.scrollIntoView({block:'nearest'});
+ }
  startersShown=!!state.worksheetStarters;
+ actionsShown=!!state.worksheetActions?.length;
  lastFollowedTop=(!reading||reading.follow)?Math.max(0,messages.scrollHeight-messages.clientHeight):null;
 }
-window.StatsDirectAIConversation={render,worksheetStarters};
+window.StatsDirectAIConversation={render,worksheetStarters,worksheetActions,focusWorksheetAction};
 post({action:'ready'});

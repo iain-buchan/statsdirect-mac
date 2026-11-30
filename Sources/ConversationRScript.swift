@@ -129,7 +129,10 @@ enum ConversationRScript {
         guard !selected.isEmpty, blockIndex >= -1, blockIndex < selected.count else { throw Failure(message:"This message contains no completed R code block.") }
         var result = "# AI suggestion — review before running. Nothing has been run automatically.\n"
         if currentReplyOnly {
-            result += "# Frozen worksheet data and R code from this reply.\n"
+            let data = messages[messageIndex]["rData"] ?? ""
+            result += data.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+                ? "# No frozen worksheet data was captured for this reply.\n"
+                : "# Frozen worksheet data and R code from this reply.\n"
         } else {
             result += "# Source snapshots and earlier R blocks are included in conversation order.\n# Review earlier examples too: running this script runs all included code.\n"
         }

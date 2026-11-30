@@ -123,6 +123,37 @@ import WebKit
 
         let h = WorksheetAIHarness(viewer: viewer, directory: directory, storage: storage, root: root)
         try await h.startsWithSavedConnection()
+        if CommandLine.arguments.contains("--inline-worksheet-only") {
+            try await h.inlineWorksheetControls()
+            return
+        }
+        h.pane.setNativeActionFallback(true)
+        let arguments = CommandLine.arguments
+        if arguments.contains("--report-r-only") || arguments.contains("--public-sharing-only") {
+            guard let previous = viewer.active else {
+                throw ChatGPTTutor.Failure(message: "The startup worksheet is unavailable")
+            }
+            try Data("{}".utf8).write(to: storage.appendingPathComponent("workbooks.json"))
+            try await h.toolbar(previous, "worksheetAI")
+            try await h.wait("AI Assist did not reopen for the report check") {
+                h.pane.visible && h.pane.workbookID == previous.id
+            }
+            if arguments.contains("--public-sharing-only") {
+                let example = try await h.openSharedExample()
+                try await h.checkPublicExampleSharing(example)
+                let edited = try await h.openSharedExample()
+                try await h.grid(edited, "statsDirectGrid.setCellText({col:0,row:1,text:'723'})")
+                try await h.wait("The edited example did not return to its ordinary warning") {
+                    !edited.isDistributedExample && h.pane.share.state == .off && h.pane.confirm.state == .off
+                        && h.pane.sharingButton.title == "Sharing for this workbook ▾" && h.shown("worksheet-ai-sharing-warning")
+                        && h.label("worksheet-ai-notice") == WorksheetAIPane.exampleChangedNotice
+                }
+                try check(true, "editing the example withdraws approval and restores the ordinary warning")
+            } else {
+                try await h.reportResults(previous, pairedROnly: true)
+            }
+            return
+        }
         let (first, second) = try await h.sharedReads()
         try await h.methodPicker(first, second)
         let report = try await h.followsWorkbooks(first, second)
@@ -1048,12 +1079,14 @@ import WebKit
 }
 
 extension WorksheetAIHarness {
-    func reportResults(_ previous: Document) async throws {
+    func reportResults(_ previous: Document, pairedROnly: Bool = false) async throws {
         let workbook = try await openSharedExample()
         var fixtures = [workbook]
         defer {
-            for doc in fixtures.reversed() where viewer.documents.contains(where: { $0 === doc }) { viewer.remove(doc) }
-            viewer.tabs.selectTabViewItem(previous.item)
+            if !pairedROnly {
+                for doc in fixtures.reversed() where viewer.documents.contains(where: { $0 === doc }) { viewer.remove(doc) }
+                viewer.tabs.selectTabViewItem(previous.item)
+            }
         }
         let decoy = viewer.makeReport()
         // The reports' titles are marked: StatsDirect's question names the report on its card, and no request may carry it.
@@ -1147,18 +1180,24 @@ extension WorksheetAIHarness {
         viewer.tabs.selectTabViewItem(workbook.item)
         try await wait("AI Assist did not return to the worksheet") { pane.workbookID == workbook.id && viewer.active === workbook }
         pane.sharingButton.performClick(nil)
-        let warning = "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text."
-        try await wait("The expanded sharing options did not show the sharing warning") {
-            paneTexts(in: pane.view).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == warning }
+        try await wait("The expanded example sharing options are unavailable") { !pane.confirm.isHiddenOrHasHiddenAncestor }
+        try check(pane.sharingButton.title == "Sharing the public Example workbook" && !shown("worksheet-ai-sharing-warning"),
+                  "the approved example uses the brief sharing wording while report approval remains separate")
+        if pairedROnly {
+            // The reported failure happened with the Example's original automatic sharing still active.
+            pane.sharingButton.performClick(nil)
+        } else {
+            let warning = "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text."
+            pane.confirm.performClick(nil)
+            try check(pane.share.state == .on && pane.confirm.state == .off && !pane.sendButton.isEnabled,
+                      "clearing example confirmation requires the user's approval before sending")
+            try await wait("Clearing confirmation did not restore the ordinary warning") {
+                paneTexts(in: pane.view).contains { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == warning }
+            }
+            pane.confirm.performClick(nil)
+            try check(pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled,
+                      "reselecting the confirmation makes the example's sharing the user's own")
         }
-        try check(!paneTexts(in: pane.view).contains { $0.stringValue.contains("report in front") || $0.stringValue.contains("With sharing confirmed, AI Assist") },
-                  "the sharing warning ends at identifying free text: StatsDirect asks about a report when it is needed, so the notice has no sentence about reports")
-        pane.confirm.performClick(nil)
-        try check(pane.share.state == .on && pane.confirm.state == .off && !pane.sendButton.isEnabled,
-                  "clearing example confirmation requires the user's approval before sending")
-        pane.confirm.performClick(nil)
-        try check(pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled,
-                  "reselecting the confirmation makes the example's sharing the user's own")
         start("REPORT_FROM_WORKSHEET")
         try await awaitReply("The report tool was not available.")
         try check(true, "the last report destination does not authorise a report when the worksheet is in front")
@@ -1193,16 +1232,30 @@ extension WorksheetAIHarness {
             throw ChatGPTTutor.Failure(message: "Worksheet report interpretation could not open the native paired t test.")
         }
         fixtures.append(operation)
-        try await wait("The paired t test did not offer Run") {
-            (try? await operation.web.evaluateJavaScript("!!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')")) as? Bool == true
+        try await wait("The paired t test did not offer Run and Agreement analysis") {
+            (try? await operation.web.evaluateJavaScript("""
+                !!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')
+                  && !!document.querySelector('input[name=paired-agreement]:not(:disabled)')
+                """)) as? Bool == true
+        }
+        _ = try await operation.web.evaluateJavaScript("""
+            if (!document.querySelector('input[name=paired-agreement]').checked) {
+                document.querySelector('input[name=paired-agreement]').click();
+            }
+            true
+            """)
+        try await wait("Agreement analysis was not checked") {
+            (try? await operation.web.evaluateJavaScript("document.querySelector('input[name=paired-agreement]').checked")) as? Bool == true
         }
         _ = try await operation.web.evaluateJavaScript("document.querySelector('.paired-inputs button[type=submit]').click(); true")
         try await wait("The native paired t test did not append its result to the selected report") {
             operation.completedJobID != nil && report.reportEntries?.count == 6
         }
         try await waitForReport(report, entries: 6)
-        try check(report.reportEntries?.last?.body.contains("56.111111") == true && dataTraffic() == quiet,
-                  "running the native paired t test adds 56.111111 to the report without sending data to the provider")
+        let resultBody = report.reportEntries?.last?.body ?? ""
+        try check(resultBody.contains("56.111111") && resultBody.contains("123.090887") && resultBody.contains("<svg")
+                  && dataTraffic() == quiet,
+                  "running the native paired t test adds the mean difference and agreement chart to the report without sending data")
         viewer.updateReportText(report, id: older[3].id,
                                 html: "<p>Edited displayed statistic 44.5</p><p class='report-note'>PRIVATE_EMBEDDED_REPORT_NOTE</p>",
                                 refresh: true)
@@ -1210,12 +1263,103 @@ extension WorksheetAIHarness {
             (try? await report.web.evaluateJavaScript("document.getElementById('report-results').innerText.includes('44.5')")) as? Bool == true
         }
 
-        try await asksFirst("REPORT_RESULTS", report, "under the user's own confirmation")
+        try await asksFirst("REPORT_RESULTS", report,
+                            pairedROnly ? "under the Example's automatic sharing" : "under the user's own confirmation")
         try answerReport("yes")
         try await awaitReply("Read the front report results only. The mean difference was 56.111111.")
         try check((await text(pane)).contains("Yes, read the report.") && pane.clarification == nil
                   && !requestLines().joined(separator: "\n").contains("QZREPORTTITLE"),
                   "Yes sends “Yes, read the report.” and worksheet AI then reads the current native result and earlier visible results only, with bounded pages; the report's title is still not sent")
+
+        if pairedROnly { pane.setNativeActionFallback(false) }
+        start("REPORT_PAIRED_R")
+        try await awaitReply("Paired PEFR posterior and agreement in base R.")
+        let inlineMethodsAbsent = try await pane.transcript.web.evaluateJavaScript("""
+            !document.querySelector('#messages [data-worksheet-action=compare], #messages [data-worksheet-action=methods]')
+            """) as? Bool
+        try check(inlineMethodsAbsent == true && !shown("TPaired")
+                  && !shown("worksheet-ai-help-choose") && !shown("worksheet-ai-choose-method"),
+                  "the report follow-up shows its R explanation without a paired t test suggestion or repeated method starters")
+        let pairedReceipt = await lastReceipt()
+        try check(pairedReceipt.lines.count == 1 && pairedReceipt.lines[0].contains("A1:B1 (headings), A2:B10")
+                  && !pairedReceipt.lines[0].contains("B11"),
+                  "the report follow-up records headings separately and reads nine paired data rows without the trailing blank")
+        _ = try await pane.transcript.web.evaluateJavaScript("""
+            (() => {
+              const reply = document.querySelector('article.assistant:last-of-type');
+              reply.querySelector('details[data-r-block]').open = true;
+              reply.querySelector('[data-code=r]').click();
+              return true;
+            })()
+            """)
+        try await wait("Open in R did not create a ready review tab for the paired analysis") {
+            guard let review = viewer.active, let console = review.rConsolePane, console.session.state == "ready" else { return false }
+            return !review.web.isLoading
+        }
+        let review = viewer.active!
+        fixtures.append(review)
+        let source = review.rConsolePane?.sourceText ?? ""
+        let datasetAssignment = source.split(separator: "\n").first { $0.hasPrefix(".statsdirect_data[[") }
+        let binding = datasetAssignment?.components(separatedBy: " <- ").first
+        try check(binding.map { source.contains("pefr <- " + $0) } == true
+                  && source.contains("c(312, 242, 340, 388, 296, 254, 391, 402, 290)")
+                  && source.contains("c(300, 201, 232, 312, 220, 256, 328, 330, 231)")
+                  && source.contains("before <- pefr[[\"column_0\"]]")
+                  && source.contains("after <- pefr[[\"column_1\"]]")
+                  && source.contains("difference <- before[keep] - after[keep]")
+                  && source.contains("agreement <- bias + qnorm")
+                  && !source.contains("install.packages") && !source.contains("BayesFactor")
+                  && review.rConsolePane?.hasWorkspace == false && pane.workbookID == workbook.id,
+                  "Open in R carries all nine frozen pairs, the posterior and Bland–Altman code, with no package dependency or execution")
+        if pairedROnly, let console = review.rConsolePane {
+            let ran = try await review.web.evaluateJavaScript("""
+                (() => {
+                  const run = document.getElementById('run');
+                  if (!window.StatsDirectRConsole || !run || run.disabled) return false;
+                  window.StatsDirectRConsole.setMode('script');
+                  run.click();
+                  return true;
+                })()
+                """) as? Bool
+            try check(ran == true, "Run starts the exported script in the real R console")
+            let expected = ["29.84266", "82.37956", "0.9994222", "-26.95702", "139.17924", "-10.86866", "123.09089"]
+            try await wait("The exported script did not produce the expected posterior, agreement limits and chart in R") {
+                guard console.session.state == "ready" && console.hasWorkspace
+                    && !console.outputText.contains("Error")
+                    && expected.allSatisfy({ console.outputText.contains($0) }) else { return false }
+                return (try? await review.web.evaluateJavaScript("""
+                    Array.from(document.querySelectorAll('figure.plot img')).some(image => image.complete && image.naturalWidth > 0)
+                    """)) as? Bool == true
+            }
+            try check(true, "real R runs the frozen nine pairs and gives the expected credible interval, probability, prediction interval, agreement limits and plot")
+        }
+        viewer.tabs.selectTabViewItem(report.item)
+        try await waitForReport(report, entries: 6)
+        if pairedROnly {
+            // Leave the valid review open so this check also catches use of an earlier reply's snapshot.
+            let documentCount = viewer.documents.count
+            start("REPORT_HEADING_ONLY_R")
+            try await awaitReply("The worksheet read returned no observations.")
+            let noRead = await lastReceipt()
+            let referenceOnly = try await pane.transcript.web.evaluateJavaScript("""
+                (() => {
+                  const reply = document.querySelector('article.assistant:last-of-type');
+                  const disclosure = reply?.querySelector('details[data-r-block]');
+                  if (disclosure) disclosure.open = true;
+                  const open = reply?.querySelector('[data-code=r]');
+                  return reply?.querySelector('code')?.textContent.includes('difference <- before - after')
+                    && (!open || open.disabled || !open.getClientRects().length);
+                })()
+                """) as? Bool
+            try check(referenceOnly == true && button("Open in R")?.isEnabled != true && noRead.none && noRead.lines.isEmpty
+                      && viewer.active === report && viewer.documents.count == documentCount && report.reportEntries?.count == 6
+                      && pane.workbookID == workbook.id && pane.share.state == .on && pane.confirm.state == .on
+                      && pane.clarification == nil,
+                      "a headings-only read leaves the code as reference, disables both Open in R actions, and preserves report and consent")
+            // Let normal shutdown close the review window.
+            return
+        }
+        viewer.remove(review)
 
         start("REPORT_SWITCH")
         try await wait("The provider did not hold the report read for a tab change") { pane.isBusy && exists("report-switch-ready") }
@@ -1403,6 +1547,14 @@ extension WorksheetAIHarness {
                   "Open in R creates an unexecuted review tab without retargeting the worksheet dock")
         viewer.remove(review)
         viewer.tabs.selectTabViewItem(second.item)
+        try check(!shown("worksheet-ai-help-choose") && !shown("worksheet-ai-choose-method"),
+                  "an ordinary reply leaves the worksheet conversation free of the opening method shortcuts")
+        button("New conversation")?.performClick(nil)
+        try await wait("New conversation did not restore the opening choices") {
+            shown("worksheet-ai-help-choose") && shown("worksheet-ai-choose-method")
+        }
+        pane.share.performClick(nil)
+        pane.confirm.performClick(nil)
         let count = viewer.documents.count
         _ = try await second.web.evaluateJavaScript("window.statsDirectGrid.editCommand('selectAll', '')")
         pane.chooseMethod.performClick(nil)
@@ -2043,6 +2195,212 @@ extension WorksheetAIHarness {
         }
     }
 
+    // Exercise the normal WebKit controls before selecting the native recovery controls for the existing suites.
+    func inlineWorksheetControls() async throws {
+        guard let original = viewer.active else {
+            throw ChatGPTTutor.Failure(message: "The startup worksheet was unavailable for the inline tests")
+        }
+        let originalIDs = Set(viewer.documents.map(\.id))
+        // This native check runs in its own test app process, which closes the test
+        // documents after the form has been exercised.
+        func action(_ kind: String, has id: String, after reply: String = "") async -> String? {
+            let value = try? await pane.transcript.web.callAsyncJavaScript("""
+                const transcript = document.getElementById('messages');
+                const section = transcript?.querySelector('section[data-worksheet-action]');
+                const control = document.getElementById(id);
+                if (section?.dataset.worksheetAction !== kind || !section.contains(control) || !control.getClientRects().length)
+                    return null;
+                if (reply && (!section.previousElementSibling?.matches('article.assistant')
+                    || !section.previousElementSibling.innerText.includes(reply))) return null;
+                return section.dataset.token ?? null;
+                """, arguments: ["kind": kind, "id": id, "reply": reply], in: nil, contentWorld: .page)
+            return value as? String
+        }
+
+        func pressInline(_ id: String) async throws {
+            _ = try await pane.transcript.web.callAsyncJavaScript("""
+                const button = document.getElementById(id);
+                if (!(button instanceof HTMLButtonElement) || button.disabled
+                    || !button.closest('#messages section[data-worksheet-action]')) throw Error('No active inline action: ' + id);
+                button.click();
+                return true;
+                """, arguments: ["id": id], in: nil, contentWorld: .page)
+        }
+
+        func buttonsInViewport(_ kind: String, names: [String]) async -> Bool {
+            let web = pane.transcript.web!
+            let clip = web.visibleRect
+            guard !web.isHiddenOrHasHiddenAncestor, !clip.isEmpty else { return false }
+            let top = web.isFlipped ? clip.minY - web.bounds.minY : web.bounds.maxY - clip.maxY
+            let visible = try? await web.callAsyncJavaScript("""
+                const transcript = document.getElementById('messages');
+                const section = transcript?.querySelector(kind === 'empty' ? '.worksheet-starters' : 'section[data-worksheet-action]');
+                if (!section || (kind !== 'empty' && section.dataset.worksheetAction !== kind)) return false;
+                const bounds = transcript.getBoundingClientRect();
+                const buttons = [...section.querySelectorAll('button')];
+                return buttons.length === names.length && buttons.every((button, index) => {
+                    const frame = button.getBoundingClientRect();
+                    return button.textContent.trim() === names[index] && frame.width > 0 && frame.height > 0
+                        && frame.top >= Math.max(bounds.top, nativeTop) - 1
+                        && frame.bottom <= Math.min(bounds.bottom, nativeBottom) + 1
+                        && frame.left >= bounds.left - 1 && frame.right <= bounds.right + 1;
+                });
+                """, arguments: ["kind": kind, "names": names, "nativeTop": Double(top), "nativeBottom": Double(top + clip.height)],
+                in: nil, contentWorld: .page)
+            return visible as? Bool == true
+        }
+
+        viewer.newWorksheet()
+        guard let blank = viewer.active, blank.kind == "grid", blank !== original else {
+            throw ChatGPTTutor.Failure(message: "The inline tests could not create a new blank worksheet")
+        }
+        try await wait("The blank worksheet's AI Assist toolbar command did not load") {
+            (try? await blank.web.evaluateJavaScript("""
+                !!document.querySelector('[data-command=worksheetAI]:not([disabled])')
+                """)) as? Bool == true
+        }
+        try await toolbar(blank, "worksheetAI")
+        let starters = ["Open example workbook", "Workbook help"]
+        try await wait("The first blank conversation did not show both starters in its visible transcript") {
+            guard pane.visible, pane.workbookID == blank.id, !pane.isBusy else { return false }
+            return await buttonsInViewport("empty", names: starters)
+        }
+        try check(!shown("worksheet-ai-open-example") && !shown("worksheet-ai-workbook-help"),
+                  "normal blank AI Assist opens with both starters visible in the transcript and no native footer duplicates")
+
+        pane.input.string = "SCROLL_LONG"
+        pane.send()
+        try await wait("The long mock reply did not settle on a blank worksheet with its inline starters") {
+            guard !pane.isBusy, (await text(pane)).contains("End of the first long reply.") else { return false }
+            return await starterButtons() == starters
+        }
+        let earlier = try await pane.transcript.web.evaluateJavaScript("""
+            (() => {
+                const transcript = document.getElementById('messages');
+                const section = transcript.querySelector('.worksheet-starters');
+                transcript.scrollTop = 0;
+                return transcript.scrollTop === 0 && section.getBoundingClientRect().top > transcript.getBoundingClientRect().bottom;
+            })()
+            """) as? Bool
+        try check(earlier == true, "scrolling back in a long blank-workbook chat can take both starters out of view")
+        pane.hide()
+        try await toolbar(blank, "worksheetAI")
+        try await wait("Reopening a blank workbook left its starters below the reading position") {
+            guard pane.visible, pane.workbookID == blank.id else { return false }
+            return await buttonsInViewport("empty", names: starters)
+        }
+        try check(true, "reopening AI Assist on the same blank workbook brings its starters into view without user scrolling")
+
+        _ = try await pane.transcript.web.evaluateJavaScript("""
+            document.querySelector('#messages .worksheet-starters [data-worksheet-starter=openExample]:enabled').click()
+            """)
+        try await wait("The inline Open example workbook button did not open the bundled workbook") {
+            guard let doc = viewer.active, doc.workbookName == "test.xlsx", !originalIDs.contains(doc.id),
+                  pane.workbookID == doc.id, doc.pendingWorkbook == nil, doc.aiWorksheet?.hasData == true else { return false }
+            return await buttonsInViewport("compare", names: ["Help me choose a method", "Browse methods"])
+        }
+        guard let example = viewer.active else {
+            throw ChatGPTTutor.Failure(message: "The bundled workbook did not stay in front for the inline tests")
+        }
+        let welcome = await text(pane)
+        try check(welcome.contains("Ask for help analysing this workbook.")
+                  && !shown("worksheet-ai-help-choose") && !shown("worksheet-ai-choose-method"),
+                  "both populated-workbook actions are visible with the welcome text and have no native footer duplicates")
+
+        let firstGuide = try await pane.transcript.web.evaluateJavaScript("""
+            (() => {
+                const button = document.getElementById('worksheet-ai-help-choose');
+                window.oldInlineGuide = button;
+                return button.closest('section[data-worksheet-action]').dataset.token;
+            })()
+            """) as? String
+        viewer.tabs.selectTabViewItem(blank.item)
+        try await wait("AI Assist did not switch to the blank workbook") {
+            guard pane.workbookID == blank.id else { return false }
+            return await starterButtons() == starters
+        }
+        viewer.tabs.selectTabViewItem(example.item)
+        try await wait("Returning to a workbook did not renew its worksheet action token") {
+            guard pane.workbookID == example.id,
+                  let token = await action("compare", has: "worksheet-ai-help-choose") else { return false }
+            return token != firstGuide
+        }
+        let oldGuideRefused = try await pane.transcript.web.callAsyncJavaScript("""
+            const stale = window.oldInlineGuide;
+            if (!stale || stale.isConnected) throw Error('The previous workbook button was not detached');
+            stale.click();
+            delete window.oldInlineGuide;
+            return await window.webkit.messageHandlers.statsDirectAICopy.postMessage({});
+            """, arguments: [:], in: nil, contentWorld: .page) as? Bool
+        try check(oldGuideRefused == false && pane.clarification == nil,
+                  "a detached workbook button stays stale when switching away and back")
+
+        try await select(example, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        let quiet = dataTraffic()
+        try await pressInline("worksheet-ai-help-choose")
+        let goal = "What sort of investigation are you tackling?"
+        try await wait("The investigation answers did not follow the local question in the transcript") {
+            guard pane.clarification?.card.dimension == "goal", pane.guidanceFingerprint != nil else { return false }
+            return await action("clarify", has: "worksheet-ai-choice-within", after: goal) != nil
+        }
+        try check(!shown("worksheet-ai-choice-within"), "the investigation answer is an inline button beneath the local question")
+        try await pressInline("worksheet-ai-choice-within")
+
+        let scale = "Select a measurement scale for the outcome."
+        try await wait("The selected investigation did not show the inline scale answers") {
+            guard pane.clarification?.card.dimension == "scale", pane.guidanceFingerprint != nil else { return false }
+            return await action("clarify", has: "worksheet-ai-choice-interval", after: scale) != nil
+        }
+        // A stale ordinal answer would send to the provider. The live interval choice below stays local.
+        let oldToken = try await pane.transcript.web.evaluateJavaScript("""
+            (() => {
+                const button = document.getElementById('worksheet-ai-choice-ordinal');
+                window.oldInlineScaleAnswer = button;
+                return button.closest('section[data-worksheet-action]').dataset.token;
+            })()
+            """) as? String
+        try await select(example, "selectCells({x:0,y:0,width:2,height:10})", "Selection: Parametric!A1:B10")
+        try await wait("The inline scale answer retained its old token after selecting a different range") {
+            guard pane.guidanceFingerprint != nil,
+                  let token = await action("clarify", has: "worksheet-ai-choice-interval", after: scale) else { return false }
+            return token != oldToken
+        }
+        let acknowledged = try await pane.transcript.web.callAsyncJavaScript("""
+            const stale = window.oldInlineScaleAnswer;
+            if (!stale || stale.isConnected) throw Error('The old inline scale answer was not detached');
+            stale.click();
+            delete window.oldInlineScaleAnswer;
+            return await window.webkit.messageHandlers.statsDirectAICopy.postMessage({});
+            """, arguments: [:], in: nil, contentWorld: .page) as? Bool
+        try check(acknowledged == false && pane.clarification?.card.dimension == "scale" && pane.distribution == nil,
+                  "the native bridge refuses the detached scale answer carrying the former selection token")
+
+        try await pressInline("worksheet-ai-choice-interval")
+        try await wait("The live interval answer did not open the paired card under the local reply") {
+            guard pane.distribution?.card.kind.rawValue == "paired-interval",
+                  (await text(pane)).contains("Local check found 9 complete pairs.") else { return false }
+            return await action("paired-interval", has: "worksheet-ai-card-normal", after: "It has checked your two selected columns") != nil
+        }
+        try check(!shown("worksheet-ai-card-normal"), "the paired diagnostics and method choices appear under their reply in the transcript")
+
+        try await pressInline("worksheet-ai-card-normal")
+        try await wait("The paired branch did not show its worksheet confirmation inside the transcript") {
+            guard pane.offer?.methodTitle == "Paired Student t test",
+                  let token = await action("confirm", has: "worksheet-ai-confirmation") else { return false }
+            let reply = await text(pane)
+            return !token.isEmpty && reply.contains("A1:B10")
+        }
+        try check(!shown("worksheet-ai-continue"), "the method confirmation and Continue are part of the transcript")
+        try await pressInline("worksheet-ai-continue")
+        try await wait("The inline Continue button did not render paired t for the selected workbook") {
+            guard let operation = viewer.active, operation.operationName == "TPaired",
+                  operation.operationSourceID == example.id, !operation.web.isLoading, pane.offer == nil else { return false }
+            return (try? await operation.web.evaluateJavaScript(
+                "!!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')")) as? Bool == true
+        }
+        try check(dataTraffic() == quiet, "the full inline method sequence opens the local analysis without sending worksheet data")
+    }
+
     func emptyWorkbooks(_ first: Document) async throws {
         viewer.newWorksheet()
         guard let blank = viewer.documents.last(where: { $0.kind == "grid" && $0.openedFileURL == nil }) else {
@@ -2126,16 +2484,38 @@ extension WorksheetAIHarness {
         try await wait("AI Assist did not reopen on workbook A") { pane.visible && pane.workbookID == first.id }
     }
 
-    func conversationMethodSelection(_ example: Document) async throws {
-        try await select(example, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+    func checkPublicExampleSharing(_ example: Document) async throws {
+        let publicTitle = "Sharing the public Example workbook"
+        let warning = "worksheet-ai-sharing-warning"
         try check(example.isDistributedExample && pane.share.state == .on && pane.confirm.state == .on
                   && pane.share.title == "Share open workbook data (test.xlsx)" && pane.sendButton.title == "Send with selected context"
-                  && label("worksheet-ai-notice") == WorksheetAIPane.exampleSharedNotice,
-                  "the example workbook as distributed starts shared and confirmed, and AI Assist says why")
+                  && pane.sharingButton.title == publicTitle && !shown(warning) && label("worksheet-ai-notice").isEmpty,
+                  "the verified example starts shared with the public workbook wording in the sharing control")
+        pane.sharingButton.performClick(nil)
+        viewer.window.contentView?.layoutSubtreeIfNeeded()
+        let titles = views(NSButton.self, in: pane.view).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.title)
+        let labels = views(NSTextField.self, in: pane.view).filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
+        let transcript = await text(pane)
+        try check((titles + labels).filter { $0 == publicTitle }.count == 1 && !transcript.contains(publicTitle)
+                  && !pane.share.isHiddenOrHasHiddenAncestor && !pane.confirm.isHiddenOrHasHiddenAncestor && !shown(warning),
+                  "the expanded Example sharing controls show the wording once and omit the ordinary warning")
         pane.share.performClick(nil)
         try check(pane.share.state == .off && pane.sendButton.title == "Send without workbook"
-                  && label("worksheet-ai-notice").isEmpty,
-                  "turning sharing off clears the example notice and keeps the worksheet chat without workbook context")
+                  && pane.sharingButton.title == "Sharing for this workbook ▾" && shown(warning) && label("worksheet-ai-notice").isEmpty,
+                  "turning sharing off returns the ordinary disclosure and worksheet warning")
+        pane.share.performClick(nil)
+        try check(pane.confirm.state == .off && pane.sharingButton.title != publicTitle && shown(warning) && !pane.sendButton.isEnabled,
+                  "the Example shows the ordinary warning while explicit sharing awaits confirmation")
+        pane.confirm.performClick(nil)
+        try check(pane.sharingButton.title == publicTitle && pane.confirm.state == .on && pane.sendButton.isEnabled,
+                  "manual approval for the unchanged Example restores the public workbook wording")
+        pane.sharingButton.performClick(nil)
+        pane.share.performClick(nil)
+    }
+
+    func conversationMethodSelection(_ example: Document) async throws {
+        try await select(example, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        try await checkPublicExampleSharing(example)
         // From here the example's own names are private: the chat that follows carries its conversation, and none of them.
         try JSONSerialization.data(withJSONObject: ["PEFR Before", "PEFR After", "test.xlsx", "Local check found"]).write(to: storage.appendingPathComponent("private.json"))
         try await select(example, "selectCells({x:0,y:1,width:1,height:2})", "Selection: Parametric!A2:A3")
@@ -2585,9 +2965,10 @@ extension WorksheetAIHarness {
             return (await text(pane)).contains("Card staged before Stop.")
         }
         pane.stop()
-        try await wait("Stop did not end the card reply") { !pane.isBusy && shown("worksheet-ai-help-choose") }
+        try await wait("Stop did not end the card reply") { !pane.isBusy }
         let stoppedCard = await text(pane)
-        try check(pane.distribution == nil && stoppedCard.contains("[Reply stopped before completion.]"), "a card staged by a stopped reply is dropped")
+        try check(pane.distribution == nil && stoppedCard.contains("[Reply stopped before completion.]")
+                  && !shown("worksheet-ai-help-choose"), "Stop drops the pending card without repeating the opening shortcuts")
     }
 
     func cardsStayLocal(_ first: Document, _ cards: Document) async throws {
@@ -2886,13 +3267,15 @@ extension WorksheetAIHarness {
         }
         let copy = viewer.active!
         try check(!copy.isDistributedExample && pane.share.state == .off && pane.confirm.state == .off
-                  && pane.sendButton.title == "Send without workbook",
-                  "normal Open never approves a byte-identical example under a different filename")
+                  && pane.sendButton.title == "Send without workbook"
+                  && pane.sharingButton.title != "Sharing the public Example workbook" && shown("worksheet-ai-sharing-warning"),
+                  "normal Open never approves or applies the Example wording to a byte-identical copy")
         try await exampleQuestion("EXAMPLE_RENAMED_COPY", privateTexts: [copyFile.lastPathComponent, "PEFR Before", "PEFR After"])
 
         let fresh = try await openSharedExample()
         button("New conversation")?.performClick(nil)
-        try check(label("worksheet-ai-notice").isEmpty, "New conversation clears the example sharing notice")
+        try check(label("worksheet-ai-notice").isEmpty && pane.sharingButton.title != "Sharing the public Example workbook"
+                  && shown("worksheet-ai-sharing-warning"), "New conversation returns the ordinary warning and sharing wording")
         viewer.tabs.selectTabViewItem(copy.item)
         try await wait("AI Assist did not return to the unshared copy") { pane.workbookID == copy.id }
         viewer.tabs.selectTabViewItem(fresh.item)
@@ -2925,8 +3308,9 @@ extension WorksheetAIHarness {
             !edited.isDistributedExample && pane.share.state == .off && pane.confirm.state == .off
                 && label("worksheet-ai-notice") == WorksheetAIPane.exampleChangedNotice
         }
-        try check(pane.sendButton.title == "Send question only",
-                  "editing the shared example withdraws confirmation and keeps earlier shared messages behind")
+        try check(pane.sendButton.title == "Send question only"
+                  && pane.sharingButton.title != "Sharing the public Example workbook" && shown("worksheet-ai-sharing-warning"),
+                  "editing the shared example restores the ordinary warning and keeps earlier shared messages behind")
         try await examplePageRejectsPrematureRead(automaticContext, workbook: edited, before: exampleVersion)
         try await exampleQuestion("EXAMPLE_AFTER_CHANGE", privateTexts: ["test.xlsx", changed, "PEFR Before"])
         try testExampleShareNeedsConfirmation()
@@ -2959,7 +3343,7 @@ extension WorksheetAIHarness {
         }
         let doc = viewer.active!
         try check(doc.isDistributedExample && pane.sendButton.title == "Send with selected context"
-                  && label("worksheet-ai-notice") == WorksheetAIPane.exampleSharedNotice
+                  && pane.sharingButton.title == "Sharing the public Example workbook" && label("worksheet-ai-notice").isEmpty
                   && !viewer.aiSharing.accepts([doc.id]),
                   "the verified example opened through the Help action starts shared only in its worksheet conversation")
         return doc
@@ -3017,7 +3401,8 @@ extension WorksheetAIHarness {
                   && !pane.isBusy && requestLines().count == before && pane.input.string == "EXAMPLE_SHARE_WITHOUT_CONFIRMATION",
                   "checking Share after an edit sends neither the question nor cells until the user confirms")
         pane.confirm.performClick(nil)
-        try check(pane.confirm.state == .on && pane.sendButton.isEnabled && pane.sendButton.title == "Send with selected context",
+        try check(pane.confirm.state == .on && pane.sendButton.isEnabled && pane.sendButton.title == "Send with selected context"
+                  && pane.sharingButton.title == "Sharing: this workbook ▸",
                   "explicit confirmation can share the edited example as an ordinary workbook")
         pane.share.performClick(nil)
     }
@@ -3028,7 +3413,8 @@ extension WorksheetAIHarness {
             !doc.fileBusy && doc.openedFileURL == destination
         }
         try check(FileManager.default.fileExists(atPath: destination.path) && !doc.isDistributedExample
-                  && pane.share.state == .off && pane.confirm.state == .off,
+                  && pane.share.state == .off && pane.confirm.state == .off
+                  && pane.sharingButton.title != "Sharing the public Example workbook" && shown("worksheet-ai-sharing-warning"),
                   "a successful Save As under a private filename withdraws automatic example sharing")
     }
 
@@ -4047,8 +4433,7 @@ extension WorksheetAIHarness {
     /// and keep their card, question or offer, Continue's offer unconsumed; a card's answer or a question's answer clicked with the
     /// report in front is refused at once, before the page is asked. With the workbook in front again each is taken. A second
     /// Continue, or Change design, while Continue waits is dropped, as Windows retires the confirmation before it opens the method
-    /// (:393-397); Continue clears the notice (:441-445); and Help me choose a method brings the workbook forward before it sends,
-    /// as Windows' guide choice does (:323-330), so that its question is offered the card and the clarifying question.
+    /// (:393-397); Continue clears the notice (:441-445) and retires the opening method shortcuts.
     func heldPage(_ cards: Document) async throws {
         func notice() -> String { label("worksheet-ai-notice") }
         func toCards() async throws {
@@ -4215,31 +4600,10 @@ extension WorksheetAIHarness {
         viewer.remove(designRun)
         try await toCards()
 
-        // Help me choose a method with the report in front, in question-only mode, where the mock holds the question to that mode's
-        // checks: the workbook comes forward first, and the question is offered the card's tool, which needs the workbook in front, as
-        // Windows' guide choice sends with the grid active. Sharing is turned on again afterwards, confirmed, for the parts that follow.
-        pane.share.state = .on
-        pane.share.performClick(nil)
-        try check(pane.share.state == .off, "sharing is off for Help me choose a method")
         try await toReport(named)
-        try check(shown("worksheet-ai-help-choose"), "the general choices are shown with \(named.title) in front")
-        let starts = startedTools().count
-        let replies = (await text(pane)).components(separatedBy: "General guidance without workbook data.").count
-        pane.helpChoose.performClick(nil)
-        let forward = viewer.active === cards
-        try await wait("Help me choose a method was not answered") {
-            guard !pane.isBusy, startedTools().count > starts else { return false }
-            return (await text(pane)).components(separatedBy: "General guidance without workbook data.").count > replies
-        }
-        let guided = startedTools().last ?? []
-        try check(forward && guided == ["statsdirect_choose_worksheet_t_test"],
-                  "Help me choose a method with \(named.title) in front brings the workbook forward first, as Windows' guide choice does, so its question "
-                  + "is offered the card's tool: \(guided.sorted())")
-        pane.share.state = .off
-        pane.share.performClick(nil)
-        pane.confirm.state = .off
-        pane.confirm.performClick(nil)
-        try check(pane.share.state == .on && pane.confirm.state == .on, "sharing is on again, confirmed, for the card workbook")
+        try check(!shown("worksheet-ai-help-choose") && !shown("worksheet-ai-choose-method"),
+                  "after the method opens, its report has no repeated opening shortcuts")
+        try await toCards()
 
         // Confirmation on the independent card: the page held while it reads equal-size samples again.
         try await select(cards, "selectCells({x:0,y:0,width:2,height:13})", "Selection: Cards!A1:B13")

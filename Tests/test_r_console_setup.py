@@ -46,6 +46,120 @@ class RConsoleSetupTests(unittest.TestCase):
             self.assertEqual(list(user.iterdir()), [sentinel])
             self.assertEqual(sentinel.read_text(), "user library is unchanged")
 
+    def test_only_explicit_ai_dependencies_use_the_personal_library(self):
+        expression = """
+          helper <- commandArgs(trailingOnly = TRUE)[[1L]]
+          prepare <- source(helper, local = new.env(parent = baseenv()))$value
+          calls <- character()
+          binary <- function(...) {
+            inputs <- list(...)
+            stopifnot(startsWith(inputs$contriburl, "https://cran.r-project.org/"),
+                      identical(inputs$method, "libcurl"))
+            matrix(nrow = 1, ncol = 0, dimnames = list("StatsDirectBinaryFixture", NULL))
+          }
+          install <- function(package, lib, repos, type, dependencies, method, ...) {
+            stopifnot(identical(lib, Sys.getenv("R_LIBS_USER")),
+                      identical(repos, "https://cran.r-project.org"),
+                      identical(method, "libcurl"), is.na(dependencies))
+            calls <<- c(calls, paste(package, type))
+            if (package == "StatsDirectFailureFixture") stop("test compiler is unavailable")
+            if (package == "StatsDirectAbsentFixture") return(invisible())
+            path <- file.path(lib, package)
+            dir.create(path)
+            writeLines(c(paste("Package:", package), "Version: 1.0.0"), file.path(path, "DESCRIPTION"))
+          }
+          run <- function(text) {
+            for (expr in parse(text = text)) {
+              call <- as.call(list(prepare, expr, install = install, available = binary))
+              eval(call)
+            }
+          }
+          run(paste("# install.packages('NoCommentA')",
+                    "library(stats)",
+                    "requireNamespace('NoProbeE')",
+                    "quote(library(NoQuotedC))",
+                    "'library(NoStringB)'",
+                    "if (FALSE) library(NoBranchD)",
+                    "require(dynamic, character.only = TRUE)",
+                    "library(NonDefaultLib, lib.loc = tempdir())", sep = "\\n"))
+          stopifnot(length(calls) == 0L, !dir.exists(Sys.getenv("R_LIBS_USER")))
+          starting_paths <- .libPaths()
+          run("suppressPackageStartupMessages(base::library(StatsDirectBinaryFixture))")
+          .libPaths(starting_paths)
+          stopifnot(!normalizePath(Sys.getenv("R_LIBS_USER")) %in% .libPaths())
+          run("require('StatsDirectBinaryFixture', character.only = TRUE)")
+          stopifnot(length(calls) == 1L, normalizePath(Sys.getenv("R_LIBS_USER")) %in% .libPaths())
+          run("answer <- StatsDirectSourceFixture::some_function(1)")
+          stopifnot(identical(calls, c(paste("StatsDirectBinaryFixture", .Platform$pkgType),
+                                      "StatsDirectSourceFixture source")))
+          failed <- tryCatch(run("library(StatsDirectFailureFixture)"), error = conditionMessage)
+          stopifnot(grepl("StatsDirectFailureFixture", failed), grepl("test compiler is unavailable", failed))
+          absent <- tryCatch(run("require(StatsDirectAbsentFixture)"), error = conditionMessage)
+          stopifnot(grepl("installation did not complete", absent))
+          cat("AI package checks passed\\n")
+        """
+        with tempfile.TemporaryDirectory(prefix="statsdirect-ai-r-packages-") as folder:
+            environment = {**os.environ, "R_LIBS_USER": str(Path(folder) / "r-library")}
+            result = subprocess.run(
+                [RSCRIPT, "--vanilla", "-e", expression, str(SCRIPT.with_name("script-packages.R"))],
+                capture_output=True, text=True, timeout=30, env=environment)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("AI package checks passed", result.stdout)
+
+    def test_canonical_cran_guard_prepares_and_loads_the_package_once(self):
+        expression = """
+          args <- commandArgs(trailingOnly = TRUE)
+          prepare <- source(args[[1L]], local = new.env(parent = baseenv()))$value
+          installed <- character()
+          available <- function(...) matrix(nrow = 0, ncol = 0)
+          install <- function(package, lib, repos, type, ...) {
+            stopifnot(package == "StatsDirectGuardFixture", type == "source",
+                      repos == "https://cran.r-project.org", lib == Sys.getenv("R_LIBS_USER"))
+            installed <<- c(installed, package)
+            utils::install.packages(args[[2L]], lib = lib, repos = NULL, type = "source", quiet = TRUE)
+          }
+          run <- function(text, evaluate = TRUE) {
+            expr <- parse(text = text)[[1L]]
+            eval(as.call(list(prepare, expr, install = install, available = available)), .GlobalEnv)
+            if (evaluate) {
+              stopifnot(requireNamespace("StatsDirectGuardFixture", quietly = TRUE))
+              eval(expr, .GlobalEnv)
+            }
+          }
+          run("if (!requireNamespace('MissingA', quietly=TRUE)) utils::install.packages('MissingB', repos='https://cran.r-project.org')", FALSE)
+          run("if (!requireNamespace('MissingA', quietly=TRUE)) utils::install.packages('MissingA', repos='https://example.com')", FALSE)
+          run("if (!requireNamespace('MissingA', quietly=TRUE)) { message('custom'); utils::install.packages('MissingA', repos='https://cran.r-project.org') }", FALSE)
+          run("if (!requireNamespace('MissingA', quietly=TRUE, lib.loc=tempdir())) utils::install.packages('MissingA', repos='https://cran.r-project.org')", FALSE)
+          run("if (!requireNamespace('MissingA', quietly=getOption('quiet'))) utils::install.packages('MissingA', repos='https://cran.r-project.org')", FALSE)
+          stopifnot(length(installed) == 0L, !requireNamespace("StatsDirectGuardFixture", quietly = TRUE))
+          run("if (!base::requireNamespace('StatsDirectGuardFixture', quietly=TRUE)) { utils::install.packages('StatsDirectGuardFixture', repos='https://cran.r-project.org') }")
+          run("if (!requireNamespace('StatsDirectGuardFixture', quietly=TRUE)) utils::install.packages('StatsDirectGuardFixture', repos='https://cloud.r-project.org')")
+          stopifnot(identical(installed, "StatsDirectGuardFixture"),
+                    identical(StatsDirectGuardFixture::answer(), 42L))
+          cat("AI guarded install checks passed\\n")
+        """
+        with tempfile.TemporaryDirectory(prefix="statsdirect-ai-r-guard-") as folder:
+            root = Path(folder)
+            package = root / "StatsDirectGuardFixture"
+            (package / "R").mkdir(parents=True)
+            (package / "DESCRIPTION").write_text(
+                "Package: StatsDirectGuardFixture\n"
+                "Version: 1.0.0\n"
+                "Title: StatsDirect Guard Test\n"
+                "Description: Test package for the StatsDirect R guard.\n"
+                "License: GPL-3\n"
+                "Author: StatsDirect Tests\n"
+                "Maintainer: StatsDirect Tests <test@example.com>\n",
+                encoding="utf-8")
+            (package / "NAMESPACE").write_text("export(answer)\n", encoding="utf-8")
+            (package / "R" / "answer.R").write_text("answer <- function() 42L\n", encoding="utf-8")
+            environment = {**os.environ, "R_LIBS_USER": str(root / "r-library")}
+            result = subprocess.run(
+                [RSCRIPT, "--vanilla", "-e", expression, str(SCRIPT.with_name("script-packages.R")), str(package)],
+                cwd=root, capture_output=True, text=True, timeout=40, env=environment)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("AI guarded install checks passed", result.stdout)
+
     def test_invalid_mode_fails_without_starting_installation(self):
         with tempfile.TemporaryDirectory(prefix="statsdirect-r-setup-") as folder:
             result = self.run_setup("--unknown", folder)

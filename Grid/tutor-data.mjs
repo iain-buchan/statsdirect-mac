@@ -28,7 +28,12 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   const columns=options.columns??(selected.selection?.length?selected.selection:bounds.columns);
   if(!Array.isArray(columns)||!columns.length||columns.length>32||new Set(columns).size!==columns.length||columns.some(c=>!Number.isInteger(c)||c<0||c>=store.columns.length))throw Error('Choose 1–32 distinct column indexes from the worksheet metadata.');
   if(columns.some(c=>identifierHeading(store.columnTitle(c))))throw Error(identifierWarning);
-  const firstRow=options.firstRow??Math.max(store.headerRow?2:1,selected.range?.first??(store.headerRow?2:1));
+  const firstDataRow=store.headerRow?2:1;
+  const requestedFirst=options.firstRow??selected.range?.first??firstDataRow;
+  // A mixed heading-and-data request returns row 1 as titles and starts values below it.
+  // If the request ends at row 1, the data range is still rejected below.
+  const headingsOmitted=store.headerRow&&requestedFirst===1;
+  const firstRow=headingsOmitted?firstDataRow:requestedFirst;
   let lastRow=options.lastRow??selected.range?.last;
   if(lastRow===undefined){lastRow=firstRow-1;for(const c of columns)lastRow=Math.max(lastRow,store.columnUsedRows(c));}
   // Rows at the end of the request that are blank in every requested column are left out and reported, as on Windows
@@ -39,7 +44,7 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow));
     while(lastRow>firstRow&&columns.every(c=>store.get(c,lastRow-1)===''))lastRow--;
   }
-  if(!Number.isInteger(firstRow)||!Number.isInteger(lastRow)||firstRow<(store.headerRow?2:1)||lastRow<firstRow||lastRow>store.rows)throw Error('Choose a nonempty data range using worksheet row numbers (excluding column headings).');
+  if(!Number.isInteger(firstRow)||!Number.isInteger(lastRow)||firstRow<firstDataRow||lastRow<firstRow||lastRow>store.rows)throw Error('Choose a nonempty data range using worksheet row numbers (excluding column headings).');
   const rowCount=lastRow-firstRow+1;
   if(rowCount*columns.length>4000)throw Error('This range is too large for the tutor. Select or request at most 4,000 cells. It has not been sampled or truncated.');
   let characters=0,hasErrors=false,hasStaleFormulas=false;
@@ -52,5 +57,6 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   if(characters>50000)throw Error('The selected text is too large for the tutor. Choose a smaller range.');
   const columnLabel=columns.map(c=>columnName(c)).join(', ');
   return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}`,complete:true,hasErrors,hasStaleFormulas,
+    ...(headingsOmitted?{headingsOmitted:'Row 1 is configured as column headings. The headings are returned as column titles, not as data values.'}:{}),
     ...(requestedLast>lastRow?{blankRowsOmitted:`Rows ${lastRow+1} to ${requestedLast} are blank in every requested column and were left out.`}:{})};
 }

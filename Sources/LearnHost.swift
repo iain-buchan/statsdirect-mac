@@ -126,7 +126,7 @@ extension Viewer {
             do {
                 // The page's own text for the clicked block (learning-v1.1.6); a page that sends none goes by position, as before.
                 let code=try learningRScript(doc,messageID:messageID,lessonID:lessonID,blockIndex:blockIndex,shown:body["code"] as? String)
-                makeRScript(script:code,title:"Tutor example",saved:false)
+                makeRScript(script:code,title:"Tutor example",saved:false,prepareAIScriptPackages:doc.learningRContexts[messageID] != nil)
                 status.stringValue="Review the source, earlier examples and suggested R code before choosing Run"
             } catch { learningScript(doc,"notice",error.localizedDescription) }
         case "export": exportLearningRecord(doc,body:body,email:false)

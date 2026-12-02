@@ -43,6 +43,49 @@ struct WorksheetAIClarification: Equatable {
         let answer: String
         var hint: String? = nil
     }
+    /// Button answers for the current investigation in one workbook conversation.
+    struct Answers {
+        private var choices: [String: String] = [:]
+
+        func value(for dimension: String) -> String? {
+            if let choice = choices[dimension] { return choice }
+            guard dimension == "design" else { return nil }
+            switch choices["goal"] {
+            case "within": return "paired"
+            case "independent": return "independent"
+            default: return nil
+            }
+        }
+
+        func answer(for dimension: String) -> String? {
+            guard let id = value(for: dimension) else { return nil }
+            return WorksheetAIClarification.make(dimension)?.options.first(where: { $0.id == id })?.answer
+        }
+
+        mutating func record(_ choice: String, for dimension: String) {
+            if dimension == "goal", choices["goal"] != choice { choices.removeAll() }
+            choices[dimension] = choice == "unsure" ? nil : choice
+        }
+
+        var reference: String {
+            let answers = ["goal", "scale", "design"].compactMap { answer(for: $0) }
+            guard !answers.isEmpty else { return "" }
+            return "Confirmed study details for this method selection:\n" + answers.joined(separator: "\n") + "\n\n"
+        }
+
+        var nextNominalQuestion: String? {
+            guard value(for: "scale") == "nominal" else { return nil }
+            switch value(for: "goal") {
+            case "within":
+                return "You’ve selected paired measurements with unordered categories. Do both conditions use the same categories? If so, how many categories are possible?"
+            case "association":
+                return "You’ve selected a relationship between two variables, with one measured in unordered categories. How is the other variable measured?"
+            default:
+                return nil
+            }
+        }
+    }
+
     let dimension: String
     let question: String
     let options: [Option]
@@ -332,7 +375,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         var reportsAllowed: Set<String> = []
         var sendCurrentQuestionOnly = false
         var hasSharedWorkbook = false
-        var clarificationGoal: String?
+        var clarificationAnswers = WorksheetAIClarification.Answers()
+        var awaitsMethodDetail = false
         var mayAutoShareExample = true
         /// The bundled example was approved by the app for this conversation.
         var exampleShared = false
@@ -347,6 +391,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         var clarification: WorksheetAIClarification?
         var distribution: WorksheetAIDistribution.Kind?
         var requestedWorksheetData = false
+        var declinedRedundantCard = false
         var waiting: Bool { clarification != nil || distribution != nil }
         /// The report the assistant asked to read before the user had allowed it: the turn ends on StatsDirect's question.
         var reportToAsk: Document?
@@ -1082,7 +1127,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         chat.showsMethodChoices = true
         chat.usedMethodReply = nil
         chat.hasSharedWorkbook = false
-        chat.clarificationGoal = nil
+        chat.clarificationAnswers = .init()
+        chat.awaitsMethodDetail = false
         chat.mayAutoShareExample = false
         // A new conversation starts with the workbook's sharing off, as on Windows (NewConversation), whether the user
         // confirmed it or the example workbook was shared automatically: the workbook is shared again to include its data.
@@ -1163,7 +1209,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     /// Sends a question: one the user typed, or a fixed sentence from a button (the guidance question or a
     /// clarification answer), which leaves the user's draft in the composer. Returns whether it was sent.
     @discardableResult
-    private func submit(_ question: String, typed: Bool, helpTopic: MethodHelpTopic? = nil) -> Bool {
+    private func submit(_ question: String, typed: Bool, helpTopic: MethodHelpTopic? = nil,
+                        answers: WorksheetAIClarification.Answers? = nil) -> Bool {
         guard visible, !isBusy, !TutorPolicy.disabled, let workbook, let chat = conversation else { return false }
         // An example workbook that has changed is no longer shared: the question waits for the user to look again.
         if reviewExampleSharing() { return false }
@@ -1188,6 +1235,13 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let scope = chat.scope
         let shared = scope == .workbook
         let currentQuestionOnly = scope == .questionOnly
+        // A text answer to a pending method question continues the guide. A regular typed
+        // question starts a fresh guide. Recorded answers never travel in question-only mode.
+        let continuation = answers ?? (typed && chat.awaitsMethodDetail ? chat.clarificationAnswers : nil)
+        let confirmedAnswers = currentQuestionOnly ? nil : continuation
+        if let confirmedAnswers { chat.clarificationAnswers = confirmedAnswers }
+        else if typed || question == Self.guidanceQuestion { chat.clarificationAnswers = .init() }
+        chat.awaitsMethodDetail = false
         if shared { chat.hasSharedWorkbook = true }
         let row = ["id": UUID().uuidString, "role": "user", "text": question,
                    "context": shared ? "Shared for this question: " + workbook.title
@@ -1225,18 +1279,31 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let offersClarification = !currentQuestionOnly && offersCard
         let tools = (shared ? context.tools : []) + (offersCard ? [WorksheetAIDistribution.definition] : [])
             + (offersClarification ? [WorksheetAIClarification.definition] : [])
-        let reference = methodReference(helpTopic: helpTopic)
+        let reference = (confirmedAnswers?.reference ?? "") + methodReference(helpTopic: helpTopic)
         // Stages a distribution card for the reply to show, in Windows' order of checks (ScriptAIPane.cs). The result
         // tells the assistant only that the card waits for the user.
         let stageCard: ChatGPTTutor.ToolHandler = { _, args in
             try context.check()
             guard offersCard, cardReady() else { throw ChatGPTTutor.Failure(message: "Choose an active worksheet before offering a study-design choice.") }
             guard !staged.waiting else { throw ChatGPTTutor.Failure(message: "A worksheet action is already waiting.") }
+            let requestedDesign = args["design"] as? String
+            guard args.isEmpty || (args.count == 1 && (requestedDesign == "paired" || requestedDesign == "independent")) else {
+                throw ChatGPTTutor.Failure(message: "Omit design or set it to paired or independent.")
+            }
+            if let scale = confirmedAnswers?.answer(for: "scale"), confirmedAnswers?.value(for: "scale") != "interval" {
+                staged.declinedRedundantCard = true
+                return ["state": "not_applicable", "answer": scale,
+                        "message": "No card was shown. Use the confirmed scale and ask only for details relevant to that scale."]
+            }
             let kind: WorksheetAIDistribution.Kind
-            if args.isEmpty { kind = .choose }
-            else if args.count == 1, let design = args["design"] as? String, design == "paired" || design == "independent" {
-                kind = design == "paired" ? .paired : .independent
-            } else { throw ChatGPTTutor.Failure(message: "Omit design or set it to paired or independent.") }
+            switch confirmedAnswers?.value(for: "design") ?? requestedDesign {
+            case "paired": kind = .paired
+            case "independent": kind = .independent
+            case nil: kind = .choose
+            default:
+                return ["state": "not_applicable",
+                        "message": "No card was shown. The confirmed design needs a more specific question about repetitions or clusters."]
+            }
             staged.distribution = kind
             return kind == .choose
                 ? ["state": "awaiting_design", "message": "Ask the user to choose “Same people or units” or “Separate groups” in the chat."]
@@ -1251,6 +1318,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                     try context.check()
                     guard args.count == 1, let dimension = args["dimension"] as? String,
                           let card = WorksheetAIClarification.make(dimension) else { throw ChatGPTTutor.Failure(message: "Choose goal, scale or design.") }
+                    if let answer = confirmedAnswers?.answer(for: dimension) {
+                        staged.declinedRedundantCard = true
+                        return ["state": "already_answered", "answer": answer,
+                                "message": "No card was shown. Use this confirmed answer and continue with the next relevant detail or method."]
+                    }
                     guard !staged.waiting else { throw ChatGPTTutor.Failure(message: "A worksheet action is already waiting.") }
                     staged.clarification = card
                     return ["state": "awaiting_clarification",
@@ -1287,6 +1359,17 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 }
                 var row = ["id": replyID, "role": "assistant", "text": reply.text, "rData": context.rData,
                            "reads": Self.encode(context.reads), "fromReport": fromReport ? "true" : "false"]
+                // A fixed nominal answer can lead to a local follow-up when the assistant tries to
+                // repeat a card. Do not repeat that follow-up after the user answers it in text.
+                if !typed, staged.declinedRedundantCard, !staged.waiting, context.reads.isEmpty,
+                   WorksheetAIMarkers.read(reply.text).ids.isEmpty,
+                   ConversationRScript.blocks(reply.text).isEmpty, let next = confirmedAnswers?.nextNominalQuestion {
+                    row["text"] = next
+                    row["local"] = "true"
+                }
+                chat.awaitsMethodDetail = !staged.waiting && confirmedAnswers != nil
+                    && WorksheetAIMarkers.read(reply.text).ids.isEmpty
+                    && row["text"]?.contains("?") == true
                 // A reply that tried to use worksheet inputs without receiving any can still explain the method.
                 if staged.requestedWorksheetData && context.rData.isEmpty { row["unavailableRInputs"] = "true" }
                 chat.messages.append(row)
@@ -1432,6 +1515,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         case guide = "methods/method_selection.htm"
         case independent = "methods/comparison_of_two_independent_groups.htm"
         case within = "methods/comparison_response_different_conditions.htm"
+        case pairedNominal = "methods/methods_paired_nominal_without_order.htm"
         case association = "methods/relationship_two_variables_measured_on_same_group.htm"
         case agreement = "agreement/agreement_analyses.htm"
 
@@ -1440,6 +1524,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             case .guide: return "Method Selection"
             case .independent: return "Comparison of Two Independent Groups"
             case .within: return "Comparison of Response Under Different Conditions"
+            case .pairedNominal: return "Paired Nominal Measurements Without Order"
             case .association: return "Relationship Between Two Variables"
             case .agreement: return "Agreement Analyses"
             }
@@ -1828,7 +1913,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         // As on Windows, a choice the card takes clears the notice line (ScriptAIPane.WorksheetAnalysis.cs:402).
         switch choice {
         case "paired", "independent":
-            if choice == "paired", card.pairingQuestion != nil { conversation?.clarificationGoal = "within" }
+            if choice == "paired", card.pairingQuestion != nil { conversation?.clarificationAnswers.record("within", for: "goal") }
             distribution = (WorksheetAIDistribution(kind: choice == "paired" ? .paired : .independent), workbook.id)
             issueGuidanceToken()
             showNotice("")
@@ -1939,9 +2024,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         guard chat.scope != .questionOnly else {
             showNotice("Type your full question in question-only mode."); return false
         }
+        var answers = chat.clarificationAnswers
+        answers.record(option.id, for: dimension)
         if dimension == "goal", option.id == "independent" || option.id == "within",
            let next = WorksheetAIClarification.make("scale") {
-            chat.clarificationGoal = option.id
+            chat.clarificationAnswers = answers
             appendLocalExchange(option.answer, reply: "Select a measurement scale for the outcome. Choose one of the answers below.", in: chat)
             clarification = (next, document.id)
             issueGuidanceToken()
@@ -1949,7 +2036,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             return true
         }
         if dimension == "scale", option.id == "interval",
-           let goal = chat.clarificationGoal, goal == "independent" || goal == "within" {
+           let goal = answers.value(for: "goal"), goal == "independent" || goal == "within" {
             let kind: WorksheetAIDistribution.Kind = goal == "within" ? .paired : .independent
             guard let reading = await readCard(document, kind, confirm: false) else { return false }
             let latest = await selectionFingerprint(document)
@@ -1971,6 +2058,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                     : "a comparison of two independent groups"
                 let detail = check.sizeKnown || !check.diagnostics.isEmpty ? " It has checked your two selected columns on your computer."
                     : " Select the two columns of measurements and it will check them on your computer."
+                chat.clarificationAnswers = answers
                 appendLocalExchange(option.answer,
                                     reply: "The card below follows the Help's method selection for \(comparison), measured on an interval or ratio scale." + detail,
                                     in: chat)
@@ -1986,17 +2074,16 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             }
         }
         let helpTopic: MethodHelpTopic?
-        switch (dimension, option.id, chat.clarificationGoal) {
+        switch (dimension, option.id, answers.value(for: "goal")) {
         case ("goal", "unsure", _): helpTopic = .guide
+        case ("scale", "nominal", "within"): helpTopic = .pairedNominal
         case ("scale", "unsure", "within"): helpTopic = .within
         case ("scale", "unsure", "association"): helpTopic = .association
         case ("scale", "unsure", "agreement"): helpTopic = .agreement
         case ("scale", "unsure", _): helpTopic = .independent
         default: helpTopic = nil
         }
-        guard submit(option.answer, typed: false, helpTopic: helpTopic) else { return false }
-        if dimension == "goal" { chat.clarificationGoal = option.id }
-        return true
+        return submit(option.answer, typed: false, helpTopic: helpTopic, answers: answers)
     }
 
     private func appendLocalExchange(_ question: String, reply: String, in chat: Conversation) {
@@ -2017,7 +2104,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         cardFocus = viewer.window.firstResponder === helpChoose
         cancelAnalysis()
         distribution = nil
-        chat.clarificationGoal = nil
+        chat.clarificationAnswers = .init()
+        chat.awaitsMethodDetail = false
         appendLocalExchange(Self.guidanceQuestion, reply: "What sort of investigation are you tackling? Choose one of the answers below.", in: chat)
         clarification = (goal, document.id)
         issueGuidanceToken()

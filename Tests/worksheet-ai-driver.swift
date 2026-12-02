@@ -127,6 +127,10 @@ import WebKit
             try await h.inlineWorksheetControls()
             return
         }
+        if CommandLine.arguments.contains("--clarification-progress-only") {
+            try await h.clarificationProgress()
+            return
+        }
         h.pane.setNativeActionFallback(true)
         let arguments = CommandLine.arguments
         if arguments.contains("--report-r-only") || arguments.contains("--public-sharing-only") {
@@ -2193,6 +2197,81 @@ extension WorksheetAIHarness {
             try check(size != "minimum" || viewer.window.frame.size == viewer.window.minSize,
                       "both starter buttons and all their text fit at \(size) width without overlap or horizontal scrolling")
         }
+    }
+
+    func clarificationProgress() async throws {
+        guard let blank = viewer.active else {
+            throw ChatGPTTutor.Failure(message: "The startup worksheet is unavailable")
+        }
+        try await toolbar(blank, "worksheetAI")
+        try await wait("AI Assist did not reopen for the method selection check") {
+            pane.visible && pane.workbookID == blank.id
+        }
+        let example = try await openSharedExample()
+        try JSONSerialization.data(withJSONObject: ["Example": example.id])
+            .write(to: storage.appendingPathComponent("workbooks.json"))
+        try await select(example, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+
+        func click(_ id: String, dimension: String? = nil) async throws {
+            try await wait("The live inline button \(id) did not appear") {
+                guard !pane.isBusy, pane.clarification?.card.dimension == dimension,
+                      dimension == nil || pane.guidanceFingerprint != nil else { return false }
+                return (try? await pane.transcript.web.callAsyncJavaScript("""
+                    const button = document.getElementById(id);
+                    return button instanceof HTMLButtonElement && !button.disabled
+                        && !!button.closest('#messages section[data-worksheet-action]')
+                        && button.getClientRects().length > 0;
+                    """, arguments: ["id": id], in: nil, contentWorld: .page)) as? Bool == true
+            }
+            _ = try await pane.transcript.web.callAsyncJavaScript("""
+                const button = document.getElementById(id);
+                if (!(button instanceof HTMLButtonElement) || button.disabled)
+                    throw Error('No active inline action: ' + id);
+                button.click();
+                return true;
+                """, arguments: ["id": id], in: nil, contentWorld: .page)
+        }
+
+        func verify(_ answer: String, marker: String) async throws {
+            try await wait("The mock tools did not reach the reply: \(answer)") {
+                guard !pane.isBusy, pane.clarification == nil, pane.distribution == nil,
+                      FileManager.default.fileExists(atPath: storage.appendingPathComponent(marker).path)
+                else { return false }
+                let noCard = (try? await pane.transcript.web.evaluateJavaScript(
+                    "!document.querySelector('#messages section[data-worksheet-action]')")) as? Bool == true
+                let reply = await text(pane)
+                return noCard && reply.contains(answer)
+                    && !reply.contains("Please select the study design shown below.")
+                    && !reply.contains("Could you select the investigation goal shown in the chat?")
+            }
+        }
+
+        try await click("worksheet-ai-help-choose")
+        try await click("worksheet-ai-choice-within", dimension: "goal")
+        try await click("worksheet-ai-choice-nominal", dimension: "scale")
+        try await verify("Do both conditions use the same categories?", marker: "paired-nominal-progress-checked")
+        try check(true, "paired nominal guidance holds the goal, scale and pairing, rejects the t-test card and asks a useful follow-up")
+
+        pane.input.string = "Yes, both conditions use the same two categories."
+        pane.send()
+        try await verify("The paired design and scale still apply.", marker: "paired-nominal-text-checked")
+        try check(true, "a typed detail continues the guide without reopening an answered card")
+
+        guard let restart = button("New conversation") else {
+            throw ChatGPTTutor.Failure(message: "New conversation is unavailable")
+        }
+        restart.performClick(nil)
+        pane.share.performClick(nil)
+        pane.confirm.performClick(nil)
+        try await wait("The new conversation did not accept explicit workbook sharing") {
+            pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled
+        }
+        pane.input.string = "METHOD_SELECTION_RESTART"
+        pane.send()
+        try await click("worksheet-ai-choice-association", dimension: "goal")
+        try await click("worksheet-ai-choice-nominal", dimension: "scale")
+        try await verify("How is the other variable measured?", marker: "association-progress-checked")
+        try check(true, "a fresh conversation can set a new goal and ask specifically about the other variable")
     }
 
     // Exercise the normal WebKit controls before selecting the native recovery controls for the existing suites.

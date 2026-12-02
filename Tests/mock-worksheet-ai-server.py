@@ -47,6 +47,13 @@ CARD_WORDS = ("Suggested · ", "Suggested branch", "Review the differences", "Ch
               "The Help routes large", "The unpaired t test compares means", "compares relative ordering",
               "is not numeric", "too large to check", "The selection contains Excel errors", "before analysing formula cells",
               "Menu: ")
+METHOD_PROGRESS = "Confirmed study details for this method selection:"
+PAIRED_GOAL = "My investigation is a comparison of response of a group under different conditions."
+PAIRED_DESIGN = "The measurements are matched on the same people or units."
+NOMINAL_SCALE = "My outcome is measured on a nominal scale without order."
+ASSOCIATION_GOAL = "My investigation is the relationship between two variables measured on the same group."
+METHOD_SELECTION_RESTART = "METHOD_SELECTION_RESTART"
+PAIRED_CATEGORIES = "Yes, both conditions use the same two categories."
 # The questions the driver sends with a workbook shared. Any other question must arrive without the workbook: the scope the
 # app declares in its instructions is checked against this list, which the app cannot influence.
 SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CLARIFY_A", "READ_STOP_A", "READ_TEXT_STOP_A",
@@ -55,7 +62,7 @@ SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CL
           "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED",
           "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_AUTO_EXAMPLE",
           "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "REPORT_PAIRED_R",
-          "REPORT_HEADING_ONLY_R", "Yes, read the report.")
+          "REPORT_HEADING_ONLY_R", "Yes, read the report.", NOMINAL_SCALE, ASSOCIATION_GOAL, METHOD_SELECTION_RESTART, PAIRED_CATEGORIES)
 # The reports' titles in the driver: StatsDirect's question about a report names it on a card, and the title is never sent.
 REPORT_TITLE = "QZREPORTTITLE"
 READ_NOTE = "I have read the worksheet cells listed under Data used."
@@ -80,6 +87,14 @@ def staged(result, expected):
 
 def refused(result, text):
     assert not result["success"] and result["contentItems"][0]["text"] == text, result
+
+
+def method_progress(result, state, answer=None):
+    assert result["success"], result
+    payload = json.loads(result["contentItems"][0]["text"])
+    assert payload["state"] == state and payload["message"].strip(), payload
+    if answer is not None:
+        assert payload["answer"] == answer, payload
 
 
 def send(value):
@@ -324,6 +339,35 @@ abline(h = agreement, lty = 2)
             # One card per reply.
             assert not result["success"] and "already waiting" in result["contentItems"][0]["text"], result
             finish(thread, "Which comparison do you need?")
+        elif stage == "paired-progress-design":
+            method_progress(result, "already_answered", PAIRED_DESIGN)
+            call(thread, "paired-progress-goal", CLARIFY, {"dimension": "goal"}, slot)
+        elif stage == "paired-progress-goal":
+            method_progress(result, "already_answered", PAIRED_GOAL)
+            call(thread, "paired-progress-scale", CLARIFY, {"dimension": "scale"}, slot)
+        elif stage == "paired-progress-scale":
+            method_progress(result, "already_answered", NOMINAL_SCALE)
+            call(thread, "paired-progress-test", T_TEST, {"design": "paired"}, slot)
+        elif stage == "paired-progress-test":
+            method_progress(result, "not_applicable")
+            (root / "paired-nominal-progress-checked").touch()
+            finish(thread, "Please select the study design shown below.")
+        elif stage == "paired-progress-text":
+            method_progress(result, "already_answered", PAIRED_GOAL)
+            (root / "paired-nominal-text-checked").touch()
+            finish(thread, "The paired design and scale still apply.")
+        elif stage == "association-progress-open-goal":
+            assert result["success"], result
+            assert json.loads(result["contentItems"][0]["text"])["state"] == "awaiting_clarification", result
+            finish(thread, "What sort of investigation are you tackling?")
+        elif stage == "association-progress-open-scale":
+            assert result["success"], result
+            assert json.loads(result["contentItems"][0]["text"])["state"] == "awaiting_clarification", result
+            finish(thread, "Select a measurement scale for the outcome.")
+        elif stage == "association-progress-goal":
+            method_progress(result, "already_answered", ASSOCIATION_GOAL)
+            (root / "association-progress-checked").touch()
+            finish(thread, "Could you select the investigation goal shown in the chat?")
         elif stage == "text-stop":
             assert result["success"], result
             event("item/agentMessage/delta", thread, itemId="answer", delta="Partial text after a read.")
@@ -622,6 +666,31 @@ abline(h = agreement, lty = 2)
         elif question == "CLARIFY_A":
             assert "statsdirect_clarify_worksheet_analysis" in threads[thread], threads[thread]
             call(thread, "clarify-bad", "statsdirect_clarify_worksheet_analysis", {"dimension": "colour"}, "A")
+        elif question == PAIRED_CATEGORIES:
+            assert scopes[thread] == "workbook" and CLARIFY in threads[thread], payload
+            confirmed, _, _ = payload["referenceContext"].partition("\n\n")
+            assert confirmed.startswith(METHOD_PROGRESS) and PAIRED_GOAL in confirmed and NOMINAL_SCALE in confirmed, confirmed
+            call(thread, "paired-progress-text", CLARIFY, {"dimension": "goal"}, "Example")
+        elif question in (NOMINAL_SCALE, METHOD_SELECTION_RESTART, ASSOCIATION_GOAL):
+            assert scopes[thread] == "workbook" and {CLARIFY, T_TEST} <= threads[thread], payload
+            reference = payload["referenceContext"]
+            if question == METHOD_SELECTION_RESTART:
+                assert METHOD_PROGRESS not in reference, reference
+                call(thread, "association-progress-open-goal", CLARIFY, {"dimension": "goal"}, "Example")
+            elif question == ASSOCIATION_GOAL:
+                confirmed, _, _ = reference.partition("\n\n")
+                assert confirmed.startswith(METHOD_PROGRESS) and ASSOCIATION_GOAL in confirmed, confirmed
+                assert PAIRED_GOAL not in confirmed and NOMINAL_SCALE not in confirmed, confirmed
+                call(thread, "association-progress-open-scale", CLARIFY, {"dimension": "scale"}, "Example")
+            else:
+                confirmed, _, _ = reference.partition("\n\n")
+                assert confirmed.startswith(METHOD_PROGRESS) and NOMINAL_SCALE in confirmed, confirmed
+                if ASSOCIATION_GOAL in confirmed:
+                    assert PAIRED_DESIGN not in confirmed, confirmed
+                    call(thread, "association-progress-goal", CLARIFY, {"dimension": "goal"}, "Example")
+                else:
+                    assert PAIRED_GOAL in confirmed and PAIRED_DESIGN in confirmed, confirmed
+                    call(thread, "paired-progress-design", CLARIFY, {"dimension": "design"}, "Example")
         elif question == METHOD_SELECTION_QUESTION:
             assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}
             call(thread, "unshared-method-goal", CLARIFY, {"dimension": "goal"}, "Q")

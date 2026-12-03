@@ -63,8 +63,31 @@ struct WorksheetAIClarification: Equatable {
         }
 
         mutating func record(_ choice: String, for dimension: String) {
-            if dimension == "goal", choices["goal"] != choice { choices.removeAll() }
+            if dimension == "goal", choices["goal"] != choice {
+                // An interval answer can precede the first goal question. A change
+                // of an established goal still starts a new investigation.
+                let keepInterval = choices["goal"] == nil && choices["scale"] == "interval"
+                choices.removeAll()
+                if keepInterval { choices["scale"] = "interval" }
+            }
             choices[dimension] = choice == "unsure" ? nil : choice
+        }
+
+        mutating func useComparisonHint(_ goal: String) {
+            guard choices["goal"] == nil else { return }
+            switch (goal, choices["design"]) {
+            case ("within", nil), ("within", "paired"), ("independent", nil), ("independent", "independent"):
+                choices["goal"] = goal
+            default: break
+            }
+        }
+
+        var comparisonKind: WorksheetAIDistribution.Kind? {
+            switch choices["goal"] {
+            case "within": return .paired
+            case "independent": return .independent
+            default: return nil
+            }
         }
 
         var reference: String {
@@ -89,6 +112,8 @@ struct WorksheetAIClarification: Equatable {
     let dimension: String
     let question: String
     let options: [Option]
+    /// An already established comparison in the user's prose, conveyed with a scale question.
+    var comparisonHint: String? = nil
     /// The report that StatsDirect's own question about reading its results is for; nil on every other card.
     var reportID: String? = nil
 
@@ -105,7 +130,9 @@ struct WorksheetAIClarification: Equatable {
     static let tool = "statsdirect_clarify_worksheet_analysis"
     static var definition: [String: Any] {
         TutorTools.tool(tool, "Show a fixed set of clickable answers for the next missing detail: goal, outcome scale or study design. Wait for the user's answer before suggesting a method. Does not inspect the worksheet or run an analysis.",
-                        ["dimension": ["type": "string", "enum": ["goal", "scale", "design"]]], required: ["dimension"])
+                        ["dimension": ["type": "string", "enum": ["goal", "scale", "design"]],
+                         "goal": ["type": "string", "enum": ["within", "independent"],
+                                  "description": "Only for a scale question. Include this when the user's prose already establishes a comparison of paired conditions or of two independent groups, respectively."]], required: ["dimension"])
     }
 
     static func make(_ dimension: String) -> WorksheetAIClarification? {
@@ -425,9 +452,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     /// Windows' wording (ScriptAIPane.cs, the worksheet pane): the workbook's name follows in plain parentheses (updateControls).
     static let shareTitle = "Share open workbook data"
     let share = WorksheetAIWrappingCheckbox(checkboxWithTitle: WorksheetAIPane.shareTitle, target: nil, action: nil)
-    let confirm = WorksheetAIWrappingCheckbox(checkboxWithTitle: "I confirm this workbook does not contain person identifiable information.", target: nil, action: nil)
+    let confirm = WorksheetAIWrappingCheckbox(checkboxWithTitle: "This workbook contains no information that identifies people.", target: nil, action: nil)
     let questionOnly = WorksheetAIWrappingCheckbox(checkboxWithTitle: "Send only the current question", target: nil, action: nil)
-    let sendButton = NSButton(title: "Send without workbook", target: nil, action: nil)
+    let sendButton = NSButton(title: "Send", target: nil, action: nil)
     let stopButton = NSButton(title: "Stop", target: nil, action: nil)
     let replyActivity = NSTextField(labelWithString: "Reply in progress…")
     let selectionLabel = NSTextField(wrappingLabelWithString: "")
@@ -438,10 +465,12 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private let clarifyBox = NSStackView()
     private let distributionBox = NSStackView()
     private let connection = NSButton(title: "Use my ChatGPT", target: nil, action: nil)
-    private let workbookLabel = NSTextField(wrappingLabelWithString: "")
-    let sharingButton = NSButton(title: "Sharing options", target: nil, action: nil)
+    private let workbookLabel = NSTextField(labelWithString: "")
+    private let newConversationItem = NSMenuItem(title: "New conversation", action: nil, keyEquivalent: "")
+    private let accountItem = NSMenuItem(title: "ChatGPT connection…", action: nil, keyEquivalent: "")
+    let sharingButton = WorksheetAIWrappingButton(title: "Workbook not shared", target: nil, action: nil)
     private let sharingPanel = NSStackView()
-    private let sharingWarning = NSTextField(wrappingLabelWithString: "Only share workbook data if you have removed person identifiable information such as names, addresses, dates of birth, ID codes and identifying free text.")
+    private let sharingWarning = NSTextField(wrappingLabelWithString: "Remove names, IDs and anything else that could identify someone before sharing.")
     private let conversationHint = NSTextField(wrappingLabelWithString: "")
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let methods = NSStackView()
@@ -498,7 +527,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private var renderedEmpty = false
     private var renderedStarters = false
     private var checkingAccountOnOpen = false
-    private var expanded = true
+    private var expanded = false
     private(set) var visible = false
     private var width: CGFloat = 460
 
@@ -524,18 +553,45 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let label = NSTextField(labelWithString: "AI Assist")
         label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         let close = NSButton(title: "Close", target: self, action: #selector(hide))
-        let fresh = NSButton(title: "New conversation", target: self, action: #selector(newConversation))
-        let header = NSStackView(views: [label, NSView(), fresh, close])
+        let more = NSPopUpButton(frame: .zero, pullsDown: true)
+        more.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-more")
+        more.setAccessibilityLabel("More AI Assist options")
+        more.addItem(withTitle: "More")
+        more.menu?.autoenablesItems = false
+        newConversationItem.target = self
+        newConversationItem.action = #selector(newConversation)
+        accountItem.target = self
+        accountItem.action = #selector(connect)
+        more.menu?.addItem(newConversationItem)
+        more.menu?.addItem(accountItem)
+        let headerBar = NSStackView(views: [label, workbookLabel, NSView(), more, close])
+        headerBar.spacing = 6
         label.setContentHuggingPriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
         workbookLabel.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-workbook")
+        workbookLabel.lineBreakMode = .byTruncatingTail
+        workbookLabel.setContentHuggingPriority(.required, for: .horizontal)
+        workbookLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         selectionLabel.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-selection")
         selectionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         selectionLabel.textColor = .secondaryLabelColor
+        selectionLabel.lineBreakMode = .byTruncatingTail
+        selectionLabel.maximumNumberOfLines = 1
         selectionLabel.isHidden = true
+        let header = NSStackView(views: [headerBar, selectionLabel])
+        header.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-header")
+        header.orientation = .vertical
+        header.alignment = .leading
+        header.spacing = 5
+        header.detachesHiddenViews = true
+        header.translatesAutoresizingMaskIntoConstraints = false
         sharingWarning.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-sharing-warning")
         for box in [share, confirm, questionOnly] { box.wrapsTitle = true }
         sharingWarning.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        for control in [sharingWarning, share, confirm, questionOnly] { sharingPanel.addArrangedSubview(control) }
+        for control in [sharingWarning, share, confirm, questionOnly, conversationHint] { sharingPanel.addArrangedSubview(control) }
+        sharingPanel.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-sharing-options")
+        sharingButton.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-sharing-state")
+        sharingButton.wrapsTitle = true
         sharingButton.imagePosition = .imageTrailing
         sharingPanel.orientation = .vertical
         sharingPanel.alignment = .leading
@@ -553,7 +609,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         input.isVerticallyResizable = true
         input.autoresizingMask = [.width]
         input.textContainer?.widthTracksTextView = true
-        input.setAccessibilityLabel("Your worksheet question")
+        let replyLabel = NSTextField(labelWithString: "Your reply")
+        replyLabel.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-reply-label")
+        replyLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        input.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-reply-field")
+        input.setAccessibilityLabel(replyLabel.stringValue)
         input.send = { [weak self] in self?.send() }
         replyActivity.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-reply-activity")
         replyActivity.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -562,7 +622,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         // In a narrow dock the indicator gives way to the buttons rather than widening the row.
         replyActivity.lineBreakMode = .byTruncatingTail
         replyActivity.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let actions = NSStackView(views: [sendButton, stopButton, replyActivity])
+        let replyHeading = NSStackView(views: [replyLabel, NSView(), stopButton, replyActivity])
+        replyHeading.spacing = 6
+        replyHeading.detachesHiddenViews = true
+        let actions = NSStackView(views: [sendButton, connection, sharingButton])
+        actions.spacing = 6
         actions.detachesHiddenViews = true
         proceed.target = self; proceed.action = #selector(continueAnalysis)
         let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelOffer))
@@ -633,13 +697,21 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         notice.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-notice")
         notice.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         notice.textColor = .secondaryLabelColor
+        notice.isHidden = true
+        let replyFooter = NSStackView(views: [notice, replyHeading, composer, actions])
+        replyFooter.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-reply-footer")
+        replyFooter.orientation = .vertical
+        replyFooter.alignment = .leading
+        replyFooter.spacing = 5
+        replyFooter.detachesHiddenViews = true
+        replyFooter.translatesAutoresizingMaskIntoConstraints = false
+
         conversationHint.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-conversation-hint")
         conversationHint.font = notice.font
         conversationHint.textColor = .secondaryLabelColor
         let history = transcript.view
         let stack = paneStack
-        for part in [header, workbookLabel, selectionLabel, connection, sharingButton, sharingPanel,
-                     conversationHint, composer, actions, notice, history, openCode] {
+        for part in [sharingPanel, history, openCode] {
             stack.addArrangedSubview(part)
         }
         stack.orientation = .vertical
@@ -647,10 +719,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         stack.spacing = 7
         stack.detachesHiddenViews = true
         stack.translatesAutoresizingMaskIntoConstraints = false
-        // Shorter than its controls need (the window at its minimum size, with a card or an offer drawn), the pane scrolls as a
-        // whole rather than squeezing them, as the Windows pane scrolls its layout in a viewport that it fills when taller
-        // (ScriptAIPane.cs:24, :106, :154); it never scrolls sideways. Taller, it is as before: the conversation takes the room.
+        // The conversation and its controls can scroll at minimum window height. The reply stays visible below them.
         let scroller = NSScrollView()
+        scroller.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-body")
         scroller.hasVerticalScroller = true
         // Reserve space for a legacy scrollbar as the card grows. Overlay scrollbars still hide normally.
         scroller.autohidesScrollers = false
@@ -663,21 +734,38 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         NotificationCenter.default.addObserver(self, selector: #selector(contentWidthChanged(_:)),
                                                name: NSView.frameDidChangeNotification, object: content)
         scroller.documentView = content
+        view.addSubview(header)
         view.addSubview(scroller)
-        for item in [header, workbookLabel, selectionLabel, sharingPanel, conversationHint, composer, notice, history] {
+        view.addSubview(replyFooter)
+        for item in [headerBar, selectionLabel] {
+            item.widthAnchor.constraint(equalTo: header.widthAnchor).isActive = true
+        }
+        for item in [sharingPanel, history] {
             item.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
-        sharingWarning.widthAnchor.constraint(equalTo: sharingPanel.widthAnchor).isActive = true
+        for item in [notice, replyHeading, composer] {
+            item.widthAnchor.constraint(equalTo: replyFooter.widthAnchor).isActive = true
+        }
+        actions.widthAnchor.constraint(lessThanOrEqualTo: replyFooter.widthAnchor).isActive = true
+        for item in [sharingWarning, conversationHint] {
+            item.widthAnchor.constraint(equalTo: sharingPanel.widthAnchor).isActive = true
+        }
         let clip = scroller.contentView
         let fill = content.heightAnchor.constraint(equalTo: clip.heightAnchor)
         fill.priority = NSLayoutConstraint.Priority(rawValue: NSLayoutConstraint.Priority.defaultLow.rawValue + 1)
         NotificationCenter.default.addObserver(self, selector: #selector(keepNarrowest), name: NSSplitView.didResizeSubviewsNotification,
                                                object: viewer.workspaceSplit)
         NSLayoutConstraint.activate([
-            scroller.topAnchor.constraint(equalTo: view.topAnchor),
-            scroller.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            header.topAnchor.constraint(equalTo: view.topAnchor, constant: 8),
+            header.leadingAnchor.constraint(equalTo: clip.leadingAnchor, constant: horizontalInset),
+            header.trailingAnchor.constraint(equalTo: clip.trailingAnchor, constant: -horizontalInset),
+            scroller.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
+            scroller.bottomAnchor.constraint(equalTo: replyFooter.topAnchor, constant: -6),
             scroller.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroller.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            replyFooter.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8),
+            replyFooter.leadingAnchor.constraint(equalTo: clip.leadingAnchor, constant: horizontalInset),
+            replyFooter.trailingAnchor.constraint(equalTo: clip.trailingAnchor, constant: -horizontalInset),
             content.topAnchor.constraint(equalTo: clip.topAnchor),
             content.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
             content.widthAnchor.constraint(equalTo: clip.widthAnchor),
@@ -793,7 +881,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         }
         if reviewExampleSharing(announce: false) { opening = Self.exampleChangedNotice }
         input.string = conversation?.draft ?? ""
-        expanded = conversation?.confirmed != true
+        expanded = conversation?.share == true && conversation?.confirmed != true
         showNotice(opening)
         if let doc = workbook, doc.aiWorksheet == nil { refreshWorksheetState(doc) }
         render()
@@ -844,7 +932,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             cancelAnalysis()
             clarification = nil
             distribution = nil
-            expanded = true
+            expanded = false
             showNotice(Self.exampleChangedNotice)
             render()
         }
@@ -1065,6 +1153,12 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 button.availableTitleWidth = width
             }
         }
+        updateSharingButtonWidth()
+    }
+
+    private func updateSharingButtonWidth() {
+        let action = connection.isHidden ? sendButton : connection
+        sharingButton.availableTitleWidth = max(0, availableChoiceWidth - action.intrinsicContentSize.width - 6)
     }
 
     func shutdown() {
@@ -1093,20 +1187,30 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     static let startingNotice = "Connecting to ChatGPT… Your draft is kept here."
 
     @objc private func toggleSharingOptions() {
+        let focused = viewer.window.firstResponder === sharingButton
         expanded.toggle()
         updateControls()
+        guard expanded else { return }
+        if focused, share.isEnabled {
+            view.layoutSubtreeIfNeeded()
+            viewer.window.makeFirstResponder(share.state == .on && confirm.state == .off ? confirm : share)
+        }
+        reveal(sharingPanel)
     }
 
     @objc private func sharingChanged() {
         guard let chat = conversation, !isBusy else { return }
+        let focused = (viewer.window.firstResponder as? NSView)?.isDescendant(of: sharingPanel) == true
         let previousScope = chat.scope
+        let wasSharing = chat.share
         // The user's own choice replaces automatic approval.
         chat.mayAutoShareExample = false
         chat.exampleShared = false
         chat.share = share.state == .on
         chat.confirmed = chat.share && confirm.state == .on
         chat.sendCurrentQuestionOnly = questionOnly.state == .on
-        if chat.confirmed { expanded = false }
+        if chat.confirmed || (wasSharing && !chat.share) { expanded = false }
+        if chat.share && !chat.confirmed { expanded = true }
         // A clarification belongs to the scope in which it was asked.
         if chat.scope != previousScope, clarification?.workbookID == workbookID {
             clarification = nil
@@ -1114,6 +1218,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             render()
         }
         updateControls()
+        if chat.share && !chat.confirmed { reveal(sharingPanel) }
+        else if focused, !expanded { viewer.window.makeFirstResponder(sharingButton) }
     }
 
     @objc private func newConversation() {
@@ -1130,11 +1236,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         chat.clarificationAnswers = .init()
         chat.awaitsMethodDetail = false
         chat.mayAutoShareExample = false
-        // A new conversation starts with the workbook's sharing off, as on Windows (NewConversation), whether the user
-        // confirmed it or the example workbook was shared automatically: the workbook is shared again to include its data.
-        // The sharing options open when sharing was on, so that the change is seen. Turning sharing off also forgets the
-        // reports the user allowed.
-        if chat.share || chat.exampleShared { expanded = true }
+        // The scope control shows the reset. Report permissions are cleared with workbook sharing.
+        expanded = false
         chat.exampleShared = false
         chat.share = false
         chat.confirmed = false
@@ -1151,10 +1254,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let tutor = viewer.chatGPTTutor
         let disabled = TutorPolicy.disabled
         let name = workbook.map(displayName(for:)) ?? "No workbook selected"
-        workbookLabel.stringValue = name
+        workbookLabel.stringValue = name.replacingOccurrences(of: "\n", with: " · ")
         workbookLabel.toolTip = name
         let caption = workbook?.aiWorksheet?.caption
         selectionLabel.stringValue = caption ?? ""
+        selectionLabel.toolTip = caption
         selectionLabel.isHidden = caption == nil || disabled
         share.title = workbook == nil ? Self.shareTitle : Self.shareTitle + " (" + name + ")"
         share.state = chat?.share == true ? .on : .off
@@ -1165,31 +1269,40 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         questionOnly.state = chat?.sendCurrentQuestionOnly == true ? .on : .off
         questionOnly.isHidden = disabled || chat?.share == true || chat?.hasSharedWorkbook == true
         questionOnly.isEnabled = share.isEnabled
-        sharingPanel.isHidden = !expanded
+        sharingPanel.isHidden = !expanded || disabled
         conversationHint.isHidden = disabled || chat == nil || chat?.share == true
         conversationHint.stringValue = scope == .questionOnly
             ? "Include the full question each time. Earlier messages aren’t sent."
             : "Your question and recent chat are sent. Workbook data stays on this Mac."
         let sharesPublicExample = !disabled && scope == .workbook && workbook?.isDistributedExample == true
-        sharingWarning.isHidden = sharesPublicExample
-        if sharesPublicExample {
-            sharingButton.title = Self.publicExampleSharingTitle
-            sharingButton.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
-        } else {
-            sharingButton.image = nil
-            sharingButton.title = expanded ? "Sharing for this workbook ▾"
-                : chat?.confirmed == true ? "Sharing: this workbook ▸"
-                : scope == .questionOnly ? "Question only · Sharing options ▸" : "Chat only · Sharing options ▸"
-        }
+        let confirmationNeeded = chat?.share == true && chat?.confirmed != true
+        sharingWarning.isHidden = !confirmationNeeded
+        if disabled { sharingButton.title = "Sharing unavailable" }
+        else if sharesPublicExample { sharingButton.title = Self.publicExampleSharingTitle }
+        else if confirmationNeeded { sharingButton.title = "Confirm workbook sharing" }
+        else if scope == .workbook { sharingButton.title = "Workbook shared" }
+        else if scope == .questionOnly { sharingButton.title = "Question only" }
+        else { sharingButton.title = "Workbook not shared" }
+        sharingButton.image = disabled ? nil
+            : NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+        sharingButton.isEnabled = !disabled && chat != nil
+        sharingButton.setAccessibilityLabel(sharingButton.title)
+        sharingButton.setAccessibilityHelp("Shows or hides sharing options for this workbook.")
         if disabled { connection.title = "AI disabled by policy" }
         else if waitingForChatGPT { connection.title = "Connecting to ChatGPT…" }
-        else { connection.title = tutor.account != nil ? "ChatGPT connection…" : "Use my ChatGPT" }
+        else if tutor.loginURL != nil { connection.title = "Finish ChatGPT sign-in" }
+        else { connection.title = "Use my ChatGPT" }
         connection.isEnabled = !disabled && !isBusy && !waitingForChatGPT
-        sendButton.title = waitingForChatGPT ? "Connecting…" : chat?.share == true ? "Send with selected context"
-            : scope == .questionOnly ? "Send question only" : "Send without workbook"
-        sendButton.isEnabled = !disabled && !isBusy && tutor.account != nil && chat != nil
-            && (chat?.share != true || chat?.confirmed == true)
+        let connected = tutor.account != nil
+        newConversationItem.isEnabled = !isBusy && chat != nil
+        accountItem.isHidden = !connected || disabled
+        accountItem.isEnabled = connection.isEnabled
+        connection.isHidden = connected && !disabled
+        sendButton.isHidden = !connection.isHidden
+        sendButton.isEnabled = !disabled && !isBusy && connected && chat != nil && !confirmationNeeded
+        stopButton.isHidden = !isBusy
         stopButton.isEnabled = isBusy
+        updateSharingButtonWidth()
         replyActivity.stringValue = stopRequested ? "Stopping…" : "Reply in progress…"
         replyActivity.isHidden = !isBusy
         chooseMethod.isEnabled = !isBusy && !disabled && workbook != nil
@@ -1200,10 +1313,45 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         if renderedStarters != canShowWorkbookStarters { render() }
         else if disabled, !guidance.isHidden { renderGuidance() }
         else { refreshInlineActions() }
+        linkKeyViews()
     }
 
     @objc func send() {
-        submit(input.string.trimmingCharacters(in: .whitespacesAndNewlines), typed: true)
+        let draft = input.string
+        let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clarification?.card.dimension == "scale" {
+            let words = question.lowercased().replacingOccurrences(of: "/", with: " / ").split(whereSeparator: \.isWhitespace)
+            if words == ["interval", "or", "ratio"] || words == ["interval", "/", "ratio"] {
+                guard let (_, chat) = submissionContext(question, typed: true) else { return }
+                let token = guidanceToken
+                Task { @MainActor [weak self] in
+                    guard let self, self.conversation === chat, self.input.string == draft,
+                          await self.answerClarification("interval", token: token),
+                          self.conversation === chat, self.input.string == draft else { return }
+                    self.input.string = ""
+                    chat.draft = ""
+                }
+                return
+            }
+        }
+        submit(question, typed: true)
+    }
+
+    private func submissionContext(_ question: String, typed: Bool) -> (Document, Conversation)? {
+        guard visible, !isBusy, !TutorPolicy.disabled, let workbook, let chat = conversation else { return nil }
+        // An example workbook that has changed is no longer shared: the question waits for the user to look again.
+        if reviewExampleSharing() { return nil }
+        if chat.exampleShared, workbook.fileBusy { showNotice("Wait for the example workbook to finish saving."); return nil }
+        guard !question.isEmpty else { showNotice("Enter a question for AI."); return nil }
+        guard question.count <= 8000 else { showNotice("Shorten the question to 8,000 characters."); return nil }
+        guard viewer.chatGPTTutor.account != nil else {
+            // The typed question stays in the composer and a clicked answer keeps its card.
+            guard !waitingForChatGPT else { showNotice(Self.startingNotice); return nil }
+            if !typed, input.string.isEmpty { input.string = question; chat.draft = question }
+            showNotice("Choose Use my ChatGPT first."); return nil
+        }
+        guard !chat.share || chat.confirmed else { showNotice("Check the workbook for person identifiers, then confirm before sending."); return nil }
+        return (workbook, chat)
     }
 
     /// Sends a question: one the user typed, or a fixed sentence from a button (the guidance question or a
@@ -1211,19 +1359,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     @discardableResult
     private func submit(_ question: String, typed: Bool, helpTopic: MethodHelpTopic? = nil,
                         answers: WorksheetAIClarification.Answers? = nil) -> Bool {
-        guard visible, !isBusy, !TutorPolicy.disabled, let workbook, let chat = conversation else { return false }
-        // An example workbook that has changed is no longer shared: the question waits for the user to look again.
-        if reviewExampleSharing() { return false }
-        if chat.exampleShared, workbook.fileBusy { showNotice("Wait for the example workbook to finish saving."); return false }
-        guard !question.isEmpty else { showNotice("Enter a question for AI."); return false }
-        guard question.count <= 8000 else { showNotice("Shorten the question to 8,000 characters."); return false }
-        guard viewer.chatGPTTutor.account != nil else {
-            // The typed question stays in the composer and a clicked answer keeps its card.
-            guard !waitingForChatGPT else { showNotice(Self.startingNotice); return false }
-            if !typed, input.string.isEmpty { input.string = question; chat.draft = question }
-            showNotice("Choose Use my ChatGPT first."); return false
-        }
-        guard !chat.share || chat.confirmed else { showNotice("Check the workbook for person identifiers, then confirm before sending."); return false }
+        guard let (workbook, chat) = submissionContext(question, typed: typed) else { return false }
         // As on Windows, the focus does not follow a card across a reply.
         cardFocus = false
         cancelAnalysis()
@@ -1295,6 +1431,10 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 return ["state": "not_applicable", "answer": scale,
                         "message": "No card was shown. Use the confirmed scale and ask only for details relevant to that scale."]
             }
+            if let goal = confirmedAnswers?.value(for: "goal"), goal == "association" || goal == "agreement" {
+                return ["state": "not_applicable",
+                        "message": "No card was shown. Use the confirmed goal to continue with an association or agreement method."]
+            }
             let kind: WorksheetAIDistribution.Kind
             switch confirmedAnswers?.value(for: "design") ?? requestedDesign {
             case "paired": kind = .paired
@@ -1316,8 +1456,15 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 if name == WorksheetAIClarification.tool {
                     guard offersClarification else { throw ChatGPTTutor.Failure(message: "This question does not allow that AI action.") }
                     try context.check()
-                    guard args.count == 1, let dimension = args["dimension"] as? String,
-                          let card = WorksheetAIClarification.make(dimension) else { throw ChatGPTTutor.Failure(message: "Choose goal, scale or design.") }
+                    guard let dimension = args["dimension"] as? String,
+                          var card = WorksheetAIClarification.make(dimension) else { throw ChatGPTTutor.Failure(message: "Choose goal, scale or design.") }
+                    if args.count != 1 {
+                        guard args.count == 2, dimension == "scale", let goal = args["goal"] as? String,
+                              goal == "within" || goal == "independent" else {
+                            throw ChatGPTTutor.Failure(message: "Set goal to within or independent only when asking for scale.")
+                        }
+                        card.comparisonHint = goal
+                    }
                     if let answer = confirmedAnswers?.answer(for: dimension) {
                         staged.declinedRedundantCard = true
                         return ["state": "already_answered", "answer": answer,
@@ -1416,9 +1563,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             }
         }
         chat.messages = messages
-        showNotice(shared ? "Sending with the approved workbook…"
-            : currentQuestionOnly ? "Sending your question only…" : "Sending without workbook data…")
+        showNotice("")
         render()
+        reveal(transcript.view)
         return true
     }
 
@@ -1620,7 +1767,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     func setNativeActionFallback(_ shown: Bool) {
         guard nativeActionFallback != shown else { return }
         nativeActionFallback = shown
-        let parts = [(offerPanel, connection as NSView), (guidance, openCode as NSView), (methods, openCode as NSView)]
+        let parts = [(offerPanel, sharingPanel as NSView), (guidance, openCode as NSView), (methods, openCode as NSView)]
         if shown {
             paneStack.detachesHiddenViews = false
             defer { paneStack.detachesHiddenViews = true }
@@ -1815,9 +1962,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     }
 
     /// Tab and Shift-Tab take the keyboard through the pane in its visual order, as through Help's toolbar (HelpPane
-    /// linkNavigationKeyViews): its buttons, the composer and the transcript, top to bottom and each row leading to trailing, from
-    /// New conversation to Open in R, so a card's choices come after the conversation, as the Windows card's buttons follow the
-    /// messages in its page (Learning/conversation.mjs:131-133, :224-225). The pane joins the window after the window has made its
+    /// linkNavigationKeyViews): from the header through the conversation and its choices to the reply field and its buttons.
+    /// The pane joins the window after the window has made its
     /// key view loop, so without this Tab reaches nothing in it. Linked again whenever the choices are drawn, as a card's and the
     /// methods' buttons are made for each drawing; hidden and disabled controls keep their place, and AppKit's Tab passes over
     /// them, so what updateControls shows or enables needs no new link. The rest of the window's key view loop is left as it is.
@@ -1913,7 +2059,14 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         // As on Windows, a choice the card takes clears the notice line (ScriptAIPane.WorksheetAnalysis.cs:402).
         switch choice {
         case "paired", "independent":
-            if choice == "paired", card.pairingQuestion != nil { conversation?.clarificationAnswers.record("within", for: "goal") }
+            if let chat = conversation, chat.clarificationAnswers.value(for: "scale") == "interval" {
+                // An explicit design change replaces a goal carried by the scale card.
+                chat.clarificationAnswers.record(choice == "paired" ? "within" : "independent", for: "goal")
+                chat.clarificationAnswers.record("interval", for: "scale")
+                chat.clarificationAnswers.record(choice, for: "design")
+            } else if choice == "paired", card.pairingQuestion != nil {
+                conversation?.clarificationAnswers.record("within", for: "goal")
+            }
             distribution = (WorksheetAIDistribution(kind: choice == "paired" ? .paired : .independent), workbook.id)
             issueGuidanceToken()
             showNotice("")
@@ -2007,7 +2160,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         if clarification?.card.reportID != nil { return answerReportPermission(choice, token: token) }
         func current() -> (Document, String, WorksheetAIClarification.Option)? {
             guard visible, !isBusy, !TutorPolicy.disabled, token == guidanceToken, let workbook, workbookID == workbook.id,
-                  let pending = clarification, pending.workbookID == workbook.id,
+                  !workbook.fileBusy, let pending = clarification, pending.workbookID == workbook.id,
                   let option = pending.card.options.first(where: { $0.id == choice }) else { return nil }
             return (workbook, pending.card.dimension, option)
         }
@@ -2026,7 +2179,19 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         }
         var answers = chat.clarificationAnswers
         answers.record(option.id, for: dimension)
-        if dimension == "goal", option.id == "independent" || option.id == "within",
+        let choseInterval = dimension == "scale" && option.id == "interval"
+        if choseInterval, let hint = clarification?.card.comparisonHint {
+            answers.useComparisonHint(hint)
+        }
+        if choseInterval, answers.value(for: "goal") == nil, let goal = WorksheetAIClarification.make("goal") {
+            chat.clarificationAnswers = answers
+            appendLocalExchange(option.answer, reply: "What sort of investigation are you tackling? Choose one of the answers below.", in: chat)
+            clarification = (goal, document.id)
+            issueGuidanceToken()
+            render()
+            return true
+        }
+        if dimension == "goal", answers.comparisonKind != nil, answers.value(for: "scale") == nil,
            let next = WorksheetAIClarification.make("scale") {
             chat.clarificationAnswers = answers
             appendLocalExchange(option.answer, reply: "Select a measurement scale for the outcome. Choose one of the answers below.", in: chat)
@@ -2035,9 +2200,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             render()
             return true
         }
-        if dimension == "scale", option.id == "interval",
-           let goal = answers.value(for: "goal"), goal == "independent" || goal == "within" {
-            let kind: WorksheetAIDistribution.Kind = goal == "within" ? .paired : .independent
+        if choseInterval || dimension == "goal", answers.value(for: "scale") == "interval",
+           let kind = answers.comparisonKind {
             guard let reading = await readCard(document, kind, confirm: false) else { return false }
             let latest = await selectionFingerprint(document)
             guard current()?.0 === document, conversation === chat, chat.scope != .questionOnly,
@@ -2090,6 +2254,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         chat.messages.append(["id": UUID().uuidString, "role": "user", "text": question])
         chat.messages.append(["id": UUID().uuidString, "role": "assistant", "text": reply, "local": "true"])
         showNotice("")
+        if !nativeActionFallback { reveal(transcript.view) }
     }
 
     @objc private func askForGuidance() {

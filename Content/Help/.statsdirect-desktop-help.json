@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-11-29T20:57:39.826707+00:00",
-  "sourceSha256": "380c1d0d9e13e06864563e8ed86fb9906cd0087a01d95110498229268658604d",
+  "publishedAtUtc": "2026-12-03T11:35:36.3844452+00:00",
+  "sourceSha256": "b7e11e6925f7e1b9f1c8b2680ef43ed345e0154687f2392e08653f2ad5c51cbb",
   "entryPage": "index.html",
   "topicCount": 405,
   "searchDocumentCount": 404,
@@ -2306,13 +2306,13 @@
     },
     {
       "path": "basics/worksheet_ai.htm",
-      "bytes": 20331,
-      "sha256": "f288149440fef2b0eb01afd9e7f896c4fab1bb0484e72f6c52308e4866749078"
+      "bytes": 19425,
+      "sha256": "31296f839a348ea02c503e9080216dac564fc222df74f209bc505d1dbbe6fb9d"
     },
     {
       "path": "build-info.json",
-      "bytes": 219,
-      "sha256": "4dcb7922b206003ce0baadc6098896503bad015b8e3f5c6e1a74a7f2be941b16"
+      "bytes": 220,
+      "sha256": "eaa18b99e2071e0f623fd0ddecac539d5a26607f203314c7fd84ff06c2cfd850"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -5507,7 +5507,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "930043ccf9119e966ccb969d102ec81457e8c528bd25bbec67e02f4620d18824"
+      "sha256": "aaa9c21849f56b183bd878e8df5f5f5dd37339bca05694c1df45e11e9629ed28"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6086,8 +6086,8 @@
     },
     {
       "path": "search-index.js",
-      "bytes": 886609,
-      "sha256": "1ca5fd071361e6d496d52073113b58fc10996ecd97f6760999bc6dfd96b22bc2"
+      "bytes": 886531,
+      "sha256": "f8f0523b4df3e3e6c912ae4077be977a4b5ec8ba632ec70cbdbe09472cfec3c9"
     },
     {
       "path": "survival_analysis/abridged_life_table.htm",
@@ -6425,5 +6425,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "1869e23a0ed3ff9a13b510b6eb353f481d2a5232e253851fa736a9351a78973a"
+  "publicationSnapshotSha256": "e69701b54da1322bef8a1061b54d180c2b07a91c8c9f1b38eadac14ee81d9470"
 }

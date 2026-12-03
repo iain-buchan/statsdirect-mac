@@ -54,6 +54,9 @@ NOMINAL_SCALE = "My outcome is measured on a nominal scale without order."
 ASSOCIATION_GOAL = "My investigation is the relationship between two variables measured on the same group."
 METHOD_SELECTION_RESTART = "METHOD_SELECTION_RESTART"
 PAIRED_CATEGORIES = "Yes, both conditions use the same two categories."
+INTERVAL_SCALE = "My outcome is measured on an interval or ratio scale."
+INTERVAL_PAIRED_PROSE = "I measured the same people before and after treatment. Which test fits?"
+INTERVAL_UNKNOWN_GOAL = "What statistical method should I use for this measurement?"
 # The questions the driver sends with a workbook shared. Any other question must arrive without the workbook: the scope the
 # app declares in its instructions is checked against this list, which the app cannot influence.
 SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CLARIFY_A", "READ_STOP_A", "READ_TEXT_STOP_A",
@@ -356,6 +359,9 @@ abline(h = agreement, lty = 2)
             method_progress(result, "already_answered", PAIRED_GOAL)
             (root / "paired-nominal-text-checked").touch()
             finish(thread, "The paired design and scale still apply.")
+        elif stage in ("interval-hinted-scale", "interval-unhinted-scale", "interval-repeated-card"):
+            method_progress(result, "awaiting_clarification")
+            finish(thread, "Please choose the answer in the chat.")
         elif stage == "association-progress-open-goal":
             assert result["success"], result
             assert json.loads(result["contentItems"][0]["text"])["state"] == "awaiting_clarification", result
@@ -691,6 +697,23 @@ abline(h = agreement, lty = 2)
                 else:
                     assert PAIRED_GOAL in confirmed and PAIRED_DESIGN in confirmed, confirmed
                     call(thread, "paired-progress-design", CLARIFY, {"dimension": "design"}, "Example")
+        elif question in (INTERVAL_PAIRED_PROSE, INTERVAL_UNKNOWN_GOAL):
+            assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}, payload
+            if question == INTERVAL_PAIRED_PROSE:
+                call(thread, "interval-hinted-scale", CLARIFY, {"dimension": "scale", "goal": "within"}, "Q")
+            else:
+                call(thread, "interval-unhinted-scale", CLARIFY, {"dimension": "scale"}, "Q")
+        elif question in (INTERVAL_SCALE, "Interval or ratio", "Interval/ratio"):
+            assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}, payload
+            confirmed, _, _ = payload["referenceContext"].partition("\n\n")
+            if AGREEMENT_GOAL in confirmed:
+                assert INTERVAL_SCALE in confirmed, confirmed
+                finish(thread, "The confirmed goal is agreement. Consider the agreement between the measurements.")
+            else:
+                # An older host forwards one of these answers, so the mock can reproduce the repeated question.
+                history = [m["text"] for m in payload["conversation"]]
+                dimension = "design" if INTERVAL_PAIRED_PROSE in history else "goal"
+                call(thread, "interval-repeated-card", CLARIFY, {"dimension": dimension}, "Q")
         elif question == METHOD_SELECTION_QUESTION:
             assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}
             call(thread, "unshared-method-goal", CLARIFY, {"dimension": "goal"}, "Q")

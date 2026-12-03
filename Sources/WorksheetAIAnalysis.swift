@@ -221,6 +221,13 @@ extension Viewer {
 
     @discardableResult
     func appendOperationReport(_ entry: ReportEntry, from analysis: Document) -> Document? {
+        guard let report = placeOperationReport(entry, from: analysis) else { return nil }
+        // AI Assist follows an analysis it opened: once it has run, its conversation says where the results are.
+        worksheetAI?.analysisRan(analysis, in: report)
+        return report
+    }
+
+    private func placeOperationReport(_ entry: ReportEntry, from analysis: Document) -> Document? {
         switch analysis.operationReportDestination {
         case nil: return appendReport(entry)
         case .new:

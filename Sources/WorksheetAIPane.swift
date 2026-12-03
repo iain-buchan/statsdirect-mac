@@ -127,6 +127,27 @@ struct WorksheetAIClarification: Equatable {
         ], reportID: report.id)
     }
 
+    /// A typed answer to the scale question that means Interval or ratio (Windows MatchTypedAnswer): the option's label or
+    /// its answer sentence, "interval", "ratio", the two joined by "or" or "/", and "continuous" in the forms users write.
+    /// Continuous measurements are on an interval or ratio scale, and many users know that word and not the Help's.
+    static func typedIntervalAnswer(_ text: String) -> Bool {
+        var answer = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        while answer.hasSuffix(".") { answer.removeLast() }
+        let words = answer.replacingOccurrences(of: "/", with: " / ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return ["interval", "ratio", "interval / ratio", "interval or ratio", "continuous", "continuous data",
+                "continuous measurement", "continuous measurements", "my outcome is measured on an interval or ratio scale"].contains(words)
+    }
+
+    /// StatsDirect's offer to interpret an analysis that has just run (Windows InterpretationOfferCard): its question about
+    /// the report with the purpose added. Yes and No work as for that question, and Yes also asks the assistant for the
+    /// interpretation. The report's name is on the card only, never in the conversation.
+    @MainActor static func interpretationOffer(for report: Document, method: String) -> WorksheetAIClarification {
+        .init(dimension: "report", question: "May I read the report “\(report.title)” and interpret the results?", options: [
+            .init(id: "yes", label: "Yes", answer: "Yes, read the report and interpret the results of the \(method) analysis."),
+            .init(id: "no", label: "No", answer: "No, do not read the report.")
+        ], reportID: report.id)
+    }
+
     static let tool = "statsdirect_clarify_worksheet_analysis"
     static var definition: [String: Any] {
         TutorTools.tool(tool, "Show a fixed set of clickable answers for the next missing detail: goal, outcome scale or study design. Wait for the user's answer before suggesting a method. Does not inspect the worksheet or run an analysis.",
@@ -154,7 +175,8 @@ struct WorksheetAIClarification: Equatable {
         case "scale":
             return .init(dimension: dimension, question: "Select a measurement scale", options: [
                 .init(id: "interval", label: "Interval or ratio", answer: "My outcome is measured on an interval or ratio scale.",
-                      hint: "An interval scale is a scale with a fixed and defined interval e.g. temperature in degrees Celsius. Ratio scales possess all properties of interval scales plus an absolute zero point e.g. temperature in degrees Kelvin."),
+                      // The first sentence is the Help's guidance for users who look for Continuous (Iain's approved note of 3 December 2026); Windows shows the same words.
+                      hint: "Choose this for continuous measurements such as blood pressure. An interval scale is a scale with a fixed and defined interval e.g. temperature in degrees Celsius. Ratio scales possess all properties of interval scales plus an absolute zero point e.g. temperature in kelvin."),
                 .init(id: "ordinal", label: "Ordinal", answer: "My outcome is measured on an ordinal scale.",
                       hint: "Scale for ordering subjects from low to high with any ties attributed to lack of measurement sensitivity e.g. pain score from a questionnaire."),
                 .init(id: "nominal-ordered", label: "Nominal with order", answer: "My outcome is measured on a nominal scale with order.",
@@ -444,6 +466,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     static let reportNotReadReply = "I have not read the report."
     static let continueQuestion = "Continue to analysis."
     /// What the conversation says once Continue has opened a method. Windows' reply with the Mac's place for the setup: a tab.
+    /// What takes that reply's place once the analysis has run (Windows CompletedNotice). The report is not named: the
+    /// conversation is sent with later questions, and a report's title stays on this Mac.
+    static func analysisRanReply(_ method: String, offerFollows: Bool) -> String {
+        "The \(method) analysis has run. Its results are in the report." + (offerFollows ? "" : " Ask here if you would like help with them.")
+    }
     static func analysisOpenedReply(_ method: String) -> String {
         "The \(method) setup is open in its own tab. Check its options and choose Run. StatsDirect asks for any other data or settings it needs. Ask here if you would like help with the result."
     }
@@ -506,6 +533,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private var continuing: String?
     /// The clarification shown at the end of the conversation, and the workbook whose conversation asked it.
     private(set) var clarification: (card: WorksheetAIClarification, workbookID: String)?
+    /// The analysis that Continue opened, until it has run (Windows OpenedAnalysis): its tab, the conversation and the
+    /// reply that says its setup is open.
+    private var openedAnalysis: (operationID: String, chat: Conversation, workbookID: String, method: String, noticeID: String)?
     /// The distribution card shown in the conversation, and its workbook. An interval card is drawn once the
     /// selection has been read for it.
     private(set) var distribution: (card: WorksheetAIDistribution, workbookID: String)?
@@ -1325,8 +1355,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let draft = input.string
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if clarification?.card.dimension == "scale" {
-            let words = question.lowercased().replacingOccurrences(of: "/", with: " / ").split(whereSeparator: \.isWhitespace)
-            if words == ["interval", "or", "ratio"] || words == ["interval", "/", "ratio"] {
+            if WorksheetAIClarification.typedIntervalAnswer(question) {
                 guard let (_, chat) = submissionContext(question, typed: true) else { return }
                 let token = guidanceToken
                 Task { @MainActor [weak self] in
@@ -1452,7 +1481,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             staged.distribution = kind
             return kind == .choose
                 ? ["state": "awaiting_design", "message": "Ask the user to choose “Same people or units” or “Separate groups” in the chat."]
-                : ["state": "awaiting_distribution", "message": "The decision card lets the user check their selection locally and choose a branch. Ask them to review the card."]
+                : ["state": "awaiting_distribution", "message": "The decision card is shown. It checks the two selected columns on the user's computer, with a Shapiro–Wilk test of normality for smaller samples, and suggests a branch. If two columns are not selected, ask the user to select them and choose the card's Check button. Do not ask the user whether the data are normally distributed. Ask them to review the card."]
         }
         let handler: ChatGPTTutor.ToolHandler?
         if shared || offersCard {
@@ -2190,7 +2219,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         }
         if choseInterval, answers.value(for: "goal") == nil, let goal = WorksheetAIClarification.make("goal") {
             chat.clarificationAnswers = answers
-            appendLocalExchange(option.answer, reply: "What sort of investigation are you tackling? Choose one of the answers below.", in: chat)
+            appendLocalExchange(option.answer, reply: "The measurement scale is set. What sort of investigation are you tackling?", in: chat)
             clarification = (goal, document.id)
             issueGuidanceToken()
             render()
@@ -2403,8 +2432,13 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 // The card goes and the method starters stay retired, so the conversation says where the analysis went, as on
                 // Windows (ScriptAIPane.WorksheetAnalysis.cs, Continue). Two local lines: nothing is sent. They are added only
                 // once the method has opened, so a refused Continue leaves the conversation as it was.
+                openedAnalysis = nil
                 if let chat = conversation, workbookID == workbook.id {
                     appendLocalExchange(Self.continueQuestion, reply: Self.analysisOpenedReply(offer.methodTitle), in: chat)
+                    // Followed until it has run, when the conversation says so and may offer an interpretation.
+                    if let opened = viewer.active, opened !== workbook, opened.kind == "operation", let notice = chat.messages.last?["id"] {
+                        openedAnalysis = (opened.id, chat, workbook.id, offer.methodTitle, notice)
+                    }
                 }
                 conversation?.usedMethodReply = latestReply()?["id"]
                 cancelAnalysis()
@@ -2422,6 +2456,36 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 conversation?.showsMethodChoices = true
                 cancelAnalysis()
                 showNotice(error.localizedDescription)
+            }
+        }
+    }
+
+    /// An analysis has run and its result is in a report. When it is the one Continue opened, the conversation says so in
+    /// place of the reply that its setup is open and, where AI Assist could read the report on a Yes (ChatGPT connected,
+    /// this workbook shared with its sharing confirmed, the report in front), StatsDirect offers an interpretation with
+    /// its question about the report: an offer, never an automatic read (Iain, 3 December 2026; Windows
+    /// ShowCompletedAnalysis). It never takes the place of another card or interrupts a reply. Called from the code
+    /// that placed the result, so the conversation's part waits until that code has returned.
+    func analysisRan(_ analysis: Document, in report: Document) {
+        guard let opened = openedAnalysis, opened.operationID == analysis.id else { return }
+        openedAnalysis = nil
+        Task { @MainActor [weak self] in
+            guard let self, let index = opened.chat.messages.firstIndex(where: { $0["id"] == opened.noticeID }) else { return }
+            // The line is brought up to date in its conversation even when the pane has moved to another workbook meanwhile.
+            let shown = self.visible && self.conversation === opened.chat && self.workbookID == opened.workbookID
+            let noticeIsLast = index == opened.chat.messages.count - 1
+            let offers = shown && !self.isBusy && self.clarification == nil && self.distribution == nil && self.offer == nil
+                && !TutorPolicy.disabled && self.viewer.chatGPTTutor.account != nil && opened.chat.scope == .workbook
+                && report.reportEntries != nil && self.viewer.active === report
+            guard noticeIsLast || offers else { return }
+            if noticeIsLast { opened.chat.messages[index]["text"] = Self.analysisRanReply(opened.method, offerFollows: offers) }
+            if offers {
+                self.clarification = (.interpretationOffer(for: report, method: opened.method), opened.workbookID)
+                self.issueGuidanceToken()
+            }
+            if shown {
+                self.render()
+                if !self.nativeActionFallback { self.reveal(self.transcript.view) }
             }
         }
     }

@@ -26,7 +26,7 @@ T_TEST_TOOL = {"type": "function", "name": T_TEST,
 DESIGN = {"state": "awaiting_design",
           "message": "Ask the user to choose “Same people or units” or “Separate groups” in the chat."}
 DISTRIBUTION = {"state": "awaiting_distribution",
-                "message": "The decision card lets the user check their selection locally and choose a branch. Ask them to review the card."}
+                "message": "The decision card is shown. It checks the two selected columns on the user's computer, with a Shapiro–Wilk test of normality for smaller samples, and suggests a branch. If two columns are not selected, ask the user to select them and choose the card's Check button. Do not ask the user whether the data are normally distributed. Ask them to review the card."}
 # What a card and its offer show stays on the Mac: none of it may reach the provider (the driver's WorksheetAIChecks.cardWords, the
 # same list, which the driver holds every card and card offer it draws to). The card's own fixed texts that occur nowhere else
 # ("Suggested · ", the recommendation headings, the pairing question, "Change sample choice"), and markers of every line
@@ -831,8 +831,12 @@ abline(h = agreement, lty = 2)
             texts = [m["text"] for m in payload["conversation"]]
             if scopes[thread] == "conversation":
                 # The default mode sends the conversation: the typed questions and the reply, and nothing the cards
-                # showed or the user chose on them.
-                assert texts == ["PAIRED_QO", "Decision card offered without workbook data.", "QZ_AFTER_CARDS"], payload
+                # showed or the user chose on them. Continue to analysis adds its two lines, which name the method opened
+                # and nothing of the workbook (as on Windows, whose conversation carries the same two lines).
+                assert texts == ["PAIRED_QO", "Decision card offered without workbook data.", "Continue to analysis.",
+                                 "The Wilcoxon signed ranks test setup is open in its own tab. Check its options and choose Run. "
+                                 "StatsDirect asks for any other data or settings it needs. Ask here if you would like help with the result.",
+                                 "QZ_AFTER_CARDS"], payload
             else:
                 assert scopes[thread] == "question" and texts == ["QZ_AFTER_CARDS"], payload
             finish(thread, "General guidance without workbook data.")

@@ -442,6 +442,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     static let stoppedBeforeText = "[Reply stopped before any text.]"
     /// Windows' texts around the question about a report (ScriptAIPane.WorksheetAnalysis.cs:267-268).
     static let reportNotReadReply = "I have not read the report."
+    static let continueQuestion = "Continue to analysis."
+    /// What the conversation says once Continue has opened a method. Windows' reply with the Mac's place for the setup: a tab.
+    static func analysisOpenedReply(_ method: String) -> String {
+        "The \(method) setup is open in its own tab. Check its options and choose Run. StatsDirect asks for any other data or settings it needs. Ask here if you would like help with the result."
+    }
     static let worksheetReadBeforeReportNote = "I have read the worksheet cells listed under Data used."
     static let noReply = "[No reply was received.]"
 
@@ -2395,6 +2400,12 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 if let opened = viewer.active, opened !== workbook { viewer.window.makeFirstResponder(opened.web) }
                 cardFocus = false
                 conversation?.showsMethodChoices = false
+                // The card goes and the method starters stay retired, so the conversation says where the analysis went, as on
+                // Windows (ScriptAIPane.WorksheetAnalysis.cs, Continue). Two local lines: nothing is sent. They are added only
+                // once the method has opened, so a refused Continue leaves the conversation as it was.
+                if let chat = conversation, workbookID == workbook.id {
+                    appendLocalExchange(Self.continueQuestion, reply: Self.analysisOpenedReply(offer.methodTitle), in: chat)
+                }
                 conversation?.usedMethodReply = latestReply()?["id"]
                 cancelAnalysis()
                 showNotice("")

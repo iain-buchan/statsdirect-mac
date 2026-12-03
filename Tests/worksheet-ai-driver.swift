@@ -2672,6 +2672,11 @@ extension WorksheetAIHarness {
             return await guidedStartersAreRetired()
         }
         try check(true, "Continue retires both method starters while the paired t form is open")
+        try await wait("The conversation did not say where the paired t test opened after Continue") {
+            let shown = await text(pane)
+            return shown.contains(WorksheetAIPane.continueQuestion) && shown.contains(WorksheetAIPane.analysisOpenedReply("Paired Student t test"))
+        }
+        try check(true, "after Continue the conversation says that the paired t test setup is open in its own tab and what to do next")
 
         viewer.closeDocument(operation)
         try await wait("Closing the paired t form did not retire the operation") {

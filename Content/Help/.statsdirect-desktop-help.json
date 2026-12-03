@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-11-29T20:57:39.826707+00:00",
-  "sourceSha256": "380c1d0d9e13e06864563e8ed86fb9906cd0087a01d95110498229268658604d",
+  "publishedAtUtc": "2026-12-03T11:27:49.0261237+00:00",
+  "sourceSha256": "e89dfed0b2dea4d3a099de36a67a53e82b0b5dacce90db624e6370896fd5fd88",
   "entryPage": "index.html",
   "topicCount": 405,
   "searchDocumentCount": 404,
@@ -2306,13 +2306,13 @@
     },
     {
       "path": "basics/worksheet_ai.htm",
-      "bytes": 20331,
-      "sha256": "f288149440fef2b0eb01afd9e7f896c4fab1bb0484e72f6c52308e4866749078"
+      "bytes": 19427,
+      "sha256": "80561577ff94640a6f46324657d9bb2ed76cf607783169c8e239016abdfd7644"
     },
     {
       "path": "build-info.json",
-      "bytes": 219,
-      "sha256": "4dcb7922b206003ce0baadc6098896503bad015b8e3f5c6e1a74a7f2be941b16"
+      "bytes": 220,
+      "sha256": "d5fda053465585007cd3d63b4c1eca7b5e457df3461d25f3e094f5452ff257d0"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -5507,7 +5507,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "930043ccf9119e966ccb969d102ec81457e8c528bd25bbec67e02f4620d18824"
+      "sha256": "e47f78526b93da1344b7e40eac17dbbe0f51da2561e99d049e638d88f798d15e"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6086,8 +6086,8 @@
     },
     {
       "path": "search-index.js",
-      "bytes": 886609,
-      "sha256": "1ca5fd071361e6d496d52073113b58fc10996ecd97f6760999bc6dfd96b22bc2"
+      "bytes": 886517,
+      "sha256": "2d2357987cd652069a662216381733d2c822ffdc5271a5ccbbd4c539d31816b4"
     },
     {
       "path": "survival_analysis/abridged_life_table.htm",
@@ -6425,5 +6425,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "1869e23a0ed3ff9a13b510b6eb353f481d2a5232e253851fa736a9351a78973a"
+  "publicationSnapshotSha256": "cbae5212e785a538c3fdbe1e1383eef4e4ee635aba3ad9a9b9b8a8f574157eca"
 }

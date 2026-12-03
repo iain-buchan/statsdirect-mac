@@ -728,6 +728,23 @@ import WebKit
         // One independent card, staged by the assistant, then every independent case, with confirmation for equal sample sizes.
         viewer.tabs.selectTabViewItem(book.item)
         try await wait("AI Assist did not return to the fixture workbook after the paired t test") { viewer.active === book && pane.workbookID == book.id && !pane.isBusy }
+        // The fixture workbook is shared with its sharing confirmed and the assistant is connected, so once the analysis has run
+        // the conversation says so and StatsDirect offers to interpret the result on its card. No is answered on this Mac.
+        let ranLine = WorksheetAIPane.analysisRanReply(routedOffer.methodTitle, offerFollows: true)
+        let interpretRouted = "May I read the report “\(routed.title)” and interpret the results?"
+        try await wait("The conversation did not say that the paired t test had run: card \(String(describing: pane.clarification?.card.question))") {
+            let shown = await text(pane)
+            return shown.contains(ranLine) && !shown.contains("Ask here if you would like help with them.") && !shown.contains("setup is open in its own tab")
+                && pane.clarification?.card.reportID == routed.id
+        }
+        try check(pane.clarification?.card.question == interpretRouted && dataTraffic() == quietPaired,
+                  "once the paired t test has run for the shared workbook, the conversation says its results are in the report and StatsDirect asks whether it may read \(routed.title) and interpret the results; nothing is sent")
+        (control("worksheet-ai-choice-no", in: pane.view) as NSButton?)?.performClick(nil)
+        try await wait("No to the offer to interpret was not answered on this Mac for the fixture workbook") {
+            let shown = await text(pane)
+            return pane.clarification == nil && shown.contains(WorksheetAIPane.reportNotReadReply)
+        }
+        try check(dataTraffic() == quietPaired, "No to the offer to interpret reads nothing and sends nothing")
         _ = try await selectPair(independentFixtures[0])
         pane.input.string = "FIXTURE_INDEPENDENT_A"
         pane.send()
@@ -2672,6 +2689,46 @@ extension WorksheetAIHarness {
             return await guidedStartersAreRetired()
         }
         try check(true, "Continue retires both method starters while the paired t form is open")
+        try await wait("The conversation did not say where the paired t test opened after Continue") {
+            let shown = await text(pane)
+            return shown.contains(WorksheetAIPane.continueQuestion) && shown.contains(WorksheetAIPane.analysisOpenedReply("Paired Student t test"))
+        }
+        try check(true, "after Continue the conversation says that the paired t test setup is open in its own tab and what to do next")
+        // Running it: the conversation says the analysis has run in place of that reply, and for the shared example workbook
+        // StatsDirect offers to interpret the result with its question about the report. No is answered on this Mac.
+        _ = try await operation.web.evaluateJavaScript("document.querySelector('.paired-inputs button[type=submit]').click(); true")
+        try await wait("The conversation did not say that the paired t test had run") {
+            let shown = await text(pane)
+            return shown.contains("The Paired Student t test analysis has run. Its results are in the report.")
+                && !shown.contains("setup is open in its own tab")
+        }
+        guard let ranReport = viewer.active, ranReport.reportEntries != nil else {
+            throw ChatGPTTutor.Failure(message: "The report was not in front after the paired t test ran")
+        }
+        let interpret = "May I read the report “\(ranReport.title)” and interpret the results?"
+        try await wait("StatsDirect did not offer to interpret the paired t test: card \(String(describing: pane.clarification?.card.question))") {
+            guard pane.clarification?.card.reportID == ranReport.id, pane.clarification?.card.question == interpret else { return false }
+            return await action("clarify", has: "worksheet-ai-choice-no") != nil
+        }
+        // The conversation without its card: the card is drawn in the page, and only it may name the report.
+        let offered = (try? await pane.transcript.web.evaluateJavaScript("""
+            (() => {
+                const page = document.body.cloneNode(true);
+                page.querySelectorAll('section[data-worksheet-action]').forEach(card => card.remove());
+                return page.textContent;
+            })()
+            """)) as? String ?? ranReport.title
+        let offerQuiet = dataTraffic() == quiet
+        try check(!offered.contains("Ask here if you would like help with them.") && !offered.contains(ranReport.title) && offerQuiet,
+                  "once the paired t test has run, the conversation says its results are in the report and StatsDirect asks on a card, which alone names the report, whether it may read it and interpret the results; nothing is sent"
+                  + " (help line \(offered.contains("Ask here if you would like help with them.")), title in the conversation \(offered.contains(ranReport.title)), quiet \(offerQuiet))")
+        try await pressInline("worksheet-ai-choice-no")
+        try await wait("No to the offer to interpret was not answered on this Mac") {
+            let shown = await text(pane)
+            return pane.clarification == nil && shown.contains("No, do not read the report.") && shown.contains(WorksheetAIPane.reportNotReadReply)
+        }
+        try check(dataTraffic() == quiet, "No to the offer reads nothing and sends nothing")
+        viewer.remove(ranReport)
 
         viewer.closeDocument(operation)
         try await wait("Closing the paired t form did not retire the operation") {
@@ -2829,6 +2886,15 @@ extension WorksheetAIHarness {
         }
         try check(pane.clarification?.card.options.map(\.id) == ["interval", "ordinal", "nominal-ordered", "nominal", "dichotomous", "unsure"],
                   "the local scale card offers the six Help choices including Dichotomous")
+        // The scale card's first description (Iain's approved note of 3 December 2026) and the typed answers that mean it.
+        let intervalHint = pane.clarification?.card.options.first.map { "\($0.hint ?? "")" } ?? ""
+        let typedInterval = ["continuous", "Continuous.", "continuous data", "Continuous measurement", "continuous measurements", "interval", "Ratio",
+                             "interval/ratio", "interval / ratio", "Interval or ratio", "My outcome is measured on an interval or ratio scale."]
+        let typedOther = ["", "ordinal", "not continuous", "continuous or ordinal", "interval scale of pain"]
+        try check(intervalHint == "Choose this for continuous measurements such as blood pressure. An interval scale is a scale with a fixed and defined interval e.g. temperature in degrees Celsius. Ratio scales possess all properties of interval scales plus an absolute zero point e.g. temperature in kelvin."
+                  && typedInterval.allSatisfy(WorksheetAIClarification.typedIntervalAnswer)
+                  && !typedOther.contains(where: WorksheetAIClarification.typedIntervalAnswer),
+                  "Interval or ratio is described as the choice for continuous measurements, in Windows' words, and a typed continuous, interval or ratio answers the scale question as that choice")
         try await select(example, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
         try await wait("The scale card did not catch up with the new range") { pane.guidanceFingerprint != nil }
         (control("worksheet-ai-choice-interval", in: pane.view) as NSButton?)?.performClick(nil)

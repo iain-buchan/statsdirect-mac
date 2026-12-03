@@ -2,13 +2,13 @@
   "schemaVersion": 1,
   "format": "statsdirect-published-content-v1",
   "publisher": "StatsDirectHelpEditor",
-  "publicationId": "002b788b-52df-4b15-be3b-db19882d0e57",
-  "publishedAtUtc": "2026-12-03T11:36:45.1395746+00:00",
+  "publicationId": "732cc1c1-3198-4e6c-b4cb-ef975f915b18",
+  "publishedAtUtc": "2026-12-03T16:57:14.4532604+00:00",
   "producer": {
     "version": "1.0.7\u002Bd0c65c553c8194c4733066b0367a54d2a37bb11e",
     "sourceCommit": "d0c65c553c8194c4733066b0367a54d2a37bb11e"
   },
-  "helpSourceSha256": "e69701b54da1322bef8a1061b54d180c2b07a91c8c9f1b38eadac14ee81d9470",
+  "helpSourceSha256": "32e70d66d9f85c96f4529f985e26af7c03d36d356d641e24df0ebdea4d777264",
   "tutorSourceSha256": "3779ac876448b0fd685ba232f53c5da0801bce738d6ad8f23e2f997c657b0368",
   "artifacts": {
     "website": {
@@ -28,7 +28,7 @@
         {
           "path": ".statsdirect-help-website.json",
           "bytes": 120355,
-          "sha256": "8f264fdcc4644689f9cfe1d039a4fb93bb8de1d934539dc709aba6b1e30041b6"
+          "sha256": "4e798b970099194d55264eb6d2231efd837bbd0cf7e655642ae6d1c96a95f94f"
         },
         {
           "path": "Data/Alias.xml",
@@ -57,13 +57,13 @@
         },
         {
           "path": "agreement/universal_agreement.htm",
-          "bytes": 31988,
-          "sha256": "61e1e05a3ae385361ab44b9e6661e06d8dc976cdc046f805aa8b77a911c79f25"
+          "bytes": 31985,
+          "sha256": "5055a69e082d4c23e91ed6e5cd5d352e388484ebe54a90af621b62113e9bc799"
         },
         {
           "path": "analysis_of_variance/anova.htm",
-          "bytes": 15363,
-          "sha256": "f13d91b242371605d44336bb33e6ad8d7b12274df7946c8f87b60477397b5fda"
+          "bytes": 15362,
+          "sha256": "0be6ea627e6967c3caac53e3baa80347ee32977418c0fa78971507239b846c9b"
         },
         {
           "path": "analysis_of_variance/crossover.htm",
@@ -232,8 +232,8 @@
         },
         {
           "path": "basics/measurement_scales.htm",
-          "bytes": 12716,
-          "sha256": "9c43db0b4869c2c4d8ce3a5f993fa213d0b94041191c85bac550bff9eca1fe89"
+          "bytes": 13291,
+          "sha256": "ae5a1018b2a5391c6a3cbd47a8948ac6582b13794f5caa1f415ff8a94971bb77"
         },
         {
           "path": "basics/missing_data.htm",
@@ -303,7 +303,7 @@
         {
           "path": "build-info.json",
           "bytes": 219,
-          "sha256": "0d48c96ece500ae03efa187a1c7f419c6efacd8195151d93e807a10fef601eb1"
+          "sha256": "a2e36ca8b998cdc6385dbc44c4ce66ecc4390cff711bbfd7a974e50ea18238e4"
         },
         {
           "path": "chi_square_tests/22.htm",
@@ -317,8 +317,8 @@
         },
         {
           "path": "chi_square_tests/chisq_tests.htm",
-          "bytes": 9880,
-          "sha256": "bfbd0414362d2d6b0090f00f6b233aa2bd9cb462f7923a8b3fa80596642172d4"
+          "bytes": 9881,
+          "sha256": "8f61cc1efe514ec80913c2fe110cec9c5d7759739b9dee392fbecb1325fb824f"
         },
         {
           "path": "chi_square_tests/generalized_cochran_mantel_haenszel.htm",
@@ -832,13 +832,13 @@
         },
         {
           "path": "keyword-index.js",
-          "bytes": 135609,
-          "sha256": "67fc5942424cd7c3a3db38f19d4cfe8c7ec0384c955588a65285083eb66b4b7e"
+          "bytes": 135736,
+          "sha256": "49d5824190c1125381f6b86f42c8cebcba0489ca8c1d77b68180d8df93048009"
         },
         {
           "path": "keyword-index.json",
-          "bytes": 98234,
-          "sha256": "40081eeecdec21c6f4e9f56426015468538c312a58a91580e0d5865b47e9465a"
+          "bytes": 98360,
+          "sha256": "07c9242a03c44871e7930264a1455492dffbf5534dab0adb7802f3d4b8757a00"
         },
         {
           "path": "menus/about.htm",
@@ -1077,18 +1077,18 @@
         },
         {
           "path": "methods/comparison_of_two_independent_groups.htm",
-          "bytes": 9167,
-          "sha256": "deb6e6058b31260db1d1eb12ff85419948fba8af1283ce3f65709094ad07bd9b"
+          "bytes": 9228,
+          "sha256": "f4f633593634a8516cb43645829101045564ac6533dd093a9270562ae05bbde8"
         },
         {
           "path": "methods/comparison_response_different_conditions.htm",
-          "bytes": 9234,
-          "sha256": "8f602a5f8b2c7fd55df70ed0bd71f5856c33a3f503ebea5c07c83d4092c202fe"
+          "bytes": 9309,
+          "sha256": "4fc5635fd1040605e68e26471bd7ec7798202672ef895ef5d4c62f2bab742d4b"
         },
         {
           "path": "methods/interval_measured_independent_groups.htm",
-          "bytes": 8462,
-          "sha256": "5a6422a978abf36becc376a01457019463c10a4f303062fb0f90f015ffa95108"
+          "bytes": 8874,
+          "sha256": "202751269d1c9551157dd2dcff7edb8d01950101cf8e5c7d2a18c9504802a3f3"
         },
         {
           "path": "methods/method_selection.htm",
@@ -1102,18 +1102,18 @@
         },
         {
           "path": "methods/methods_interval_non_normal_vs_dichotomous.htm",
-          "bytes": 8958,
-          "sha256": "0a85fba3e789fdf4df8e1b3b8126dfeb12b6b223e257afef959aeec5ccc6ae7c"
+          "bytes": 8957,
+          "sha256": "28e1be3d106b609c07e4e567f72c246c9cb0e60a39b9175b4c133eacfcb9be48"
         },
         {
           "path": "methods/methods_interval_non_normal_vs_interval_non_normal.htm",
-          "bytes": 8558,
-          "sha256": "deb8870c4e823f5ef08f9a267cd05e7d5b8fd0ac1c7f1faeec3bee775c3b2254"
+          "bytes": 8562,
+          "sha256": "61f371d7a960ebc809a80ee6a2aa17140508d302a79357858e6962dae9603ed4"
         },
         {
           "path": "methods/methods_interval_non_normal_vs_nominal.htm",
-          "bytes": 8250,
-          "sha256": "ee00d07cb34319b57b3b9fa70e1473b92f2930766bc06030a147b7e969f01059"
+          "bytes": 8254,
+          "sha256": "111341cb3501b315ab0214dfa18125b3add5857bbe980d61bec90a4f69668f7e"
         },
         {
           "path": "methods/methods_interval_non_normal_vs_nominal_ordered.htm",
@@ -1122,13 +1122,13 @@
         },
         {
           "path": "methods/methods_interval_non_normal_vs_ordinal.htm",
-          "bytes": 8519,
-          "sha256": "597a71f15a4f1f82315415b1458a7f6499356b4456efb4f6d30642267e600f35"
+          "bytes": 8523,
+          "sha256": "bf7ce8bf89aed5270e65e2e1adcb5057a961eb3b984c58be655a37329a239040"
         },
         {
           "path": "methods/methods_interval_normal_vs_dichotomous.htm",
-          "bytes": 9371,
-          "sha256": "1409bad0d5931232ec1caadc08319dca4f7cd14994f5a0197446c2d075cc3e90"
+          "bytes": 9370,
+          "sha256": "eccccbc21ba191a96f66418f4a9f334b8f56c484884c05030a1fce57c43261f8"
         },
         {
           "path": "methods/methods_interval_normal_vs_interval_non_normal.htm",
@@ -1152,13 +1152,13 @@
         },
         {
           "path": "methods/methods_interval_normal_vs_ordinal.htm",
-          "bytes": 8502,
-          "sha256": "d8e14237d6691879e4825d7caa7d1563030e6906453f4411f7e65222b75c8f2c"
+          "bytes": 8506,
+          "sha256": "94d4e7027297e9dc2879a30f1cd936acb9f1a940b720e91b8380eacd386b1eb2"
         },
         {
           "path": "methods/methods_nominal_ordered_vs_dichotomous.htm",
-          "bytes": 8198,
-          "sha256": "4a5619419cd165ed522c4b00f1c793c354067632a8cec58dd63f3adb8ab0d584"
+          "bytes": 8281,
+          "sha256": "463cdde78fda761a098775b3fd1b1d69c4c14ed228adc86698947bd34225fd52"
         },
         {
           "path": "methods/methods_nominal_ordered_vs_nominal.htm",
@@ -1167,8 +1167,8 @@
         },
         {
           "path": "methods/methods_nominal_ordered_vs_nominal_ordered.htm",
-          "bytes": 8217,
-          "sha256": "eeca306e9f657616eb162637019a710d30e9df23e47baba162248879accfbd7c"
+          "bytes": 8218,
+          "sha256": "cfa0e43ef041d5170fe9fe3e8b5ac61949dda1a1ffeffcddb67da829b2581797"
         },
         {
           "path": "methods/methods_nominal_vs_dichotomous.htm",
@@ -1188,7 +1188,7 @@
         {
           "path": "methods/methods_ordinal_vs_nominal.htm",
           "bytes": 8216,
-          "sha256": "51d4d1a4cac095b2c94d828183b3aacc44eb04f63f01dd0b9c2030f4a0c144b4"
+          "sha256": "12aec5cb9db70c00c3690ab28decf198f3e1d9abb2c96f1a238d13cd9a294d38"
         },
         {
           "path": "methods/methods_ordinal_vs_nominal_ordered.htm",
@@ -1197,8 +1197,8 @@
         },
         {
           "path": "methods/methods_ordinal_vs_ordinal.htm",
-          "bytes": 8481,
-          "sha256": "b53d69e07591952756ae9cebe5614c4546c4b7dd9d5053bc7aca82f8b6b00a9c"
+          "bytes": 8485,
+          "sha256": "3c6f6530b61ddac60154b25b7fe3b24e60ae13b42d846b75de6fc187c3b55fc9"
         },
         {
           "path": "methods/methods_paired_dichotomous.htm",
@@ -1207,8 +1207,8 @@
         },
         {
           "path": "methods/methods_paired_interval__large_sample.htm",
-          "bytes": 8456,
-          "sha256": "6e49b31f8ae9cbe2e9288c1686bfc10207d163693a4283be598c0df47505f85e"
+          "bytes": 8504,
+          "sha256": "64906a380c2355e93bd2db9b39b0a24b09121f9f6c1a5407e5a1a7dcb5ecea10"
         },
         {
           "path": "methods/methods_paired_interval_small_medium_normal.htm",
@@ -1217,8 +1217,8 @@
         },
         {
           "path": "methods/methods_paired_interval_small_to_medium_non_normal.htm",
-          "bytes": 8475,
-          "sha256": "7223493424afaab120657087a2759e8cb9f996b7a37230d7f6c8ec78ab29cd3a"
+          "bytes": 8474,
+          "sha256": "c9582019971174474fdcb6dcc328ad30281a296c56c1520ae597874750ea408f"
         },
         {
           "path": "methods/methods_paired_nominal_without_order.htm",
@@ -1237,8 +1237,8 @@
         },
         {
           "path": "methods/methods_unpaired_interval_large_sample.htm",
-          "bytes": 8466,
-          "sha256": "5c173dee3ed965c00b9c85acb7797b89ab82008f199f1c8d6fac1ba4e18d1b81"
+          "bytes": 8465,
+          "sha256": "daf1f675dfce202a850dd271728bd2738b8c5e3603acd8c8ef1426b881318a7b"
         },
         {
           "path": "methods/methods_unpaired_interval_small_medium_non_normal.htm",
@@ -1247,8 +1247,8 @@
         },
         {
           "path": "methods/methods_unpaired_interval_small_medium_normal.htm",
-          "bytes": 8696,
-          "sha256": "3d3653254f1a51be0d69ad49f888ee26191772a362a8ae991de8a5663f9248f8"
+          "bytes": 8718,
+          "sha256": "62fa85ef9233e72d9a2e2b1dece354af03c51a3934d49e52b9fa7af0afe27ad0"
         },
         {
           "path": "methods/methods_unpaired_nominal.htm",
@@ -1257,8 +1257,8 @@
         },
         {
           "path": "methods/methods_unpaired_nominal_ordered.htm",
-          "bytes": 8196,
-          "sha256": "44810acbfaebf5ef8e0094a3a339a9896f752f04bc4a11e68cc3b8542901ed21"
+          "bytes": 8272,
+          "sha256": "736e14e28dda4c69cab1288b5d8a3df9832616dc5ca7fd438540874ee18df29a"
         },
         {
           "path": "methods/methods_unpaired_ordinal.htm",
@@ -1272,13 +1272,13 @@
         },
         {
           "path": "methods/paired_interval_measurements.htm",
-          "bytes": 8436,
-          "sha256": "73ab4dd2a769886f74fdfd702a2a87b1e6f0e64fab340c29fa378dfd777fc7df"
+          "bytes": 8822,
+          "sha256": "6ff5c032586dc72b7813531c67ceb26358c12b47bc31d9046dbcfc5c622ab689"
         },
         {
           "path": "methods/relationship_two_variables_measured_on_same_group.htm",
-          "bytes": 16399,
-          "sha256": "8fc436cfa918e9384c0c379dc22451272c2c73a5f37090281ae669c593583628"
+          "bytes": 16463,
+          "sha256": "b3c4116c6bf577873c1c681b61acf512d175b692dcb1a33289f58e7772bf73f9"
         },
         {
           "path": "nonparametric_methods/chisq_goodness_fit.htm",
@@ -1297,8 +1297,8 @@
         },
         {
           "path": "nonparametric_methods/friedman.htm",
-          "bytes": 26974,
-          "sha256": "24cc967671abf7c30a0b5e448a1851781d9d202132d13d472a6e7c2be710cf79"
+          "bytes": 26975,
+          "sha256": "79bfba6990eca5bb5c3acb98f754a3be6cb51e5ccbb33d9232c50c8c7663437a"
         },
         {
           "path": "nonparametric_methods/gini.htm",
@@ -3498,7 +3498,7 @@
         {
           "path": "resources/help-editor-runtime/publication.json",
           "bytes": 132,
-          "sha256": "2a1d0a7c215c074b04087b3005a634120af8452c570ec6fbaddcbde798718de7"
+          "sha256": "401d0f9c0da104ff176dcefa32fc2d788019c4dbf508284c2cad6f39ddcbda58"
         },
         {
           "path": "resources/help-editor-runtime/topic.css",
@@ -4077,8 +4077,8 @@
         },
         {
           "path": "search-index.js",
-          "bytes": 886489,
-          "sha256": "aaba96600767b673ebd8347e2f255c5e82e9b3b427868c2b345e44f7e73dad58"
+          "bytes": 887329,
+          "sha256": "a38e44e3f8237d9d734889978a425901e9b6dd999dae54fef118f70495be3c87"
         },
         {
           "path": "survival_analysis/abridged_life_table.htm",
@@ -4426,7 +4426,7 @@
         {
           "path": ".statsdirect-desktop-help.json",
           "bytes": 221898,
-          "sha256": "e46994fd7cef7a163f682f259dbb0a086a34afe95b1a4eea906709c895ab6466"
+          "sha256": "7c1f3d6e5af0844e551f72d40e6d735dc8d3c66773530899506644d82bbfba59"
         },
         {
           "path": ".statsdirect-help-output.json",
@@ -4460,13 +4460,13 @@
         },
         {
           "path": "agreement/universal_agreement.htm",
-          "bytes": 32011,
-          "sha256": "9f0305393ae899915fea11f5e298d0cee239e3341342e3d532ed176ce068a79d"
+          "bytes": 32008,
+          "sha256": "c7fa7b59bacf54322b57e4ae832290ad11d66dc20b2df2dd1d46b8af04522190"
         },
         {
           "path": "analysis_of_variance/anova.htm",
-          "bytes": 15386,
-          "sha256": "d15685ff3059eeb18c4a18c5ea06e8701f04ed0ccc1f2723e5fb6d89671d4128"
+          "bytes": 15385,
+          "sha256": "cf24656d29436d2b0737f09b4c402b52990c0aa1c45b8415c7c5fd9003b79c35"
         },
         {
           "path": "analysis_of_variance/crossover.htm",
@@ -4635,8 +4635,8 @@
         },
         {
           "path": "basics/measurement_scales.htm",
-          "bytes": 12739,
-          "sha256": "118cf882fcfb151252cd8b961023b5a6711676b305b67e9cd2a73ad3af37c3f0"
+          "bytes": 13314,
+          "sha256": "3630e191a6536430de27913d41e081a618f9467b86e246e3bbd32d0f2c18a532"
         },
         {
           "path": "basics/missing_data.htm",
@@ -4706,7 +4706,7 @@
         {
           "path": "build-info.json",
           "bytes": 220,
-          "sha256": "eaa18b99e2071e0f623fd0ddecac539d5a26607f203314c7fd84ff06c2cfd850"
+          "sha256": "6b45058292461cc1d3740169dbc86b56e362ab6b4c921f21104822049fcf6b1b"
         },
         {
           "path": "chi_square_tests/22.htm",
@@ -4720,8 +4720,8 @@
         },
         {
           "path": "chi_square_tests/chisq_tests.htm",
-          "bytes": 9903,
-          "sha256": "4c36d8ca0f6d39147b3a99a7005561313ba4273caaba98af422db4dcbc00c62d"
+          "bytes": 9904,
+          "sha256": "51bc819b5917aad8453e274c9f8381f8d18b5d1dc92c50273706789a161aecfb"
         },
         {
           "path": "chi_square_tests/generalized_cochran_mantel_haenszel.htm",
@@ -5235,13 +5235,13 @@
         },
         {
           "path": "keyword-index.js",
-          "bytes": 135609,
-          "sha256": "67fc5942424cd7c3a3db38f19d4cfe8c7ec0384c955588a65285083eb66b4b7e"
+          "bytes": 135736,
+          "sha256": "49d5824190c1125381f6b86f42c8cebcba0489ca8c1d77b68180d8df93048009"
         },
         {
           "path": "keyword-index.json",
-          "bytes": 98234,
-          "sha256": "40081eeecdec21c6f4e9f56426015468538c312a58a91580e0d5865b47e9465a"
+          "bytes": 98360,
+          "sha256": "07c9242a03c44871e7930264a1455492dffbf5534dab0adb7802f3d4b8757a00"
         },
         {
           "path": "menus/about.htm",
@@ -5480,18 +5480,18 @@
         },
         {
           "path": "methods/comparison_of_two_independent_groups.htm",
-          "bytes": 9190,
-          "sha256": "617ecb2838cc4f33d638122fa560fed540382877fad51f369b07335ebfaa3764"
+          "bytes": 9251,
+          "sha256": "a3b1a966c2c4a138a204e3579811461075715bacf819404416e3a55bea160542"
         },
         {
           "path": "methods/comparison_response_different_conditions.htm",
-          "bytes": 9257,
-          "sha256": "77eafec7604157759c3189abe60ba46292e7938224a2ea8638ac8b91c27e9e25"
+          "bytes": 9332,
+          "sha256": "3f771e104412068b38580903241db90510513aa4ef017aa6205a951c43f6fb24"
         },
         {
           "path": "methods/interval_measured_independent_groups.htm",
-          "bytes": 8485,
-          "sha256": "2ee15a56ce825b247e109bc862b5cfcee916d0122b980e54c029ac573280c44e"
+          "bytes": 8897,
+          "sha256": "dc2f7255e55ae04278101a8c8501c5754dc6cc48b20f525204e98cffb2fadb86"
         },
         {
           "path": "methods/method_selection.htm",
@@ -5505,18 +5505,18 @@
         },
         {
           "path": "methods/methods_interval_non_normal_vs_dichotomous.htm",
-          "bytes": 8981,
-          "sha256": "28c4518efa806ad62698be4070cd574dfeec642224a87b32206ed82155faddab"
+          "bytes": 8980,
+          "sha256": "099071d4b336aacadf43a12208bc01c67b1e90b56949db07aded586f46900a08"
         },
         {
           "path": "methods/methods_interval_non_normal_vs_interval_non_normal.htm",
-          "bytes": 8581,
-          "sha256": "ff6f34049fc7c46fdd02d62688083c5e6a14e322a884c928c0df0cd68136ec98"
+          "bytes": 8585,
+          "sha256": "98444debb94bf911428899e9bbc994c17215d2afed00eb8ea6fdbc5f91043c58"
         },
         {
           "path": "methods/methods_interval_non_normal_vs_nominal.htm",
-          "bytes": 8273,
-          "sha256": "17415fa6154928ca74b5f9ae9fedaac0fbcc0f8e11ced8e121d1e001966b20cb"
+          "bytes": 8277,
+          "sha256": "21ec9710165bb82204b98e95def0ed887f5972511d28cc720caced658ea656a1"
         },
         {
           "path": "methods/methods_interval_non_normal_vs_nominal_ordered.htm",
@@ -5525,13 +5525,13 @@
         },
         {
           "path": "methods/methods_interval_non_normal_vs_ordinal.htm",
-          "bytes": 8542,
-          "sha256": "3a2858bb8bec0b7be9db2d28d9369a27f91f569466f4d5dc91d9226092e15495"
+          "bytes": 8546,
+          "sha256": "deaca3e71bc48ef4fe7bffa21b750cea260972ca32d0789594ac7bc220671130"
         },
         {
           "path": "methods/methods_interval_normal_vs_dichotomous.htm",
-          "bytes": 9394,
-          "sha256": "c5aba79e79fde1785800e86e29bb03e82f964b9cc100fd2cea904f03ea976672"
+          "bytes": 9393,
+          "sha256": "d4a119b243432f86d792137aa6b7e33532914de2e9609fe320859a8678c07d96"
         },
         {
           "path": "methods/methods_interval_normal_vs_interval_non_normal.htm",
@@ -5555,13 +5555,13 @@
         },
         {
           "path": "methods/methods_interval_normal_vs_ordinal.htm",
-          "bytes": 8525,
-          "sha256": "8c7599e8757f1f812ddc1fbd7d1b09ef874e4c1c89c33b4eaabe58f8cc8dc016"
+          "bytes": 8529,
+          "sha256": "ac06794047c04207e9a734352b40ac61ce1b55cd5b7840750656332cd9a1d20e"
         },
         {
           "path": "methods/methods_nominal_ordered_vs_dichotomous.htm",
-          "bytes": 8221,
-          "sha256": "d4e0c1790f10cb680b74e60cbe6f6a57db9fbb4ab57ae1b9238a9f170e76dde4"
+          "bytes": 8304,
+          "sha256": "b780ba7425556bfbf7469ba9d9c0188503cfa553815b5376acb70aaaa027484f"
         },
         {
           "path": "methods/methods_nominal_ordered_vs_nominal.htm",
@@ -5570,8 +5570,8 @@
         },
         {
           "path": "methods/methods_nominal_ordered_vs_nominal_ordered.htm",
-          "bytes": 8240,
-          "sha256": "08ed31b7af5c076b1cfd63cf67ee24f333423b08bc5bd7bb7ac115c9f46931e1"
+          "bytes": 8241,
+          "sha256": "fb2b1829f23148f877da2d745f92fa39b46d47451043f30425ff631cc659cc40"
         },
         {
           "path": "methods/methods_nominal_vs_dichotomous.htm",
@@ -5591,7 +5591,7 @@
         {
           "path": "methods/methods_ordinal_vs_nominal.htm",
           "bytes": 8239,
-          "sha256": "4267b16caa5f0d5688841952952e36c38bc00603f434dc75c53936892e506c6d"
+          "sha256": "7862c4289a0a4e7a7f142f9c188bffde42fa809718aae5f39815d6933bb46f9d"
         },
         {
           "path": "methods/methods_ordinal_vs_nominal_ordered.htm",
@@ -5600,8 +5600,8 @@
         },
         {
           "path": "methods/methods_ordinal_vs_ordinal.htm",
-          "bytes": 8504,
-          "sha256": "b17c9adfa71663b31d15bad809818531efb2d7c987a7f0ee5a1edaabb047b57f"
+          "bytes": 8508,
+          "sha256": "81d18161a9ae412e32c3f67d00fd212c647edc5752231f75b999d6e5393533d2"
         },
         {
           "path": "methods/methods_paired_dichotomous.htm",
@@ -5610,8 +5610,8 @@
         },
         {
           "path": "methods/methods_paired_interval__large_sample.htm",
-          "bytes": 8479,
-          "sha256": "88e35e7d0ffb8ed409f5260bc2cb59309ef7d3f83e2c466cd84df31dd482b3ca"
+          "bytes": 8527,
+          "sha256": "e59a377204c0c19966bca8d6d2771d374e88cbbd4ed726ffb32b69b772a64133"
         },
         {
           "path": "methods/methods_paired_interval_small_medium_normal.htm",
@@ -5620,8 +5620,8 @@
         },
         {
           "path": "methods/methods_paired_interval_small_to_medium_non_normal.htm",
-          "bytes": 8498,
-          "sha256": "a5d120ec465ad88f1c9600bf1a9d47f01ef13ebdd197b702634407e3e508b2c0"
+          "bytes": 8497,
+          "sha256": "df3ae4d064ce4387efb0ba832f77390cb914b7bd1a9268a27fe4d7169e9fe1dc"
         },
         {
           "path": "methods/methods_paired_nominal_without_order.htm",
@@ -5640,8 +5640,8 @@
         },
         {
           "path": "methods/methods_unpaired_interval_large_sample.htm",
-          "bytes": 8489,
-          "sha256": "f1456803dace6f75744c82be8bfd29b5e4af689cd727d1a8ecf3557588359999"
+          "bytes": 8488,
+          "sha256": "c7a9390e14cbeb953e5f3b9145fdda2ae8524ac6f99b6c46d929e200daffebb7"
         },
         {
           "path": "methods/methods_unpaired_interval_small_medium_non_normal.htm",
@@ -5650,8 +5650,8 @@
         },
         {
           "path": "methods/methods_unpaired_interval_small_medium_normal.htm",
-          "bytes": 8719,
-          "sha256": "50bbd0e5faec0bef26213de9c48c5608380b9ca98e618d5edd04a8c39ce3d3f7"
+          "bytes": 8741,
+          "sha256": "975b9f9282e2a90450caa8e6ec169ca3abc9aefd77d5ca6769ba5793960b4041"
         },
         {
           "path": "methods/methods_unpaired_nominal.htm",
@@ -5660,8 +5660,8 @@
         },
         {
           "path": "methods/methods_unpaired_nominal_ordered.htm",
-          "bytes": 8219,
-          "sha256": "865b65b78074a7ebb67a91ae33130d7765371b8c0e5109bb0067a9e1279eb5b3"
+          "bytes": 8295,
+          "sha256": "856a2f7ccb2791172b91ab89f882683c613883258578cc55022beca2129348f6"
         },
         {
           "path": "methods/methods_unpaired_ordinal.htm",
@@ -5675,13 +5675,13 @@
         },
         {
           "path": "methods/paired_interval_measurements.htm",
-          "bytes": 8459,
-          "sha256": "fa2174382da75e9a8ef5edd848c017cd481d034a6864c4dcc9fee89a522480a9"
+          "bytes": 8845,
+          "sha256": "c6ad997b9d3f6332223b3f45efdf5bb3f63a89c5e65799438c0fd5d1b8d4d2a4"
         },
         {
           "path": "methods/relationship_two_variables_measured_on_same_group.htm",
-          "bytes": 16422,
-          "sha256": "2e56d65a64d5e97d293083f56779b735ce7cdbb7fd085fc059bf588b6ebcce7a"
+          "bytes": 16486,
+          "sha256": "99832cb3002d8360f37399b8ecfb0919aeb659b698242b04b74ee4aad5fcf404"
         },
         {
           "path": "nonparametric_methods/chisq_goodness_fit.htm",
@@ -5700,8 +5700,8 @@
         },
         {
           "path": "nonparametric_methods/friedman.htm",
-          "bytes": 26997,
-          "sha256": "4f6b1a2b4f9d9d4ddb1f1fa83c1d398fb6c235bb0bec9bffb135b3e2c2edc336"
+          "bytes": 26998,
+          "sha256": "5340ab8eafa3e157e46e74c4ec186b486c02f92bc48970006de4883318e4e1b8"
         },
         {
           "path": "nonparametric_methods/gini.htm",
@@ -7901,7 +7901,7 @@
         {
           "path": "resources/help-editor-runtime/publication.json",
           "bytes": 133,
-          "sha256": "aaa9c21849f56b183bd878e8df5f5f5dd37339bca05694c1df45e11e9629ed28"
+          "sha256": "f313b29ac3cf6445b48b9cdf77c2dc717c93774d676bb56ee92c42cc3a9c6811"
         },
         {
           "path": "resources/help-editor-runtime/topic.css",
@@ -8480,8 +8480,8 @@
         },
         {
           "path": "search-index.js",
-          "bytes": 886531,
-          "sha256": "f8f0523b4df3e3e6c912ae4077be977a4b5ec8ba632ec70cbdbe09472cfec3c9"
+          "bytes": 887371,
+          "sha256": "f58ab67a91746f2d2af84fd252ec89865aa2e412e1ae5e5bfca33b4afed008e6"
         },
         {
           "path": "survival_analysis/abridged_life_table.htm",
@@ -8845,7 +8845,7 @@
         {
           "path": "manifest.json",
           "bytes": 43737,
-          "sha256": "2f9a6fb43feffa55fdb60fadf7e76b8d1b743b7f9e307a2147ca34f0a945d6b9"
+          "sha256": "d57150d3797ad3634773c9b22e86c210ec9ff74432ad9096c0db205450c55eac"
         },
         {
           "path": "questions.json",

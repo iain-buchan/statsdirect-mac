@@ -541,10 +541,15 @@ MIRRORS = {
         ("Display's interval advice", 'Sources/WorksheetAIPane.swift prepareAnalysis(_:from:) (offerDetails)', r'''
             if (Interval is { } interval) card["intervalAdvice"] = interval.Advice(IntervalBranch);
             '''),
-        ('VisibleWorksheetAction', 'Sources/WorksheetAIPane.swift renderGuidance and answerCard (no card while a reply runs or AI is disabled)', r'''
+        ('VisibleWorksheetAction',
+         'Sources/WorksheetAIPane.swift renderGuidance and answerCard (no card while a reply runs or AI is disabled; the starter '
+         'choices show for a conversation that has not started, as on Windows, and the Mac also brings them back after a local '
+         "choice is cancelled or refused: showsMethodChoices)", r'''
             private WorksheetAction VisibleWorksheetAction =>
                 WorksheetMode && pending == null && !service.Tutor.Disabled
-                    ? worksheetAction is { ReportId: not null } ? worksheetAction : workbookHasData ? worksheetAction ?? chooseMethod : emptyWorkbook
+                    ? worksheetAction is { ReportId: not null } ? worksheetAction
+                        : workbookHasData ? worksheetAction ?? (chat?.Messages.Count == 0 ? chooseMethod : null)
+                        : emptyWorkbook
                     : null;
             '''),
         ("RefreshWorksheetContents' emptied workbook", 'Sources/WorksheetAIPane.swift render (an emptied workbook drops its card)', r'''
@@ -660,6 +665,7 @@ MIRRORS = {
         ("ChooseWorksheetAction's paired and independent case", 'Sources/WorksheetAIPane.swift answerCard (paired, independent)', r'''
             case ("choose", "paired" or "independent"):
                 grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
+                RecordDesignChoice(choice, pairingAnswer: false);
                 var interval = new IntervalDecision(choice == "paired");
                 worksheetAction = WithCurrentWorksheetSelection(
                     new WorksheetAction(interval.Kind, action.Source, Interval: interval), newCard: true);
@@ -716,46 +722,72 @@ MIRRORS = {
                 var answer = action.Clarification.Options.FirstOrDefault(option => option.Id == choice);
                 if (answer == null || service.Tutor.DataSharingDisabled) return;
                 grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
-                string dimension = action.Clarification.Dimension;
-                if (dimension == "goal") chat.Goal = answer.Id;
+                if (typed) { Composer.Clear(); chat.Draft = ""; }
+                var clarification = action.Clarification;
+                string dimension = clarification.Dimension;
+                // The answer joins those already given for this method selection, as in StatsDirect for Mac. A comparison
+                // the user described in prose, carried by the assistant's scale card, counts once an interval or ratio
+                // scale is chosen.
+                var answers = chat.MethodAnswers.Copy();
+                answers.Record(answer.Id, dimension);
+                if (dimension == "scale" && answer.Id == "interval" && clarification.Investigation is "independent" or "within")
+                    answers.UseComparisonHint(clarification.Investigation);
                 // StatsDirect follows the Help's tree itself for the two comparisons: the investigation, the measurement
                 // scale, then the size and distribution card, which uses the selection as it is now (the user may select
                 // cells between questions). The assistant takes over where the tree needs judgement.
                 if (dimension == "goal" && answer.Id is "independent" or "within")
                 {
+                    if (clarification.IntervalScaleConfirmed || answers.Value("scale") == "interval")
+                    {
+                        answers.Record("interval", "scale");
+                        chat.MethodAnswers = answers;
+                        ShowIntervalDecision(action.Source, answer.Answer, answer.Id);
+                        break;
+                    }
+                    chat.MethodAnswers = answers;
                     AddLocalExchange(answer.Answer, "Select a measurement scale for the outcome. Choose one of the answers below.");
                     worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
-                        Clarification: AnalysisClarification.Create("scale")), newCard: true);
+                        Clarification: AnalysisClarification.Create("scale") with { Investigation = answer.Id }), newCard: true);
                     break;
                 }
-                if (dimension == "scale" && answer.Id == "interval" && chat.Goal is "independent" or "within")
+                if (dimension == "scale" && answer.Id == "interval")
                 {
-                    var twoSamples = new IntervalDecision(chat.Goal == "within");
-                    var twoSampleCard = WithCurrentWorksheetSelection(new WorksheetAction(twoSamples.Kind, action.Source, Interval: twoSamples), newCard: true);
-                    bool read = twoSampleCard.Interval is { Pairs: not null } or { Columns: not null };
-                    AddLocalExchange(answer.Answer, (twoSamples.Paired
-                            ? "The card below follows the Help's method selection for a comparison of response of a group under different conditions, measured on an interval or ratio scale."
-                            : "The card below follows the Help's method selection for a comparison of two independent groups, measured on an interval or ratio scale.")
-                        + (read ? " It has checked your two selected columns on your computer." : " Select the two columns of measurements and it will check them on your computer."));
-                    worksheetAction = twoSampleCard;
-                    break;
+                    if (answers.Value("goal") is "independent" or "within")
+                    {
+                        chat.MethodAnswers = answers;
+                        ShowIntervalDecision(action.Source, answer.Answer, answers.Value("goal"));
+                        break;
+                    }
+                    if (clarification.Investigation == null && answers.Value("goal") == null)
+                    {
+                        chat.MethodAnswers = answers;
+                        AddLocalExchange(answer.Answer, "The measurement scale is set. What sort of investigation are you tackling?");
+                        worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
+                            Clarification: AnalysisClarification.Create("goal") with { IntervalScaleConfirmed = true }), newCard: true);
+                        break;
+                    }
                 }
-                // "I'm not sure" takes the relevant page of the Help's Statistical Method Selection with it.
-                string[] helpTopics = answer.Id != "unsure" ? null : dimension switch
+                // "I'm not sure" takes the relevant page of the Help's Statistical Method Selection with it. So do paired
+                // unordered categories, whose page lists what still has to be established.
+                string investigationSoFar = answers.Value("goal") ?? clarification.Investigation;
+                string[] helpTopics = (dimension, answer.Id) switch
                 {
-                    "goal" => ["methods/method_selection.htm"],
-                    "scale" => [chat.Goal switch
+                    ("goal", "unsure") => ["methods/method_selection.htm"],
+                    ("scale", "unsure") => [investigationSoFar switch
                     {
                         "within" => "methods/comparison_response_different_conditions.htm",
                         "association" => "methods/relationship_two_variables_measured_on_same_group.htm",
                         "agreement" => "agreement/agreement_analyses.htm",
                         _ => "methods/comparison_of_two_independent_groups.htm"
                     }],
+                    ("scale", "nominal") when answers.Value("goal") == "within" => ["methods/methods_paired_nominal_without_order.htm"],
                     _ => null
                 };
                 ClearWorksheetAnalysis();
                 Render();
-                _ = SendAsync(answer.Answer, isClarificationReply: true, helpTopics: helpTopics);
+                _ = SendAsync(answer.Answer, isClarificationReply: true, helpTopics: helpTopics,
+                    methodInvestigation: dimension == "goal" ? answer.Id : clarification.Investigation, methodAnswers: answers);
+                return;
             '''),
         ("ChooseWorksheetAction's change case",
          'Sources/WorksheetAIPane.swift backToDesign and changeDesignChoice (Change design on the offer of a paired or '
@@ -772,10 +804,28 @@ MIRRORS = {
          'Sources/WorksheetAIAnalysis.swift continueWorksheetAIAnalysis (an offer used once; one refused for another '
          'document in front is not used up)', r'''
             case ("confirm", "continue"):
-                // Retire the token before native controls can open a modal message loop.
+                // Retire the token before native controls can open a modal message loop. The conversation says where the
+                // analysis has gone and what to do there, so that it does not end on a card that is no longer shown.
                 ClearWorksheetAnalysis();
+                var opening = chat;
+                JsonObject[] opened = opening == null ? [] :
+                [
+                    new() { ["role"] = "user", ["text"] = "Continue to analysis." },
+                    new() { ["role"] = "assistant", ["text"] = action.Proposal.OpenedNotice, ["worksheetReads"] = new JsonArray() }
+                ];
+                foreach (var message in opened) opening.Messages.Add(message);
                 Render();
-                action.Proposal.Open();
+                // An analysis that reports its results is followed until it has run. It can run inside Open.
+                if (opened.Length == 2 && action.Proposal.WritesToReport)
+                    FollowOpenedAnalysis(new OpenedAnalysis(main, opening, grid, action.Proposal, opened[1]));
+                try { action.Proposal.Open(); }
+                catch (InvalidOperationException)
+                {
+                    // Nothing opened, so the two lines come back out. The reason is shown as usual.
+                    ForgetOpenedAnalysis();
+                    foreach (var message in opened) opening.Messages.Remove(message);
+                    throw;
+                }
                 return;
             '''),
         ("ChooseWorksheetAction's other choices, and the status line after a choice",
@@ -845,14 +895,19 @@ MIRRORS = {
             '''),
         ("SendAsync's definition of the card's tool (and of the clarifying question's)",
          'Sources/WorksheetAIPane.swift WorksheetAIDistribution.definition, WorksheetAIClarification.definition and '
-         'submit (its tools), and the copy in Tests/mock-worksheet-ai-server.py', r'''
+         'submit (its tools), and the copy in Tests/mock-worksheet-ai-server.py. The Mac names the scale card\'s optional '
+         'argument goal (within or independent) where Windows names it design (paired or independent), with the same effect', r'''
             tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetTTestChoiceTool,
                 "Open the Help decision tree for a quantitative comparison. Omit design when the study design is unclear. Use paired for matched pairs and independent for two independent samples. The card considers the relevant counts and distributions locally. This tool shares no diagnostic data and runs no analysis.",
                 new() { ["design"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("paired", "independent") } }));
             if (!guidanceOnly)
                 tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetClarificationTool,
-                    "Show a fixed set of clickable answers for the next missing detail: goal, outcome scale or study design. Wait for the user's answer before proposing a method. Does not inspect the worksheet or run an analysis.",
-                    new() { ["dimension"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("goal", "scale", "design") } }, "dimension"));
+                    "Show clickable answers for the next missing detail: goal, outcome scale or study design. When asking for the scale, pass design only if the user already stated that the comparison is paired or independent. Wait for the answer. Does not inspect the worksheet or run an analysis.",
+                    new()
+                    {
+                        ["dimension"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("goal", "scale", "design") },
+                        ["design"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("paired", "independent") }
+                    }, "dimension"));
             '''),
         ("CallTool for the card's tool", 'Sources/WorksheetAIPane.swift submit (stageCard), and the copies in Tests/mock-worksheet-ai-server.py', r'''
             if (worksheetMode && name == ChatGPTTutor.WorksheetTTestChoiceTool)
@@ -861,21 +916,37 @@ MIRRORS = {
                 if (analysisTarget == null || service.Tutor.Disabled)
                     throw new InvalidOperationException("Choose an active worksheet before offering a study-design choice.");
                 if (stagedAnalysis != null) throw new InvalidOperationException("A worksheet action is already waiting.");
-                IntervalDecision interval = null;
-                if (args.Count != 0)
+                string requestedDesign = null;
+                if (args.Count != 0 && (args.Count != 1 || args["design"] is not JsonValue designValue
+                    || !designValue.TryGetValue(out requestedDesign) || requestedDesign is not ("paired" or "independent")))
+                    throw new ArgumentException("Omit design or set it to paired or independent.");
+                // The size and distribution card belongs to an interval or ratio comparison of two groups or two sets of
+                // measurements. Against answers the user gave on the buttons it is not shown. StatsDirect for Mac does the same.
+                static JsonNode NotApplicable(string message, string answer = null)
                 {
-                    if (args.Count != 1 || args["design"] is not JsonValue designValue
-                        || !designValue.TryGetValue<string>(out var design) || design is not ("paired" or "independent"))
-                        throw new ArgumentException("Omit design or set it to paired or independent.");
-                    interval = new IntervalDecision(design == "paired");
+                    var declined = new JsonObject { ["state"] = "not_applicable" };
+                    if (answer != null) declined["answer"] = answer;
+                    declined["message"] = message;
+                    return declined;
                 }
+                if (confirmedAnswers?.Answer("scale") is { } confirmedScale && confirmedAnswers.Value("scale") != "interval")
+                {
+                    declinedRedundantCard = true;
+                    return Task.FromResult(NotApplicable("No card was shown. Use the confirmed scale and ask only for details relevant to that scale.", confirmedScale));
+                }
+                if (confirmedAnswers?.Value("goal") is "association" or "agreement")
+                    return Task.FromResult(NotApplicable("No card was shown. Use the confirmed goal to continue with an association or agreement method."));
+                string cardDesign = confirmedAnswers?.Value("design") ?? requestedDesign;
+                if (cardDesign is not (null or "paired" or "independent"))
+                    return Task.FromResult(NotApplicable("No card was shown. The confirmed design needs a more specific question about repetitions or clusters."));
+                IntervalDecision interval = cardDesign == null ? null : new IntervalDecision(cardDesign == "paired");
                 stagedAnalysis = new WorksheetAction(interval?.Kind ?? "choose", CaptureCurrentGuidanceTarget(analysisTarget), Interval: interval);
                 return Task.FromResult<JsonNode>(new JsonObject
                 {
                     ["state"] = interval == null ? "awaiting_design" : "awaiting_distribution",
                     ["message"] = interval == null
                         ? "Ask the user to choose “Same people or units” or “Separate groups” in the chat."
-                        : "The decision card lets the user check their selection locally and choose a branch. Ask them to review the card."
+                        : "The decision card is shown. It checks the two selected columns on the user's computer, with a Shapiro–Wilk test of normality for smaller samples, and suggests a branch. If two columns are not selected, ask the user to select them and choose the card's Check button. Do not ask the user whether the data are normally distributed. Ask them to review the card."
                 });
             }
             '''),
@@ -890,23 +961,23 @@ MIRRORS = {
         ('the viewport the pane scrolls in, and its layout',
          "Sources/WorksheetAIPane.swift init (the scroll view, which never scrolls sideways) and reveal (what is drawn, "
          'and the control the focus passes to, scrolled into view)', r'''
-            private readonly Panel viewport = new() { Dock = DockStyle.Fill, AutoScroll = true };
-            private readonly TableLayoutPanel layout = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 10, Padding = new Padding(8) };
+            private readonly Panel viewport = new() { Dock = DockStyle.Fill, AutoScroll = true, TabIndex = 1 };
+            private readonly TableLayoutPanel layout = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 3, Padding = new Padding(8) };
             '''),
         ('the layout in the viewport', "Sources/WorksheetAIPane.swift init (the stack in the scroll view's content)", r'''
-            viewport.Controls.Add(layout); view.Controls.Add(viewport); view.Controls.Add(heading);
+            viewport.Controls.Add(layout);
             '''),
         ("the dock's minimum length",
          'Sources/WorksheetAIPane.swift keepNarrowest and narrowest (the pane kept at the narrowest the divider allows, 339 '
          'points)', r'''
             session = new ToolPaneSession(main, view, "Script AI", DockStyle.Right, 440, new Size(500, 760),
-                (floating, canDock) => { pop.Text = floating ? "Dock" : "Pop out"; pop.Enabled = !floating || canDock; }, () => Composer.Focus(), text => status.Text = text, minimumDockLength: 330);
+                (floating, canDock) => { pop.Text = floating ? "Dock" : "Pop out"; pop.Enabled = !floating || canDock; }, () => Composer.Focus(), text => status.Text = text,
+                minimumDockLength: 330, minimumWindowSize: new Size(DpiPixels(330), DpiPixels(310)));
             '''),
         ("FitContent's layout at least as tall as the viewport",
          "Sources/WorksheetAIPane.swift init (the content at least the clip view's height, and equal to it at priority 251)", r'''
+            viewport.ClientSizeChanged += (_, _) => layout.MinimumSize = new Size(0, viewport.ClientSize.Height);
             layout.MinimumSize = new Size(0, viewport.ClientSize.Height);
-            }
-            viewport.ClientSizeChanged += (_, _) => FitContent(); view.FontChanged += (_, _) => FitContent();
             '''),
     ),
     'StatsDirectUI/UI/ToolWindows/ToolDockHost.cs': (
@@ -949,7 +1020,7 @@ MIRRORS = {
             private const string RestrictedWorksheetClarification = "You receive only the current question and cannot see earlier messages. When clarification is needed, ask for all missing non-confidential details together before naming or staging a test. Ask the user to restate the full question with those details in one message. If the current message depends on earlier messages, ask for a self-contained question. Use the study-design buttons if the current question establishes an interval or ratio scale for a comparison of two groups or two sets of measurements and pairing is unclear. If matched quantitative measurements are already established and the user asks which method to choose, pass design paired to the same tool. For two known independent quantitative samples, pass design independent. The buttons collect the next details locally, so ask the user to select a button instead of sending an answer that depends on an earlier message.";
             '''),
         ("WorksheetInstructions on the card's tool", 'Content/Tutor/worksheet-instructions.txt', r'''
-            When an interval or ratio scale is established for a comparison of two groups or two sets of measurements and matching is unclear, use statsdirect_choose_worksheet_t_test without arguments to offer Same people or units and Separate groups. If the user asks which method to choose and the design is clear, as for a comparison of two independent groups or of response of a group under different conditions, set design to independent or paired for the corresponding decision card when size or distribution remains uncertain. The card can check a suitable selection locally. If the user seeks inference about the mean, explain that a rank-based method addresses a different question. The usual signed-rank location interpretation assumes symmetric differences. If the outcome scale or comparison goal is still unclear, follow the clarification instructions.
+            When using statsdirect_clarify_worksheet_analysis to ask for the measurement scale, include design if the user already stated the comparison is paired or independent. Do not infer a design from the worksheet or ask the user to repeat one they stated. Wait for the scale answer so StatsDirect can continue the guide locally. When an interval or ratio scale is established for a comparison of two groups or two sets of measurements and matching is unclear, use statsdirect_choose_worksheet_t_test without arguments to offer Same people or units and Separate groups. If the user asks which method to choose and the design is clear, as for a comparison of two independent groups or of response of a group under different conditions, set design to independent or paired for the corresponding decision card when size or distribution remains uncertain. Go straight to that card even if the goal, scale and pairing were established in separate turns. The card checks the two selected columns on the user's computer, with a Shapiro–Wilk test of normality for smaller samples, and suggests a branch: offer that check, and do not ask the user whether the data are normally distributed. It does not share workbook data or results. If the user seeks inference about the mean, explain that a rank-based method addresses a different question. The usual signed-rank location interpretation assumes symmetric differences. If the outcome scale or comparison goal is still unclear, follow the clarification instructions.
             '''),
         ("ToolCallAsync's gate, inside the try",
          "Sources/ChatGPTTutor.swift toolCall (the gate's conditions; in a question-only reply, reject answers its refusals "

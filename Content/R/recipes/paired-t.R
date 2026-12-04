@@ -68,7 +68,7 @@ if (sd(d) == 0) {
 }
 
 # StatsDirect's agreement analysis option adds the 95% limits of agreement of
-# Bland and Altman: the mean difference plus or minus 1.96 standard deviations.
+# Bland and Altman: use the selected confidence level's normal quantile with the sample SD of the differences.
 if (!exists("agreement") || is.null(agreement)) agreement <- paired # older saved results
 if (paired && isTRUE(agreement)) {
   loa <- mean(d) + c(-1, 1) * qnorm((1 + confidence) / 2) * sd(d)

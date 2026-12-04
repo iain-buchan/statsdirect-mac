@@ -1400,7 +1400,7 @@ extension WorksheetAIHarness {
                       && viewer.active === report && viewer.documents.count == documentCount && report.reportEntries?.count == 6
                       && pane.workbookID == workbook.id && pane.share.state == .on && pane.confirm.state == .on
                       && pane.clarification == nil,
-                      "a headings-only read leaves the code as reference, disables both Open in R actions, and preserves report and consent")
+                      "a headings-only read leaves the code as reference, with no Open in R action in the conversation or below it, and preserves report and consent")
             // Let normal shutdown close the review window.
             return
         }
@@ -1612,6 +1612,8 @@ extension WorksheetAIHarness {
     func methodPicker(_ first: Document, _ second: Document) async throws {
         let folded = try await pane.transcript.web.evaluateJavaScript("!!document.querySelector('details[data-r-block]:not([open])')") as? Bool
         try check(folded == true, "suggested R code is collapsed in the worksheet reply")
+        try check(button("Open in R") == nil,
+                  "the pane has no Open in R button below the conversation: R code is opened from Suggested R code, as on Windows")
         _ = try await pane.transcript.web.evaluateJavaScript("""
             document.querySelector('details[data-r-block]').open = true;
             document.querySelector('[data-code=r]').click();

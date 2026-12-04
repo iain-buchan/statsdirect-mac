@@ -518,7 +518,6 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private var nativeActionWidths: [NSLayoutConstraint] = []
     private var nativeActionFallback = false
     private var inlineButtons: [String: (token: String, button: NSButton)] = [:]
-    private let openCode = NSButton(title: "Open in R", target: nil, action: nil)
     private var conversations: [String: Conversation] = [:]
     private(set) var workbookID: String?
     private var pendingWorkbookID: String?
@@ -746,7 +745,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         conversationHint.textColor = .secondaryLabelColor
         let history = transcript.view
         let stack = paneStack
-        for part in [sharingPanel, history, openCode] {
+        // R code is opened from its own buttons under Suggested R code in the conversation, as on Windows, whose row of code
+        // buttons below the conversation is hidden for a worksheet (ScriptAIPane.cs, replyCodeActions). Iain, 4 December 2026.
+        for part in [sharingPanel, history] {
             stack.addArrangedSubview(part)
         }
         stack.orientation = .vertical
@@ -827,7 +828,6 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         stopButton.target = self; stopButton.action = #selector(stop)
         chooseMethod.target = self; chooseMethod.action = #selector(chooseLocalMethod)
         helpChoose.target = self; helpChoose.action = #selector(askForGuidance)
-        openCode.target = self; openCode.action = #selector(openLastCode)
         transcript.openR = { [weak self] generation, message, block, shown in
             self?.openReply(generation, message, block, shown)
         }
@@ -1742,10 +1742,6 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             if distribution?.workbookID == workbookID { distribution = nil }
             showNotice("")
         }
-        openCode.isHidden = latest.map {
-            $0["unavailableRInputs"] == "true" || ConversationRScript.blocks($0["text"] ?? "").isEmpty
-        } ?? true
-        openCode.isEnabled = !isBusy && !TutorPolicy.disabled
         for button in methods.arrangedSubviews { methods.removeArrangedSubview(button); button.removeFromSuperview() }
         if !isBusy, offer == nil, !empty, let latest, latest["fromReport"] != "true",
            latest["id"] != conversation?.usedMethodReply, let reply = latest["text"] {
@@ -1801,13 +1797,18 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     func setNativeActionFallback(_ shown: Bool) {
         guard nativeActionFallback != shown else { return }
         nativeActionFallback = shown
-        let parts = [(offerPanel, sharingPanel as NSView), (guidance, openCode as NSView), (methods, openCode as NSView)]
+        // The offer goes above the sharing options; the guidance and the methods go below the conversation.
+        let parts: [(NSView, NSView?)] = [(offerPanel, sharingPanel), (guidance, nil), (methods, nil)]
         if shown {
             paneStack.detachesHiddenViews = false
             defer { paneStack.detachesHiddenViews = true }
             for (part, before) in parts {
-                guard let index = paneStack.arrangedSubviews.firstIndex(of: before) else { continue }
-                paneStack.insertArrangedSubview(part, at: index)
+                if let before {
+                    guard let index = paneStack.arrangedSubviews.firstIndex(of: before) else { continue }
+                    paneStack.insertArrangedSubview(part, at: index)
+                } else {
+                    paneStack.addArrangedSubview(part)
+                }
                 let width = part.widthAnchor.constraint(equalTo: paneStack.widthAnchor)
                 width.isActive = true
                 nativeActionWidths.append(width)
@@ -2579,11 +2580,6 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let name = displayName(for: workbook).components(separatedBy: "\n")[0]
         showNotice("Activate “" + name + "” to continue this analysis.")
         return false
-    }
-
-    @objc private func openLastCode() {
-        guard let chat = conversation, let id = latestReply()?["id"] else { return }
-        openReply(chat.generation, id, -1, nil)
     }
 
     private func openReply(_ generation: String, _ messageID: String, _ blockIndex: Int, _ shown: String?) {

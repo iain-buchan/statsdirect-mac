@@ -157,14 +157,44 @@ extension ReportExportTests {
             ReportEntry(id: "second-moved-input", title: "Another workbook input", operation: "TPaired", body: "<p>Another original result</p>", record: withSecondPointer, recipe: true),
             ReportEntry(id: "repeated-input", title: "Repeated source", operation: "TPaired", body: "<p>The same source is read once</p>", record: withPointer, recipe: true)]
         v.renderReport(report); try await settled(report)
-        _ = try await js(worksheet, "window.notebookReads=0;const notebookOriginalReader=statsDirectGrid.columnValues;statsDirectGrid.columnValues=(...args)=>{window.notebookReads++;return notebookOriginalReader(...args);};return true;")
-        let moved = try await v.notebookExportData(report)
+        _ = try await js(worksheet, """
+            const descriptor = Object.getOwnPropertyDescriptor(window, 'statsDirectGrid');
+            const readers = new Map();
+            let reads = 0;
+            function observe(grid) {
+              if (!readers.has(grid)) {
+                const read = grid.columnValues;
+                readers.set(grid, read);
+                grid.columnValues = function(...args) { reads++; return read.apply(this, args); };
+              }
+              return grid;
+            }
+            let bridge = observe(descriptor.value);
+            // A React render replaces the bridge even while the export is reading it.
+            Object.defineProperty(window, 'statsDirectGrid', {
+              configurable: true, enumerable: descriptor.enumerable,
+              get: () => bridge, set: grid => { bridge = observe(grid); }
+            });
+            window.finishNotebookReadCount = () => {
+              for (const [grid, reader] of readers) grid.columnValues = reader;
+              Object.defineProperty(window, 'statsDirectGrid', { ...descriptor, value: bridge });
+              delete window.finishNotebookReadCount;
+              return reads;
+            };
+            return true;
+            """)
+        let moved: Data
+        do { moved = try await v.notebookExportData(report) }
+        catch {
+            _ = try? await js(worksheet, "return window.finishNotebookReadCount();")
+            throw error
+        }
+        let reads = try await js(worksheet, "return window.finishNotebookReadCount();") as? Int
         try require(String(decoding: moved, as: UTF8.self).contains("has moved"), "hash-verified moved input is found and its provenance retained")
         let movedBook = try object(moved)
         let movedMetadata: [String: Any] = try typed(movedBook["metadata"], "moved notebook metadata")
         let movedStats: [String: Any] = try typed(movedMetadata["statsdirect"], "moved provenance")
         let movedEntries: [[String: Any]] = try typed(movedStats["entries"], "moved entries")
-        let reads = try await js(worksheet, "return window.notebookReads;") as? Int
         try require(movedEntries.count == 3 && reads == 4, "multi-result relocation maps both sources and reads the repeated range only once (\(reads ?? -1) reads)")
         let limited = Viewer.RecordFrameReader(viewer: v, cacheReads: true, maxReadCells: 1)
         let shortFrame = RunRecordR.Frame(name: "limited", file: worksheet.workbookName, path: "", sheet: "Sheet1", columns: [RunRecordR.Pointer(title: "Original values", column: 2, rows: 2...4, hasTitle: false)])

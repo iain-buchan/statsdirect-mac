@@ -1,6 +1,86 @@
 import Foundation
 
 @main struct ChatGPTTutorTests {
+    static func checkScriptAgreementEvidence() {
+        let pairedTest = "t.test(before, after, paired = TRUE)\n"
+        let calculation = "d <- before - after\nloa <- mean(d) + c(-1, 1) * qnorm((1 + confidence) / 2) * sd(d)\n"
+        let included = [AIQuestionNotes.scriptAgreementIncluded]
+        let notIncluded = [AIQuestionNotes.scriptAgreementNotIncluded]
+        let ordinaryScripts = [
+            (pairedTest + calculation + #"plot((before + after)/2, d, main = paste0("Mean difference and ", 100 * confidence, "% limits of agreement"))"#,
+             "Ordinary 95% limits of agreement: -10.86866 to 123.0909"),
+            (pairedTest + calculation + #"plot(m, d, main = sprintf("Mean difference and %g%% limits of agreement", 100 * confidence))"#,
+             "95% limits of agreement: -10.86866 123.0909"),
+            (pairedTest + calculation + """
+            plot(m, d)
+            title(main = "Mean difference and 95% limits of agreement")
+            """, "Limits of agreement (95%): -10.86866 to 123.0909"),
+            (pairedTest + calculation + """
+            ttl <- "Mean difference and 95% limits of agreement"
+            plot(m, d, main = ttl)
+            """, "Lower limit of agreement: -10.86866\nUpper limit of agreement: 123.0909"),
+            (pairedTest + calculation + #"ggplot(pairs, aes(m, d)) + geom_point() + ggtitle("Mean difference and 95% limits of agreement")"#,
+             "[1] -10.86866 123.0909"),
+            (calculation, ""),
+            ("d <- dat$before - dat$after\nlower <- mean(d) - 1.96 * sd(d)\nupper <- mean(d) + 1.96 * sd(d)", ""),
+            ("pairs$d <- with(pairs, before - after)\nbase::mean(pairs$d) + c(-1, 1) * stats::qnorm(1 - (1 - level) / 2) *\n sd(pairs$d)", ""),
+            ("d = x[keep] - y[keep]\nmean(d) + c(-1, +1) * qnorm((1 + 0.99) / 2) * sd(d)", ""),
+            ("d <- before - after; loa <- mean(d) + c(-1, 1) * qnorm(0.975) * sd(d); print(loa)", ""),
+            ("d <- before - after; lower <- mean(d) - qnorm(0.975) * sd(d); upper <- mean(d) + stats::qnorm(0.975) * sd(d)", "")
+        ]
+        for (source, output) in ordinaryScripts {
+            precondition(AIQuestionNotes.forScript(source:source,output:output) == included, source)
+            precondition(AIQuestionNotes.forScript(source:source,output:"") == included, source)
+        }
+        let uncertainScripts = [
+            pairedTest + "# The Bland-Altman plot was left out",
+            pairedTest + #"title(main = "Bland and Altman")"#,
+            pairedTest + #"cat("Lower limit of agreement: ", lower)"#,
+            pairedTest + "abline(h = loa_upper)",
+            pairedTest + "agreement <- FALSE\n" + calculation,
+            pairedTest + "d <- before - after\n# Limits of agreement: mean(d) + c(-1, 1) * qnorm(0.975) * sd(d)\n" + #"note <- "mean(d) + qnorm(0.975) * sd(d)""#,
+            pairedTest + "d <- before - 1\nmean(d) + c(-1, 1) * qnorm(0.975) * sd(d)",
+            pairedTest + "d <- before - after\nd <- before\nmean(d) + c(-1, 1) * qnorm(0.975) * sd(d)",
+            pairedTest + "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d)\nd <- before - after",
+            pairedTest + "d <- 1; x <- before - after; loa <- mean(d) + c(-1, 1) * qnorm(0.975) * sd(d)",
+            pairedTest + "d <- before - after\nloa <- sqrt(mean(d) + c(-1, 1) * qnorm(0.975) * sd(d))",
+            pairedTest + "d <- c(before - after, 0)\nloa <- mean(d) + c(-1, 1) * qnorm(0.975) * sd(d)",
+            pairedTest + "d <- before - after\nupper <- mean(d) + qnorm(0.975) * sd(d)",
+            pairedTest + "d <- before - after\nlower <- mean(d) - qnorm(0.975) * sd(d)\nupper <- mean(d) + qnorm(0.995) * sd(d)",
+            pairedTest + "d <- before - after\nlower <- mean(d) - 1.96 * sd(d)\nd <- x - y\nupper <- mean(d) + 1.96 * sd(d)",
+            pairedTest + "d <- before - after\nlower <- mean(d) - 1.96 * sd(d)\nd[] <- x\nupper <- mean(d) + 1.96 * sd(d)",
+            pairedTest + "d <- before - after\nquote(\nmean(d) + c(-1, 1) * qnorm(0.975) * sd(d)\n)",
+            pairedTest + "d <- before - after\nif (FALSE) {\nmean(d) + c(-1, 1) * qnorm(0.975) * sd(d)\n}",
+            pairedTest + "d <- before - after\nmean(d) + c(-1, 1) * qnorm(c(0.025, 0.975)) * sd(d)"
+        ]
+        for source in uncertainScripts {
+            precondition(AIQuestionNotes.forScript(source:source,output:"").isEmpty, source)
+        }
+        precondition(AIQuestionNotes.forScript(source:pairedTest,output:"Limits of agreement were not computed.").isEmpty)
+        for expression in [
+            "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d) / sqrt(length(d))",
+            "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d) * sqrt(1 + 1/length(d))",
+            "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d)^2",
+            "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d) + offset",
+            "mean(d) + c(-1.96, 1.96) * sd(d) / sqrt(length(d))",
+            "mean(d) + qt(c(0.025, 0.975), length(d) - 1) * sd(d) * sqrt(1 + 1/length(d))"
+        ] {
+            let source = pairedTest + "d <- before - after\n" + expression
+            precondition(AIQuestionNotes.forScript(source:source,output:"") == notIncluded, expression)
+        }
+        precondition(AIQuestionNotes.forScript(source:pairedTest,output:"") == notIncluded)
+        precondition(AIQuestionNotes.forScript(source:pairedTest,output:"",truncated:true).isEmpty)
+        precondition(AIQuestionNotes.forScript(source:pairedTest,output:"99% Limits of agreement = -0.2 to 3.5",truncated:true) == included)
+        precondition(AIQuestionNotes.forScript(source:calculation,output:"",truncated:true) == included)
+        let partialSource = pairedTest + calculation.trimmingCharacters(in:.newlines)
+        precondition(AIQuestionNotes.forScript(source:partialSource,output:"",truncated:true,sourceEndsMidLine:true).isEmpty)
+        precondition(AIQuestionNotes.forScript(source:pairedTest,output:"99% Limits of agreement = -0.2 to 3.5",
+                                              truncated:true,outputStartsMidLine:true).isEmpty)
+        precondition(AIQuestionNotes.forScript(source:partialSource,output:"ate example\n99% Limits of agreement = -0.2 to 3.5",
+                                              truncated:true,sourceEndsMidLine:true,outputStartsMidLine:true) == included)
+        print("PASS: agreement in ordinary R scripts, ambiguous or truncated evidence, and intervals for the mean and a future pair")
+    }
+
     static func checkReportSources() throws {
         let workbook = "/fixtures/approved/test.xlsx"
         let sheets = ["Parametric","Nonparametric","Agreement"]
@@ -195,7 +275,7 @@ import Foundation
         precondition(AIQuestionNotes.forScript(source:"x <- 1",output:"90% Limits of agreement: [−1,2; 2,3].") == scriptAgreement95)
         precondition(AIQuestionNotes.forScript(source:"x <- 1",output:"90% Limits of agreement = 2 to 2 (no plot: the differences do not vary)") == scriptAgreement95)
         precondition(AIQuestionNotes.forScript(source:"x <- 1",output:"90% Limits of agreement = 2 to 3 (example only; not calculated)").isEmpty)
-        precondition(AIQuestionNotes.forScript(source:"# Bland–Altman plot\nt.test(x, y, paired = TRUE)",output:"") == [AIQuestionNotes.scriptAgreementNotIncluded])
+        precondition(AIQuestionNotes.forScript(source:"# Bland–Altman plot\nt.test(x, y, paired = TRUE)",output:"").isEmpty)
         let falseFlags = """
             # agreement <- TRUE
             note <- "Looking ahead:
@@ -203,8 +283,9 @@ import Foundation
             "
             t.test(x, y, paired = TRUE)
             """
-        precondition(AIQuestionNotes.forScript(source:falseFlags,output:"") == [AIQuestionNotes.scriptAgreementNotIncluded],
-                     "commented and quoted settings are not active")
+        precondition(AIQuestionNotes.forScript(source:falseFlags,output:"").isEmpty,
+                     "commented and quoted settings are traces of agreement, not active settings")
+        checkScriptAgreementEvidence()
         precondition(AIQuestionNotes.forScript(source:"unpaired <- 1; repaired <- 2; lm(y ~ x)",output:"").isEmpty)
         for level in [90, 95, 99] {
             let reportNotes = AIQuestionNotes.forReportResult(operation:"TPaired",

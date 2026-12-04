@@ -54,6 +54,7 @@ struct WorksheetAIRead: Codable, Equatable {
     private let version: Int?
     private let consentRevision: Int?
     private let scriptSnapshot: [String:Any]?
+    private let scriptSnapshotCut: (sourceEnd: Bool, outputStart: Bool)
     private var reportSnapshot: [String:Any]?
     private let reportRevision: Int?
     private let reportResultID: String?
@@ -89,12 +90,26 @@ struct WorksheetAIRead: Codable, Equatable {
         self.worksheetReport = resultsReport
         self.worksheetReportAllowed = resultsReport == nil ? nil : worksheetReportAllowed
         self.worksheetReportRevision = resultsReport?.reportRevision
+        let captured: (snapshot: [String:Any], cut: (sourceEnd: Bool, outputStart: Bool))?
         if let script, let pane=script.rConsolePane {
-            let source=pane.sourceText, output=pane.outputText
-            scriptSnapshot=["documentId":script.id,"title":script.title,"kind":"script","language":"R","script":String(source.prefix(12000)),"output":String(output.suffix(8000)),"truncated":source.count>12000 || output.count>8000,"running":pane.isBusy,"snapshot":true]
+            captured=Self.captureScript(script,source:pane.sourceText,output:pane.outputText,language:"R",running:pane.isBusy)
         } else if let script, let pane=script.rPane {
-            scriptSnapshot=["documentId":script.id,"title":script.title,"kind":"script","language":pane.language,"script":String(pane.editor.string.prefix(12000)),"output":String(pane.console.string.suffix(8000)),"truncated":pane.editor.string.count>12000 || pane.console.string.count>8000,"running":pane.isRunning,"snapshot":true]
-        } else { scriptSnapshot=nil }
+            captured=Self.captureScript(script,source:pane.editor.string,output:pane.console.string,language:pane.language,running:pane.isRunning)
+        } else { captured=nil }
+        scriptSnapshot=captured?.snapshot
+        scriptSnapshotCut=captured?.cut ?? (false,false)
+    }
+
+    private static func captureScript(_ script: Document, source: String, output: String, language: String, running: Bool)
+        -> (snapshot: [String:Any], cut: (sourceEnd: Bool, outputStart: Bool)) {
+        let prefix = source.prefix(12000), suffix = output.suffix(8000)
+        let sourceClipped = prefix.endIndex != source.endIndex, outputClipped = suffix.startIndex != output.startIndex
+        let sourceCut = sourceClipped && prefix.last?.isNewline != true && !source[prefix.endIndex].isNewline
+        let outputCut = outputClipped && suffix.first?.isNewline != true && !output[output.index(before:suffix.startIndex)].isNewline
+        let snapshot: [String:Any] = ["documentId":script.id,"title":script.title,"kind":"script","language":language,
+                                      "script":String(prefix),"output":String(suffix),"truncated":sourceClipped || outputClipped,
+                                      "running":running,"snapshot":true]
+        return (snapshot,(sourceCut,outputCut))
     }
     var tools: [[String:Any]] {
         let standard = TutorTools.definitions.filter { row in
@@ -185,7 +200,11 @@ struct WorksheetAIRead: Codable, Equatable {
                 body: (focus["text"] as? String ?? "") + "\n" + (entry.editedBody ?? entry.body))
             if let workbook, let source = AIQuestionNotes.dataSource(record:entry.record,in:workbook) { notes.append(source) }
         } else if let scriptSnapshot, scriptSnapshot["language"] as? String == "R" {
-            notes += AIQuestionNotes.forScript(source: scriptSnapshot["script"] as? String ?? "", output: scriptSnapshot["output"] as? String ?? "")
+            notes += AIQuestionNotes.forScript(source:scriptSnapshot["script"] as? String ?? "",
+                                               output:scriptSnapshot["output"] as? String ?? "",
+                                               truncated:scriptSnapshot["truncated"] as? Bool == true,
+                                               sourceEndsMidLine:scriptSnapshotCut.sourceEnd,
+                                               outputStartsMidLine:scriptSnapshotCut.outputStart)
         }
         if workbook != nil { notes.append(AIQuestionNotes.dataAvailable) }
         return notes

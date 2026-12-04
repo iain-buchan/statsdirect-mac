@@ -592,7 +592,8 @@ abline(h = agreement, lty = 2)
             "Leave markers and method-selection prompts out of result interpretations and R alternatives.",
             "Reference their .statsdirect_data[[datasetId]] entries and column names exactly,",
             "placeholder vectors such as c(...), or input-dependent templates as runnable code.",
-            "ordinary limits of agreement, the interval for the mean, and the posterior predictive interval for a future pair.",
+            "ordinary limits of agreement, an interval for the mean, and a posterior predictive interval for a future pair.",
+            "When you offer an alternative method, or an answer that differs from StatsDirect's result, include the R code for it in the same reply.",
             "finite complete within-pair differences d with unknown standard deviation sigma",
             "reference prior p(mu, sigma) proportional to 1/sigma, unless the user names another prior",
             "Student t with n - 1 degrees of freedom, centred on mean(d) with scale sd(d)/sqrt(n)",
@@ -601,13 +602,14 @@ abline(h = agreement, lty = 2)
             "the differences are constant, explain that this reference-prior posterior is undefined",
             "For a Bayes factor, specify suitable proper priors for the separate hypothesis comparison.",
             # A requested alternative to an analysis with agreement carries the plot and prints the limits.
-            "in the same script unless the user excludes it. Draw the Bland–Altman plot of each within-pair difference against the mean of its pair,",
-            "and the ordinary limits of agreement, and print those limits.",
+            "in the same script: draw the Bland–Altman plot of each within-pair difference against the mean of its pair,",
+            "print those limits, and give a posterior predictive interval for a future pair.",
+            "Do not replace the plot or the limits with a sentence.",
             "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d)",
             "If you cannot determine the confidence level, ask for it.",
             "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
-            "If the original analysis did not include agreement, leave its plot and limits out unless the user asks for them.",
-            "cannot tell whether the original analysis included it, ask whether to include it.",
+            "If the original analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them.",
+            "If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.",
         )), instructions
         assert all(s in instructions for s in (CLARIFY, "but not column headings or cell values", "Never ask the user to paste",
                                                T_TEST + " without arguments to offer Same people or units and Separate groups")), instructions[:300]

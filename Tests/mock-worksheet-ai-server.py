@@ -548,7 +548,10 @@ abline(h = agreement, lty = 2)
             "Leave markers and method-selection prompts out of result interpretations and R alternatives.",
             "Reference their .statsdirect_data[[datasetId]] entries and column names exactly,",
             "placeholder vectors such as c(...), or input-dependent templates as runnable code.",
-            "ordinary limits of agreement, an interval for the mean, and a posterior predictive interval for a future pair."
+            "ordinary limits of agreement, an interval for the mean, and a posterior predictive interval for a future pair.",
+            # An alternative to an analysis with agreement carries the plot and the limits in its code (Iain, 4 December 2026).
+            "the R code must also cover individual differences, in the same script: draw the Bland–Altman plot of each within-pair difference against the mean of its pair,",
+            "print those limits, and give a posterior predictive interval for a future pair. Do not replace the plot or the limits with a sentence."
         )), instructions
         assert all(s in instructions for s in (CLARIFY, "but not column headings or cell values", "Never ask the user to paste",
                                                T_TEST + " without arguments to offer Same people or units and Separate groups")), instructions[:300]

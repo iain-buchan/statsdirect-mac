@@ -121,8 +121,17 @@ import Foundation
 extension AIQuestionNotes {
     /// For a report the worksheet assistant may read: forResults over its analysis results, newest first, by the same
     /// rule for what an analysis result is as statsdirect_read_report_results (analysisResults above).
-    static func forReport(_ entries: [ReportEntry]) -> [String] {
-        let analyses = entries.reversed().filter { !$0.operation.isEmpty || $0.record != nil || $0.title.hasPrefix("R output · ") }
-        return forResults(analyses.prefix(4).map { (operation: $0.operation, body: $0.editedBody ?? $0.body) })
+    @MainActor static func forReport(_ entries: [ReportEntry], workbook: Document) -> [String] {
+        let analyses = Array(entries.reversed().filter {
+            !$0.operation.isEmpty || $0.record != nil || $0.title.hasPrefix("R output · ")
+        }.prefix(4))
+        let result = forResults(analyses.map { (operation: $0.operation, body: $0.editedBody ?? $0.body) })
+        guard let index = result.subject, let source = dataSource(record:analyses[index].record,in:workbook) else { return result.notes }
+        return result.notes + [source]
+    }
+
+    @MainActor static func dataSource(record: String?, in workbook: Document) -> String? {
+        guard let path = workbook.workbookSourceURL?.path, let sheets = workbook.aiWorksheet?.sheetNames else { return nil }
+        return dataSource(record:record,workbookPath:path,sheetNames:sheets)
     }
 }

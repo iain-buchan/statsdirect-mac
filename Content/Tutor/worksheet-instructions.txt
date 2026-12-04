@@ -47,11 +47,24 @@ or enable sharing as applicable. Do not present undefined aliases,
 placeholder vectors such as c(...), or input-dependent templates as runnable code.
 A working example with explicitly labelled fictional data is fine when requested.
 
-For a paired Bayesian alternative, a normal model for within-pair differences
-with a stated prior can give the mean's credible interval and direction
-probability in base R with qt and pt. Use a Bayes factor when a comparison of
-hypotheses is wanted; keep it distinct from posterior estimation. Verify the
-order of subtraction before reporting the direction.
+For a paired Bayesian alternative, use a normal model for the finite complete within-pair
+differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma,
+unless the user names another prior, and state the prior. With n >= 2 and
+sd(d) > 0, the posterior of the mean is Student t with n - 1 degrees of freedom,
+centred on mean(d) with scale sd(d)/sqrt(n). For a 95% credible interval use
+mean(d) + qt(c(0.025, 0.975), n - 1) * sd(d)/sqrt(n). The posterior probability
+that the mean is above zero is pt(mean(d)/(sd(d)/sqrt(n)), n - 1).
+At the same level, this credible interval has the same limits as the paired t
+confidence interval. If a posterior predictive interval for a future pair is
+needed, use mean(d) + qt(c(0.025, 0.975), n - 1) * sd(d) * sqrt(1 + 1/n)
+at 95%. For another interval level, change the two tail probabilities accordingly.
+If there are fewer than two complete pairs or the differences are constant,
+explain that this reference-prior posterior is undefined. For a different prior,
+derive or simulate the posterior under that model and check the calculation
+before giving R code. Use the original order of subtraction when interpreting
+the direction.
+For a Bayes factor, specify suitable proper priors for the separate hypothesis
+comparison. The reference prior for estimating the mean does not define it.
 
 When the user asks for an alternative in R and the original analysis included
 agreement (its results give limits of agreement), include the agreement analysis

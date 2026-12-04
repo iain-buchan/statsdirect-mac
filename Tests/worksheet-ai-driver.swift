@@ -1217,6 +1217,20 @@ extension WorksheetAIHarness {
                       what + ": No is answered on this Mac with “I have not read the report.” and nothing is sent")
         }
 
+        viewer.tabs.selectTabViewItem(workbook.item)
+        try await wait("AI Assist did not follow the example for the no-selection check") {
+            pane.workbookID == workbook.id && viewer.active === workbook && workbook.pendingWorkbook == nil
+        }
+        try await grid(workbook, "statsDirectGrid.clearSelection()")
+        try await wait("The example still showed a selection before the first worksheet question") { pane.selectionLabel.isHidden }
+        start("REPORT_E0_NO_SELECTION")
+        try await awaitReply("Read nine pairs without a selection or report permission.")
+        let initialReceipt = await lastReceipt()
+        try check(initialReceipt.lines.count == 1 && initialReceipt.lines[0].contains("A1:B1 (headings), A2:B10")
+                  && sentNothingOfReports(),
+                  "without selection or report permission, workbook metadata and a bounded read still find the requested nine pairs")
+
+        viewer.tabs.selectTabViewItem(decoy.item)
         try await waitForReport(decoy, entries: 1)
         try await asksFirst("REPORT_AUTO_EXAMPLE", decoy, "under the example workbook's automatic sharing")
         try await refuses("under the example workbook's automatic sharing")
@@ -1316,6 +1330,15 @@ extension WorksheetAIHarness {
                   && !requestLines().joined(separator: "\n").contains("QZREPORTTITLE"),
                   "Yes sends “Yes, read the report.” and worksheet AI then reads the current native result and earlier visible results only, with bounded pages; the report's title is still not sent")
 
+        // As in the live no-selection failure, the front report is about Parametric, while the live grid is now showing
+        // Agreement with no cells selected. The source note must still point the provider to Parametric A2:B10.
+        viewer.tabs.selectTabViewItem(workbook.item)
+        try await grid(workbook, "Array.from(document.querySelectorAll('.sheetbar button')).find(b => b.textContent === 'Agreement').click()")
+        try await wait("The worksheet did not switch to unselected Agreement") {
+            workbook.aiWorksheet?.sheetName == "Agreement" && pane.selectionLabel.isHidden
+        }
+        viewer.tabs.selectTabViewItem(report.item)
+        try await waitForReport(report, entries: 6)
         if pairedROnly { pane.setNativeActionFallback(false) }
         start("REPORT_PAIRED_R")
         try await awaitReply("Paired PEFR posterior and agreement in base R.")
@@ -1326,9 +1349,9 @@ extension WorksheetAIHarness {
                   && !shown("worksheet-ai-help-choose") && !shown("worksheet-ai-choose-method"),
                   "the report follow-up shows its R explanation without a paired t test suggestion or repeated method starters")
         let pairedReceipt = await lastReceipt()
-        try check(pairedReceipt.lines.count == 1 && pairedReceipt.lines[0].contains("A1:B1 (headings), A2:B10")
+        try check(pairedReceipt.lines.count == 1 && pairedReceipt.lines[0].contains("Parametric · A1:B1 (headings), A2:B10")
                   && !pairedReceipt.lines[0].contains("B11"),
-                  "the report follow-up records headings separately and reads nine paired data rows without the trailing blank")
+                  "the consented report reads the recorded Parametric columns and headings while unselected Agreement is in the workbook")
         _ = try await pane.transcript.web.evaluateJavaScript("""
             (() => {
               const reply = document.querySelector('article.assistant:last-of-type');
@@ -1405,6 +1428,12 @@ extension WorksheetAIHarness {
             return
         }
         viewer.remove(review)
+        viewer.tabs.selectTabViewItem(workbook.item)
+        try await grid(workbook, "Array.from(document.querySelectorAll('.sheetbar button')).find(b => b.textContent === 'Parametric').click()")
+        try await wait("The worksheet did not return to Parametric") { workbook.aiWorksheet?.sheetName == "Parametric" }
+        try await select(workbook, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        viewer.tabs.selectTabViewItem(report.item)
+        try await waitForReport(report, entries: 6)
 
         start("REPORT_SWITCH")
         try await wait("The provider did not hold the report read for a tab change") { pane.isBusy && exists("report-switch-ready") }

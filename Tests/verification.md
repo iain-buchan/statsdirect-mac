@@ -2999,3 +2999,20 @@ The rehearsal on Windows source e6a147fc verified 879 engine inputs, all 21 upst
 - **Found in the same trials and NOT fixed in this release: ChatGPT's own Bayesian arithmetic.** Of the worksheet assistant's 7 scripts above, R gave a sensible posterior for 3 (for example 29.84 to 82.38 under the reference prior), a wrong one for 3 (95% intervals of −187 to 196, −260 to 371 and −23 to 135 for a mean whose confidence interval is 29.8 to 82.4: a grid likelihood that recycles the data against the grid, and two invented scale formulae) and NA for 1 (it addressed the columns by their headings, where the instructions say `column_N`). The agreement part of each script was right. The shared guidance says a paired Bayesian alternative "with a stated prior can give the mean's credible interval and direction probability in base R with qt and pt", which is exact only for the reference prior (or a conjugate one); the wrong scripts paired a normal prior on the mean with qt and pt. The report and R script assistants' two scripts were right (conjugate updates that matched the priors they stated). A change of that sentence is shared content and Iain's decision for both platforms.
 - Not the same as Windows: as for 1.1.16.
 - Not tested: the signed build of the release commit with live ChatGPT (the trials above used the unsigned 1.1.17 app with its executable rebuilt from these sources; the signed build is walked through before publication); the question lines on Windows (the Windows session's record); macOS 14 on screen.
+
+## AI Assist agreement limits, report source and Bayesian default — 4 December 2026
+
+- The 1.1.17 trial scripts that printed −10.8699 to 123.0921 used the
+  rounded multiplier 1.96. The native PEFR report's exact 95% agreement
+  limits are −10.868665 to 123.090887. Use the analysis confidence level
+  and the exact normal quantile for the ordinary limits.
+- When an approved analysis record points to a single existing sheet in
+  the approved workbook, the assistant can read its recorded columns and
+  data rows even if the worksheet selection has changed. An unapproved
+  report contributes no source hint.
+- The worksheet assistant's default paired Bayesian model uses the
+  reference prior proportional to 1/sigma with unknown sigma. Under that
+  model the 95% credible interval for the PEFR mean difference is
+  29.842662 to 82.379560, the posterior probability of a positive mean is
+  0.9994222135, and the 95% predictive interval is −26.957017 to
+  139.179240. These are R reference figures for the nine complete pairs.

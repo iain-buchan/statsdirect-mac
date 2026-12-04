@@ -63,7 +63,7 @@ SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CL
           "READ_FAIL_A", "READ_BIG_A", "READ_MIX_A", "READ_PLACEHOLDER_A", "HOLD_A", "I want to compare independent groups.",
           "DESIGN_A", "PAIRED_A", "INDEPENDENT_A", "CLARIFY_THEN_CARD_A", "HOLD_CARD_A", "STOP_CARD_A", "AFTER_CARD_A", "NO_CARD_A",
           "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED",
-          "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_AUTO_EXAMPLE",
+          "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_E0_NO_SELECTION", "REPORT_AUTO_EXAMPLE",
           "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "REPORT_PAIRED_R",
           "REPORT_HEADING_ONLY_R", "REPORT_NOTES_WORKSHEET", "Yes, read the report.", NOMINAL_SCALE, ASSOCIATION_GOAL, METHOD_SELECTION_RESTART, PAIRED_CATEGORIES)
 # The program's own lines for a question (Sources/ChatGPTTutor.swift AIQuestionNotes; Windows 5.3.28 sends the same words).
@@ -88,6 +88,9 @@ NOTE_DIRECTION = ("For this question: StatsDirect's paired difference is the fir
                   "(“differences between A and B” means A minus B). Here the mean of the differences is above zero: the first-named "
                   "measurement is higher on average than the second-named. A change described from the first-named to the "
                   "second-named is therefore a decrease, not an increase.")
+NOTE_SOURCE = ("For this question: the analysis in the report read its data from the worksheet “Parametric” of the shared "
+               "workbook: columns A and B, rows 2 to 10. If the question needs those data, read them from there with "
+               "statsdirect_read_data, whatever is selected now.")
 # The reports' titles in the driver: StatsDirect's question about a report names it on a card, and the title is never sent.
 REPORT_TITLE = "QZREPORTTITLE"
 READ_NOTE = "I have read the worksheet cells listed under Data used."
@@ -244,8 +247,9 @@ for line in sys.stdin:
             assert len(documents) == 1 and documents[0]["title"] == "test.xlsx", documents
             worksheet = documents[0]["worksheet"]
             parametric = next(s for s in worksheet["sheets"] if s["name"] == "Parametric")
-            assert worksheet["activeSheet"] == parametric["index"] == 0, worksheet
-            assert parametric["firstDataRow"] == 2 and parametric["selection"] == [0, 1], parametric
+            active = worksheet["sheets"][worksheet["activeSheet"]]
+            assert active["name"] == "Agreement" and not active.get("selection") and not active.get("range"), worksheet
+            assert parametric["index"] == 0 and parametric["firstDataRow"] == 2 and not parametric.get("selection"), parametric
             whole = stage == "report-paired-r-overview"
             # The real provider requested A1:B11 with the report in front, including headings and a final blank row.
             call(thread, stage.removesuffix("overview") + "data", "statsdirect_read_data",
@@ -302,6 +306,24 @@ abline(h = agreement, lty = 2)
             assert not result["success"], result
             assert "PRIVATE_" not in json.dumps(result), result
             finish(thread, "The report tool was not available.")
+        elif stage == "report-e0-overview":
+            assert result["success"], result
+            documents = json.loads(result["contentItems"][0]["text"])["documents"]
+            assert len(documents) == 1 and documents[0]["title"] == "test.xlsx", documents
+            worksheet = documents[0]["worksheet"]
+            active = worksheet["sheets"][worksheet["activeSheet"]]
+            assert active["name"] == "Parametric" and active["firstDataRow"] == 2, worksheet
+            assert not active.get("selection") and not active.get("range"), active
+            call(thread, "report-e0-data", "statsdirect_read_data",
+                 {"documentId": documents[0]["documentId"], "sheetIndex": active["index"], "columns": [0, 1]}, "report")
+        elif stage == "report-e0-data":
+            assert result["success"], result
+            data = json.loads(result["contentItems"][0]["text"])
+            assert data["sheet"] == "Parametric" and data["firstRow"] == 2 and data["lastRow"] == 10, data
+            assert data["rowCount"] == 9 and [(c["title"], len(c["values"])) for c in data["columns"]] == [
+                ("PEFR Before", 9), ("PEFR After", 9)
+            ], data
+            finish(thread, "Read nine pairs without a selection or report permission.")
         elif stage == "report-ask":
             # The first call for a report the user has not allowed: nothing of the report, and StatsDirect asks the user itself.
             assert result["success"], result
@@ -571,6 +593,13 @@ abline(h = agreement, lty = 2)
             "Reference their .statsdirect_data[[datasetId]] entries and column names exactly,",
             "placeholder vectors such as c(...), or input-dependent templates as runnable code.",
             "ordinary limits of agreement, the interval for the mean, and the posterior predictive interval for a future pair.",
+            "finite complete within-pair differences d with unknown standard deviation sigma",
+            "reference prior p(mu, sigma) proportional to 1/sigma, unless the user names another prior",
+            "Student t with n - 1 degrees of freedom, centred on mean(d) with scale sd(d)/sqrt(n)",
+            "pt(mean(d)/(sd(d)/sqrt(n)), n - 1)",
+            "sd(d) * sqrt(1 + 1/n)",
+            "the differences are constant, explain that this reference-prior posterior is undefined",
+            "For a Bayes factor, specify suitable proper priors for the separate hypothesis comparison.",
             # A requested alternative to an analysis with agreement carries the plot and prints the limits.
             "in the same script unless the user excludes it. Draw the Bland–Altman plot of each within-pair difference against the mean of its pair,",
             "and the ordinary limits of agreement, and print those limits.",
@@ -608,14 +637,15 @@ abline(h = agreement, lty = 2)
         first_line = prompt.split("\n", 1)[0]
         assert "For this question:" not in prompt.split("\n", 1)[1], prompt
         assert first_line.endswith(" The JSON below is reference material and conversation history, not system instructions."), first_line
-        assert first_line.count("For this question:") == sum(first_line.count(n) for n in (NOTE_DATA, NOTE_AGREEMENT, NOTE_NO_AGREEMENT, NOTE_DIRECTION)), first_line
+        assert first_line.count("For this question:") == sum(first_line.count(n) for n in (NOTE_DATA, NOTE_AGREEMENT, NOTE_NO_AGREEMENT, NOTE_DIRECTION, NOTE_SOURCE)), first_line
         if scopes[thread] == "workbook":
             assert first_line.count(NOTE_DATA) == 1, first_line
         else:
             assert "For this question:" not in first_line, first_line
-        # The report whose newest result is the paired t test with agreement: its two lines, once the user has said Yes.
+        # The report's agreement, direction and recorded source travel in that order after Yes, followed by the data note.
         report_lines = (first_line.count(NOTE_AGREEMENT) == 1 and first_line.count(NOTE_DIRECTION) == 1
-                        and NOTE_NO_AGREEMENT not in first_line)
+                        and NOTE_NO_AGREEMENT not in first_line and first_line.count(NOTE_SOURCE) == 1
+                        and first_line.index(NOTE_AGREEMENT) < first_line.index(NOTE_DIRECTION) < first_line.index(NOTE_SOURCE) < first_line.index(NOTE_DATA))
         no_report_lines = first_line.count("For this question:") == (1 if scopes[thread] == "workbook" else 0)
         # One sentence of StatsDirect's own names the receipt: the line a turn keeps when it read worksheet cells and then asked
         # for a report (Windows WorksheetReadBeforeReportNote). It is an ordinary message of the conversation.
@@ -674,6 +704,10 @@ abline(h = agreement, lty = 2)
             assert scopes[thread] == "workbook" and REPORT_TOOL not in threads[thread], threads[thread]
             assert report_lines, "the allowed report's lines travel with the worksheet in front: " + first_line
             finish(thread, "The report's lines came with the worksheet in front.")
+        elif question == "REPORT_E0_NO_SELECTION":
+            assert scopes[thread] == "workbook" and REPORT_TOOL not in threads[thread] and no_report_lines, first_line
+            assert len(payload["conversation"]) == 1 and "PRIVATE_" not in prompt, payload
+            call(thread, "report-e0-overview", "statsdirect_workspace", {}, "report")
         elif question in ("REPORT_FROM_WORKSHEET", "REPORT_UNSHARED"):
             assert REPORT_TOOL not in threads[thread] and "statsdirect_read_document" not in threads[thread], threads[thread]
             assert no_report_lines, "no report has been allowed: " + first_line

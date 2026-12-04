@@ -54,9 +54,9 @@ import WebKit
           {col:2,row:1,text:'FAKE-IDENTIFIER',kind:'text'}]}]});return true;
         """,arguments:[:],in:nil,contentWorld:.page)
         v.analysisSourceID=workbook.id
-        let first=v.makeRScript(script:"PRIVATE_SCRIPT <- c(1, 2, 3)",saved:true)
+        let original = "PRIVATE_SCRIPT <- c(1, 2, 3)"
+        let first=v.makeRScript(script:original,saved:true)
         let editor = first.rPane!.editor
-        let original = editor.string
         let pair = "t.test(before, after, paired = TRUE)\nd <- before - after\n"
         let limits = "loa <- mean(d) + c(-1, 1) * qnorm(0.975) * sd(d)"
         let padding = "#" + String(repeating:" ",count:12_000 - pair.count - limits.count - 2) + "\n"
@@ -69,6 +69,7 @@ import WebKit
         try check(atBoundary.questionNotes == [AIQuestionNotes.scriptAgreementIncluded],
                   "the approved Script AI snapshot keeps complete agreement evidence before the cutoff")
         editor.string = original
+        try check(editor.string == original,"the snapshot tests restore the script used by the mock conversation")
         let ai=v.scriptAI
         let output=root.appendingPathComponent(".build/script-ai-layout-output",isDirectory:true)
         try FileManager.default.createDirectory(at:output,withIntermediateDirectories:true)

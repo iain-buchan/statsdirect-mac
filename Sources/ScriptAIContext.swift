@@ -183,7 +183,7 @@ struct WorksheetAIRead: Codable, Equatable {
             // The displayed text is what the assistant is given; the result's own body covers a long result cut at 6,000 characters.
             notes += AIQuestionNotes.forReportResult(operation: entry.operation,
                 body: (focus["text"] as? String ?? "") + "\n" + (entry.editedBody ?? entry.body))
-        } else if let scriptSnapshot {
+        } else if let scriptSnapshot, scriptSnapshot["language"] as? String == "R" {
             notes += AIQuestionNotes.forScript(source: scriptSnapshot["script"] as? String ?? "", output: scriptSnapshot["output"] as? String ?? "")
         }
         if workbook != nil { notes.append(AIQuestionNotes.dataAvailable) }

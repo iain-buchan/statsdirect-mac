@@ -60,7 +60,16 @@ for line in sys.stdin:
    assert report['focusedResult']['operation']=='TPaired' and '56.111' in report['text']
    # The focused result is the paired t test: the line says whether its displayed text gives limits of agreement, and which
    # way the paired difference runs.
-   included='For this question: the analysis in the report included agreement (its results give limits of agreement). This line does not ask for R code or for an alternative: the user\'s message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot'
+   included = ("For this question: the analysis in the report included agreement (its results give limits of "
+               "agreement). This line does not ask for R code or for an alternative: the user's message decides that. "
+               "If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of "
+               "each within-pair difference against the mean of its pair, with lines for the mean difference and the "
+               "ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a "
+               "sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. "
+               "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same "
+               "complete paired differences in the same subtraction order and confidence is a proportion. If you "
+               "cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits "
+               "of agreement” and omit the in-plot legend.")
    omitted='For this question: the analysis in the report did not include agreement. Leave the Bland–Altman plot and the limits of agreement out of any R code unless the user asks for them.'
    direction="For this question: StatsDirect's paired difference is the first-named measurement minus the second-named (“differences between A and B” means A minus B). Here the mean of the differences is above zero: the first-named measurement is higher on average than the second-named. A change described from the first-named to the second-named is therefore a decrease, not an increase."
    gives='limits of agreement' in report['focusedResult']['text'].lower()

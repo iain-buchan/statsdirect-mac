@@ -33,7 +33,10 @@ import Foundation
         // What decides the lines. A report result: its displayed text gives limits of agreement or not; the direction of
         // the difference only for the engine's paired t test.
         let withLimits = "<p>Mean of differences = 56.111111</p><p>95% Limits of\n <b>agreement</b> = -10.868665 to 123.090887</p>"
-        precondition(AIQuestionNotes.forReportResult(operation:"TPaired",body:withLimits) == [AIQuestionNotes.reportAgreementIncluded,AIQuestionNotes.pairedDirectionAbove])
+        let reportAgreement95 = AIQuestionNotes.forReportResult(operation:"TPaired",body:withLimits)
+        precondition(reportAgreement95.count == 2 && reportAgreement95.last == AIQuestionNotes.pairedDirectionAbove)
+        let reportAgreementNote95 = reportAgreement95[0]
+        precondition(reportAgreementNote95.contains("included agreement"))
         precondition(AIQuestionNotes.forReportResult(operation:"TPaired",body:"<p>Mean of differences = 56.111111</p>") == [AIQuestionNotes.reportAgreementNotIncluded,AIQuestionNotes.pairedDirectionAbove])
         // The direction of the paired difference is worked out from the mean the result displays, as the engine's page gives it.
         precondition(AIQuestionNotes.pairedDirection(body:"<p>For differences between PEFR Before and PEFR After:<br />\nMean of differences = 56.111111  (n = 9)<br />") == AIQuestionNotes.pairedDirectionAbove)
@@ -43,35 +46,133 @@ import Foundation
         precondition(AIQuestionNotes.pairedDirection(body:"Mean of differences = 0.000000") == AIQuestionNotes.pairedDirection)
         precondition(AIQuestionNotes.pairedDirection(body:"<p>No mean here</p>") == AIQuestionNotes.pairedDirection)
         precondition(AIQuestionNotes.pairedDirectionAbove.hasPrefix(AIQuestionNotes.pairedDifference) && AIQuestionNotes.pairedDirectionBelow.hasPrefix(AIQuestionNotes.pairedDifference))
-        precondition(AIQuestionNotes.forReportResult(operation:"Agreement",body:"95% Limits of agreement = 1 to 2") == [AIQuestionNotes.reportAgreementIncluded])
+        precondition(AIQuestionNotes.forReportResult(operation:"Agreement",body:"95% Limits of agreement = 1 to 2") == [reportAgreementNote95])
         precondition(AIQuestionNotes.forReportResult(operation:"TUnpaired",body:"<p>Unpaired t test</p>").isEmpty)
-        precondition(AIQuestionNotes.forReportResult(operation:"",body:"A note about agreement limits.").isEmpty)
+        let absentLimits = [
+            "No limits of agreement were calculated.",
+            "Use limits of agreement to compare measurements.",
+            "Example only: 95% Limits of agreement = -1.1 to 2.2",
+            #""95% Limits of agreement = -1.1 to 2.2""#,
+            "95% Limits of agreement = NA to 2.2",
+            "95% Limits of agreement = -1.1 to NA",
+            "95% Limits of agreement = -1.1"
+        ]
+        for text in absentLimits {
+            precondition(AIQuestionNotes.forReportResult(operation:"",body:"<pre>\(text)</pre>").isEmpty, text)
+            precondition(AIQuestionNotes.forScript(source:"x <- 1",output:text).isEmpty, text)
+        }
         // A report's results, newest first: the search stops at the first that gives a line or is a StatsDirect analysis
         // (the cases the Windows session checked for 5.3.28).
         let rOutput = (operation:"",body:"<pre>mean(d)\n[1] 56.1</pre>"), rLimits = (operation:"",body:"<pre>95% Limits of agreement = -10.9 to 123.1</pre>")
         let pairedPlain = (operation:"TPaired",body:"<p>Mean of differences = -56.111111</p>"), pairedLimits = (operation:"TPaired",body:withLimits)
         let unpaired = (operation:"TUnpaired",body:"<p>Unpaired t test</p>")
         precondition(AIQuestionNotes.forResults([rOutput,pairedPlain]) == [AIQuestionNotes.reportAgreementNotIncluded,AIQuestionNotes.pairedDirectionBelow])
-        precondition(AIQuestionNotes.forResults([rOutput,rOutput,pairedLimits]) == [AIQuestionNotes.reportAgreementIncluded,AIQuestionNotes.pairedDirectionAbove])
-        precondition(AIQuestionNotes.forResults([rLimits,pairedPlain]) == [AIQuestionNotes.reportAgreementIncluded])
+        precondition(AIQuestionNotes.forResults([rOutput,rOutput,pairedLimits]) == reportAgreement95)
+        precondition(AIQuestionNotes.forResults([rLimits,pairedPlain]) == [reportAgreementNote95])
         precondition(AIQuestionNotes.forResults([unpaired,pairedLimits]).isEmpty)
+        let rDenial = (operation:"",body:"<pre>No limits of agreement were calculated.</pre>")
+        let unpairedMention = (operation:"TUnpaired",body:"<p>Unpaired t test. Limits of agreement are not part of this analysis.</p>")
+        precondition(AIQuestionNotes.forResults([rDenial,pairedLimits]) == reportAgreement95,
+                     "an R output mention must not hide an older native analysis that actually gives limits")
+        precondition(AIQuestionNotes.forResults([unpairedMention,pairedLimits]).isEmpty,
+                     "an unrelated native result still blocks older notes")
         precondition(AIQuestionNotes.forResults([rOutput]).isEmpty && AIQuestionNotes.forResults([]).isEmpty)
         precondition(AIQuestionNotes.forResults([rOutput,rOutput,rOutput,rOutput,pairedLimits]).isEmpty, "only the first page of four")
         // A script: the engine's own paired t recipe always holds the agreement code and names the limits, so the setting
         // written from the run decides; an older script without the setting ran the agreement analysis for a pair.
         let recipe = try String(contentsOf:URL(fileURLWithPath:CommandLine.arguments[3]).deletingLastPathComponent().appendingPathComponent("R/recipes/paired-t.R"),encoding:.utf8)
         precondition(recipe.range(of:"limits of agreement",options:.caseInsensitive) != nil && recipe.contains("Bland and Altman"))
+        // RScriptWriter strips the recipe metadata when it appends the executable body.
+        let recipeBody = String(recipe[recipe.range(of:"# Paired t test:")!.lowerBound...])
         precondition(AIQuestionNotes.forScript(source:"before <- c(1, 2)\nafter <- c(2, 4)\nconfidence <- 0.95\nagreement <- FALSE\n" + recipe,output:"") == [AIQuestionNotes.scriptAgreementNotIncluded])
-        precondition(AIQuestionNotes.forScript(source:"before <- c(1, 2)\nafter <- c(2, 4)\n  agreement <- TRUE\n" + recipe,output:"95% Limits of agreement = 1 to 2") == [AIQuestionNotes.scriptAgreementIncluded])
-        precondition(AIQuestionNotes.forScript(source:"before <- c(1, 2)\nafter <- c(2, 4)\n" + recipe,output:"") == [AIQuestionNotes.scriptAgreementIncluded])
+        precondition(AIQuestionNotes.forScript(source:"before <- c(1, 2)\nafter <- c(2, 4)\nconfidence <- 0.90\nagreement <- FALSE   # recorded setting\n" + recipeBody,output:"") == [AIQuestionNotes.scriptAgreementNotIncluded])
+        let scriptAgreement95 = AIQuestionNotes.forScript(source:"before <- c(1, 2)\nafter <- c(2, 4)\n  agreement <- TRUE\n" + recipe,
+                                                          output:"95% Limits of agreement = 1 to 2")
+        precondition(scriptAgreement95.count == 1 && scriptAgreement95[0].contains("included agreement"))
+        let legacyAgreement = AIQuestionNotes.forScript(source:"before <- c(1, 2)\nafter <- c(2, 4)\n" + recipe,output:"")
+        precondition(legacyAgreement.count == 1 && legacyAgreement[0].contains("included agreement"))
+        let differencesOnly = AIQuestionNotes.forScript(
+            source:"before <- c(1, 2)\nafter <- NULL\nconfidence <- 0.95\nagreement <- TRUE\n" + recipe,output:"")
+        precondition(differencesOnly.isEmpty,
+                     "a column of precomputed differences alone cannot supply means of pairs for the agreement plot")
         precondition(AIQuestionNotes.forScript(source:"t.test(x, y, paired = TRUE)",output:"") == [AIQuestionNotes.scriptAgreementNotIncluded])
-        precondition(AIQuestionNotes.forScript(source:"t.test(x, y, paired = TRUE)",output:"95% Limits of agreement = 1 to 2") == [AIQuestionNotes.scriptAgreementIncluded])
-        precondition(AIQuestionNotes.forScript(source:"# Bland-Altman plot\nplot((x + y) / 2, x - y)",output:"") == [AIQuestionNotes.scriptAgreementIncluded])
-        precondition(AIQuestionNotes.forScript(source:"library(blandr); bland.altman.stats(x, y)",output:"") == [AIQuestionNotes.scriptAgreementIncluded])
-        precondition(AIQuestionNotes.forScript(source:"x <- 1",output:"BlandAltman plot drawn") == [AIQuestionNotes.scriptAgreementIncluded])
-        precondition(AIQuestionNotes.forScript(source:"# Method of Bland and Altman\nt.test(x, y, paired = TRUE)",output:"") == [AIQuestionNotes.scriptAgreementNotIncluded], "three characters at most between the names, none a letter")
+        precondition(AIQuestionNotes.forScript(source:"stats::t.test(x, y, paired = T)",output:"").isEmpty)
+        precondition(AIQuestionNotes.forScript(source:"t.test(x, y, paired = TRUE)",output:"95% Limits of agreement = 1 to 2") == scriptAgreement95)
+        precondition(AIQuestionNotes.forScript(source:"x <- 1",output:"\tPaired t-test\ndata: x and y") == [AIQuestionNotes.scriptAgreementNotIncluded])
+        for script in [
+            "t.test(x, y, paired = FALSE)",
+            "t.test(x, y, paired = F)",
+            "# paired design from an earlier analysis\nlm(y ~ x)",
+            "# t.test(x, y, paired = TRUE)\nlm(y ~ x)",
+            #"note <- "try t.test(x, y, paired = TRUE)""#,
+            #"note <- r"---(quoted " t.test(x, y, paired = TRUE))---""#,
+            #"t.test(x, y, alternative = "paired = TRUE")"#,
+            "t.test(x, madeUpArgument(y, paired = TRUE), paired = FALSE)",
+            "agreement <- TRUE\nlm(y ~ x)",
+            "# Bland–Altman plot\nplot(x, y)",
+            #"message("95% Limits of agreement = -1.1 to 2.2")"#
+        ] {
+            precondition(AIQuestionNotes.forScript(source:script,output:"").isEmpty, script)
+        }
+        precondition(AIQuestionNotes.forScript(source:"x <- 1",output:"BlandAltman plot drawn").isEmpty)
+        precondition(AIQuestionNotes.forScript(source:"x <- 1",output:"Example: Paired t-test is under consideration.").isEmpty)
+        precondition(AIQuestionNotes.forScript(source:"blandr::blandr.draw(x, y)",output:"") == scriptAgreement95)
+        precondition(AIQuestionNotes.forScript(source:#"plot((x + y) / 2, x - y, main = "Bland–Altman plot")"#,output:"") == scriptAgreement95)
+        precondition(AIQuestionNotes.forScript(source:#"plot((x + y) / 2, x - y, main = "Mean difference and 90% limits of agreement")"#,output:"") == scriptAgreement95)
+        precondition(AIQuestionNotes.forScript(source:#"plot(x, y, main = "No Bland–Altman plot was drawn")"#,output:"").isEmpty)
+        let legacyCalculation = "d <- before - after\n# limits of agreement\nmean(d) + c(-1.96, 1.96) * sd(d)"
+        precondition(AIQuestionNotes.forScript(source:legacyCalculation,output:"") == scriptAgreement95)
+        precondition(AIQuestionNotes.forScript(source:"note <- r'(\(legacyCalculation))'",output:"").isEmpty,
+                     "a legacy calculation kept as a raw string is not an executed formula")
+        precondition(AIQuestionNotes.forScript(source:"x <- 1",output:"90% Limits of agreement: [−1,2; 2,3].") == scriptAgreement95)
+        precondition(AIQuestionNotes.forScript(source:"x <- 1",output:"90% Limits of agreement = 2 to 2 (no plot: the differences do not vary)") == scriptAgreement95)
+        precondition(AIQuestionNotes.forScript(source:"x <- 1",output:"90% Limits of agreement = 2 to 3 (example only; not calculated)").isEmpty)
+        precondition(AIQuestionNotes.forScript(source:"# Bland–Altman plot\nt.test(x, y, paired = TRUE)",output:"") == [AIQuestionNotes.scriptAgreementNotIncluded])
+        let falseFlags = """
+            # agreement <- TRUE
+            note <- "Looking ahead:
+            agreement <- TRUE
+            "
+            t.test(x, y, paired = TRUE)
+            """
+        precondition(AIQuestionNotes.forScript(source:falseFlags,output:"") == [AIQuestionNotes.scriptAgreementNotIncluded],
+                     "commented and quoted settings are not active")
         precondition(AIQuestionNotes.forScript(source:"unpaired <- 1; repaired <- 2; lm(y ~ x)",output:"").isEmpty)
-        for line in [AIQuestionNotes.reportAgreementIncluded,AIQuestionNotes.reportAgreementNotIncluded,AIQuestionNotes.scriptAgreementIncluded,
+        for level in [90, 95, 99] {
+            let reportNotes = AIQuestionNotes.forReportResult(operation:"TPaired",
+                body:"<p>Mean of differences = -0.2</p><p><b>\(level)%</b>&nbsp;Limits of agreement = <b>−1.1</b> to <b>2.2</b></p>")
+            precondition(reportNotes == [reportAgreementNote95,AIQuestionNotes.pairedDirectionBelow],
+                         "a genuine report row is recognised at \(level)%")
+            let scriptNotes = AIQuestionNotes.forScript(
+                source:"before <- c(1, 2)\nafter <- c(2, 4)\nconfidence <- 0.\(level)\nagreement <- TRUE\n" + recipe,output:"")
+            precondition(scriptNotes == scriptAgreement95, "a paired recipe can use \(level)%")
+            let outputNotes = AIQuestionNotes.forScript(source:"x <- 1",output:"\(level)% Limits of agreement = -1.1 to 2.2")
+            precondition(outputNotes == scriptAgreement95, "a genuine R output row is recognised at \(level)%")
+        }
+        for row in [
+            "90% Limits of agreement = -1.1, 2.2",
+            "95% Limits of agreement = −1,1 to +2,2",
+            "99% Limits of agreement: -2.5e-3 to 2E+1"
+        ] {
+            precondition(AIQuestionNotes.forReportResult(operation:"",body:"<pre>\(row)</pre>") == [reportAgreementNote95], row)
+            precondition(AIQuestionNotes.forScript(source:"x <- 1",output:row) == scriptAgreement95, row)
+        }
+        let entityLimits = "<p>90% Limits of agreement = &minus;1.1 to 2.2</p>"
+        precondition(AIQuestionNotes.forReportResult(operation:"",body:entityLimits) == [reportAgreementNote95])
+        for note in [reportAgreementNote95,scriptAgreement95[0]] {
+            precondition(note.contains("Mean difference and [level]% limits of agreement") && note.contains("omit the in-plot legend"), note)
+            precondition(note.replacingOccurrences(of:" ",with:"").contains("qnorm((1+confidence)/2)"), note)
+            precondition(note.contains("If you cannot determine the confidence level, ask for it."), note)
+            precondition(!note.contains("95%") && !note.contains("1.96"), "the note must not impose a fixed confidence level: \(note)")
+        }
+        let excluded = "Give an R alternative, without agreement or a plot."
+        let excludedPrompt = try ChatGPTTutor.prompt(context:"",messages:[["role":"user","text":excluded]],purpose:.report,notes:reportAgreement95)
+        let excludedParts = excludedPrompt.split(separator:"\n",maxSplits:1)
+        let excludedPayload = try JSONSerialization.jsonObject(with:Data(excludedParts[1].utf8)) as! [String:Any]
+        precondition((excludedPayload["conversation"] as! [[String:String]]).last?["text"] == excluded)
+        precondition(excludedParts[0].contains("the user's message decides that") && excludedParts[0].contains("This line does not ask for R code"),
+                     "the note conveys what the original analysis included while honouring the user’s scope")
+        for line in [reportAgreementNote95,AIQuestionNotes.reportAgreementNotIncluded,scriptAgreement95[0],
                      AIQuestionNotes.scriptAgreementNotIncluded,AIQuestionNotes.pairedDirection,AIQuestionNotes.pairedDirectionAbove,
                      AIQuestionNotes.pairedDirectionBelow,AIQuestionNotes.dataAvailable] {
             precondition(line.hasPrefix("For this question: ") && !line.contains("\n") && line.hasSuffix("."), line)

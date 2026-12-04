@@ -21,7 +21,6 @@ When asked about results and statsdirect_read_report_results is available, use i
 Use familiar base R where it gives the requested result. Use an established,
 commonly cited CRAN package only when a short solution with the packages
 supplied with R cannot give the requested result.
-Respect the user's requested scope for R code and agreement.
 For each extra package, use an executable top-level requireNamespace check
 followed by utils::install.packages from https://cran.r-project.org when missing,
 then load the package. Use its literal name throughout. Do not assume it is

@@ -172,6 +172,23 @@ struct WorksheetAIRead: Codable, Equatable {
         if let active = info["activeSheet"] { structure["activeSheet"] = active }
         return structure
     }
+    /// The program's own lines for this question (AIQuestionNotes), from what was approved and read for it: the focused
+    /// result of the shared report (the one asked about, else the selected one, else the latest), or the shared script and
+    /// its output; and that the shared workbook can be read. Read it after context(). Worksheet AI Assist adds its own.
+    var questionNotes: [String] {
+        guard !worksheetAssist else { return [] }
+        var notes: [String] = []
+        if let report, let focus = reportSnapshot?["focusedResult"] as? [String:Any], let id = focus["id"] as? String,
+           let entry = report.reportEntries?.first(where: { $0.id == id }) {
+            // The displayed text is what the assistant is given; the result's own body covers a long result cut at 6,000 characters.
+            notes += AIQuestionNotes.forReportResult(operation: entry.operation,
+                body: (focus["text"] as? String ?? "") + "\n" + (entry.editedBody ?? entry.body))
+        } else if let scriptSnapshot {
+            notes += AIQuestionNotes.forScript(source: scriptSnapshot["script"] as? String ?? "", output: scriptSnapshot["output"] as? String ?? "")
+        }
+        if workbook != nil { notes.append(AIQuestionNotes.dataAvailable) }
+        return notes
+    }
     func context() async throws -> String {
         if report != nil { _ = try await readReport() }
         var payload=try await overview()

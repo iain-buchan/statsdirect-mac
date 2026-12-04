@@ -117,3 +117,12 @@ import Foundation
         return value
     }
 }
+
+extension AIQuestionNotes {
+    /// For a report the worksheet assistant may read: forResults over its analysis results, newest first, by the same
+    /// rule for what an analysis result is as statsdirect_read_report_results (analysisResults above).
+    static func forReport(_ entries: [ReportEntry]) -> [String] {
+        let analyses = entries.reversed().filter { !$0.operation.isEmpty || $0.record != nil || $0.title.hasPrefix("R output · ") }
+        return forResults(analyses.prefix(4).map { (operation: $0.operation, body: $0.editedBody ?? $0.body) })
+    }
+}

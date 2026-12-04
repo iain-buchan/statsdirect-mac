@@ -45,15 +45,28 @@ for line in sys.stdin:
   assert all(set(row)=={'role','text'} for row in payload['conversation'])
   assert not any(s in json.dumps(payload) for s in ['HIDDEN_RECORD_SECRET','UNSHARED_SCRIPT','UNSHARED_WORKBOOK','UNRELATED_REPORT'])
   question=payload['conversation'][-1]['text']
+  # The program's own lines for the question (Sources/ChatGPTTutor.swift AIQuestionNotes) are in its first line, never in the JSON.
+  first=params['input'][0]['text'].split('\n',1)[0]
+  assert 'For this question:' not in params['input'][0]['text'].split('\n',1)[1]
   send({'id':request['id'],'result':{'turn':{'id':'turn'}}})
   if question=='NO_SHARING':
    assert context['documents']==[] and 'currentReport' not in context
+   assert 'For this question:' not in first, first
    assert 'PRIVATE_REPORT' not in json.dumps(payload)
    finish(thread,'A confidence interval describes uncertainty in an estimate; share the report to discuss its particular results.');continue
   if question=='REPORT_TEST':
    report=context['currentReport'];threads[thread]['report']=report
    assert report['kind']=='report' and report['snapshot'] and report['title']=='PRIVATE_REPORT'
    assert report['focusedResult']['operation']=='TPaired' and '56.111' in report['text']
+   # The focused result is the paired t test: the line says whether its displayed text gives limits of agreement, and which
+   # way the paired difference runs.
+   included='For this question: the analysis in the report included agreement (its results give limits of agreement). This line does not ask for R code or for an alternative: the user\'s message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot'
+   omitted='For this question: the analysis in the report did not include agreement. Leave the Bland–Altman plot and the limits of agreement out of any R code unless the user asks for them.'
+   direction="For this question: StatsDirect's paired difference is the first-named measurement minus the second-named (“differences between A and B” means A minus B). Here the mean of the differences is above zero: the first-named measurement is higher on average than the second-named. A change described from the first-named to the second-named is therefore a decrease, not an increase."
+   gives='limits of agreement' in report['focusedResult']['text'].lower()
+   assert first.count(included)==(1 if gives else 0) and first.count(omitted)==(0 if gives else 1) and first.count(direction)==1, first
+   assert gives, 'the fixture ran the paired t test with its agreement analysis'
+   assert ('the workbook is shared, and its current selection can be read' in first)==any(d['kind']=='grid' for d in context['documents']), first
    assert report['chartCount']>0 and report['chartImagesIncluded'] is False
    assert len(context['documents'])==1 and context['documents'][0]['kind']=='report'
    tool(thread,'statsdirect_read_document',{'documentId':report['documentId']});continue

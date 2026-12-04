@@ -1458,6 +1458,11 @@ extension WorksheetAIHarness {
 
         viewer.tabs.selectTabViewItem(workbook.item)
         try await wait("The original worksheet did not return") { pane.workbookID == workbook.id && viewer.active === workbook }
+        // The program's lines about the allowed report's analysis (agreement included, the direction of the paired
+        // difference) travel with a later question from the worksheet's own tab; the mock provider checks every question's.
+        start("REPORT_NOTES_WORKSHEET")
+        try await awaitReply("The report's lines came with the worksheet in front.")
+        try check(true, "each shared question carries StatsDirect's own lines: that the workbook can be read; and, once the user has allowed a report, whether its analysis included agreement and which way the paired difference runs, also from the worksheet's tab. Nothing is said of a report before the Yes, and nothing without sharing")
         openSharingOptions()
         pane.share.performClick(nil)
         viewer.tabs.selectTabViewItem(report.item)

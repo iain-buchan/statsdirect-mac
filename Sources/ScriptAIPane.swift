@@ -303,7 +303,7 @@ import WebKit
                 chat.messages=messages;input.string="";chat.draft="";render()
                 let reply=try await viewer.chatGPTTutor.converse(context:reference,messages:messages,tools:context.tools,purpose:reportMode ? .report:.script,progress:{[weak self] text in
                     guard let self,self.requestID==token else { return };self.partial=text;self.render()
-                },toolHandler:{ name,args in try await context.call(name,args) })
+                },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes)
                 try context.check()
                 var replyRow = ["id":replyID,"rData":context.rData,"role":"assistant","text":reply.text]
                 if let rSessionID, !rSessionID.isEmpty { replyRow["rSessionID"] = rSessionID }

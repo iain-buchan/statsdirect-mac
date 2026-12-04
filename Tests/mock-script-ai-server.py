@@ -43,6 +43,14 @@ for line in sys.stdin:
   thread=params['threadId'];payload=json.loads(params['input'][0]['text'].split('\n',1)[1]);context=json.loads(payload['referenceContext'])
   assert all(set(m)=={'role','text'} for m in payload['conversation']), 'Local export metadata was sent to AI'
   question=payload['conversation'][-1]['text'];result={'turn':{'id':'turn'}}
+  # The program's own lines for the question (Sources/ChatGPTTutor.swift AIQuestionNotes) are in its first line, never in the JSON.
+  first=params['input'][0]['text'].split('\n',1)[0]
+  assert 'For this question:' not in params['input'][0]['text'].split('\n',1)[1]
+  shared_script=context.get('currentScript',{}).get('script','')+'\n'+context.get('currentScript',{}).get('output','')
+  # A shared script with no paired analysis and no agreement in it gets no line about agreement; a shared workbook gets its line.
+  if not any(w in shared_script.lower() for w in ('paired','agreement','altman')):assert 'the analysis in the script' not in first, first
+  assert ('the workbook is shared, and its current selection can be read' in first)==any(d['kind']=='grid' for d in context['documents']), first
+  if not context['documents']:assert 'For this question:' not in first, first
   send({'id':request['id'],'result':result})
   if question=='PEFR_CONTEXT':
    assert 'before <- c(312' in context['currentScript']['script']
@@ -82,6 +90,7 @@ for line in sys.stdin:
   if question=='DATA_TEST':
    assert context['currentScript']['script']=='PRIVATE_SCRIPT <- c(1, 2, 3)'
    workbook=next(d for d in context['documents'] if d['kind']=='grid');assert workbook['title']=='PRIVATE_WORKBOOK'
+   assert first.count('For this question:')==1, first
    pending['read-'+thread]=thread
    send({'id':'read-'+thread,'method':'item/tool/call','params':{'threadId':thread,'turnId':'turn','callId':'cells','tool':'statsdirect_read_data','arguments':{'documentId':workbook['documentId'],'columns':[0,1],'firstRow':2,'lastRow':4}}});continue
   finish(thread,'A scoped R assistance reply.');continue

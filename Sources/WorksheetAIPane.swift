@@ -417,11 +417,16 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         var showsMethodChoices = true
         var usedMethodReply: String?
         // Turning the workbook's sharing off, or clearing its confirmation, forgets the reports the user allowed.
-        var share = false { didSet { if !share { reportsAllowed.removeAll() } } }
-        var confirmed = false { didSet { if !confirmed { reportsAllowed.removeAll() } } }
+        var share = false { didSet { if !share { forgetReports() } } }
+        var confirmed = false { didSet { if !confirmed { forgetReports() } } }
         /// The reports whose analysis results the user has said AI Assist may read, by document ID. A new conversation
         /// starts without any, so that StatsDirect asks again.
         var reportsAllowed: Set<String> = []
+        /// The allowed report the assistant last read in this conversation (set when the report tool returns results,
+        /// as on Windows): its analysis gives later questions from the worksheet's own tab their program lines
+        /// (AIQuestionNotes) while it stays open and allowed.
+        var reportForNotes: String?
+        func forgetReports() { reportsAllowed.removeAll(); reportForNotes = nil }
         var sendCurrentQuestionOnly = false
         var hasSharedWorkbook = false
         var clarificationAnswers = WorksheetAIClarification.Answers()
@@ -1276,7 +1281,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         chat.exampleShared = false
         chat.share = false
         chat.confirmed = false
-        chat.reportsAllowed.removeAll()
+        chat.forgetReports()
         chat.draft = ""
         input.string = ""
         showNotice("")
@@ -1391,6 +1396,24 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     /// Sends a question: one the user typed, or a fixed sentence from a button (the guidance question or a
     /// clarification answer), which leaves the user's draft in the composer. Returns whether it was sent.
     @discardableResult
+    /// The program's own lines for a question sent with the workbook shared (AIQuestionNotes): what the analysis in the
+    /// report included, and that the shared workbook can be read. The report is the one in front once the user has
+    /// allowed it. With a report in front that they have not allowed, nothing is said of any report: the question is
+    /// about that one, and StatsDirect has still to ask. With the worksheet in front it is the allowed report the
+    /// assistant last read in this conversation, while it is still open. Nothing at all travels without sharing (the
+    /// caller's condition). The rules are those of Windows 5.3.28.
+    private static func questionNotes(reportInFront: Document?, chat: Conversation, documents: [Document]) -> [String] {
+        var notes: [String] = []
+        if let report = reportInFront {
+            if chat.reportsAllowed.contains(report.id) { notes += AIQuestionNotes.forReport(report.reportEntries ?? []) }
+        } else if let id = chat.reportForNotes {
+            if chat.reportsAllowed.contains(id), let entries = documents.first(where: { $0.id == id })?.reportEntries {
+                notes += AIQuestionNotes.forReport(entries)
+            } else { chat.reportForNotes = nil }
+        }
+        return notes + [AIQuestionNotes.dataAvailable]
+    }
+
     private func submit(_ question: String, typed: Bool, helpTopic: MethodHelpTopic? = nil,
                         answers: WorksheetAIClarification.Answers? = nil) -> Bool {
         guard let (workbook, chat) = submissionContext(question, typed: typed) else { return false }
@@ -1426,6 +1449,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         // the turn is ended here and StatsDirect asks its own question (Windows ScriptAIPane.cs ReadWorksheetReportAsync).
         let fromReport = viewer.active?.reportEntries != nil
         let reportInFront = shared && fromReport ? viewer.active : nil
+        let questionNotes = shared ? Self.questionNotes(reportInFront: reportInFront, chat: chat, documents: viewer.documents) : []
         let staged = RequestState()
         let context = ScriptAIContext(viewer: viewer, script: nil, workbook: shared ? workbook : nil,
                                       usesSessionConsent: false, worksheetAssist: true, automaticExample: shared && chat.exampleShared,
@@ -1511,7 +1535,12 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 }
                 guard shared else { throw ChatGPTTutor.Failure(message: WorksheetAIDistribution.questionOnlyRefusal) }
                 if name == "statsdirect_read_data" { staged.requestedWorksheetData = true }
-                return try await context.call(name, args)
+                let result = try await context.call(name, args)
+                // Results came back from the allowed report in front: it is the report this conversation last read.
+                if name == ReportAIContext.analysisResultsToolName, result["results"] != nil, let report = reportInFront {
+                    chat.reportForNotes = report.id
+                }
+                return result
             }
         } else { handler = nil }
         // The tutor reports each result it sent; only then does a read join Data used and the reply's R data.
@@ -1531,7 +1560,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 let reply = try await viewer.chatGPTTutor.converse(context: reference,
                     messages: currentQuestionOnly ? [row] : messages, tools: tools, purpose: .worksheet,
                     progress: progress, toolHandler: handler, toolDelivered: delivered,
-                    guidanceRefusal: shared ? nil : WorksheetAIDistribution.questionOnlyRefusal, worksheetScope: scope)
+                    guidanceRefusal: shared ? nil : WorksheetAIDistribution.questionOnlyRefusal, worksheetScope: scope,
+                    questionNotes: questionNotes)
                 try context.check()
                 // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
                 if let report = staged.reportToAsk {

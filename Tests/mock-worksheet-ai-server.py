@@ -71,12 +71,16 @@ SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CL
 NOTE_DATA = ("For this question: the workbook is shared, and its current selection can be read with statsdirect_workspace and "
              "statsdirect_read_data. Do not ask the user to select or share data unless a read in this turn shows that what the "
              "question needs is missing.")
-NOTE_AGREEMENT = ("For this question: the analysis in the report included agreement (its results give limits of agreement). This "
-                  "line does not ask for R code or for an alternative: the user's message decides that. If you "
-                  "give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair "
-                  "difference against the mean of its pair, with lines for the mean difference and the ordinary 95% limits of "
-                  "agreement (the mean difference plus and minus 1.96 standard deviations of the differences), and print those "
-                  "limits. Do not replace the plot or the limits with a sentence.")
+NOTE_AGREEMENT = ("For this question: the analysis in the report included agreement (its results give limits of "
+                  "agreement). This line does not ask for R code or for an alternative: the user's message decides that. "
+                  "If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of "
+                  "each within-pair difference against the mean of its pair, with lines for the mean difference and the "
+                  "ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a "
+                  "sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. "
+                  "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same "
+                  "complete paired differences in the same subtraction order and confidence is a proportion. If you "
+                  "cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits "
+                  "of agreement” and omit the in-plot legend.")
 NOTE_NO_AGREEMENT = ("For this question: the analysis in the report did not include agreement. Leave the Bland–Altman plot and the "
                      "limits of agreement out of any R code unless the user asks for them.")
 # The driver's paired t result has a mean of differences of 56.111111, above zero, and the line says what follows from that.
@@ -566,11 +570,15 @@ abline(h = agreement, lty = 2)
             "Leave markers and method-selection prompts out of result interpretations and R alternatives.",
             "Reference their .statsdirect_data[[datasetId]] entries and column names exactly,",
             "placeholder vectors such as c(...), or input-dependent templates as runnable code.",
-            "ordinary limits of agreement, an interval for the mean, and a posterior predictive interval for a future pair.",
-            # An alternative to an analysis with agreement carries the plot and the limits in its code (Iain, 4 December 2026).
-            "the R code must also cover individual differences, in the same script: draw the Bland–Altman plot of each within-pair difference against the mean of its pair,",
-            "print those limits, and give a posterior predictive interval for a future pair. Do not replace the plot or the limits with a sentence.",
-            "If the original analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them."
+            "ordinary limits of agreement, the interval for the mean, and the posterior predictive interval for a future pair.",
+            # A requested alternative to an analysis with agreement carries the plot and prints the limits.
+            "in the same script unless the user excludes it. Draw the Bland–Altman plot of each within-pair difference against the mean of its pair,",
+            "and the ordinary limits of agreement, and print those limits.",
+            "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d)",
+            "If you cannot determine the confidence level, ask for it.",
+            "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
+            "If the original analysis did not include agreement, leave its plot and limits out unless the user asks for them.",
+            "cannot tell whether the original analysis included it, ask whether to include it.",
         )), instructions
         assert all(s in instructions for s in (CLARIFY, "but not column headings or cell values", "Never ask the user to paste",
                                                T_TEST + " without arguments to offer Same people or units and Separate groups")), instructions[:300]

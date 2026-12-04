@@ -16,7 +16,7 @@ enum TutorPolicy {
 enum AIQuestionNotes {
     /// The first sentence was added after the live trials of 4 December 2026: without it two interpretations of two went on
     /// to offer R code that nobody had asked for, reading the line as a request.
-    static let agreementRequirement = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary 95% limits of agreement (the mean difference plus and minus 1.96 standard deviations of the differences), and print those limits. Do not replace the plot or the limits with a sentence."
+    static let agreementRequirement = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and confidence is a proportion. If you cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend."
     static let agreementOmission = "Leave the Bland–Altman plot and the limits of agreement out of any R code unless the user asks for them."
     static let reportAgreementIncluded = "For this question: the analysis in the report included agreement (its results give limits of agreement). " + agreementRequirement
     static let reportAgreementNotIncluded = "For this question: the analysis in the report did not include agreement. " + agreementOmission
@@ -44,16 +44,30 @@ enum AIQuestionNotes {
     /// It says nothing of R code, so that it cannot be read as asking for any (the same trials).
     static let dataAvailable = "For this question: the workbook is shared, and its current selection can be read with statsdirect_workspace and statsdirect_read_data. Do not ask the user to select or share data unless a read in this turn shows that what the question needs is missing."
 
-    /// Whether displayed text, or the HTML it is shown from, gives limits of agreement (the report's line is
-    /// "95% Limits of agreement = … to …"). Tags, entities and line breaks between the words do not hide it.
-    static func givesLimitsOfAgreement(_ text: String) -> Bool {
-        let gap = "(?:\\s|&nbsp;|&#160;|<[^>]*>)+"
-        return text.range(of:"limits" + gap + "of" + gap + "agreement",options:[.regularExpression,.caseInsensitive]) != nil
+    private static let number = #"[+−–-]?(?:[0-9]+(?:[.,\u00a0\u202f][0-9]+)*|[.,][0-9]+)(?:[eE][+−-]?[0-9]+)?"#
+    private static let horizontal = #"[\t \u00a0\u202f]"#
+    private static let percentage = #"[0-9]+(?:[.,][0-9]+)?\s*%"#
+    private static let limitsRow = #"(?im)^"# + horizontal + "*(?:" + percentage + #"\s*)?limits\s+of\s+agreement\s*[=:]\s*[\[(]?\s*"#
+        + number + "(?:" + horizontal + "+to" + horizontal + "+|" + horizontal + "*," + horizontal + "+|"
+        + horizontal + "*[;–—]" + horizontal + "*)" + number + horizontal + #"*[\])]?"#
+        + horizontal + #"*(?:\.|\(no plot: the differences do not vary\))?"# + horizontal + "*$"
+
+    /// A completed limits row is evidence. A label, quoted example or sentence about omitting it is not.
+    static func givesLimitsOfAgreement(_ text: String, html: Bool = false) -> Bool {
+        var displayed = text
+        if html {
+            displayed = displayed.replacingOccurrences(of:#"(?s)<!--.*?(?:-->|\z)"#,with:"",options:.regularExpression)
+            displayed = displayed.replacingOccurrences(of:#"(?i)</?(?:p|div|pre|li|tr|br)\b[^>]*>"#,with:"\n",options:.regularExpression)
+            displayed = displayed.replacingOccurrences(of:#"<[^>]+>"#,with:"",options:.regularExpression)
+            displayed = displayed.replacingOccurrences(of:#"(?i)&(?:nbsp|#160|#xa0);"#,with:" ",options:.regularExpression)
+            displayed = displayed.replacingOccurrences(of:#"(?i)&(?:minus|#8722|#x2212);"#,with:"−",options:.regularExpression)
+        }
+        return displayed.range(of:limitsRow,options:.regularExpression) != nil
     }
 
     /// For one result of a report: its engine operation and its displayed text (HTML or plain).
     static func forReportResult(operation: String, body: String) -> [String] {
-        if givesLimitsOfAgreement(body) { return [reportAgreementIncluded] + (operation == "TPaired" ? [pairedDirection(body:body)] : []) }
+        if givesLimitsOfAgreement(body,html:true) { return [reportAgreementIncluded] + (operation == "TPaired" ? [pairedDirection(body:body)] : []) }
         return operation == "TPaired" ? [reportAgreementNotIncluded, pairedDirection(body:body)] : []
     }
 
@@ -70,20 +84,87 @@ enum AIQuestionNotes {
         return []
     }
 
-    /// For a shared R script and its output. The engine's own paired t script always holds the agreement code and names
-    /// the limits, so its setting line (agreement <- TRUE or FALSE, written from the run) decides when there is one.
-    /// Otherwise: agreement if the script or the output gives limits of agreement or names Bland–Altman; a paired analysis
-    /// without it if they hold the whole word "paired"; otherwise nothing. The rule and its patterns are those of Windows
-    /// 5.3.28 (StatsDirectUI/UI/Learning/AgreementLine.cs).
-    static func forScript(source: String, output: String) -> [String] {
-        if let setting = source.range(of:"(?m)^[ \\t]*agreement[ \\t]*(?:<-|=)[ \\t]*(?:TRUE|FALSE)\\b",options:.regularExpression) {
-            return source[setting].hasSuffix("TRUE") ? [scriptAgreementIncluded] : [scriptAgreementNotIncluded]
+    // R strings and backtick-quoted names are single tokens. Include raw strings so their embedded
+    // quotes cannot expose a simulated call, and consume an unterminated ordinary string to EOF.
+    private static let rToken = try! NSRegularExpression(pattern:
+        #"[rR](["'])(-*)(?:\([\s\S]*?\)|\[[\s\S]*?\]|\{[\s\S]*?\})\2\1|#[^\r\n]*|"(?:\\[\s\S]|[^"\\])*(?:"|\z)|'(?:\\[\s\S]|[^'\\])*(?:'|\z)|`(?:\\[\s\S]|[^`\\])*(?:`|\z)|[A-Za-z_.][A-Za-z0-9_.]*|<-|[^\s]"#)
+    private static let agreementCalls: Set<String> = ["bland.altman","bland.altman.plot","bland.altman.stats","blandr.draw","blandr.statistics"]
+    private static let agreementTitle = #"(?i)^(?:Bland(?:\s*[-–—]\s*|\s+)Altman(?:\s+plot)?|Mean difference and "# + percentage + #" limits of agreement)$"#
+    private static let legacyLimits = #"(?<![\w.])([a-zA-Z][\w.]*)\s*<-\s*[\w.]+\s*-\s*[\w.]+[ \t]*[\r\n]+\s*mean\(\s*\1\s*\)\s*\+\s*c\(\s*-1\.96\s*,\s*1\.96\s*\)\s*\*\s*sd\(\s*\1\s*\)"#
+
+    /// Return the arguments of one complete call, keeping commas inside nested expressions with their argument.
+    private static func arguments(at call: Int, in tokens: [String]) -> [ArraySlice<String>]? {
+        guard call + 1 < tokens.count, tokens[call + 1] == "(" else { return nil }
+        var arguments: [ArraySlice<String>] = []
+        var depth = 0
+        var start = call + 2
+        for index in start..<tokens.count {
+            let token = tokens[index]
+            if depth == 0, token == "," || token == ")" {
+                arguments.append(tokens[start..<index])
+                if token == ")" { return arguments }
+                start = index + 1
+            } else if token == "(" || token == "[" || token == "{" { depth += 1 }
+            else if token == ")" || token == "]" || token == "}" { depth -= 1 }
         }
-        let text = source + "\n" + output
-        // Bland–Altman, Bland-Altman, Bland Altman, bland.altman, BlandAltman (the Windows pattern).
-        let blandAltman = text.range(of:"bland[^a-z]{0,3}altman",options:[.regularExpression,.caseInsensitive]) != nil
-        if givesLimitsOfAgreement(text) || blandAltman { return [scriptAgreementIncluded] }
-        return text.range(of:"\\bpaired\\b",options:[.regularExpression,.caseInsensitive]) != nil ? [scriptAgreementNotIncluded] : []
+        return nil
+    }
+
+    /// The writer strips the recipe header. Identify the executable body, then read only its preceding settings.
+    /// A current replay may have dormant agreement code even with agreement off. Older replays defaulted to it for pairs.
+    private static func recipeNotes(code: String) -> [String]? {
+        let guarded = code.range(of:#"(?m)^[ \t]*paired\s*<-\s*!\s*is\.null\s*\(\s*after\s*\)"#,options:.regularExpression)
+        let historical = code.range(of:#"(?m)^[ \t]*r\s*<-\s*t\.test\s*\(\s*before\s*,\s*after\s*,\s*paired\s*=\s*TRUE\s*,\s*conf\.level\s*=\s*confidence\s*\)"#,options:.regularExpression)
+        guard let start = guarded ?? historical else { return nil }
+        let body = code[start.lowerBound...].replacingOccurrences(of:#"\s+"#,with:"",options:.regularExpression)
+        guard body.contains("t.test(before,after,paired=TRUE,conf.level=confidence)"),
+              body.contains("loa<-mean(d)+c(-1,1)*qnorm((1+confidence)/2)*sd(d)"),
+              body.contains("cat(pct,,six(loa[1]),,six(loa[2])"),
+              guarded == nil || body.contains("if(paired&&isTRUE(agreement))") else { return nil }
+        let preamble = String(code[..<start.lowerBound])
+        if preamble.range(of:#"(?m)^[ \t]*after[ \t]*(?:<-|=)[ \t]*NULL[ \t]*$"#,options:.regularExpression) != nil {
+            return []
+        }
+        if guarded != nil,
+           let flag = preamble.range(of:#"(?m)^[ \t]*agreement[ \t]*(?:<-|=)[ \t]*(?:TRUE|FALSE)[ \t]*$"#,options:.regularExpression) {
+            return [preamble[flag].trimmingCharacters(in:.whitespaces).hasSuffix("TRUE") ? scriptAgreementIncluded : scriptAgreementNotIncluded]
+        }
+        let before = preamble.range(of:#"(?m)^[ \t]*before[ \t]*(?:<-|=)[ \t]*(?!NULL\b)\S"#,options:.regularExpression) != nil
+        let after = preamble.range(of:#"(?m)^[ \t]*after[ \t]*(?:<-|=)[ \t]*\S"#,options:.regularExpression) != nil
+        return before && after ? [scriptAgreementIncluded] : []
+    }
+
+    /// Inspect independently approved output and genuine R calls. Incidental text in source is not a finding.
+    static func forScript(source: String, output: String) -> [String] {
+        let matches = rToken.matches(in:source,range:NSRange(source.startIndex...,in:source))
+        let script = source as NSString
+        let lexemes = matches.map { script.substring(with:$0.range) }
+        let tokens = lexemes.filter { !$0.hasPrefix("#") }
+        let executable = NSMutableString(string:source)
+        for (match, token) in zip(matches,lexemes) where token.hasPrefix("#") || token.contains("\"") || token.contains("'") || token.first == "`" {
+            executable.replaceCharacters(in:match.range,with:String(repeating:" ",count:match.range.length))
+        }
+        let code = executable as String
+        if let notes = recipeNotes(code:code) { return notes }
+        if givesLimitsOfAgreement(output) || code.range(of:legacyLimits,options:.regularExpression) != nil { return [scriptAgreementIncluded] }
+        var paired = output.range(of:#"(?im)^[ \t]*Paired[ \t]+(?:t[- ]test(?:[ \t]+\([^\r\n]*\))?|Wilcoxon signed rank test(?: with continuity correction)?)[ \t]*$"#,options:.regularExpression) != nil
+        for index in tokens.indices {
+            let call = tokens[index]
+            guard index == 0 || (tokens[index - 1] != "$" && tokens[index - 1] != "@"),
+                  call == "plot" || call == "t.test" || call == "wilcox.test" || agreementCalls.contains(call),
+                  let args = arguments(at:index,in:tokens) else { continue }
+            if agreementCalls.contains(call) { return [scriptAgreementIncluded] }
+            for argument in args where argument.count == 3 && argument[argument.startIndex + 1] == "=" {
+                let name = argument[argument.startIndex], value = argument[argument.startIndex + 2]
+                if call == "plot", name == "main", value.count > 1, value.first == value.last,
+                   value.first == "\"" || value.first == "'",
+                   String(value.dropFirst().dropLast()).range(of:agreementTitle,options:.regularExpression) != nil {
+                    return [scriptAgreementIncluded]
+                }
+                if call != "plot", name == "paired", value == "TRUE" { paired = true }
+            }
+        }
+        return paired ? [scriptAgreementNotIncluded] : []
     }
 }
 

@@ -160,7 +160,7 @@ enum AIQuestionNotes {
     private static let scalarProbability = #"(?:"# + probability + #"|\(\s*1\s*\+\s*"# + probability
         + #"\s*\)\s*/\s*2|1\s*-\s*\(\s*1\s*-\s*"# + probability + #"\s*\)\s*/\s*2)"#
     private static let scalarMultiplier = #"(?:(?:stats::)?qnorm\s*\(\s*"# + scalarProbability + #"\s*\)|1\.9[56][0-9]*)"#
-    private static let possibleMultiplier = #"(?:(?:stats::)?qnorm\s*\((?>[^()]|\((?>[^()]|\([^()]*\))*\))*\)|1\.9[56][0-9]*)"#
+    private static let callArguments = #"(?>[^()]|\((?>[^()]|\([^()]*\))*\))*"#
 
     private static func limitsExpression(multiplier: String) -> String {
         let vector = #"c\s*\(\s*-\s*1\s*,\s*\+?1\s*\)\s*\*\s*"# + multiplier
@@ -171,54 +171,73 @@ enum AIQuestionNotes {
     }
     // Certify a complete statement. A similar expression inside another calculation is only a clue.
     private static let limitsStatement = try! NSRegularExpression(pattern:
-        #"(?m)(?:^|;)[ \t]*(?:"# + rReference + #"[ \t]*(?:<-|=(?!=))[ \t]*)?(?:base::)?"#
+        #"(?m)(?:^|;)[ \t]*(?:"# + rReference + #"[ \t]*(?:<-|=(?!=))\s*)?(?:base::)?"#
         + limitsExpression(multiplier:scalarMultiplier) + #"[ \t]*(?=;|\r?$)"#)
-    private static let spreadTrace = #"(?<![\w.$@])"# + limitsExpression(multiplier:possibleMultiplier)
+    // Any sign of a spread calculation in the code: an sd() call, unless its value is scaled at once by the square root
+    // of something other than a bare number (a standard error, or the spread for a future pair), or a var(), abline()
+    // or geom_hline() call. With such a sign the script is never said to lack agreement.
+    private static let spreadSign = #"(?<![\w.])(?:sd\s*\((?!"# + callArguments
+        + #"\)\s*[*/]\s*sqrt\s*\((?!\s*[0-9.]+(?:[eE][-+]?[0-9]+)?L?\s*\)))|(?:var|abline|geom_hline)\s*\()"#
+    // Code that leaves a statement open: the next line continues it or runs under its header, so limits there prove nothing.
+    private static let unfinished = try! NSRegularExpression(pattern:
+        #"(?:[-+*/^,=~|&<>!:%$@]|\b(?:else|repeat)|(?:\b(?:if|for|while|function)|\\)\s*\("# + callArguments + #"\))\z"#)
     private static let indexedVariable = rReference + #"(?:[ \t]*\[[^\r\n;]*?\])?"#
     private static let subtraction = indexedVariable + #"[ \t]*-[ \t]*"# + indexedVariable
     private static let pairSubtraction = #"\A[ \t]*(?:"# + subtraction
         + #"|(?:base::)?with[ \t]*\([ \t]*"# + rReference + #"[ \t]*,[ \t]*"# + subtraction + #"[ \t]*\))[ \t]*\z"#
     private static let agreementOff = #"(?m)^[ \t]*agreement[ \t]*(?:<-|=)[ \t]*FALSE[ \t]*(?=;|\r?$)"#
-    private static let agreementTrace = #"(?i)agreement|bland(?:[^a-z]{0,3}|\s+and\s+)altman|(?<![a-z])loa(?![a-z])"#
+    private static let agreementTrace = #"(?i)agreement|bland(?:[\W_\d]*|\s+and\s+)altman|(?<![a-z])loa(?![a-z])"#
 
     private struct LimitBinding: Hashable {
         let assignment: Int
         let multiplier: String
     }
 
-    // The code has already been stripped of strings and comments. A line inside a call, quoted
-    // expression or conditional block is not an independent top-level statement.
-    private static func nestedStatementStarts(in text: NSString) -> Set<Int> {
-        var nested: Set<Int> = []
+    // The code has already been stripped of strings and comments. A position inside a call, quoted
+    // expression or conditional block is not at the top level, so nothing there is an independent statement.
+    private static func nestedPositions(in text: NSString) -> [Bool] {
+        var nested = [Bool](repeating:false,count:text.length)
         var depth = 0
-        var lineStart = true
         for index in 0..<text.length {
-            let character = text.character(at:index)
-            if depth != 0 && (lineStart || character == 59) { nested.insert(index) }
-            switch character {
+            nested[index] = depth != 0
+            switch text.character(at:index) {
             case 40, 91, 123: depth += 1  // (, [, {
             case 41, 93, 125: depth -= 1  // ), ], }
             default: break
             }
-            lineStart = character == 10 || character == 13
         }
         return nested
     }
 
+    /// A statement on the line after open code belongs to it: a continued expression or the body of a header. This holds
+    /// for the limits and for the assignment of their difference alike. A statement straight after ";" or "{" is its own.
+    private static func followsOpenCode(_ start: Int, outline: String, shape: NSString) -> Bool {
+        let first = shape.character(at:start)
+        guard first != 59, first != 123 else { return false }  // ; {
+        var end = start
+        while end > 0, let scalar = UnicodeScalar(shape.character(at:end - 1)), CharacterSet.whitespacesAndNewlines.contains(scalar) { end -= 1 }
+        return unfinished.firstMatch(in:outline,range:NSRange(location:0,length:end)) != nil
+    }
+
     /// An ordinary two-sided limit needs one symmetric vector or two opposite bounds on the same binding.
-    private static func writesPairedLimits(_ code: String) -> Bool {
-        let text = code as NSString
+    private static func writesPairedLimits(_ code: String, outline: String) -> Bool {
+        let text = code as NSString, shape = outline as NSString
         let statements = limitsStatement.matches(in:code,range:NSRange(location:0,length:text.length))
         guard !statements.isEmpty else { return false }
-        let nested = nestedStatementStarts(in:text)
+        let nested = nestedPositions(in:text)
         var signs: [LimitBinding:String] = [:]
-        for match in statements where !nested.contains(match.range.location) {
+        for match in statements where !nested[match.range.location] {
+            if followsOpenCode(match.range.location,outline:outline,shape:shape) { continue }
             let reference = NSRegularExpression.escapedPattern(for:text.substring(with:match.range(withName:"difference")))
-            let pattern = #"(?m)(?:^|;)[ \t]*"# + reference + #"[ \t]*(\[[^\r\n;]*?\])?[ \t]*(?:<-|=(?!=))([^\r\n;]*)"#
+            // The last assignment of the difference before the limits, at any depth (also one straight after an opening
+            // brace; its value stops at one), must stand at the top level, unindexed, not under an open header, and be
+            // a bare paired subtraction.
+            let pattern = #"(?m)(?:^|[;{])[ \t]*("# + reference + #")[ \t]*(\[[^\r\n;]*?\])?[ \t]*(?:<-|=(?!=))([^\r\n;{]*)"#
             guard let assignment = try? NSRegularExpression(pattern:pattern),
                   let last = assignment.matches(in:code,range:NSRange(location:0,length:match.range.location)).last,
-                  !nested.contains(last.range.location), last.range(at:1).location == NSNotFound else { continue }
-            let value = text.substring(with:last.range(at:2))
+                  !nested[last.range(at:1).location], last.range(at:2).location == NSNotFound,
+                  !followsOpenCode(last.range.location,outline:outline,shape:shape) else { continue }
+            let value = text.substring(with:last.range(at:3))
             guard value.range(of:pairSubtraction,options:.regularExpression) != nil else { continue }
             if match.range(withName:"vector").location != NSNotFound { return true }
             var multiplier = text.substring(with:match.range(withName:"bound")).filter { !$0.isWhitespace }
@@ -287,8 +306,13 @@ enum AIQuestionNotes {
         let lexemes = matches.map { script.substring(with:$0.range) }
         let tokens = lexemes.filter { !$0.hasPrefix("#") }
         let executable = NSMutableString(string:source)
+        // The same text with each string or quoted name kept as an empty pair of quotes, so that a statement ending in one reads as finished.
+        let shape = NSMutableString(string:source)
         for (match, token) in zip(matches,lexemes) where token.hasPrefix("#") || token.contains("\"") || token.contains("'") || token.first == "`" {
-            executable.replaceCharacters(in:match.range,with:String(repeating:" ",count:match.range.length))
+            let blank = String(repeating:" ",count:match.range.length)
+            executable.replaceCharacters(in:match.range,with:blank)
+            shape.replaceCharacters(in:match.range,with:token.hasPrefix("#") || match.range.length < 2 ? blank
+                : "\"" + String(repeating:" ",count:match.range.length - 2) + "\"")
         }
         let code = executable as String
         if let notes = recipeNotes(code:code) { return notes }
@@ -310,11 +334,11 @@ enum AIQuestionNotes {
                 if call != "plot", name == "paired", value == "TRUE" { paired = true }
             }
         }
-        if code.range(of:agreementOff,options:.regularExpression) == nil, writesPairedLimits(code) {
+        if code.range(of:agreementOff,options:.regularExpression) == nil, writesPairedLimits(code,outline:shape as String) {
             return [scriptAgreementIncluded]
         }
         guard paired, !truncated, !sourceEndsMidLine, !outputStartsMidLine,
-              code.range(of:spreadTrace,options:.regularExpression) == nil,
+              code.range(of:spreadSign,options:.regularExpression) == nil,
               source.range(of:agreementTrace,options:.regularExpression) == nil,
               output.range(of:agreementTrace,options:.regularExpression) == nil else { return [] }
         return [scriptAgreementNotIncluded]

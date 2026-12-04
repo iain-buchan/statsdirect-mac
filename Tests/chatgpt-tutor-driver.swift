@@ -26,7 +26,10 @@ import Foundation
             ("pairs$d <- with(pairs, before - after)\nbase::mean(pairs$d) + c(-1, 1) * stats::qnorm(1 - (1 - level) / 2) *\n sd(pairs$d)", ""),
             ("d = x[keep] - y[keep]\nmean(d) + c(-1, +1) * qnorm((1 + 0.99) / 2) * sd(d)", ""),
             ("d <- before - after; loa <- mean(d) + c(-1, 1) * qnorm(0.975) * sd(d); print(loa)", ""),
-            ("d <- before - after; lower <- mean(d) - qnorm(0.975) * sd(d); upper <- mean(d) + stats::qnorm(0.975) * sd(d)", "")
+            ("d <- before - after; lower <- mean(d) - qnorm(0.975) * sd(d); upper <- mean(d) + stats::qnorm(0.975) * sd(d)", ""),
+            // sd with its namespace, as Windows accepts it
+            ("d <- before - after\nloa <- mean(d) + c(-1, 1) * 1.96 * stats::sd(d)", ""),
+            ("d <- before - after; lower <- mean(d) - stats::qnorm(0.975) * stats::sd(d); upper <- mean(d) + stats::qnorm(0.975) * stats::sd(d)", "")
         ]
         for (source, output) in ordinaryScripts {
             precondition(AIQuestionNotes.forScript(source:source,output:output) == included, source)
@@ -46,6 +49,7 @@ import Foundation
             pairedTest + "d <- before - after\nloa <- sqrt(mean(d) + c(-1, 1) * qnorm(0.975) * sd(d))",
             pairedTest + "d <- c(before - after, 0)\nloa <- mean(d) + c(-1, 1) * qnorm(0.975) * sd(d)",
             pairedTest + "d <- before - after\nupper <- mean(d) + qnorm(0.975) * sd(d)",
+            pairedTest + "d <- before - after\nupper <- mean(d) + qnorm(0.975) * stats::sd(d)",
             pairedTest + "d <- before - after\nlower <- mean(d) - qnorm(0.975) * sd(d)\nupper <- mean(d) + qnorm(0.995) * sd(d)",
             pairedTest + "d <- before - after\nlower <- mean(d) - 1.96 * sd(d)\nd <- x - y\nupper <- mean(d) + 1.96 * sd(d)",
             pairedTest + "d <- before - after\nlower <- mean(d) - 1.96 * sd(d)\nd[] <- x\nupper <- mean(d) + 1.96 * sd(d)",
@@ -59,6 +63,7 @@ import Foundation
         precondition(AIQuestionNotes.forScript(source:pairedTest,output:"Limits of agreement were not computed.").isEmpty)
         for expression in [
             "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d) / sqrt(length(d))",
+            "mean(d) + c(-1, 1) * qnorm(0.975) * stats::sd(d) / sqrt(length(d))",
             "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d) * sqrt(1 + 1/length(d))",
             "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d)^2",
             "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d) + offset",

@@ -167,7 +167,7 @@ enum AIQuestionNotes {
             + #"|c\s*\(\s*-\s*(?<legacy>1\.96)\s*,\s*\+?\k<legacy>\s*\)"#
         return #"mean\s*\(\s*(?<difference>"# + rReference
             + #")\s*\)\s*(?<sign>[+-])\s*(?:(?<vector>"# + vector + #")|(?<bound>"# + multiplier
-            + #"))\s*\*\s*sd\s*\(\s*\k<difference>\s*\)(?!\s*[*/^+-])"#
+            + #"))\s*\*\s*(?:stats::)?sd\s*\(\s*\k<difference>\s*\)(?!\s*[*/^+-])"#
     }
     // Certify a complete statement. A similar expression inside another calculation is only a clue.
     private static let limitsStatement = try! NSRegularExpression(pattern:

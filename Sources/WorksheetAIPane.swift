@@ -1393,27 +1393,26 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         return (workbook, chat)
     }
 
-    /// Sends a question: one the user typed, or a fixed sentence from a button (the guidance question or a
-    /// clarification answer), which leaves the user's draft in the composer. Returns whether it was sent.
-    @discardableResult
     /// The program's own lines for a question sent with the workbook shared (AIQuestionNotes): what the analysis in the
-    /// report included, and that the shared workbook can be read. The report is the one in front once the user has
+    /// report included, where it read its data, and that the shared workbook can be read. The report is the one in front once the user has
     /// allowed it. With a report in front that they have not allowed, nothing is said of any report: the question is
     /// about that one, and StatsDirect has still to ask. With the worksheet in front it is the allowed report the
     /// assistant last read in this conversation, while it is still open. Nothing at all travels without sharing (the
     /// caller's condition). The rules are those of Windows 5.3.28.
-    private static func questionNotes(reportInFront: Document?, chat: Conversation, documents: [Document]) -> [String] {
+    private static func questionNotes(reportInFront: Document?, chat: Conversation, documents: [Document], workbook: Document) -> [String] {
         var notes: [String] = []
         if let report = reportInFront {
-            if chat.reportsAllowed.contains(report.id) { notes += AIQuestionNotes.forReport(report.reportEntries ?? []) }
+            if chat.reportsAllowed.contains(report.id) { notes += AIQuestionNotes.forReport(report.reportEntries ?? [],workbook:workbook) }
         } else if let id = chat.reportForNotes {
             if chat.reportsAllowed.contains(id), let entries = documents.first(where: { $0.id == id })?.reportEntries {
-                notes += AIQuestionNotes.forReport(entries)
+                notes += AIQuestionNotes.forReport(entries,workbook:workbook)
             } else { chat.reportForNotes = nil }
         }
         return notes + [AIQuestionNotes.dataAvailable]
     }
 
+    /// Sends a question typed by the user or a fixed answer from a button. A fixed answer leaves the draft in the composer.
+    @discardableResult
     private func submit(_ question: String, typed: Bool, helpTopic: MethodHelpTopic? = nil,
                         answers: WorksheetAIClarification.Answers? = nil) -> Bool {
         guard let (workbook, chat) = submissionContext(question, typed: typed) else { return false }
@@ -1449,7 +1448,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         // the turn is ended here and StatsDirect asks its own question (Windows ScriptAIPane.cs ReadWorksheetReportAsync).
         let fromReport = viewer.active?.reportEntries != nil
         let reportInFront = shared && fromReport ? viewer.active : nil
-        let questionNotes = shared ? Self.questionNotes(reportInFront: reportInFront, chat: chat, documents: viewer.documents) : []
+        let questionNotes = shared ? Self.questionNotes(reportInFront:reportInFront,chat:chat,documents:viewer.documents,workbook:workbook) : []
         let staged = RequestState()
         let context = ScriptAIContext(viewer: viewer, script: nil, workbook: shared ? workbook : nil,
                                       usesSessionConsent: false, worksheetAssist: true, automaticExample: shared && chat.exampleShared,

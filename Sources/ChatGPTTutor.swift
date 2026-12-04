@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 /// Deploy as a forced managed preference to prevent learners overriding institutional policy.
 enum TutorPolicy {
@@ -44,6 +45,70 @@ enum AIQuestionNotes {
     /// It says nothing of R code, so that it cannot be read as asking for any (the same trials).
     static let dataAvailable = "For this question: the workbook is shared, and its current selection can be read with statsdirect_workspace and statsdirect_read_data. Do not ask the user to select or share data unless a read in this turn shows that what the question needs is missing."
 
+    /// Use only the pointer frames of a report's run record, and only when they all name one sheet of the approved
+    /// workbook. The file path is checked locally and no file name, path, heading or value from the record is returned.
+    static func dataSource(record: String?, workbookPath: String, sheetNames: [String]) -> String? {
+        guard workbookPath.hasPrefix("/"), let record,
+              let object = try? JSONSerialization.jsonObject(with:Data(record.utf8)) as? [String:Any],
+              let inputs = object["inputs"] as? [[String:Any]] else { return nil }
+        func whole(_ value: Any?) -> Int? {
+            guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                  abs(n.doubleValue) < 1e9, n.doubleValue == n.doubleValue.rounded() else { return nil }
+            return n.intValue
+        }
+        var sheet: String?
+        var columns: [(column: Int, first: Int, last: Int)] = []
+        for input in inputs where input["kind"] as? String == "frame" {
+            guard input["path"] as? String == workbookPath, let name = input["sheet"] as? String,
+                  let pointers = input["columns"] as? [[String:Any]], !pointers.isEmpty else { return nil }
+            for pointer in pointers {
+                guard pointer["sheet"] == nil || pointer["sheet"] is String else { return nil }
+                let own = pointer["sheet"] as? String ?? name
+                guard !own.isEmpty, sheet == nil || sheet == own,
+                      let column = whole(pointer["column"]), (1...16_384).contains(column),
+                      let rows = pointer["rows"] as? [Any], rows.count == 2,
+                      let top = whole(rows[0]), let last = whole(rows[1]), top >= 1, last <= 1_048_576 else { return nil }
+                sheet = own
+                let first: Int
+                if let title = pointer["hasTitle"] {
+                    guard let flag = title as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { return nil }
+                    first = flag.boolValue ? top + 1 : top
+                } else { first = top }
+                guard first <= last else { return nil }
+                if !columns.contains(where: { $0.column == column && $0.first == first && $0.last == last }) {
+                    columns.append((column,first,last))
+                    guard columns.count <= 32 else { return nil }
+                }
+            }
+        }
+        // The sheet name goes into one quoted line. Reject anything that could escape the quotation or break the line.
+        guard let sheet, sheetNames.contains(sheet), sheet.count <= 31,
+              !sheet.contains(where: { $0.isNewline || $0 == "“" || $0 == "”" }),
+              sheet.rangeOfCharacter(from:.controlCharacters) == nil else { return nil }
+        func letter(_ column: Int) -> String {
+            var n = column, letters = ""
+            while n > 0 {
+                n -= 1
+                letters = String(UnicodeScalar(UInt8(65 + n % 26))) + letters
+                n /= 26
+            }
+            return letters
+        }
+        func list(_ items: [String]) -> String {
+            guard items.count > 1, let last = items.last else { return items.joined() }
+            return items.dropLast().joined(separator:", ") + " and " + last
+        }
+        func rowLabel(_ first: Int, _ last: Int) -> String {
+            first == last ? "row \(first)" : "rows \(first) to \(last)"
+        }
+        guard let first = columns.first else { return nil }
+        let sameRows = columns.allSatisfy { $0.first == first.first && $0.last == first.last }
+        let place = sameRows
+            ? (columns.count == 1 ? "column " : "columns ") + list(columns.map { letter($0.column) }) + ", " + rowLabel(first.first,first.last)
+            : list(columns.map { "column \(letter($0.column)) (\(rowLabel($0.first,$0.last)))" })
+        return "For this question: the analysis in the report read its data from the worksheet “\(sheet)” of the shared workbook: \(place). If the question needs those data, read them from there with statsdirect_read_data, whatever is selected now."
+    }
+
     private static let number = #"[+−–-]?(?:[0-9]+(?:[.,\u00a0\u202f][0-9]+)*|[.,][0-9]+)(?:[eE][+−-]?[0-9]+)?"#
     private static let horizontal = #"[\t \u00a0\u202f]"#
     private static let percentage = #"[0-9]+(?:[.,][0-9]+)?\s*%"#
@@ -76,12 +141,12 @@ enum AIQuestionNotes {
     /// has an operation, a StatsDirect analysis. So R output that gives no line is passed over and does not hide the paired
     /// analysis it followed, while a newer StatsDirect analysis of another kind ends the search with no line: a question
     /// about an unpaired test is not told of the agreement in an older paired one. The Windows rule, word for word.
-    static func forResults(_ results: [(operation: String, body: String)]) -> [String] {
-        for result in results.prefix(4) {
+    static func forResults(_ results: [(operation: String, body: String)]) -> (notes: [String], subject: Int?) {
+        for (index, result) in results.prefix(4).enumerated() {
             let notes = forReportResult(operation:result.operation,body:result.body)
-            if !notes.isEmpty || !result.operation.isEmpty { return notes }
+            if !notes.isEmpty || !result.operation.isEmpty { return (notes,index) }
         }
-        return []
+        return ([],nil)
     }
 
     // R strings and backtick-quoted names are single tokens. Include raw strings so their embedded

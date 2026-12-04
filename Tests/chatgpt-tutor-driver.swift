@@ -1,6 +1,69 @@
 import Foundation
 
 @main struct ChatGPTTutorTests {
+    static func checkReportSources() throws {
+        let workbook = "/fixtures/approved/test.xlsx"
+        let sheets = ["Parametric","Nonparametric","Agreement"]
+        let prefix = "For this question: the analysis in the report read its data from the worksheet "
+        let suffix = ". If the question needs those data, read them from there with statsdirect_read_data, whatever is selected now."
+        func pointer(_ column: Any, _ rows: [Int], title: Any = false, sheet: String? = nil) -> [String:Any] {
+            var value: [String:Any] = ["title":"PRIVATE_COLUMN_TITLE","column":column,"rows":rows,"hasTitle":title,"hash":"abc123"]
+            value["sheet"] = sheet
+            return value
+        }
+        func frame(_ name: String, _ columns: [[String:Any]], path: String? = nil) -> [String:Any] {
+            ["kind":"frame","file":"test.xlsx","path":path ?? workbook,"sheet":name,"columns":columns]
+        }
+        func note(_ frames: [[String:Any]], path: String? = nil, givenSheets: [String]? = nil) throws -> String? {
+            let inputs: [[String:Any]] = [["kind":"confidence","value":95]] + frames
+            let record = try JSONSerialization.data(withJSONObject:["operation":"TPaired","version":1,"inputs":inputs])
+            return AIQuestionNotes.dataSource(record:String(decoding:record,as:UTF8.self),workbookPath:path ?? workbook,sheetNames:givenSheets ?? sheets)
+        }
+        let pair = [pointer(1,[1,10],title:true),pointer(2,[1,10],title:true)]
+        let result = try note([frame("Parametric",pair)])
+        precondition(result == prefix + "“Parametric” of the shared workbook: columns A and B, rows 2 to 10" + suffix)
+        precondition(result?.contains("PRIVATE_COLUMN_TITLE") == false && result?.contains(workbook) == false)
+        let mixed = [pointer(1,[1,10],title:true),pointer(3,[1,15],title:true),pointer(4,[2,9])]
+        let staggered = try note([frame("Parametric",mixed)])
+        precondition(staggered == prefix + "“Parametric” of the shared workbook: column A (rows 2 to 10), column C (rows 2 to 15) and column D (rows 2 to 9)" + suffix)
+        let singleton = try note([frame("Parametric",[pointer(2,[2,2]),pointer(1,[2,2])])])
+        precondition(singleton == prefix + "“Parametric” of the shared workbook: columns B and A, row 2" + suffix)
+        let edge = try note([frame("Agreement",[pointer(16_384,[3,1_048_576])])])
+        precondition(edge == prefix + "“Agreement” of the shared workbook: column XFD, rows 3 to 1048576" + suffix)
+        let duplicate = try note([frame("Parametric",pair),frame("Parametric",[pair[0]])])
+        precondition(duplicate == result)
+        let repeatedSheet = try note([frame("Parametric",[pair[0],pointer(2,[1,10],title:true,sheet:"Parametric")])])
+        precondition(repeatedSheet == result)
+
+        let absent = try [
+            note([]),
+            note([frame("Parametric",pair,path:"/fixtures/elsewhere/test.xlsx")]),
+            note([frame("Parametric",pair)],path:"test.xlsx"),
+            note([frame("Parametric",pair)],givenSheets:["Renamed"]),
+            note([frame("Parametric",pair),frame("Agreement",pair)]),
+            note([frame("Parametric",[pair[0],pointer(2,[1,10],sheet:"Agreement")])]),
+            note([frame("Parametric",pair),frame("Parametric",pair,path:"/fixtures/elsewhere/test.xlsx")]),
+            note([frame("Parametric",pair),frame("Parametric",[])]),
+            note([frame("Parametric",[pointer(1,[1,1],title:true)])]),
+            note([frame("Parametric",[pointer(0,[1,10])])]),
+            note([frame("Parametric",[pointer(1.5,[1,10])])]),
+            note([frame("Parametric",[pointer(true,[1,10])])]),
+            note([frame("Parametric",[pointer(1,[1,10],title:1)])]),
+            note([frame("Parametric",(1...33).map { pointer($0,[1,10]) })])
+        ]
+        precondition(absent.allSatisfy { $0 == nil }, "unmatched, malformed, foreign or oversized pointers must leave no hint")
+        for name in [String(repeating:"n",count:32),"Two\nlines","Said ”so”","With\ttab"] {
+            let unsafe = try note([frame(name,pair)],givenSheets:[name])
+            precondition(unsafe == nil, name)
+        }
+        let longest = String(repeating:"n",count:31)
+        let allowed = try note([frame(longest,pair)],givenSheets:[longest])
+        precondition(allowed != nil)
+        precondition(AIQuestionNotes.dataSource(record:nil,workbookPath:workbook,sheetNames:sheets) == nil)
+        precondition(AIQuestionNotes.dataSource(record:"not JSON",workbookPath:workbook,sheetNames:sheets) == nil)
+        print("PASS: analysis source notes use one consented workbook path, sheet, and the recorded columns and rows")
+    }
+
     @MainActor static func main() async throws {
         let args = CommandLine.arguments
         let executable = URL(fileURLWithPath:args[1]), folder = URL(fileURLWithPath:args[2]), resources = URL(fileURLWithPath:args[3])
@@ -66,18 +129,23 @@ import Foundation
         let rOutput = (operation:"",body:"<pre>mean(d)\n[1] 56.1</pre>"), rLimits = (operation:"",body:"<pre>95% Limits of agreement = -10.9 to 123.1</pre>")
         let pairedPlain = (operation:"TPaired",body:"<p>Mean of differences = -56.111111</p>"), pairedLimits = (operation:"TPaired",body:withLimits)
         let unpaired = (operation:"TUnpaired",body:"<p>Unpaired t test</p>")
-        precondition(AIQuestionNotes.forResults([rOutput,pairedPlain]) == [AIQuestionNotes.reportAgreementNotIncluded,AIQuestionNotes.pairedDirectionBelow])
-        precondition(AIQuestionNotes.forResults([rOutput,rOutput,pairedLimits]) == reportAgreement95)
-        precondition(AIQuestionNotes.forResults([rLimits,pairedPlain]) == [reportAgreementNote95])
-        precondition(AIQuestionNotes.forResults([unpaired,pairedLimits]).isEmpty)
+        let plainAfterR = AIQuestionNotes.forResults([rOutput,pairedPlain])
+        precondition(plainAfterR.subject == 1 && plainAfterR.notes == [AIQuestionNotes.reportAgreementNotIncluded,AIQuestionNotes.pairedDirectionBelow])
+        precondition(AIQuestionNotes.forResults([rOutput,rOutput,pairedLimits]).notes == reportAgreement95)
+        let newerRLimits = AIQuestionNotes.forResults([rLimits,pairedPlain])
+        precondition(newerRLimits.subject == 0 && newerRLimits.notes == [reportAgreementNote95])
+        precondition(AIQuestionNotes.forResults([unpaired,pairedLimits]).notes.isEmpty)
         let rDenial = (operation:"",body:"<pre>No limits of agreement were calculated.</pre>")
         let unpairedMention = (operation:"TUnpaired",body:"<p>Unpaired t test. Limits of agreement are not part of this analysis.</p>")
-        precondition(AIQuestionNotes.forResults([rDenial,pairedLimits]) == reportAgreement95,
+        let afterUnrelatedR = AIQuestionNotes.forResults([rDenial,pairedLimits])
+        precondition(afterUnrelatedR.subject == 1 && afterUnrelatedR.notes == reportAgreement95,
                      "an R output mention must not hide an older native analysis that actually gives limits")
-        precondition(AIQuestionNotes.forResults([unpairedMention,pairedLimits]).isEmpty,
+        let afterOtherAnalysis = AIQuestionNotes.forResults([unpairedMention,pairedLimits])
+        precondition(afterOtherAnalysis.subject == 0 && afterOtherAnalysis.notes.isEmpty,
                      "an unrelated native result still blocks older notes")
-        precondition(AIQuestionNotes.forResults([rOutput]).isEmpty && AIQuestionNotes.forResults([]).isEmpty)
-        precondition(AIQuestionNotes.forResults([rOutput,rOutput,rOutput,rOutput,pairedLimits]).isEmpty, "only the first page of four")
+        precondition(AIQuestionNotes.forResults([rOutput]).subject == nil && AIQuestionNotes.forResults([]).subject == nil)
+        precondition(AIQuestionNotes.forResults([rOutput,rOutput,rOutput,rOutput,pairedLimits]).subject == nil, "only the first page of four")
+        try checkReportSources()
         // A script: the engine's own paired t recipe always holds the agreement code and names the limits, so the setting
         // written from the run decides; an older script without the setting ran the agreement analysis for a pair.
         let recipe = try String(contentsOf:URL(fileURLWithPath:CommandLine.arguments[3]).deletingLastPathComponent().appendingPathComponent("R/recipes/paired-t.R"),encoding:.utf8)

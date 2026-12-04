@@ -128,7 +128,12 @@ import Darwin
     let starting = RConsoleSession(worker: worker, bootstrap: bootstrap, workingRoot: root,
                                    privateLibrary: privateLibrary, rExecutable: { probeScript.path })
     starting.start()
-    try await wait("the deliberately held R-home probe to start") { fm.fileExists(atPath: probePID.path) }
+    // The shell creates the file before it writes the number, so wait for the number: a read between the two found the
+    // file empty and failed this check as a corrupt file (GitHub Actions run 47298633843, 4 December 2026).
+    try await wait("the deliberately held R-home probe to start") {
+        guard let text = try? String(contentsOf: probePID, encoding: .utf8) else { return false }
+        return (Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0) > 0
+    }
     let pidText = try String(contentsOf: probePID, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
     guard let probeProcess = Int32(pidText), probeProcess > 0 else { throw CocoaError(.fileReadCorruptFile) }
     starting.shutdown()

@@ -34,6 +34,8 @@ for line in sys.stdin:
  elif method=='thread/start':
   assert params['sandbox']=='read-only' and params['ephemeral'] and params['environments']==[]
   assert params['serviceName']=='statsdirect-script-assistant' and 'R and statistical analysis assistant' in params['baseInstructions']
+  # An alternative to a paired analysis follows the agreement rule (Iain, 4 December 2026; Windows 5.3.27 carries the same words).
+  assert 'If the script or its output included agreement (it gives limits of agreement or draws a Bland–Altman plot), R code for an alternative to a paired analysis must also draw the Bland–Altman plot' in ' '.join(params['baseInstructions'].split())
   names=[t['name'] for t in params['dynamicTools']];assert not set(names)&{'statsdirect_run_analysis','statsdirect_open_analysis'}
   sequence+=1;thread='script-'+str(sequence);threads[thread]=params;result={'thread':{'id':thread},'model':'script-fixture'}
  elif method=='turn/start':

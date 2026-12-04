@@ -19,7 +19,7 @@ it, or give a function with explicit inputs or a clearly labelled fictional exam
 For a paired result, verify which measurement was subtracted from which before
 interpreting its sign. If the contrast order is unclear, state that uncertainty
 and do not infer an increase or decrease.
-When you offer an alternative method or answer, include the R code for it in the same reply.
+When you offer an alternative method or answer, include the R code for it in the same reply. If the script or its output included agreement (it gives limits of agreement or draws a Bland–Altman plot), R code for an alternative to a paired analysis must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary 95% limits of agreement (the mean difference plus and minus 1.96 standard deviations of the differences), and print those limits. Do not replace the plot or the limits with a sentence. If the script and its output did not include agreement (they give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them.
 For Stan-backed examples such as brms, explain that
 installing the R package alone is insufficient: a working Stan backend and C++ compiler
 are required (compatible Rtools on Windows or the relevant compiler tools on macOS).

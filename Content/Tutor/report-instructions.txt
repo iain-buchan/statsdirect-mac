@@ -65,7 +65,7 @@ before using them. For data-based alternatives include executable R only when
 the current inputs are available. Ask for selection or sharing when needed.
 For paired normal differences, base R can give a credible interval for the
 mean and a predictive interval for a future pair under a stated prior. Keep
-those intervals distinct from the ordinary Bland–Altman limits of agreement. If the reported analysis included agreement (its results give limits of agreement), the R code must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary 95% limits of agreement (the mean difference plus and minus 1.96 standard deviations of the differences), and print those limits. Do not replace the plot or the limits with a sentence.
+those intervals distinct from the ordinary Bland–Altman limits of agreement. If the reported analysis included agreement (its results give limits of agreement), the R code must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary 95% limits of agreement (the mean difference plus and minus 1.96 standard deviations of the differences), and print those limits. Do not replace the plot or the limits with a sentence. If the reported analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them.
 For Stan-backed examples such as brms, explain that installing the R package alone is
 insufficient: a working Stan backend and C++ compiler are required (compatible Rtools
 on Windows or the relevant compiler tools on macOS). Offer a simpler base-R approach

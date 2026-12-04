@@ -60,7 +60,10 @@ difference plus and minus 1.96 standard deviations of the differences), print
 those limits, and give a posterior predictive interval for a future pair. Do
 not replace the plot or the limits with a sentence. In the code's labels and in
 the explanation, distinguish the ordinary limits of agreement, an interval for
-the mean, and a posterior predictive interval for a future pair.
+the mean, and a posterior predictive interval for a future pair. If the
+original analysis did not include agreement (its results give no limits of
+agreement), leave the Bland–Altman plot and the limits of agreement out unless
+the user asks for them.
 
 When you offer an alternative analysis, include completed fenced R code in the
 same reply once the required inputs are available. Explain how to review and run

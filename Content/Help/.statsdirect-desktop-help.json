@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "format": "statsdirect-desktop-help-v1",
-  "publishedAtUtc": "2026-12-03T16:56:05.6905003+00:00",
-  "sourceSha256": "7d8a543f0e4deef82c995a02e166acce14baaebb6b106c5d9b2e097a505d3c4d",
+  "publishedAtUtc": "2026-12-04T21:53:44.2690527+00:00",
+  "sourceSha256": "773e755623abfaa60b7864980f6e0ebeb2099662e3acce7ec7eac29234d276eb",
   "entryPage": "index.html",
   "topicCount": 405,
   "searchDocumentCount": 404,
@@ -2306,13 +2306,13 @@
     },
     {
       "path": "basics/worksheet_ai.htm",
-      "bytes": 19425,
-      "sha256": "31296f839a348ea02c503e9080216dac564fc222df74f209bc505d1dbbe6fb9d"
+      "bytes": 19566,
+      "sha256": "b8ee976d07bf50c12a0633071a0ce66a939482cb5898f173a249f72a7a6d5414"
     },
     {
       "path": "build-info.json",
       "bytes": 220,
-      "sha256": "6b45058292461cc1d3740169dbc86b56e362ab6b4c921f21104822049fcf6b1b"
+      "sha256": "f7bd768641bb898c1c29400da316ac235f3188331bf8bd4280e984f1f10dc98e"
     },
     {
       "path": "chi_square_tests/22.htm",
@@ -5507,7 +5507,7 @@
     {
       "path": "resources/help-editor-runtime/publication.json",
       "bytes": 133,
-      "sha256": "f313b29ac3cf6445b48b9cdf77c2dc717c93774d676bb56ee92c42cc3a9c6811"
+      "sha256": "949b33acabb3b2fcab0503b1d7573aa63c4158566e5b442afda96281706c2a47"
     },
     {
       "path": "resources/help-editor-runtime/topic.css",
@@ -6086,8 +6086,8 @@
     },
     {
       "path": "search-index.js",
-      "bytes": 887371,
-      "sha256": "f58ab67a91746f2d2af84fd252ec89865aa2e412e1ae5e5bfca33b4afed008e6"
+      "bytes": 887392,
+      "sha256": "dd9f354b3058ec1799f52bff9fa1f5b7ba59b4a1a6d97989532d2d12bb21a353"
     },
     {
       "path": "survival_analysis/abridged_life_table.htm",
@@ -6425,5 +6425,5 @@
       "sha256": "10f5155b3fbf0d431bb8ad559e3b8103fcf3b355e001208dfacb2855b22936c9"
     }
   ],
-  "publicationSnapshotSha256": "32e70d66d9f85c96f4529f985e26af7c03d36d356d641e24df0ebdea4d777264"
+  "publicationSnapshotSha256": "d3bbdd7be519d06ead0c91e9c781877a93a48148e87e9789153281d5e5dccf3d"
 }

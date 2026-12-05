@@ -55,7 +55,9 @@ import Foundation
             pairedTest + "d <- before - after\nlower <- mean(d) - 1.96 * sd(d)\nd[] <- x\nupper <- mean(d) + 1.96 * sd(d)",
             pairedTest + "d <- before - after\nquote(\nmean(d) + c(-1, 1) * qnorm(0.975) * sd(d)\n)",
             pairedTest + "d <- before - after\nif (FALSE) {\nmean(d) + c(-1, 1) * qnorm(0.975) * sd(d)\n}",
-            pairedTest + "d <- before - after\nmean(d) + c(-1, 1) * qnorm(c(0.025, 0.975)) * sd(d)"
+            pairedTest + "d <- before - after\nmean(d) + c(-1, 1) * qnorm(c(0.025, 0.975)) * sd(d)",
+            pairedTest + "d <- before - after\nmean(d) + c(-1, 1) * qnorm(0.975) * sd(d)^2",
+            pairedTest + "d <- before - after\nmean(d) + c(-1, 1) * qnorm(0.975) * sd(d) + offset"
         ]
         for source in uncertainScripts {
             precondition(AIQuestionNotes.forScript(source:source,output:"").isEmpty, source)
@@ -65,8 +67,6 @@ import Foundation
             "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d) / sqrt(length(d))",
             "mean(d) + c(-1, 1) * qnorm(0.975) * stats::sd(d) / sqrt(length(d))",
             "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d) * sqrt(1 + 1/length(d))",
-            "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d)^2",
-            "mean(d) + c(-1, 1) * qnorm(0.975) * sd(d) + offset",
             "mean(d) + c(-1.96, 1.96) * sd(d) / sqrt(length(d))",
             "mean(d) + qt(c(0.025, 0.975), length(d) - 1) * sd(d) * sqrt(1 + 1/length(d))"
         ] {
@@ -84,6 +84,75 @@ import Foundation
         precondition(AIQuestionNotes.forScript(source:partialSource,output:"ate example\n99% Limits of agreement = -0.2 to 3.5",
                                               truncated:true,sourceEndsMidLine:true,outputStartsMidLine:true) == included)
         print("PASS: agreement in ordinary R scripts, ambiguous or truncated evidence, and intervals for the mean and a future pair")
+
+        // The line never says a paired script lacks agreement when the script shows any sign of a spread calculation
+        // (the same rule and the same answers as Windows 5.3.29).
+        let difference = "d <- before - after\n"
+        let limits = "loa <- mean(d) + c(-1, 1) * 1.96 * sd(d)\n"
+        for sign in [
+            "m <- mean(d); s <- sd(d)\nlower <- m - 1.96 * s\nupper <- m + 1.96 * s",
+            "lim <- mean(d, na.rm = TRUE) + c(-1, 1) * 1.96 * sd(d, na.rm = TRUE)",
+            "bias <- mean(d)\nlims <- bias + c(-1.96, 1.96) * sd(d)",
+            "lims <- mean(d) + c(-2, 2) * sd(d)",
+            "z <- qnorm(0.975)\nlims <- mean(d) + c(-1, 1) * z * sd(d)",
+            "half <- 1.96 * sd(d)\nlims <- c(mean(d) - half, mean(d) + half)",
+            "lims <- mean(d) + 1.96 * c(-1, 1) * sd(d)",
+            "m <- mean(d); s <- stats::sd(d)\nabline(h = m + c(-1.96, 0, 1.96) * s, lty = 2)",
+            "lims <- mean(d) + c(-1, 1) * 1.96 * sqrt(var(d))",
+            "ggplot(pairs, aes(m, d)) + geom_point() + geom_hline(yintercept = c(-10.9, 123.1))",
+            "abline(h = 0)",
+            "sw <- sd(d) / sqrt(2)\nrc <- 1.96 * sqrt(2) * sw",
+            "x <- sd(d) * sqrt( 2.0 )",
+            "sw <- sd(d) / sqrt(2e0)",
+            "sw <- sd(d) / sqrt(2L)",
+            "sd(before); sd(after)",
+            "bland2altman(before, after)",
+            "# Bland  -  Altman left out"
+        ] {
+            precondition(AIQuestionNotes.forScript(source:pairedTest + difference + sign,output:"").isEmpty, sign)
+        }
+        // Limits that may not run, or that are taken from a difference changed since, prove nothing; with their sd() they give no line.
+        for above in [
+            "if (FALSE)\n", "show_limits <- FALSE\nif (show_limits)\n", "f <- function(d)\n", "if (x) {\n  y <- 1\n} else\n",
+            "for (i in 1:2)\n", "f <- \\(d)\n", "if (a &&\n    b)\n", "if (FALSE)\n# not run\n", "repeat\n", "half <- 0.5 *\n", "d |>\n",
+            "if (logs) {\n  d <- log(before) - log(after)\n}\n", "if (x) {\n  d <- before\n}\n", "if (x) { d <- before }\n", "if (x)\n{ d <- before\n}\n",
+            "value <- if (TRUE) { d <- before }\n"
+        ] {
+            precondition(AIQuestionNotes.forScript(source:pairedTest + difference + above + limits,output:"").isEmpty, above)
+        }
+        // A finished statement above the limits changes nothing, whatever it ends in.
+        for above in [
+            "print(summary(d))\n", "if (x) y <- 1\n", "if (x) print(1)\n", "y <- if (x) 1 else 2\n", "\n\n   \n", "ttl <- \"Differences\"\n",
+            "lab <- 'pair #'\n", "x <- 1  # note\n", "x <- `my var`\n", "plot((before + after) / 2, d,\n     xlab = \"Mean\")\n",
+            "f <- function(x) {\n  x + 1\n}\n", "if (x) { y <- 1 }\n", "f <- function(v) { m <- mean(v); m }\n"
+        ] {
+            let source = pairedTest + difference + above + limits
+            precondition(AIQuestionNotes.forScript(source:source,output:"") == included, above)
+            precondition(AIQuestionNotes.forScript(source:source.replacingOccurrences(of:"\n",with:"\r\n"),output:"") == included, above)
+        }
+        precondition(AIQuestionNotes.forScript(source:pairedTest + difference + "loa <-\n  mean(d) + c(-1, 1) * 1.96 * sd(d)\n",output:"") == included)
+        precondition(AIQuestionNotes.forScript(source:pairedTest + difference + "value <- if (TRUE) { z <- before }\n" + limits,output:"") == included)
+        // The assignment of the difference is held to the same test as the limits: under an open header, or continuing
+        // the line above, it does not establish the pair; straight after ";" it is a statement of its own.
+        for binding in ["if (FALSE)\n  d <- before - after\n", "for (i in 1:3)\n  # each\n  d <- before - after\n",
+                        "if (x) y <- 1 else\n  d <- before - after\n", "z <- 2 *\nd <- before - after\n"] {
+            let source = pairedTest + "d <- before\n" + binding + limits
+            precondition(AIQuestionNotes.forScript(source:source,output:"").isEmpty, binding)
+            precondition(AIQuestionNotes.forScript(source:source.replacingOccurrences(of:"\n",with:"\r\n"),output:"").isEmpty, binding)
+        }
+        precondition(AIQuestionNotes.forScript(source:pairedTest + "d <- before\nif (FALSE) y <- 1; d <- before - after\n" + limits,output:"") == included)
+        precondition(AIQuestionNotes.forScript(source:pairedTest + "cat('differences')\nd <- before - after\n" + limits,output:"") == included)
+        // With no sign of a spread calculation the script is still said not to include agreement. The last case is an
+        // accepted limit of the rule: a standard deviation made by hand is not seen.
+        for plain in [
+            "summary(d)", "boxplot(d)\nhist(d)\nmean(d)", "se <- sd(d) / sqrt(length(d))", "n <- length(d)\nse <- sd(d) / sqrt(n)",
+            "pred <- mean(d) + c(-1, 1) * qt(0.975, n - 1) * sd(d) * sqrt(1 + 1/n)", "cat(\"sd(d) is not used here\\n\")",
+            "s <- sqrt(sum((d - mean(d))^2) / (length(d) - 1))\nlims <- mean(d) + c(-1, 1) * 1.96 * s"
+        ] {
+            precondition(AIQuestionNotes.forScript(source:pairedTest + difference + plain,output:"") == notIncluded, plain)
+        }
+        precondition(AIQuestionNotes.forScript(source:"# compare the two readings\nwilcox.test(before, after, paired = TRUE)\n",output:"") == notIncluded)
+        print("PASS: no agreement line for a paired script with a sign of a spread calculation or limits that may not run; finished code above the limits changes nothing")
     }
 
     static func checkReportSources() throws {

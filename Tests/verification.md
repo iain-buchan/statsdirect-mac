@@ -3084,10 +3084,13 @@ The rehearsal on Windows source e6a147fc verified 879 engine inputs, all 21 upst
   - The check is read-only. It queried NuGet (with its vulnerability feed), the .NET release metadata, npm (with its advisories), PyPI, GitHub and CRAN directly. The script is kept with the release logs.
   - .NET. The app is built with SDK 10.0.404 and carries runtime 10.0.15; it carried 10.0.12, and 10.0.13 to 10.0.15 are security releases. Roslyn (`Microsoft.CodeAnalysis.CSharp` and `.VisualBasic`) moves from 5.9.0 to 5.12.0, and `System.Drawing.Common` from 10.0.0 to 10.0.15, as on Windows.
   - The Excel stack, Mac only:
-    - NPOI 2.7.4 → 2.7.6, after the licence and dependency review that `Docs/cross-platform-acceptance-2026-10-12.md` asks for; the review is recorded there. 2.7.6 removed `POIFSFileSystem.HasPOIFSHeader`, so `FullEngine/WorkbookImport.cs` compares the eight-byte OLE2 signature itself. The times-of-day assertions on the legacy `.xls` in `Tests/test_excel_compatibility.py` depend on that path, and they pass.
+    - NPOI 2.7.4 → 2.8.1. The second commit took 2.7.6, after the licence and dependency review that `Docs/cross-platform-acceptance-2026-10-12.md` asks for; the third took 2.8.1 on Iain's acceptance of its licence (below). Both are recorded there. 2.7.6 removed `POIFSFileSystem.HasPOIFSHeader`, so `FullEngine/WorkbookImport.cs` compares the eight-byte OLE2 signature itself. The times-of-day assertions on the legacy `.xls` in `Tests/test_excel_compatibility.py` depend on that path, and they pass.
     - `Microsoft.IO.RecyclableMemoryStream` 3.0.1 → 4.0.1 (no API NPOI uses changed) and `BouncyCastle.Cryptography` 2.6.2 → 2.7.0.
-    - ClosedXML's own dependencies are pinned at their newest releases within its ranges, under the same licences: `DocumentFormat.OpenXml` and its Framework 3.1.1 → 3.5.1, `System.IO.Packaging` 8.0.1 → 10.0.15, `ExcelNumberFormat` 1.1.0 → 1.2.0, `SixLabors.Fonts` 1.0.0 → 1.0.1.
-    - The notices: the three `Content/Licenses` files are renamed for their new versions, and BouncyCastle 2.7.0's text adds an MIT heading and the year 2026. `Content/EXCEL-THIRD-PARTY-LICENSES.txt` names the new versions and their source commits; their licence texts are unchanged.
+    - ClosedXML's own dependencies are pinned at their newest releases within its ranges: `DocumentFormat.OpenXml` and its Framework 3.1.1 → 3.5.1, `System.IO.Packaging` 8.0.1 → 10.0.15 and `ExcelNumberFormat` 1.1.0 → 1.2.0, under the same licences, and `SixLabors.Fonts` 1.0.0 → 2.1.3 (below).
+    - Licences Iain accepted, in a third commit. He typed in the Mac session on 5 December: "I have viewed and accept the licenses for NPOI 2.8 and SixLabors.Fonts 2".
+      - NPOI 2.8.1: its NuGet binaries carry the OSMF EULA beside the Apache-2.0 source licence, and `AcceptNPOIOSMFLicense` in the project file records his acceptance. 2.8 replaced the SixLabors libraries in NPOI's own dependencies with SkiaSharp. Neither is shipped, and the BIFF8 writer and number reader use neither.
+      - SixLabors.Fonts 2.1.3, which only ClosedXML uses: the Six Labors Split License licenses it to open source software such as StatsDirect under Apache-2.0. 2.2.0 and later stop the build without a Six Labors licence key, so the pin is 2.1.3, the last 2.x release without that check.
+    - The notices: the three `Content/Licenses` files are renamed for their new versions. BouncyCastle 2.7.0's text adds an MIT heading and the year 2026, and NPOI 2.8.1's notice adds the OSMF EULA after the unchanged Apache-2.0 text. `Content/EXCEL-THIRD-PARTY-LICENSES.txt` names the new versions and their source commits. Its SixLabors.Fonts entry names the Split License and keeps the Apache-2.0 text that licence grants; the other licence texts are unchanged.
   - The R installer moves from R 4.6.1 to 4.6.2 (CRAN, 29 October 2026; Windows moved on 31 October). The download matched CRAN's published SHA-1. It is signed by "Developer ID Installer: Simon Urbanek (VZLD955F6P)" and notarised. Its SHA-256 is pinned in `Sources/RInstallation.swift`, and `Tests/r-installation-test.swift --fetch` passed on a real download.
   - Web packages:
     - Grid, Mac only: lodash 4.17.21 → 4.18.1 (GHSA-r5fr-rjxr-66jc, high, and GHSA-xxjr-mmjv-4gpg); esbuild 0.25.10 → 0.28.2; @types/react 18.3.24 → 18.3.32; TypeScript 5.9.2 → 7.0.2, which nothing runs (esbuild strips the types). Also a pnpm override of minimatch to 11.0.10, for GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4. Minimatch reaches Grid at build time only, through the grid's CSS library, and is not in the bundles.
@@ -3102,11 +3105,11 @@ The rehearsal on Windows source e6a147fc verified 879 engine inputs, all 21 upst
     - React 19, @types/react 19 and marked 18 in Grid and Learning: the grid library's newest release (glide 6.0.3) accepts only React 18 and marked 4.
     - pnpm 12, emf-converter 5 and marked 18 in the report editor: new major versions of packages shared with Windows.
     - Node 26 in CI: it no longer includes corepack, a separate change for the next pair.
-    - NPOI 2.8 (the OSMF EULA) and SixLabors.Fonts 2.x (a split licence): licence changes that need Iain's review.
+    - SixLabors.Fonts 2.2.0 and later: 2.2.0 needs a Six Labors licence key in every build, and 3.x is outside ClosedXML 0.105.1's range.
     - .NET 11 packages.
     - OpenAI's Codex app-server 0.174.0 (0.157.1 is pinned, and no advisory covers it): it waits for Iain's decision, for both platforms together.
     - Learning's DOMPurify 3.5.1 and KaTeX 0.19.1: they come with learning-v1.1.12.
-- Checks before the one full GitHub Actions run, all on the second commit's tree, with their results in the pull request:
+- Checks before the one full GitHub Actions run, all on the third commit's tree, with their results in the pull request:
   - the build and its bundle checks, `test.sh`, the CI's Excel and data file tests, the help and tutor import checks, the update checks and `Scripts/test-tutor-protocol.sh`;
   - the worksheet, report and script AI suites, with both app data folders compared before and after;
   - live ChatGPT on this build with the public Example workbook (PEFR):

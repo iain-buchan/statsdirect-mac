@@ -13,6 +13,8 @@
     <DebugType>embedded</DebugType>
     <PathMap>$(MSBuildProjectDirectory)/Upstream/StatsDirectUI=StatsDirectUI,$(MSBuildProjectDirectory)=FullEngine</PathMap>
     <EnableSourceLink>false</EnableSourceLink>
+    <!-- Iain accepted NPOI's OSMF EULA on 5 December 2026 ("I have viewed and accept the licenses for NPOI 2.8 and SixLabors.Fonts 2"). -->
+    <AcceptNPOIOSMFLicense>true</AcceptNPOIOSMFLicense>
   </PropertyGroup>
   <Target Name="RequireEngineSubmodule" BeforeTargets="PrepareForBuild">
     <Error Condition="!Exists('$(SourceRoot)/UI/OperationTestHost.cs')" Text="Engine source is missing. Run: git submodule update --init --recursive" />
@@ -31,15 +33,20 @@
     <PackageReference Include="System.Drawing.Common" Version="10.0.15" />
     <PackageReference Include="ClosedXML" Version="0.105.1" />
     <PackageReference Include="ClosedXML.Parser" Version="2.0.0" />
-    <!-- ClosedXML's own dependencies, raised within its ranges to their newest releases under the same licences. -->
+    <!-- ClosedXML's own dependencies, raised within its ranges to their newest releases. SixLabors.Fonts 2 is under the Six Labors
+         Split License, which licenses it to open source software such as StatsDirect under Apache-2.0; Iain accepted that licence on
+         5 December 2026. Fonts 2.2.0 and later stop the build without a Six Labors licence key, so this is the last 2.x release without
+         that check; 3.x is outside ClosedXML 0.105.1's range. -->
     <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
     <PackageReference Include="System.IO.Packaging" Version="10.0.15" />
     <PackageReference Include="ExcelNumberFormat" Version="1.2.0" />
-    <PackageReference Include="SixLabors.Fonts" Version="1.0.1" />
-    <!-- BIFF8 data writer only. Do not ship the OOXML/image/XML-signature import stack.
-         Download the Apache-2.0 core assembly, then declare its writer dependencies explicitly. -->
-    <PackageDownload Include="NPOI" Version="[2.7.6]" />
-    <Reference Include="NPOI.Core"><HintPath>$(NuGetPackageRoot)/npoi/2.7.6/lib/net8.0/NPOI.Core.dll</HintPath></Reference>
+    <PackageReference Include="SixLabors.Fonts" Version="2.1.3" />
+    <!-- The BIFF8 data writer and number reader only. Do not ship the OOXML/image/XML-signature stack.
+         Download the core assembly, then declare its writer dependencies explicitly. NPOI's source is Apache-2.0; its NuGet binaries
+         from 2.8 are under the OSMF EULA, which Iain accepted on 5 December 2026. A downloaded package's build file is not imported,
+         so AcceptNPOIOSMFLicense above only records that acceptance. -->
+    <PackageDownload Include="NPOI" Version="[2.8.1]" />
+    <Reference Include="NPOI.Core"><HintPath>$(NuGetPackageRoot)/npoi/2.8.1/lib/net10.0/NPOI.Core.dll</HintPath></Reference>
     <PackageReference Include="Enums.NET" Version="5.0.0" />
     <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" Version="4.0.1" />
     <PackageReference Include="SharpZipLib" Version="1.4.2" />

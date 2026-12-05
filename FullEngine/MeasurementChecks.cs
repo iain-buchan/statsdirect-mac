@@ -39,7 +39,7 @@ public static class MeasurementChecks {
             var previous = CultureInfo.CurrentCulture;
             try {
                 CultureInfo.CurrentCulture = Culture(request);
-                // The decision as Windows' ReadSelection leaves it (ScriptAIPane.WorksheetAnalysis.cs:85-92), from what the grid read;
+                // The decision as Windows' ReadSelection leaves it (ScriptAIPane.WorksheetAnalysis.cs:159-166), from what the grid read;
                 // unread when the grid could not read the selection.
                 var decision = new IntervalDecision(design == "paired");
                 if (request.TryGetProperty("read", out var read) && read.ValueKind != JsonValueKind.Null) {
@@ -56,7 +56,7 @@ public static class MeasurementChecks {
                 // the verdict on normality and the plot advice.
                 var card = new IntervalCard(decision.Kind, decision).Display();
                 // For the branch buttons: the method and advice of each branch, and the feedback for a branch that contradicts the
-                // counts shown (Windows refuses that branch, never non-normal: ChooseWorksheetAction, :484-488).
+                // counts shown (Windows refuses that branch, never non-normal: ChooseWorksheetAction, :652-656).
                 card["methods"] = ByBranch(decision.Method);
                 card["advice"] = ByBranch(decision.Advice);
                 card["conflict"] = decision.ShownLargeSample is bool large ? decision.Conflict(large) : null;
@@ -130,12 +130,12 @@ public static class MeasurementChecks {
     [UnmanagedCallersOnly]
     public static void Free(IntPtr result) => Marshal.FreeCoTaskMem(result);
 
-    // Windows' WorksheetAction for an interval card, as far as its Display (ScriptAIPane.WorksheetAnalysis.cs:219-254) shows the
+    // Windows' WorksheetAction for an interval card, as far as its Display (ScriptAIPane.WorksheetAnalysis.cs:293-328) shows the
     // decision; the Mac pane keeps the card's token and feedback itself.
     sealed record IntervalCard(string Kind, IntervalDecision Interval) {
         internal JsonObject Display() {
             var card = new JsonObject { ["kind"] = Kind };
-            // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:232-238
+            // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:306-312
             Interval?.AddDetails(card);
             if (Kind == "paired-interval" && Interval?.Pairs is { } pairs)
             {
@@ -148,9 +148,9 @@ public static class MeasurementChecks {
         }
     }
 
-    // The decision behind an interval card, as the Windows pane keeps it, without ReadSelection (:85-92), which reads the Windows
+    // The decision behind an interval card, as the Windows pane keeps it, without ReadSelection (:159-166), which reads the Windows
     // grid; Execute builds the decision from the request instead.
-    // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:55-83
+    // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:129-157
     private sealed record IntervalDecision(bool Paired, PairedDifferenceDiagnostics Pairs = null,
         IndependentSampleDiagnostics Columns = null, bool SeparateSamples = false)
     {
@@ -182,7 +182,7 @@ public static class MeasurementChecks {
             : null;
         // windows-copy end
 
-        // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:94-209
+        // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:168-283
         internal string Method(string branch) => (Paired, branch) switch
         {
             (true, "non-normal") => "Wilcoxon",

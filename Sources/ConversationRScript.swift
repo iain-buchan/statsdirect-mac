@@ -82,7 +82,16 @@ enum ConversationRScript {
     /// The completed fenced blocks of a reply, in order. A block with no closing fence is not returned:
     /// an unfinished streamed block is never offered as complete code.
     static func readBlocks(_ markdown: String) -> [CodeBlock] {
-        let original = markdown.replacingOccurrences(of:"\r\n",with:"\n").replacingOccurrences(of:"\r",with:"\n").components(separatedBy:"\n").map { Units($0.utf16) }
+        // Lines end at CR LF, CR or LF, found unit by unit as the reference finds them. Foundation's own replacing and
+        // splitting compare characters, so they missed a line break that a combining mark follows.
+        let units = Array(markdown.utf16)
+        var original: [Units] = [[]], k = 0
+        while k < units.count {
+            let unit = units[k]; k += 1
+            guard unit == 13 || unit == 10 else { original[original.count - 1].append(unit); continue }
+            if unit == 13 && k < units.count && units[k] == 10 { k += 1 }
+            original.append([])
+        }
         let lines = original.map(expandTabs)
         var blocks: [CodeBlock] = [], i = 0
         while i < lines.count {
@@ -109,16 +118,32 @@ enum ConversationRScript {
         }
         return blocks
     }
-    /// Which block a click means. `position` is the block's place among the page's buttons (among R blocks when
-    /// `rOnly`, among all blocks otherwise) and `shown` is the code text the page sent with the click. Returns the
-    /// index in that same list, or -1. The block at the position wins when its shown text is the page's text;
-    /// otherwise the first block with that text; otherwise there is no match, and no other block is used.
-    static func findBlock(_ blocks: [CodeBlock], position: Int, shown: String, rOnly: Bool = true) -> Int {
+    /// Which block a click means: an index into this reader's list (its R blocks when `rOnly`, else all its blocks), or
+    /// -1 for none, when the caller shows `unmatchedNotice` and uses no other block. `shown` is the clicked block's code
+    /// as the page shows it.
+    ///
+    /// Open in R and Run (`rOnly`): `position` is the block's place among the message's R blocks on the page, and
+    /// `before` is the code the page shows in each of the message's R blocks before it, in order (learning-v1.1.13).
+    /// The R block at `position` is used only when it shows `shown` and each R block before it shows the code at the
+    /// same place in `before`, so that the code opened, and the code the script takes from that reply, is the code the
+    /// page showed. A page that sends no `before` is matched by position and text alone. The text is never looked for
+    /// elsewhere in the reply: with that fallback, a block the page cut short could open a script without the code
+    /// between an earlier copy of its text and itself (HOST-CONTRACT.md, Code blocks).
+    ///
+    /// Copy (not `rOnly`): by text alone, with no position: the first block with that text, when every block with that
+    /// text holds the same code of its own, so that which of them is copied cannot matter.
+    static func findBlock(_ blocks: [CodeBlock], position: Int, shown: String, rOnly: Bool = true, before: [String]? = nil) -> Int {
         let list = rOnly ? blocks.filter(\.r) : blocks
         // Unit for unit, as the reference compares them; Swift's own == would also accept canonically equivalent text.
-        let wanted = Array(shown.utf16)
-        if list.indices.contains(position) && list[position].shown.utf16.elementsEqual(wanted) { return position }
-        return list.firstIndex { $0.shown.utf16.elementsEqual(wanted) } ?? -1
+        func same(_ a: String, _ b: String) -> Bool { a.utf16.elementsEqual(b.utf16) }
+        if !rOnly {
+            guard let first = list.firstIndex(where: { same($0.shown, shown) }) else { return -1 }
+            return list.allSatisfy { !same($0.shown, shown) || same($0.text, list[first].text) } ? first : -1
+        }
+        guard list.indices.contains(position), same(list[position].shown, shown) else { return -1 }
+        guard let before else { return position }
+        guard before.count == position else { return -1 }
+        return zip(list, before).allSatisfy { same($0.shown, $1) } ? position : -1
     }
     static func build(_ messages: [[String:String]], messageIndex: Int, blockIndex: Int = -1,
                       currentReplyOnly: Bool = false) throws -> String {

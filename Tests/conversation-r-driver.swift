@@ -85,18 +85,41 @@ import Foundation
             let read=ConversationRScript.readBlocks(item["markdown"] as! String).map { ($0.r,units($0.shown),units($0.text)) }
             if read.count != expected.count || zip(read,expected).contains(where:{ $0.0 != $1.0 || $0.1 != $1.1 || $0.2 != $1.2 }) { wrong.append(item["name"] as! String) }
         }
-        try check(cases.count>=36 && wrong.isEmpty,"the reader returns the shared examples' blocks for all \(cases.count) replies" + (wrong.isEmpty ? "" : "; wrong: " + wrong.joined(separator:" | ")))
+        try check(cases.count>=55 && wrong.isEmpty,"the reader returns the shared examples' blocks for all \(cases.count) replies" + (wrong.isEmpty ? "" : "; wrong: " + wrong.joined(separator:" | ")))
         wrong=[]
         for item in clicks {
             let reply=cases.first { $0["name"] as? String == item["case"] as? String }!["markdown"] as! String
-            let found=ConversationRScript.findBlock(ConversationRScript.readBlocks(reply),position:item["position"] as! Int,shown:item["shown"] as! String,rOnly:item["rOnly"] as! Bool)
+            // "before" is what the page sends with an Open in R click from learning-v1.1.13: the code of the R blocks before it.
+            let found=ConversationRScript.findBlock(ConversationRScript.readBlocks(reply),position:item["position"] as! Int,shown:item["shown"] as! String,
+                                                    rOnly:item["rOnly"] as! Bool,before:item["before"] as? [String])
             if found != item["expect"] as! Int { wrong.append(item["name"] as! String) }
         }
-        try check(clicks.count>=9 && wrong.isEmpty,"a click is matched to a block as the shared examples say for all \(clicks.count) clicks" + (wrong.isEmpty ? "" : "; wrong: " + wrong.joined(separator:" | ")))
+        try check(clicks.count>=28 && clicks.contains { $0["before"] != nil } && wrong.isEmpty,
+                  "a click is matched to a block as the shared examples say for all \(clicks.count) clicks" + (wrong.isEmpty ? "" : "; wrong: " + wrong.joined(separator:" | ")))
         let tabbed=ConversationRScript.readBlocks("```r\nf <- function(x) {\n\tx + 1\n}\n```")
         try check(tabbed.count==1 && tabbed[0].shown=="f <- function(x) {\n    x + 1\n}" && tabbed[0].text=="f <- function(x) {\n\tx + 1\n}"
                   && ConversationRScript.blocks("```r\nf <- function(x) {\n\tx + 1\n}\n```").map(\.code)==[tabbed[0].text],
                   "a Tab-indented line is matched as the page shows it, four spaces, and opened or copied with its tab")
+        // A `before` must hold exactly the R blocks before the clicked one; zip alone would compare only the shorter list.
+        let repeated=ConversationRScript.readBlocks("```r\nx <- c(1, 2, 3)\n```\n\n```r\nmean(x)\n```\n\n```r\nx <- c(4, 5, 6)\n```\n\n```r\nmean(x)\n```")
+        let exact=ConversationRScript.findBlock(repeated,position:3,shown:"mean(x)",before:["x <- c(1, 2, 3)","mean(x)","x <- c(4, 5, 6)"])
+        let tooFew=ConversationRScript.findBlock(repeated,position:3,shown:"mean(x)",before:["x <- c(1, 2, 3)","mean(x)"])
+        let tooMany=ConversationRScript.findBlock(repeated,position:3,shown:"mean(x)",before:["x <- c(1, 2, 3)","mean(x)","x <- c(4, 5, 6)","mean(x)"])
+        try check(exact==3 && tooFew == -1 && tooMany == -1,"a click whose `before` has fewer or more entries than R blocks before it matches no block")
+        // Line breaks are found unit by unit, as the reference finds them, even when a combining mark follows one. Replies the
+        // Learning page saves come back as Foundation-backed strings, which Foundation's own splitting also missed after LF.
+        let accent="Two steps:\n\n```r\nx <- c(1, 2, 3)\n```\n\u{301} (a line that begins with a combining accent)\n\n```r\nmean(x)\n```"
+        let carriage="```r\r\u{301}x <- 1\r```\r\n\u{301}y\r\n```r\r\ny <- 2\r\n```"
+        let bridged=try JSONSerialization.jsonObject(with:JSONSerialization.data(withJSONObject:[accent,carriage])) as! [String]
+        let expectedR=[["x <- c(1, 2, 3)","mean(x)"],["\u{301}x <- 1","y <- 2"],["x <- c(1, 2, 3)","mean(x)"],["\u{301}x <- 1","y <- 2"]]
+        var marks: [String]=[]
+        for (index,reply) in [accent,carriage,bridged[0],bridged[1]].enumerated() {
+            let read=ConversationRScript.readBlocks(reply)
+            let shown=read.filter(\.r).map { units($0.shown) }
+            if read.count != 2 || shown != expectedR[index].map(units) { marks.append("reply \(index+1): "+read.map(\.shown).debugDescription) }
+        }
+        try check(marks.isEmpty,"a line break that a combining mark follows ends its line, in Swift and Foundation strings, as the reference reads it"
+                  + (marks.isEmpty ? "" : "; read " + marks.joined(separator:" | ")))
         let replayMessages=[["role":"assistant","text":orderedReply]]
         let second=try ConversationRScript.build(replayMessages,messageIndex:0,blockIndex:1)
         try check(second.contains("first_value <- 2") && second.contains("second_value <- first_value + 3") && !second.contains("third_value <-"),

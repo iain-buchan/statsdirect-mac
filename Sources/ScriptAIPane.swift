@@ -57,8 +57,11 @@ import WebKit
 
     init(viewer: Viewer) {
         self.viewer=viewer;transcript=AIConversationView(root:viewer.root);super.init()
-        transcript.openR = { [weak self] generation,id,index,shown in self?.openCode(generation:generation,messageID:id,blockIndex:index,shown:shown) }
-        transcript.runR = { [weak self] generation,id,index,shown in self?.runCode(generation:generation,messageID:id,blockIndex:index,shown:shown) }
+        transcript.openR = { [weak self] generation,id,index,shown,before in self?.openCode(generation:generation,messageID:id,blockIndex:index,shown:shown,before:before) }
+        transcript.runR = { [weak self] generation,id,index,shown,before in self?.runCode(generation:generation,messageID:id,blockIndex:index,shown:shown,before:before) }
+        transcript.unmatched = { [weak self] generation in
+            if let self, self.conversation?.generation==generation { self.showNotice(ConversationRScript.unmatchedNotice) }
+        }
         transcript.copyCode = { [weak self] generation,id,code in self?.copyCode(generation:generation,messageID:id,code:code) ?? false }
         heading.font = .systemFont(ofSize:13,weight:.semibold)
         heading.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
@@ -358,14 +361,15 @@ import WebKit
         let limited=String(code.utf16.prefix(100000)) ?? String(code.utf16.prefix(99999)) ?? ""
         NSPasteboard.general.clearContents();NSPasteboard.general.setString(limited,forType:.string)
     }
-    /// `shown` is the clicked block's code as the page shows it. With it, the block opened is the one this pane reads
-    /// at that place with that text, or the first with that text, and never another (ConversationRScript.findBlock).
-    func openCode(generation: String,messageID: String,blockIndex: Int = -1,shown: String? = nil) {
+    /// `shown` is the clicked block's code as the page shows it, and `before` the code the page shows in each R block
+    /// before it. With them, the block opened is the one this pane reads at that place, when it shows that text and the
+    /// R blocks before it show `before`; otherwise none (ConversationRScript.findBlock).
+    func openCode(generation: String,messageID: String,blockIndex: Int = -1,shown: String? = nil,before: [String]? = nil) {
         guard let chat=conversation, chat.generation==generation else { return }
         guard let index=chat.messages.firstIndex(where:{$0["id"]==messageID}) else { showNotice("Wait for the reply to finish before opening its R code.");return }
         var block=blockIndex
         if let shown {
-            block=ConversationRScript.findBlock(ConversationRScript.readBlocks(chat.messages[index]["text"] ?? ""),position:blockIndex,shown:shown)
+            block=ConversationRScript.findBlock(ConversationRScript.readBlocks(chat.messages[index]["text"] ?? ""),position:blockIndex,shown:shown,before:before)
             guard block>=0 else { showNotice(ConversationRScript.unmatchedNotice);return }
         }
         do {
@@ -374,7 +378,7 @@ import WebKit
             viewer.status.stringValue="Review the source, earlier examples and suggested R code before choosing Run"
         } catch { showNotice(error.localizedDescription) }
     }
-    func runCode(generation: String, messageID: String, blockIndex: Int = -1, shown: String? = nil) {
+    func runCode(generation: String, messageID: String, blockIndex: Int = -1, shown: String? = nil, before: [String]? = nil) {
         guard visible, !TutorPolicy.disabled, viewer.window.attachedSheet == nil,
               let chat=conversation, chat.generation==generation, let doc=sourceDocument, viewer.active === doc,
               let pane=doc.rConsolePane else { return }
@@ -389,7 +393,7 @@ import WebKit
         guard session.state=="ready" else { showNotice("Wait for R’s input prompt before running the suggestion.");return }
         var block=blockIndex
         if let shown {
-            block=ConversationRScript.findBlock(ConversationRScript.readBlocks(chat.messages[index]["text"] ?? ""),position:blockIndex,shown:shown)
+            block=ConversationRScript.findBlock(ConversationRScript.readBlocks(chat.messages[index]["text"] ?? ""),position:blockIndex,shown:shown,before:before)
             guard block>=0 else { showNotice(ConversationRScript.unmatchedNotice);return }
         }
         do {
@@ -401,8 +405,8 @@ import WebKit
         } catch { showNotice(error.localizedDescription) }
     }
     /// Copy on a block of the conversation: the page sends the code as it shows it, and what is copied is this pane's
-    /// own reading of that block, with the reply's own tabs. Answers whether anything was copied; when the block
-    /// cannot be matched it says so and copies nothing.
+    /// own reading of a block that shows it, with the reply's own tabs, when every block that shows it holds the same
+    /// code. Answers whether anything was copied; when the block cannot be matched it says so and copies nothing.
     private func copyCode(generation: String,messageID: String,code: String) -> Bool {
         guard let chat=conversation,chat.generation==generation,code.utf8.count<=200000,
               let row=chat.messages.first(where:{$0["id"]==messageID}) else { return false }

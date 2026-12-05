@@ -571,6 +571,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private var width: CGFloat = 460
 
     private var conversation: Conversation? { workbookID.flatMap { conversations[$0] } }
+    /// The shown conversation's generation, which each click on its page carries.
+    var conversationGeneration: String? { conversation?.generation }
     private var workbook: Document? { viewer.documents.first { $0.id == workbookID && $0.kind == "grid" } }
     var isBusy: Bool { task != nil }
     var isFocused: Bool {
@@ -833,8 +835,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         stopButton.target = self; stopButton.action = #selector(stop)
         chooseMethod.target = self; chooseMethod.action = #selector(chooseLocalMethod)
         helpChoose.target = self; helpChoose.action = #selector(askForGuidance)
-        transcript.openR = { [weak self] generation, message, block, shown in
-            self?.openReply(generation, message, block, shown)
+        transcript.openR = { [weak self] generation, message, block, shown, before in
+            self?.openReply(generation, message, block, shown, before)
+        }
+        transcript.unmatched = { [weak self] generation in
+            if let self, self.conversation?.generation == generation { self.showNotice(ConversationRScript.unmatchedNotice) }
         }
         transcript.copyCode = { [weak self] generation, message, code in
             self?.copyReply(generation, message, code) ?? false
@@ -2611,13 +2616,13 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         return false
     }
 
-    private func openReply(_ generation: String, _ messageID: String, _ blockIndex: Int, _ shown: String?) {
+    private func openReply(_ generation: String, _ messageID: String, _ blockIndex: Int, _ shown: String?, _ before: [String]?) {
         guard !TutorPolicy.disabled, !isBusy, let chat = conversation, chat.generation == generation,
               let index = chat.messages.firstIndex(where: { $0["id"] == messageID && $0["role"] == "assistant" && $0["incomplete"] != "true" }) else { return }
         guard chat.messages[index]["unavailableRInputs"] != "true" else { return }
         var block = blockIndex
         if let shown {
-            block = ConversationRScript.findBlock(ConversationRScript.readBlocks(chat.messages[index]["text"] ?? ""), position: blockIndex, shown: shown)
+            block = ConversationRScript.findBlock(ConversationRScript.readBlocks(chat.messages[index]["text"] ?? ""), position: blockIndex, shown: shown, before: before)
             guard block >= 0 else { showNotice(ConversationRScript.unmatchedNotice); return }
         }
         do {
@@ -2632,7 +2637,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
               let row = chat.messages.first(where: { $0["id"] == messageID && $0["role"] == "assistant" && $0["incomplete"] != "true" }) else { return false }
         let blocks = ConversationRScript.readBlocks(row["text"] ?? "")
         let index = ConversationRScript.findBlock(blocks, position: -1, shown: shown, rOnly: false)
-        guard index >= 0 else { return false }
+        // Copies nothing and says so, as the Script AI pane does (HOST-CONTRACT.md, Code blocks).
+        guard index >= 0 else { showNotice(ConversationRScript.unmatchedNotice); return false }
         NSPasteboard.general.clearContents()
         return NSPasteboard.general.setString(blocks[index].text, forType: .string)
     }

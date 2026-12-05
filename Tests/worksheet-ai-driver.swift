@@ -1837,11 +1837,68 @@ extension WorksheetAIHarness {
         return (first, second)
     }
 
+    /// Copy and Open in R use only the block this pane reads in the saved reply (HOST-CONTRACT.md, Code blocks). A click that
+    /// does not carry the code before the block, or one on a block the page shows with other code, copies or opens nothing
+    /// and says so.
+    func unmatchedSuggestedCode() async throws {
+        let web: WKWebView = pane.transcript.web, tabs = viewer.documents.count, block = "document.querySelector('details[data-r-block]')"
+        guard let messageID = try await web.evaluateJavaScript("\(block).closest('[data-message-id]').dataset.messageId") as? String,
+              let code = try await web.evaluateJavaScript("\(block).querySelector('code').textContent") as? String,
+              let generation = pane.conversationGeneration else { throw ChatGPTTutor.Failure(message: "No Suggested R code to click") }
+        // Posted as the page posts Open in R on the reply's first R block, with a `before` that has an entry too many, then
+        // with one that is not a list.
+        for before in [[code] as Any, NSNull()] {
+            let click: [String: Any] = ["action": "openR", "generation": generation, "messageID": messageID, "blockIndex": 0, "before": before, "code": code]
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: click), as: UTF8.self)
+            pane.showNotice("")
+            _ = try await web.evaluateJavaScript("window.webkit.messageHandlers.statsDirectAI.postMessage(\(json)); true")
+            try await wait("Open in R with `before` \(before) did not say it could not match the block") {
+                label("worksheet-ai-notice") == ConversationRScript.unmatchedNotice
+            }
+            try await Task.sleep(nanoseconds: 300_000_000)
+            try check(viewer.documents.count == tabs,
+                      "Open in R on Suggested R code whose `before` is \(before is NSNull ? "not a list" : "not the R code before it") opens nothing and says so")
+        }
+        let board = NSPasteboard.general
+        let saved = board.pasteboardItems?.map { item in
+            item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) { $0[$1] = item.data(forType: $1) }
+        } ?? []
+        defer {
+            board.clearContents()
+            board.writeObjects(saved.map { data in let item = NSPasteboardItem(); for (type, value) in data { item.setData(value, forType: type) }; return item })
+        }
+        board.clearContents(); board.setString("unchanged", forType: .string)
+        pane.showNotice("")
+        // The page shows the block with a line that the saved reply does not have.
+        func clickChanged(_ button: String) -> String {
+            """
+            (()=>{const b=\(block),c=b.querySelector('code');b.open=true;
+            if(!c.textContent.endsWith('changed_on_the_page <- TRUE'))c.textContent+='\\nchanged_on_the_page <- TRUE';
+            b.querySelector('[data-code=\(button)]').click();return true})()
+            """
+        }
+        _ = try await web.evaluateJavaScript(clickChanged("copy"))
+        try await wait("Copy on a block the pane cannot match did not say so") { label("worksheet-ai-notice") == ConversationRScript.unmatchedNotice }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let copyLabel = try await web.evaluateJavaScript("\(block).querySelector('[data-code=copy]').textContent") as? String
+        try check(board.string(forType: .string) == "unchanged" && copyLabel == "Copy",
+                  "Copy on Suggested R code the pane cannot match copies nothing, says so, and the page does not say Copied")
+        pane.showNotice("")
+        _ = try await web.evaluateJavaScript(clickChanged("r"))
+        try await wait("Open in R on a block the pane cannot match did not say so") { label("worksheet-ai-notice") == ConversationRScript.unmatchedNotice }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try check(viewer.documents.count == tabs, "Open in R on Suggested R code the pane cannot match opens nothing and says so")
+        _ = try await web.callAsyncJavaScript("document.querySelector('details[data-r-block] code').textContent = code; return true",
+                                              arguments: ["code": code], in: nil, contentWorld: .page)
+        pane.showNotice("")
+    }
+
     func methodPicker(_ first: Document, _ second: Document) async throws {
         let folded = try await pane.transcript.web.evaluateJavaScript("!!document.querySelector('details[data-r-block]:not([open])')") as? Bool
         try check(folded == true, "suggested R code is collapsed in the worksheet reply")
         try check(button("Open in R") == nil,
                   "the pane has no Open in R button below the conversation: R code is opened from Suggested R code, as on Windows")
+        try await unmatchedSuggestedCode()
         _ = try await pane.transcript.web.evaluateJavaScript("""
             document.querySelector('details[data-r-block]').open = true;
             document.querySelector('[data-code=r]').click();

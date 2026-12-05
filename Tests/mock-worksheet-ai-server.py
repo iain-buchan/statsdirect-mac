@@ -734,6 +734,14 @@ abline(h = agreement, lty = 2)
                         and NOTE_NO_AGREEMENT not in first_line and first_line.count(NOTE_SOURCE) == 1
                         and first_line.index(NOTE_AGREEMENT) < first_line.index(NOTE_DIRECTION) < first_line.index(NOTE_SOURCE) < first_line.index(NOTE_DATA))
         no_report_lines = first_line.count("For this question:") == (1 if scopes[thread] == "workbook" else 0)
+        # Every question's whole first line after the opening sentence, as Windows' Says(...): no line without the workbook
+        # shared; with it, the data line only, or the report's lines and then the data line.
+        if scopes[thread] != "workbook":
+            assert says(first_line), first_line
+        elif no_report_lines:
+            assert says(first_line, NOTE_DATA), first_line
+        elif report_lines:
+            assert says(first_line, *REPORT_LINES), first_line
         # One sentence of StatsDirect's own names the receipt: the line a turn keeps when it read worksheet cells and then asked
         # for a report (Windows WorksheetReadBeforeReportNote). It is an ordinary message of the conversation.
         assert not any(s in prompt.replace(READ_NOTE, "") for s in ("Data used", "(headings)", "part of the worksheet", "General guidance ·") + CARD_WORDS), prompt
@@ -786,7 +794,7 @@ abline(h = agreement, lty = 2)
             assert "PRIVATE_" not in prompt, prompt
             assert report_lines, "after the Yes the question says what the report's analysis included: " + first_line
             assert says(first_line, *REPORT_LINES), first_line
-            asked =[m["text"] for m in payload["conversation"][:-1] if m["role"] == "user"][-1]
+            asked = [m["text"] for m in payload["conversation"][:-1] if m["role"] == "user"][-1]
             if asked == "REPORT_RESULTS":
                 assert "56.111111" not in prompt, "report results must only travel when requested by the tool"
                 call(thread, "report-offset-type", REPORT_TOOL, {"offset": True}, "report")
@@ -803,7 +811,7 @@ abline(h = agreement, lty = 2)
             assert "rCode" in read_tool["description"], read_tool
             assert report_lines, "a later question over the allowed report carries its lines: " + first_line
             assert says(first_line, *REPORT_LINES), first_line
-            stage ="report-paired-r-result" if question == "REPORT_PAIRED_R" else "report-heading-only-r-result"
+            stage = "report-paired-r-result" if question == "REPORT_PAIRED_R" else "report-heading-only-r-result"
             call(thread, stage, REPORT_TOOL, {}, "report")
         elif question == "REPORT_NOTES_WORKSHEET":
             # The worksheet is in front, so no report can be read; the lines are those of the report the user allowed

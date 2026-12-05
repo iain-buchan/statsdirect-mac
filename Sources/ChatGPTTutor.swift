@@ -122,8 +122,8 @@ enum AIQuestionNotes {
     /// (QuestionLines.PairedMeanConfidencePercent): from exactly one such row of an untruncated result, between 0 and 100.
     /// A decimal, as on Windows, so that 99.9 is sent as 99.9. Only edited levels, in forms the engine never prints (it
     /// writes the level with "0.##"), differ from Windows. NSDecimalNumber keeps no trailing zeros, so "95.0% CI" is read
-    /// and sent as 95 where Windows' decimal keeps its scale and writes 95.0, the same value. A level that .NET's decimal
-    /// cannot hold exactly (more than 28 decimal places, or 29 digits beyond its 96-bit range) is kept here, to 38
+    /// and sent as 95 where Windows' decimal keeps its scale and writes 95.0, the same value. A level with more digits than
+    /// .NET's decimal holds (a 96-bit integer with at most 28 decimal places) is kept here, to NSDecimal's 38 or 39
     /// significant digits, where Windows rounds it; Windows sends none when that rounding reaches 0 or 100.
     static func pairedMeanConfidencePercent(operation: String, displayed: String, truncated: Bool) -> NSDecimalNumber? {
         guard operation == "TPaired", !truncated else { return nil }

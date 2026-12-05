@@ -36,8 +36,10 @@ for line in sys.stdin:
   assert params['serviceName']=='statsdirect-script-assistant' and 'R and statistical analysis assistant' in params['baseInstructions']
   # The guidance follows the result's own agreement level and the user's requested scope.
   instructions=' '.join(params['baseInstructions'].split())
-  for phrase in ('When the user asks for an alternative in R',
-                 'include agreement in that same code unless the user excludes it.',
+  for phrase in ('When you offer an alternative method or answer, include the R code for it in the same reply.',
+                 'R code for an alternative to a paired analysis must also draw the Bland–Altman plot',
+                 'Do not replace the plot or the limits with a sentence.',
+                 'If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.',
                  'Use the agreement confidence level shown in the StatsDirect report or set for this analysis.',
                  'Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d)',
                  'Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.'):

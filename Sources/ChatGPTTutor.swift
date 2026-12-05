@@ -155,7 +155,81 @@ enum AIQuestionNotes {
         #"[rR](["'])(-*)(?:\([\s\S]*?\)|\[[\s\S]*?\]|\{[\s\S]*?\})\2\1|#[^\r\n]*|"(?:\\[\s\S]|[^"\\])*(?:"|\z)|'(?:\\[\s\S]|[^'\\])*(?:'|\z)|`(?:\\[\s\S]|[^`\\])*(?:`|\z)|[A-Za-z_.][A-Za-z0-9_.]*|<-|[^\s]"#)
     private static let agreementCalls: Set<String> = ["bland.altman","bland.altman.plot","bland.altman.stats","blandr.draw","blandr.statistics"]
     private static let agreementTitle = #"(?i)^(?:Bland(?:\s*[-–—]\s*|\s+)Altman(?:\s+plot)?|Mean difference and "# + percentage + #" limits of agreement)$"#
-    private static let legacyLimits = #"(?<![\w.])([a-zA-Z][\w.]*)\s*<-\s*[\w.]+\s*-\s*[\w.]+[ \t]*[\r\n]+\s*mean\(\s*\1\s*\)\s*\+\s*c\(\s*-1\.96\s*,\s*1\.96\s*\)\s*\*\s*sd\(\s*\1\s*\)"#
+    private static let rReference = #"(?:[A-Za-z]|\.(?![0-9]))[\w.$]*"#
+    private static let probability = #"(?:[0-9]*\.[0-9]+|"# + rReference + ")"
+    private static let scalarProbability = #"(?:"# + probability + #"|\(\s*1\s*\+\s*"# + probability
+        + #"\s*\)\s*/\s*2|1\s*-\s*\(\s*1\s*-\s*"# + probability + #"\s*\)\s*/\s*2)"#
+    private static let scalarMultiplier = #"(?:(?:stats::)?qnorm\s*\(\s*"# + scalarProbability + #"\s*\)|1\.9[56][0-9]*)"#
+    private static let possibleMultiplier = #"(?:(?:stats::)?qnorm\s*\((?>[^()]|\((?>[^()]|\([^()]*\))*\))*\)|1\.9[56][0-9]*)"#
+
+    private static func limitsExpression(multiplier: String) -> String {
+        let vector = #"c\s*\(\s*-\s*1\s*,\s*\+?1\s*\)\s*\*\s*"# + multiplier
+            + #"|c\s*\(\s*-\s*(?<legacy>1\.96)\s*,\s*\+?\k<legacy>\s*\)"#
+        return #"mean\s*\(\s*(?<difference>"# + rReference
+            + #")\s*\)\s*(?<sign>[+-])\s*(?:(?<vector>"# + vector + #")|(?<bound>"# + multiplier
+            + #"))\s*\*\s*(?:stats::)?sd\s*\(\s*\k<difference>\s*\)(?!\s*[*/^+-])"#
+    }
+    // Certify a complete statement. A similar expression inside another calculation is only a clue.
+    private static let limitsStatement = try! NSRegularExpression(pattern:
+        #"(?m)(?:^|;)[ \t]*(?:"# + rReference + #"[ \t]*(?:<-|=(?!=))[ \t]*)?(?:base::)?"#
+        + limitsExpression(multiplier:scalarMultiplier) + #"[ \t]*(?=;|\r?$)"#)
+    private static let spreadTrace = #"(?<![\w.$@])"# + limitsExpression(multiplier:possibleMultiplier)
+    private static let indexedVariable = rReference + #"(?:[ \t]*\[[^\r\n;]*?\])?"#
+    private static let subtraction = indexedVariable + #"[ \t]*-[ \t]*"# + indexedVariable
+    private static let pairSubtraction = #"\A[ \t]*(?:"# + subtraction
+        + #"|(?:base::)?with[ \t]*\([ \t]*"# + rReference + #"[ \t]*,[ \t]*"# + subtraction + #"[ \t]*\))[ \t]*\z"#
+    private static let agreementOff = #"(?m)^[ \t]*agreement[ \t]*(?:<-|=)[ \t]*FALSE[ \t]*(?=;|\r?$)"#
+    private static let agreementTrace = #"(?i)agreement|bland(?:[^a-z]{0,3}|\s+and\s+)altman|(?<![a-z])loa(?![a-z])"#
+
+    private struct LimitBinding: Hashable {
+        let assignment: Int
+        let multiplier: String
+    }
+
+    // The code has already been stripped of strings and comments. A line inside a call, quoted
+    // expression or conditional block is not an independent top-level statement.
+    private static func nestedStatementStarts(in text: NSString) -> Set<Int> {
+        var nested: Set<Int> = []
+        var depth = 0
+        var lineStart = true
+        for index in 0..<text.length {
+            let character = text.character(at:index)
+            if depth != 0 && (lineStart || character == 59) { nested.insert(index) }
+            switch character {
+            case 40, 91, 123: depth += 1  // (, [, {
+            case 41, 93, 125: depth -= 1  // ), ], }
+            default: break
+            }
+            lineStart = character == 10 || character == 13
+        }
+        return nested
+    }
+
+    /// An ordinary two-sided limit needs one symmetric vector or two opposite bounds on the same binding.
+    private static func writesPairedLimits(_ code: String) -> Bool {
+        let text = code as NSString
+        let statements = limitsStatement.matches(in:code,range:NSRange(location:0,length:text.length))
+        guard !statements.isEmpty else { return false }
+        let nested = nestedStatementStarts(in:text)
+        var signs: [LimitBinding:String] = [:]
+        for match in statements where !nested.contains(match.range.location) {
+            let reference = NSRegularExpression.escapedPattern(for:text.substring(with:match.range(withName:"difference")))
+            let pattern = #"(?m)(?:^|;)[ \t]*"# + reference + #"[ \t]*(\[[^\r\n;]*?\])?[ \t]*(?:<-|=(?!=))([^\r\n;]*)"#
+            guard let assignment = try? NSRegularExpression(pattern:pattern),
+                  let last = assignment.matches(in:code,range:NSRange(location:0,length:match.range.location)).last,
+                  !nested.contains(last.range.location), last.range(at:1).location == NSNotFound else { continue }
+            let value = text.substring(with:last.range(at:2))
+            guard value.range(of:pairSubtraction,options:.regularExpression) != nil else { continue }
+            if match.range(withName:"vector").location != NSNotFound { return true }
+            var multiplier = text.substring(with:match.range(withName:"bound")).filter { !$0.isWhitespace }
+            if multiplier.hasPrefix("stats::") { multiplier.removeFirst("stats::".count) }
+            let binding = LimitBinding(assignment:last.range.location,multiplier:multiplier)
+            let sign = text.substring(with:match.range(withName:"sign"))
+            if let other = signs[binding], other != sign { return true }
+            signs[binding] = sign
+        }
+        return false
+    }
 
     /// Return the arguments of one complete call, keeping commas inside nested expressions with their argument.
     private static func arguments(at call: Int, in tokens: [String]) -> [ArraySlice<String>]? {
@@ -199,8 +273,15 @@ enum AIQuestionNotes {
         return before && after ? [scriptAgreementIncluded] : []
     }
 
-    /// Inspect independently approved output and genuine R calls. Incidental text in source is not a finding.
-    static func forScript(source: String, output: String) -> [String] {
+    /// An agreement mention alone cannot prove that R did the calculation, or that it left it out.
+    static func forScript(source sourceExcerpt: String, output outputExcerpt: String, truncated: Bool = false,
+                          sourceEndsMidLine: Bool = false, outputStartsMidLine: Bool = false) -> [String] {
+        let source = sourceEndsMidLine
+            ? sourceExcerpt.lastIndex(where:\.isNewline).map { String(sourceExcerpt[..<$0]) } ?? ""
+            : sourceExcerpt
+        let output = outputStartsMidLine
+            ? outputExcerpt.firstIndex(where:\.isNewline).map { String(outputExcerpt[outputExcerpt.index(after:$0)...]) } ?? ""
+            : outputExcerpt
         let matches = rToken.matches(in:source,range:NSRange(source.startIndex...,in:source))
         let script = source as NSString
         let lexemes = matches.map { script.substring(with:$0.range) }
@@ -211,7 +292,7 @@ enum AIQuestionNotes {
         }
         let code = executable as String
         if let notes = recipeNotes(code:code) { return notes }
-        if givesLimitsOfAgreement(output) || code.range(of:legacyLimits,options:.regularExpression) != nil { return [scriptAgreementIncluded] }
+        if givesLimitsOfAgreement(output) { return [scriptAgreementIncluded] }
         var paired = output.range(of:#"(?im)^[ \t]*Paired[ \t]+(?:t[- ]test(?:[ \t]+\([^\r\n]*\))?|Wilcoxon signed rank test(?: with continuity correction)?)[ \t]*$"#,options:.regularExpression) != nil
         for index in tokens.indices {
             let call = tokens[index]
@@ -229,7 +310,14 @@ enum AIQuestionNotes {
                 if call != "plot", name == "paired", value == "TRUE" { paired = true }
             }
         }
-        return paired ? [scriptAgreementNotIncluded] : []
+        if code.range(of:agreementOff,options:.regularExpression) == nil, writesPairedLimits(code) {
+            return [scriptAgreementIncluded]
+        }
+        guard paired, !truncated, !sourceEndsMidLine, !outputStartsMidLine,
+              code.range(of:spreadTrace,options:.regularExpression) == nil,
+              source.range(of:agreementTrace,options:.regularExpression) == nil,
+              output.range(of:agreementTrace,options:.regularExpression) == nil else { return [] }
+        return [scriptAgreementNotIncluded]
     }
 }
 

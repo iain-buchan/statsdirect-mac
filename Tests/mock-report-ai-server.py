@@ -35,7 +35,13 @@ for line in sys.stdin:
  elif method=='account/login/start':signed=True;result={'loginId':'fixture','authUrl':'https://auth.openai.com/authorize?state=fixture'}
  elif method=='thread/start':
   assert params['serviceName']=='statsdirect-report-assistant'
-  assert 'report interpretation and statistical methods assistant' in params['baseInstructions']
+  instructions=' '.join(params['baseInstructions'].split())
+  for phrase in ('report interpretation and statistical methods assistant',
+                 'When you offer an alternative method, or an answer that differs from the reported result, include the R code for it in the same reply.',
+                 'agreement), the R code must also draw the Bland–Altman plot',
+                 'Do not replace the plot or the limits with a sentence.',
+                 'If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.'):
+   assert phrase in instructions, phrase
   assert params['sandbox']=='read-only' and params['environments']==[] and params['ephemeral']
   assert not {t['name'] for t in params['dynamicTools']}&{'statsdirect_run_analysis','statsdirect_open_analysis'}
   thread='report-'+str(len(threads));threads[thread]={};result={'thread':{'id':thread},'model':'report-fixture'}

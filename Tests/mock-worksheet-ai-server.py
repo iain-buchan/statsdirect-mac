@@ -32,17 +32,28 @@ BAYESIAN_OVERRIDE = "Show me a Bayesian alternative with a 90% credible interval
 INTERVALS = {"90": "34.92839 to 77.293832", "95": "29.842662 to 82.37956", "99": "17.888795 to 94.333428",
              "99.9": "-1.316051 to 113.538273"}
 LIMITS = {"90": "-0.100089 to 112.322311", "95": "-10.868665 to 123.090887", "99": "-31.915236 to 144.137458"}
-# Windows' sentences, word for word (tests/Learning/WorksheetAnalysis.cs BayesianIntervalRules, 5.3.31), checked in the same way.
+# Windows' sentences, word for word (tests/Learning/WorksheetAnalysis.cs BayesianIntervalRules, 5.3.32: pull request 93 at
+# b07435c5), checked in the same way.
 BAYESIAN_INTERVAL_RULES = (
     "Use the interval level the user explicitly requests.",
     "use the confidence level of the mean difference from a permitted read of that result in this turn or from details the user supplied",
     "If that result's level is unknown, ask which level to use instead of assuming 95%.",
-    "For a new paired Bayesian analysis with no existing result to match, state and use 95% if the user gives no level.",
+    "For a new paired Bayesian analysis with no existing result to match, say in the reply that 95% is used, and use it, if the user gives no level.",
     "the equal-tailed credible interval for the mean has the same limits as the two-sided paired t confidence interval at the same level using the same complete pairs and subtraction order",
-    "Claim a match to the report only when these conditions and its interval level are established from a current permitted read or details the user supplied. Otherwise state the equivalence conditionally.",
+    "Otherwise state the equivalence conditionally.",
+    # The Mac's live walkthrough of 5 December: the reply's own arithmetic gave a 91% interval as a 90% one, and a wrong posterior probability.
+    "State the level of each interval. Quote figures only from a current permitted read, shared output or details the user supplied. Do not work out new figures yourself, such as an interval at a level the report does not show or a posterior probability; say that the R code prints them.",
     "Do not infer its level from the agreement limits, a predictive interval, an earlier reply or current analysis settings.",
     "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits.",
 )
+# The worksheet and Report AI claim a match with a report they read (Windows' ReportMatchRule); Script AI has its own rule.
+REPORT_MATCH_RULE = ("Claim a match to the report only when these conditions and its interval level are established from a current"
+                     " permitted read or details the user supplied. Otherwise state the equivalence conditionally.")
+# Sentence (7), word for word, inside the agreement passage: it refers to that passage's script, so it cannot reach an analysis
+# without agreement. Windows checks the same run of sentences, and that the widened form is absent.
+FOUR_RESULTS = ("print those limits, and give a posterior predictive interval for a future pair. The script must print four results:"
+                " the credible interval for the mean, the posterior probability that the mean is above zero, the ordinary limits of"
+                " agreement, and the posterior predictive interval for a future pair. Do not replace the plot or the limits with a sentence.")
 # Windows' paired Bayesian calculations (the same file's pairedBayesianInstructions), one run of sentences in this order.
 PAIRED_BAYESIAN_INSTRUCTIONS = " ".join((
     "With n >= 2 and sd(d) > 0, the posterior of the mean is Student t with n - 1 degrees of freedom, centred on mean(d) with scale sd(d)/sqrt(n).",
@@ -675,8 +686,8 @@ abline(h = agreement, lty = 2)
             "Student t with n - 1 degrees of freedom, centred on mean(d) with scale sd(d)/sqrt(n)",
             "pt(mean(d)/(sd(d)/sqrt(n)), n - 1)",
             "sd(d) * sqrt(1 + 1/n)",
-            # Windows' checks of the same prompt (tests/Learning/WorksheetAnalysis.cs, 5.3.31).
-            *BAYESIAN_INTERVAL_RULES, PAIRED_BAYESIAN_INSTRUCTIONS,
+            # Windows' checks of the same prompt (tests/Learning/WorksheetAnalysis.cs, 5.3.32: pull request 93 at b07435c5).
+            *BAYESIAN_INTERVAL_RULES, REPORT_MATCH_RULE, FOUR_RESULTS, PAIRED_BAYESIAN_INSTRUCTIONS,
             "use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma",
             "for an alternative to an analysis, including “Show me a Bayesian alternative”, use statsdirect_read_report_results",
             "StatsDirect asks the user before the first read of a report",
@@ -695,6 +706,7 @@ abline(h = agreement, lty = 2)
             "If the original analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them.",
             "If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.",
         )), instructions
+        assert "For a paired Bayesian alternative, the script must print" not in guidance, guidance
         assert all(s in instructions for s in (CLARIFY, "but not column headings or cell values", "Never ask the user to paste",
                                                T_TEST + " without arguments to offer Same people or units and Separate groups")), instructions[:300]
         scope_text = {"workbook": "Workbook and conversation.", "conversation": "Conversation without workbook data.",

@@ -3051,3 +3051,41 @@ The rehearsal on Windows source e6a147fc verified 879 engine inputs, all 21 upst
   - The two starter choices (Help me choose a method, Browse methods). Windows shows them only while the conversation is empty; the Mac also brings them back after a local choice is cancelled or refused.
   - The last two were found in the reading of the mirrored Windows code for the pin; both have been so since Mac 1.1.16.
 - Not tested: the signed build (it is built from `main` after the merge and walked through before publication, and the release text says what was checked in it); live ChatGPT with this version; macOS 14 on screen; the rule on Windows, which is the Windows session's record.
+
+## Mac 1.1.19 — 5 December 2026
+
+- Mac version 1.1.19, on Iain's requests of 5 December, relayed from Mac Codex and the Windows session into the Mac session: "bring the Windows 5.3.32 guidance into Mac 1.1.19, rerun CI and the live 95% and 99% walkthroughs, and recheck the 90% override. Keep both live releases unchanged", then the engine pin to Windows v5.3.32 in the same candidate. The words, their tests, the pin and this record are on one tree, checked on this Mac before its one full GitHub Actions run. Merging and publication each wait for his word.
+- It goes with Windows 5.3.32: tag v5.3.32 (tag object `a5393c64`) = `b07435c5`, the head of Windows pull request 93, whose two CI jobs passed (run 47513780232). Windows merged it as `e77b76d4` and published 5.3.32 as its Latest release at 13:50 UTC.
+- What is new since 1.1.18, as Windows' changelog has it for 5.3.30 to 5.3.32:
+  - For a Bayesian alternative to a paired t test, AI Assist uses the confidence level of that analysis's interval for the mean difference, or a level the user gives, and asks which level to use when it cannot tell. The level goes with the paired t results it is allowed to read. Nothing of a report goes before the user's Yes, or after No. A level the user asks for leaves the limits of agreement at the analysis's level (pull request 52, Windows 5.3.31).
+  - In the worksheet, for an alternative to an analysis, AI Assist reads the report in front first, as it already did for a question about the results, and StatsDirect asks before the first read (pull request 52, 5.3.31).
+  - With no earlier result to match, it says in its reply that it uses 95% (5.3.32).
+  - Its reply quotes figures only from results it was allowed to read, shared output or details the user gave, and leaves new figures to its R code (5.3.32).
+  - When the analysis included agreement, its R code in the worksheet prints the credible interval for the mean, the posterior probability that the mean is above zero, the ordinary limits of agreement and the predictive interval for a future pair (5.3.32).
+  - In a report and in the R window, it says that the credible interval matches the paired t interval only with at least two pairs whose differences vary. In the R window it compares with the original result in the shared output or script, and takes a `t.test` call without `conf.level` to use R's default 95% (5.3.32).
+  - In the R code StatsDirect gives for a paired t test, a comment no longer calls the limits of agreement 95% limits (5.3.30, with the pin).
+- The words. `Content/Tutor/worksheet-instructions.txt`, `report-instructions.txt` and `script-instructions.txt` change as Windows' three texts change between v5.3.31 and v5.3.32, sentence for sentence, with white space ignored: in three places in the worksheet text, two in the report text and three in the script text. Each Mac text now differs from the tag's only where it differed from v5.3.31's, word for word: the Mac's own sharing and consent wording, its R package and Run wording, and the worksheet passages the Mac words or orders in its own way. The worksheet's four-results sentence is wrapped as the Mac's agreement passage is.
+- The tests. The three mock ChatGPT servers pin Windows' sentences as `tests/Learning/WorksheetAnalysis.cs` does at v5.3.32:
+  - `BayesianIntervalRules` in all three texts;
+  - `ReportMatchRule` in the worksheet's and Report AI's;
+  - `ScriptMatchRule` in Script AI's, which no longer says "Claim a match to the report";
+  - `DefinedPosteriorRules` in Report AI's and Script AI's;
+  - R's default level in Script AI's;
+  - the four-results sentence inside the worksheet's agreement passage, with the widened form ("For a paired Bayesian alternative, the script must print") absent.
+  - Each new pin fails on the texts before this commit.
+- The engine pin moves from v5.3.29 = `9b33ec0f` to v5.3.32 = `b07435c5`, on Iain's request for this candidate.
+  - Of the 881 engine files the Mac compiles, one changes: the version line of `StatsDirectUI/StatsDirectUI.csproj`.
+  - The recipe `Content/R/recipes/paired-t.R` takes Windows 5.3.30's comment line. Its code is unchanged.
+  - Nothing else the Mac ships from the engine changes. The other recipes, `analysis-recipes.json`, the R README and data-files script, the reference scripts, the Example workbook, the shared report editor, the menu, the templates and the layout are the same at both tags. The notebook copies' hashes match the tag; only their provenance commit moves. Windows 5.3.32 uses Learning learning-v1.1.11, as the Mac does.
+  - The Windows code the Mac rewrote and watches (`MIRRORS` in `Tests/test_measurement_check.py`): no segment differs between the two tags, and the check passes.
+- Checks on this commit before its full GitHub Actions run, with their results in the pull request:
+  - the build and its bundle checks, `test.sh`, the help and tutor import checks, the update checks and `Scripts/test-tutor-protocol.sh`;
+  - the worksheet, report and script AI suites, with both app data folders compared before and after;
+  - live ChatGPT on this build with the public Example workbook (PEFR):
+    - paired t with agreement at 95% and at 99%: nothing of the report is sent before Yes or after No; the level goes only after Yes; the R script draws the agreement chart and prints the four results; R's figures are checked;
+    - a 90% request on the 99% report: 90% credible and predictive intervals, the limits of agreement at 99%, and new figures left to R;
+    - a question with no report: 95% said and used.
+- Not the same as Windows: as for 1.1.18, and:
+  - Edited levels in forms the engine never prints (it writes the level with "0.##"). A trailing zero such as "95.0" is sent as 95, the same value, where Windows writes 95.0. A level with more digits than .NET's decimal holds is kept here, where Windows rounds it (pull request 52).
+  - The Learning tutor. Windows 5.3.31 also gives its Learning tutor the paired level field. The Mac's Learning tutor reads reports in its own way and does not get it. Both sessions record this.
+- Not tested: the signed build (it is built from `main` after the merge and walked through before publication); macOS 14 on screen; the words on Windows, which is the Windows session's record.

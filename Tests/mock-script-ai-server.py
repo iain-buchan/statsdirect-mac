@@ -45,18 +45,26 @@ for line in sys.stdin:
                  'Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.',
                  'Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.'):
    assert phrase in instructions, phrase
-  # Windows' sentences for the paired Bayesian level (tests/Learning/WorksheetAnalysis.cs BayesianIntervalRules, 5.3.31), and
-  # where Script AI finds the original level. No result it is sent carries pairedMeanConfidencePercent, and its text does not name it.
+  # Windows' sentences for the paired Bayesian level (tests/Learning/WorksheetAnalysis.cs BayesianIntervalRules, ScriptMatchRule
+  # and DefinedPosteriorRules, 5.3.32: pull request 93 at b07435c5), and where Script AI finds the original level. No result it
+  # is sent carries pairedMeanConfidencePercent, and its text does not name it. Script AI works from a script and its output,
+  # so it claims a match with the original result, never with a report.
   for phrase in ("Use the interval level the user explicitly requests.",
                  "use the confidence level of the mean difference from a permitted read of that result in this turn or from details the user supplied",
                  "If that result's level is unknown, ask which level to use instead of assuming 95%.",
-                 "For a new paired Bayesian analysis with no existing result to match, state and use 95% if the user gives no level.",
+                 "For a new paired Bayesian analysis with no existing result to match, say in the reply that 95% is used, and use it, if the user gives no level.",
                  "the equal-tailed credible interval for the mean has the same limits as the two-sided paired t confidence interval at the same level using the same complete pairs and subtraction order",
-                 "Claim a match to the report only when these conditions and its interval level are established from a current permitted read or details the user supplied. Otherwise state the equivalence conditionally.",
+                 "Otherwise state the equivalence conditionally.",
+                 "State the level of each interval. Quote figures only from a current permitted read, shared output or details the user supplied. Do not work out new figures yourself, such as an interval at a level the report does not show or a posterior probability; say that the R code prints them.",
+                 "Claim a match to the original result only when these conditions and its interval level are established from its shared output or script, a current permitted read or details the user supplied. Otherwise state the equivalence conditionally.",
+                 "With n >= 2 and sd(d) > 0, under the stated normal model for paired differences with the reference prior p(mu, sigma) proportional to 1/sigma, the equal-tailed credible interval for the mean has the same limits",
+                 "If there are fewer than two complete pairs or the differences are constant, explain that this reference-prior posterior is undefined.",
+                 "A t.test call without conf.level uses R's default level of 0.95.",
                  "Do not infer its level from the agreement limits, a predictive interval, an earlier reply or current analysis settings.",
                  "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits.") + ("Identify the original paired t level from its shared output, or from the shared script's conf.level if the relevant call and its level are clear.",):
    assert phrase in instructions, phrase
   assert 'pairedMeanConfidencePercent' not in instructions
+  assert 'Claim a match to the report' not in instructions
   names=[t['name'] for t in params['dynamicTools']];assert not set(names)&{'statsdirect_run_analysis','statsdirect_open_analysis'}
   sequence+=1;thread='script-'+str(sequence);threads[thread]=params;result={'thread':{'id':thread},'model':'script-fixture'}
  elif method=='turn/start':

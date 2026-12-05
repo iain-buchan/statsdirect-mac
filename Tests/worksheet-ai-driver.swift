@@ -167,6 +167,7 @@ import WebKit
         try await h.clarificationCard(first)
         try await h.agreementHelp(first)
         try await h.reportResults(first)
+        try await h.bayesianReportLevel(first)
         try await h.stoppedAndRefusedReads(first)
         try await h.headingsAndHeldReads(first)
         try await h.emptyWorkbooks(first)
@@ -1124,6 +1125,242 @@ import WebKit
 }
 
 extension WorksheetAIHarness {
+    private func runExamplePairedAgreement(_ workbook: Document, into report: Document, entries: Int) async throws -> Document {
+        viewer.tabs.selectTabViewItem(workbook.item)
+        try await select(workbook, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        let offer = try await viewer.prepareWorksheetAIAnalysis("TPaired", for: workbook)
+        try await viewer.continueWorksheetAIAnalysis(offer, for: workbook) { true }
+        guard let operation = viewer.active, operation.kind == "operation", operation.operationName == "TPaired" else {
+            throw ChatGPTTutor.Failure(message: "Worksheet report interpretation could not open the native paired t test.")
+        }
+        try await runPairedAgreement(operation, into: report, entries: entries)
+        return operation
+    }
+
+    /// Ticks Agreement analysis on the open paired t test, runs it and waits for its result in the report.
+    private func runPairedAgreement(_ operation: Document, into report: Document, entries: Int) async throws {
+        try await wait("The paired t test did not offer Run and Agreement analysis") {
+            (try? await operation.web.evaluateJavaScript("""
+                !!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')
+                  && !!document.querySelector('input[name=paired-agreement]:not(:disabled)')
+                """)) as? Bool == true
+        }
+        _ = try await operation.web.evaluateJavaScript("""
+            if (!document.querySelector('input[name=paired-agreement]').checked) {
+                document.querySelector('input[name=paired-agreement]').click();
+            }
+            true
+            """)
+        try await wait("Agreement analysis was not checked") {
+            (try? await operation.web.evaluateJavaScript("document.querySelector('input[name=paired-agreement]').checked")) as? Bool == true
+        }
+        _ = try await operation.web.evaluateJavaScript("document.querySelector('.paired-inputs button[type=submit]').click(); true")
+        try await wait("The native paired t test did not append its result to the selected report") {
+            operation.completedJobID != nil && report.reportEntries?.count == entries
+        }
+    }
+
+    // StatsDirect's own question before AI Assist first reads a report (Windows 5.3.24): the card alone, naming the
+    // report, with Yes and No.
+    func awaitReportCard(_ report: Document, _ what: String) async throws {
+        let question = "May I read the report “\(report.title)”?"
+        try await wait("StatsDirect did not ask before reading the report: " + what) {
+            guard !pane.isBusy, pane.clarification?.card.reportID == report.id else { return false }
+            return label("worksheet-ai-clarification-question") == question
+                && (control("worksheet-ai-choice-yes", in: pane.view) as NSButton?)?.title == "Yes"
+                && (control("worksheet-ai-choice-no", in: pane.view) as NSButton?)?.title == "No"
+        }
+    }
+    func answerReport(_ id: String) throws {
+        guard let answer: NSButton = control("worksheet-ai-choice-" + id, in: pane.view),
+              !answer.isHiddenOrHasHiddenAncestor, answer.isEnabled else {
+            throw ChatGPTTutor.Failure(message: "The question about the report does not show its answer " + id)
+        }
+        answer.performClick(nil)
+    }
+
+    /// The level of a paired Bayesian alternative (Windows 5.3.31): a report AI Assist may not read yet is read only through
+    /// StatsDirect's question, and the read result then gives its mean interval's displayed level. The cases are those of the
+    /// walkthrough of 5 December 2026 (A3: a 99% result run from the card, its offer to interpret not taken), Windows' test
+    /// (tests/Learning/QuestionLines.cs CheckWorksheetBayesianReportLevels) and the review of both.
+    func bayesianReportLevel(_ previous: Document) async throws {
+        let defaults = UserDefaults.standard
+        let savedDefaults = defaults.object(forKey: "analysisDefaults")
+        let workbook = try await openSharedExample()
+        var fixtures = [workbook]
+        defer {
+            if let savedDefaults { defaults.set(savedDefaults, forKey: "analysisDefaults") }
+            else { defaults.removeObject(forKey: "analysisDefaults") }
+            for doc in fixtures.reversed() where viewer.documents.contains(where: { $0 === doc }) { viewer.remove(doc) }
+            viewer.tabs.selectTabViewItem(previous.item)
+        }
+        let question = "Show me a Bayesian alternative", override = "Show me a Bayesian alternative with a 90% credible interval."
+        // The Example's rows as the engine displays them (Tests/mock-worksheet-ai-server.py INTERVALS and LIMITS); the 99.9%
+        // row, for a fixture only, is R's interval at that level, written the same way.
+        let intervals = ["90": "34.92839 to 77.293832", "95": "29.842662 to 82.37956", "99": "17.888795 to 94.333428",
+                         "99.9": "-1.316051 to 113.538273"]
+        let limits = ["90": "-0.100089 to 112.322311", "95": "-10.868665 to 123.090887", "99": "-31.915236 to 144.137458"]
+        func level(_ percent: String) {
+            defaults.set(["use-default-ci": true, "default-ci": percent, "selectGroupsByIdentifier": false], forKey: "analysisDefaults")
+        }
+        func report(_ name: String) -> Document {
+            let made = viewer.makeReport()
+            made.title = "QZREPORTTITLE Bayesian " + name
+            fixtures.append(made)
+            return made
+        }
+        // For the mock: what the report displays, newest first: each result's mean interval level (nil without that row) and
+        // its agreement level.
+        func expect(_ results: [(ci: String?, loa: String)]) throws {
+            let rows: [[String: Any]] = results.map { ["ci": $0.ci.map { $0 as Any } ?? NSNull(), "loa": $0.loa] }
+            try JSONSerialization.data(withJSONObject: rows).write(to: storage.appendingPathComponent("bayesian-expected"), options: .atomic)
+        }
+        func send(_ text: String) {
+            pane.input.string = text
+            pane.send()
+        }
+        func shows(_ report: Document, _ rows: [String]) async throws {
+            try await wait("\(report.title) did not show " + rows.joined(separator: "; ")) {
+                guard viewer.active === report, !report.web.isLoading,
+                      let shown = (try? await report.web.evaluateJavaScript("document.getElementById('report-results')?.innerText")) as? String
+                else { return false }
+                return rows.allSatisfy(shown.contains)
+            }
+        }
+        // A question about a report AI Assist may not read yet: StatsDirect's card, and nothing of the report or its levels sent.
+        func ask(_ text: String, _ report: Document, _ what: String) async throws {
+            let replies = await assistantRows(), sent = dataTraffic().count
+            send(text)
+            try await awaitReportCard(report, what)
+            let requests = dataTraffic().dropFirst(sent).joined(separator: "\n")
+            let results = Array(intervals.values) + Array(limits.values) + ["56.111111"]
+            try check((await assistantRows()) == replies && !requests.contains(report.title) && !requests.contains("pairedMeanConfidencePercent")
+                      && !results.contains(where: requests.contains)
+                      && !requests.contains("included agreement") && !requests.contains("did not include agreement"),
+                      what + ": StatsDirect asks before any result or its confidence level is sent")
+        }
+        func refuse(_ what: String) async throws {
+            let quiet = dataTraffic(), replies = await assistantRows()
+            try answerReport("no")
+            try await wait("No was not answered on this Mac: " + what) {
+                guard !pane.isBusy, pane.clarification == nil, (await assistantRows()) == replies + 1 else { return false }
+                return (await text(pane)).contains(WorksheetAIPane.reportNotReadReply)
+            }
+            try check(dataTraffic() == quiet, what + ": No sends neither the report nor a request")
+        }
+        func answered(_ reply: String, _ what: String) async throws {
+            try await wait("The mock did not answer: " + what) {
+                guard !pane.isBusy, pane.clarification == nil else { return false }
+                return (await text(pane)).contains(reply)
+            }
+            try check(true, what)
+        }
+
+        // A3 exactly: a 99% paired t with agreement, run from AI Assist's card through Continue; StatsDirect's offer to
+        // interpret it is showing and not taken, and the question is typed instead. The live reply read the selection and gave a
+        // 95% interval (walkthrough of 5 December 2026).
+        level("99")
+        let a3 = report("A3")
+        // The new report opens in front; the question about the selection is asked with the worksheet in front again.
+        viewer.tabs.selectTabViewItem(workbook.item)
+        try await select(workbook, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        try await wait("The worksheet was not in front for the card") { viewer.active === workbook }
+        send("FIXTURE_PAIRED_A")
+        _ = try await waitCard("paired-interval", ["Local check found 9 complete pairs."], "The card did not check the Example's nine pairs")
+        try click("normal")
+        _ = try await offered("Paired Student t test")
+        let opened = viewer.documents.count
+        pane.continueAnalysis()
+        try await wait("Continue did not open the paired t test") {
+            viewer.documents.count == opened + 1 && viewer.active?.kind == "operation" && viewer.active?.operationName == "TPaired"
+        }
+        let a3Run = viewer.active!
+        fixtures.append(a3Run)
+        try await runPairedAgreement(a3Run, into: a3, entries: 1)
+        let interpret = "May I read the report “\(a3.title)” and interpret the results?"
+        try await wait("StatsDirect did not offer to interpret the 99% paired t test: card \(String(describing: pane.clarification?.card.question))") {
+            pane.clarification?.card.reportID == a3.id && pane.clarification?.card.question == interpret && viewer.active === a3
+        }
+        try await shows(a3, ["99% CI = " + intervals["99"]!, "99% Limits of agreement = " + limits["99"]!])
+        try expect([("99", "99")])
+        try await ask(question, a3, "A3: the question typed while the offer to interpret the 99% result shows")
+        try await refuse("A3")
+        try await ask(question, a3, "A3 asked again")
+        try answerReport("yes")
+        try await answered("Verified 99% paired interval and 99% agreement from the approved report.",
+                           "A3: after Yes the read 99% result gives its level, 99, to the original question")
+        try check(!requestLines().joined(separator: "\n").contains(a3.title), "A3: no request carries the report's title")
+
+        // The other levels, each in a report of its own not yet allowed: No sends nothing; Yes gives the result's own level.
+        var reports: [String: Document] = [:]
+        for percent in ["90", "95"] {
+            level(percent)
+            let made = report(percent + "%")
+            reports[percent] = made
+            fixtures.append(try await runExamplePairedAgreement(workbook, into: made, entries: 1))
+            try await shows(made, ["\(percent)% CI = " + intervals[percent]!, "\(percent)% Limits of agreement = " + limits[percent]!])
+            try expect([(percent, percent)])
+            try await ask(question, made, "the \(percent)% report")
+            try await refuse("the \(percent)% report")
+            try await ask(question, made, "the \(percent)% report asked again")
+            try answerReport("yes")
+            try await answered("Verified \(percent)% paired interval and \(percent)% agreement from the approved report.",
+                               "after Yes the read \(percent)% result gives its level, \(percent)")
+        }
+
+        // A re-run at 99% in the allowed 95% report: each result gives its own level, the newer first; no question is asked.
+        level("99")
+        let allowed = reports["95"]!
+        viewer.tabs.selectTabViewItem(allowed.item)
+        fixtures.append(try await runExamplePairedAgreement(workbook, into: allowed, entries: 2))
+        try await shows(allowed, ["99% CI = " + intervals["99"]!, "95% CI = " + intervals["95"]!])
+        try expect([("99", "99"), ("95", "95")])
+        send(question)
+        try await answered("Verified 99% paired interval and 99% agreement from the approved report, ahead of the earlier 95% result.",
+                           "a later 99% result in the allowed 95% report gives its own level, ahead of the earlier result's")
+
+        // A requested 90% credible interval, asked of a 99% report not yet allowed: the same question first, and the read keeps
+        // the result's own levels beside the request.
+        let report99 = report("99%")
+        let run99 = try await runExamplePairedAgreement(workbook, into: report99, entries: 1)
+        fixtures.append(run99)
+        try await shows(report99, ["99% CI = " + intervals["99"]!, "99% Limits of agreement = " + limits["99"]!])
+        guard let latest = report99.reportEntries?.last else { throw ChatGPTTutor.Failure(message: "The 99% paired result is unavailable") }
+        try expect([("99", "99")])
+        try await ask(override, report99, "a requested 90% credible interval over the 99% report")
+        try answerReport("yes")
+        try await answered("Use the requested 90% credible interval and the report’s 99% limits of agreement.",
+                           "a requested 90% credible interval reaches the mock with the read result's own 99% level")
+
+        // Windows' fixtures: a mean interval at one level and agreement at another. The level is the mean interval's, read from
+        // what is displayed, not from the run record (a 99% run's, kept with each). A 99.9% mean interval must reach the mock
+        // in the tool result's own text as the decimal 99.9, not 99.900000000000006.
+        for (ci, loa) in [("95", "99"), ("99", "95"), ("99.9", "95")] {
+            let mixed = report("\(ci)% mean and \(loa)% agreement")
+            viewer.appendReport(ReportEntry(id: UUID().uuidString, title: "Paired Student t test", operation: "TPaired",
+                body: "<p>Mean of differences = 56.111111 (n = 9)</p><p>\(ci)% CI = \(intervals[ci]!)</p><p>\(loa)% Limits of agreement = \(limits[loa]!)</p>",
+                record: latest.record), to: mixed)
+            try await shows(mixed, ["\(ci)% CI = " + intervals[ci]!, "\(loa)% Limits of agreement = " + limits[loa]!])
+            try expect([(ci, loa)])
+            try await ask(question, mixed, "Windows' result with a \(ci)% mean interval and \(loa)% agreement")
+            try answerReport("yes")
+            try await answered("Verified \(ci)% paired interval and \(loa)% agreement from the approved report.",
+                               "a \(ci)% mean interval beside \(loa)% agreement gives \(ci)")
+        }
+
+        // No mean interval row: no level, whatever the run record or the analysis settings say, and the mock asks.
+        let limitsOnly = report("Limits Only")
+        viewer.appendReport(ReportEntry(id: UUID().uuidString, title: latest.title, operation: "TPaired",
+            body: "<p>Mean of differences = 56.111111</p><p>99% Limits of agreement = -31.915236 to 144.137458</p>",
+            record: latest.record), to: limitsOnly)
+        try await shows(limitsOnly, ["99% Limits of agreement = " + limits["99"]!])
+        try expect([(nil, "99")])
+        try await ask(question, limitsOnly, "a paired result with no mean interval row")
+        try answerReport("yes")
+        try await answered("What level should I use for the mean credible interval?",
+                           "a read result with no mean interval row has no level, despite its 99% record and the 99% setting")
+    }
+
     func reportResults(_ previous: Document, pairedROnly: Bool = false) async throws {
         let workbook = try await openSharedExample()
         var fixtures = [workbook]
@@ -1160,24 +1397,6 @@ extension WorksheetAIHarness {
             }
         }
 
-        // StatsDirect's own question before AI Assist first reads a report (Windows 5.3.24): the card alone, naming the
-        // report, with Yes and No.
-        func awaitReportCard(_ report: Document, _ what: String) async throws {
-            let question = "May I read the report “\(report.title)”?"
-            try await wait("StatsDirect did not ask before reading the report: " + what) {
-                guard !pane.isBusy, pane.clarification?.card.reportID == report.id else { return false }
-                return label("worksheet-ai-clarification-question") == question
-                    && (control("worksheet-ai-choice-yes", in: pane.view) as NSButton?)?.title == "Yes"
-                    && (control("worksheet-ai-choice-no", in: pane.view) as NSButton?)?.title == "No"
-            }
-        }
-        func answerReport(_ id: String) throws {
-            guard let answer: NSButton = control("worksheet-ai-choice-" + id, in: pane.view),
-                  !answer.isHiddenOrHasHiddenAncestor, answer.isEnabled else {
-                throw ChatGPTTutor.Failure(message: "The question about the report does not show its answer " + id)
-            }
-            answer.performClick(nil)
-        }
         func sentNothingOfReports() -> Bool {
             let sent = requestLines().joined(separator: "\n")
             return !sent.contains("QZREPORTTITLE") && !sent.contains("PRIVATE_OTHER_REPORT_VALUE") && !sent.contains("_REPORT_NOTE")
@@ -1282,34 +1501,9 @@ extension WorksheetAIHarness {
         report.reportEntries = older + [note]
         viewer.renderReport(report)
 
-        viewer.tabs.selectTabViewItem(workbook.item)
-        try await select(workbook, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
-        let offer = try await viewer.prepareWorksheetAIAnalysis("TPaired", for: workbook)
         let quiet = dataTraffic()
-        try await viewer.continueWorksheetAIAnalysis(offer, for: workbook) { true }
-        guard let operation = viewer.active, operation.kind == "operation", operation.operationName == "TPaired" else {
-            throw ChatGPTTutor.Failure(message: "Worksheet report interpretation could not open the native paired t test.")
-        }
+        let operation = try await runExamplePairedAgreement(workbook, into: report, entries: 6)
         fixtures.append(operation)
-        try await wait("The paired t test did not offer Run and Agreement analysis") {
-            (try? await operation.web.evaluateJavaScript("""
-                !!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')
-                  && !!document.querySelector('input[name=paired-agreement]:not(:disabled)')
-                """)) as? Bool == true
-        }
-        _ = try await operation.web.evaluateJavaScript("""
-            if (!document.querySelector('input[name=paired-agreement]').checked) {
-                document.querySelector('input[name=paired-agreement]').click();
-            }
-            true
-            """)
-        try await wait("Agreement analysis was not checked") {
-            (try? await operation.web.evaluateJavaScript("document.querySelector('input[name=paired-agreement]').checked")) as? Bool == true
-        }
-        _ = try await operation.web.evaluateJavaScript("document.querySelector('.paired-inputs button[type=submit]').click(); true")
-        try await wait("The native paired t test did not append its result to the selected report") {
-            operation.completedJobID != nil && report.reportEntries?.count == 6
-        }
         try await waitForReport(report, entries: 6)
         let resultBody = report.reportEntries?.last?.body ?? ""
         try check(resultBody.contains("56.111111") && resultBody.contains("123.090887") && resultBody.contains("<svg")

@@ -44,6 +44,27 @@ are required (compatible Rtools on Windows or the relevant compiler tools on mac
 Offer a simpler base-R approach where appropriate, stating any change in assumptions
 or priors. For Bayesian examples state the likelihood, priors, difference direction
 and estimand; distinguish posterior estimation from a Bayes-factor hypothesis test.
+For a paired Bayesian alternative:
+Identify the original paired t level from its shared output, or from the shared
+script's conf.level if the relevant call and its level are clear.
+Use the interval level the user explicitly requests. Otherwise, for an alternative to
+a particular paired t result, use the confidence level of the mean difference from a
+permitted read of that result in this turn or from details the user supplied. If that
+result's level is unknown, ask which level to use instead of assuming 95%. For a new
+paired Bayesian analysis with no existing result to match, state and use 95% if the
+user gives no level.
+Under the stated normal model for paired differences with the reference prior p(mu,
+sigma) proportional to 1/sigma, the equal-tailed credible interval for the mean has
+the same limits as the two-sided paired t confidence interval at the same level using
+the same complete pairs and subtraction order. Claim a match to the report only when
+these conditions and its interval level are established from a current permitted read
+or details the user supplied. Otherwise state the equivalence conditionally.
+State the level of each interval. StatsDirect's paired t procedure uses the analysis's
+confidence level for its mean interval and its ordinary limits of agreement when
+selected. Use the mean interval's own label for the Bayesian comparison. Do not infer
+its level from the agreement limits, a predictive interval, an earlier reply or
+current analysis settings. Use the original analysis's level for the ordinary limits
+of agreement unless the user asks to change those limits.
 Print the requested estimates/intervals explicitly, and include sampling diagnostics
 when using MCMC. Do not claim that a missing-package error is a failure of the model.
 

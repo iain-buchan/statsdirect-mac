@@ -267,6 +267,22 @@ import Darwin
         let large=v.appendReport(ReportEntry(id:"large",title:"Long report",operation:"",body:"<p>"+String(repeating:"Large report text ",count:3000)+"</p>",record:nil));try await ready(large)
         let bounded=try await ScriptAIContext(viewer:v,script:nil,workbook:nil,report:large,active:{true}).call("statsdirect_read_document",["documentId":large.id])
         try check((bounded["text"] as? String)?.count==18000 && bounded["truncated"] as? Bool==true,"large reports return explicit bounded excerpts")
+        // Windows' check of the snapshot (tests/Learning/QuestionLines.cs, 5.3.31): the focused paired result's own mean interval
+        // level, read from its displayed text: 99 beside 95% agreement, then 95 once the focus moves to another paired result.
+        // A 99.9% result checks the value as the app writes it, a decimal: 99.9, not 99.900000000000006.
+        let levels=v.makeReport();try await ready(levels)
+        v.appendReport(ReportEntry(id:"level-99",title:"Paired Student t test",operation:"TPaired",body:"<p>Mean of differences = 56.111111 (n = 9)</p><p>99% CI = 17.888795 to 94.333428</p><p>95% Limits of agreement = -10.868665 to 123.090887</p>",record:nil),to:levels)
+        v.appendReport(ReportEntry(id:"level-95",title:"Paired Student t test",operation:"TPaired",body:"<p>Mean of differences = 56.111111 (n = 9)</p><p>95% CI = 29.842662 to 82.37956</p>",record:nil),to:levels)
+        v.appendReport(ReportEntry(id:"level-999",title:"Paired Student t test",operation:"TPaired",body:"<p>Mean of differences = 56.111111 (n = 9)</p><p>99.9% CI = -1.316051 to 113.538273</p>",record:nil),to:levels)
+        try await wait("the three paired results") { (try? await levels.web.evaluateJavaScript("!!document.getElementById('result-level-99')&&!!document.getElementById('result-level-95')&&!!document.getElementById('result-level-999')")) as? Bool == true }
+        func focusedLevel(_ id:String) async throws -> String {
+            let shot=try await ScriptAIContext(viewer:v,script:nil,workbook:nil,report:levels,reportResultID:id,active:{true}).call("statsdirect_read_document",["documentId":levels.id])
+            guard let focus=shot["focusedResult"] as? [String:Any], focus["id"] as? String==id else { return "another result in focus" }
+            return String(decoding:try JSONSerialization.data(withJSONObject:["level":focus["pairedMeanConfidencePercent"] ?? NSNull()]),as:UTF8.self)
+        }
+        let level99=try await focusedLevel("level-99"), level95=try await focusedLevel("level-95"), level999=try await focusedLevel("level-999")
+        try check(level99=="{\"level\":99}" && level95=="{\"level\":95}","the report snapshot gives the focused paired result's own mean interval level, 99 beside 95% agreement, then 95 (\(level99), \(level95))")
+        try check(level999=="{\"level\":99.9}","the report snapshot writes a 99.9% level as the decimal 99.9 (\(level999))")
         let empty=v.makeReport();try await ready(empty);ai.open(empty)
         try check(ai.shareScript.title=="Share this report" && ai.conversations[empty.id]?.messages.isEmpty==true,"empty reports can open an independent methods conversation")
     }

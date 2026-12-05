@@ -111,6 +111,31 @@ enum AIQuestionNotes {
 
     private static let number = #"[+−–-]?(?:[0-9]+(?:[.,\u00a0\u202f][0-9]+)*|[.,][0-9]+)(?:[eE][+−-]?[0-9]+)?"#
     private static let horizontal = #"[\t \u00a0\u202f]"#
+    /// Windows' row for the mean's interval (QuestionLines.PairedMeanInterval, 5.3.31): native paired t output labels it
+    /// separately from the limits of agreement. Only a line feed ends a line, as in .NET.
+    private static let pairedMeanIntervalRow = try! NSRegularExpression(
+        pattern: "(?im)^" + #"[\t\p{Zs}]*([0-9]+(?:[.,][0-9]+)?)[\t\p{Zs}]*%[\t\p{Zs}]*CI[\t\p{Zs}]*=[\t\p{Zs}]*"# + number
+            + #"[\t\p{Zs}]+to[\t\p{Zs}]+"# + number + #"[\t\p{Zs}]*\r?$"#,
+        options:[.useUnixLineSeparators])
+
+    /// The displayed confidence level of a paired t result's mean difference, as a percentage, read as Windows reads it
+    /// (QuestionLines.PairedMeanConfidencePercent): from exactly one such row of an untruncated result, between 0 and 100.
+    /// A decimal, as on Windows, so that 99.9 is sent as 99.9. Only edited levels, in forms the engine never prints (it
+    /// writes the level with "0.##"), differ from Windows. NSDecimalNumber keeps no trailing zeros, so "95.0% CI" is read
+    /// and sent as 95 where Windows' decimal keeps its scale and writes 95.0, the same value. A level with more digits than
+    /// .NET's decimal holds (a 96-bit integer with at most 28 decimal places) is kept here, to NSDecimal's 38 or 39
+    /// significant digits, where Windows rounds it; Windows sends none when that rounding reaches 0 or 100.
+    static func pairedMeanConfidencePercent(operation: String, displayed: String, truncated: Bool) -> NSDecimalNumber? {
+        guard operation == "TPaired", !truncated else { return nil }
+        let rows = pairedMeanIntervalRow.matches(in:displayed,range:NSRange(displayed.startIndex...,in:displayed))
+        guard rows.count == 1, let range = Range(rows[0].range(at:1),in:displayed) else { return nil }
+        let percent = NSDecimalNumber(string:displayed[range].replacingOccurrences(of:",",with:"."),
+                                      locale:Locale(identifier:"en_US_POSIX"))
+        guard percent != .notANumber, percent.compare(NSDecimalNumber.zero) == .orderedDescending,
+              percent.compare(NSDecimalNumber(value:100)) == .orderedAscending else { return nil }
+        return percent
+    }
+
     private static let percentage = #"[0-9]+(?:[.,][0-9]+)?\s*%"#
     private static let limitsRow = #"(?im)^"# + horizontal + "*(?:" + percentage + #"\s*)?limits\s+of\s+agreement\s*[=:]\s*[\[(]?\s*"#
         + number + "(?:" + horizontal + "+to" + horizontal + "+|" + horizontal + "*," + horizontal + "+|"

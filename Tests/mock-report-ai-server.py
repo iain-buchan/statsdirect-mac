@@ -43,6 +43,17 @@ for line in sys.stdin:
                  'Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.',
                  'If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.'):
    assert phrase in instructions, phrase
+  # Windows' sentences for the paired Bayesian level (tests/Learning/WorksheetAnalysis.cs BayesianIntervalRules, 5.3.31), and
+  # its definition of the field a shared report's focused result may carry.
+  for phrase in ("Use the interval level the user explicitly requests.",
+                 "use the confidence level of the mean difference from a permitted read of that result in this turn or from details the user supplied",
+                 "If that result's level is unknown, ask which level to use instead of assuming 95%.",
+                 "For a new paired Bayesian analysis with no existing result to match, state and use 95% if the user gives no level.",
+                 "the equal-tailed credible interval for the mean has the same limits as the two-sided paired t confidence interval at the same level using the same complete pairs and subtraction order",
+                 "Claim a match to the report only when these conditions and its interval level are established from a current permitted read or details the user supplied. Otherwise state the equivalence conditionally.",
+                 "Do not infer its level from the agreement limits, a predictive interval, an earlier reply or current analysis settings.",
+                 "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits.") + ("In shared report results, pairedMeanConfidencePercent is the displayed confidence level of that result's mean difference, as a percentage.",):
+   assert phrase in instructions, phrase
   assert params['sandbox']=='read-only' and params['environments']==[] and params['ephemeral']
   assert not {t['name'] for t in params['dynamicTools']}&{'statsdirect_run_analysis','statsdirect_open_analysis'}
   thread='report-'+str(len(threads));threads[thread]={};result={'thread':{'id':thread},'model':'report-fixture'}
@@ -58,6 +69,7 @@ for line in sys.stdin:
   send({'id':request['id'],'result':{'turn':{'id':'turn'}}})
   if question=='NO_SHARING':
    assert context['documents']==[] and 'currentReport' not in context
+   assert 'pairedMeanConfidencePercent' not in json.dumps(payload)
    assert 'For this question:' not in first, first
    assert 'PRIVATE_REPORT' not in json.dumps(payload)
    finish(thread,'A confidence interval describes uncertainty in an estimate; share the report to discuss its particular results.');continue
@@ -65,6 +77,7 @@ for line in sys.stdin:
    report=context['currentReport'];threads[thread]['report']=report
    assert report['kind']=='report' and report['snapshot'] and report['title']=='PRIVATE_REPORT'
    assert report['focusedResult']['operation']=='TPaired' and '56.111' in report['text']
+   assert report['focusedResult']['pairedMeanConfidencePercent']==95, report['focusedResult']
    # The focused result is the paired t test: the line says whether its displayed text gives limits of agreement, and which
    # way the paired difference runs.
    included = ("For this question: the analysis in the report included agreement (its results give limits of "

@@ -80,7 +80,9 @@ NOTE_AGREEMENT = ("For this question: the analysis in the report included agreem
                   "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same "
                   "complete paired differences in the same subtraction order and confidence is a proportion. If you "
                   "cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits "
-                  "of agreement” and omit the in-plot legend.")
+                  "of agreement” and omit the in-plot legend. "
+                  "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. "
+                  "In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.")
 NOTE_NO_AGREEMENT = ("For this question: the analysis in the report did not include agreement. Leave the Bland–Altman plot and the "
                      "limits of agreement out of any R code unless the user asks for them.")
 # The driver's paired t result has a mean of differences of 56.111111, above zero, and the line says what follows from that.
@@ -608,6 +610,7 @@ abline(h = agreement, lty = 2)
             "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d)",
             "If you cannot determine the confidence level, ask for it.",
             "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
+            'Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.',
             "If the original analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them.",
             "If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.",
         )), instructions

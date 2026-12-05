@@ -42,7 +42,8 @@ for line in sys.stdin:
                  'If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.',
                  'Use the agreement confidence level shown in the StatsDirect report or set for this analysis.',
                  'Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d)',
-                 'Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.'):
+                 'Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.',
+                 'Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.'):
    assert phrase in instructions, phrase
   names=[t['name'] for t in params['dynamicTools']];assert not set(names)&{'statsdirect_run_analysis','statsdirect_open_analysis'}
   sequence+=1;thread='script-'+str(sequence);threads[thread]=params;result={'thread':{'id':thread},'model':'script-fixture'}

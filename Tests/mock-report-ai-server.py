@@ -40,6 +40,7 @@ for line in sys.stdin:
                  'When you offer an alternative method, or an answer that differs from the reported result, include the R code for it in the same reply.',
                  'agreement), the R code must also draw the Bland–Altman plot',
                  'Do not replace the plot or the limits with a sentence.',
+                 'Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.',
                  'If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.'):
    assert phrase in instructions, phrase
   assert params['sandbox']=='read-only' and params['environments']==[] and params['ephemeral']
@@ -75,7 +76,9 @@ for line in sys.stdin:
                "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same "
                "complete paired differences in the same subtraction order and confidence is a proportion. If you "
                "cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits "
-               "of agreement” and omit the in-plot legend.")
+               "of agreement” and omit the in-plot legend. "
+               "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. "
+               "In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.")
    omitted='For this question: the analysis in the report did not include agreement. Leave the Bland–Altman plot and the limits of agreement out of any R code unless the user asks for them.'
    direction="For this question: StatsDirect's paired difference is the first-named measurement minus the second-named (“differences between A and B” means A minus B). Here the mean of the differences is above zero: the first-named measurement is higher on average than the second-named. A change described from the first-named to the second-named is therefore a decrease, not an increase."
    gives='limits of agreement' in report['focusedResult']['text'].lower()

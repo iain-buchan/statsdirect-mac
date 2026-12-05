@@ -384,6 +384,8 @@ import Foundation
         precondition(AIQuestionNotes.forReportResult(operation:"",body:entityLimits) == [reportAgreementNote95])
         for note in [reportAgreementNote95,scriptAgreement95[0]] {
             precondition(note.contains("Mean difference and [level]% limits of agreement") && note.contains("omit the in-plot legend"), note)
+            precondition(note.contains("Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement.") &&
+                         note.contains("ylim = range(c(d, mean(d), loa), finite = TRUE)"), note)
             precondition(note.replacingOccurrences(of:" ",with:"").contains("qnorm((1+confidence)/2)"), note)
             precondition(note.contains("If you cannot determine the confidence level, ask for it."), note)
             precondition(!note.contains("95%") && !note.contains("1.96"), "the note must not impose a fixed confidence level: \(note)")

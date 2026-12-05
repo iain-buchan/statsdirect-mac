@@ -167,6 +167,7 @@ import WebKit
         try await h.clarificationCard(first)
         try await h.agreementHelp(first)
         try await h.reportResults(first)
+        try await h.bayesianReportLevel(first)
         try await h.stoppedAndRefusedReads(first)
         try await h.headingsAndHeldReads(first)
         try await h.emptyWorkbooks(first)
@@ -1124,6 +1125,159 @@ import WebKit
 }
 
 extension WorksheetAIHarness {
+    private func runExamplePairedAgreement(_ workbook: Document, into report: Document, entries: Int) async throws -> Document {
+        viewer.tabs.selectTabViewItem(workbook.item)
+        try await select(workbook, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        let offer = try await viewer.prepareWorksheetAIAnalysis("TPaired", for: workbook)
+        try await viewer.continueWorksheetAIAnalysis(offer, for: workbook) { true }
+        guard let operation = viewer.active, operation.kind == "operation", operation.operationName == "TPaired" else {
+            throw ChatGPTTutor.Failure(message: "Worksheet report interpretation could not open the native paired t test.")
+        }
+        try await wait("The paired t test did not offer Run and Agreement analysis") {
+            (try? await operation.web.evaluateJavaScript("""
+                !!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')
+                  && !!document.querySelector('input[name=paired-agreement]:not(:disabled)')
+                """)) as? Bool == true
+        }
+        _ = try await operation.web.evaluateJavaScript("""
+            if (!document.querySelector('input[name=paired-agreement]').checked) {
+                document.querySelector('input[name=paired-agreement]').click();
+            }
+            true
+            """)
+        try await wait("Agreement analysis was not checked") {
+            (try? await operation.web.evaluateJavaScript("document.querySelector('input[name=paired-agreement]').checked")) as? Bool == true
+        }
+        _ = try await operation.web.evaluateJavaScript("document.querySelector('.paired-inputs button[type=submit]').click(); true")
+        try await wait("The native paired t test did not append its result to the selected report") {
+            operation.completedJobID != nil && report.reportEntries?.count == entries
+        }
+        return operation
+    }
+
+    // StatsDirect's own question before AI Assist first reads a report (Windows 5.3.24): the card alone, naming the
+    // report, with Yes and No.
+    func awaitReportCard(_ report: Document, _ what: String) async throws {
+        let question = "May I read the report “\(report.title)”?"
+        try await wait("StatsDirect did not ask before reading the report: " + what) {
+            guard !pane.isBusy, pane.clarification?.card.reportID == report.id else { return false }
+            return label("worksheet-ai-clarification-question") == question
+                && (control("worksheet-ai-choice-yes", in: pane.view) as NSButton?)?.title == "Yes"
+                && (control("worksheet-ai-choice-no", in: pane.view) as NSButton?)?.title == "No"
+        }
+    }
+    func answerReport(_ id: String) throws {
+        guard let answer: NSButton = control("worksheet-ai-choice-" + id, in: pane.view),
+              !answer.isHiddenOrHasHiddenAncestor, answer.isEnabled else {
+            throw ChatGPTTutor.Failure(message: "The question about the report does not show its answer " + id)
+        }
+        answer.performClick(nil)
+    }
+
+    func bayesianReportLevel(_ previous: Document) async throws {
+        let defaults = UserDefaults.standard
+        let savedDefaults = defaults.object(forKey: "analysisDefaults")
+        let workbook = try await openSharedExample()
+        var fixtures = [workbook]
+        var latestPairedResult: ReportEntry?
+        defer {
+            if let savedDefaults { defaults.set(savedDefaults, forKey: "analysisDefaults") }
+            else { defaults.removeObject(forKey: "analysisDefaults") }
+            for doc in fixtures.reversed() where viewer.documents.contains(where: { $0 === doc }) { viewer.remove(doc) }
+            viewer.tabs.selectTabViewItem(previous.item)
+        }
+
+        let question = "Show me a Bayesian alternative"
+        let expectation = storage.appendingPathComponent("bayesian-expected-level")
+        func send(_ text: String) {
+            pane.input.string = text
+            pane.send()
+        }
+        func ask(_ report: Document, level: String, interval: String) async throws {
+            let replies = await assistantRows()
+            let sent = dataTraffic().count
+            send(question)
+            let title = level == "unknown" ? "limits-only" : level + "%"
+            try await awaitReportCard(report, title + " Bayesian alternative")
+            let requests = dataTraffic().dropFirst(sent).joined(separator: "\n")
+            try check((await assistantRows()) == replies && !requests.contains(report.title) && !requests.contains(interval)
+                      && !requests.contains("pairedMeanConfidencePercent")
+                      && !requests.contains("included agreement") && !requests.contains("did not include agreement"),
+                      title + " Bayesian request asks for consent before disclosing results or their confidence level")
+        }
+
+        for (level, interval, limits) in [
+            ("95", "29.842662 to 82.37956", "-10.868665 to 123.090887"),
+            ("99", "17.888795 to 94.333428", "-31.915236 to 144.137458")
+        ] {
+            defaults.set(["use-default-ci": true, "default-ci": level, "selectGroupsByIdentifier": false], forKey: "analysisDefaults")
+            let report = viewer.makeReport()
+            report.title = "QZREPORTTITLE Bayesian " + (level == "95" ? "First" : "Second")
+            fixtures.append(report)
+            let operation = try await runExamplePairedAgreement(workbook, into: report, entries: 1)
+            fixtures.append(operation)
+            try await wait("The \(level)% paired report did not render") {
+                guard viewer.active === report, !report.web.isLoading else { return false }
+                let text = try? await report.web.evaluateJavaScript("document.getElementById('report-results')?.innerText")
+                guard let text = text as? String else { return false }
+                return text.contains("\(level)% CI = \(interval)") && text.contains("\(level)% Limits of agreement = \(limits)")
+            }
+            latestPairedResult = report.reportEntries?.last
+            try Data(level.utf8).write(to: expectation, options: .atomic)
+
+            try await ask(report, level: level, interval: interval)
+            let quiet = dataTraffic()
+            let replies = await assistantRows()
+            try answerReport("no")
+            try await wait("The \(level)% Bayesian refusal did not finish locally") {
+                guard !pane.isBusy, pane.clarification == nil else { return false }
+                guard (await assistantRows()) == replies + 1 else { return false }
+                return (await text(pane)).contains(WorksheetAIPane.reportNotReadReply)
+            }
+            try check(dataTraffic() == quiet, "No sends neither that \(level)% report nor a follow-up provider request")
+
+            try await ask(report, level: level, interval: interval)
+            try answerReport("yes")
+            try await wait("The \(level)% report did not reach the provider after Yes") {
+                guard !pane.isBusy, pane.clarification == nil else { return false }
+                return (await text(pane)).contains("Verified \(level)% paired interval and \(level)% agreement from the approved report.")
+            }
+            try check(!requestLines().joined(separator: "\n").contains(report.title),
+                      "Yes authorises the \(level)% displayed result without sharing the report document title")
+        }
+
+        send("Show me a Bayesian alternative with a 90% credible interval.")
+        try await wait("The explicit interval request did not reach the mock with the approved report") {
+            guard !pane.isBusy else { return false }
+            return (await text(pane)).contains("Use the requested 90% credible interval and the report’s 99% limits of agreement.")
+        }
+        try check(true, "an explicit credible interval request remains separate from the approved report’s agreement level")
+
+        guard let latestPairedResult else {
+            throw ChatGPTTutor.Failure(message: "The 99% paired report is unavailable")
+        }
+        let limitsOnly = viewer.makeReport()
+        limitsOnly.title = "QZREPORTTITLE Bayesian Limits Only"
+        fixtures.append(limitsOnly)
+        // Retain the original record to check that neither it nor the active 99% default supplies a missing displayed CI.
+        viewer.appendReport(ReportEntry(id: UUID().uuidString, title: latestPairedResult.title, operation: "TPaired",
+            body: "<p>Mean of differences = 56.111111</p><p>99% Limits of agreement = -31.915236 to 144.137458</p>",
+            record: latestPairedResult.record), to: limitsOnly)
+        try await wait("The limits-only fixture did not render") {
+            guard viewer.active === limitsOnly, !limitsOnly.web.isLoading else { return false }
+            return (try? await limitsOnly.web.evaluateJavaScript(
+                "document.getElementById('report-results')?.innerText.includes('99% Limits of agreement')")) as? Bool == true
+        }
+        try Data("unknown".utf8).write(to: expectation, options: .atomic)
+        try await ask(limitsOnly, level: "unknown", interval: "17.888795 to 94.333428")
+        try answerReport("yes")
+        try await wait("The mock did not request the unknown paired mean interval level") {
+            guard !pane.isBusy else { return false }
+            return (await text(pane)).contains("What level should I use for the mean credible interval?")
+        }
+        try check(true, "the approved limits-only report omits the mean confidence level despite its recorded 99% setting")
+    }
+
     func reportResults(_ previous: Document, pairedROnly: Bool = false) async throws {
         let workbook = try await openSharedExample()
         var fixtures = [workbook]
@@ -1160,24 +1314,6 @@ extension WorksheetAIHarness {
             }
         }
 
-        // StatsDirect's own question before AI Assist first reads a report (Windows 5.3.24): the card alone, naming the
-        // report, with Yes and No.
-        func awaitReportCard(_ report: Document, _ what: String) async throws {
-            let question = "May I read the report “\(report.title)”?"
-            try await wait("StatsDirect did not ask before reading the report: " + what) {
-                guard !pane.isBusy, pane.clarification?.card.reportID == report.id else { return false }
-                return label("worksheet-ai-clarification-question") == question
-                    && (control("worksheet-ai-choice-yes", in: pane.view) as NSButton?)?.title == "Yes"
-                    && (control("worksheet-ai-choice-no", in: pane.view) as NSButton?)?.title == "No"
-            }
-        }
-        func answerReport(_ id: String) throws {
-            guard let answer: NSButton = control("worksheet-ai-choice-" + id, in: pane.view),
-                  !answer.isHiddenOrHasHiddenAncestor, answer.isEnabled else {
-                throw ChatGPTTutor.Failure(message: "The question about the report does not show its answer " + id)
-            }
-            answer.performClick(nil)
-        }
         func sentNothingOfReports() -> Bool {
             let sent = requestLines().joined(separator: "\n")
             return !sent.contains("QZREPORTTITLE") && !sent.contains("PRIVATE_OTHER_REPORT_VALUE") && !sent.contains("_REPORT_NOTE")
@@ -1282,34 +1418,9 @@ extension WorksheetAIHarness {
         report.reportEntries = older + [note]
         viewer.renderReport(report)
 
-        viewer.tabs.selectTabViewItem(workbook.item)
-        try await select(workbook, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
-        let offer = try await viewer.prepareWorksheetAIAnalysis("TPaired", for: workbook)
         let quiet = dataTraffic()
-        try await viewer.continueWorksheetAIAnalysis(offer, for: workbook) { true }
-        guard let operation = viewer.active, operation.kind == "operation", operation.operationName == "TPaired" else {
-            throw ChatGPTTutor.Failure(message: "Worksheet report interpretation could not open the native paired t test.")
-        }
+        let operation = try await runExamplePairedAgreement(workbook, into: report, entries: 6)
         fixtures.append(operation)
-        try await wait("The paired t test did not offer Run and Agreement analysis") {
-            (try? await operation.web.evaluateJavaScript("""
-                !!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')
-                  && !!document.querySelector('input[name=paired-agreement]:not(:disabled)')
-                """)) as? Bool == true
-        }
-        _ = try await operation.web.evaluateJavaScript("""
-            if (!document.querySelector('input[name=paired-agreement]').checked) {
-                document.querySelector('input[name=paired-agreement]').click();
-            }
-            true
-            """)
-        try await wait("Agreement analysis was not checked") {
-            (try? await operation.web.evaluateJavaScript("document.querySelector('input[name=paired-agreement]').checked")) as? Bool == true
-        }
-        _ = try await operation.web.evaluateJavaScript("document.querySelector('.paired-inputs button[type=submit]').click(); true")
-        try await wait("The native paired t test did not append its result to the selected report") {
-            operation.completedJobID != nil && report.reportEntries?.count == 6
-        }
         try await waitForReport(report, entries: 6)
         let resultBody = report.reportEntries?.last?.body ?? ""
         try check(resultBody.contains("56.111111") && resultBody.contains("123.090887") && resultBody.contains("<svg")

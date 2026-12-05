@@ -58,6 +58,7 @@ for line in sys.stdin:
   send({'id':request['id'],'result':{'turn':{'id':'turn'}}})
   if question=='NO_SHARING':
    assert context['documents']==[] and 'currentReport' not in context
+   assert 'pairedMeanConfidencePercent' not in json.dumps(payload)
    assert 'For this question:' not in first, first
    assert 'PRIVATE_REPORT' not in json.dumps(payload)
    finish(thread,'A confidence interval describes uncertainty in an estimate; share the report to discuss its particular results.');continue
@@ -65,6 +66,7 @@ for line in sys.stdin:
    report=context['currentReport'];threads[thread]['report']=report
    assert report['kind']=='report' and report['snapshot'] and report['title']=='PRIVATE_REPORT'
    assert report['focusedResult']['operation']=='TPaired' and '56.111' in report['text']
+   assert report['focusedResult']['pairedMeanConfidencePercent']==95, report['focusedResult']
    # The focused result is the paired t test: the line says whether its displayed text gives limits of agreement, and which
    # way the paired difference runs.
    included = ("For this question: the analysis in the report included agreement (its results give limits of "

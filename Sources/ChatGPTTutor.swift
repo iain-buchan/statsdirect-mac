@@ -42,6 +42,9 @@ enum AIQuestionNotes {
         guard body[digits].contains(where: { ("1"..."9").contains($0) }) else { return pairedDirection }
         return body[sign].isEmpty ? pairedDirectionAbove : pairedDirectionBelow
     }
+    /// The report-read tool is offered in this turn. This note contains no facts about the report.
+    static let reportAlternative = "For this question: if the user asks about the report or for an alternative to its analysis, first call statsdirect_read_report_results. Let StatsDirect ask for permission if needed. Do not infer the report’s interval level or claim a match to it without the applicable approved result."
+
     /// It says nothing of R code, so that it cannot be read as asking for any (the same trials).
     static let dataAvailable = "For this question: the workbook is shared, and its current selection can be read with statsdirect_workspace and statsdirect_read_data. Do not ask the user to select or share data unless a read in this turn shows that what the question needs is missing."
 
@@ -111,6 +114,29 @@ enum AIQuestionNotes {
 
     private static let number = #"[+−–-]?(?:[0-9]+(?:[.,\u00a0\u202f][0-9]+)*|[.,][0-9]+)(?:[eE][+−-]?[0-9]+)?"#
     private static let horizontal = #"[\t \u00a0\u202f]"#
+    private static let intervalEndpoint = #"([+−–-]?(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)(?:[eE][+−-]?[0-9]+)?)"#
+    private static let pairedMeanIntervalRow = try! NSRegularExpression(
+        pattern: "(?im)^" + horizontal + #"*([0-9]+(?:[.,][0-9]+)?)"# + horizontal
+            + #"*%"# + horizontal + #"+CI"# + horizontal + #"*="# + horizontal + "*" + intervalEndpoint
+            + horizontal + "+to" + horizontal + "+" + intervalEndpoint + horizontal + #"*\r?$"#)
+
+    /// Only a complete confidence interval row in the displayed paired t result establishes its mean interval level.
+    static func pairedMeanConfidencePercent(operation: String, displayed: String, truncated: Bool) -> Double? {
+        guard operation == "TPaired", !truncated else { return nil }
+        let rows = pairedMeanIntervalRow.matches(in:displayed,range:NSRange(displayed.startIndex...,in:displayed))
+        guard rows.count == 1, let row = rows.first else { return nil }
+        func value(at index: Int) -> Double? {
+            guard let range = Range(row.range(at:index),in:displayed) else { return nil }
+            let literal = displayed[range].replacingOccurrences(of:",",with:".")
+                .replacingOccurrences(of:"−",with:"-").replacingOccurrences(of:"–",with:"-")
+            guard let number = Double(literal), number.isFinite else { return nil }
+            return number
+        }
+        guard let level = value(at:1), level > 0, level < 100,
+              let lower = value(at:2), let upper = value(at:3), lower <= upper else { return nil }
+        return level
+    }
+
     private static let percentage = #"[0-9]+(?:[.,][0-9]+)?\s*%"#
     private static let limitsRow = #"(?im)^"# + horizontal + "*(?:" + percentage + #"\s*)?limits\s+of\s+agreement\s*[=:]\s*[\[(]?\s*"#
         + number + "(?:" + horizontal + "+to" + horizontal + "+|" + horizontal + "*," + horizontal + "+|"

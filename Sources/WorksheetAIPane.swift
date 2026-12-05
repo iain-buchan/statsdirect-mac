@@ -1402,7 +1402,6 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private static func questionNotes(reportInFront: Document?, chat: Conversation, documents: [Document], workbook: Document) -> [String] {
         var notes: [String] = []
         if let report = reportInFront {
-            notes.append(AIQuestionNotes.reportAlternative)
             if chat.reportsAllowed.contains(report.id) { notes += AIQuestionNotes.forReport(report.reportEntries ?? [],workbook:workbook) }
         } else if let id = chat.reportForNotes {
             if chat.reportsAllowed.contains(id), let entries = documents.first(where: { $0.id == id })?.reportEntries {

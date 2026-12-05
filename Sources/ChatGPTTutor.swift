@@ -42,9 +42,6 @@ enum AIQuestionNotes {
         guard body[digits].contains(where: { ("1"..."9").contains($0) }) else { return pairedDirection }
         return body[sign].isEmpty ? pairedDirectionAbove : pairedDirectionBelow
     }
-    /// The report-read tool is offered in this turn. This note contains no facts about the report.
-    static let reportAlternative = "For this question: if the user asks about the report or for an alternative to its analysis, first call statsdirect_read_report_results. Let StatsDirect ask for permission if needed. Do not infer the report’s interval level or claim a match to it without the applicable approved result."
-
     /// It says nothing of R code, so that it cannot be read as asking for any (the same trials).
     static let dataAvailable = "For this question: the workbook is shared, and its current selection can be read with statsdirect_workspace and statsdirect_read_data. Do not ask the user to select or share data unless a read in this turn shows that what the question needs is missing."
 
@@ -114,27 +111,25 @@ enum AIQuestionNotes {
 
     private static let number = #"[+−–-]?(?:[0-9]+(?:[.,\u00a0\u202f][0-9]+)*|[.,][0-9]+)(?:[eE][+−-]?[0-9]+)?"#
     private static let horizontal = #"[\t \u00a0\u202f]"#
-    private static let intervalEndpoint = #"([+−–-]?(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+)(?:[eE][+−-]?[0-9]+)?)"#
+    /// Windows' row for the mean's interval (QuestionLines.PairedMeanInterval, 5.3.31): native paired t output labels it
+    /// separately from the limits of agreement. Only a line feed ends a line, as in .NET.
     private static let pairedMeanIntervalRow = try! NSRegularExpression(
-        pattern: "(?im)^" + horizontal + #"*([0-9]+(?:[.,][0-9]+)?)"# + horizontal
-            + #"*%"# + horizontal + #"+CI"# + horizontal + #"*="# + horizontal + "*" + intervalEndpoint
-            + horizontal + "+to" + horizontal + "+" + intervalEndpoint + horizontal + #"*\r?$"#)
+        pattern: "(?im)^" + #"[\t\p{Zs}]*([0-9]+(?:[.,][0-9]+)?)[\t\p{Zs}]*%[\t\p{Zs}]*CI[\t\p{Zs}]*=[\t\p{Zs}]*"# + number
+            + #"[\t\p{Zs}]+to[\t\p{Zs}]+"# + number + #"[\t\p{Zs}]*\r?$"#,
+        options:[.useUnixLineSeparators])
 
-    /// Only a complete confidence interval row in the displayed paired t result establishes its mean interval level.
-    static func pairedMeanConfidencePercent(operation: String, displayed: String, truncated: Bool) -> Double? {
+    /// The displayed confidence level of a paired t result's mean difference, as a percentage, read as Windows reads it
+    /// (QuestionLines.PairedMeanConfidencePercent): from exactly one such row of an untruncated result, between 0 and 100.
+    /// A decimal, as on Windows, so that 99.9 is sent as 99.9.
+    static func pairedMeanConfidencePercent(operation: String, displayed: String, truncated: Bool) -> NSDecimalNumber? {
         guard operation == "TPaired", !truncated else { return nil }
         let rows = pairedMeanIntervalRow.matches(in:displayed,range:NSRange(displayed.startIndex...,in:displayed))
-        guard rows.count == 1, let row = rows.first else { return nil }
-        func value(at index: Int) -> Double? {
-            guard let range = Range(row.range(at:index),in:displayed) else { return nil }
-            let literal = displayed[range].replacingOccurrences(of:",",with:".")
-                .replacingOccurrences(of:"−",with:"-").replacingOccurrences(of:"–",with:"-")
-            guard let number = Double(literal), number.isFinite else { return nil }
-            return number
-        }
-        guard let level = value(at:1), level > 0, level < 100,
-              let lower = value(at:2), let upper = value(at:3), lower <= upper else { return nil }
-        return level
+        guard rows.count == 1, let range = Range(rows[0].range(at:1),in:displayed) else { return nil }
+        let percent = NSDecimalNumber(string:displayed[range].replacingOccurrences(of:",",with:"."),
+                                      locale:Locale(identifier:"en_US_POSIX"))
+        guard percent != .notANumber, percent.compare(NSDecimalNumber.zero) == .orderedDescending,
+              percent.compare(NSDecimalNumber(value:100)) == .orderedAscending else { return nil }
+        return percent
     }
 
     private static let percentage = #"[0-9]+(?:[.,][0-9]+)?\s*%"#

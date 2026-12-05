@@ -72,10 +72,13 @@ accept the licenses for NPOI 2.8 and SixLabors.Fonts 2". So Mac 1.1.19 takes:
   NuGet binaries also carry the OSMF EULA (`OSMFEULA.txt`): a maintenance fee
   for users who use NPOI in revenue-generating activities with annual gross
   revenue of US$10,000 or more. The notice in `Content/Licenses` now carries
-  both texts. Only `lib/net10.0/NPOI.Core.dll` is referenced, as before.
+  both texts. Only the core assembly is referenced, as before, now from
+  `lib/net10.0` (2.7.x used `lib/net8.0`).
   2.8 replaced the SixLabors image and font libraries in NPOI's own
-  dependencies with SkiaSharp, and dropped NSax. None of them is shipped; the
-  BIFF8 writer and number reader do not use them, and the Excel tests pass.
+  dependencies with SkiaSharp, and dropped NSax. SkiaSharp, SixLabors.ImageSharp
+  and NSax are not shipped; NPOI.Core 2.8.1 references no SixLabors assembly,
+  and SixLabors.Fonts ships only for ClosedXML (below). The BIFF8 writer and
+  number reader do not use them, and the Excel tests pass.
   The package's build check for the EULA (`build/NPOI.targets`) is not
   imported, because the package is downloaded rather than referenced.
   `AcceptNPOIOSMFLicense` in the project file records the acceptance.

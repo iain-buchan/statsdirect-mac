@@ -55,7 +55,7 @@ export async function notebook({entries}) {
     const fragments=[];
     for(const cell of entry.cells){
       const source=content(cell.source),attachments=cell.attachments??{};
-      const rendered=cell.cellType==='raw'?`<pre>${escape(source)}</pre>`:cell.cellType==='html'?source:marked.parse(source,{mangle:false,headerIds:false});
+      const rendered=cell.cellType==='raw'?`<pre>${escape(source)}</pre>`:cell.cellType==='html'?source:marked.parse(source);
       const safe=purify(rendered,true);
       // Nested report pictures use an HTML preview: their vector is recovered only when the CURRENT visible PNG matches that
       // cell's attachment, looked up through one map per cell rather than a scan of the attachments per picture.

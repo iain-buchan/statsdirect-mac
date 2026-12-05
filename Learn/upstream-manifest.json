@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/iain-buchan/statisticalhelp",
-  "commit": "27bb0388df70407f5f253c016cad4382aa3b1dc6",
-  "tag": "learning-v1.1.11",
+  "commit": "0c8f40a6522a083e878e2c2b2f826b36213242bb",
+  "tag": "learning-v1.1.12",
   "hostContract": 1,
   "files": {
     ".gitattributes": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9",
@@ -26,8 +26,8 @@
     "lesson-context.test.mjs": "4e1096ea2846848ade6985528677e85835894d791435106a945add28a57c8bfe",
     "lesson-guide.mjs": "43c3a81351ddb2852cb5b98b033c21d75c37c22cf44c2484cf8749041b66e45c",
     "library.test.mjs": "9d378aa2ce31b8fe40565f2eddd1fcdb2a4124967f7828167c1e8b0c72958175",
-    "package.json": "f2b2f712744835563f28aafdb3dcbe1be82d29989fdc37b4b73a3de22803b9c1",
-    "pnpm-lock.yaml": "1d035a93f1a40979a7bff91e7e4c34950f0d65a00b286ef9f48d8e0400ca5db9",
+    "package.json": "dadbda568eefd959b690474901fe70de5a3023012882a307c91a65466429923a",
+    "pnpm-lock.yaml": "8ebd091d6e5754d12fb04291ff7ec24e77579ecb58bc7619c23046c06651a14d",
     "portfolio.mjs": "28094baabfa55058b9bf738ff5910c28939de4ad2d99451582b029d05897bddd",
     "provider-course.mjs": "5ce61d8407df64b3263c5b854925345f3a71c6d6995d80fd1da35fc67d44c467",
     "provider-course.test.mjs": "533d00e17c64083845726d24055ec8794bfc635bae77158d22303f5688d6ed5b",

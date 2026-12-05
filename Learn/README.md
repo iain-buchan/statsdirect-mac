@@ -4,9 +4,9 @@ Open **Help → Learning** or **Help → Learning Options**. This is an integrat
 
 ## Use my ChatGPT
 
-Choose **Use my ChatGPT**. On first use, StatsDirect downloads and installs its connection component (about 94 MB) with progress, cancellation and retry. Then complete sign-in in your browser, return to Learning and press **Send**. Opening Learning or the script AI dock alone never downloads anything; offline lessons remain available. No API key, separate Codex installation or StatsDirect hosting account is needed. The connected account and sign-out are available through **Tutor connection**. Signing out leaves the local portfolio and other apps' accounts unchanged. A pending sign-in can be reopened or cancelled without losing the draft question.
+Choose **Use my ChatGPT**. On first use, StatsDirect downloads and installs its connection component (about 127 MB) with progress, cancellation and retry. Then complete sign-in in your browser, return to Learning and press **Send**. Opening Learning or the script AI dock alone never downloads anything; offline lessons remain available. No API key, separate Codex installation or StatsDirect hosting account is needed. The connected account and sign-out are available through **Tutor connection**. Signing out leaves the local portfolio and other apps' accounts unchanged. A pending sign-in can be reopened or cancelled without losing the draft question.
 
-StatsDirect downloads OpenAI's official **Codex App Server 0.157.1** for Apple silicon and uses its managed ChatGPT browser authentication. Access depends on the learner's ChatGPT plan, Codex entitlement, workspace policy and available usage allowance. This does not import existing ChatGPT chats, create a ChatGPT website conversation, or turn a ChatGPT subscription into an API key. See the official [app-server authentication protocol](https://learn.chatgpt.com/docs/app-server) and [authentication guidance](https://learn.chatgpt.com/docs/auth).
+StatsDirect downloads OpenAI's official **Codex App Server 0.174.0** for Apple silicon and uses its managed ChatGPT browser authentication. Access depends on the learner's ChatGPT plan, Codex entitlement, workspace policy and available usage allowance. This does not import existing ChatGPT chats, create a ChatGPT website conversation, or turn a ChatGPT subscription into an API key. See the official [app-server authentication protocol](https://learn.chatgpt.com/docs/app-server) and [authentication guidance](https://learn.chatgpt.com/docs/auth).
 
 Each Send shares bounded recent conversation (up to 40 messages / 60,000 characters), bundled lesson context, learning options and relevant course excerpts with OpenAI. Review identity fields are not automatically attached. Application context is controlled by the selector described below. The learner's ChatGPT/Codex account data controls apply; API `store:false` settings from the separate managed-service prototype do not apply to this connection. Replies are escaped text/code and generated code is never automatically executed.
 
@@ -55,7 +55,7 @@ Scripts/test-tutor-setup.sh
 # Optional real GitHub download and publisher check in an isolated test cache:
 Scripts/test-tutor-runtime.sh --real-root "$PWD/.build/first-use-real-runtime"
 # Pass the REAL_RUNTIME path printed above to the signed-out protocol probe:
-python3 Tests/probe-chatgpt-runtime.py .build/first-use-real-runtime/0.157.1-9a6033c9fe30/bin/codex-app-server Content/Tutor
+python3 Tests/probe-chatgpt-runtime.py .build/first-use-real-runtime/0.174.0-6ec329efb81f/bin/codex-app-server Content/Tutor
 swiftc Sources/LearningCore.swift Sources/CoursePack.swift Tests/learning-client-test.swift -o .build/learning-client-test
 .build/learning-client-test
 python3 Tests/test_learning_examples.py

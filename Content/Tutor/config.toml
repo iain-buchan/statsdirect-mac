@@ -51,3 +51,7 @@ plugin_hooks = false
 deferred_executor = false
 sleep_tool = false
 workspace_dependencies = false
+goals = false
+# Codex's own sub-agent tools: the model catalogue turns them on for the default models, and only this turns them off.
+[agents]
+enabled = false

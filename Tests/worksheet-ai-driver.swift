@@ -1259,7 +1259,10 @@ extension WorksheetAIHarness {
         // 95% interval (walkthrough of 5 December 2026).
         level("99")
         let a3 = report("A3")
+        // The new report opens in front; the question about the selection is asked with the worksheet in front again.
+        viewer.tabs.selectTabViewItem(workbook.item)
         try await select(workbook, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        try await wait("The worksheet was not in front for the card") { viewer.active === workbook }
         send("FIXTURE_PAIRED_A")
         _ = try await waitCard("paired-interval", ["Local check found 9 complete pairs."], "The card did not check the Example's nine pairs")
         try click("normal")

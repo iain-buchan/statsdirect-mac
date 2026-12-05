@@ -65,6 +65,16 @@ PAIRED_BAYESIAN_INSTRUCTIONS = " ".join((
     "Use the original order of subtraction when interpreting the direction.",
     "For a Bayes factor, specify suitable proper priors for the separate hypothesis comparison. The reference prior for estimating the mean does not define it.",
 ))
+# Windows' AgreementPlotRules, word for word (tests/Learning/WorksheetAnalysis.cs, 5.3.32), which Windows checks in the
+# worksheet, report and script instructions alike. The three mocks pin all six in full.
+AGREEMENT_PLOT_RULES = (
+    "Use the agreement confidence level shown in the StatsDirect report or set for this analysis.",
+    "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and confidence is a proportion.",
+    "If you cannot determine the confidence level, ask for it.",
+    "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
+    "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement.",
+    "In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.",
+)
 # Windows' tool (ScriptAIPane.cs) and its results: the card is staged, and nothing about the selection is returned.
 T_TEST_TOOL = {"type": "function", "name": T_TEST,
                "description": "Open the Help decision tree for a quantitative comparison. Omit design when the study design is unclear. Use paired for matched pairs and independent for two independent samples. The card considers the relevant counts and distributions locally. This tool shares no diagnostic data and runs no analysis.",
@@ -687,7 +697,7 @@ abline(h = agreement, lty = 2)
             "pt(mean(d)/(sd(d)/sqrt(n)), n - 1)",
             "sd(d) * sqrt(1 + 1/n)",
             # Windows' checks of the same prompt (tests/Learning/WorksheetAnalysis.cs, 5.3.32: pull request 93 at b07435c5).
-            *BAYESIAN_INTERVAL_RULES, REPORT_MATCH_RULE, FOUR_RESULTS, PAIRED_BAYESIAN_INSTRUCTIONS,
+            *BAYESIAN_INTERVAL_RULES, REPORT_MATCH_RULE, FOUR_RESULTS, PAIRED_BAYESIAN_INSTRUCTIONS, *AGREEMENT_PLOT_RULES,
             "use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma",
             "for an alternative to an analysis, including “Show me a Bayesian alternative”, use statsdirect_read_report_results",
             "StatsDirect asks the user before the first read of a report",

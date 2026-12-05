@@ -3072,14 +3072,42 @@ The rehearsal on Windows source e6a147fc verified 879 engine inputs, all 21 upst
   - `DefinedPosteriorRules` in Report AI's and Script AI's;
   - R's default level in Script AI's;
   - the four-results sentence inside the worksheet's agreement passage, with the widened form ("For a paired Bayesian alternative, the script must print") absent.
-  - Each new pin fails on the texts before this commit.
+  - Each pin of a new or changed sentence fails on the texts before this commit. Two pins hold on both: the split-off sentence "Otherwise state the equivalence conditionally." and the absence of the widened form. (The first commit's message says every new pin fails on the old texts; the independent review corrected that.)
+  - All six of Windows' `AgreementPlotRules` sentences, in full, in all three mocks, as Windows checks them in all three texts. Before this, the mocks pinned only some of them, some only in part.
 - The engine pin moves from v5.3.29 = `9b33ec0f` to v5.3.32 = `b07435c5`, on Iain's request for this candidate.
   - Of the 881 engine files the Mac compiles, one changes: the version line of `StatsDirectUI/StatsDirectUI.csproj`.
   - The recipe `Content/R/recipes/paired-t.R` takes Windows 5.3.30's comment line. Its code is unchanged.
   - Nothing else the Mac ships from the engine changes. The other recipes, `analysis-recipes.json`, the R README and data-files script, the reference scripts, the Example workbook, the shared report editor, the menu, the templates and the layout are the same at both tags. The notebook copies' hashes match the tag; only their provenance commit moves. Windows 5.3.32 uses Learning learning-v1.1.11, as the Mac does.
   - The Windows code the Mac rewrote and watches (`MIRRORS` in `Tests/test_measurement_check.py`): no segment differs between the two tags, and the check passes.
-- Checks on this commit before its full GitHub Actions run, with their results in the pull request:
-  - the build and its bundle checks, `test.sh`, the help and tutor import checks, the update checks and `Scripts/test-tutor-protocol.sh`;
+- Dependency updates, in a second commit, on Iain's instruction of 5 December typed in the Mac session: "Always check for dependency updates before making releases, and include them in the release."
+  - The rule, agreed with the Windows session: every security fix, and updates within the same major version. Packages shared with Windows take the versions both platforms take. A Mac-only package also takes a new major version when nothing StatsDirect uses changes.
+  - The check is read-only. It queried NuGet (with its vulnerability feed), the .NET release metadata, npm (with its advisories), PyPI, GitHub and CRAN directly. The script is kept with the release logs.
+  - .NET. The app is built with SDK 10.0.404 and carries runtime 10.0.15; it carried 10.0.12, and 10.0.13 to 10.0.15 are security releases. Roslyn (`Microsoft.CodeAnalysis.CSharp` and `.VisualBasic`) moves from 5.9.0 to 5.12.0, and `System.Drawing.Common` from 10.0.0 to 10.0.15, as on Windows.
+  - The Excel stack, Mac only:
+    - NPOI 2.7.4 → 2.7.6, after the licence and dependency review that `Docs/cross-platform-acceptance-2026-10-12.md` asks for; the review is recorded there. 2.7.6 removed `POIFSFileSystem.HasPOIFSHeader`, so `FullEngine/WorkbookImport.cs` compares the eight-byte OLE2 signature itself. The times-of-day assertions on the legacy `.xls` in `Tests/test_excel_compatibility.py` depend on that path, and they pass.
+    - `Microsoft.IO.RecyclableMemoryStream` 3.0.1 → 4.0.1 (no API NPOI uses changed) and `BouncyCastle.Cryptography` 2.6.2 → 2.7.0.
+    - ClosedXML's own dependencies are pinned at their newest releases within its ranges, under the same licences: `DocumentFormat.OpenXml` and its Framework 3.1.1 → 3.5.1, `System.IO.Packaging` 8.0.1 → 10.0.15, `ExcelNumberFormat` 1.1.0 → 1.2.0, `SixLabors.Fonts` 1.0.0 → 1.0.1.
+    - The notices: the three `Content/Licenses` files are renamed for their new versions, and BouncyCastle 2.7.0's text adds an MIT heading and the year 2026. `Content/EXCEL-THIRD-PARTY-LICENSES.txt` names the new versions and their source commits; their licence texts are unchanged.
+  - The R installer moves from R 4.6.1 to 4.6.2 (CRAN, 29 October 2026; Windows moved on 31 October). The download matched CRAN's published SHA-1. It is signed by "Developer ID Installer: Simon Urbanek (VZLD955F6P)" and notarised. Its SHA-256 is pinned in `Sources/RInstallation.swift`, and `Tests/r-installation-test.swift --fetch` passed on a real download.
+  - Web packages:
+    - Grid, Mac only: lodash 4.17.21 → 4.18.1 (GHSA-r5fr-rjxr-66jc, high, and GHSA-xxjr-mmjv-4gpg); esbuild 0.25.10 → 0.28.2; @types/react 18.3.24 → 18.3.32; TypeScript 5.9.2 → 7.0.2, which nothing runs (esbuild strips the types). Also a pnpm override of minimatch to 11.0.10, for GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4. Minimatch reaches Grid at build time only, through the grid's CSS library, and is not in the bundles.
+    - The report editor, shared with Windows, which re-imports this commit for its next release: docx 9.7.2 → 9.16.2, DOMPurify 3.4.17 → 3.5.1 (GHSA-hrxw-jjj6-2g2j, high, and GHSA-qm7q-q8h9-jg8q), emf-converter 4.18.1 → 4.29.1 and esbuild 0.25.10 → 0.28.2. marked stays at 4.3.0 on both platforms. The release-age exception for emf-converter 4.18.1 goes. The editor's licence notice is 1,208 lines shorter, because docx 9.16.2 no longer brings jszip.
+    - Both DOMPurify advisories concern `SAFE_FOR_TEMPLATES`. No StatsDirect call sets it, on either platform.
+    - Learning: its bundles are rebuilt with esbuild 0.28.2. Its DOMPurify 3.4.17 and KaTeX 0.19.0 stay until the shared statisticalhelp Learning tag moves (learning-v1.1.12, Windows first), because `Learn/import_upstream.py --verify` requires Learn's manifest to equal the tag's.
+    - pnpm 11.19.0 → 11.29.0 in Grid and the report editor. The bundles rebuild unchanged from the lockfiles.
+  - CI: actions/checkout v7.0.1, setup-dotnet v6.1.0, setup-node v7.2.0, setup-python v7.1.0 and cache v6.1.0, each pinned by its commit. All run on Node 24; the v4 and v5 pins ran on Node 20 under GitHub's deprecation notice. nbformat 5.10.4 → 5.11.1 in CI. The local notebook environment stays at 5.10.4, because it has Python 3.9 and 5.11 needs 3.10.
+  - Locally, Node 24.23.0 (security releases since 24.21.0).
+  - `build.sh` now replaces the app's Content folder as a unit, as it does the engine. A local rebuild had kept the three old licence file names beside the new ones, which `Tests/test_packaged_content.py` caught. CI and release candidates build from a fresh checkout and were not affected.
+  - Left out, with reasons:
+    - React 19, @types/react 19 and marked 18 in Grid and Learning: the grid library's newest release (glide 6.0.3) accepts only React 18 and marked 4.
+    - pnpm 12, emf-converter 5 and marked 18 in the report editor: new major versions of packages shared with Windows.
+    - Node 26 in CI: it no longer includes corepack, a separate change for the next pair.
+    - NPOI 2.8 (the OSMF EULA) and SixLabors.Fonts 2.x (a split licence): licence changes that need Iain's review.
+    - .NET 11 packages.
+    - OpenAI's Codex app-server 0.174.0 (0.157.1 is pinned, and no advisory covers it): it waits for Iain's decision, for both platforms together.
+    - Learning's DOMPurify 3.5.1 and KaTeX 0.19.1: they come with learning-v1.1.12.
+- Checks before the one full GitHub Actions run, all on the second commit's tree, with their results in the pull request:
+  - the build and its bundle checks, `test.sh`, the CI's Excel and data file tests, the help and tutor import checks, the update checks and `Scripts/test-tutor-protocol.sh`;
   - the worksheet, report and script AI suites, with both app data folders compared before and after;
   - live ChatGPT on this build with the public Example workbook (PEFR):
     - paired t with agreement at 95% and at 99%: nothing of the report is sent before Yes or after No; the level goes only after Yes; the R script draws the agreement chart and prints the four results; R's figures are checked;

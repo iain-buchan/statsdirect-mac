@@ -205,7 +205,8 @@ public static partial class WorkbookIO {
                 var head = new byte[8];
                 int got = file.Read(head, 0, head.Length);
                 file.Position = 0;
-                if (got == 8 && NPOI.POIFS.FileSystem.POIFSFileSystem.HasPOIFSHeader(head)) numbers.ReadBiff8(file, password);
+                // The OLE2 compound-file signature, which NPOI 2.7.4's POIFSFileSystem.HasPOIFSHeader compared; NPOI 2.7.6 removed that method.
+                if (got == 8 && head.AsSpan().SequenceEqual(new byte[] { 0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1 })) numbers.ReadBiff8(file, password);
                 else if (got >= 2 && head[0] == 'P' && head[1] == 'K') numbers.ReadXlsb(file);
             } catch (Exception) { numbers.sheets.Clear(); }   // ExcelDataReader's own values stand
             return numbers;

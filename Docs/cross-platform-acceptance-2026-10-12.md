@@ -55,6 +55,15 @@ Notices ship in `Content/Licenses`. Sources: [pinned NPOI package](https://www.n
 Newer NPOI packages have different licence/dependency considerations; upgrading
 this pin requires reviewing those rather than silently importing the whole stack.
 
+5 December 2026 (Mac 1.1.19): the pin moved to NPOI 2.7.6 after that review.
+Its Apache-2.0 licence text is byte-identical to 2.7.4's, and NPOI.Core's own
+package references are unchanged; 2.7.6 raises its BouncyCastle minimum to 2.6.2.
+The package's new NSax dependency is not used by NPOI.Core and is not shipped,
+because only the core assembly is referenced. 2.7.6 removed
+`POIFSFileSystem.HasPOIFSHeader`, so `FullEngine/WorkbookImport.cs` compares the
+eight-byte OLE2 signature itself. NPOI 2.8.x stays out: its packages carry a
+different licence (the OSMF EULA), which needs a separate review.
+
 ### Coordinated Windows source update
 
 The Windows chat committed and pushed `52146ce5f34b2d3ce54fc84a18819fd150ad0d22`

@@ -7,6 +7,16 @@ assert home.name=='chatgpt-mock' and 'OPENAI_API_KEY' not in os.environ
 signed=False
 threads={}
 pending={}
+# Windows' AgreementPlotRules, word for word (tests/Learning/WorksheetAnalysis.cs, 5.3.32), which Windows checks in the
+# worksheet, report and script instructions alike. The three mocks pin all six in full.
+AGREEMENT_PLOT_RULES=(
+ "Use the agreement confidence level shown in the StatsDirect report or set for this analysis.",
+ "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and confidence is a proportion.",
+ "If you cannot determine the confidence level, ask for it.",
+ "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
+ "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement.",
+ "In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.",
+)
 def send(value): print(json.dumps(value),flush=True)
 def finish(thread,text):
  send({'method':'item/agentMessage/delta','params':{'threadId':thread,'turnId':'turn','itemId':'answer','delta':text}})
@@ -41,7 +51,8 @@ for line in sys.stdin:
                  'agreement), the R code must also draw the Bland–Altman plot',
                  'Do not replace the plot or the limits with a sentence.',
                  'Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.',
-                 'If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.'):
+                 'If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.',
+                 *AGREEMENT_PLOT_RULES):
    assert phrase in instructions, phrase
   # Windows' sentences for the paired Bayesian level (tests/Learning/WorksheetAnalysis.cs BayesianIntervalRules, ReportMatchRule
   # and DefinedPosteriorRules, 5.3.32: pull request 93 at b07435c5), and its definition of the field a shared report's focused

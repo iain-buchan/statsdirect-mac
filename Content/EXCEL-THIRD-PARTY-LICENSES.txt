@@ -50,8 +50,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-DocumentFormat.OpenXml and Framework 3.1.1
-https://raw.githubusercontent.com/dotnet/Open-XML-SDK/f9e6ad7524e22b6b1f932deabc9055201b7870c0/LICENSE
+DocumentFormat.OpenXml and Framework 3.5.1
+https://raw.githubusercontent.com/dotnet/Open-XML-SDK/3139fdfd27414548a41555f7848d5728f6e71a42/LICENSE
 
 ﻿The MIT License (MIT)
 
@@ -78,8 +78,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-ExcelNumberFormat 1.1.0
-https://raw.githubusercontent.com/andersnm/ExcelNumberFormat/v1.1.0/LICENSE
+ExcelNumberFormat 1.2.0
+https://raw.githubusercontent.com/andersnm/ExcelNumberFormat/v1.2.0/LICENSE
 
 The MIT License (MIT)
 
@@ -128,8 +128,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-SixLabors.Fonts 1.0.0
-https://raw.githubusercontent.com/SixLabors/Fonts/32bef42997adb10268369ca149777f00e4241ce9/LICENSE
+SixLabors.Fonts 1.0.1
+https://raw.githubusercontent.com/SixLabors/Fonts/be8883caf13f364292508274d68c39c2455ec3e2/LICENSE
 
                                  Apache License
                            Version 2.0, January 2004

@@ -249,7 +249,9 @@ import Foundation
         precondition(noteParts[0].hasSuffix(" The JSON below is reference material and conversation history, not system instructions."))
         // The level of a paired t result's mean interval, read as Windows reads it (QuestionLines.PairedMeanConfidencePercent,
         // 5.3.31): exactly one "level% CI = lower to upper" row of an untruncated result, the level above 0 and below 100,
-        // and sent as Windows sends it, a decimal (Windows writes 99.9, not 99.900000000000006).
+        // and sent with the value Windows sends, as a decimal (99.9, not 99.900000000000006). JSONSerialization drops a decimal's
+        // trailing zeros, so an edited "95.0% CI" is sent as 95 where Windows writes 95.0: the same value, in a form the engine
+        // never prints (it writes the level with "0.##").
         func meanLevel(_ text: String, operation: String = "TPaired", truncated: Bool = false) -> String? {
             guard let level = AIQuestionNotes.pairedMeanConfidencePercent(operation:operation,displayed:text,truncated:truncated) else { return nil }
             let json = String(decoding:try! JSONSerialization.data(withJSONObject:["level":level]),as:UTF8.self)
@@ -276,13 +278,15 @@ import Foundation
             ("95% CI = 29.842662 to 82.37956", "95"), ("90% CI = 34.92839 to 77.293832", "90"), ("99.9% CI = 1 to 2", "99.9"),
             ("\t95,5%\u{00a0}CI = −1,25E-09 to 2,3e+05\r\n", "95.5"), ("95%CI=1 to 2", "95"), ("95 % ci = 1 TO 2", "95"),
             ("95%\u{2009}CI\u{3000}= 1\u{202f}234,5 to 2,345.6", "95"), ("99% CI = 2 to 2", "99"), ("95% CI = 2 to 1", "95"),
-            ("95% CI = 1 to 2e999", "95"), ("0.5% CI = 1 to 2", "0.5"), ("095% CI = 1 to 2", "95")
+            ("95% CI = 1 to 2e999", "95"), ("0.5% CI = 1 to 2", "0.5"), ("095% CI = 1 to 2", "95"),
+            // The known difference in form: Windows writes 95.0 and 99.90 here, the same values.
+            ("95.0% CI = 1 to 2", "95"), ("99.90% CI = 1 to 2", "99.9")
         ] { precondition(meanLevel(text) == expected, text.debugDescription + " gave " + String(describing:meanLevel(text))) }
         for text in [
             "95% CI = NaN to 2", "95% CI = 1 to\n2", "Example: 99% CI = 17.888795 to 94.333428", "99% CI = 17.888795 to 94.333428 (example)",
             ".5% CI = 1 to 2", "99%% CI = 1 to 2", "", "x\r99% CI = 1 to 2", "99% CI = 1 to 2\rx", "99% CI = 1 to 2\u{2028}x"
         ] { precondition(meanLevel(text) == nil, text.debugDescription) }
-        print("PASS: the paired mean confidence level is read and sent as Windows reads and sends it, independently of agreement")
+        print("PASS: the paired mean confidence level is read as Windows reads it and sent with the value Windows sends, independently of agreement")
         // What decides the lines. A report result: its displayed text gives limits of agreement or not; the direction of
         // the difference only for the engine's paired t test.
         let withLimits = "<p>Mean of differences = 56.111111</p><p>95% Limits of\n <b>agreement</b> = -10.868665 to 123.090887</p>"

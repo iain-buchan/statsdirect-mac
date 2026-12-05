@@ -1195,8 +1195,10 @@ extension WorksheetAIHarness {
             viewer.tabs.selectTabViewItem(previous.item)
         }
         let question = "Show me a Bayesian alternative", override = "Show me a Bayesian alternative with a 90% credible interval."
-        // The Example's rows as the engine displays them (Tests/mock-worksheet-ai-server.py INTERVALS and LIMITS).
-        let intervals = ["90": "34.92839 to 77.293832", "95": "29.842662 to 82.37956", "99": "17.888795 to 94.333428"]
+        // The Example's rows as the engine displays them (Tests/mock-worksheet-ai-server.py INTERVALS and LIMITS); the 99.9%
+        // row, for a fixture only, is R's interval at that level, written the same way.
+        let intervals = ["90": "34.92839 to 77.293832", "95": "29.842662 to 82.37956", "99": "17.888795 to 94.333428",
+                         "99.9": "-1.316051 to 113.538273"]
         let limits = ["90": "-0.100089 to 112.322311", "95": "-10.868665 to 123.090887", "99": "-31.915236 to 144.137458"]
         func level(_ percent: String) {
             defaults.set(["use-default-ci": true, "default-ci": percent, "selectGroupsByIdentifier": false], forKey: "analysisDefaults")
@@ -1331,8 +1333,9 @@ extension WorksheetAIHarness {
                            "a requested 90% credible interval reaches the mock with the read result's own 99% level")
 
         // Windows' fixtures: a mean interval at one level and agreement at another. The level is the mean interval's, read from
-        // what is displayed, not from the run record (a 99% run's, kept with each).
-        for (ci, loa) in [("95", "99"), ("99", "95")] {
+        // what is displayed, not from the run record (a 99% run's, kept with each). A 99.9% mean interval must reach the mock
+        // in the tool result's own text as the decimal 99.9, not 99.900000000000006.
+        for (ci, loa) in [("95", "99"), ("99", "95"), ("99.9", "95")] {
             let mixed = report("\(ci)% mean and \(loa)% agreement")
             viewer.appendReport(ReportEntry(id: UUID().uuidString, title: "Paired Student t test", operation: "TPaired",
                 body: "<p>Mean of differences = 56.111111 (n = 9)</p><p>\(ci)% CI = \(intervals[ci]!)</p><p>\(loa)% Limits of agreement = \(limits[loa]!)</p>",

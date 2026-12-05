@@ -120,7 +120,10 @@ enum AIQuestionNotes {
 
     /// The displayed confidence level of a paired t result's mean difference, as a percentage, read as Windows reads it
     /// (QuestionLines.PairedMeanConfidencePercent): from exactly one such row of an untruncated result, between 0 and 100.
-    /// A decimal, as on Windows, so that 99.9 is sent as 99.9.
+    /// A decimal, as on Windows, so that 99.9 is sent as 99.9. The value is Windows' value; only two written forms differ,
+    /// and the engine prints neither (it writes the level with "0.##"). JSONSerialization drops a decimal's trailing zeros,
+    /// so an edited "95.0% CI" is sent as 95 where Windows writes 95.0. A level of 29 or more significant digits is kept
+    /// here where .NET's decimal rounds it, and sends none when that rounding reaches 0 or 100.
     static func pairedMeanConfidencePercent(operation: String, displayed: String, truncated: Bool) -> NSDecimalNumber? {
         guard operation == "TPaired", !truncated else { return nil }
         let rows = pairedMeanIntervalRow.matches(in:displayed,range:NSRange(displayed.startIndex...,in:displayed))

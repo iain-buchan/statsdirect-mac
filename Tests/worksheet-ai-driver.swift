@@ -1570,6 +1570,14 @@ extension WorksheetAIHarness {
         let whileDrawing = await AIQuestionNotes.forReport(limitsOnly, viewer: viewer, workbook: workbook)
         try check(drawing && whileDrawing.contains(AIQuestionNotes.agreementLevel(NSDecimalNumber(string: "99"))),
                   "a question sent while the allowed report is being drawn again still carries the displayed level of its limits of agreement")
+        try check(!whileDrawing.contains(where: { $0.hasPrefix("For this result: the displayed confidence interval for the mean difference") }),
+                  "a paired result that displays no interval for the mean gives the question no mean level line")
+        // Windows 5.3.36 (QuestionLines.ForResult, e8ab4490): a result that displays one interval for the mean has the
+        // question name its level, after the direction and before the agreement level.
+        let both99 = await AIQuestionNotes.forReport(report99, viewer: viewer, workbook: workbook)
+        try check(Array(both99.prefix(4)) == [AIQuestionNotes.reportAgreementIncluded, AIQuestionNotes.pairedDirectionAbove,
+                                              AIQuestionNotes.meanLevel(NSDecimalNumber(string: "99")), AIQuestionNotes.agreementLevel(NSDecimalNumber(string: "99"))],
+                  "the worksheet question names the 99% level of the mean's interval and then the 99% agreement level (\(both99.count) lines)")
     }
 
     func reportResults(_ previous: Document, pairedROnly: Bool = false) async throws {

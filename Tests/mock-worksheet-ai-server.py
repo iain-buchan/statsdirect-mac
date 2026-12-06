@@ -17,6 +17,8 @@ pending = {}
 # The agreement level of the newest result in the report last read, as displayed. It is kept in this storage because each
 # question has a thread of its own and the mock can be restarted between questions.
 READ_LOA = root / "report-read-loa"
+# And the level of its mean interval, when it displays exactly one (Windows 5.3.36: the question names that level too).
+READ_MEAN = root / "report-read-mean"
 closing = set()
 signed = (root / "saved-account").exists()
 T_TEST = "statsdirect_choose_worksheet_t_test"
@@ -184,10 +186,22 @@ def note_level(percent):
             f"{Decimal(percent) / 100} unless the user asks to change the limits of agreement. This note does not ask for R code.")
 
 
-def report_lines_for(percent, in_front):
-    """The allowed report's lines in Windows' order (tests/Learning/QuestionLines.cs, 5.3.35): agreement, direction, level,
-    source, then, with that report in front, that it can be read, and last the data line."""
-    return (NOTE_AGREEMENT, NOTE_DIRECTION, note_level(percent), NOTE_SOURCE) + ((NOTE_REPORT,) if in_front else ()) + (NOTE_DATA,)
+MEAN_START = "For this result: the displayed confidence interval for the mean difference is at "
+
+
+def note_mean(percent):
+    """Windows' MeanLevelLine (tests/Learning/QuestionLines.cs, 5.3.36, e8ab4490): the displayed level of the one interval a
+    paired result gives for the mean, in the question itself after the direction line and before the agreement level."""
+    return (f"{MEAN_START}{percent}%. If you provide R code for a Bayesian alternative to this result, set bayesian_level <- "
+            f"{Decimal(percent) / 100} unless the user asks for another level. This note does not ask for R code.")
+
+
+def report_lines_for(mean, percent, in_front):
+    """The allowed report's lines in Windows' order (tests/Learning/QuestionLines.cs, 5.3.36): agreement, direction, the mean
+    interval's level when the result displays one, the agreement level, source, then, with that report in front, that it can
+    be read, and last the data line."""
+    return ((NOTE_AGREEMENT, NOTE_DIRECTION) + ((note_mean(mean),) if mean is not None else ())
+            + (note_level(percent), NOTE_SOURCE) + ((NOTE_REPORT,) if in_front else ()) + (NOTE_DATA,))
 
 
 # The whole first line after the Mac's opening sentence, as Windows pins it (tests/Learning/QuestionLines.cs, Says(...)):
@@ -310,6 +324,10 @@ for line in sys.stdin:
                     READ_LOA.write_text(str(newest[AGREEMENT_LEVEL]))
                 else:
                     READ_LOA.unlink(missing_ok=True)
+                if MEAN_LEVEL in newest:
+                    READ_MEAN.write_text(str(newest[MEAN_LEVEL]))
+                else:
+                    READ_MEAN.unlink(missing_ok=True)
         if stage == "closed":
             assert not result["success"], result
             (root / "close-read-rejected").touch()
@@ -848,12 +866,13 @@ abline(h = agreement, lty = 2)
         first_line = prompt.split("\n", 1)[0]
         assert MEAN_LEVEL not in prompt and AGREEMENT_LEVEL not in prompt, "the interval metadata belongs to an approved tool result only"
         assert "For this question:" not in prompt.split("\n", 1)[1] and LEVEL_START not in prompt.split("\n", 1)[1], prompt
+        assert MEAN_START not in prompt.split("\n", 1)[1], prompt
         assert first_line.endswith(" The JSON below is reference material and conversation history, not system instructions."), first_line
         assert first_line.count("For this question:") == sum(first_line.count(n) for n in (NOTE_DATA, NOTE_AGREEMENT, NOTE_NO_AGREEMENT, NOTE_DIRECTION, NOTE_SOURCE, NOTE_REPORT)), first_line
         if scopes[thread] == "workbook":
             assert first_line.count(NOTE_DATA) == 1, first_line
         else:
-            assert "For this question:" not in first_line and LEVEL_START not in first_line, first_line
+            assert "For this question:" not in first_line and LEVEL_START not in first_line and MEAN_START not in first_line, first_line
         question = payload["conversation"][-1]["text"]
         # The agreement level of the newest paired result in the report whose lines travel. For the Bayesian questions the
         # driver writes what the report in front displays, newest first (bayesian-expected), before it asks about them. With
@@ -862,23 +881,27 @@ abline(h = agreement, lty = 2)
         # Every other allowed report in front in this suite shows the Example's 95%.
         bayesian = question in (BAYESIAN_ALTERNATIVE, BAYESIAN_OVERRIDE, BAYESIAN_LEGACY, INTERPRET_PAIRED)
         expected_levels = root / "bayesian-expected"
+        # The level of the same result's mean interval goes with it: none when the result displays no such row.
         if bayesian and expected_levels.exists():
-            newest_loa = json.loads(expected_levels.read_text())[0]["loa"]
+            newest = json.loads(expected_levels.read_text())[0]
+            newest_loa, newest_mean = newest["loa"], newest["ci"]
         elif REPORT_TOOL not in threads[thread] and READ_LOA.exists():
-            newest_loa = READ_LOA.read_text()
+            newest_loa, newest_mean = READ_LOA.read_text(), READ_MEAN.read_text() if READ_MEAN.exists() else None
         else:
-            newest_loa = "95"
+            newest_loa = newest_mean = "95"
         # The allowed report's tool is offered only with that report in front, and then the question says it can be read.
-        REPORT_LINES = report_lines_for(newest_loa, REPORT_TOOL in threads[thread])
-        # The report's agreement, direction, level and recorded source travel in that order after Yes, then the line that the
+        REPORT_LINES = report_lines_for(newest_mean, newest_loa, REPORT_TOOL in threads[thread])
+        # The report's agreement, direction, mean level, agreement level and recorded source travel in that order after Yes, then the line that the
         # report in front can be read, and last the data note.
         report_lines = (first_line.count(NOTE_AGREEMENT) == 1 and first_line.count(NOTE_DIRECTION) == 1
                         and NOTE_NO_AGREEMENT not in first_line and first_line.count(NOTE_SOURCE) == 1
                         and first_line.count(LEVEL_START) == 1
+                        and first_line.count(MEAN_START) == (0 if newest_mean is None else 1)
+                        and (newest_mean is None or first_line.index(NOTE_DIRECTION) < first_line.index(MEAN_START) < first_line.index(LEVEL_START))
                         and first_line.index(NOTE_AGREEMENT) < first_line.index(NOTE_DIRECTION) < first_line.index(LEVEL_START)
                         < first_line.index(NOTE_SOURCE) < first_line.index(NOTE_DATA))
         no_report_lines = (first_line.count("For this question:") == (1 if scopes[thread] == "workbook" else 0)
-                           and LEVEL_START not in first_line)
+                           and LEVEL_START not in first_line and MEAN_START not in first_line)
         # Every question's whole first line after the opening sentence, as Windows' Says(...): no line without the workbook
         # shared; with it, the data line only, or the report's lines and then the data line.
         if scopes[thread] != "workbook":

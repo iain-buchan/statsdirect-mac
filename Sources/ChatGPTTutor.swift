@@ -57,6 +57,15 @@ enum AIQuestionNotes {
         "For this result: the displayed ordinary limits of agreement are at \(percent.stringValue)%. If you provide R code that prints those limits, set agreement_level <- \(percent.multiplying(byPowerOf10:-2).stringValue) unless the user asks to change the limits of agreement. This note does not ask for R code."
     }
 
+    /// The displayed level of a paired t result's interval for the mean difference (pairedMeanConfidencePercent), in the
+    /// question itself after the direction line and before the agreement level, where Windows puts it
+    /// (QuestionLines.ForResult, 5.3.36, e8ab4490). As a field of the read result alone it was missed: in the signed Mac
+    /// 1.1.19 a Bayesian alternative asked straight after an interpretation used 95% for a 99% report in one reply of
+    /// three, while the agreement level, which had such a line, was right every time.
+    static func meanLevel(_ percent: NSDecimalNumber) -> String {
+        "For this result: the displayed confidence interval for the mean difference is at \(percent.stringValue)%. If you provide R code for a Bayesian alternative to this result, set bayesian_level <- \(percent.multiplying(byPowerOf10:-2).stringValue) unless the user asks for another level. This note does not ask for R code."
+    }
+
     /// Use only the pointer frames of a report's run record, and only when they all name one sheet of the approved
     /// workbook. The file path is checked locally and no file name, path, heading or value from the record is returned.
     static func dataSource(record: String?, workbookPath: String, sheetNames: [String]) -> String? {

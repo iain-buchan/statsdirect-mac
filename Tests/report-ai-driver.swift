@@ -196,13 +196,15 @@ import Darwin
         let data=try await both.call("statsdirect_read_data",["documentId":workbook.id,"columns":[0],"firstRow":2,"lastRow":2])
         try check((data["rCode"] as? String)?.contains("column_0") == true,"separately approved workbook data is available with exact R bindings")
         // With the workbook shared too, the lines keep Windows' order (QUESTION_LINES_REPORT_AND_WORKBOOK): agreement,
-        // direction, level, the source when the record names the shared workbook, then the data line.
+        // direction, the mean interval's level, the agreement level, the source when the record names the shared workbook,
+        // then the data line.
         _=try await both.context()
         let bothNotes=both.questionNotes
-        try check(bothNotes.count>=4 && bothNotes[0]==AIQuestionNotes.reportAgreementIncluded && bothNotes[1]==AIQuestionNotes.pairedDirectionAbove
-                  && bothNotes[2]==AIQuestionNotes.agreementLevel(NSDecimalNumber(string:"95")) && bothNotes.last==AIQuestionNotes.dataAvailable
-                  && bothNotes.dropFirst(3).dropLast().allSatisfy{$0.hasPrefix("For this question: the analysis in the report read its data from")},
-                  "with the workbook shared too, the question's lines are in Windows' order: agreement, direction, level, any source, data")
+        try check(bothNotes.count>=5 && bothNotes[0]==AIQuestionNotes.reportAgreementIncluded && bothNotes[1]==AIQuestionNotes.pairedDirectionAbove
+                  && bothNotes[2]==AIQuestionNotes.meanLevel(NSDecimalNumber(string:"95"))
+                  && bothNotes[3]==AIQuestionNotes.agreementLevel(NSDecimalNumber(string:"95")) && bothNotes.last==AIQuestionNotes.dataAvailable
+                  && bothNotes.dropFirst(4).dropLast().allSatisfy{$0.hasPrefix("For this question: the analysis in the report read its data from")},
+                  "with the workbook shared too, the question's lines are in Windows' order: agreement, direction, mean level, agreement level, any source, data")
         ai.input.string="Keep my report question"
         v.tabs.selectTabViewItem(unrelatedScript.item)
         try check(ai.scriptID==unrelatedScript.id && ai.shareScript.title.contains("script") && ai.conversations[unrelatedScript.id]?.messages.isEmpty==true,"script conversations stay separate from report conversations")
@@ -330,6 +332,28 @@ import Darwin
         let agreementNote = "For this result: the displayed ordinary limits of agreement are at 95%. If you provide R code that prints those limits, set agreement_level <- 0.95 unless the user asks to change the limits of agreement. This note does not ask for R code."
         try check(results.map { $0["agreementRCodeNote"] as? String } == [nil, nil, agreementNote],
                   "the R assignment is attached only to the result displaying that agreement level")
+        // Windows 5.3.36 (QuestionLines.ForResult, e8ab4490; tests QUESTION_LINES_REPORT_WITH_AGREEMENT and _PAIRED): the
+        // question names the level of the one interval the focused paired result displays for the mean, after the direction
+        // and before the agreement level; a result without limits of agreement has the mean's level alone.
+        func focusedNotes(_ id:String) async throws -> [String] {
+            let context=ScriptAIContext(viewer:v,script:nil,workbook:nil,report:levels,reportResultID:id,active:{true})
+            _=try await context.context()
+            return context.questionNotes
+        }
+        func decimal(_ text:String) -> NSDecimalNumber { NSDecimalNumber(string:text,locale:Locale(identifier:"en_US_POSIX")) }
+        let notes99=try await focusedNotes("level-99"), notes95=try await focusedNotes("level-95"), notes999=try await focusedNotes("level-999")
+        try check(notes99 == [AIQuestionNotes.reportAgreementIncluded, AIQuestionNotes.pairedDirectionAbove,
+                              AIQuestionNotes.meanLevel(decimal("99")), AIQuestionNotes.agreementLevel(decimal("95"))],
+                  "a focused paired result with a 99% mean interval and 95% limits has the question name both levels, the mean's first (\(notes99.count) lines)")
+        try check(notes95 == [AIQuestionNotes.reportAgreementNotIncluded, AIQuestionNotes.pairedDirectionAbove, AIQuestionNotes.meanLevel(decimal("95"))]
+                  && notes999 == [AIQuestionNotes.reportAgreementNotIncluded, AIQuestionNotes.pairedDirectionAbove, AIQuestionNotes.meanLevel(decimal("99.9"))],
+                  "a focused paired result without limits of agreement has the mean interval's level alone, 99.9 as a decimal")
+        v.appendReport(ReportEntry(id:"level-two",title:"Paired Student t test",operation:"TPaired",body:"<p>Mean of differences = 2.4</p><p>95% CI = 1.2 to 3.6</p><p>99% CI = 0.8 to 4</p>",record:nil),to:levels)
+        v.appendReport(ReportEntry(id:"level-unpaired",title:"Unpaired t test",operation:"TUnpaired",body:"<p>Difference between means = 1.2</p><p>95% CI = 0.2 to 2.2</p>",record:nil),to:levels)
+        try await wait("the two further results") { (try? await levels.web.evaluateJavaScript("!!document.getElementById('result-level-two')&&!!document.getElementById('result-level-unpaired')")) as? Bool == true }
+        let notesTwo=try await focusedNotes("level-two"), notesUnpaired=try await focusedNotes("level-unpaired")
+        try check(notesTwo == [AIQuestionNotes.reportAgreementNotIncluded, AIQuestionNotes.pairedDirectionAbove] && notesUnpaired.isEmpty,
+                  "two displayed intervals for the mean, or another analysis, give no mean level line")
         let empty=v.makeReport();try await ready(empty);ai.open(empty)
         try check(ai.shareScript.title=="Share this report" && ai.conversations[empty.id]?.messages.isEmpty==true,"empty reports can open an independent methods conversation")
     }

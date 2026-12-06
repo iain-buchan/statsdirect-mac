@@ -93,6 +93,8 @@ for line in sys.stdin:
   # The program's own lines for the question (Sources/ChatGPTTutor.swift AIQuestionNotes) are in its first line, never in the JSON.
   first=params['input'][0]['text'].split('\n',1)[0]
   assert 'For this question:' not in params['input'][0]['text'].split('\n',1)[1]
+  # No report is shared in this suite, so no result's level line is sent.
+  assert 'For this result:' not in params['input'][0]['text'], first
   shared_script=context.get('currentScript',{}).get('script','')+'\n'+context.get('currentScript',{}).get('output','')
   # A shared script with no paired analysis and no agreement in it gets no line about agreement; a shared workbook gets its line.
   if not any(w in shared_script.lower() for w in ('paired','agreement','altman')):assert 'the analysis in the script' not in first, first

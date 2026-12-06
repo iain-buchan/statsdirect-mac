@@ -1562,6 +1562,14 @@ extension WorksheetAIHarness {
         try answerReport("yes")
         try await answered("What level should I use for the mean credible interval?",
                            "a read result with no mean interval row has no level, despite its 99% record and the 99% setting")
+
+        // A report is drawn again whenever a result is added to it, and StatsDirect's offer to interpret the new result can
+        // be answered in that moment: the level is waited for, not lost.
+        viewer.renderReport(limitsOnly)
+        let drawing = limitsOnly.web.isLoading
+        let whileDrawing = await AIQuestionNotes.forReport(limitsOnly, viewer: viewer, workbook: workbook)
+        try check(drawing && whileDrawing.contains(AIQuestionNotes.agreementLevel(NSDecimalNumber(string: "99"))),
+                  "a question sent while the allowed report is being drawn again still carries the displayed level of its limits of agreement")
     }
 
     func reportResults(_ previous: Document, pairedROnly: Bool = false) async throws {

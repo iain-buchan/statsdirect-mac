@@ -887,6 +887,9 @@ abline(h = agreement, lty = 2)
             assert says(first_line, NOTE_DATA), first_line
         elif report_lines:
             assert says(first_line, *REPORT_LINES), first_line
+        else:
+            # No question of this suite has another arrangement: a report's lines without the level, for one, are refused.
+            raise AssertionError("unrecognised lines: " + first_line)
         # One sentence of StatsDirect's own names the receipt: the line a turn keeps when it read worksheet cells and then asked
         # for a report (Windows WorksheetReadBeforeReportNote). It is an ordinary message of the conversation.
         assert not any(s in prompt.replace(READ_NOTE, "") for s in ("Data used", "(headings)", "part of the worksheet", "General guidance ·") + CARD_WORDS), prompt

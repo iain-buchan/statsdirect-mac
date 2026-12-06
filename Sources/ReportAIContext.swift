@@ -143,9 +143,9 @@ extension AIQuestionNotes {
     /// rule for what an analysis result is as statsdirect_read_report_results (analysisResults above), then the displayed
     /// level of the limits of agreement and where the analysis read its data, in Windows' order (QuestionLines.ForResult,
     /// then the source note). The level is read as Windows reads it (ScriptAIPane.NewestResultLinesAsync): from the text
-    /// that tool gives for the same result, so that the question and the tool say the same. A report that cannot be read
-    /// so, or that changes or leaves the front while it is read, leaves that line out; the other lines come from the
-    /// results' own HTML, as before.
+    /// that tool gives for the same result, so that the question and the tool say the same. A report that is being drawn
+    /// again is waited for briefly. One that still cannot be read, or that changes or leaves the front while it is read,
+    /// leaves that line out; the other lines come from the results' own HTML, as before.
     @MainActor static func forReport(_ report: Document, viewer: Viewer, workbook: Document) async -> [String] {
         let revision = report.reportRevision, front = viewer.active
         let analyses = Array((report.reportEntries ?? []).reversed().filter {
@@ -154,12 +154,21 @@ extension AIQuestionNotes {
         let result = forResults(analyses.map { (operation: $0.operation, body: $0.editedBody ?? $0.body) })
         guard let index = result.subject else { return result.notes }
         var notes = result.notes
-        if notes.contains(reportAgreementIncluded), analyses[index].operation == "TPaired",
-           let page = try? await ReportAIContext.analysisResults(viewer: viewer, document: report, offset: 0),
-           report.reportRevision == revision, viewer.active === front, viewer.documents.contains(where: { $0 === report }),
-           let results = page["results"] as? [[String:Any]], results.indices.contains(index),
-           let level = results[index]["agreementRCodeNote"] as? String {
-            notes.append(level)
+        if notes.contains(reportAgreementIncluded), analyses[index].operation == "TPaired" {
+            // A report is drawn again each time a result is added to it, and StatsDirect's offer to interpret the new result
+            // can be answered before that has finished: wait for it, for two seconds at most, so that the level is not lost
+            // to the moment of the Yes. Stop ends the wait; the caller's check then ends the request.
+            var waits = 0
+            while report.web.isLoading, waits < 40, !Task.isCancelled {
+                waits += 1
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            if let page = try? await ReportAIContext.analysisResults(viewer: viewer, document: report, offset: 0),
+               report.reportRevision == revision, viewer.active === front, viewer.documents.contains(where: { $0 === report }),
+               let results = page["results"] as? [[String:Any]], results.indices.contains(index),
+               let level = results[index]["agreementRCodeNote"] as? String {
+                notes.append(level)
+            }
         }
         if let source = dataSource(record:analyses[index].record,in:workbook) { notes.append(source) }
         return notes

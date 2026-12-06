@@ -195,6 +195,14 @@ import Darwin
         let both=ScriptAIContext(viewer:v,script:nil,workbook:workbook,report:report,active:{true})
         let data=try await both.call("statsdirect_read_data",["documentId":workbook.id,"columns":[0],"firstRow":2,"lastRow":2])
         try check((data["rCode"] as? String)?.contains("column_0") == true,"separately approved workbook data is available with exact R bindings")
+        // With the workbook shared too, the lines keep Windows' order (QUESTION_LINES_REPORT_AND_WORKBOOK): agreement,
+        // direction, level, the source when the record names the shared workbook, then the data line.
+        _=try await both.context()
+        let bothNotes=both.questionNotes
+        try check(bothNotes.count>=4 && bothNotes[0]==AIQuestionNotes.reportAgreementIncluded && bothNotes[1]==AIQuestionNotes.pairedDirectionAbove
+                  && bothNotes[2]==AIQuestionNotes.agreementLevel(NSDecimalNumber(string:"95")) && bothNotes.last==AIQuestionNotes.dataAvailable
+                  && bothNotes.dropFirst(3).dropLast().allSatisfy{$0.hasPrefix("For this question: the analysis in the report read its data from")},
+                  "with the workbook shared too, the question's lines are in Windows' order: agreement, direction, level, any source, data")
         ai.input.string="Keep my report question"
         v.tabs.selectTabViewItem(unrelatedScript.item)
         try check(ai.scriptID==unrelatedScript.id && ai.shareScript.title.contains("script") && ai.conversations[unrelatedScript.id]?.messages.isEmpty==true,"script conversations stay separate from report conversations")

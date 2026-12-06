@@ -61,6 +61,26 @@ export function worksheetInput(source, selected, first, last, layout) {
     return {title:source.columns[col],values};
   })};
 }
+// A refused answer comes back to the data chooser to be corrected. One that was read from a worksheet carries the range it
+// was read from, and is shown again as that choice of worksheet columns and rows, never as its values in the entry table:
+// entered values have no worksheet rows, so a second Continue would send the refused values past the check that row-matched
+// columns come from the rows of the selection they are matched to (HostParameters.CheckPredictorRows and CheckSelectedRows),
+// which can go only by count for entered data. Returns:
+// - null for an answer that was not read from a worksheet (entered or prepared data: the entry table shows it, as before);
+// - {columns, first, last} for one read from the worksheet this source describes, whose columns it still has;
+// - {gone:true} for one read from another worksheet, or whose columns have gone: the chooser starts again from the current
+//   selection, with an empty entry table.
+// A worksheet answer names its workbook and sheet (worksheetInputFrom); a lesson's snapshot names only its source.
+export function refusedWorksheetAnswer(source, initial) {
+  const range=initial?.range;
+  if (!source || !Array.isArray(range?.columns)) return null;
+  const from=initial.worksheet;
+  const sameSheet=from ? from.workbook===source.workbook && from.sheet===source.sheet && from.sheetName===source.sheetName
+    : typeof initial.source==='string' && initial.source.startsWith(source.name+' · rows ');
+  const held=range.columns.length>0 && range.columns.every(c=>Number.isInteger(c) && c>=0 && source.columns?.[c]!==undefined);
+  if (!sameSheet || !held || !Number.isInteger(range.firstRow) || !Number.isInteger(range.lastRow)) return {gone:true};
+  return {columns:[...range.columns], first:range.firstRow, last:range.lastRow};
+}
 // Screen forms take an explicitly highlighted rectangle, never a cropped larger selection.
 export function screenInput(source, prompt) {
   if (!prompt.screen || !source?.range || !source.selection?.length) return null;

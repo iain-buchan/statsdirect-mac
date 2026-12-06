@@ -67,5 +67,82 @@ struct FormContractTests {
             try await check(d,"!document.querySelector('.column-chooser')&&JSON.stringify(statsDirectOperation.tutorSnapshot().inputs[0].value.columns.map(c=>c.values))==='[[\"20\",\"10\",\"15\",\"10\"],[\"10\",\"20\",\"10\",\"25\"]]'",operation+" must open an embedded table with the highlighted worksheet values")
         }
         print("PASS: native Woolf and Mantel–Haenszel open embedded tables and copy the selected strata without extra clicks")
+
+        // A refused worksheet answer must come back as the same worksheet columns and rows, to be corrected there. The signed
+        // 1.1.19 candidate showed it as entered values instead: Continue then sent the refused predictors again without their
+        // worksheet rows, the engine could go only by their count, and the regression ran on predictors one row below the
+        // outcome (operation-data.mjs refusedWorksheetAnswer). Nothing is selected in the worksheet here, so that no step is
+        // answered from the selection by itself.
+        _=try await BetaFeedbackTests.asyncJavaScript(grid,"window.formWorkbookBeforeLoad=statsDirectGrid;const columns=[[3,7,12,5,8,14,9,11],[1.5,2.5,3.5,4.5,5.5,6.5,7.5,8.5],[4,1,6,2,9,3,7,5]];await statsDirectGrid.loadWorkbook({name:'Row fixture',sheets:[{name:'Rows',columns:3,rows:8,headerRow:false,cells:columns.flatMap((values,col)=>values.map((text,row)=>({col,row,text:String(text),kind:'number'})))}]});return {ok:true};")
+        try await ProviderLearningTests.wait {(try? await v.learningJavaScript(grid,"({ok:statsDirectGrid!==window.formWorkbookBeforeLoad&&statsDirectGrid.analysisSource().columns.length===3&&statsDirectGrid.analysisSource().selection.length===0})"))?["ok"] as? Bool == true}
+        let regression=try await open("MultipleLinearRegression")
+        defer {v.remove(regression)}
+        // The step now asked, once the form shows it (the page marks the step it has drawn with its token).
+        func asked(after previous:String) async throws -> [String:Any] {
+            var step:[String:Any]=[:]
+            try await ProviderLearningTests.wait {
+                step=(try? await v.learningJavaScript(regression,"({ok:formState.state==='input'&&String(formState.token)!=='\(previous)'&&document.querySelector('main')?.dataset.operationToken===String(formState.token)&&!!document.querySelector('form fieldset:not([disabled])'),token:String(formState.token),name:formState.prompt?.name??'',error:formState.prompt?.error??''})")) ?? [:]
+                return step["ok"] as? Bool == true
+            }
+            return step
+        }
+        func choose(_ columns:[Int],_ first:Int,_ last:Int) async throws {
+            _=try await v.learningJavaScript(regression,"(()=>{const boxes=document.querySelectorAll('.column-chooser input[type=checkbox]');\(columns).forEach(i=>boxes[i].click());return {ok:true};})()")
+            try await ProviderLearningTests.wait {(try? await v.learningJavaScript(regression,"({ok:JSON.stringify(Array.from(document.querySelectorAll('.column-chooser input[type=checkbox]')).flatMap((box,i)=>box.checked?[i]:[]))==='\(columns.sorted())'.replaceAll(' ','')})"))?["ok"] as? Bool == true}
+            try await rows(first,last)
+        }
+        func rows(_ first:Int,_ last:Int) async throws {
+            _=try await v.learningJavaScript(regression,"(()=>{const inputs=document.querySelectorAll('.row-range input'),set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;[\(first),\(last)].forEach((value,i)=>{set.call(inputs[i],String(value));inputs[i].dispatchEvent(new Event('input',{bubbles:true}));});return {ok:true};})()")
+            try await ProviderLearningTests.wait {(try? await v.learningJavaScript(regression,"({ok:document.querySelectorAll('.row-range input')[0].value==='\(first)'&&document.querySelectorAll('.row-range input')[1].value==='\(last)'})"))?["ok"] as? Bool == true}
+        }
+        // What the predictors step shows: the worksheet choice, with its columns in order and its rows, and no entry table.
+        let shown="({sheet:document.querySelector('.data-input .switch button')?.className==='chosen',table:!!document.querySelector('.grid-tools'),order:Array.from(document.querySelectorAll('.column-chooser label')).map(l=>l.querySelector('b')?.textContent??'').join(','),first:document.querySelectorAll('.row-range input')[0]?.value??'',last:document.querySelectorAll('.row-range input')[1]?.value??'',error:document.querySelector('.prompt-body .error')?.textContent??''})"
+        let lower="Error: column B provides data from rows 2 to 8. Each predictor column must provide data from rows 1 to 7.\r\n\r\nSelect matching row ranges, checking their first and last rows and any blank or hidden rows."
+        func refusedAndRestored(_ step:[String:Any],_ label:String) async throws {
+            let state=try await v.learningJavaScript(regression,shown)
+            guard step["name"] as? String=="predictors",step["error"] as? String==lower,(state["error"] as? String ?? "").contains("column B provides data from rows 2 to 8"),state["sheet"] as? Bool==true,state["table"] as? Bool==false,
+                  state["first"] as? String=="2",state["last"] as? String=="8",state["order"] as? String==",1,2" else {
+                throw ChatGPTTutor.Failure(message:"\(label): the predictors one row lower must be refused and shown again as worksheet columns B and C, rows 2 to 8: \(step) \(state)")
+            }
+        }
+        var step=try await asked(after:"")
+        for _ in 0..<12 where step["name"] as? String != "predictors" {
+            if step["name"] as? String=="outcome" { try await choose([0],1,7) }
+            try await submit(regression)
+            step=try await asked(after:step["token"] as! String)
+        }
+        try await choose([1,2],2,8)
+        try await submit(regression)
+        step=try await asked(after:step["token"] as! String)
+        try await refusedAndRestored(step,"First Continue")
+        // Continue again with nothing changed: the same worksheet rows are sent, so the engine refuses them again.
+        try await submit(regression)
+        step=try await asked(after:step["token"] as! String)
+        try await refusedAndRestored(step,"Second Continue, unchanged")
+        guard regression.completedJobID==nil else {throw ChatGPTTutor.Failure(message:"A regression ran on predictors one row below the outcome")}
+        // Enter / paste data after a refusal starts from an empty table: the refused values are not carried over.
+        _=try await v.learningJavaScript(regression,"({ok:(document.querySelectorAll('.data-input .switch button')[1].click(),true)})")
+        try await ProviderLearningTests.wait {(try? await v.learningJavaScript(regression,"({ok:!!document.querySelector('.grid-tools')})"))?["ok"] as? Bool == true}
+        try await check(regression,"document.querySelector('[aria-label=\"Selected data cell\"]')?.value===''&&statsDirectOperation.tutorSnapshot().inputs.every(i=>!!i.error||!(i.value?.columns??[]).some(c=>(c.values??[]).some(x=>String(x??'')!=='')))","The entry table after a refused worksheet answer must be empty")
+        _=try await v.learningJavaScript(regression,"({ok:(document.querySelectorAll('.data-input .switch button')[0].click(),true)})")
+        try await ProviderLearningTests.wait {(try? await v.learningJavaScript(regression,"({ok:!!document.querySelector('.column-chooser')&&document.querySelectorAll('.row-range input')[0]?.value==='2'})"))?["ok"] as? Bool == true}
+        // Corrected rows are accepted, and the run goes on to its result with the worksheet rows of both selections.
+        try await rows(1,7)
+        try await submit(regression)
+        for _ in 0..<12 where regression.completedJobID==nil {
+            var next:[String:Any]=[:]
+            try await ProviderLearningTests.wait {
+                if regression.completedJobID != nil { return true }
+                next=(try? await v.learningJavaScript(regression,"({ok:formState.state==='input'&&String(formState.token)!=='\(step["token"] as! String)'&&document.querySelector('main')?.dataset.operationToken===String(formState.token)&&!!document.querySelector('form fieldset:not([disabled])'),token:String(formState.token),name:formState.prompt?.name??'',error:formState.prompt?.error??''})")) ?? [:]
+                return next["ok"] as? Bool == true
+            }
+            if regression.completedJobID != nil { break }
+            guard (next["error"] as? String ?? "").isEmpty else {throw ChatGPTTutor.Failure(message:"The corrected predictors were refused: \(next)")}
+            step=next
+            try await submit(regression)
+        }
+        try await ProviderLearningTests.wait {regression.completedJobID != nil}
+        try await check(regression,"formState.state==='complete'&&JSON.stringify(['outcome','predictors'].map(name=>{const r=formState.history.find(h=>h.name===name).value.range;return [r.columns,r.firstRow,r.lastRow];}))==='[[[0],1,7],[[1,2],1,7]]'","The corrected regression must record worksheet rows 1 to 7 for the outcome and both predictors")
+        print("PASS: native multiple regression shows refused predictors again as their worksheet columns and rows; Continue unchanged is refused again; the entry table starts empty; corrected rows run")
     }
 }

@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/iain-buchan/statsdirect",
-  "commit": "e841d0d1f1536760a5230a4f0b8d8fc00855f49e",
-  "version": "5.3.35",
+  "commit": "22bc01af8ef26a9fd8e95dae74bafdf529eeb913",
+  "version": "5.3.36",
   "sha256": {
     "StatsDirectUI/Assets/Data/test.xlsx": "8878b9c9f866d350214206e0158207c1c2068ba987505e96d9c960115466d3c8",
     "StatsDirectUI/Assets/Operations/AbridgedLifetable.xml": "a0bcedd7932101afa25454a4ee72a2d781b33e04bb236e070f35aeb34f602e12",
@@ -655,7 +655,7 @@
     "StatsDirectUI/Data/IVariableVisitor.cs": "0a898067fa3143a9e090f162f7124deaf7fb3478ecca018634e5ec057ce033e5",
     "StatsDirectUI/Data/StringVariable.cs": "826eee67da3f9fa41913b67f61669e1bc346db553742cc47e8825aea9787b5a8",
     "StatsDirectUI/Data/VariantVariable.cs": "e998462db54b82822ea0d544a75281cd0fa02fce81d871da1ec1bd266e081de9",
-    "StatsDirectUI/Data/WorksheetOrigin.cs": "41dc00a23c00f1578a3372109b583c8fcefecb4a209a98161ef73a34133d896a",
+    "StatsDirectUI/Data/WorksheetOrigin.cs": "df6acd8611c4c7ccc3b0f9528421220f2c18cbf2c1feca5daf349b9ed8892a86",
     "StatsDirectUI/Expressions/Argument.cs": "2823fb4119832c097b0c5bdba0ec374c70e1f2649001cd0f690c079952c9ce2d",
     "StatsDirectUI/Expressions/ArgumentDefinition.cs": "cd01e7a8116e30b606cfabc717e85ce589ef85ca1fa182847a024bd26b582ca1",
     "StatsDirectUI/Expressions/Arguments.cs": "82a487cbeb0a146331e39277b5eca717e0d1caa73c187ab12de5aec96cf912b0",
@@ -744,7 +744,7 @@
     "StatsDirectUI/R/RScriptWriter.cs": "2d31de535f9a2d033f335bf8ce5b19785b7a9ee07ae2464f3213729ecb638e35",
     "StatsDirectUI/R/RVersion.cs": "c8866ea2fc494ccfc1ebf62c3e475ec0e9d6170a432cbe0a2552b47bf263acc6",
     "StatsDirectUI/R/WorksheetRLauncher.cs": "5eee99ff699b37c5d9a0de9b20c010a98d0004b439a883d48346f6c1be19e99f",
-    "StatsDirectUI/StatsDirectUI.csproj": "957b619dc83e44cc8db2d0ad745f48325af85a0296b8b2870a2a5ee961c40a46",
+    "StatsDirectUI/StatsDirectUI.csproj": "2b3d7596756847782f8f58abc8c6fc341fa73f038cb730fc525b9f227d47ee37",
     "StatsDirectUI/TemplateProcessing/CreoleHtmlReportRenderer.cs": "d3c751cb37fbaf9ea3329b93dc896156738ae9528689386e3916dac85069e3c9",
     "StatsDirectUI/TemplateProcessing/HtmlImageRenderer.cs": "1da762254bb70cb685d56f85e34c9df93af54a339bf44d399df0597deb6440a3",
     "StatsDirectUI/TemplateProcessing/HtmlRenderer.cs": "f1e1a243b0bf4f262954def82817b23c453d68add0b97fc700d0b8c712e38cb8",

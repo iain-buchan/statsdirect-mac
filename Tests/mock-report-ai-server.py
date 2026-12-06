@@ -129,7 +129,11 @@ for line in sys.stdin:
    level=('For this result: the displayed ordinary limits of agreement are at 95%. If you provide R code that prints those '
           'limits, set agreement_level <- 0.95 unless the user asks to change the limits of agreement. This note does not ask for R code.')
    assert report['focusedResult']['pairedAgreementConfidencePercent']==95 and report['focusedResult']['agreementRCodeNote']==level, report['focusedResult']
-   assert first.count(level)==1 and first.count('For this result:')==1 and first.index(direction)<first.index(level), first
+   # Before it, the displayed level of the mean's interval, as on Windows 5.3.36 (QuestionLines.ForResult, e8ab4490).
+   mean=('For this result: the displayed confidence interval for the mean difference is at 95%. If you provide R code for a '
+         'Bayesian alternative to this result, set bayesian_level <- 0.95 unless the user asks for another level. This note does not ask for R code.')
+   assert first.count(level)==1 and first.count(mean)==1 and first.count('For this result:')==2, first
+   assert first.index(direction)<first.index(mean)<first.index(level), first
    assert 'the workbook is shared' not in first or first.index(level)<first.index('For this question: the workbook is shared'), first
    assert 'the user has allowed StatsDirect to read the report in front' not in first, 'only the worksheet AI Assist asks for a report to be allowed: '+first
    assert ('the workbook is shared, and its current selection can be read' in first)==any(d['kind']=='grid' for d in context['documents']), first

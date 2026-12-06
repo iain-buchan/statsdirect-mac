@@ -1414,7 +1414,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     }
 
     /// The program's own lines for a question sent with the workbook shared (AIQuestionNotes): what the analysis in the
-    /// report included, the displayed level of its limits of agreement, where it read its data, that the report in front
+    /// report included, the displayed levels of its mean interval and limits of agreement, where it read its data, that the report in front
     /// can be read, and that the shared workbook can be read. The report is the one in front once the user has
     /// allowed it. With a report in front that they have not allowed, nothing is said of any report: the question is
     /// about that one, and StatsDirect has still to ask. With the worksheet in front it is the allowed report the

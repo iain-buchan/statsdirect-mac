@@ -453,7 +453,13 @@ import Foundation
             let line = AIQuestionNotes.agreementLevel(NSDecimalNumber(string:percent,locale:Locale(identifier:"en_US_POSIX")))
             precondition(line == "For this result: the displayed ordinary limits of agreement are at \(percent)%. If you provide R code that prints those limits, set agreement_level <- \(proportion) unless the user asks to change the limits of agreement. This note does not ask for R code.", line)
         }
-        print("PASS: the line that the allowed report in front can be read, and the agreement level line, are Windows' words")
+        // The displayed level of the mean's interval (Windows 5.3.36, e8ab4490: tests/Learning/QuestionLines.cs MeanLevelLine).
+        for (percent, proportion) in [("95", "0.95"), ("99", "0.99"), ("90", "0.9"), ("99.9", "0.999"), ("95.5", "0.955")] {
+            let line = AIQuestionNotes.meanLevel(NSDecimalNumber(string:percent,locale:Locale(identifier:"en_US_POSIX")))
+            precondition(line == "For this result: the displayed confidence interval for the mean difference is at \(percent)%. If you provide R code for a Bayesian alternative to this result, set bayesian_level <- \(proportion) unless the user asks for another level. This note does not ask for R code.", line)
+            precondition(!line.contains("\n") && line.hasSuffix("."), line)
+        }
+        print("PASS: the line that the allowed report in front can be read, and the mean and agreement level lines, are Windows' words")
         try await tutor.refreshAccount()
         precondition(tutor.account == nil)
         let url = try await tutor.signIn()

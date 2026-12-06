@@ -1,17 +1,19 @@
 """Row-matched columns must come from the rows of the selection they are matched to (Windows 5.3.35: 6d5d97ee, a7dbfbfb,
-69d0f55c and 03af52b6).
+69d0f55c and 03af52b6; Windows 5.3.36: ca83bf01).
 
 A port of Windows's PredictorRowCounts, PredictorRows and PairedColumnRows checks (tests/DataSelection/MixedSelectionChecks.cs) to
-the Mac operation host. Multiple linear, logistic, Poisson, Cox and conditional logistic regression read columns row by row beside
-an earlier selection (the outcome or response, the Cox times or the matched sets). A range one row out can pass a count with every
+the Mac operation host. An analysis reads some selections row by row beside an earlier one: its template names the selection whose
+length they must have (x for y, weights, exposure, events or deaths for times, totals, strata, groups, case-control indicators,
+the counts of each study of a meta-analysis, the labels of plotted values). A range one row out can pass a count with every
 value beside the wrong row. So each such column must provide as many data rows as that selection has and, where the worksheet rows
 of both are known, data from the same rows, compared by number on any sheet or workbook; where either is unknown (typed data, among
 others) the count alone decides. Otherwise the prompt is asked again with Windows's words:
-- predictors (HostParameters.CheckPredictorRows, ahead of ReadFrame): for each column in the order chosen, the count
+- the predictors that may be coded, in multiple linear, logistic, Poisson, Cox and conditional logistic regression
+  (HostParameters.CheckPredictorRows, ahead of ReadFrame): for each column in the order chosen, the count
   (Formatting.PredictorRowCountMessage), then the rows (Formatting.PredictorRowsMessage), before any reference-category question;
-- the other row-matched columns, weights, exposure, totals, events, strata and case-control indicators
-  (HostParameters.CheckSelectedRows, after reading): the Mac's own count check, then the rows (Formatting.SelectedRowsMessage).
-Other analyses still go by count.
+- every other matched selection (HostParameters.CheckSelectedRows, after reading): the Mac's own count check, then the rows
+  (Formatting.SelectedRowsMessage). In 5.3.35 these were the other row-matched columns of those five regressions; since 5.3.36
+  they are every selection that a template matches to an earlier one: 144 selections of 67 analyses, with no list of analyses.
 
 The Mac differs from Windows where its worksheet does:
 - One answer has one row range for every column chosen, so a second predictor cannot be a row out from the first; a range one row
@@ -241,8 +243,76 @@ def paired_columns():
              'weights', 'weights matched to a typed outcome')
     accepted(session, 'MultipleLinearRegression', {**mlr, 'weights': typed(('Dose', FIXTURE[1][1:7]))}, 'weights',
              'typed weights matched to a worksheet outcome')
-    # Other analyses still go by count.
-    accepted(session, 'SimpleLinearRegression', {'y': OUTCOME, 'x': lower(1)}, 'x', 'simple linear regression x a row lower (count only)')
+    session.finish()
+
+
+# By the templates of Windows 5.3.36: 144 selections of 67 analyses must have the length of an earlier selection.
+MATCHED_SELECTIONS, MATCHED_ANALYSES = 144, 67
+CODED_PREDICTORS = ['ConditionalLogisticRegression predictors', 'CoxRegression predictors', 'LogisticRegression predictors',
+                    'MultipleLinearRegression predictors', 'PoissonRegression predictors']
+
+
+def matched_templates():
+    """Windows's count of the pinned templates (PairedColumnRows): the rule has no list of analyses, so every frame with
+    same-length-as is matched, other than the five coded predictors, which are checked as they are read."""
+    import xml.etree.ElementTree as ET
+    ns = '{http://www.statsdirect.com/schemas/Operation.xsd}'
+    matched, coded = [], []
+    for file in sorted((ROOT / 'FullEngine/Upstream/StatsDirectUI/Assets/Operations').glob('*.xml')):
+        for frame in ET.parse(file).getroot().iter(ns + 'frame'):
+            if frame.find(ns + 'same-length-as') is None:
+                continue
+            name = f'{file.stem} {frame.findtext(ns + "name")}'
+            is_coded = frame.findtext(ns + 'mode') == 'NumericCodingTextToDummies' and frame.findtext(ns + 'preserve-row-alignment') == 'true'
+            (coded if is_coded else matched).append(name)
+    analyses = len({name.split(' ')[0] for name in matched})
+    check(len(matched) == MATCHED_SELECTIONS and analyses == MATCHED_ANALYSES,
+          f'the pinned templates match {MATCHED_SELECTIONS} selections of {MATCHED_ANALYSES} analyses to an earlier selection '
+          f'[{len(matched)} of {analyses}]')
+    check(sorted(coded) == CODED_PREDICTORS, f'the predictors of the five regressions are the only coded matched selections [{coded}]')
+    for expected in ('MultipleLinearRegression weights', 'LogisticRegression weight', 'PoissonRegression exposure', 'CoxRegression events',
+                     'CoxRegression strata', 'ConditionalLogisticRegression case-control', 'SimpleLinearRegression x', 'PolynomialRegression x',
+                     'Crossover group1placebo', 'MetaCorrelation n', 'TimeSeriesSummary subjectIds', 'KaplanMeier deaths', 'KaplanMeier groups',
+                     'LogRank deaths', 'ScatterPlot Xnew', 'PetoMeta xr', 'Mantel strata', 'Probit responders', 'Crosstabs c2', 'BarPlot labels'):
+        check(expected in matched, f'{expected} is matched to an earlier selection')
+    host = (ROOT / 'FullEngine/HostParameters.cs').read_text()
+    check('RowMatchedOperations' not in host, 'HostParameters.cs keeps no list of row-matched analyses')
+    check('f.SameLengthAsParameter is not { Count: > 0 } || f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows'
+          in host, 'HostParameters.CheckSelectedRows goes by same-length-as, leaving out only the coded predictors')
+
+
+def matched_selections():
+    """Windows 5.3.36: the selections beyond the five regressions, by each kind of reader. The numeric reader that does not keep
+    rows aligned (NumericReplaceMissing: deaths for times, the counts of a meta-analysis) is placed by its first data row, which on
+    the Mac is the first row of the answer's range; the text and category readers by their range."""
+    session = Session()
+    lower = lambda column: worksheet([column], 3, 8)
+    cases = [
+        # operation, answers before the selection, the selection, its column
+        ('SimpleLinearRegression', {'y': OUTCOME}, 'x', 1),                                  # row-aligned numeric
+        ('KaplanMeier', {'times': OUTCOME}, 'deaths', 4),                                    # numeric, not row-aligned
+        ('KaplanMeier', {'times': OUTCOME, 'deaths': INDICATOR}, 'groups', 0),               # categories
+        ('ScatterPlot', {'Ynew': OUTCOME}, 'Xnew', 1),                                       # numeric, not row-aligned
+        ('BarPlot', {'values': OUTCOME}, 'labels', 0),                                       # text
+        # Categories matched to categories. A category column ends at its last value, so a column with a blank cell in the
+        # lower range (Case, to row 7) fails the count first; Dose has a value in row 8.
+        ('Crosstabs', {'c1': worksheet([0], 2, 7)}, 'c2', 1),
+    ]
+    letters = 'ABCDE'
+    for op, earlier, name, column in cases:
+        refused(session, op, {**earlier, name: lower(column)}, name, selected_message(letters[column], 3, 8), f'{op} {name}: a row lower')
+        accepted(session, op, {**earlier, name: worksheet([column], 2, 7)}, name, f'{op} {name}: the rows it is matched to')
+    # The count still comes first, and rows are compared by number in another workbook, the header row named as the heading.
+    refused(session, 'KaplanMeier', {'times': OUTCOME, 'deaths': worksheet([1], 2, 8)}, 'deaths',
+            'The data must have 6 rows, matching the earlier selection.', 'deaths a row long')
+    refused(session, 'KaplanMeier', {'times': other_workbook(2), 'deaths': INDICATOR}, 'deaths',
+            selected_message('E', 2, 7, 11, 16, heading=1), 'deaths in other rows than times in another workbook')
+    accepted(session, 'KaplanMeier', {'times': worksheet([2], 2, 7, sheet='OtherSheet'), 'deaths': INDICATOR}, 'deaths',
+             'deaths in the rows of times on another sheet')
+    # Where either is unknown, the count alone decides.
+    accepted(session, 'KaplanMeier', {'times': typed(('Outcome', FIXTURE[2][1:])), 'deaths': lower(4)}, 'deaths', 'deaths matched to typed times')
+    accepted(session, 'KaplanMeier', {'times': OUTCOME, 'deaths': typed(('Case', FIXTURE[4][1:]))}, 'deaths', 'typed deaths matched to worksheet times')
+    accepted(session, 'SimpleLinearRegression', {'y': typed(('Outcome', FIXTURE[2][1:])), 'x': lower(1)}, 'x', 'x matched to a typed y')
     session.finish()
 
 
@@ -285,6 +355,8 @@ def shared_words():
 def main():
     predictors()
     paired_columns()
+    matched_templates()
+    matched_selections()
     shared_words()
     print(f'ROW-MATCHED COLUMNS: {checks} checks, {failures} failures')
     sys.exit(1 if failures else 0)

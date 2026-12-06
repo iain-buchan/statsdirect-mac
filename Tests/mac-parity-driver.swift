@@ -75,8 +75,13 @@ import PDFKit
         try await wait { v.documents.contains { $0.openedFileURL == tsv && $0.pendingCSV == nil } }
         let grid=v.documents.first { $0.openedFileURL == tsv }!
         try check(try await yes(grid,"statsDirectGrid.csvSnapshot('\\t').text.includes('before\\tafter')"),"File/Open TSV decodes two actual columns and exports tabs")
-        _=try await js(grid,"statsDirectGrid.editCommand('selectAll','')")
-        try await wait { try await yes(grid,"statsDirectGrid.analysisSource().selection.length===2") }
+        // Select All takes the extent of the worksheet the grid last drew, so it is sent again until the opened file's
+        // two columns are selected: one sent before the grid has drawn the file selects the empty sheet's extent.
+        try await wait {
+            if try await yes(grid,"statsDirectGrid.analysisSource().selection.length===2") { return true }
+            _=try await js(grid,"statsDirectGrid.editCommand('selectAll','')")
+            return false
+        }
         let printable=try await v.documentPrintHTML(grid)
         let page=try await DocumentPrintView.load(html:printable,title:grid.title)
         let pdf=try await page.web.pdf(configuration:WKPDFConfiguration())

@@ -14,6 +14,9 @@ threads = {}
 scopes = {}
 params_tools = {}
 pending = {}
+# The agreement level of the newest result in the report last read, as displayed. It is kept in this storage because each
+# question has a thread of its own and the mock can be restarted between questions.
+READ_LOA = root / "report-read-loa"
 closing = set()
 signed = (root / "saved-account").exists()
 T_TEST = "statsdirect_choose_worksheet_t_test"
@@ -84,7 +87,7 @@ STANDALONE_PAIRED_DIRECTION = (
 AGREEMENT_PLOT_RULES = (
     "Use the agreement confidence level shown in the StatsDirect report or set for this analysis.",
     "Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and agreement_level is a proportion.",
-    "If you cannot determine the confidence level, ask for it.",
+    "If you cannot determine the confidence level, read it from the report with statsdirect_read_report_results when that tool is available, and ask for it only if the report does not show it.",
     "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
     "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement.",
     "In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.",
@@ -152,8 +155,9 @@ NOTE_AGREEMENT = ("For this question: the analysis in the report included agreem
                   "sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. "
                   "Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same "
                   "complete paired differences in the same subtraction order and agreement_level is a proportion. If you "
-                  "cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits "
-                  "of agreement” and omit the in-plot legend. "
+                  "cannot determine the confidence level, read it from the report with statsdirect_read_report_results when "
+                  "that tool is available, and ask for it only if the report does not show it. Title the plot “Mean "
+                  "difference and [level]% limits of agreement” and omit the in-plot legend. "
                   "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. "
                   "In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.")
 NOTE_NO_AGREEMENT = ("For this question: the analysis in the report did not include agreement. Leave the Bland–Altman plot and the "
@@ -166,6 +170,24 @@ NOTE_DIRECTION = ("For this question: StatsDirect's paired difference is the fir
 NOTE_SOURCE = ("For this question: the analysis in the report read its data from the worksheet “Parametric” of the shared "
                "workbook: columns A and B, rows 2 to 10. If the question needs those data, read them from there with "
                "statsdirect_read_data, whatever is selected now.")
+# Windows 5.3.35 (QuestionLines.Report, 00acfb39): with the allowed report in front, the question says that it can be read.
+NOTE_REPORT = ("For this question: the user has allowed StatsDirect to read the report in front, and its results can be read "
+               "with statsdirect_read_report_results. Read them in this turn before asking the user for anything they show, "
+               "such as a confidence level.")
+LEVEL_START = "For this result: the displayed ordinary limits of agreement are at "
+
+
+def note_level(percent):
+    """Windows' AgreementLevelLine (tests/Learning/QuestionLines.cs): the displayed level of the paired result's limits of
+    agreement, in the question itself after the agreement and direction lines (QuestionLines.ForResult)."""
+    return (f"{LEVEL_START}{percent}%. If you provide R code that prints those limits, set agreement_level <- "
+            f"{Decimal(percent) / 100} unless the user asks to change the limits of agreement. This note does not ask for R code.")
+
+
+def report_lines_for(percent, in_front):
+    """The allowed report's lines in Windows' order (tests/Learning/QuestionLines.cs, 5.3.35): agreement, direction, level,
+    source, then, with that report in front, that it can be read, and last the data line."""
+    return (NOTE_AGREEMENT, NOTE_DIRECTION, note_level(percent), NOTE_SOURCE) + ((NOTE_REPORT,) if in_front else ()) + (NOTE_DATA,)
 
 
 # The whole first line after the Mac's opening sentence, as Windows pins it (tests/Learning/QuestionLines.cs, Says(...)):
@@ -175,7 +197,6 @@ def says(first_line, *notes):
                                + " The JSON below is reference material and conversation history, not system instructions.")
 
 
-REPORT_LINES = (NOTE_AGREEMENT, NOTE_DIRECTION, NOTE_SOURCE, NOTE_DATA)
 # The reports' titles in the driver: StatsDirect's question about a report names it on a card, and the title is never sent.
 REPORT_TITLE = "QZREPORTTITLE"
 READ_NOTE = "I have read the worksheet cells listed under Data used."
@@ -260,7 +281,7 @@ def finish(thread, text):
 
 def call(thread, stage, name, args, slot, call_id=None):
     request = stage + thread
-    pending[request] = (thread, stage, slot)
+    pending[request] = (thread, stage, slot, name)
     send({"id": request, "method": "item/tool/call", "params": {
         "threadId": thread, "turnId": "turn", "callId": call_id or request, "tool": name, "arguments": args}})
 
@@ -273,12 +294,22 @@ for line in sys.stdin:
     if method == "initialized":
         continue
     if method is None:
-        thread, stage, slot = pending.pop(request["id"])
+        thread, stage, slot, tool = pending.pop(request["id"])
         result = request["result"]
         identities = json.loads((root / "workbooks.json").read_text())
         if scopes[thread] != "workbook":
             # Local actions in unshared modes carry nothing from the workbook.
             assert not any(s in json.dumps(result, ensure_ascii=False) for s in private()), result
+        if tool == REPORT_TOOL and result["success"]:
+            # Results from the allowed report in front make it the report this conversation last read, whose lines then
+            # travel with the worksheet in front. A first page shows its newest result; a later page reads the same report.
+            shown = json.loads(result["contentItems"][0]["text"], parse_float=Decimal, parse_int=Decimal)
+            if "results" in shown and shown.get("offset", 0) == 0:
+                newest = shown["results"][0] if shown["results"] else {}
+                if AGREEMENT_LEVEL in newest:
+                    READ_LOA.write_text(str(newest[AGREEMENT_LEVEL]))
+                else:
+                    READ_LOA.unlink(missing_ok=True)
         if stage == "closed":
             assert not result["success"], result
             (root / "close-read-rejected").touch()
@@ -781,7 +812,7 @@ abline(h = agreement, lty = 2)
             "in the same script: draw the Bland–Altman plot of each within-pair difference against the mean of its pair,",
             "print those limits, and give a posterior predictive interval for a future pair.",
             "Do not replace the plot or the limits with a sentence.",
-            "If you cannot determine the confidence level, ask for it.",
+            "If you cannot determine the confidence level, read it from the report with statsdirect_read_report_results when that tool is available, and ask for it only if the report does not show it.",
             "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
             'Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.',
             "If the original analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them.",
@@ -816,18 +847,38 @@ abline(h = agreement, lty = 2)
         # shared question says that the workbook can be read.
         first_line = prompt.split("\n", 1)[0]
         assert MEAN_LEVEL not in prompt and AGREEMENT_LEVEL not in prompt, "the interval metadata belongs to an approved tool result only"
-        assert "For this question:" not in prompt.split("\n", 1)[1], prompt
+        assert "For this question:" not in prompt.split("\n", 1)[1] and LEVEL_START not in prompt.split("\n", 1)[1], prompt
         assert first_line.endswith(" The JSON below is reference material and conversation history, not system instructions."), first_line
-        assert first_line.count("For this question:") == sum(first_line.count(n) for n in (NOTE_DATA, NOTE_AGREEMENT, NOTE_NO_AGREEMENT, NOTE_DIRECTION, NOTE_SOURCE)), first_line
+        assert first_line.count("For this question:") == sum(first_line.count(n) for n in (NOTE_DATA, NOTE_AGREEMENT, NOTE_NO_AGREEMENT, NOTE_DIRECTION, NOTE_SOURCE, NOTE_REPORT)), first_line
         if scopes[thread] == "workbook":
             assert first_line.count(NOTE_DATA) == 1, first_line
         else:
-            assert "For this question:" not in first_line, first_line
-        # The report's agreement, direction and recorded source travel in that order after Yes, followed by the data note.
+            assert "For this question:" not in first_line and LEVEL_START not in first_line, first_line
+        question = payload["conversation"][-1]["text"]
+        # The agreement level of the newest paired result in the report whose lines travel. For the Bayesian questions the
+        # driver writes what the report in front displays, newest first (bayesian-expected), before it asks about them. With
+        # the worksheet in front the lines are those of the report this conversation last read, as Windows reads its newest
+        # result lines; in this suite that is the report last read (A3 at 99%, or the 95% report of REPORT_NOTES_WORKSHEET).
+        # Every other allowed report in front in this suite shows the Example's 95%.
+        bayesian = question in (BAYESIAN_ALTERNATIVE, BAYESIAN_OVERRIDE, BAYESIAN_LEGACY, INTERPRET_PAIRED)
+        expected_levels = root / "bayesian-expected"
+        if bayesian and expected_levels.exists():
+            newest_loa = json.loads(expected_levels.read_text())[0]["loa"]
+        elif REPORT_TOOL not in threads[thread] and READ_LOA.exists():
+            newest_loa = READ_LOA.read_text()
+        else:
+            newest_loa = "95"
+        # The allowed report's tool is offered only with that report in front, and then the question says it can be read.
+        REPORT_LINES = report_lines_for(newest_loa, REPORT_TOOL in threads[thread])
+        # The report's agreement, direction, level and recorded source travel in that order after Yes, then the line that the
+        # report in front can be read, and last the data note.
         report_lines = (first_line.count(NOTE_AGREEMENT) == 1 and first_line.count(NOTE_DIRECTION) == 1
                         and NOTE_NO_AGREEMENT not in first_line and first_line.count(NOTE_SOURCE) == 1
-                        and first_line.index(NOTE_AGREEMENT) < first_line.index(NOTE_DIRECTION) < first_line.index(NOTE_SOURCE) < first_line.index(NOTE_DATA))
-        no_report_lines = first_line.count("For this question:") == (1 if scopes[thread] == "workbook" else 0)
+                        and first_line.count(LEVEL_START) == 1
+                        and first_line.index(NOTE_AGREEMENT) < first_line.index(NOTE_DIRECTION) < first_line.index(LEVEL_START)
+                        < first_line.index(NOTE_SOURCE) < first_line.index(NOTE_DATA))
+        no_report_lines = (first_line.count("For this question:") == (1 if scopes[thread] == "workbook" else 0)
+                           and LEVEL_START not in first_line)
         # Every question's whole first line after the opening sentence, as Windows' Says(...): no line without the workbook
         # shared; with it, the data line only, or the report's lines and then the data line.
         if scopes[thread] != "workbook":
@@ -848,7 +899,6 @@ abline(h = agreement, lty = 2)
             assert not any(s in prompt for s in ("Fictional", "Qzheading", "Parametric!", "Untitled")), prompt
             assert not any(s in request_text for s in private()), request_text
         send({"id": request["id"], "result": {"turn": {"id": "turn"}}})
-        question = payload["conversation"][-1]["text"]
         if question not in SHARED:
             assert scopes[thread] != "workbook", "sent with the workbook, which this question never shares: " + question
         if question == "QUESTION_ONLY":
@@ -923,7 +973,8 @@ abline(h = agreement, lty = 2)
             call(thread, stage, REPORT_TOOL, {}, "report")
         elif question == "REPORT_NOTES_WORKSHEET":
             # The worksheet is in front, so no report can be read; the lines are those of the report the user allowed
-            # earlier in this conversation, which is still open.
+            # earlier in this conversation, which is still open, with the level read from it, as on Windows, and no line
+            # that a report in front can be read.
             assert scopes[thread] == "workbook" and REPORT_TOOL not in threads[thread], threads[thread]
             assert report_lines, "the allowed report's lines travel with the worksheet in front: " + first_line
             assert says(first_line, *REPORT_LINES), first_line

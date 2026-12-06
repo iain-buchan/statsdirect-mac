@@ -94,8 +94,7 @@ import Foundation
         guard let agreement = AIQuestionNotes.pairedAgreementConfidencePercent(
             operation:operation,displayed:displayed,truncated:truncated) else { return }
         result["pairedAgreementConfidencePercent"] = agreement
-        let proportion = agreement.multiplying(byPowerOf10:-2).stringValue
-        result["agreementRCodeNote"] = "For this result: the displayed ordinary limits of agreement are at \(agreement.stringValue)%. If you provide R code that prints those limits, set agreement_level <- \(proportion) unless the user asks to change the limits of agreement. This note does not ask for R code."
+        result["agreementRCodeNote"] = AIQuestionNotes.agreementLevel(agreement)
     }
 
     static func snapshot(viewer: Viewer, document: Document, resultID: String?) async throws -> [String:Any] {
@@ -141,14 +140,29 @@ import Foundation
 
 extension AIQuestionNotes {
     /// For a report the worksheet assistant may read: forResults over its analysis results, newest first, by the same
-    /// rule for what an analysis result is as statsdirect_read_report_results (analysisResults above).
-    @MainActor static func forReport(_ entries: [ReportEntry], workbook: Document) -> [String] {
-        let analyses = Array(entries.reversed().filter {
+    /// rule for what an analysis result is as statsdirect_read_report_results (analysisResults above), then the displayed
+    /// level of the limits of agreement and where the analysis read its data, in Windows' order (QuestionLines.ForResult,
+    /// then the source note). The level is read as Windows reads it (ScriptAIPane.NewestResultLinesAsync): from the text
+    /// that tool gives for the same result, so that the question and the tool say the same. A report that cannot be read
+    /// so, or that changes or leaves the front while it is read, leaves that line out; the other lines come from the
+    /// results' own HTML, as before.
+    @MainActor static func forReport(_ report: Document, viewer: Viewer, workbook: Document) async -> [String] {
+        let revision = report.reportRevision, front = viewer.active
+        let analyses = Array((report.reportEntries ?? []).reversed().filter {
             !$0.operation.isEmpty || $0.record != nil || $0.title.hasPrefix("R output · ")
         }.prefix(4))
         let result = forResults(analyses.map { (operation: $0.operation, body: $0.editedBody ?? $0.body) })
-        guard let index = result.subject, let source = dataSource(record:analyses[index].record,in:workbook) else { return result.notes }
-        return result.notes + [source]
+        guard let index = result.subject else { return result.notes }
+        var notes = result.notes
+        if notes.contains(reportAgreementIncluded), analyses[index].operation == "TPaired",
+           let page = try? await ReportAIContext.analysisResults(viewer: viewer, document: report, offset: 0),
+           report.reportRevision == revision, viewer.active === front, viewer.documents.contains(where: { $0 === report }),
+           let results = page["results"] as? [[String:Any]], results.indices.contains(index),
+           let level = results[index]["agreementRCodeNote"] as? String {
+            notes.append(level)
+        }
+        if let source = dataSource(record:analyses[index].record,in:workbook) { notes.append(source) }
+        return notes
     }
 
     @MainActor static func dataSource(record: String?, in workbook: Document) -> String? {

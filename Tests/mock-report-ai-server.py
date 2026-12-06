@@ -11,7 +11,7 @@ pending={}
 AGREEMENT_PLOT_RULES=(
  "Use the agreement confidence level shown in the StatsDirect report or set for this analysis.",
  "Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and agreement_level is a proportion.",
- "If you cannot determine the confidence level, ask for it.",
+ "If you cannot determine the confidence level, read it from the report with statsdirect_read_report_results when that tool is available, and ask for it only if the report does not show it.",
  ("When a paired Bayesian R script also prints ordinary limits of agreement, assign bayesian_level and agreement_level "
   "on separate lines as independent numeric proportions, even when both are equal. Use bayesian_level for credible and "
   "posterior predictive intervals and their labels. Use agreement_level for the ordinary limits of agreement, their label "
@@ -114,8 +114,9 @@ for line in sys.stdin:
                "sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. "
                "Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same "
                "complete paired differences in the same subtraction order and agreement_level is a proportion. If you "
-               "cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits "
-               "of agreement” and omit the in-plot legend. "
+               "cannot determine the confidence level, read it from the report with statsdirect_read_report_results when "
+               "that tool is available, and ask for it only if the report does not show it. Title the plot “Mean "
+               "difference and [level]% limits of agreement” and omit the in-plot legend. "
                "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. "
                "In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.")
    omitted='For this question: the analysis in the report did not include agreement. Leave the Bland–Altman plot and the limits of agreement out of any R code unless the user asks for them.'
@@ -123,6 +124,14 @@ for line in sys.stdin:
    gives='limits of agreement' in report['focusedResult']['text'].lower()
    assert first.count(included)==(1 if gives else 0) and first.count(omitted)==(0 if gives else 1) and first.count(direction)==1, first
    assert gives, 'the fixture ran the paired t test with its agreement analysis'
+   # The displayed level of its limits of agreement follows, as on Windows (QuestionLines.ForSnapshot and ForResult): the
+   # focused result's own note, word for word, before any data line.
+   level=('For this result: the displayed ordinary limits of agreement are at 95%. If you provide R code that prints those '
+          'limits, set agreement_level <- 0.95 unless the user asks to change the limits of agreement. This note does not ask for R code.')
+   assert report['focusedResult']['pairedAgreementConfidencePercent']==95 and report['focusedResult']['agreementRCodeNote']==level, report['focusedResult']
+   assert first.count(level)==1 and first.count('For this result:')==1 and first.index(direction)<first.index(level), first
+   assert 'the workbook is shared' not in first or first.index(level)<first.index('For this question: the workbook is shared'), first
+   assert 'the user has allowed StatsDirect to read the report in front' not in first, 'only the worksheet AI Assist asks for a report to be allowed: '+first
    assert ('the workbook is shared, and its current selection can be read' in first)==any(d['kind']=='grid' for d in context['documents']), first
    assert report['chartCount']>0 and report['chartImagesIncluded'] is False
    assert len(context['documents'])==1 and context['documents'][0]['kind']=='report'

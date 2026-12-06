@@ -17,7 +17,7 @@ enum TutorPolicy {
 enum AIQuestionNotes {
     /// The first sentence was added after the live trials of 4 December 2026: without it two interpretations of two went on
     /// to offer R code that nobody had asked for, reading the line as a request.
-    static let agreementRequirement = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and agreement_level is a proportion. If you cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend. Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits."
+    static let agreementRequirement = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and agreement_level is a proportion. If you cannot determine the confidence level, read it from the report with statsdirect_read_report_results when that tool is available, and ask for it only if the report does not show it. Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend. Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits."
     static let agreementOmission = "Leave the Bland–Altman plot and the limits of agreement out of any R code unless the user asks for them."
     static let reportAgreementIncluded = "For this question: the analysis in the report included agreement (its results give limits of agreement). " + agreementRequirement
     static let reportAgreementNotIncluded = "For this question: the analysis in the report did not include agreement. " + agreementOmission
@@ -44,6 +44,18 @@ enum AIQuestionNotes {
     }
     /// It says nothing of R code, so that it cannot be read as asking for any (the same trials).
     static let dataAvailable = "For this question: the workbook is shared, and its current selection can be read with statsdirect_workspace and statsdirect_read_data. Do not ask the user to select or share data unless a read in this turn shows that what the question needs is missing."
+    /// With the report in front allowed (Windows QuestionLines.Report, 5.3.35): nothing else tells the assistant that the user
+    /// has just allowed it, since the acknowledgement of the user's Yes stays out of the conversation that is sent. In the
+    /// Mac's walkthrough of 6 December 2026, one resumed turn in three asked for the confidence level instead of reading it.
+    static let reportReadable = "For this question: the user has allowed StatsDirect to read the report in front, and its results can be read with statsdirect_read_report_results. Read them in this turn before asking the user for anything they show, such as a confidence level."
+
+    /// The displayed level of a paired t result's ordinary limits of agreement (pairedAgreementConfidencePercent), as the
+    /// note of the result statsdirect_read_report_results gives (agreementRCodeNote) and, after the agreement and direction
+    /// lines, in the question itself, where Windows puts it (QuestionLines.ForResult): a turn that has not read the report
+    /// still has the level.
+    static func agreementLevel(_ percent: NSDecimalNumber) -> String {
+        "For this result: the displayed ordinary limits of agreement are at \(percent.stringValue)%. If you provide R code that prints those limits, set agreement_level <- \(percent.multiplying(byPowerOf10:-2).stringValue) unless the user asks to change the limits of agreement. This note does not ask for R code."
+    }
 
     /// Use only the pointer frames of a report's run record, and only when they all name one sheet of the approved
     /// workbook. The file path is checked locally and no file name, path, heading or value from the record is returned.

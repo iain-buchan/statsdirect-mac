@@ -1414,18 +1414,22 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     }
 
     /// The program's own lines for a question sent with the workbook shared (AIQuestionNotes): what the analysis in the
-    /// report included, where it read its data, and that the shared workbook can be read. The report is the one in front once the user has
+    /// report included, the displayed level of its limits of agreement, where it read its data, that the report in front
+    /// can be read, and that the shared workbook can be read. The report is the one in front once the user has
     /// allowed it. With a report in front that they have not allowed, nothing is said of any report: the question is
     /// about that one, and StatsDirect has still to ask. With the worksheet in front it is the allowed report the
-    /// assistant last read in this conversation, while it is still open. Nothing at all travels without sharing (the
-    /// caller's condition). The rules are those of Windows 5.3.28.
-    private static func questionNotes(reportInFront: Document?, chat: Conversation, documents: [Document], workbook: Document) -> [String] {
+    /// assistant last read in this conversation, while it is still open, without the line about the report in front.
+    /// Nothing at all travels without sharing (the caller's condition). The rules are those of Windows 5.3.35.
+    private static func questionNotes(reportInFront: Document?, chat: Conversation, viewer: Viewer, workbook: Document) async -> [String] {
         var notes: [String] = []
         if let report = reportInFront {
-            if chat.reportsAllowed.contains(report.id) { notes += AIQuestionNotes.forReport(report.reportEntries ?? [],workbook:workbook) }
+            if chat.reportsAllowed.contains(report.id) {
+                notes += await AIQuestionNotes.forReport(report,viewer:viewer,workbook:workbook)
+                notes.append(AIQuestionNotes.reportReadable)
+            }
         } else if let id = chat.reportForNotes {
-            if chat.reportsAllowed.contains(id), let entries = documents.first(where: { $0.id == id })?.reportEntries {
-                notes += AIQuestionNotes.forReport(entries,workbook:workbook)
+            if chat.reportsAllowed.contains(id), let report = viewer.documents.first(where: { $0.id == id }), report.reportEntries != nil {
+                notes += await AIQuestionNotes.forReport(report,viewer:viewer,workbook:workbook)
             } else { chat.reportForNotes = nil }
         }
         return notes + [AIQuestionNotes.dataAvailable]
@@ -1483,7 +1487,6 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         // the turn is ended here and StatsDirect asks its own question (Windows ScriptAIPane.cs ReadWorksheetReportAsync).
         let fromReport = viewer.active?.reportEntries != nil
         let reportInFront = shared && fromReport ? viewer.active : nil
-        let questionNotes = shared ? Self.questionNotes(reportInFront:reportInFront,chat:chat,documents:viewer.documents,workbook:workbook) : []
         let staged = RequestState()
         let context = ScriptAIContext(viewer: viewer, script: nil, workbook: shared ? workbook : nil,
                                       usesSessionConsent: false, worksheetAssist: true, automaticExample: shared && chat.exampleShared,
@@ -1589,6 +1592,10 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             guard let self else { return }
             defer { finishRequest(token) }
             do {
+                try context.check()
+                // The program's own lines are made as the question is sent, where Windows makes them: the displayed level
+                // of the limits of agreement is read from the allowed report's own results.
+                let questionNotes = shared ? await Self.questionNotes(reportInFront:reportInFront,chat:chat,viewer:viewer,workbook:workbook) : []
                 try context.check()
                 // Without sharing, tool failures must not reveal private workbook details.
                 let reply = try await viewer.chatGPTTutor.converse(context: reference,

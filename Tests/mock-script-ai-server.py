@@ -13,7 +13,7 @@ sequence=0
 AGREEMENT_PLOT_RULES=(
  "Use the agreement confidence level shown in the StatsDirect report or set for this analysis.",
  "Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and agreement_level is a proportion.",
- "If you cannot determine the confidence level, ask for it.",
+ "If you cannot determine the confidence level, read it from the report with statsdirect_read_report_results when that tool is available, and ask for it only if the report does not show it.",
  ("When a paired Bayesian R script also prints ordinary limits of agreement, assign bayesian_level and agreement_level "
   "on separate lines as independent numeric proportions, even when both are equal. Use bayesian_level for credible and "
   "posterior predictive intervals and their labels. Use agreement_level for the ordinary limits of agreement, their label "

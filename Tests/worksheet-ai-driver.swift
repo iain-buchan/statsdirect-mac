@@ -133,8 +133,7 @@ import WebKit
         }
         h.pane.setNativeActionFallback(true)
         let arguments = CommandLine.arguments
-        if arguments.contains("--report-r-only") || arguments.contains("--public-sharing-only")
-            || arguments.contains("--bayesian-report-level-only") {
+        if arguments.contains("--report-r-only") || arguments.contains("--public-sharing-only") {
             guard let previous = viewer.active else {
                 throw ChatGPTTutor.Failure(message: "The startup worksheet is unavailable")
             }
@@ -154,8 +153,6 @@ import WebKit
                         && h.label("worksheet-ai-notice") == WorksheetAIPane.exampleChangedNotice
                 }
                 try check(true, "editing the example withdraws approval and shows the unshared scope")
-            } else if arguments.contains("--bayesian-report-level-only") {
-                try await h.bayesianReportLevel(previous)
             } else {
                 try await h.reportResults(previous, pairedROnly: true)
             }

@@ -175,19 +175,20 @@ internal static class HostParameters {
         }
         bag.AddInput(p.Name, value); return bag;
     }
-    // Windows 5.3.35 (6d5d97ee, 69d0f55c and 03af52b6): in the five regressions below, each column matched row by row to an
-    // earlier selection (the outcome or response, the Cox times or the matched sets) must provide that selection's data rows.
+    // Windows 5.3.35 (6d5d97ee, 69d0f55c and 03af52b6) and 5.3.36 (ca83bf01): each selection that an analysis matches row by
+    // row to an earlier one (its template names the selection whose length it must have) must provide that selection's data
+    // rows: x for y, weights, exposure, events or deaths for times, totals, strata, groups, case-control indicators, the counts
+    // of each study of a meta-analysis, the labels of plotted values. In 5.3.35 this held for five regressions; since 5.3.36
+    // for every such selection of every template (144 selections of 67 analyses), with no list of analyses.
     // First it must provide as many; then, where the worksheet rows of both are known, the same rows, so that a range one row
-    // out cannot pass the count with every value beside the wrong row. Predictors are checked before any column is read, so
-    // before any question about dummy coding (CheckPredictorRows); the other row-matched columns (weights, exposure, totals,
-    // events, strata and case-control indicators) after the count (CheckSelectedRows). Other analyses still go by count.
+    // out cannot pass the count with every value beside the wrong row. The predictors that may be coded are checked before
+    // any column is read, so before any question about dummy coding (CheckPredictorRows); every other matched selection after
+    // the count (CheckSelectedRows, Windows GridSelectionProcessor.MatchesWorksheetRows and MismatchedRowsMessage).
     // The reference is the first variable of the first earlier frame named by same-length-as that has as many values as that
     // frame has rows and a worksheet origin. Rows are compared by number, on any sheet. Unknown rows (typed data, padded
     // values, hidden rows not mapped when read) leave the count alone to decide. The Mac worksheet hides no rows, so a column's
     // rows are those of its range; a heading is named, as on Windows, when its origin counts the header row in (the data start
     // directly under it). Typed predictors have no worksheet column to name, so their count keeps the Mac's own words.
-    static readonly HashSet<string> RowMatchedOperations = new(StringComparer.Ordinal)
-        { "MultipleLinearRegression", "LogisticRegression", "PoissonRegression", "CoxRegression", "ConditionalLogisticRegression" };
     static DataFrame MatchedFrame(FrameParameter f, ParameterBag context) {
         if (f.SameLengthAsParameter != null)
             foreach (string name in f.SameLengthAsParameter)
@@ -200,7 +201,7 @@ internal static class HostParameters {
     // row visible): the row above its first data row, when its origin counts a heading in.
     static int HeadingRow(WorksheetOrigin origin, int[] rows) => origin != null && origin.HasTitle && rows.Length > 0 && rows[0] - 1 >= origin.TopRow ? rows[0] - 1 : -1;
     static void CheckSelectedRows(FrameParameter f, DataFrame frame, ParameterBag context) {
-        if (!f.PreserveRowAlignment || !RowMatchedOperations.Contains(f.Operation?.Name ?? "") || f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) return;
+        if (f.SameLengthAsParameter is not { Count: > 0 } || f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) return;
         var matched = MatchedFrame(f, context);
         if (matched == null || matched.MaxRows < 1 || MatchedRows(matched) is not int[] requiredRows) return;
         foreach (var variable in frame.Variables)
@@ -227,16 +228,27 @@ internal static class HostParameters {
     }
     // The zero-based worksheet rows of a column's data values, in order, or null when its origin cannot say: no worksheet range,
     // padded values, or hidden rows that were not mapped when the values were read (Windows CellArrayProcessor.WorksheetDataRows,
-    // 69d0f55c). Windows finds the visible rows of matched sets read with hidden rows again on the predictor's sheet; the Mac
-    // worksheet hides no rows, so such an origin, from Windows, is unknown here.
+    // 69d0f55c and ca83bf01). Windows finds the visible rows of matched sets read with hidden rows again on the predictor's
+    // sheet; the Mac worksheet hides no rows, so such an origin, from Windows, is unknown here. As on Windows, a column read
+    // without keeping its rows aligned (NumericReplaceMissing, Variant) is placed by the first data row recorded with its
+    // origin (WorksheetOrigins), the row-aligned numeric readers and the category and text readers by their range, and the
+    // rows of any other reader (one that drops missing values, among others) are not known.
     internal static int[] WorksheetDataRows(WorksheetOrigin origin, int length) {
         if (origin == null || origin.WasPadded || origin.TopRow < 0 || origin.Rows < 1 || length < 1) return null;
         if (origin.DataRowIndices != null) return origin.DataRowIndices.Length == length ? origin.DataRowIndices : null;
-        if (origin.WasFiltered) return null;
+        if (origin.FirstDataRow >= 0) {
+            if (origin.WasFiltered || origin.FirstDataRow < origin.TopRow || (long)origin.FirstDataRow + length > (long)origin.TopRow + origin.Rows) return null;
+            return Enumerable.Range(origin.FirstDataRow, length).ToArray();
+        }
+        if (!HeadingIsFirstSelectedRow(origin.Mode) || origin.WasFiltered) return null;
         int first = origin.TopRow + (origin.HasTitle ? 1 : 0);
         if ((long)origin.TopRow + origin.Rows - first != length) return null;
         return Enumerable.Range(first, length).ToArray();
     }
+    // Windows CellArrayProcessor.HeadingIsFirstSelectedRow: the row-aligned numeric readers and the category and text readers.
+    static bool HeadingIsFirstSelectedRow(DataAcquisitionMode mode) => mode is DataAcquisitionMode.NumericPreserveRows
+        or DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows or DataAcquisitionMode.GroupIdentifiers
+        or DataAcquisitionMode.CategoryReplaceMissing or DataAcquisitionMode.CategoryCombineAllColumns or DataAcquisitionMode.Text;
     // Incomplete time or event rows cannot introduce a Cox predictor category.
     static bool[] CoxCodingRows(FrameParameter parameter, ParameterBag context) {
         if (parameter.Name != "predictors" || parameter.SelectionMode != DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows ||
@@ -387,7 +399,10 @@ internal static class HostParameters {
         foreach (var index in indices.EnumerateArray()) { if (index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int c) || c < 0 || c > 16383) return null; columnIndices[i++] = c; }
         bool hasTitle = worksheet.TryGetProperty("hasTitle", out var titled) && titled.ValueKind == JsonValueKind.True && firstRow == 2;
         int topRow = hasTitle ? 0 : firstRow - 1, rows = hasTitle ? lastRow : lastRow - firstRow + 1;
-        return columnIndices.Select(c => new WorksheetOrigin(workbook, sheetName, c, topRow, rows, mode, hasTitle, false, 0)).ToArray();
+        // Windows 5.3.36 (CellColumnSelection.GetWorksheetOrigin): these two readers take their values from consecutive rows
+        // from the first data row, which places every value. On the Mac that row is the first row of the answer's range.
+        int firstDataRow = mode is DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.Variant ? firstRow - 1 : -1;
+        return columnIndices.Select(c => new WorksheetOrigin(workbook, sheetName, c, topRow, rows, mode, hasTitle, false, 0) { FirstDataRow = firstDataRow }).ToArray();
     }
     static string OriginText(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     static bool OriginInteger(JsonElement element, string name, out int value) { value = 0; return element.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out value); }

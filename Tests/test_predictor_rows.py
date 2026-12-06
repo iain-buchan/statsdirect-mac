@@ -272,17 +272,14 @@ def member(text, name):
 
 
 def shared_words():
-    """The copies of Windows's messages in HostParameters.cs, held to Formatting.cs once the engine pin includes them."""
+    """Windows's messages come from the pinned Formatting.cs (5.3.35), which HostParameters.cs calls and does not copy."""
     host = (ROOT / 'FullEngine/HostParameters.cs').read_text()
     pinned = (ROOT / 'FullEngine/Upstream/StatsDirectUI/Utilities/Formatting.cs').read_text()
     for name in ('PredictorRowCountMessage', 'PredictorRowsMessage', 'SelectedRowsMessage', 'MatchedRowsMessage'):
-        mac = member(host, name)
-        check(mac is not None, f'HostParameters.cs has {name}')
-        upstream = member(pinned, name)
-        if upstream is None:
-            print(f'{name}: not yet in the pinned Formatting.cs; held to Windows\'s texts above')
-        else:
-            check(mac == upstream, f'{name} is word for word the pinned Formatting.cs')
+        check(member(pinned, name) is not None, f'the pinned Formatting.cs has {name}')
+        check(member(host, name) is None, f'HostParameters.cs keeps no copy of {name}')
+    for name in ('PredictorRowCountMessage', 'PredictorRowsMessage', 'SelectedRowsMessage'):
+        check(f'Formatting.{name}(' in host, f'HostParameters.cs calls Formatting.{name}')
 
 
 def main():

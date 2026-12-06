@@ -205,7 +205,7 @@ internal static class HostParameters {
         if (matched == null || matched.MaxRows < 1 || MatchedRows(matched) is not int[] requiredRows) return;
         foreach (var variable in frame.Variables)
             if (variable.Origin is WorksheetOrigin origin && variable.Length == matched.MaxRows && WorksheetDataRows(origin, variable.Length) is int[] rows && !rows.AsSpan().SequenceEqual(requiredRows))
-                throw new ArgumentException(SelectedRowsMessage(origin.Column, HeadingRow(origin, rows), rows[0], rows[^1], requiredRows[0], requiredRows[^1]));
+                throw new ArgumentException(Formatting.SelectedRowsMessage(origin.Column, HeadingRow(origin, rows), rows[0], rows[^1], requiredRows[0], requiredRows[^1]));
     }
     static void CheckPredictorRows(FrameParameter f, JsonElement input, ParameterBag context) {
         var matched = MatchedFrame(f, context);
@@ -220,9 +220,9 @@ internal static class HostParameters {
             if (column.ValueKind != JsonValueKind.Object || !column.TryGetProperty("values", out var values) || values.ValueKind != JsonValueKind.Array) continue;
             int length = values.GetArrayLength();
             if (length != required)
-                throw new ArgumentException(origin == null ? $"The data must have {required} rows, matching the earlier selection." : PredictorRowCountMessage(origin.Column, length, required));
+                throw new ArgumentException(origin == null ? $"The data must have {required} rows, matching the earlier selection." : Formatting.PredictorRowCountMessage(origin.Column, length, required));
             if (requiredRows != null && WorksheetDataRows(origin, length) is int[] rows && !rows.AsSpan().SequenceEqual(requiredRows))
-                throw new ArgumentException(PredictorRowsMessage(origin.Column, HeadingRow(origin, rows), rows[0], rows[^1], requiredRows[0], requiredRows[^1]));
+                throw new ArgumentException(Formatting.PredictorRowsMessage(origin.Column, HeadingRow(origin, rows), rows[0], rows[^1], requiredRows[0], requiredRows[^1]));
         }
     }
     // The zero-based worksheet rows of a column's data values, in order, or null when its origin cannot say: no worksheet range,
@@ -236,26 +236,6 @@ internal static class HostParameters {
         int first = origin.TopRow + (origin.HasTitle ? 1 : 0);
         if ((long)origin.TopRow + origin.Rows - first != length) return null;
         return Enumerable.Range(first, length).ToArray();
-    }
-    // The words of Formatting.PredictorRowCountMessage (Windows a7dbfbfb), PredictorRowsMessage, SelectedRowsMessage and
-    // MatchedRowsMessage (69d0f55c and 03af52b6), shared with Windows and copied verbatim until the engine pin includes them
-    // (Tests/test_predictor_rows.py holds them to Windows' texts, and to the pinned Formatting.cs once it has them).
-    internal static string PredictorRowCountMessage(int zeroBasedColumnNumber, int actual, int required) =>
-        $"{Formatting.ERRCOLON}column {Formatting.ToExcelColumnName(zeroBasedColumnNumber)} provides {actual} data {(actual == 1 ? "row" : "rows")}. "
-        + $"Each predictor column must provide {required} data {(required == 1 ? "row" : "rows")}.\r\n\r\n"
-        + "Select matching row ranges, checking their first and last rows and any blank or hidden rows.";
-    internal static string PredictorRowsMessage(int zeroBasedColumnNumber, int headingRow, int firstRow, int lastRow, int requiredFirstRow, int requiredLastRow) =>
-        MatchedRowsMessage("predictor column", zeroBasedColumnNumber, headingRow, firstRow, lastRow, requiredFirstRow, requiredLastRow);
-    internal static string SelectedRowsMessage(int zeroBasedColumnNumber, int headingRow, int firstRow, int lastRow, int requiredFirstRow, int requiredLastRow) =>
-        MatchedRowsMessage("selected column", zeroBasedColumnNumber, headingRow, firstRow, lastRow, requiredFirstRow, requiredLastRow);
-    private static string MatchedRowsMessage(string kind, int zeroBasedColumnNumber, int headingRow, int firstRow, int lastRow, int requiredFirstRow, int requiredLastRow)
-    {
-        static string Rows(int first, int last) => first == last ? $"row {first + 1}" : $"rows {first + 1} to {last + 1}";
-        string heading = headingRow < 0 ? string.Empty : $" (row {headingRow + 1} was read as its heading)";
-        string hidden = firstRow == requiredFirstRow && lastRow == requiredLastRow ? ", with the same rows hidden" : string.Empty;
-        return $"{Formatting.ERRCOLON}column {Formatting.ToExcelColumnName(zeroBasedColumnNumber)} provides data from {Rows(firstRow, lastRow)}{heading}. "
-            + $"Each {kind} must provide data from {Rows(requiredFirstRow, requiredLastRow)}{hidden}.\r\n\r\n"
-            + "Select matching row ranges, checking their first and last rows and any blank or hidden rows.";
     }
     // Incomplete time or event rows cannot introduce a Cox predictor category.
     static bool[] CoxCodingRows(FrameParameter parameter, ParameterBag context) {

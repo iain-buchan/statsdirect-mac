@@ -1410,7 +1410,7 @@ extension WorksheetAIHarness {
                 try answerReport("yes")
                 try await wait("The changed report’s old permission card did not retire") {
                     !pane.isBusy && pane.clarification == nil
-                        && label("worksheet-ai-notice") == "The report changed. Send your question again to use its current results."
+                        && label("worksheet-ai-notice") == "The report or its sharing changed. Bring the report to the front and send your question again."
                 }
                 try check(dataTraffic() == quiet, "a Yes for an earlier report revision sends no request or report")
                 viewer.updateReportText(made, id: result.id, html: nil, refresh: true)

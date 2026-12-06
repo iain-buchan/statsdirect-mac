@@ -1432,21 +1432,22 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let shared = scope == .workbook
         let currentQuestionOnly = scope == .questionOnly
         let visibleID = UUID().uuidString
-        let visibleRow = ["id": visibleID, "role": "user", "text": resuming?.acknowledgement ?? question,
+        var visibleRow = ["id": visibleID, "role": "user", "text": resuming?.acknowledgement ?? question,
                           "context": shared ? "Shared for this question: " + workbook.title
                               : currentQuestionOnly ? "Question only" : "Chat only · No workbook shared"]
+        if resuming != nil { visibleRow["permissionAcknowledgment"] = "true" }
         let questionID = resuming?.questionID ?? visibleID
+        var history = chat.messages.filter { $0["permissionAcknowledgment"] != "true" }
         let messages: [[String: String]]
         if let resuming {
-            guard let index = chat.messages.firstIndex(where: {
+            guard let index = history.firstIndex(where: {
                 $0["id"] == resuming.questionID && $0["role"] == "user" && $0["text"] == question
             }) else { return false }
             // Keep any Data used receipt in the history, but make the exact original question the current user message.
-            var history = chat.messages
             let original = history.remove(at: index)
             messages = history + [original]
         } else {
-            messages = chat.messages + [visibleRow]
+            messages = history + [visibleRow]
         }
         // As on Windows, the focus does not follow a card across a reply.
         cardFocus = false
@@ -1691,14 +1692,10 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             render()
             return false
         }
-        guard chat.scope == .workbook, let report = viewer.active, report.reportEntries != nil, report.id == read.id else {
+        guard chat.scope == .workbook, let report = viewer.active, report.reportEntries != nil,
+              report.id == read.id, report.reportRevision == read.revision else {
             render()
-            showNotice("Bring the report to the front and send your question again.")
-            return false
-        }
-        guard report.reportRevision == read.revision else {
-            render()
-            showNotice("The report changed. Send your question again to use its current results.")
+            showNotice("The report or its sharing changed. Bring the report to the front and send your question again.")
             return false
         }
         let resume: (questionID: String, acknowledgement: String)?

@@ -74,7 +74,8 @@ PAIRED_BAYESIAN_INSTRUCTIONS = " ".join((
 ))
 STANDALONE_PAIRED_DIRECTION = (
     "For a paired analysis of worksheet columns when no report is the basis of the analysis, compute each difference as the "
-    "first selected column (on the left) minus the second selected column (on the right), as in the StatsDirect paired t test. "
+    "first selected column (on the left) minus the second selected column (on the right), as in the StatsDirect paired t test, "
+    "unless the user explicitly asks for a different subtraction order. "
     "In the answer, name both columns and state which was subtracted from which. Keep that order in any R code and interpret "
     "the sign accordingly."
 )
@@ -334,7 +335,8 @@ for line in sys.stdin:
                 proportion = Decimal(want["loa"]) / 100
                 assert visible.get("agreementRCodeNote") == (
                     f"For this result: the displayed ordinary limits of agreement are at {want['loa']}%. "
-                    f"For this result's R code, use agreement_level <- {proportion} unless the user asks to change the limits of agreement."
+                    f"If you provide R code that prints those limits, set agreement_level <- {proportion} "
+                    "unless the user asks to change the limits of agreement. This note does not ask for R code."
                 ), visible
                 assert f"{want['loa']}% Limits of agreement = {LIMITS[want['loa']]}" in visible["text"], visible
             newest = expected[0]
@@ -769,6 +771,7 @@ abline(h = agreement, lty = 2)
             "When the user allows the read, answer the original question using the results",
             "pairedMeanConfidencePercent is the displayed confidence level of that result's mean difference",
             "pairedAgreementConfidencePercent is the displayed level of that result's ordinary limits of agreement, as a percentage.",
+            "agreementRCodeNote is StatsDirect's guidance for R code that prints those limits. It does not request R code.",
             "the differences are constant, explain that this reference-prior posterior is undefined",
             "For a Bayes factor, specify suitable proper priors for the separate hypothesis comparison.",
             # A requested alternative to an analysis with agreement carries the plot and prints the limits.
@@ -804,6 +807,7 @@ abline(h = agreement, lty = 2)
         assert "142741" not in json.dumps(payload) and "281593" not in json.dumps(payload)
         # Receipts and other local fields never travel: each row is its role and text, and no receipt wording appears.
         assert all(set(m) == {"role", "text"} for m in payload["conversation"]), payload
+        assert all(m["text"] != "Yes, read the report." for m in payload["conversation"]), payload
         prompt = params["input"][0]["text"]
         # The program's own lines: in the first line only, each at most once, and none without the workbook shared. Every
         # shared question says that the workbook can be read.

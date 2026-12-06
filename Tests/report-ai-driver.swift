@@ -319,7 +319,7 @@ import Darwin
         let results = page["results"] as? [[String:Any]] ?? []
         let pagedLevels = try results.map(resultLevels)
         try check(pagedLevels == [level999, level95, level99],"each paged result sends only its own mean and agreement levels")
-        let agreementNote = "For this result: the displayed ordinary limits of agreement are at 95%. For this result's R code, use agreement_level <- 0.95 unless the user asks to change the limits of agreement."
+        let agreementNote = "For this result: the displayed ordinary limits of agreement are at 95%. If you provide R code that prints those limits, set agreement_level <- 0.95 unless the user asks to change the limits of agreement. This note does not ask for R code."
         try check(results.map { $0["agreementRCodeNote"] as? String } == [nil, nil, agreementNote],
                   "the R assignment is attached only to the result displaying that agreement level")
         let empty=v.makeReport();try await ready(empty);ai.open(empty)

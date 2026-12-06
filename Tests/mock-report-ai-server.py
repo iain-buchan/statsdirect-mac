@@ -75,7 +75,10 @@ for line in sys.stdin:
                  "With n >= 2 and sd(d) > 0, under the stated normal model for paired differences with the reference prior p(mu, sigma) proportional to 1/sigma, the equal-tailed credible interval for the mean has the same limits",
                  "If there are fewer than two complete pairs or the differences are constant, explain that this reference-prior posterior is undefined.",
                  "Do not infer its level from the agreement limits, a predictive interval, an earlier reply or current analysis settings.",
-                 "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits.") + ("In shared report results, pairedMeanConfidencePercent is the displayed confidence level of that result's mean difference, as a percentage.",):
+                 "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits.",
+                 "In shared report results, pairedMeanConfidencePercent is the displayed confidence level of that result's mean difference, as a percentage.",
+                 "pairedAgreementConfidencePercent is the displayed level of that result's ordinary limits of agreement, as a percentage.",
+                 "agreementRCodeNote is StatsDirect's guidance for R code that prints those limits. It does not request R code."):
    assert phrase in instructions, phrase
   assert params['sandbox']=='read-only' and params['environments']==[] and params['ephemeral']
   assert not {t['name'] for t in params['dynamicTools']}&{'statsdirect_run_analysis','statsdirect_open_analysis'}

@@ -95,7 +95,7 @@ import Foundation
             operation:operation,displayed:displayed,truncated:truncated) else { return }
         result["pairedAgreementConfidencePercent"] = agreement
         let proportion = agreement.multiplying(byPowerOf10:-2).stringValue
-        result["agreementRCodeNote"] = "For this result: the displayed ordinary limits of agreement are at \(agreement.stringValue)%. For this result's R code, use agreement_level <- \(proportion) unless the user asks to change the limits of agreement."
+        result["agreementRCodeNote"] = "For this result: the displayed ordinary limits of agreement are at \(agreement.stringValue)%. If you provide R code that prints those limits, set agreement_level <- \(proportion) unless the user asks to change the limits of agreement. This note does not ask for R code."
     }
 
     static func snapshot(viewer: Viewer, document: Document, resultID: String?) async throws -> [String:Any] {

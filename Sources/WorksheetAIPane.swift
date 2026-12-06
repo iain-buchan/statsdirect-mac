@@ -1370,6 +1370,13 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     @objc func send() {
         let draft = input.string
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clarification?.card.reportRead != nil {
+            let choice = question.lowercased()
+            if choice == "yes" || choice == "no" {
+                _ = answerReportPermission(choice, token: guidanceToken, typed: true)
+                return
+            }
+        }
         if clarification?.card.dimension == "scale" {
             if WorksheetAIClarification.typedIntervalAnswer(question) {
                 guard let (_, chat) = submissionContext(question, typed: true) else { return }
@@ -1681,10 +1688,14 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
 
     /// Yes on a read request resumes the original question. Yes on an interpretation offer starts that interpretation.
     /// No reads nothing and sends nothing.
-    private func answerReportPermission(_ choice: String, token: String) -> Bool {
+    private func answerReportPermission(_ choice: String, token: String, typed: Bool = false) -> Bool {
         guard visible, !isBusy, !TutorPolicy.disabled, token == guidanceToken, let workbook, workbookID == workbook.id,
               let pending = clarification, pending.workbookID == workbook.id, let read = pending.card.reportRead,
               let option = pending.card.options.first(where: { $0.id == choice }), let chat = conversation else { return false }
+        if typed {
+            input.string = ""
+            chat.draft = ""
+        }
         cardFocus = false
         clarification = nil
         guard choice == "yes" else {

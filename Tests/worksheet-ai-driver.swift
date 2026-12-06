@@ -1243,14 +1243,21 @@ extension WorksheetAIHarness {
                       && !requests.contains("included agreement") && !requests.contains("did not include agreement"),
                       what + ": StatsDirect asks before any result or its confidence level is sent")
         }
-        func refuse(_ what: String) async throws {
+        func refuse(_ what: String, typed: String? = nil) async throws {
             let quiet = dataTraffic(), replies = await assistantRows()
-            try answerReport("no")
+            if let typed {
+                send(typed)
+            } else {
+                try answerReport("no")
+            }
             try await wait("No was not answered on this Mac: " + what) {
                 guard !pane.isBusy, pane.clarification == nil, (await assistantRows()) == replies + 1 else { return false }
                 return (await text(pane)).contains(WorksheetAIPane.reportNotReadReply)
             }
             try check(dataTraffic() == quiet, what + ": No sends neither the report nor a request")
+            if typed != nil {
+                try check(pane.input.string.isEmpty, what + ": the reply field clears")
+            }
         }
         func answered(_ reply: String, _ what: String) async throws {
             try await wait("The mock did not answer: " + what) {
@@ -1349,6 +1356,11 @@ extension WorksheetAIHarness {
         try await answered("I use PEFR Before minus PEFR After and a 95% credible interval.",
                            "W4: the standalone answer names both columns in left-minus-right order and uses 95%")
         try await runSuggestion(bayesian: "95", for: workbook)
+        for answer in ["yes", "no"] {
+            send(answer)
+            try await answered("Ordinary worksheet message: \(answer).",
+                               "with no permission card, typed \(answer) is sent as ordinary chat")
+        }
 
         // A3 exactly: a 99% paired t with agreement, run from AI Assist's card through Continue; StatsDirect's offer to
         // interpret it is showing and not taken, and the question is typed instead. The live reply read the selection and gave a
@@ -1377,15 +1389,17 @@ extension WorksheetAIHarness {
         try await shows(a3, ["99% CI = " + intervals["99"]!, "99% Limits of agreement = " + limits["99"]!])
         try expect([("99", "99")])
         try await ask(question, a3, "A3: the question typed while the offer to interpret the 99% result shows")
-        try await refuse("A3")
+        try await refuse("A3, typed No", typed: " \t nO\n")
         try await ask(question, a3, "A3 asked again")
         let usedToken = pane.guidanceToken
-        try answerReport("yes")
-        try await wait("The first Yes did not retire the permission card") { pane.clarification == nil }
+        send(" \t YeS\n")
+        try await wait("Typed Yes did not retire the permission card and clear the reply field") {
+            pane.clarification == nil && pane.input.string.isEmpty
+        }
         let duplicate = await pane.answerClarification("yes", token: usedToken)
         try check(!duplicate, "a second Yes on the same card cannot start a second reply")
         try await answered("Verified 99% paired interval and 99% agreement from the approved report.",
-                           "A3: after Yes the read 99% result gives its level, 99, to the original question")
+                           "A3: typed Yes resumes the original question with the approved 99% result")
         try check(!requestLines().joined(separator: "\n").contains(a3.title), "A3: no request carries the report's title")
         try await followUp(a3, original: "99")
 
@@ -1404,12 +1418,13 @@ extension WorksheetAIHarness {
             if percent == "95", let result = made.reportEntries?.last {
                 let quiet = dataTraffic()
                 viewer.updateReportText(made, id: result.id, html: result.body + "<p>Test revision</p>", refresh: true)
-                try answerReport("yes")
+                send("yes")
                 try await wait("The changed report’s old permission card did not retire") {
                     !pane.isBusy && pane.clarification == nil
                         && label("worksheet-ai-notice") == "The report or its sharing changed. Bring the report to the front and send your question again."
                 }
-                try check(dataTraffic() == quiet, "a Yes for an earlier report revision sends no request or report")
+                try check(pane.input.string.isEmpty && dataTraffic() == quiet,
+                          "typed Yes for an earlier report revision clears locally and sends no request or report")
                 viewer.updateReportText(made, id: result.id, html: nil, refresh: true)
                 try await shows(made, ["95% CI = " + intervals["95"]!])
                 try await ask(question, made, "the 95% report after the stale Yes")
@@ -3122,12 +3137,14 @@ extension WorksheetAIHarness {
         try check(!offered.contains("Ask here if you would like help with them.") && !offered.contains(ranReport.title) && offerQuiet,
                   "once the paired t test has run, the conversation says its results are in the report and StatsDirect asks on a card, which alone names the report, whether it may read it and interpret the results; nothing is sent"
                   + " (help line \(offered.contains("Ask here if you would like help with them.")), title in the conversation \(offered.contains(ranReport.title)), quiet \(offerQuiet))")
-        try await pressInline("worksheet-ai-choice-no")
-        try await wait("No to the offer to interpret was not answered on this Mac") {
+        pane.input.string = "  No "
+        pane.send()
+        try await wait("Typed No to the offer to interpret was not answered on this Mac") {
             let shown = await text(pane)
             return pane.clarification == nil && shown.contains("No, do not read the report.") && shown.contains(WorksheetAIPane.reportNotReadReply)
         }
-        try check(dataTraffic() == quiet, "No to the offer reads nothing and sends nothing")
+        try check(pane.input.string.isEmpty && dataTraffic() == quiet,
+                  "typed No to the offer clears the reply field, reads nothing and sends nothing")
         viewer.remove(ranReport)
 
         viewer.closeDocument(operation)

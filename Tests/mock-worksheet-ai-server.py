@@ -136,7 +136,7 @@ SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CL
           "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_E0_NO_SELECTION", "REPORT_AUTO_EXAMPLE",
           "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "REPORT_AFTER_READ_RESUME", "REPORT_PAIRED_R",
           "REPORT_HEADING_ONLY_R", "REPORT_NOTES_WORKSHEET", BAYESIAN_ALTERNATIVE, BAYESIAN_OVERRIDE, BAYESIAN_STANDALONE, BAYESIAN_LEGACY,
-          NOMINAL_SCALE, ASSOCIATION_GOAL, METHOD_SELECTION_RESTART, PAIRED_CATEGORIES)
+          NOMINAL_SCALE, ASSOCIATION_GOAL, METHOD_SELECTION_RESTART, PAIRED_CATEGORIES, "yes", "no")
 # The program's own lines for a question (Sources/ChatGPTTutor.swift AIQuestionNotes; Windows 5.3.28 sends the same words).
 # They sit in the question's first line, before the JSON, and only with the workbook shared.
 NOTE_DATA = ("For this question: the workbook is shared, and its current selection can be read with statsdirect_workspace and "
@@ -851,7 +851,10 @@ abline(h = agreement, lty = 2)
             assert scopes[thread] == "question", "Turning off workbook sharing must withhold the earlier conversation"
         # The report's title is on StatsDirect's card only: no request carries it, whatever the question.
         assert REPORT_TITLE not in json.dumps(params, ensure_ascii=False), params
-        if question == BAYESIAN_STANDALONE:
+        if question in ("yes", "no"):
+            assert REPORT_TOOL not in threads[thread] and not report_lines, payload
+            finish(thread, f"Ordinary worksheet message: {question}.")
+        elif question == BAYESIAN_STANDALONE:
             assert scopes[thread] == "workbook" and REPORT_TOOL not in threads[thread] and says(first_line, NOTE_DATA), prompt
             finish(thread, "I use PEFR Before minus PEFR After and a 95% credible interval." + paired_bayesian_script("95"))
         elif question in (BAYESIAN_ALTERNATIVE, BAYESIAN_OVERRIDE, BAYESIAN_LEGACY):

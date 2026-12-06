@@ -22,6 +22,7 @@ import Foundation
             (pairedTest + calculation + #"ggplot(pairs, aes(m, d)) + geom_point() + ggtitle("Mean difference and 95% limits of agreement")"#,
              "[1] -10.86866 123.0909"),
             (calculation, ""),
+            ("agreement_level <- 0.95\n" + calculation.replacingOccurrences(of:"confidence",with:"agreement_level"), ""),
             ("d <- dat$before - dat$after\nlower <- mean(d) - 1.96 * sd(d)\nupper <- mean(d) + 1.96 * sd(d)", ""),
             ("pairs$d <- with(pairs, before - after)\nbase::mean(pairs$d) + c(-1, 1) * stats::qnorm(1 - (1 - level) / 2) *\n sd(pairs$d)", ""),
             ("d = x[keep] - y[keep]\nmean(d) + c(-1, +1) * qnorm((1 + 0.99) / 2) * sd(d)", ""),
@@ -426,7 +427,7 @@ import Foundation
             precondition(note.contains("Mean difference and [level]% limits of agreement") && note.contains("omit the in-plot legend"), note)
             precondition(note.contains("Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement.") &&
                          note.contains("ylim = range(c(d, mean(d), loa), finite = TRUE)"), note)
-            precondition(note.replacingOccurrences(of:" ",with:"").contains("qnorm((1+confidence)/2)"), note)
+            precondition(note.replacingOccurrences(of:" ",with:"").contains("qnorm((1+agreement_level)/2)"), note)
             precondition(note.contains("If you cannot determine the confidence level, ask for it."), note)
             precondition(!note.contains("95%") && !note.contains("1.96"), "the note must not impose a fixed confidence level: \(note)")
         }

@@ -17,7 +17,7 @@ enum TutorPolicy {
 enum AIQuestionNotes {
     /// The first sentence was added after the live trials of 4 December 2026: without it two interpretations of two went on
     /// to offer R code that nobody had asked for, reading the line as a request.
-    static let agreementRequirement = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and confidence is a proportion. If you cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend. Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits."
+    static let agreementRequirement = "This line does not ask for R code or for an alternative: the user's message decides that. If you give R code for an alternative to it, the same script must also draw the Bland–Altman plot of each within-pair difference against the mean of its pair, with lines for the mean difference and the ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and agreement_level is a proportion. If you cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend. Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits."
     static let agreementOmission = "Leave the Bland–Altman plot and the limits of agreement out of any R code unless the user asks for them."
     static let reportAgreementIncluded = "For this question: the analysis in the report included agreement (its results give limits of agreement). " + agreementRequirement
     static let reportAgreementNotIncluded = "For this question: the analysis in the report did not include agreement. " + agreementOmission
@@ -128,7 +128,33 @@ enum AIQuestionNotes {
     static func pairedMeanConfidencePercent(operation: String, displayed: String, truncated: Bool) -> NSDecimalNumber? {
         guard operation == "TPaired", !truncated else { return nil }
         let rows = pairedMeanIntervalRow.matches(in:displayed,range:NSRange(displayed.startIndex...,in:displayed))
-        guard rows.count == 1, let range = Range(rows[0].range(at:1),in:displayed) else { return nil }
+        guard rows.count == 1 else { return nil }
+        return pairedIntervalPercent(rows[0], displayed:displayed)
+    }
+
+    private static let pairedAgreementIntervalRow = try! NSRegularExpression(
+        pattern: "(?im)^" + #"[\t\p{Zs}]*([0-9]+(?:[.,][0-9]+)?)[\t\p{Zs}]*%[\t\p{Zs}]*Limits[\t\p{Zs}]+of[\t\p{Zs}]+agreement[\t\p{Zs}]*=[\t\p{Zs}]*("#
+            + number + #")[\t\p{Zs}]+to[\t\p{Zs}]+("# + number
+            + #")[\t\p{Zs}]*(?:\(no plot: the differences do not vary\)[\t\p{Zs}]*)?\r?$"#,
+        options:[.useUnixLineSeparators])
+
+    /// Only the paired result's own complete, displayed agreement row establishes this level.
+    static func pairedAgreementConfidencePercent(operation: String, displayed: String, truncated: Bool) -> NSDecimalNumber? {
+        guard operation == "TPaired", !truncated else { return nil }
+        let rows = pairedAgreementIntervalRow.matches(in:displayed,range:NSRange(displayed.startIndex...,in:displayed))
+        guard rows.count == 1 else { return nil }
+        for index in 2...3 {
+            guard let range = Range(rows[0].range(at:index),in:displayed) else { return nil }
+            // Native endpoints use a decimal mark and can use scientific notation, with no thousands separators.
+            let endpoint = displayed[range].replacingOccurrences(of:",",with:".")
+                .replacingOccurrences(of:"−",with:"-").replacingOccurrences(of:"–",with:"-")
+            guard let value = Double(endpoint), value.isFinite else { return nil }
+        }
+        return pairedIntervalPercent(rows[0], displayed:displayed)
+    }
+
+    private static func pairedIntervalPercent(_ row: NSTextCheckingResult, displayed: String) -> NSDecimalNumber? {
+        guard let range = Range(row.range(at:1),in:displayed) else { return nil }
         let percent = NSDecimalNumber(string:displayed[range].replacingOccurrences(of:",",with:"."),
                                       locale:Locale(identifier:"en_US_POSIX"))
         guard percent != .notANumber, percent.compare(NSDecimalNumber.zero) == .orderedDescending,

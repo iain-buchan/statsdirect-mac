@@ -73,8 +73,7 @@ import Foundation
                 }
                 var result: [String:Any] = ["title": boundedMetadata(entry.title), "operation": boundedMetadata(entry.operation),
                                             "text": text, "truncated": truncated]
-                result["pairedMeanConfidencePercent"] = AIQuestionNotes.pairedMeanConfidencePercent(
-                    operation:entry.operation,displayed:text,truncated:truncated)
+                addPairedLevels(to:&result, operation:entry.operation, displayed:text, truncated:truncated)
                 return result
             }
         }
@@ -87,6 +86,16 @@ import Foundation
         var units = value.utf16.prefix(200)
         if let last = units.last, (0xd800...0xdbff).contains(last) { units = units.dropLast() }
         return String(decoding: units, as: UTF16.self)
+    }
+
+    private static func addPairedLevels(to result: inout [String:Any], operation: String, displayed: String, truncated: Bool) {
+        result["pairedMeanConfidencePercent"] = AIQuestionNotes.pairedMeanConfidencePercent(
+            operation:operation,displayed:displayed,truncated:truncated)
+        guard let agreement = AIQuestionNotes.pairedAgreementConfidencePercent(
+            operation:operation,displayed:displayed,truncated:truncated) else { return }
+        result["pairedAgreementConfidencePercent"] = agreement
+        let proportion = agreement.multiplying(byPowerOf10:-2).stringValue
+        result["agreementRCodeNote"] = "For this result: the displayed ordinary limits of agreement are at \(agreement.stringValue)%. For this result's R code, use agreement_level <- \(proportion) unless the user asks to change the limits of agreement."
     }
 
     static func snapshot(viewer: Viewer, document: Document, resultID: String?) async throws -> [String:Any] {
@@ -120,8 +129,9 @@ import Foundation
            let entry=entries.first(where:{$0.id==id}) {
             focus["title"]=String(entry.title.prefix(200));focus["operation"]=entry.operation
             // Read from the text sent, as Windows reads it (ReportAIContext.AddPairedMeanConfidenceLevel).
-            focus["pairedMeanConfidencePercent"]=AIQuestionNotes.pairedMeanConfidencePercent(
-                operation:entry.operation,displayed:focus["text"] as? String ?? "",truncated:focus["truncated"] as? Bool != false)
+            let displayed = focus["text"] as? String ?? ""
+            let truncated = focus["truncated"] as? Bool != false
+            addPairedLevels(to:&focus, operation:entry.operation, displayed:displayed, truncated:truncated)
             value["focusedResult"]=focus
         }
         value["scope"]="Displayed report text and chart labels only. No chart pixels, hidden run records, original worksheet values or source file paths are included unless they appear in the displayed report. The report may contain user edits."

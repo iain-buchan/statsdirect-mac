@@ -547,7 +547,7 @@ MIRRORS = {
          "choice is cancelled or refused: showsMethodChoices)", r'''
             private WorksheetAction VisibleWorksheetAction =>
                 WorksheetMode && pending == null && !service.Tutor.Disabled
-                    ? worksheetAction is { ReportId: not null } ? worksheetAction
+                    ? worksheetAction is { Permission: not null } ? worksheetAction
                         : workbookHasData ? worksheetAction ?? (chat?.Messages.Count == 0 ? chooseMethod : null)
                         : emptyWorkbook
                     : null;
@@ -618,7 +618,7 @@ MIRRORS = {
             {
                 // Guidance is still a question. A specific proposal keeps the cells and version the user saw. The question about a
                 // report does not depend on the worksheet selection.
-                if (action?.Kind is not ("choose" or "clarify" or "paired-interval" or "independent-interval") || action.ReportId != null)
+                if (action?.Kind is not ("choose" or "clarify" or "paired-interval" or "independent-interval") || action.Permission != null)
                     return action;
                 WorksheetAnalysisTarget current;
                 try { current = CaptureCurrentGuidanceTarget(action.Source); }
@@ -955,7 +955,7 @@ MIRRORS = {
          'place when the turn ended on it)', r'''
             if (chat == current && script == origin && IsOpen)
             {
-                if (reportToAsk == null) worksheetAction = WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
+                if (reportCard == null) worksheetAction = WithCurrentWorksheetSelection(stagedAnalysis, newCard: true);
                 Render();
             '''),
         ('the viewport the pane scrolls in, and its layout',

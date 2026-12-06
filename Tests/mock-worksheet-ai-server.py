@@ -35,8 +35,7 @@ BAYESIAN_LEGACY = "Show me another Bayesian alternative to this result."
 INTERVALS = {"90": "34.92839 to 77.293832", "95": "29.842662 to 82.37956", "99": "17.888795 to 94.333428",
              "99.9": "-1.316051 to 113.538273"}
 LIMITS = {"90": "-0.100089 to 112.322311", "95": "-10.868665 to 123.090887", "99": "-31.915236 to 144.137458"}
-# Windows' sentences, word for word (tests/Learning/WorksheetAnalysis.cs BayesianIntervalRules, 5.3.32: pull request 93 at
-# b07435c5), checked in the same way.
+# Windows' Bayesian interval guidance at 94dde201 (tests/Learning/WorksheetAnalysis.cs).
 BAYESIAN_INTERVAL_RULES = (
     "Use the interval level the user explicitly requests.",
     "use the confidence level of the mean difference from a permitted read of that result in this turn or from details the user supplied",
@@ -79,7 +78,7 @@ STANDALONE_PAIRED_DIRECTION = (
     "In the answer, name both columns and state which was subtracted from which. Keep that order in any R code and interpret "
     "the sign accordingly."
 )
-# Windows' AgreementPlotRules, word for word (tests/Learning/WorksheetAnalysis.cs, 5.3.32), which Windows checks in the
+# Windows' AgreementPlotRules at 94dde201 (tests/Learning/WorksheetAnalysis.cs), which Windows checks in the
 # worksheet, report and script instructions alike. The three mocks pin all six in full.
 AGREEMENT_PLOT_RULES = (
     "Use the agreement confidence level shown in the StatsDirect report or set for this analysis.",
@@ -762,7 +761,7 @@ abline(h = agreement, lty = 2)
             "Student t with n - 1 degrees of freedom, centred on mean(d) with scale sd(d)/sqrt(n)",
             "pt(mean(d)/(sd(d)/sqrt(n)), n - 1)",
             "sd(d) * sqrt(1 + 1/n)",
-            # Windows' checks of the same prompt (tests/Learning/WorksheetAnalysis.cs, 5.3.32: pull request 93 at b07435c5).
+            # Windows' checks of the same guidance at 94dde201 (tests/Learning/WorksheetAnalysis.cs).
             *BAYESIAN_INTERVAL_RULES, REPORT_MATCH_RULE, FOUR_RESULTS, PAIRED_BAYESIAN_INSTRUCTIONS, STANDALONE_PAIRED_DIRECTION,
             *AGREEMENT_PLOT_RULES,
             "use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma",

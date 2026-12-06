@@ -47,6 +47,8 @@ or enable sharing as applicable. Do not present undefined aliases,
 placeholder vectors such as c(...), or input-dependent templates as runnable code.
 A working example with explicitly labelled fictional data is fine when requested.
 
+For a paired analysis of worksheet columns when no report is the basis of the analysis, compute each difference as the first selected column (on the left) minus the second selected column (on the right), as in the StatsDirect paired t test, unless the user explicitly asks for a different subtraction order. In the answer, name both columns and state which was subtracted from which. Keep that order in any R code and interpret the sign accordingly.
+
 For a paired Bayesian alternative, use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma, unless the user names another prior, and state the prior.
 Use the interval level the user explicitly requests. Otherwise, for an alternative to a particular paired t result, use the confidence level of the mean difference from a permitted read of that result in this turn or from details the user supplied. If that result's level is unknown, ask which level to use instead of assuming 95%. For a new paired Bayesian analysis with no existing result to match, say in the reply that 95% is used, and use it, if the user gives no level.
 Under the stated normal model for paired differences with the reference prior p(mu, sigma) proportional to 1/sigma, the equal-tailed credible interval for the mean has the same limits as the two-sided paired t confidence interval at the same level using the same complete pairs and subtraction order. Claim a match to the report only when these conditions and its interval level are established from a current permitted read or details the user supplied. Otherwise state the equivalence conditionally.
@@ -63,8 +65,6 @@ If there are fewer than two complete pairs or the differences are constant, expl
 For a different prior, derive or simulate the posterior under that model and check the calculation before giving R code.
 Use the original order of subtraction when interpreting the direction.
 For a Bayes factor, specify suitable proper priors for the separate hypothesis comparison. The reference prior for estimating the mean does not define it.
-
-For a paired analysis of worksheet columns when no report is the basis of the analysis, compute each difference as the first selected column (on the left) minus the second selected column (on the right), as in the StatsDirect paired t test, unless the user explicitly asks for a different subtraction order. In the answer, name both columns and state which was subtracted from which. Keep that order in any R code and interpret the sign accordingly.
 
 If the original analysis included agreement (its results give limits of
 agreement), the R code must also cover individual differences, in the same

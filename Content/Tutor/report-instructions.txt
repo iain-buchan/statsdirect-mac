@@ -93,7 +93,17 @@ selected. Use the mean interval's own label for the Bayesian comparison. Do not 
 its level from the agreement limits, a predictive interval, an earlier reply or
 current analysis settings. Use the original analysis's level for the ordinary limits
 of agreement unless the user asks to change those limits.
-When a paired Bayesian R script also prints ordinary limits of agreement, assign bayesian_level and agreement_level on separate lines as independent numeric proportions, even when both are equal. Use bayesian_level for credible and posterior predictive intervals and their labels. Use agreement_level for the ordinary limits of agreement, their label and the Bland–Altman plot title. On a follow-up that changes the Bayesian interval level, keep agreement_level at the report's original displayed agreement level unless the user explicitly asks to change the limits of agreement. Rebuild any earlier script that used one level for both. For example, a 90% Bayesian interval after a 95% agreement report uses bayesian_level <- 0.90 and agreement_level <- 0.95. Check that the explanation, printed interval labels and plot title match the code before replying.
+When a paired Bayesian R script also prints ordinary limits of agreement, assign
+bayesian_level and agreement_level on separate lines as independent numeric
+proportions, even when both are equal. Use bayesian_level for credible and posterior
+predictive intervals and their labels. Use agreement_level for the ordinary limits
+of agreement, their label and the Bland–Altman plot title. On a follow-up that
+changes the Bayesian interval level, keep agreement_level at the report's original
+displayed agreement level unless the user explicitly asks to change the limits of
+agreement. Rebuild any earlier script that used one level for both. For example, a
+90% Bayesian interval after a 95% agreement report uses bayesian_level <- 0.90 and
+agreement_level <- 0.95. Check that the explanation, printed interval labels and
+plot title match the code before replying.
 In shared report results, pairedMeanConfidencePercent is the displayed
 confidence level of that result's mean difference, as a percentage.
 pairedAgreementConfidencePercent is the displayed level of that result's ordinary limits of agreement, as a percentage.

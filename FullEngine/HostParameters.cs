@@ -123,6 +123,14 @@ internal static class HostParameters {
             case OptionsParameter o: foreach (var option in o.Options) bag.AddInput(option.Name, input.TryGetProperty(option.Name, out var flag) && flag.GetBoolean()); return bag;
             case FrameParameter f:
                 bool longLayout = IsLongLayout(input);
+                // As on Windows, the number of columns and, for regression predictors, their rows are checked before any column
+                // is read, so a selection is asked for again before any question about dummy coding (ReadFrame asks as it reads).
+                if (!longLayout && input.ValueKind == JsonValueKind.Object && input.TryGetProperty("columns", out var chosen)
+                    && chosen.ValueKind == JsonValueKind.Array && chosen.GetArrayLength() > 0) {
+                    if (chosen.GetArrayLength() < f.MinimumColumns(processor, context) || chosen.GetArrayLength() > f.MaximumColumns(processor, context))
+                        throw new ArgumentException($"Choose {f.MinimumColumns(processor, context)} to {f.MaximumColumns(processor, context)} columns.");
+                    if (f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) CheckPredictorRows(f, input, context);
+                }
                 var frame = longLayout ? PivotLongFrame(input, f, processor, context, host) : ReadFrame(input, f.SelectionMode, host,
                     f.Operation?.Name == "ControlPlot" && f.Name == "X", codingRows: CoxCodingRows(f, context));
                 var count = longLayout ? frame.VariableCount : input.GetProperty("columns").GetArrayLength();
@@ -136,6 +144,7 @@ internal static class HostParameters {
                 if (f.ColumnsAreSameLength && frame.MinRows != frame.MaxRows) throw new ArgumentException("Columns must have the same number of rows. Use * for missing observations.");
                 if (f.HasLength && frame.MaxRows != f.Length(processor, context)) throw new ArgumentException($"Exactly {f.Length(processor, context)} rows are required.");
                 if (f.SameLengthAsParameter != null) foreach (var name in f.SameLengthAsParameter) if (context.ContainsKey(name) && frame.MaxRows != context[name].AsDataFrame.MaxRows) throw new ArgumentException($"The data must have {context[name].AsDataFrame.MaxRows} rows, matching the earlier selection.");
+                CheckSelectedRows(f, frame, context);
                 value = frame; break;
             case Double2By2Parameter t:
                 var cells = ReadFrame(input, DataAcquisitionMode.NumericReplaceMissing); if (cells.VariableCount != 2 || cells.MinRows != 2 || cells.MaxRows != 2) throw new ArgumentException("Enter all four values in the 2 × 2 table.");
@@ -165,6 +174,88 @@ internal static class HostParameters {
             default: throw new NotSupportedException("This input form is not available yet.");
         }
         bag.AddInput(p.Name, value); return bag;
+    }
+    // Windows 5.3.35 (6d5d97ee, 69d0f55c and 03af52b6): in the five regressions below, each column matched row by row to an
+    // earlier selection (the outcome or response, the Cox times or the matched sets) must provide that selection's data rows.
+    // First it must provide as many; then, where the worksheet rows of both are known, the same rows, so that a range one row
+    // out cannot pass the count with every value beside the wrong row. Predictors are checked before any column is read, so
+    // before any question about dummy coding (CheckPredictorRows); the other row-matched columns (weights, exposure, totals,
+    // events, strata and case-control indicators) after the count (CheckSelectedRows). Other analyses still go by count.
+    // The reference is the first variable of the first earlier frame named by same-length-as that has as many values as that
+    // frame has rows and a worksheet origin. Rows are compared by number, on any sheet. Unknown rows (typed data, padded
+    // values, hidden rows not mapped when read) leave the count alone to decide. The Mac worksheet hides no rows, so a column's
+    // rows are those of its range; a heading is named, as on Windows, when its origin counts the header row in (the data start
+    // directly under it). Typed predictors have no worksheet column to name, so their count keeps the Mac's own words.
+    static readonly HashSet<string> RowMatchedOperations = new(StringComparer.Ordinal)
+        { "MultipleLinearRegression", "LogisticRegression", "PoissonRegression", "CoxRegression", "ConditionalLogisticRegression" };
+    static DataFrame MatchedFrame(FrameParameter f, ParameterBag context) {
+        if (f.SameLengthAsParameter != null)
+            foreach (string name in f.SameLengthAsParameter)
+                if (context.TryGetValue(name, out var earlier) && earlier != null) return earlier.HasData && earlier.IsDataFrame ? earlier.AsDataFrame : null;
+        return null;
+    }
+    static int[] MatchedRows(DataFrame matched) =>
+        WorksheetDataRows(matched.Variables.FirstOrDefault(v => v.Length == matched.MaxRows && v.Origin is WorksheetOrigin)?.Origin as WorksheetOrigin, matched.MaxRows);
+    // The zero-based row read as the heading of a column whose data rows are known, or -1 (Windows WorksheetHeadingRow with every
+    // row visible): the row above its first data row, when its origin counts a heading in.
+    static int HeadingRow(WorksheetOrigin origin, int[] rows) => origin != null && origin.HasTitle && rows.Length > 0 && rows[0] - 1 >= origin.TopRow ? rows[0] - 1 : -1;
+    static void CheckSelectedRows(FrameParameter f, DataFrame frame, ParameterBag context) {
+        if (!f.PreserveRowAlignment || !RowMatchedOperations.Contains(f.Operation?.Name ?? "") || f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) return;
+        var matched = MatchedFrame(f, context);
+        if (matched == null || matched.MaxRows < 1 || MatchedRows(matched) is not int[] requiredRows) return;
+        foreach (var variable in frame.Variables)
+            if (variable.Origin is WorksheetOrigin origin && variable.Length == matched.MaxRows && WorksheetDataRows(origin, variable.Length) is int[] rows && !rows.AsSpan().SequenceEqual(requiredRows))
+                throw new ArgumentException(SelectedRowsMessage(origin.Column, HeadingRow(origin, rows), rows[0], rows[^1], requiredRows[0], requiredRows[^1]));
+    }
+    static void CheckPredictorRows(FrameParameter f, JsonElement input, ParameterBag context) {
+        var matched = MatchedFrame(f, context);
+        int required = matched?.MaxRows ?? 0;
+        if (required < 1) return;
+        int[] requiredRows = MatchedRows(matched);
+        var columns = input.GetProperty("columns");
+        var origins = WorksheetOrigins(input, DataAcquisitionMode.NumericPreserveRows, columns.GetArrayLength());
+        int i = 0;
+        foreach (var column in columns.EnumerateArray()) {
+            var origin = origins?[i++];
+            if (column.ValueKind != JsonValueKind.Object || !column.TryGetProperty("values", out var values) || values.ValueKind != JsonValueKind.Array) continue;
+            int length = values.GetArrayLength();
+            if (length != required)
+                throw new ArgumentException(origin == null ? $"The data must have {required} rows, matching the earlier selection." : PredictorRowCountMessage(origin.Column, length, required));
+            if (requiredRows != null && WorksheetDataRows(origin, length) is int[] rows && !rows.AsSpan().SequenceEqual(requiredRows))
+                throw new ArgumentException(PredictorRowsMessage(origin.Column, HeadingRow(origin, rows), rows[0], rows[^1], requiredRows[0], requiredRows[^1]));
+        }
+    }
+    // The zero-based worksheet rows of a column's data values, in order, or null when its origin cannot say: no worksheet range,
+    // padded values, or hidden rows that were not mapped when the values were read (Windows CellArrayProcessor.WorksheetDataRows,
+    // 69d0f55c). Windows finds the visible rows of matched sets read with hidden rows again on the predictor's sheet; the Mac
+    // worksheet hides no rows, so such an origin, from Windows, is unknown here.
+    internal static int[] WorksheetDataRows(WorksheetOrigin origin, int length) {
+        if (origin == null || origin.WasPadded || origin.TopRow < 0 || origin.Rows < 1 || length < 1) return null;
+        if (origin.DataRowIndices != null) return origin.DataRowIndices.Length == length ? origin.DataRowIndices : null;
+        if (origin.WasFiltered) return null;
+        int first = origin.TopRow + (origin.HasTitle ? 1 : 0);
+        if ((long)origin.TopRow + origin.Rows - first != length) return null;
+        return Enumerable.Range(first, length).ToArray();
+    }
+    // The words of Formatting.PredictorRowCountMessage (Windows a7dbfbfb), PredictorRowsMessage, SelectedRowsMessage and
+    // MatchedRowsMessage (69d0f55c and 03af52b6), shared with Windows and copied verbatim until the engine pin includes them
+    // (Tests/test_predictor_rows.py holds them to Windows' texts, and to the pinned Formatting.cs once it has them).
+    internal static string PredictorRowCountMessage(int zeroBasedColumnNumber, int actual, int required) =>
+        $"{Formatting.ERRCOLON}column {Formatting.ToExcelColumnName(zeroBasedColumnNumber)} provides {actual} data {(actual == 1 ? "row" : "rows")}. "
+        + $"Each predictor column must provide {required} data {(required == 1 ? "row" : "rows")}.\r\n\r\n"
+        + "Select matching row ranges, checking their first and last rows and any blank or hidden rows.";
+    internal static string PredictorRowsMessage(int zeroBasedColumnNumber, int headingRow, int firstRow, int lastRow, int requiredFirstRow, int requiredLastRow) =>
+        MatchedRowsMessage("predictor column", zeroBasedColumnNumber, headingRow, firstRow, lastRow, requiredFirstRow, requiredLastRow);
+    internal static string SelectedRowsMessage(int zeroBasedColumnNumber, int headingRow, int firstRow, int lastRow, int requiredFirstRow, int requiredLastRow) =>
+        MatchedRowsMessage("selected column", zeroBasedColumnNumber, headingRow, firstRow, lastRow, requiredFirstRow, requiredLastRow);
+    private static string MatchedRowsMessage(string kind, int zeroBasedColumnNumber, int headingRow, int firstRow, int lastRow, int requiredFirstRow, int requiredLastRow)
+    {
+        static string Rows(int first, int last) => first == last ? $"row {first + 1}" : $"rows {first + 1} to {last + 1}";
+        string heading = headingRow < 0 ? string.Empty : $" (row {headingRow + 1} was read as its heading)";
+        string hidden = firstRow == requiredFirstRow && lastRow == requiredLastRow ? ", with the same rows hidden" : string.Empty;
+        return $"{Formatting.ERRCOLON}column {Formatting.ToExcelColumnName(zeroBasedColumnNumber)} provides data from {Rows(firstRow, lastRow)}{heading}. "
+            + $"Each {kind} must provide data from {Rows(requiredFirstRow, requiredLastRow)}{hidden}.\r\n\r\n"
+            + "Select matching row ranges, checking their first and last rows and any blank or hidden rows.";
     }
     // Incomplete time or event rows cannot introduce a Cox predictor category.
     static bool[] CoxCodingRows(FrameParameter parameter, ParameterBag context) {
@@ -301,17 +392,22 @@ internal static class HostParameters {
     // from a synthetic input without the block, so its groups are recorded as entered, as the Windows Gidx1/Gidx2 pivots
     // leave them without an origin; the raw cells stay in the history's "worksheet" block.
     internal static void AttachOrigins(JsonElement input, DataFrame frame, DataAcquisitionMode mode) {
-        if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty("worksheet", out var worksheet) || worksheet.ValueKind != JsonValueKind.Object) return;
-        string sheetName = OriginText(worksheet, "sheetName"); if (string.IsNullOrEmpty(sheetName)) return;
-        string workbook = OriginText(worksheet, "workbookPath"); if (string.IsNullOrEmpty(workbook)) workbook = OriginText(worksheet, "workbook"); if (string.IsNullOrEmpty(workbook)) return;
-        if (!input.TryGetProperty("range", out var range) || range.ValueKind != JsonValueKind.Object || !input.TryGetProperty("columns", out var columns) || columns.ValueKind != JsonValueKind.Array) return;
-        if (!range.TryGetProperty("columns", out var indices) || indices.ValueKind != JsonValueKind.Array || indices.GetArrayLength() != columns.GetArrayLength() || indices.GetArrayLength() != frame.VariableCount) return;
-        if (!OriginInteger(range, "firstRow", out int firstRow) || !OriginInteger(range, "lastRow", out int lastRow) || firstRow < 1 || lastRow < firstRow || lastRow > 1048576) return;
-        var columnIndices = new int[frame.VariableCount]; int i = 0;
-        foreach (var index in indices.EnumerateArray()) { if (index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int c) || c < 0 || c > 16383) return; columnIndices[i++] = c; }
+        var origins = WorksheetOrigins(input, mode, frame.VariableCount);
+        if (origins != null) for (int i = 0; i < frame.VariableCount; i++) frame.Variables[i].Origin = origins[i];
+    }
+    // The origin of each column of a worksheet answer whose columns map one to one onto that many variables, as above, or null.
+    static WorksheetOrigin[] WorksheetOrigins(JsonElement input, DataAcquisitionMode mode, int variables) {
+        if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty("worksheet", out var worksheet) || worksheet.ValueKind != JsonValueKind.Object) return null;
+        string sheetName = OriginText(worksheet, "sheetName"); if (string.IsNullOrEmpty(sheetName)) return null;
+        string workbook = OriginText(worksheet, "workbookPath"); if (string.IsNullOrEmpty(workbook)) workbook = OriginText(worksheet, "workbook"); if (string.IsNullOrEmpty(workbook)) return null;
+        if (!input.TryGetProperty("range", out var range) || range.ValueKind != JsonValueKind.Object || !input.TryGetProperty("columns", out var columns) || columns.ValueKind != JsonValueKind.Array) return null;
+        if (!range.TryGetProperty("columns", out var indices) || indices.ValueKind != JsonValueKind.Array || indices.GetArrayLength() != columns.GetArrayLength() || indices.GetArrayLength() != variables) return null;
+        if (!OriginInteger(range, "firstRow", out int firstRow) || !OriginInteger(range, "lastRow", out int lastRow) || firstRow < 1 || lastRow < firstRow || lastRow > 1048576) return null;
+        var columnIndices = new int[variables]; int i = 0;
+        foreach (var index in indices.EnumerateArray()) { if (index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int c) || c < 0 || c > 16383) return null; columnIndices[i++] = c; }
         bool hasTitle = worksheet.TryGetProperty("hasTitle", out var titled) && titled.ValueKind == JsonValueKind.True && firstRow == 2;
         int topRow = hasTitle ? 0 : firstRow - 1, rows = hasTitle ? lastRow : lastRow - firstRow + 1;
-        for (i = 0; i < frame.VariableCount; i++) frame.Variables[i].Origin = new WorksheetOrigin(workbook, sheetName, columnIndices[i], topRow, rows, mode, hasTitle, false, 0);
+        return columnIndices.Select(c => new WorksheetOrigin(workbook, sheetName, c, topRow, rows, mode, hasTitle, false, 0)).ToArray();
     }
     static string OriginText(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     static bool OriginInteger(JsonElement element, string name, out int value) { value = 0; return element.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out value); }

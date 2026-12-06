@@ -1,0 +1,297 @@
+"""Row-matched columns must come from the rows of the selection they are matched to (Windows 5.3.35: 6d5d97ee, a7dbfbfb,
+69d0f55c and 03af52b6).
+
+A port of Windows's PredictorRowCounts, PredictorRows and PairedColumnRows checks (tests/DataSelection/MixedSelectionChecks.cs) to
+the Mac operation host. Multiple linear, logistic, Poisson, Cox and conditional logistic regression read columns row by row beside
+an earlier selection (the outcome or response, the Cox times or the matched sets). A range one row out can pass a count with every
+value beside the wrong row. So each such column must provide as many data rows as that selection has and, where the worksheet rows
+of both are known, data from the same rows, compared by number on any sheet or workbook; where either is unknown (typed data, among
+others) the count alone decides. Otherwise the prompt is asked again with Windows's words:
+- predictors (HostParameters.CheckPredictorRows, ahead of ReadFrame): for each column in the order chosen, the count
+  (Formatting.PredictorRowCountMessage), then the rows (Formatting.PredictorRowsMessage), before any reference-category question;
+- the other row-matched columns, weights, exposure, totals, events, strata and case-control indicators
+  (HostParameters.CheckSelectedRows, after reading): the Mac's own count check, then the rows (Formatting.SelectedRowsMessage).
+Other analyses still go by count.
+
+The Mac differs from Windows where its worksheet does:
+- One answer has one row range for every column chosen, so a second predictor cannot be a row out from the first; a range one row
+  out names the first column chosen.
+- The column names are the worksheet's header row, never read from a selected range. As in the run record, a range starting
+  directly under the header row counts it in as the column's heading, so the message names row 1 as the heading there, as Windows
+  does for a selection that includes its heading row. Windows's case of a first value read as a heading in a range a row too long
+  is, on the Mac, a range a row lower.
+- No row is hidden, so the matched sets and strata are the rows of their range, and Windows's cases with hidden rows have no Mac
+  form.
+- Typed predictors have no worksheet column to name, so their count keeps the Mac's own words, now also before any coding question.
+The fixture is Windows's (A = Group, text; B = Dose; C = Outcome), under titles in row 1, with D = totals and E = a 0/1 indicator.
+"""
+import re
+import sys
+
+from test_menu import ROOT, Session
+
+TAIL = '\r\n\r\nSelect matching row ranges, checking their first and last rows and any blank or hidden rows.'
+
+# Worksheet rows 1 to 8 of each fixture column (Windows's PredictorRows fixture, with D and E for the other row-matched columns).
+FIXTURE = {
+    0: ['Group', 'A', 'B', 'A', 'B', 'C', 'A', 'B'],
+    1: ['Dose', '1.5', '2.5', '3.5', '4.5', '5.5', '6.5', '7.5'],
+    2: ['Outcome', '3', '7', '12', '5', '8', '14'],
+    3: ['Total', '10', '12', '14', '11', '13', '15'],
+    4: ['Case', '1', '0', '1', '0', '1', '0'],
+}
+checks = failures = 0
+
+
+def check(condition, label):
+    global checks, failures
+    checks += 1
+    if not condition:
+        failures += 1
+        print('FAIL:', label)
+
+
+def span(first, last):
+    return f'row {first}' if first == last else f'rows {first} to {last}'
+
+
+def rows_message(column, first, last, required_first=2, required_last=7, kind='predictor column', heading=None):
+    read = f' (row {heading} was read as its heading)' if heading else ''
+    return (f'Error: column {column} provides data from {span(first, last)}{read}. '
+            f'Each {kind} must provide data from {span(required_first, required_last)}.' + TAIL)
+
+
+def selected_message(column, first, last, required_first=2, required_last=7, heading=None):
+    return rows_message(column, first, last, required_first, required_last, 'selected column', heading)
+
+
+def count_message(column, actual, required):
+    rows = lambda n: f'{n} data row' if n == 1 else f'{n} data rows'
+    return f'Error: column {column} provides {rows(actual)}. Each predictor column must provide {rows(required)}.' + TAIL
+
+
+def worksheet(columns, first, last, has_title=True, sheet='Data', workbook='Fixture.xlsx'):
+    """The form's answer for worksheet columns (0-based) over 1-based rows first..last, as operation-data.mjs worksheetInputFrom
+    sends it: every cell of the range, blank beyond the end of a column, under the header row's title."""
+    def cells(column):
+        return [FIXTURE[column][r - 1] if r - 1 < len(FIXTURE[column]) else '' for r in range(first, last + 1)]
+    titles = [FIXTURE[c][0] if has_title else f'Column {c + 1}' for c in columns]
+    return {'source': f'{workbook} / {sheet} · rows {first}–{last}', 'preserveRows': True,
+            'columns': [{'title': title, 'values': cells(c)} for title, c in zip(titles, columns)],
+            'range': {'firstRow': first, 'lastRow': last, 'columns': list(columns)},
+            'worksheet': {'workbook': workbook, 'workbookPath': '/tmp/' + workbook, 'sheet': 0, 'sheetName': sheet,
+                          'hasTitle': has_title, 'titles': titles}}
+
+
+def typed(*columns):
+    return {'source': 'Entered data', 'preserveRows': True,
+            'columns': [{'title': title, 'values': list(values)} for title, values in columns]}
+
+
+OUTCOME = worksheet([2], 2, 7)
+INDICATOR = worksheet([4], 2, 7)
+DOSE = worksheet([1], 2, 7)
+
+
+def other_workbook(column):
+    """Column's values in rows 11 to 16 of another workbook, without a header row there."""
+    answer = worksheet([column], 11, 16, workbook='other.xlsx', sheet='Sheet1')
+    answer['columns'][0]['values'] = FIXTURE[column][1:7]
+    return answer
+
+
+def answer_until(session, operation, answers, target, label):
+    """Start the analysis, answer its prompts from `answers` by name (the rest by default) and give answers[target] for `target`;
+    return the state that follows."""
+    id, state = session.start(operation)
+    try:
+        for _ in range(60):
+            if state.get('state') != 'input':
+                raise AssertionError(f'{label}: {operation} ended before {target}: {state.get("state")} {state.get("error")}')
+            p = state['prompt']
+            name = p.get('name')
+            if name in answers: value = answers[name]
+            elif p['kind'] == 'option': value = p.get('defaultValue') or p['options'][0]['value']
+            elif p['kind'] == 'boolean': value = False
+            elif p['kind'] == 'confidence': value = p['defaultValue']
+            elif p.get('defaultValue') is not None: value = p['defaultValue']
+            elif p.get('skip'): value = {'skip': True}
+            else: raise AssertionError(f'{label}: unanswered {p}')
+            if p.get('error'):
+                raise AssertionError(f'{label}: {name} refused before {target}: {p["error"]!r}')
+            session.request(action='answer', id=id, token=state['token'], value=value)
+            state = session.wait(id)
+            if name == target:
+                return state
+        raise AssertionError(f'{label}: no {target} prompt')
+    finally:
+        session.close(id)
+
+
+def refused(session, operation, answers, target, expected, label):
+    after = answer_until(session, operation, answers, target, label)
+    p = after.get('prompt') or {}
+    got = p.get('error')
+    check(after.get('state') == 'input' and p.get('name') == target and got == expected,
+          f'{label} is refused with {expected!r} [got {after.get("state")}, {p.get("name") or p.get("title")}: {got!r}]')
+    check(p.get('title') != 'Reference category', f'{label} is refused before any reference-category question')
+
+
+def accepted(session, operation, answers, target, label, coded=None):
+    """Accepted: the analysis goes on to another prompt, with no error, or completes. Being asked again, failing (any exception
+    other than ArgumentException) or being cancelled is not acceptance."""
+    after = answer_until(session, operation, answers, target, label)
+    p = after.get('prompt') or {}
+    went_on = after.get('state') == 'input' and p.get('name') != target and not p.get('error')
+    check(went_on or after.get('state') == 'complete',
+          f'{label} is accepted [got {after.get("state")}, {p.get("name") or p.get("title")}: {p.get("error") or after.get("error")!r}]')
+    if coded:
+        check(p.get('title') == 'Reference category' and p.get('prompt') == f'Choose the reference category for {coded}',
+              f'{label} goes on to the reference category for {coded} [got {p.get("title")}: {p.get("prompt")}]')
+
+
+def predictors():
+    """PredictorRowCounts and PredictorRows, in multiple linear regression."""
+    session, op = Session(), 'MultipleLinearRegression'
+    def refuse(outcome, answer, expected, label): refused(session, op, {'outcome': outcome, 'predictors': answer}, 'predictors', expected, label)
+    def accept(outcome, answer, label, coded=None): accepted(session, op, {'outcome': outcome, 'predictors': answer}, 'predictors', label, coded)
+    # A range one row out, refused before the question about Group's reference category.
+    refuse(worksheet([2], 2, 7, has_title=False), worksheet([0], 1, 6, has_title=False), rows_message('A', 1, 6),
+           'the column names read as data in a range a row short (no header row)')
+    refuse(OUTCOME, worksheet([0], 3, 8), rows_message('A', 3, 8), 'a text column a row lower')
+    refuse(OUTCOME, worksheet([1], 3, 8), rows_message('B', 3, 8), 'numbers a row lower')
+    refuse(OUTCOME, worksheet([1, 0], 3, 8), rows_message('B', 3, 8), 'two columns a row lower name the first chosen')
+    # A range directly under the header row counts it in as its heading, as Windows names a heading read from row 1.
+    refuse(worksheet([1], 3, 8), worksheet([0], 2, 7), rows_message('A', 2, 7, 3, 8, heading=1),
+           'a column under the header row, a row higher than its outcome')
+    # The count comes first, with Windows's words, also before any coding question.
+    refuse(OUTCOME, worksheet([0, 1], 2, 6), count_message('A', 5, 6), 'a range a row short')
+    refuse(OUTCOME, worksheet([1], 2, 8), count_message('B', 7, 6), 'a range a row long')
+    # Windows's case: a stray one-cell area as a predictor (singular words).
+    refuse(OUTCOME, worksheet([1], 8, 8), count_message('B', 1, 6), 'a one-cell predictor area')
+    refuse(worksheet([2], 2, 2), worksheet([1], 3, 3), rows_message('B', 3, 3, 2, 2), 'a one-row predictor a row lower than its outcome')
+    # The outcome's rows.
+    accept(OUTCOME, worksheet([0, 1], 2, 7), 'predictors in the outcome\'s rows under the header row', coded='Group')
+    accept(worksheet([2], 2, 7, has_title=False), worksheet([0, 1], 2, 7, has_title=False),
+           'predictors in the outcome\'s rows without a header row', coded='Column 1')
+    # Rows are compared by number, on any sheet or workbook.
+    accept(worksheet([2], 2, 7, sheet='OtherSheet'), DOSE, 'a predictor in the rows of an outcome on another sheet')
+    refuse(other_workbook(2), DOSE, rows_message('B', 2, 7, 11, 16, heading=1),
+           'a predictor in other rows than an outcome in another workbook')
+    # Where the rows of the outcome or of the predictors are unknown, the count alone decides.
+    accept(typed(('Outcome', FIXTURE[2][1:])), worksheet([1], 3, 8), 'a predictor matched to a typed outcome')
+    accept(OUTCOME, typed(('Group', FIXTURE[0][1:7]), ('Dose', FIXTURE[1][1:7])), 'typed predictors matched to a worksheet outcome',
+           coded='Group')
+    refuse(OUTCOME, typed(('Group', FIXTURE[0][1:6]), ('Dose', FIXTURE[1][1:6])),
+           'The data must have 6 rows, matching the earlier selection.', 'typed predictors a row short')
+    # An answer without columns keeps its words.
+    after = answer_until(session, op, {'outcome': OUTCOME, 'predictors': {**DOSE, 'columns': []}}, 'predictors', 'no columns')
+    check((after.get('prompt') or {}).get('error') == 'Choose worksheet columns or enter data in the table.',
+          f'an answer without columns keeps its message [got {(after.get("prompt") or {}).get("error")!r}]')
+    # An aligned analysis runs to the end.
+    session.run(op, {'outcome': OUTCOME, 'predictors': DOSE})
+    check(True, 'an aligned numeric predictor completes the analysis')
+    # The predictors of the other four, against the selection each is matched to.
+    for op4, earlier in [
+            ('LogisticRegression', {'total': worksheet([3], 2, 7), 'response': INDICATOR}),
+            ('PoissonRegression', {'response': OUTCOME}),
+            ('CoxRegression', {'times': OUTCOME, 'events': INDICATOR}),
+            # The matched sets (CategoryCombineAllColumns), here Group in rows 2 to 7.
+            ('ConditionalLogisticRegression', {'stratum': worksheet([0], 2, 7), 'case-control': INDICATOR})]:
+        refused(session, op4, {**earlier, 'predictors': worksheet([1], 3, 8)}, 'predictors', rows_message('B', 3, 8), f'{op4}: numbers a row lower')
+        refused(session, op4, {**earlier, 'predictors': worksheet([0, 1], 2, 8)}, 'predictors', count_message('A', 7, 6), f'{op4}: a range a row long')
+        accepted(session, op4, {**earlier, 'predictors': DOSE}, 'predictors', f'{op4}: a predictor in the rows it is matched to')
+    session.finish()
+
+
+def paired_columns():
+    """PairedColumnRows: the other row-matched columns of the five, after their count, with the selected column's words."""
+    session = Session()
+    lower = lambda column: worksheet([column], 3, 8)
+    cases = [
+        # operation, answers before the column, the column, a range a row lower, the same rows
+        ('MultipleLinearRegression', {'useWeights': True, 'outcome': OUTCOME}, 'weights', 1),
+        ('LogisticRegression', {'total': worksheet([3], 2, 7)}, 'response', 4),
+        ('LogisticRegression', {'weights': True, 'total': worksheet([3], 2, 7), 'response': INDICATOR}, 'weight', 1),
+        ('PoissonRegression', {'has-exposure': 'true', 'response': OUTCOME}, 'exposure', 3),
+        ('PoissonRegression', {'weights': True, 'response': OUTCOME}, 'weight', 1),
+        ('CoxRegression', {'times': OUTCOME}, 'events', 4),
+        # Strata are combined categories (CategoryCombineAllColumns), here Group.
+        ('CoxRegression', {'times': OUTCOME, 'events': INDICATOR, 'predictors': DOSE}, 'strata', 0),
+        # The case-control indicator against the matched sets, Group in rows 2 to 7.
+        ('ConditionalLogisticRegression', {'stratum': worksheet([0], 2, 7)}, 'case-control', 4),
+    ]
+    letters = 'ABCDE'
+    for op, earlier, name, column in cases:
+        refused(session, op, {**earlier, name: lower(column)}, name, selected_message(letters[column], 3, 8), f'{op} {name}: a row lower')
+        accepted(session, op, {**earlier, name: worksheet([column], 2, 7)}, name, f'{op} {name}: the rows it is matched to')
+    mlr = {'useWeights': True, 'outcome': OUTCOME}
+    # The count comes first, in the Mac's own words for these columns.
+    refused(session, 'MultipleLinearRegression', {**mlr, 'weights': worksheet([1], 2, 8)}, 'weights',
+            'The data must have 6 rows, matching the earlier selection.', 'weights a row long')
+    # A heading counted in, and rows compared by number in another workbook.
+    refused(session, 'MultipleLinearRegression', {'useWeights': True, 'outcome': other_workbook(2), 'weights': DOSE}, 'weights',
+            selected_message('B', 2, 7, 11, 16, heading=1), 'weights in other rows than an outcome in another workbook')
+    refused(session, 'MultipleLinearRegression', {'useWeights': True, 'outcome': worksheet([2], 2, 2), 'weights': worksheet([1], 3, 3)},
+            'weights', selected_message('B', 3, 3, 2, 2), 'one-row weights a row lower than their outcome')
+    accepted(session, 'MultipleLinearRegression', {'useWeights': True, 'outcome': worksheet([2], 2, 7, sheet='OtherSheet'), 'weights': DOSE},
+             'weights', 'weights in the rows of an outcome on another sheet')
+    # Where either is unknown, the count alone decides.
+    accepted(session, 'MultipleLinearRegression', {'useWeights': True, 'outcome': typed(('Outcome', FIXTURE[2][1:])), 'weights': lower(1)},
+             'weights', 'weights matched to a typed outcome')
+    accepted(session, 'MultipleLinearRegression', {**mlr, 'weights': typed(('Dose', FIXTURE[1][1:7]))}, 'weights',
+             'typed weights matched to a worksheet outcome')
+    # Other analyses still go by count.
+    accepted(session, 'SimpleLinearRegression', {'y': OUTCOME, 'x': lower(1)}, 'x', 'simple linear regression x a row lower (count only)')
+    session.finish()
+
+
+def member(text, name):
+    """The C# member `static string name(...)`, from its name to the end of its body or expression, whitespace collapsed."""
+    start = text.find('static string ' + name + '(')
+    if start < 0:
+        return None
+    i, depth = text.index('(', start), 0
+    while True:
+        depth += {'(': 1, ')': -1}.get(text[i], 0)
+        i += 1
+        if depth == 0:
+            break
+    rest = text[i:].lstrip()
+    if rest.startswith('=>'):
+        end = i + text[i:].index(';') + 1
+    else:
+        j, depth = text.index('{', i), 0
+        while True:
+            depth += {'{': 1, '}': -1}.get(text[j], 0)
+            j += 1
+            if depth == 0:
+                break
+        end = j
+    return re.sub(r'\s+', ' ', text[start:end].replace('Formatting.', ''))
+
+
+def shared_words():
+    """The copies of Windows's messages in HostParameters.cs, held to Formatting.cs once the engine pin includes them."""
+    host = (ROOT / 'FullEngine/HostParameters.cs').read_text()
+    pinned = (ROOT / 'FullEngine/Upstream/StatsDirectUI/Utilities/Formatting.cs').read_text()
+    for name in ('PredictorRowCountMessage', 'PredictorRowsMessage', 'SelectedRowsMessage', 'MatchedRowsMessage'):
+        mac = member(host, name)
+        check(mac is not None, f'HostParameters.cs has {name}')
+        upstream = member(pinned, name)
+        if upstream is None:
+            print(f'{name}: not yet in the pinned Formatting.cs; held to Windows\'s texts above')
+        else:
+            check(mac == upstream, f'{name} is word for word the pinned Formatting.cs')
+
+
+def main():
+    predictors()
+    paired_columns()
+    shared_words()
+    print(f'ROW-MATCHED COLUMNS: {checks} checks, {failures} failures')
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == '__main__':
+    main()

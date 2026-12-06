@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {worksheetInput,worksheetRows,worksheetSelection,headingsOnly,HEADINGS_ONLY} from './operation-data.mjs';
+import {worksheetInput,worksheetRows,worksheetSelection,refusedWorksheetAnswer,headingsOnly,HEADINGS_ONLY} from './operation-data.mjs';
 const source={name:'Book / Sheet',firstRow:2,rows:4,columns:['A','B'],cells:[{col:0,row:1,text:'12'},{col:0,row:3,text:'14'},{col:1,row:1,text:'20'},{col:1,row:2,text:'21'}]};
 test('worksheet selection preserves requested column order, row alignment and missing tail',()=>{
  const value=worksheetInput(source,[1,0],2,4);
@@ -161,4 +161,29 @@ test('long data for the analysis of covariance: the predictor, the outcomes and 
   assert.throws(() => worksheetInput(source, [], 2, 13, {mode: 'covariance', data: 0, identifiers: [3], outcomes: [0]}), /different columns/);
   assert.throws(() => worksheetInput(source, [], 2, 13, {mode: 'covariance', data: undefined, identifiers: [3], outcomes: [1]}), /predictor \(X\)/);
   assert.throws(() => worksheetInput(source, [], 2, 13, {mode: 'covariance', data: 0, identifiers: Array.from({length: 11}, (_, i) => i + 1), outcomes: [1]}), /up to 10/);
+});
+// The signed 1.1.19 candidate showed a refused worksheet answer as entered values: Continue then sent predictors from rows 3
+// to 17 beside an outcome from rows 2 to 16, and the regression ran, because entered values have no worksheet rows to check.
+test('a refused worksheet answer is restored as its worksheet columns and rows, never as entered values',()=>{
+  const live={name:'test.xlsx / Regression',workbook:'test.xlsx',sheet:1,sheetName:'Regression',hasTitle:true,firstRow:2,rows:18,columns:['y','x1','x2'],lazy:true};
+  const pending=worksheetInput(live,[1,2],3,17);
+  const answer=worksheetInputFrom(pending,{columns:[{title:'x1',values:['88.5','88.2']},{title:'x2',values:['259426','258054']}],errors:0,uncached:0});
+  assert.deepEqual(refusedWorksheetAnswer(live,answer),{columns:[1,2],first:3,last:17});
+  // The chooser asks the worksheet again for what is restored: the same request, so the same rows reach the engine's check.
+  assert.deepEqual(worksheetInput(live,[1,2],3,17).request,pending.request);
+  // A lesson's snapshot (its cells travel with it) names only its source.
+  const snapshot=worksheetInput(source,[1,0],2,4);
+  assert.deepEqual(refusedWorksheetAnswer(source,snapshot),{columns:[1,0],first:2,last:4});
+  // Long data keeps its range too; the roles are restored by the chooser.
+  const long=worksheetInputFrom(worksheetInput(live,[],2,18,{mode:'single',data:0,identifiers:[1]}),{columns:[{title:'y',values:['1']},{title:'x1',values:['a']}],errors:0,uncached:0});
+  assert.deepEqual(refusedWorksheetAnswer(live,long),{columns:[0,1],first:2,last:18});
+  // Entered or prepared data have no range: the entry table shows them, as before. So does any answer without a source.
+  assert.equal(refusedWorksheetAnswer(live,{source:'Entered data',preserveRows:true,columns:[{title:'x1',values:['1']}]}),null);
+  assert.equal(refusedWorksheetAnswer(live,undefined),null);
+  assert.equal(refusedWorksheetAnswer(null,answer),null);
+  // Another sheet or workbook, or a column the worksheet no longer has: start again, with nothing carried over as values.
+  assert.deepEqual(refusedWorksheetAnswer({...live,sheet:0,sheetName:'Data'},answer),{gone:true});
+  assert.deepEqual(refusedWorksheetAnswer({...live,workbook:'other.xlsx'},answer),{gone:true});
+  assert.deepEqual(refusedWorksheetAnswer({...live,columns:['y','x1']},answer),{gone:true});
+  assert.deepEqual(refusedWorksheetAnswer({...source,name:'Other / Sheet'},snapshot),{gone:true});
 });

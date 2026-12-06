@@ -8,7 +8,7 @@ import {ResultPreview} from './ResultPreview';
 import {InstantAnswers} from './instant-answers.mjs';
 import {columnName,MAX_ROWS} from './store.mjs';
 import {EntryTable} from './entry-table.mjs';
-import {worksheetInput,worksheetInputFrom,worksheetRows,HEADINGS_ONLY} from './operation-data.mjs';
+import {worksheetInput,worksheetInputFrom,worksheetRows,refusedWorksheetAnswer,HEADINGS_ONLY} from './operation-data.mjs';
 import {selectAdjacentCell, cellMovement, arrowKeyEditor} from './navigation';
 declare global { interface Window { statsDirectOperation:any; webkit?:any; } }
 const native=(action:string,extra:object={})=>window.webkit?.messageHandlers?.statsDirectOperation?.postMessage({action,...extra});
@@ -25,9 +25,14 @@ const noRows=(point:()=>void):never=>{throw Object.assign(new Error(HEADINGS_ONL
 const submitError=(e:unknown)=>{const shown=e as {shown?:boolean,point?:()=>void};if(!shown?.shown)return (e as Error).message;shown.point?.();return '';};
 const resolveInput=(v:any):Promise<any>=>v?.values&&typeof v.values==='object'&&!Array.isArray(v)&&!Array.isArray(v.values)?Promise.all(Object.entries(v.values).map(async([k,value])=>[k,await resolveInput(value)])).then(entries=>({...v,values:Object.fromEntries(entries)})):v?.lazy?fetchColumns(v.request).then((data:any)=>worksheetInputFrom(v,data)):Promise.resolve(v);
 function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any,onChange:(v:any)=>void,initial:any,onChooseColumns:()=>void}) {
-  // A rejected long-data answer comes back as `initial` with its worksheet columns and roles, so the same choices are shown again for correction.
-  const longInitial=initial?.layout==='long'&&source?.lazy&&Array.isArray(initial.range?.columns)?initial:undefined;
-  const [useSheet,setUseSheet]=useState(!!source && !p.screen && (!initial||!!longInitial)),[selected,setSelected]=useState<number[]>(()=>p.clearSelection||source?.selection?.length>p.maxColumns?[]:source?.selection??[]);
+  // A rejected answer comes back as `initial`. One read from the worksheet is shown again as the same choice of worksheet
+  // columns, rows and (for long data) roles, to be corrected there. It is never turned into entered values: those carry no
+  // worksheet rows, so Continue would send the refused values past the engine's check of matching rows
+  // (refusedWorksheetAnswer). Screen forms and the instant editor (no source) show an answer in the entry table, as before.
+  const sheetAnswer=p.screen?null:refusedWorksheetAnswer(source,initial);
+  const longInitial=initial?.layout==='long'&&source?.lazy&&sheetAnswer&&!sheetAnswer.gone?initial:undefined;
+  const columnsInitial=sheetAnswer&&!sheetAnswer.gone&&initial?.layout!=='long'?sheetAnswer:undefined;
+  const [useSheet,setUseSheet]=useState(!!source && !p.screen && (!initial||!!sheetAnswer)),[selected,setSelected]=useState<number[]>(()=>columnsInitial?columnsInitial.columns:p.clearSelection||source?.selection?.length>p.maxColumns?[]:source?.selection??[]);
   // Long data: one data column with group identifiers (or treatment and block identifiers), as the Windows "groups by identifier" setting.
   // Only a live worksheet can serve it; lesson sources carry their cells and stay in separate columns.
   // Paired modes (treatment and block; group and sub-group for two-dimensional frames) take one identifier and one block column.
@@ -35,14 +40,15 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
   const twoWay=p.groupIdentifiers==='treatmentAndBlock'||p.groupIdentifiers==='groupAndSubgroup',covariance=p.groupIdentifiers==='covariance',canPivot=!!p.groupIdentifiers&&!!source?.lazy,longOnly=p.layout==='long';
   const idLabel=p.identifierLabels?.first??(p.groupIdentifiers==='treatmentAndBlock'?'Treatment (column) identifier':'Group identifier column(s)'),blockLabel=p.identifierLabels?.second??'Block (row) identifier';
   const dataLabel=covariance?'Predictor (X) column':'Data column',outcomesLabel=p.identifierLabels?.outcomes??'Outcome (Y) column(s)';
-  const [byIdentifier,setByIdentifier]=useState(!!longInitial||longOnly||(canPivot&&!!p.groupsByIdentifier));
+  const [byIdentifier,setByIdentifier]=useState(!!longInitial||longOnly||(canPivot&&!!p.groupsByIdentifier&&!columnsInitial));
   const [dataCol,setDataCol]=useState<number|undefined>(()=>longInitial?.range.columns[0]);
   const [idCols,setIdCols]=useState<number[]>(()=>longInitial?longInitial.range.columns.slice(1,1+(longInitial.roles?.identifiers??1)):[]);
   const [blockCol,setBlockCol]=useState<number|undefined>(()=>longInitial?.roles?.block?longInitial.range.columns[1+(longInitial.roles?.identifiers??1)]:undefined);
   const [outcomeCols,setOutcomeCols]=useState<number[]>(()=>longInitial?.roles?.outcomes?longInitial.range.columns.slice(1+(longInitial.roles?.identifiers??1)+(longInitial.roles?.block?1:0)):[]);
   const longLayout=useSheet&&byIdentifier&&canPivot?{mode:p.groupIdentifiers,data:dataCol,identifiers:idCols,block:blockCol,...(covariance?{outcomes:outcomeCols}:{})}:undefined;
   const chosen=longLayout?[dataCol,...idCols,blockCol,...outcomeCols].filter((n):n is number=>Number.isInteger(n)):selected;
-  const [rowOverride,setRowOverride]=useState<{first:string,last:string}|null>(longInitial?{first:String(longInitial.range.firstRow),last:String(longInitial.range.lastRow)}:null);
+  const restoredRows=longInitial?{first:longInitial.range.firstRow,last:longInitial.range.lastRow}:columnsInitial;
+  const [rowOverride,setRowOverride]=useState<{first:string,last:string}|null>(restoredRows?{first:String(restoredRows.first),last:String(restoredRows.last)}:null);
   const suggestedRows=worksheetRows(source,chosen,p.length);
   // The column names alone: no row is suggested or read until the user selects data or enters the rows (worksheetRows).
   // Run or Continue then points to the explanation (submitError): drawn again, it is read out again, and it takes the focus.
@@ -59,7 +65,7 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
     setRowOverride(null);if(source?.selection)setSelected(p.clearSelection||source.selection.length>p.maxColumns?[]:source.selection);
     // Columns the refreshed worksheet no longer has are dropped from the long-data choices.
     const count=source?.columns?.length??0;setDataCol(d=>Number.isInteger(d)&&d!<count?d:undefined);setIdCols(a=>a.filter(n=>n<count));setBlockCol(b=>Number.isInteger(b)&&b!<count?b:undefined);setOutcomeCols(a=>a.filter(n=>n<count));},[source]);
-  const [table,setTable]=useState(()=>new EntryTable(p,null,longInitial?undefined:initial));
+  const [table,setTable]=useState(()=>new EntryTable(p,null,sheetAnswer?undefined:initial));
   const [revision,refresh]=useState(0),[showTitles,setShowTitles]=useState(false);
   const [selection,setSelection]=useState(empty),[cell,setCell]=useState(''),[error,setError]=useState(table.error);
   const container=useRef<HTMLDivElement>(null),[width,setWidth]=useState(700);

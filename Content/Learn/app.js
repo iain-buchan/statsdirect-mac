@@ -19807,7 +19807,10 @@ Please report this to https://github.com/markedjs/marked.`, e2) {
       return `<div class="code-block"><div class="code-actions"><span>${isR ? "R" : "Code"}</span><button type="button" data-code="copy">Copy</button>${isR ? '<button type="button" data-code="r">Open in R</button>' : ""}</div><pre><code>${isR ? core_default.highlight(code, { language: "r" }).value : esc(code)}</code></pre></div>`;
     }
   };
-  O.use({ renderer, hooks: { preprocess: expandLeadingTabs }, extensions: [
+  var escapeRawText = (token) => {
+    if (token.type === "text" && token.escaped) token.escaped = false;
+  };
+  O.use({ renderer, walkTokens: escapeRawText, hooks: { preprocess: expandLeadingTabs }, extensions: [
     { name: "mathBlock", level: "block", start: (src) => src.search(/\\\[|\$\$/), tokenizer(src) {
       const m = /^(?:\\\[([\s\S]+?)\\\]|\$\$([\s\S]+?)\$\$)(?:\n|$)/.exec(src);
       if (m) return { type: "mathBlock", raw: m[0], text: m[1] ?? m[2] };
@@ -19820,7 +19823,8 @@ Please report this to https://github.com/markedjs/marked.`, e2) {
   function richText(text3) {
     return purify_default.sanitize(O.parse(String(text3)), { USE_PROFILES: { html: true, mathMl: true, svg: true }, FORBID_TAGS: ["img", "video", "audio", "iframe", "style", "form", "input", "textarea", "select"], FORBID_ATTR: ["id", "name"], ALLOW_DATA_ATTR: true });
   }
-  var shownCode = (button) => button.closest(".code-block").querySelector("code").textContent;
+  var shownCode = (button) => button.closest(".code-block")?.querySelector("pre>code")?.textContent;
+  var codeButtons = (element, kind) => Array.from(element.querySelectorAll(`.code-block>.code-actions>button[data-code${kind ? `=${kind}` : ""}]`)).filter((button) => typeof shownCode(button) === "string");
   function bindRichText(element, { copy, openR }) {
     element.querySelectorAll("a").forEach((a) => {
       if (!/^https?:\/\//i.test(a.getAttribute("href") ?? "")) a.removeAttribute("href");
@@ -19829,10 +19833,11 @@ Please report this to https://github.com/markedjs/marked.`, e2) {
         a.rel = "noopener noreferrer";
       }
     });
-    element.querySelectorAll("[data-code]").forEach((button) => button.onclick = () => {
+    codeButtons(element).forEach((button) => button.onclick = () => {
       const code = shownCode(button);
+      if (typeof code !== "string") return;
       if (button.dataset.code === "r") {
-        const message = button.closest("[data-message-id]"), buttons = message ? Array.from(message.querySelectorAll("[data-code=r]")) : [], blockIndex = buttons.indexOf(button);
+        const message = button.closest("[data-message-id]"), buttons = message ? codeButtons(message, "r") : [], blockIndex = buttons.indexOf(button);
         openR(code, { messageID: message?.dataset.messageId, blockIndex, before: buttons.slice(0, Math.max(blockIndex, 0)).map(shownCode) });
       } else Promise.resolve(copy(code)).then((copied) => {
         if (copied === false) return;

@@ -1,14 +1,14 @@
 {
   "repository": "https://github.com/iain-buchan/statisticalhelp",
-  "commit": "7617bcebedc68769f2b54bfc0b9cbe3d55766a94",
-  "tag": "learning-v1.1.13",
+  "commit": "b2698e7bf0ab415effa045d6b2924027f5a790ee",
+  "tag": "learning-v1.1.14",
   "hostContract": 1,
   "files": {
     ".gitattributes": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9",
-    "HOST-CONTRACT.md": "e02290ac8a49ae6a3508ee9802c211202b31f1d68eb5956fa9e599c465c130ae",
+    "HOST-CONTRACT.md": "0a43f18ffbc4456c2d0755876e38969d5b2d3e803ebebe25e43836d56e586c01",
     "README.md": "e156f0e5b298529e2cfd1d7525b9d082c2d08b83cb39e9051a32f00d5b6dc1d6",
     "app.mjs": "fd4fd8d6fb7642b29e0feccb5e53d90c32026b52304d80d5ae9a38a24b726113",
-    "code-block-examples.json": "bda1e456afa29aa362c8a0b2d7c86618e86d7e9ee9615d885327e30b4220743b",
+    "code-block-examples.json": "a53aeb8ce66ed8c8c79fffeb3fea2d7232704027863c3d8e26172b6f31e8ccaf",
     "code-blocks.mjs": "46bf31d810b6b24a2b31bd1f44adae7c1d4c8386a9ca3acf241b7823232a0844",
     "code-blocks.test.mjs": "c2c7f98e2e5e931440360ec995827a1b7dace8e203ef752b8f864f3a23a9e89f",
     "content-audit.test.mjs": "00c4ed2ecb5262b6d0bdb1e5afc28e8fcdda5354cd061036a0734e0d0db37017",
@@ -33,8 +33,8 @@
     "provider-course.test.mjs": "533d00e17c64083845726d24055ec8794bfc635bae77158d22303f5688d6ed5b",
     "quiz.mjs": "caab5b20ecbef29da804af2b9f540955edefef08e6fc3d03678eb0b35f049cf7",
     "record-html.mjs": "785bc475fa88bcd13883b3cdb449e9f24d1f34260ee18b87c4959221377da2af",
-    "rich-text.mjs": "7c48bf24b1fbdbee0b1d14ff327462a2447ddbc9718295b9278b01aa43d3fb5e",
-    "rich-text.test.mjs": "e99dcfe9ccecc35dc3b93b76b948b137e711b0fd079c276dbd07397627798f7b",
+    "rich-text.mjs": "a4c5fc0d8c6768bb9aaeff0732f78ad42a517deba8cfd354995b360992ec088c",
+    "rich-text.test.mjs": "ba1b5d5c13c260b9c53041f04fe5e098089c625637062943cd1f3436c88e7404",
     "test-config.mjs": "15cfbfa87380fde82d74d9af4bedc8e7dd1ae746a20ab3bc53693a4959c5440b"
   }
 }

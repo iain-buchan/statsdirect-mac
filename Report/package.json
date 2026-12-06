@@ -6,13 +6,13 @@
     "build": "node build.mjs"
   },
   "dependencies": {
-    "docx": "9.7.2",
-    "dompurify": "3.4.17",
-    "emf-converter": "4.18.1",
-    "marked": "4.3.0"
+    "docx": "9.16.2",
+    "dompurify": "3.5.1",
+    "emf-converter": "5.0.8",
+    "marked": "18.4.0"
   },
   "devDependencies": {
-    "esbuild": "0.25.10"
+    "esbuild": "0.28.2"
   },
-  "packageManager": "pnpm@11.19.0"
+  "packageManager": "pnpm@12.26.0"
 }

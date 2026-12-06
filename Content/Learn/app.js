@@ -6,7 +6,11 @@
   var __getProtoOf = Object.getPrototypeOf;
   var __hasOwnProp = Object.prototype.hasOwnProperty;
   var __commonJS = (cb, mod) => function __require() {
-    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+    try {
+      return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+    } catch (e2) {
+      throw mod = 0, e2;
+    }
   };
   var __export = (target, all) => {
     for (var name in all)
@@ -95,7 +99,7 @@
           const pieces = name.split(".");
           return [
             `${prefix}${pieces.shift()}`,
-            ...pieces.map((x, i) => `${x}${"_".repeat(i + 1)}`)
+            ...pieces.map((x, i2) => `${x}${"_".repeat(i2 + 1)}`)
           ].join(" ");
         }
         return `${prefix}${name}`;
@@ -107,9 +111,9 @@
          * @param {Tree} parseTree - the parse tree (must support `walk` API)
          * @param {{classPrefix: string}} options
          */
-        constructor(parseTree3, options2) {
+        constructor(parseTree3, options) {
           this.buffer = "";
-          this.classPrefix = options2.classPrefix;
+          this.classPrefix = options.classPrefix;
           parseTree3.walk(this);
         }
         /**
@@ -232,9 +236,9 @@
         /**
          * @param {*} options
          */
-        constructor(options2) {
+        constructor(options) {
           super();
-          this.options = options2;
+          this.options = options;
         }
         /**
          * @param {string} text
@@ -270,19 +274,19 @@
           return true;
         }
       };
-      function source(re) {
-        if (!re) return null;
-        if (typeof re === "string") return re;
-        return re.source;
+      function source(re2) {
+        if (!re2) return null;
+        if (typeof re2 === "string") return re2;
+        return re2.source;
       }
-      function lookahead(re) {
-        return concat("(?=", re, ")");
+      function lookahead(re2) {
+        return concat("(?=", re2, ")");
       }
-      function anyNumberOfTimes(re) {
-        return concat("(?:", re, ")*");
+      function anyNumberOfTimes(re2) {
+        return concat("(?:", re2, ")*");
       }
-      function optional(re) {
-        return concat("(?:", re, ")?");
+      function optional(re2) {
+        return concat("(?:", re2, ")?");
       }
       function concat(...args) {
         const joined = args.map((x) => source(x)).join("");
@@ -302,11 +306,11 @@
         const joined = "(" + (opts.capture ? "" : "?:") + args.map((x) => source(x)).join("|") + ")";
         return joined;
       }
-      function countMatchGroups(re) {
-        return new RegExp(re.toString() + "|").exec("").length - 1;
+      function countMatchGroups(re2) {
+        return new RegExp(re2.toString() + "|").exec("").length - 1;
       }
-      function startsWith(re, lexeme) {
-        const match = re && re.exec(lexeme);
+      function startsWith(re2, lexeme) {
+        const match = re2 && re2.exec(lexeme);
         return match && match.index === 0;
       }
       var BACKREF_RE = new RegExp(either(
@@ -328,16 +332,16 @@
         return regexps.map((regex) => {
           numCaptures += 1;
           const offset = numCaptures;
-          let re = source(regex);
+          let re2 = source(regex);
           let out = "";
-          while (re.length > 0) {
-            const match = BACKREF_RE.exec(re);
+          while (re2.length > 0) {
+            const match = BACKREF_RE.exec(re2);
             if (!match) {
-              out += re;
+              out += re2;
               break;
             }
-            out += re.substring(0, match.index);
-            re = re.substring(match.index + match[0].length);
+            out += re2.substring(0, match.index);
+            re2 = re2.substring(match.index + match[0].length);
             if (match[0][0] === "\\" && match[1]) {
               out += "\\" + String(Number(match[1]) + offset);
             } else {
@@ -348,7 +352,7 @@
             }
           }
           return out;
-        }).map((re) => `(${re})`).join(joinWith);
+        }).map((re2) => `(${re2})`).join(joinWith);
       }
       var MATCH_NOTHING_RE = /\b\B/;
       var IDENT_RE = "[a-zA-Z]\\w*";
@@ -677,10 +681,10 @@
         const scopeNames = mode[key];
         const emit = {};
         const positions = {};
-        for (let i = 1; i <= regexes.length; i++) {
-          positions[i + offset] = scopeNames[i];
-          emit[i + offset] = true;
-          offset += countMatchGroups(regexes[i - 1]);
+        for (let i2 = 1; i2 <= regexes.length; i2++) {
+          positions[i2 + offset] = scopeNames[i2];
+          emit[i2 + offset] = true;
+          offset += countMatchGroups(regexes[i2 - 1]);
         }
         mode[key] = positions;
         mode[key]._emit = emit;
@@ -744,11 +748,11 @@
             this.position = 0;
           }
           // @ts-ignore
-          addRule(re, opts) {
+          addRule(re2, opts) {
             opts.position = this.position++;
             this.matchIndexes[this.matchAt] = opts;
-            this.regexes.push([opts, re]);
-            this.matchAt += countMatchGroups(re) + 1;
+            this.regexes.push([opts, re2]);
+            this.matchAt += countMatchGroups(re2) + 1;
           }
           compile() {
             if (this.regexes.length === 0) {
@@ -765,9 +769,9 @@
             if (!match) {
               return null;
             }
-            const i = match.findIndex((el, i2) => i2 > 0 && el !== void 0);
-            const matchData = this.matchIndexes[i];
-            match.splice(0, i);
+            const i2 = match.findIndex((el, i3) => i3 > 0 && el !== void 0);
+            const matchData = this.matchIndexes[i2];
+            match.splice(0, i2);
             return Object.assign(match, matchData);
           }
         }
@@ -783,7 +787,7 @@
           getMatcher(index) {
             if (this.multiRegexes[index]) return this.multiRegexes[index];
             const matcher = new MultiRegex();
-            this.rules.slice(index).forEach(([re, opts]) => matcher.addRule(re, opts));
+            this.rules.slice(index).forEach(([re2, opts]) => matcher.addRule(re2, opts));
             matcher.compile();
             this.multiRegexes[index] = matcher;
             return matcher;
@@ -795,8 +799,8 @@
             this.regexIndex = 0;
           }
           // @ts-ignore
-          addRule(re, opts) {
-            this.rules.push([re, opts]);
+          addRule(re2, opts) {
+            this.rules.push([re2, opts]);
             if (opts.type === "begin") this.count++;
           }
           /** @param {string} s */
@@ -938,9 +942,9 @@
           this.html = html2;
         }
       };
-      var escape3 = escapeHTML;
+      var escape2 = escapeHTML;
       var inherit = inherit$1;
-      var NO_MATCH = Symbol("nomatch");
+      var NO_MATCH = /* @__PURE__ */ Symbol("nomatch");
       var MAX_KEYWORD_HITS = 7;
       var HLJS = function(hljs) {
         const languages = /* @__PURE__ */ Object.create(null);
@@ -949,7 +953,7 @@
         let SAFE_MODE = true;
         const LANGUAGE_NOT_FOUND = "Could not find the language '{}', did you forget to load/include a language module?";
         const PLAINTEXT_LANGUAGE = { disableAutodetect: true, name: "Plain text", contains: [] };
-        let options2 = {
+        let options = {
           ignoreUnescapedHTML: false,
           throwUnescapedHTML: false,
           noHighlightRe: /^(no-?highlight)$/i,
@@ -962,17 +966,17 @@
           __emitter: TokenTreeEmitter
         };
         function shouldNotHighlight(languageName) {
-          return options2.noHighlightRe.test(languageName);
+          return options.noHighlightRe.test(languageName);
         }
-        function blockLanguage(block2) {
-          let classes = block2.className + " ";
-          classes += block2.parentNode ? block2.parentNode.className : "";
-          const match = options2.languageDetectRe.exec(classes);
+        function blockLanguage(block) {
+          let classes = block.className + " ";
+          classes += block.parentNode ? block.parentNode.className : "";
+          const match = options.languageDetectRe.exec(classes);
           if (match) {
             const language = getLanguage(match[1]);
             if (!language) {
               warn(LANGUAGE_NOT_FOUND.replace("{}", match[1]));
-              warn("Falling back to no-highlight mode for this block.", block2);
+              warn("Falling back to no-highlight mode for this block.", block);
             }
             return language ? match[1] : "no-highlight";
           }
@@ -1077,15 +1081,15 @@
             emitter.endScope();
           }
           function emitMultiClass(scope, match) {
-            let i = 1;
+            let i2 = 1;
             const max = match.length - 1;
-            while (i <= max) {
-              if (!scope._emit[i]) {
-                i++;
+            while (i2 <= max) {
+              if (!scope._emit[i2]) {
+                i2++;
                 continue;
               }
-              const klass = language.classNameAliases[scope[i]] || scope[i];
-              const text3 = match[i];
+              const klass = language.classNameAliases[scope[i2]] || scope[i2];
+              const text3 = match[i2];
               if (klass) {
                 emitKeyword(text3, klass);
               } else {
@@ -1093,7 +1097,7 @@
                 processKeywords();
                 modeBuffer = "";
               }
-              i++;
+              i2++;
             }
           }
           function startNewMode(mode, match) {
@@ -1266,7 +1270,7 @@
           let result = "";
           let top = continuation || md;
           const continuations = {};
-          const emitter = new options2.__emitter(options2);
+          const emitter = new options.__emitter(options);
           processContinuations();
           let modeBuffer = "";
           let relevance = 0;
@@ -1308,7 +1312,7 @@
             if (err.message && err.message.includes("Illegal")) {
               return {
                 language: languageName,
-                value: escape3(codeToHighlight),
+                value: escape2(codeToHighlight),
                 illegal: true,
                 relevance: 0,
                 _illegalBy: {
@@ -1323,7 +1327,7 @@
             } else if (SAFE_MODE) {
               return {
                 language: languageName,
-                value: escape3(codeToHighlight),
+                value: escape2(codeToHighlight),
                 illegal: false,
                 relevance: 0,
                 errorRaised: err,
@@ -1337,28 +1341,28 @@
         }
         function justTextHighlightResult(code) {
           const result = {
-            value: escape3(code),
+            value: escape2(code),
             illegal: false,
             relevance: 0,
             _top: PLAINTEXT_LANGUAGE,
-            _emitter: new options2.__emitter(options2)
+            _emitter: new options.__emitter(options)
           };
           result._emitter.addText(code);
           return result;
         }
         function highlightAuto(code, languageSubset) {
-          languageSubset = languageSubset || options2.languages || Object.keys(languages);
+          languageSubset = languageSubset || options.languages || Object.keys(languages);
           const plaintext = justTextHighlightResult(code);
           const results = languageSubset.filter(getLanguage).filter(autoDetection).map(
             (name) => _highlight(name, code, false)
           );
           results.unshift(plaintext);
-          const sorted = results.sort((a, b) => {
-            if (a.relevance !== b.relevance) return b.relevance - a.relevance;
-            if (a.language && b.language) {
-              if (getLanguage(a.language).supersetOf === b.language) {
+          const sorted = results.sort((a, b2) => {
+            if (a.relevance !== b2.relevance) return b2.relevance - a.relevance;
+            if (a.language && b2.language) {
+              if (getLanguage(a.language).supersetOf === b2.language) {
                 return 1;
-              } else if (getLanguage(b.language).supersetOf === a.language) {
+              } else if (getLanguage(b2.language).supersetOf === a.language) {
                 return -1;
               }
             }
@@ -1387,13 +1391,13 @@
             return;
           }
           if (element.children.length > 0) {
-            if (!options2.ignoreUnescapedHTML) {
+            if (!options.ignoreUnescapedHTML) {
               console.warn("One of your code blocks includes unescaped HTML. This is a potentially serious security risk.");
               console.warn("https://github.com/highlightjs/highlight.js/wiki/security");
               console.warn("The element with unescaped HTML:");
               console.warn(element);
             }
-            if (options2.throwUnescapedHTML) {
+            if (options.throwUnescapedHTML) {
               const err = new HTMLInjectionError(
                 "One of your code blocks includes unescaped HTML.",
                 element.innerHTML
@@ -1422,7 +1426,7 @@
           fire("after:highlightElement", { el: element, result, text: text3 });
         }
         function configure2(userOptions) {
-          options2 = inherit(options2, userOptions);
+          options = inherit(options, userOptions);
         }
         const initHighlighting = () => {
           highlightAll();
@@ -1444,7 +1448,7 @@
             wantsHighlight = true;
             return;
           }
-          const blocks = document.querySelectorAll(options2.cssSelector);
+          const blocks = document.querySelectorAll(options.cssSelector);
           blocks.forEach(highlightElement);
         }
         function registerLanguage(languageName, languageDefinition) {
@@ -1583,2169 +1587,1606 @@
     }
   });
 
-  // Learn/node_modules/.pnpm/marked@4.3.0/node_modules/marked/lib/marked.esm.js
-  function getDefaults() {
-    return {
-      async: false,
-      baseUrl: null,
-      breaks: false,
-      extensions: null,
-      gfm: true,
-      headerIds: true,
-      headerPrefix: "",
-      highlight: null,
-      hooks: null,
-      langPrefix: "language-",
-      mangle: true,
-      pedantic: false,
-      renderer: null,
-      sanitize: false,
-      sanitizer: null,
-      silent: false,
-      smartypants: false,
-      tokenizer: null,
-      walkTokens: null,
-      xhtml: false
+  // Learn/node_modules/.pnpm/marked@18.4.0/node_modules/marked/lib/marked.esm.js
+  function G() {
+    return { async: false, breaks: false, extensions: null, gfm: true, hooks: null, pedantic: false, renderer: null, silent: false, tokenizer: null, walkTokens: null };
+  }
+  var $ = G();
+  function ge(l3) {
+    $ = l3;
+  }
+  var N = { exec: () => null };
+  function j(l3) {
+    let e2 = [];
+    return (t) => {
+      let n = Math.max(0, Math.min(3, t - 1)), r2 = e2[n];
+      return r2 || (r2 = l3(n), e2[n] = r2), r2;
     };
   }
-  var defaults = getDefaults();
-  function changeDefaults(newDefaults) {
-    defaults = newDefaults;
+  function h(l3, e2 = "") {
+    let t = typeof l3 == "string" ? l3 : l3.source, n = { replace: (r2, s) => {
+      let o = typeof s == "string" ? s : s.source;
+      return o = o.replace(b.caret, "$1"), t = t.replace(r2, o), n;
+    }, getRegex: () => new RegExp(t, e2) };
+    return n;
   }
-  var escapeTest = /[&<>"']/;
-  var escapeReplace = new RegExp(escapeTest.source, "g");
-  var escapeTestNoEncode = /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/;
-  var escapeReplaceNoEncode = new RegExp(escapeTestNoEncode.source, "g");
-  var escapeReplacements = {
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
-  };
-  var getEscapeReplacement = (ch) => escapeReplacements[ch];
-  function escape(html2, encode) {
-    if (encode) {
-      if (escapeTest.test(html2)) {
-        return html2.replace(escapeReplace, getEscapeReplacement);
-      }
-    } else {
-      if (escapeTestNoEncode.test(html2)) {
-        return html2.replace(escapeReplaceNoEncode, getEscapeReplacement);
-      }
-    }
-    return html2;
-  }
-  var unescapeTest = /&(#(?:\d+)|(?:#x[0-9A-Fa-f]+)|(?:\w+));?/ig;
-  function unescape(html2) {
-    return html2.replace(unescapeTest, (_, n) => {
-      n = n.toLowerCase();
-      if (n === "colon") return ":";
-      if (n.charAt(0) === "#") {
-        return n.charAt(1) === "x" ? String.fromCharCode(parseInt(n.substring(2), 16)) : String.fromCharCode(+n.substring(1));
-      }
-      return "";
-    });
-  }
-  var caret = /(^|[^\[])\^/g;
-  function edit(regex, opt) {
-    regex = typeof regex === "string" ? regex : regex.source;
-    opt = opt || "";
-    const obj = {
-      replace: (name, val) => {
-        val = val.source || val;
-        val = val.replace(caret, "$1");
-        regex = regex.replace(name, val);
-        return obj;
-      },
-      getRegex: () => {
-        return new RegExp(regex, opt);
-      }
-    };
-    return obj;
-  }
-  var nonWordAndColonTest = /[^\w:]/g;
-  var originIndependentUrl = /^$|^[a-z][a-z0-9+.-]*:|^[?#]/i;
-  function cleanUrl(sanitize, base, href) {
-    if (sanitize) {
-      let prot;
-      try {
-        prot = decodeURIComponent(unescape(href)).replace(nonWordAndColonTest, "").toLowerCase();
-      } catch (e2) {
-        return null;
-      }
-      if (prot.indexOf("javascript:") === 0 || prot.indexOf("vbscript:") === 0 || prot.indexOf("data:") === 0) {
-        return null;
-      }
-    }
-    if (base && !originIndependentUrl.test(href)) {
-      href = resolveUrl(base, href);
-    }
+  var ze = ((l3 = "") => {
     try {
-      href = encodeURI(href).replace(/%25/g, "%");
-    } catch (e2) {
+      return !!new RegExp("(?<=1)(?<!1)" + l3);
+    } catch {
+      return false;
+    }
+  })();
+  var Me = "^ *([^\\n ].*)\\n {0,3}((?:\\| *)?:?-+:? *(?:\\| *:?-+:? *)*(?:\\| *)?)";
+  var b = { codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm, listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/, outputLinkReplace: /\\([\[\]])/g, indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/, beginningSpace: /^[ \t]{1,3}/, endingHash: /#$/, startingSpaceChar: /^ /, endingSpaceChar: / $/, endingSpaceTabChar: /[ \t]$/, nonSpaceChar: /[^ ]/, newLineCharGlobal: /\n/g, tabCharGlobal: /\t/g, leadingSpaceTab: /^[ \t]+/, multipleSpaceGlobal: /\s+/g, multipleSpaceTabGlobal: /[ \t\r\n]+/g, blankLine: /^[ \t]*$/, doubleBlankLine: /\n[ \t]*\n[ \t]*$/, textIndentedContinuation: /^(?:\n(?: {4}| {0,3}\t)[ \t]*[^ \t\n][^\n]*)+/, blockquoteStart: /^ {0,3}>/, blockquoteSetextReplace: /\n {0,3}((?:=+|-+)[ \t]*)(?=\n|$)/g, blockquoteSetextReplace2: /^ {0,3}>[ \t]?/gm, blockquoteMarkerWhitespace: /^( {0,3}>)(\t[ \t]*)/gm, blockquoteFenceOpen: /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/, blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/, blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/, nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/, listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g, listIsTask: /^\[[ xX]\][ \t]+\S/, listReplaceTask: /^\[[ xX]\][ \t]+/, listTaskCheckbox: /\[[ xX]\]/, anyLine: /\n.*\n/, hrefBrackets: /^<(.*)>$/, tableHeader: new RegExp(Me + "(?:\\n|$)"), tableDelimiter: /[:|]/, tableAlignChars: /^\||\| *$/g, tableRowBlankLine: /\n[ \t]*$/, tableAlignRight: /^ *-+: *$/, tableAlignCenter: /^ *:-+: *$/, tableAlignLeft: /^ *:-+ *$/, startATag: /^<a /i, endATag: /^<\/a>/i, startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i, endPreScriptTag: /^<\/(pre|code|kbd|script)(\s|>)/i, startAngleBracket: /^</, endAngleBracket: />$/, pedanticHrefTitle: /^([^'"]*[^\s])\s+(['"])(.*)\2/, unicodeAlphaNumeric: /[\p{L}\p{N}]/u, numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/, numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, escapeTest: /[&<>"']/, escapeReplace: /[&<>"']/g, escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/, escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, caret: /(^|[^\[])\^/g, percentDecode: /%25/g, findPipe: /\|/g, splitPipe: / \|/, slashPipe: /\\\|/g, carriageReturn: /\r\n|\r/g, spaceLine: /^ +$/gm, notSpaceStart: /^\S*/, endingNewline: /\n$/, listItemRegex: (l3) => new RegExp(`^( {0,3}${l3})((?:[	 ][^\\n]*)?(?:\\n|$))`), nextBulletRegex: j((l3) => new RegExp(`^ {0,${l3}}(?:[*+-]|\\d{1,9}[.)])((?:[ 	][^\\n]*)?(?:\\n|$))`)), hrRegex: j((l3) => new RegExp(`^ {0,${l3}}((?:-[ 	]*){3,}|(?:_[ 	]*){3,}|(?:\\*[ 	]*){3,})(?:\\n+|$)`)), fencesBeginRegex: j((l3) => new RegExp(`^ {0,${l3}}(?:\`{3,}(?=[^\`\\n]*(?:\\n|$))|~~~)`)), headingBeginRegex: j((l3) => new RegExp(`^ {0,${l3}}#{1,6}(?:\\s|$)`)), pedanticHeadingBeginRegex: j((l3) => new RegExp(`^ {0,${l3}}#`)), htmlBeginRegex: j((l3) => new RegExp(`^ {0,${l3}}(?:</?(?:${me})(?:[ \\t]+|$|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`, "i")), blockquoteBeginRegex: j((l3) => new RegExp(`^ {0,${l3}}>`)), nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/ };
+  var Ye = /^(?:[ \t]*(?:\n|$))+/;
+  var et = /^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+/;
+  var tt = /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}(?:(?=`)\1`*|(?=~)\1~*)[ \t]*(?=\n|$)|$)/;
+  var ee = /^ {0,3}((?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/;
+  var nt = /^ {0,3}(#{1,6})(?=\s|$)(.*)(?:\n+|$)/;
+  var fe = / {0,3}(?:[*+-]|\d{1,9}[.)])/;
+  var me = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
+  var te = h(" {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)").replace("tag", me).getRegex();
+  var Be = /^(?!bull |blockCode|fences|blockquote|heading|html|table)((?:.|\n(?![ \t]*\n|bull |fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/;
+  var De = h(Be).replace(/bull/g, fe).replace(/blockCode/g, /(?: {4}| {0,3}\t)/).replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/).replace(/blockquote/g, / {0,3}>/).replace(/heading/g, / {0,3}#{1,6}(?:\s|$)/).replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/).replace(/\|table/g, "").replace(/html/g, te).getRegex();
+  var rt = h(Be).replace(/bull/g, fe).replace(/blockCode/g, /(?: {4}| {0,3}\t)/).replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/).replace(/blockquote/g, / {0,3}>/).replace(/heading/g, / {0,3}#{1,6}(?:\s|$)/).replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/).replace(/table/g, / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*\n/).replace(/html/g, te).getRegex();
+  var xe = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/;
+  var st = /^[^\n]+/;
+  var be = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/;
+  var it = h(/^ {0,3}\[(label)\]: *(?:\n[ \t]*)?([^<\s][^\s]*|<(?:\\.|[^\n<>\\])*>)(?:(?: +(?:\n[ \t]*)?| *\n[ \t]*)(title))? *(?:\n+|$)/).replace("label", be).replace("title", /(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\\n]|\n(?!\n))*'|\((?:\\[\s\S]|[^()\\])*\))/).getRegex();
+  var ot = h(/^(bull)([ \t][^\n]*?)?(?:\n|$)/).replace(/bull/g, fe).getRegex();
+  var Re = /<!--(?:-?>|[\s\S]*?(?:-->|$))/;
+  var at = h("^ {0,3}(?:<(script|pre|style|textarea)[\\s>][\\s\\S]*?(?:</\\1>[^\\n]*\\n*|$)|comment[^\\n]*(\\n+|$)|<\\?[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)|<![A-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)|</?(tag)(?:[ \\t]+|\\n|/?>|$)[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|<(?!(?:script|pre|style|textarea)(?![a-z0-9-]))([a-z][a-z0-9-]*)(?:attribute)*?[ \\t]*/?>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|</[a-z][a-z0-9-]*\\s*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$))", "i").replace("comment", Re).replace("tag", me).replace("attribute", /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/).getRegex();
+  var qe = (l3) => h(xe).replace("hr", ee).replace("heading", " {0,3}#{1,6}(?:\\s|$)").replace("|lheading", "").replace("|table", "").replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", l3).replace("html", te).getRegex();
+  var lt = qe(b.listInterruptsParagraph);
+  var ut = qe(/ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/);
+  var Le = / {0,3}> ?(?:(?!blank)(paragraph)|[^\n]*)(?:\n|$)/;
+  var pt = h(/^(first)(?:next)*/).replace("first", h(Le).replace("blank", /[ \t]*(?:\n|$)| {4}/).getRegex()).replace("next", h(Le).replace("blank", /[ \t]*(?:\n|$)/).getRegex()).replace(/paragraph/g, ut).getRegex();
+  var Oe = { blockquote: pt, code: et, def: it, fences: tt, heading: nt, hr: ee, html: at, lheading: De, list: ot, newline: Ye, paragraph: lt, table: N, text: st };
+  var ct = h(Me + "(?:\\n((?:(?! *\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)").replace("hr", ee).replace("heading", " {0,3}#{1,6}(?:\\s|$)").replace("blockquote", " {0,3}>").replace("code", "(?: {4}| {0,3}	)[^\\n]").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", " {0,3}(?:[*+-]|0{0,8}1[.)])[ \\t]").replace("html", te).getRegex();
+  var ht = { ...Oe, lheading: rt, table: ct, paragraph: h(xe).replace("hr", ee).replace("heading", " {0,3}#{1,6}(?:\\s|$)").replace("|lheading", "").replace("table", b.tableHeader).replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", b.listInterruptsParagraph).replace("html", te).getRegex() };
+  var dt = { ...Oe, html: h(`^ *(?:comment(?: *\\n|\\s*$)|<(tag)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)|<tag(?:"[^"]*"|'[^']*'|\\s[^'"/>\\s]*)*?/?>(?: *\\n{2,}|\\s*$))`).replace("comment", Re).replace(/tag/g, "(?!(?:a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)\\b)\\w+(?!:|[^\\w\\s@]*@)\\b").getRegex(), def: /^ *\[([^\]]+)\]: *<?([^\s>]+)>?(?: +(["(][^\n]+[")]))? *(?:\n+|$)/, heading: /^(#{1,6})(.*)(?:\n+|$)/, fences: N, lheading: /^(.+?)\n {0,3}(=+|-+) *(?:\n+|$)/, paragraph: h(xe).replace("hr", ee).replace("heading", ` *#{1,6} *[^
+]`).replace("|table", "").replace("blockquote", " {0,3}>").replace("|fences", "").replace("|list", "").replace("|html", "").replace("|tag", "").replace("lheading", De).getRegex() };
+  var gt = /^\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/;
+  var kt = /^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/;
+  var He = /^( {2,}|\\)\n(?!\s*$)[ \t]*/;
+  var ft = /^(`+|[^`])(?:(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*_]|\b_|$)|[^ ](?= {2,}\n)))/;
+  var E = /[\p{P}\p{S}]/u;
+  var Q = /[\s\p{P}\p{S}]/u;
+  var ne = /[^\s\p{P}\p{S}]/u;
+  var mt = h(/^((?![*_])punctSpace)/, "u").replace(/punctSpace/g, Q).getRegex();
+  var xt = /[\p{Pi}\p{Ps}"']/u;
+  var ve = /(?!~)[\p{P}\p{S}]/u;
+  var bt = /(?!~)[\s\p{P}\p{S}]/u;
+  var Rt = /(?:[^\s\p{P}\p{S}]|~)/u;
+  var Ot = h(/link|precode-code|html/, "g").replace("link", /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/).replace("precode-", ze ? "(?<!`)()" : "(^^|[^`])").replace("code", /(?<b>`+)[^`]+\k<b>(?!`)/).replace("html", /<(?! )[^<>]*?>/).getRegex();
+  var Ze = /^(?:\*+(?:((?!\*)punct)|([^\s*]))?)|^_+(?:((?!_)punct)|([^\s_]))?/;
+  var Tt = h(Ze, "u").replace(/punct/g, E).getRegex();
+  var wt = h(Ze, "u").replace(/punct/g, ve).getRegex();
+  var Pt = /^(?:\*+(?:((?!\*)(?!openQuote)punct)|([^\s*]))?)|^_+(?:((?!_)(?!openQuote)punct)|([^\s_]))?/;
+  var yt = h(Pt, "u").replace(/openQuote/g, xt).replace(/punct/g, E).getRegex();
+  var je = "^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\*)punct(\\*+)(?=[\\s]|$)|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)|(?!\\*)punctSpace(\\*+)(?=notPunctSpace)|[\\s](\\*+)(?!\\*)(?=punct)|(?!\\*)punct(\\*+)(?!\\*)(?=punct)|notPunctSpace(\\*+)(?=notPunctSpace)";
+  var St = h(je, "gu").replace(/notPunctSpace/g, ne).replace(/punctSpace/g, Q).replace(/punct/g, E).getRegex();
+  var _t = h(je, "gu").replace(/notPunctSpace/g, Rt).replace(/punctSpace/g, bt).replace(/punct/g, ve).getRegex();
+  var $t = "^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\*)punct(\\*+)(?=[\\s]|$)|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)|(?!\\*)[\\s](\\*+)(?=notPunctSpace)|[\\s](\\*+)(?!\\*)(?=punct)|(?!\\*)punct(\\*+)(?!\\*)(?=punct)|(?:(?!\\*)punct|notPunctSpace)(\\*+)(?!\\*)(?=notPunctSpace)";
+  var Ct = h($t, "gu").replace(/notPunctSpace/g, ne).replace(/punctSpace/g, Q).replace(/punct/g, E).getRegex();
+  var It = h("^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)punctSpace(_+)(?=notPunctSpace)|[\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)", "gu").replace(/notPunctSpace/g, ne).replace(/punctSpace/g, Q).replace(/punct/g, E).getRegex();
+  var Lt = "^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)[\\s](_+)(?=notPunctSpace)|[\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)|(?:(?!_)punct|notPunctSpace)(_+)(?!_)(?=notPunctSpace)";
+  var At = h(Lt, "gu").replace(/notPunctSpace/g, ne).replace(/punctSpace/g, Q).replace(/punct/g, E).getRegex();
+  var Et = h(/^~~?(?:((?!~)punct)|[^\s~])/, "u").replace(/punct/g, E).getRegex();
+  var zt = "^[^~]+(?=[^~])|(?!~)punct(~~?)(?=[\\s]|$)|notPunctSpace(~~?)(?!~)(?=punctSpace|$)|(?!~)punctSpace(~~?)(?=notPunctSpace)|[\\s](~~?)(?!~)(?=punct)|(?!~)punct(~~?)(?!~)(?=punct)|notPunctSpace(~~?)(?=notPunctSpace)";
+  var Mt = h(zt, "gu").replace(/notPunctSpace/g, ne).replace(/punctSpace/g, Q).replace(/punct/g, E).getRegex();
+  var Bt = h(/\\(punct)/, "gu").replace(/punct/g, E).getRegex();
+  var Dt = h(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\(punct)/, "gu").replace(/punct/g, E).getRegex();
+  var qt = h(/^<(scheme:[^\s\x00-\x1f<>]*|email)>/).replace("scheme", /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/).replace("email", /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/).getRegex();
+  var Ht = h(Re).replace("(?:-->|$)", "-->").getRegex();
+  var vt = h("^comment|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>|^<\\?[\\s\\S]*?\\?>|^<![a-zA-Z]+\\s[\\s\\S]*?>|^<!\\[CDATA\\[[\\s\\S]*?\\]\\]>").replace("comment", Ht).replace("attribute", /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/).getRegex();
+  var Ne = /\[(?:\\[\s\S]|[^\[\]\\])*\]/;
+  var le = h(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?/).replace("brackets", Ne).getRegex();
+  var ue = /\\[^ \t\n\x00-\x1f]|\\(?=[ \t\n])|[^ \t\n\x00-\x1f\\()]/;
+  var Zt = h(/\((?:char)*\)/).replace("char", ue).getRegex();
+  var jt = h(/\((?:char|p1)*\)/).replace("char", ue).replace("p1", Zt).getRegex();
+  var Nt = h(/\((?:char|p2)*\)/).replace("char", ue).replace("p2", jt).getRegex();
+  var Ft = h(/(?!<)(?:char|p3)+/).replace("char", ue).replace("p3", Nt).getRegex();
+  var Gt = h(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/).replace("label", le).replace("href", h(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace("bareHref", Ft).getRegex()).replace("title", /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^)\\])*\)/).getRegex();
+  var Qt = h(/^!?\[(label)\]\[(ref)\]/).replace("label", le).replace("ref", be).getRegex();
+  var Wt = h(/^!?\[(ref)\](?:\[\])?/).replace("ref", be).getRegex();
+  var Ae = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\]){1,999}/;
+  var Ut = h(/(?:[^\[\]\\`]*(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\]))){0,999}?[^\[\]\\`]*?/).replace("brackets", Ne).getRegex();
+  var Kt = h("reflink|nolink(?!\\()", "g").replace("reflink", h(/^!?\[(label)\]\[(ref)\]/).replace("label", Ut).replace("ref", Ae).getRegex()).replace("nolink", h(/^!?\[(ref)\](?:\[\])?/).replace("ref", Ae).getRegex()).getRegex();
+  var Ee = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/;
+  var Xt = /[A-Za-z0-9._+-]+@[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/;
+  var Vt = h(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/).replace(/email/g, Xt).getRegex();
+  var Te = { _backpedal: N, anyPunctuation: Bt, anyPunctuationOutsideCode: Dt, autolink: qt, blockSkip: Ot, br: He, code: kt, del: N, delLDelim: N, delRDelim: N, emStrongLDelim: Tt, emStrongRDelimAst: St, emStrongRDelimUnd: It, escape: gt, link: Gt, nolink: Wt, punctuation: mt, reflink: Qt, reflinkSearch: Kt, tag: vt, text: ft, url: N };
+  var Jt = { ...Te, emStrongLDelim: yt, emStrongRDelimAst: Ct, emStrongRDelimUnd: At, link: h(/^!?\[(label)\]\((.*?)\)/).replace("label", le).getRegex(), reflink: h(/^!?\[(label)\]\s*\[([^\]]*)\]/).replace("label", le).getRegex() };
+  var ke = { ...Te, emStrongRDelimAst: _t, emStrongLDelim: wt, delLDelim: Et, delRDelim: Mt, url: h(/^emailProtocol|^((?:protocol):\/\/|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*|^email/).replace("emailProtocol", Vt).replace("protocol", Ee).replace("email", /[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/).getRegex(), _backpedal: /(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+/, del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?=[^~]|$)/, text: h(/^(?:[A-Za-z0-9.+-]+(?=@)|[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocol:\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@))))/).replace("protocol", Ee).replace(/emailProtocol/g, /(?:mailto|xmpp):/).replace("wwwStart", ze ? "(?<![^\\s*_~(])www\\." : "www\\.").getRegex() };
+  var Yt = { ...ke, br: h(He).replace("{2,}", "*").getRegex(), text: h(ke.text).replace("\\b_", "\\b_| {2,}\\n").replace(/\{2,\}/g, "*").getRegex() };
+  var re = { normal: Oe, gfm: ht, pedantic: dt };
+  var W = { normal: Te, gfm: ke, breaks: Yt, pedantic: Jt };
+  var en = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  var Fe = (l3) => en[l3];
+  function P(l3, e2) {
+    if (e2) {
+      if (b.escapeTest.test(l3)) return l3.replace(b.escapeReplace, Fe);
+    } else if (b.escapeTestNoEncode.test(l3)) return l3.replace(b.escapeReplaceNoEncode, Fe);
+    return l3;
+  }
+  function Qe(l3) {
+    return b.numericCharacterReference.test(l3) ? l3.replace(b.numericCharacterReferenceOrAmpersand, (e2, t, n) => {
+      if (t === void 0 && n === void 0) return "&amp;";
+      let r2 = t === void 0 ? Number.parseInt(n, 16) : Number.parseInt(t, 10);
+      return r2 === 0 || r2 > 1114111 || r2 >= 55296 && r2 <= 57343 ? "\uFFFD" : r2 === 38 ? "&amp;" : String.fromCodePoint(r2);
+    }) : l3;
+  }
+  function we(l3) {
+    try {
+      l3 = encodeURI(l3).replace(b.percentDecode, "%");
+    } catch {
       return null;
     }
-    return href;
+    return l3;
   }
-  var baseUrls = {};
-  var justDomain = /^[^:]+:\/*[^/]*$/;
-  var protocol = /^([^:]+:)[\s\S]*$/;
-  var domain = /^([^:]+:\/*[^/]*)[\s\S]*$/;
-  function resolveUrl(base, href) {
-    if (!baseUrls[" " + base]) {
-      if (justDomain.test(base)) {
-        baseUrls[" " + base] = base + "/";
-      } else {
-        baseUrls[" " + base] = rtrim(base, "/", true);
-      }
-    }
-    base = baseUrls[" " + base];
-    const relativeBase = base.indexOf(":") === -1;
-    if (href.substring(0, 2) === "//") {
-      if (relativeBase) {
-        return href;
-      }
-      return base.replace(protocol, "$1") + href;
-    } else if (href.charAt(0) === "/") {
-      if (relativeBase) {
-        return href;
-      }
-      return base.replace(domain, "$1") + href;
-    } else {
-      return base + href;
-    }
+  function pe(l3, e2) {
+    let t = l3.replace(b.findPipe, (s, o, i2) => {
+      let a = false, p = o;
+      for (; --p >= 0 && i2[p] === "\\"; ) a = !a;
+      return a ? "|" : " |";
+    }), n = t.split(b.splitPipe), r2 = 0;
+    if (n[0].trim() || n.shift(), n.length > 0 && !n.at(-1)?.trim() && n.pop(), e2) if (n.length > e2) n.splice(e2);
+    else for (; n.length < e2; ) n.push("");
+    for (; r2 < n.length; r2++) n[r2] = n[r2].trim().replace(b.slashPipe, "|");
+    return n;
   }
-  var noopTest = { exec: function noopTest2() {
-  } };
-  function splitCells(tableRow, count) {
-    const row = tableRow.replace(/\|/g, (match, offset, str) => {
-      let escaped = false, curr = offset;
-      while (--curr >= 0 && str[curr] === "\\") escaped = !escaped;
-      if (escaped) {
-        return "|";
-      } else {
-        return " |";
-      }
-    }), cells = row.split(/ \|/);
-    let i = 0;
-    if (!cells[0].trim()) {
-      cells.shift();
+  function z(l3, e2, t) {
+    let n = l3.length;
+    if (n === 0) return "";
+    let r2 = 0;
+    for (; r2 < n; ) {
+      let s = l3.charAt(n - r2 - 1);
+      if (s === e2 && !t) r2++;
+      else if (s !== e2 && t) r2++;
+      else break;
     }
-    if (cells.length > 0 && !cells[cells.length - 1].trim()) {
-      cells.pop();
-    }
-    if (cells.length > count) {
-      cells.splice(count);
-    } else {
-      while (cells.length < count) cells.push("");
-    }
-    for (; i < cells.length; i++) {
-      cells[i] = cells[i].trim().replace(/\\\|/g, "|");
-    }
-    return cells;
+    return l3.slice(0, n - r2);
   }
-  function rtrim(str, c, invert) {
-    const l = str.length;
-    if (l === 0) {
-      return "";
-    }
-    let suffLen = 0;
-    while (suffLen < l) {
-      const currChar = str.charAt(l - suffLen - 1);
-      if (currChar === c && !invert) {
-        suffLen++;
-      } else if (currChar !== c && invert) {
-        suffLen++;
-      } else {
-        break;
-      }
-    }
-    return str.slice(0, l - suffLen);
+  function Pe(l3) {
+    let e2 = l3.split(`
+`), t = e2.length - 1;
+    for (; t >= 0 && b.blankLine.test(e2[t]); ) t--;
+    return e2.length - t <= 2 ? l3 : e2.slice(0, t + 1).join(`
+`);
   }
-  function findClosingBracket(str, b) {
-    if (str.indexOf(b[1]) === -1) {
-      return -1;
+  function K(l3, e2 = false) {
+    let t = e2 ? b.multipleSpaceGlobal : b.multipleSpaceTabGlobal;
+    return l3.trim().replace(t, " ").toLowerCase().toUpperCase().toLowerCase();
+  }
+  function ye(l3, e2) {
+    if (l3.indexOf(e2[0]) === -1 && l3.indexOf(e2[1]) === -1) return -1;
+    let t = 0;
+    for (let n = 0; n < l3.length; n++) if (l3[n] === "\\") n++;
+    else if (l3[n] === e2[0]) t++;
+    else if (l3[n] === e2[1] && (t--, t < 0)) return n;
+    return t > 0 ? -2 : -1;
+  }
+  var U = /* @__PURE__ */ new WeakMap();
+  function Se(l3) {
+    let e2 = { "*": -1, _: -1 }, t = -1, n = l3.length;
+    for (let r2 = 0; r2 < n; r2++) {
+      let s = l3[r2];
+      if (s !== "*" && s !== "_" && s !== "~") continue;
+      let o = r2 === 0 ? `
+` : l3[r2 - 1], i2 = r2 + 1;
+      for (; i2 < n && l3[i2] === s; ) i2++;
+      o !== " " && o !== "	" && o !== `
+` && o !== "\r" && o !== "\f" && (s === "~" ? t = r2 : e2[s] = r2), r2 = i2 - 1;
     }
-    const l = str.length;
-    let level = 0, i = 0;
-    for (; i < l; i++) {
-      if (str[i] === "\\") {
-        i++;
-      } else if (str[i] === b[0]) {
-        level++;
-      } else if (str[i] === b[1]) {
-        level--;
-        if (level < 0) {
-          return i;
+    return { maskedSrc: l3, lastPossibleEmStrongCloserIndex: e2, lastPossibleDelCloserIndex: t };
+  }
+  function We(l3, e2) {
+    let t = Se(e2), n = U.get(l3);
+    n ? n.push(t) : U.set(l3, [t]);
+  }
+  function Ue(l3) {
+    let e2 = U.get(l3);
+    e2 && (e2.pop(), e2.length === 0 && U.delete(l3));
+  }
+  function ce(l3, e2, t) {
+    let n = U.get(l3)?.at(-1);
+    return n && n.maskedSrc === e2 ? n.lastPossibleEmStrongCloserIndex[t] : Se(e2).lastPossibleEmStrongCloserIndex[t];
+  }
+  function he(l3, e2) {
+    let t = U.get(l3)?.at(-1);
+    return t && t.maskedSrc === e2 ? t.lastPossibleDelCloserIndex : Se(e2).lastPossibleDelCloserIndex;
+  }
+  function X(l3, e2 = 0) {
+    let t = e2, n = "";
+    for (let r2 of l3) if (r2 === "	") {
+      let s = 4 - t % 4;
+      n += " ".repeat(s), t += s;
+    } else n += r2, t++;
+    return n;
+  }
+  function Ke(l3) {
+    let e2, t = false;
+    return l3.map((n) => {
+      if (t) return n;
+      let { depth: r2, expanded: s, keptIndent: o, content: i2 } = tn(n, e2?.depth ?? 1 / 0);
+      if (e2?.depth !== r2 && (e2 = void 0), e2) {
+        let p = b.blockquoteFenceClose.exec(i2)?.[1];
+        return !p || p[0] !== e2.marker[0] || p.length < e2.marker.length ? o : (e2 = void 0, s);
+      }
+      if (t = b.blockquoteListItemStart.test(i2), t) return n;
+      let a = b.blockquoteFenceOpen.exec(i2)?.[1];
+      return a && (e2 = { marker: a, depth: r2 }), s;
+    }).join(`
+`);
+  }
+  function tn(l3, e2) {
+    let t = 0, n = 0, r2 = 0, s = 0, o = "";
+    for (; r2 < e2; ) {
+      let u = t, d = n;
+      for (; l3[u] === " " || l3[u] === "	"; ) d += Ge(l3[u], d), u++;
+      if (l3[u] !== ">" || d - s > 3) break;
+      o += " ".repeat(d - n) + ">", r2++, t = u + 1, n = d + 1, s = l3[t] === " " || l3[t] === "	" ? n + 1 : n;
+    }
+    if (r2 === 0) return { depth: r2, expanded: l3, keptIndent: l3, content: l3 };
+    let i2 = "", a = "";
+    for (; (l3[t] === " " || l3[t] === "	") && n < s + 4; ) {
+      let u = Ge(l3[t], n);
+      i2 += " ".repeat(u), a += n < s && u > 1 ? " ".repeat(u) : l3[t], n += u, t++;
+    }
+    let p = l3.slice(t);
+    return { depth: r2, expanded: o + i2 + p, keptIndent: o + a + p, content: " ".repeat(Math.max(0, n - s)) + p };
+  }
+  function Ge(l3, e2) {
+    return l3 === "	" ? 4 - e2 % 4 : 1;
+  }
+  function nn(l3, e2) {
+    let t = "";
+    for (let n = 0; n < l3.length; n++) {
+      if (l3[n] === "`") {
+        let r2 = e2.inline.code.exec(l3.slice(n));
+        if (r2) {
+          t += r2[0], n += r2[0].length - 1;
+          continue;
         }
       }
+      if (l3[n] === "\\" && (l3[n + 1] === "[" || l3[n + 1] === "]")) {
+        t += l3[n + 1], n++;
+        continue;
+      }
+      t += l3[n];
     }
-    return -1;
+    return t;
   }
-  function checkSanitizeDeprecation(opt) {
-    if (opt && opt.sanitize && !opt.silent) {
-      console.warn("marked(): sanitize and sanitizer parameters are deprecated since version 0.7.0, should not be used and will be removed in the future. Read more here: https://marked.js.org/#/USING_ADVANCED.md#options");
+  function Xe(l3, e2, t, n, r2) {
+    let s = e2.href, o = e2.title || null, i2 = nn(l3[1], r2), a = l3[0].charAt(0) === "!", p = n.state.inLink, u = n.state.linkEmitted, d = n.state.inRawBlock;
+    n.state.inLink = true, n.state.linkEmitted = false;
+    let k = n.inlineTokens(i2), g = n.state.linkEmitted;
+    if (n.state.linkEmitted = u, n.state.inLink = p, !a) {
+      if (g) {
+        n.state.inRawBlock = d;
+        return;
+      }
+      n.state.linkEmitted = true;
     }
+    return { type: a ? "image" : "link", raw: t, href: s, title: o, text: i2, tokens: k };
   }
-  function repeatString(pattern, count) {
-    if (count < 1) {
-      return "";
-    }
-    let result = "";
-    while (count > 1) {
-      if (count & 1) {
-        result += pattern;
+  function rn(l3, e2, t, n) {
+    let r2 = l3.match(t.other.indentCodeCompensation);
+    if (r2 === null) return e2;
+    let s = r2[1].length;
+    return e2.split(`
+`).map((o) => {
+      let i2 = o.match(t.other.beginningSpace);
+      if (i2 === null) return o;
+      let [a] = i2, p = a.indexOf("	");
+      if (p !== -1 && p < s) {
+        if (n) return " ".repeat(4 - s) + o.slice(p + 1);
+        if (l3[s] === "~") return o;
       }
-      count >>= 1;
-      pattern += pattern;
-    }
-    return result + pattern;
+      return o.slice(Math.min(a.length, s));
+    }).join(`
+`);
   }
-  function outputLink(cap, link, raw, lexer2) {
-    const href = link.href;
-    const title = link.title ? escape(link.title) : null;
-    const text3 = cap[1].replace(/\\([\[\]])/g, "$1");
-    if (cap[0].charAt(0) !== "!") {
-      lexer2.state.inLink = true;
-      const token = {
-        type: "link",
-        raw,
-        href,
-        title,
-        text: text3,
-        tokens: lexer2.inlineTokens(text3)
-      };
-      lexer2.state.inLink = false;
-      return token;
-    }
-    return {
-      type: "image",
-      raw,
-      href,
-      title,
-      text: escape(text3)
-    };
-  }
-  function indentCodeCompensation(raw, text3) {
-    const matchIndentToCode = raw.match(/^(\s+)(?:```)/);
-    if (matchIndentToCode === null) {
-      return text3;
-    }
-    const indentToCode = matchIndentToCode[1];
-    return text3.split("\n").map((node) => {
-      const matchIndentInNode = node.match(/^\s+/);
-      if (matchIndentInNode === null) {
-        return node;
+  function Ve(l3, e2, t, n) {
+    if (!e2.includes("<")) return false;
+    for (let r2 = 0; r2 < e2.length; r2++) {
+      if (e2[r2] === "\\") {
+        r2++;
+        continue;
       }
-      const [indentInNode] = matchIndentInNode;
-      if (indentInNode.length >= indentToCode.length) {
-        return node.slice(indentToCode.length);
-      }
-      return node;
-    }).join("\n");
-  }
-  var Tokenizer = class {
-    constructor(options2) {
-      this.options = options2 || defaults;
-    }
-    space(src) {
-      const cap = this.rules.block.newline.exec(src);
-      if (cap && cap[0].length > 0) {
-        return {
-          type: "space",
-          raw: cap[0]
-        };
-      }
-    }
-    code(src) {
-      const cap = this.rules.block.code.exec(src);
-      if (cap) {
-        const text3 = cap[0].replace(/^ {1,4}/gm, "");
-        return {
-          type: "code",
-          raw: cap[0],
-          codeBlockStyle: "indented",
-          text: !this.options.pedantic ? rtrim(text3, "\n") : text3
-        };
-      }
-    }
-    fences(src) {
-      const cap = this.rules.block.fences.exec(src);
-      if (cap) {
-        const raw = cap[0];
-        const text3 = indentCodeCompensation(raw, cap[3] || "");
-        return {
-          type: "code",
-          raw,
-          lang: cap[2] ? cap[2].trim().replace(this.rules.inline._escapes, "$1") : cap[2],
-          text: text3
-        };
-      }
-    }
-    heading(src) {
-      const cap = this.rules.block.heading.exec(src);
-      if (cap) {
-        let text3 = cap[2].trim();
-        if (/#$/.test(text3)) {
-          const trimmed = rtrim(text3, "#");
-          if (this.options.pedantic) {
-            text3 = trimmed.trim();
-          } else if (!trimmed || / $/.test(trimmed)) {
-            text3 = trimmed.trim();
-          }
+      if (e2[r2] === "`") {
+        let i2 = n.inline.code.exec(e2.slice(r2));
+        if (i2) {
+          r2 += i2[0].length - 1;
+          continue;
         }
-        return {
-          type: "heading",
-          raw: cap[0],
-          depth: cap[1].length,
-          text: text3,
-          tokens: this.lexer.inline(text3)
-        };
+      }
+      if (e2[r2] !== "<") continue;
+      let s = l3.slice(t + r2), o = n.inline.tag.exec(s) || n.inline.autolink.exec(s);
+      if (o) {
+        if (o[0].length > e2.length - r2) return true;
+        r2 += o[0].length - 1;
       }
     }
-    hr(src) {
-      const cap = this.rules.block.hr.exec(src);
-      if (cap) {
-        return {
-          type: "hr",
-          raw: cap[0]
-        };
+    return false;
+  }
+  var C = class {
+    options;
+    rules;
+    lexer;
+    constructor(e2) {
+      this.options = e2 || $;
+    }
+    space(e2) {
+      let t = this.rules.block.newline.exec(e2);
+      if (t && t[0].length > 0) return { type: "space", raw: t[0] };
+    }
+    code(e2) {
+      let t = this.rules.block.code.exec(e2);
+      if (t) {
+        let n = this.options.pedantic ? t[0] : Pe(t[0]), r2 = n.replace(this.rules.other.codeRemoveIndent, "");
+        return { type: "code", raw: n, codeBlockStyle: "indented", text: r2 };
       }
     }
-    blockquote(src) {
-      const cap = this.rules.block.blockquote.exec(src);
-      if (cap) {
-        const text3 = cap[0].replace(/^ *>[ \t]?/gm, "");
-        const top = this.lexer.state.top;
-        this.lexer.state.top = true;
-        const tokens = this.lexer.blockTokens(text3);
-        this.lexer.state.top = top;
-        return {
-          type: "blockquote",
-          raw: cap[0],
-          tokens,
-          text: text3
-        };
-      }
-    }
-    list(src) {
-      let cap = this.rules.block.list.exec(src);
-      if (cap) {
-        let raw, istask, ischecked, indent, i, blankLine, endsWithBlankLine, line, nextLine, rawLine, itemContents, endEarly;
-        let bull = cap[1].trim();
-        const isordered = bull.length > 1;
-        const list = {
-          type: "list",
-          raw: "",
-          ordered: isordered,
-          start: isordered ? +bull.slice(0, -1) : "",
-          loose: false,
-          items: []
-        };
-        bull = isordered ? `\\d{1,9}\\${bull.slice(-1)}` : `\\${bull}`;
-        if (this.options.pedantic) {
-          bull = isordered ? bull : "[*+-]";
+    fences(e2) {
+      let t = this.rules.block.fences.exec(e2);
+      if (t) {
+        let n = t[0], r2 = rn(n, t[3] || "", this.rules, this.lexer.state.top && !this.lexer.state.inBlockquote);
+        t[3] !== void 0 && (r2 === "" || r2.endsWith(`
+`)) && (r2 += `
+`);
+        let s = t[2];
+        if (s) {
+          let o = 0, i2 = s.length;
+          for (; o < i2 && (s[o] === " " || s[o] === "	"); ) o++;
+          for (; i2 > o && (s[i2 - 1] === " " || s[i2 - 1] === "	"); ) i2--;
+          s = s.slice(o, i2).replace(this.rules.inline.anyPunctuation, "$1");
         }
-        const itemRegex = new RegExp(`^( {0,3}${bull})((?:[	 ][^\\n]*)?(?:\\n|$))`);
-        while (src) {
-          endEarly = false;
-          if (!(cap = itemRegex.exec(src))) {
+        return { type: "code", raw: n, lang: s, text: r2 };
+      }
+    }
+    heading(e2) {
+      let t = this.rules.block.heading.exec(e2);
+      if (t) {
+        let n = t[2].trim();
+        if (this.rules.other.endingHash.test(n)) {
+          let r2 = z(n, "#");
+          (this.options.pedantic || !r2 || this.rules.other.endingSpaceTabChar.test(r2)) && (n = r2.trim());
+        }
+        return { type: "heading", raw: z(t[0], `
+`), depth: t[1].length, text: n, tokens: this.lexer.inline(n) };
+      }
+    }
+    hr(e2) {
+      let t = this.rules.block.hr.exec(e2);
+      if (t) return { type: "hr", raw: z(t[0], `
+`) };
+    }
+    blockquote(e2) {
+      let t = this.rules.block.blockquote.exec(e2);
+      if (t) {
+        let n = z(t[0], `
+`).split(`
+`), r2 = "", s = "", o = [];
+        for (; n.length > 0; ) {
+          let i2 = false, a = [], p;
+          for (p = 0; p < n.length; p++) if (this.rules.other.blockquoteStart.test(n[p])) a.push(n[p]), i2 = true;
+          else if (!i2) a.push(n[p]);
+          else break;
+          n = n.slice(p);
+          let u = a.join(`
+`), k = (this.lexer.state.top && !this.lexer.state.inBlockquote && u.includes("	") ? Ke(a) : u).replace(this.rules.other.blockquoteMarkerWhitespace, (w, f, m) => m.startsWith(" ") ? f + " " + m.slice(1) : f + X(m, f.length)).replace(this.rules.other.blockquoteSetextReplace, `
+    $1`).replace(this.rules.other.blockquoteSetextReplace2, "");
+          r2 = r2 ? `${r2}
+${u}` : u, s = s ? `${s}
+${k}` : k;
+          let g = this.lexer.state.top, c = this.lexer.state.inBlockquote, R = this.lexer.state.lastToken;
+          if (this.lexer.state.top = true, this.lexer.state.inBlockquote = true, this.lexer.blockTokens(k, o, true), this.lexer.state.top = g, this.lexer.state.inBlockquote = c, n.length === 0) break;
+          let x = o.at(-1);
+          if (x?.type === "code" || x?.type === "heading" || x?.type === "hr" || x?.type === "html" || x?.type === "table") break;
+          if (x?.type === "blockquote") {
+            let w = x, f = n.join(`
+`), m = w.raw + `
+` + f.replace(this.rules.other.blockquoteSetextReplace2, "");
+            this.lexer.state.inBlockquote = true, this.lexer.state.lastToken = o.at(-2);
+            let _ = this.blockquote(m);
+            this.lexer.state.inBlockquote = c, this.lexer.state.lastToken = R, o[o.length - 1] = _;
+            let T2 = m.substring(_.raw.length).replace(/^\n/, ""), H = T2 ? T2.split(`
+`).length : 0, D2 = H ? n.slice(0, -H) : n;
+            if (D2.length > 0 && (r2 = `${r2}
+${D2.join(`
+`)}`), s = s.substring(0, s.length - w.text.length) + _.text, n = n.slice(D2.length), n.length > 0 && this.rules.other.blockquoteStart.test(n[0])) continue;
             break;
-          }
-          if (this.rules.block.hr.test(src)) {
-            break;
-          }
-          raw = cap[0];
-          src = src.substring(raw.length);
-          line = cap[2].split("\n", 1)[0].replace(/^\t+/, (t) => " ".repeat(3 * t.length));
-          nextLine = src.split("\n", 1)[0];
-          if (this.options.pedantic) {
-            indent = 2;
-            itemContents = line.trimLeft();
-          } else {
-            indent = cap[2].search(/[^ ]/);
-            indent = indent > 4 ? 1 : indent;
-            itemContents = line.slice(indent);
-            indent += cap[1].length;
-          }
-          blankLine = false;
-          if (!line && /^ *$/.test(nextLine)) {
-            raw += nextLine + "\n";
-            src = src.substring(nextLine.length + 1);
-            endEarly = true;
-          }
-          if (!endEarly) {
-            const nextBulletRegex = new RegExp(`^ {0,${Math.min(3, indent - 1)}}(?:[*+-]|\\d{1,9}[.)])((?:[ 	][^\\n]*)?(?:\\n|$))`);
-            const hrRegex = new RegExp(`^ {0,${Math.min(3, indent - 1)}}((?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})(?:\\n+|$)`);
-            const fencesBeginRegex = new RegExp(`^ {0,${Math.min(3, indent - 1)}}(?:\`\`\`|~~~)`);
-            const headingBeginRegex = new RegExp(`^ {0,${Math.min(3, indent - 1)}}#`);
-            while (src) {
-              rawLine = src.split("\n", 1)[0];
-              nextLine = rawLine;
-              if (this.options.pedantic) {
-                nextLine = nextLine.replace(/^ {1,4}(?=( {4})*[^ ])/g, "  ");
-              }
-              if (fencesBeginRegex.test(nextLine)) {
-                break;
-              }
-              if (headingBeginRegex.test(nextLine)) {
-                break;
-              }
-              if (nextBulletRegex.test(nextLine)) {
-                break;
-              }
-              if (hrRegex.test(src)) {
-                break;
-              }
-              if (nextLine.search(/[^ ]/) >= indent || !nextLine.trim()) {
-                itemContents += "\n" + nextLine.slice(indent);
-              } else {
-                if (blankLine) {
-                  break;
-                }
-                if (line.search(/[^ ]/) >= 4) {
-                  break;
-                }
-                if (fencesBeginRegex.test(line)) {
-                  break;
-                }
-                if (headingBeginRegex.test(line)) {
-                  break;
-                }
-                if (hrRegex.test(line)) {
-                  break;
-                }
-                itemContents += "\n" + nextLine;
-              }
-              if (!blankLine && !nextLine.trim()) {
-                blankLine = true;
-              }
-              raw += rawLine + "\n";
-              src = src.substring(rawLine.length + 1);
-              line = nextLine.slice(indent);
+          } else if (x?.type === "list") {
+            let w = x, f = w.raw + `
+` + n.join(`
+`);
+            this.lexer.state.inBlockquote = true, this.lexer.state.lastToken = o.at(-2);
+            let m = this.list(f);
+            this.lexer.state.top = g, this.lexer.state.inBlockquote = c, this.lexer.state.lastToken = R, o[o.length - 1] = m;
+            let _ = m.raw.length > w.raw.length ? f.slice(w.raw.length + 1, m.raw.length).split(`
+`).length : 0;
+            if (_ > 0) {
+              let T2 = n.slice(0, _).join(`
+`);
+              r2 = `${r2}
+${T2}`, s = `${s}
+${T2}`;
             }
-          }
-          if (!list.loose) {
-            if (endsWithBlankLine) {
-              list.loose = true;
-            } else if (/\n *\n *$/.test(raw)) {
-              endsWithBlankLine = true;
-            }
-          }
-          if (this.options.gfm) {
-            istask = /^\[[ xX]\] /.exec(itemContents);
-            if (istask) {
-              ischecked = istask[0] !== "[ ] ";
-              itemContents = itemContents.replace(/^\[[ xX]\] +/, "");
-            }
-          }
-          list.items.push({
-            type: "list_item",
-            raw,
-            task: !!istask,
-            checked: ischecked,
-            loose: false,
-            text: itemContents
-          });
-          list.raw += raw;
-        }
-        list.items[list.items.length - 1].raw = raw.trimRight();
-        list.items[list.items.length - 1].text = itemContents.trimRight();
-        list.raw = list.raw.trimRight();
-        const l = list.items.length;
-        for (i = 0; i < l; i++) {
-          this.lexer.state.top = false;
-          list.items[i].tokens = this.lexer.blockTokens(list.items[i].text, []);
-          if (!list.loose) {
-            const spacers = list.items[i].tokens.filter((t) => t.type === "space");
-            const hasMultipleLineBreaks = spacers.length > 0 && spacers.some((t) => /\n.*\n/.test(t.raw));
-            list.loose = hasMultipleLineBreaks;
-          }
-        }
-        if (list.loose) {
-          for (i = 0; i < l; i++) {
-            list.items[i].loose = true;
-          }
-        }
-        return list;
-      }
-    }
-    html(src) {
-      const cap = this.rules.block.html.exec(src);
-      if (cap) {
-        const token = {
-          type: "html",
-          raw: cap[0],
-          pre: !this.options.sanitizer && (cap[1] === "pre" || cap[1] === "script" || cap[1] === "style"),
-          text: cap[0]
-        };
-        if (this.options.sanitize) {
-          const text3 = this.options.sanitizer ? this.options.sanitizer(cap[0]) : escape(cap[0]);
-          token.type = "paragraph";
-          token.text = text3;
-          token.tokens = this.lexer.inline(text3);
-        }
-        return token;
-      }
-    }
-    def(src) {
-      const cap = this.rules.block.def.exec(src);
-      if (cap) {
-        const tag = cap[1].toLowerCase().replace(/\s+/g, " ");
-        const href = cap[2] ? cap[2].replace(/^<(.*)>$/, "$1").replace(this.rules.inline._escapes, "$1") : "";
-        const title = cap[3] ? cap[3].substring(1, cap[3].length - 1).replace(this.rules.inline._escapes, "$1") : cap[3];
-        return {
-          type: "def",
-          tag,
-          raw: cap[0],
-          href,
-          title
-        };
-      }
-    }
-    table(src) {
-      const cap = this.rules.block.table.exec(src);
-      if (cap) {
-        const item = {
-          type: "table",
-          header: splitCells(cap[1]).map((c) => {
-            return { text: c };
-          }),
-          align: cap[2].replace(/^ *|\| *$/g, "").split(/ *\| */),
-          rows: cap[3] && cap[3].trim() ? cap[3].replace(/\n[ \t]*$/, "").split("\n") : []
-        };
-        if (item.header.length === item.align.length) {
-          item.raw = cap[0];
-          let l = item.align.length;
-          let i, j, k, row;
-          for (i = 0; i < l; i++) {
-            if (/^ *-+: *$/.test(item.align[i])) {
-              item.align[i] = "right";
-            } else if (/^ *:-+: *$/.test(item.align[i])) {
-              item.align[i] = "center";
-            } else if (/^ *:-+ *$/.test(item.align[i])) {
-              item.align[i] = "left";
-            } else {
-              item.align[i] = null;
-            }
-          }
-          l = item.rows.length;
-          for (i = 0; i < l; i++) {
-            item.rows[i] = splitCells(item.rows[i], item.header.length).map((c) => {
-              return { text: c };
-            });
-          }
-          l = item.header.length;
-          for (j = 0; j < l; j++) {
-            item.header[j].tokens = this.lexer.inline(item.header[j].text);
-          }
-          l = item.rows.length;
-          for (j = 0; j < l; j++) {
-            row = item.rows[j];
-            for (k = 0; k < row.length; k++) {
-              row[k].tokens = this.lexer.inline(row[k].text);
-            }
-          }
-          return item;
-        }
-      }
-    }
-    lheading(src) {
-      const cap = this.rules.block.lheading.exec(src);
-      if (cap) {
-        return {
-          type: "heading",
-          raw: cap[0],
-          depth: cap[2].charAt(0) === "=" ? 1 : 2,
-          text: cap[1],
-          tokens: this.lexer.inline(cap[1])
-        };
-      }
-    }
-    paragraph(src) {
-      const cap = this.rules.block.paragraph.exec(src);
-      if (cap) {
-        const text3 = cap[1].charAt(cap[1].length - 1) === "\n" ? cap[1].slice(0, -1) : cap[1];
-        return {
-          type: "paragraph",
-          raw: cap[0],
-          text: text3,
-          tokens: this.lexer.inline(text3)
-        };
-      }
-    }
-    text(src) {
-      const cap = this.rules.block.text.exec(src);
-      if (cap) {
-        return {
-          type: "text",
-          raw: cap[0],
-          text: cap[0],
-          tokens: this.lexer.inline(cap[0])
-        };
-      }
-    }
-    escape(src) {
-      const cap = this.rules.inline.escape.exec(src);
-      if (cap) {
-        return {
-          type: "escape",
-          raw: cap[0],
-          text: escape(cap[1])
-        };
-      }
-    }
-    tag(src) {
-      const cap = this.rules.inline.tag.exec(src);
-      if (cap) {
-        if (!this.lexer.state.inLink && /^<a /i.test(cap[0])) {
-          this.lexer.state.inLink = true;
-        } else if (this.lexer.state.inLink && /^<\/a>/i.test(cap[0])) {
-          this.lexer.state.inLink = false;
-        }
-        if (!this.lexer.state.inRawBlock && /^<(pre|code|kbd|script)(\s|>)/i.test(cap[0])) {
-          this.lexer.state.inRawBlock = true;
-        } else if (this.lexer.state.inRawBlock && /^<\/(pre|code|kbd|script)(\s|>)/i.test(cap[0])) {
-          this.lexer.state.inRawBlock = false;
-        }
-        return {
-          type: this.options.sanitize ? "text" : "html",
-          raw: cap[0],
-          inLink: this.lexer.state.inLink,
-          inRawBlock: this.lexer.state.inRawBlock,
-          text: this.options.sanitize ? this.options.sanitizer ? this.options.sanitizer(cap[0]) : escape(cap[0]) : cap[0]
-        };
-      }
-    }
-    link(src) {
-      const cap = this.rules.inline.link.exec(src);
-      if (cap) {
-        const trimmedUrl = cap[2].trim();
-        if (!this.options.pedantic && /^</.test(trimmedUrl)) {
-          if (!/>$/.test(trimmedUrl)) {
-            return;
-          }
-          const rtrimSlash = rtrim(trimmedUrl.slice(0, -1), "\\");
-          if ((trimmedUrl.length - rtrimSlash.length) % 2 === 0) {
-            return;
-          }
-        } else {
-          const lastParenIndex = findClosingBracket(cap[2], "()");
-          if (lastParenIndex > -1) {
-            const start = cap[0].indexOf("!") === 0 ? 5 : 4;
-            const linkLen = start + cap[1].length + lastParenIndex;
-            cap[2] = cap[2].substring(0, lastParenIndex);
-            cap[0] = cap[0].substring(0, linkLen).trim();
-            cap[3] = "";
-          }
-        }
-        let href = cap[2];
-        let title = "";
-        if (this.options.pedantic) {
-          const link = /^([^'"]*[^\s])\s+(['"])(.*)\2/.exec(href);
-          if (link) {
-            href = link[1];
-            title = link[3];
-          }
-        } else {
-          title = cap[3] ? cap[3].slice(1, -1) : "";
-        }
-        href = href.trim();
-        if (/^</.test(href)) {
-          if (this.options.pedantic && !/>$/.test(trimmedUrl)) {
-            href = href.slice(1);
-          } else {
-            href = href.slice(1, -1);
-          }
-        }
-        return outputLink(cap, {
-          href: href ? href.replace(this.rules.inline._escapes, "$1") : href,
-          title: title ? title.replace(this.rules.inline._escapes, "$1") : title
-        }, cap[0], this.lexer);
-      }
-    }
-    reflink(src, links) {
-      let cap;
-      if ((cap = this.rules.inline.reflink.exec(src)) || (cap = this.rules.inline.nolink.exec(src))) {
-        let link = (cap[2] || cap[1]).replace(/\s+/g, " ");
-        link = links[link.toLowerCase()];
-        if (!link) {
-          const text3 = cap[0].charAt(0);
-          return {
-            type: "text",
-            raw: text3,
-            text: text3
-          };
-        }
-        return outputLink(cap, link, cap[0], this.lexer);
-      }
-    }
-    emStrong(src, maskedSrc, prevChar = "") {
-      let match = this.rules.inline.emStrong.lDelim.exec(src);
-      if (!match) return;
-      if (match[3] && prevChar.match(/[\p{L}\p{N}]/u)) return;
-      const nextChar = match[1] || match[2] || "";
-      if (!nextChar || nextChar && (prevChar === "" || this.rules.inline.punctuation.exec(prevChar))) {
-        const lLength = match[0].length - 1;
-        let rDelim, rLength, delimTotal = lLength, midDelimTotal = 0;
-        const endReg = match[0][0] === "*" ? this.rules.inline.emStrong.rDelimAst : this.rules.inline.emStrong.rDelimUnd;
-        endReg.lastIndex = 0;
-        maskedSrc = maskedSrc.slice(-1 * src.length + lLength);
-        while ((match = endReg.exec(maskedSrc)) != null) {
-          rDelim = match[1] || match[2] || match[3] || match[4] || match[5] || match[6];
-          if (!rDelim) continue;
-          rLength = rDelim.length;
-          if (match[3] || match[4]) {
-            delimTotal += rLength;
+            if (n = n.slice(_), n.length > 0 && !this.rules.other.blockquoteStart.test(n[0])) break;
             continue;
-          } else if (match[5] || match[6]) {
-            if (lLength % 3 && !((lLength + rLength) % 3)) {
-              midDelimTotal += rLength;
-              continue;
-            }
-          }
-          delimTotal -= rLength;
-          if (delimTotal > 0) continue;
-          rLength = Math.min(rLength, rLength + delimTotal + midDelimTotal);
-          const raw = src.slice(0, lLength + match.index + (match[0].length - rDelim.length) + rLength);
-          if (Math.min(lLength, rLength) % 2) {
-            const text4 = raw.slice(1, -1);
-            return {
-              type: "em",
-              raw,
-              text: text4,
-              tokens: this.lexer.inlineTokens(text4)
-            };
-          }
-          const text3 = raw.slice(2, -2);
-          return {
-            type: "strong",
-            raw,
-            text: text3,
-            tokens: this.lexer.inlineTokens(text3)
-          };
-        }
-      }
-    }
-    codespan(src) {
-      const cap = this.rules.inline.code.exec(src);
-      if (cap) {
-        let text3 = cap[2].replace(/\n/g, " ");
-        const hasNonSpaceChars = /[^ ]/.test(text3);
-        const hasSpaceCharsOnBothEnds = /^ /.test(text3) && / $/.test(text3);
-        if (hasNonSpaceChars && hasSpaceCharsOnBothEnds) {
-          text3 = text3.substring(1, text3.length - 1);
-        }
-        text3 = escape(text3, true);
-        return {
-          type: "codespan",
-          raw: cap[0],
-          text: text3
-        };
-      }
-    }
-    br(src) {
-      const cap = this.rules.inline.br.exec(src);
-      if (cap) {
-        return {
-          type: "br",
-          raw: cap[0]
-        };
-      }
-    }
-    del(src) {
-      const cap = this.rules.inline.del.exec(src);
-      if (cap) {
-        return {
-          type: "del",
-          raw: cap[0],
-          text: cap[2],
-          tokens: this.lexer.inlineTokens(cap[2])
-        };
-      }
-    }
-    autolink(src, mangle2) {
-      const cap = this.rules.inline.autolink.exec(src);
-      if (cap) {
-        let text3, href;
-        if (cap[2] === "@") {
-          text3 = escape(this.options.mangle ? mangle2(cap[1]) : cap[1]);
-          href = "mailto:" + text3;
-        } else {
-          text3 = escape(cap[1]);
-          href = text3;
-        }
-        return {
-          type: "link",
-          raw: cap[0],
-          text: text3,
-          href,
-          tokens: [
-            {
-              type: "text",
-              raw: text3,
-              text: text3
-            }
-          ]
-        };
-      }
-    }
-    url(src, mangle2) {
-      let cap;
-      if (cap = this.rules.inline.url.exec(src)) {
-        let text3, href;
-        if (cap[2] === "@") {
-          text3 = escape(this.options.mangle ? mangle2(cap[0]) : cap[0]);
-          href = "mailto:" + text3;
-        } else {
-          let prevCapZero;
-          do {
-            prevCapZero = cap[0];
-            cap[0] = this.rules.inline._backpedal.exec(cap[0])[0];
-          } while (prevCapZero !== cap[0]);
-          text3 = escape(cap[0]);
-          if (cap[1] === "www.") {
-            href = "http://" + cap[0];
-          } else {
-            href = cap[0];
           }
         }
-        return {
-          type: "link",
-          raw: cap[0],
-          text: text3,
-          href,
-          tokens: [
-            {
-              type: "text",
-              raw: text3,
-              text: text3
+        return { type: "blockquote", raw: r2, tokens: o, text: s };
+      }
+    }
+    list(e2) {
+      let t = this.rules.block.list.exec(e2);
+      if (t) {
+        if (!this.options.pedantic && this.lexer.state.lastToken?.type === "text" && !this.rules.other.listInterruptsParagraph.test(e2)) return;
+        let n = e2, r2 = () => n.length - e2.length, s = t[1].trim(), o = s.length > 1, i2 = { type: "list", raw: "", ordered: o, start: o ? +s.slice(0, -1) : "", loose: false, items: [] };
+        s = o ? `\\d{1,9}\\${s.slice(-1)}` : `\\${s}`, this.options.pedantic && (s = o ? s : "[*+-]");
+        let a = this.rules.other.listItemRegex(s), p = false;
+        for (; e2; ) {
+          let g = false, c = "";
+          if (!(t = a.exec(e2)) || this.rules.block.hr.test(e2)) break;
+          let R = r2();
+          e2 = e2.substring(t[0].length);
+          let x = t[2].split(`
+`, 1)[0], w = t[1].length, f = this.options.pedantic ? X(x, w) : x.replace(this.rules.other.leadingSpaceTab, (D2) => X(D2, w)), m = e2.split(`
+`, 1)[0], _ = !f.trim(), T2 = 0;
+          if (this.options.pedantic ? (T2 = 2, c = f.trimStart()) : _ ? T2 = w + 1 : (T2 = f.search(this.rules.other.nonSpaceChar), T2 = T2 > 4 ? 1 : T2, c = f.slice(T2), f = c, T2 += w), _ && this.rules.other.blankLine.test(m) && (e2 = e2.substring(m.length + 1), g = true), !g) {
+            let D2 = this.rules.other.nextBulletRegex(T2), V = this.rules.other.hrRegex(T2), ie = this.rules.other.fencesBeginRegex(T2), Z = this.options.pedantic ? this.rules.other.pedanticHeadingBeginRegex(T2) : this.rules.other.headingBeginRegex(T2), J = this.rules.other.htmlBeginRegex(T2), oe = this.rules.other.blockquoteBeginRegex(T2), ae = false;
+            for (; e2; ) {
+              let $e = e2.split(`
+`, 1)[0], L;
+              if (m = $e, this.options.pedantic ? (m = m.replace(this.rules.other.listReplaceNesting, "  "), L = m) : L = m.replace(this.rules.other.leadingSpaceTab, (I) => X(I)), ie.test(m) || Z.test(m) || J.test(m) || oe.test(m) || D2.test(m) || V.test(m)) break;
+              if (L.search(this.rules.other.nonSpaceChar) >= T2 || !m.trim()) c += `
+` + L.slice(T2), ae = false;
+              else {
+                if (_) break;
+                let I = f;
+                if (!this.options.pedantic && !c.includes(`
+`) && !f.includes("	")) {
+                  let A;
+                  for (; !V.test(I) && (A = this.rules.other.nestedBlockMarker.exec(I)); ) I = I.slice(A[0].length);
+                  if (!I.trim()) break;
+                }
+                if (I.replace(this.rules.other.tabCharGlobal, "    ").search(this.rules.other.nonSpaceChar) >= 4 || ie.test(I) || Z.test(I) || J.test(I) || V.test(I)) break;
+                if (!this.options.pedantic && !ae) {
+                  let A = f.replace(this.rules.other.nestedContainerMarkers, "");
+                  if (this.rules.block.fences.test(A) || this.rules.block.heading.test(A) || this.rules.block.hr.test(A)) break;
+                }
+                let Ce = !this.options.pedantic && /^ {0,3}(?:=+|-+) *$/.test(m) && this.rules.block.lheading.test(`${f}
+${m}`) ? `    ${L.replace(/^ {0,3}/, "")}` : m, de = !this.options.pedantic && !ae && L.startsWith("    ") ? this.rules.block.list.exec(f) : null;
+                if (de?.[2]) {
+                  let A = de[1].length, Ie = de[2].replace(this.rules.other.leadingSpaceTab, (Je) => X(Je, A)), Y = Ie.search(this.rules.other.nonSpaceChar);
+                  Y > 0 && Y <= 4 && !this.rules.other.nestedBlockMarker.test(Ie.slice(Y)) && L.search(this.rules.other.nonSpaceChar) >= A + Y && this.rules.other.listInterruptsParagraph.test(L.slice(A + Y)) && (Ce = `    ${L}`);
+                }
+                c += `
+` + Ce, ae = true;
+              }
+              _ = !m.trim(), e2 = e2.substring($e.length + 1), f = L.slice(T2);
             }
-          ]
-        };
-      }
-    }
-    inlineText(src, smartypants2) {
-      const cap = this.rules.inline.text.exec(src);
-      if (cap) {
-        let text3;
-        if (this.lexer.state.inRawBlock) {
-          text3 = this.options.sanitize ? this.options.sanitizer ? this.options.sanitizer(cap[0]) : escape(cap[0]) : cap[0];
-        } else {
-          text3 = escape(this.options.smartypants ? smartypants2(cap[0]) : cap[0]);
+          }
+          let H = n.slice(R, r2());
+          i2.loose || (p ? i2.loose = true : this.rules.other.doubleBlankLine.test(H) && (p = true)), i2.items.push({ type: "list_item", raw: H, task: !!this.options.gfm && this.rules.other.listIsTask.test(c), loose: false, text: c, tokens: [] });
         }
-        return {
-          type: "text",
-          raw: cap[0],
-          text: text3
-        };
+        let u = i2.items.at(-1);
+        if (u) u.raw = u.raw.trimEnd(), u.text = u.text.trimEnd();
+        else return;
+        i2.raw = n.slice(0, r2()).trimEnd();
+        let d = [], k = this.lexer.state.top;
+        for (let g of i2.items) if (this.lexer.state.top = false, d.push(this.lexer.inlineQueue.length), g.tokens = this.lexer.blockTokens(g.text, []), !i2.loose) {
+          let c = g.tokens.filter((x) => x.type === "space"), R = c.length > 0 && c.some((x) => this.rules.other.anyLine.test(x.raw));
+          i2.loose = R;
+        }
+        this.lexer.state.top = k;
+        for (let g = 0; g < i2.items.length; g++) {
+          let c = i2.items[g], R = c.tokens[0];
+          if (c.task && (R?.type === "text" || R?.type === "paragraph")) {
+            c.text = c.text.replace(this.rules.other.listReplaceTask, ""), R.raw = R.raw.replace(this.rules.other.listReplaceTask, ""), R.text = R.text.replace(this.rules.other.listReplaceTask, "");
+            let x = this.lexer.inlineQueue;
+            for (let f = d[g]; f < x.length; f++) if (x[f].tokens === R.tokens) {
+              x[f].src = x[f].src.replace(this.rules.other.listReplaceTask, "");
+              break;
+            }
+            let w = this.rules.other.listTaskCheckbox.exec(c.raw);
+            if (w) {
+              let f = { type: "checkbox", raw: w[0] + " ", checked: w[0] !== "[ ]" };
+              c.checked = f.checked, i2.loose ? c.tokens[0] && ["paragraph", "text"].includes(c.tokens[0].type) && "tokens" in c.tokens[0] && c.tokens[0].tokens ? (c.tokens[0].raw = f.raw + c.tokens[0].raw, c.tokens[0].text = f.raw + c.tokens[0].text, c.tokens[0].tokens.unshift(f)) : c.tokens.unshift({ type: "paragraph", raw: f.raw, text: f.raw, tokens: [f] }) : c.tokens.unshift(f);
+            }
+          } else c.task && (c.task = false);
+        }
+        if (i2.loose) for (let g of i2.items) {
+          g.loose = true;
+          for (let c of g.tokens) c.type === "text" && (c.type = "paragraph");
+        }
+        return i2;
       }
     }
-  };
-  var block = {
-    newline: /^(?: *(?:\n|$))+/,
-    code: /^( {4}[^\n]+(?:\n(?: *(?:\n|$))*)?)+/,
-    fences: /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}\1[~`]* *(?=\n|$)|$)/,
-    hr: /^ {0,3}((?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/,
-    heading: /^ {0,3}(#{1,6})(?=\s|$)(.*)(?:\n+|$)/,
-    blockquote: /^( {0,3}> ?(paragraph|[^\n]*)(?:\n|$))+/,
-    list: /^( {0,3}bull)([ \t][^\n]+?)?(?:\n|$)/,
-    html: "^ {0,3}(?:<(script|pre|style|textarea)[\\s>][\\s\\S]*?(?:</\\1>[^\\n]*\\n+|$)|comment[^\\n]*(\\n+|$)|<\\?[\\s\\S]*?(?:\\?>\\n*|$)|<![A-Z][\\s\\S]*?(?:>\\n*|$)|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>\\n*|$)|</?(tag)(?: +|\\n|/?>)[\\s\\S]*?(?:(?:\\n *)+\\n|$)|<(?!script|pre|style|textarea)([a-z][\\w-]*)(?:attribute)*? */?>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n *)+\\n|$)|</(?!script|pre|style|textarea)[a-z][\\w-]*\\s*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n *)+\\n|$))",
-    def: /^ {0,3}\[(label)\]: *(?:\n *)?([^<\s][^\s]*|<.*?>)(?:(?: +(?:\n *)?| *\n *)(title))? *(?:\n+|$)/,
-    table: noopTest,
-    lheading: /^((?:.|\n(?!\n))+?)\n {0,3}(=+|-+) *(?:\n+|$)/,
-    // regex template, placeholders will be replaced according to different paragraph
-    // interruption rules of commonmark and the original markdown spec:
-    _paragraph: /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table| +\n)[^\n]+)*)/,
-    text: /^[^\n]+/
-  };
-  block._label = /(?!\s*\])(?:\\.|[^\[\]\\])+/;
-  block._title = /(?:"(?:\\"?|[^"\\])*"|'[^'\n]*(?:\n[^'\n]+)*\n?'|\([^()]*\))/;
-  block.def = edit(block.def).replace("label", block._label).replace("title", block._title).getRegex();
-  block.bullet = /(?:[*+-]|\d{1,9}[.)])/;
-  block.listItemStart = edit(/^( *)(bull) */).replace("bull", block.bullet).getRegex();
-  block.list = edit(block.list).replace(/bull/g, block.bullet).replace("hr", "\\n+(?=\\1?(?:(?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})(?:\\n+|$))").replace("def", "\\n+(?=" + block.def.source + ")").getRegex();
-  block._tag = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
-  block._comment = /<!--(?!-?>)[\s\S]*?(?:-->|$)/;
-  block.html = edit(block.html, "i").replace("comment", block._comment).replace("tag", block._tag).replace("attribute", / +[a-zA-Z:_][\w.:-]*(?: *= *"[^"\n]*"| *= *'[^'\n]*'| *= *[^\s"'=<>`]+)?/).getRegex();
-  block.paragraph = edit(block._paragraph).replace("hr", block.hr).replace("heading", " {0,3}#{1,6} ").replace("|lheading", "").replace("|table", "").replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*\\n)|~{3,})[^\\n]*\\n").replace("list", " {0,3}(?:[*+-]|1[.)]) ").replace("html", "</?(?:tag)(?: +|\\n|/?>)|<(?:script|pre|style|textarea|!--)").replace("tag", block._tag).getRegex();
-  block.blockquote = edit(block.blockquote).replace("paragraph", block.paragraph).getRegex();
-  block.normal = { ...block };
-  block.gfm = {
-    ...block.normal,
-    table: "^ *([^\\n ].*\\|.*)\\n {0,3}(?:\\| *)?(:?-+:? *(?:\\| *:?-+:? *)*)(?:\\| *)?(?:\\n((?:(?! *\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)"
-    // Cells
-  };
-  block.gfm.table = edit(block.gfm.table).replace("hr", block.hr).replace("heading", " {0,3}#{1,6} ").replace("blockquote", " {0,3}>").replace("code", " {4}[^\\n]").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*\\n)|~{3,})[^\\n]*\\n").replace("list", " {0,3}(?:[*+-]|1[.)]) ").replace("html", "</?(?:tag)(?: +|\\n|/?>)|<(?:script|pre|style|textarea|!--)").replace("tag", block._tag).getRegex();
-  block.gfm.paragraph = edit(block._paragraph).replace("hr", block.hr).replace("heading", " {0,3}#{1,6} ").replace("|lheading", "").replace("table", block.gfm.table).replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*\\n)|~{3,})[^\\n]*\\n").replace("list", " {0,3}(?:[*+-]|1[.)]) ").replace("html", "</?(?:tag)(?: +|\\n|/?>)|<(?:script|pre|style|textarea|!--)").replace("tag", block._tag).getRegex();
-  block.pedantic = {
-    ...block.normal,
-    html: edit(
-      `^ *(?:comment *(?:\\n|\\s*$)|<(tag)[\\s\\S]+?</\\1> *(?:\\n{2,}|\\s*$)|<tag(?:"[^"]*"|'[^']*'|\\s[^'"/>\\s]*)*?/?> *(?:\\n{2,}|\\s*$))`
-    ).replace("comment", block._comment).replace(/tag/g, "(?!(?:a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)\\b)\\w+(?!:|[^\\w\\s@]*@)\\b").getRegex(),
-    def: /^ *\[([^\]]+)\]: *<?([^\s>]+)>?(?: +(["(][^\n]+[")]))? *(?:\n+|$)/,
-    heading: /^(#{1,6})(.*)(?:\n+|$)/,
-    fences: noopTest,
-    // fences not supported
-    lheading: /^(.+?)\n {0,3}(=+|-+) *(?:\n+|$)/,
-    paragraph: edit(block.normal._paragraph).replace("hr", block.hr).replace("heading", " *#{1,6} *[^\n]").replace("lheading", block.lheading).replace("blockquote", " {0,3}>").replace("|fences", "").replace("|list", "").replace("|html", "").getRegex()
-  };
-  var inline = {
-    escape: /^\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/,
-    autolink: /^<(scheme:[^\s\x00-\x1f<>]*|email)>/,
-    url: noopTest,
-    tag: "^comment|^</[a-zA-Z][\\w:-]*\\s*>|^<[a-zA-Z][\\w-]*(?:attribute)*?\\s*/?>|^<\\?[\\s\\S]*?\\?>|^<![a-zA-Z]+\\s[\\s\\S]*?>|^<!\\[CDATA\\[[\\s\\S]*?\\]\\]>",
-    // CDATA section
-    link: /^!?\[(label)\]\(\s*(href)(?:\s+(title))?\s*\)/,
-    reflink: /^!?\[(label)\]\[(ref)\]/,
-    nolink: /^!?\[(ref)\](?:\[\])?/,
-    reflinkSearch: "reflink|nolink(?!\\()",
-    emStrong: {
-      lDelim: /^(?:\*+(?:([punct_])|[^\s*]))|^_+(?:([punct*])|([^\s_]))/,
-      //        (1) and (2) can only be a Right Delimiter. (3) and (4) can only be Left.  (5) and (6) can be either Left or Right.
-      //          () Skip orphan inside strong                                      () Consume to delim     (1) #***                (2) a***#, a***                             (3) #***a, ***a                 (4) ***#              (5) #***#                 (6) a***a
-      rDelimAst: /^(?:[^_*\\]|\\.)*?\_\_(?:[^_*\\]|\\.)*?\*(?:[^_*\\]|\\.)*?(?=\_\_)|(?:[^*\\]|\\.)+(?=[^*])|[punct_](\*+)(?=[\s]|$)|(?:[^punct*_\s\\]|\\.)(\*+)(?=[punct_\s]|$)|[punct_\s](\*+)(?=[^punct*_\s])|[\s](\*+)(?=[punct_])|[punct_](\*+)(?=[punct_])|(?:[^punct*_\s\\]|\\.)(\*+)(?=[^punct*_\s])/,
-      rDelimUnd: /^(?:[^_*\\]|\\.)*?\*\*(?:[^_*\\]|\\.)*?\_(?:[^_*\\]|\\.)*?(?=\*\*)|(?:[^_\\]|\\.)+(?=[^_])|[punct*](\_+)(?=[\s]|$)|(?:[^punct*_\s\\]|\\.)(\_+)(?=[punct*\s]|$)|[punct*\s](\_+)(?=[^punct*_\s])|[\s](\_+)(?=[punct*])|[punct*](\_+)(?=[punct*])/
-      // ^- Not allowed for _
-    },
-    code: /^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/,
-    br: /^( {2,}|\\)\n(?!\s*$)/,
-    del: noopTest,
-    text: /^(`+|[^`])(?:(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*_]|\b_|$)|[^ ](?= {2,}\n)))/,
-    punctuation: /^([\spunctuation])/
-  };
-  inline._punctuation = "!\"#$%&'()+\\-.,/:;<=>?@\\[\\]`^{|}~";
-  inline.punctuation = edit(inline.punctuation).replace(/punctuation/g, inline._punctuation).getRegex();
-  inline.blockSkip = /\[[^\]]*?\]\([^\)]*?\)|`[^`]*?`|<[^>]*?>/g;
-  inline.escapedEmSt = /(?:^|[^\\])(?:\\\\)*\\[*_]/g;
-  inline._comment = edit(block._comment).replace("(?:-->|$)", "-->").getRegex();
-  inline.emStrong.lDelim = edit(inline.emStrong.lDelim).replace(/punct/g, inline._punctuation).getRegex();
-  inline.emStrong.rDelimAst = edit(inline.emStrong.rDelimAst, "g").replace(/punct/g, inline._punctuation).getRegex();
-  inline.emStrong.rDelimUnd = edit(inline.emStrong.rDelimUnd, "g").replace(/punct/g, inline._punctuation).getRegex();
-  inline._escapes = /\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/g;
-  inline._scheme = /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/;
-  inline._email = /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/;
-  inline.autolink = edit(inline.autolink).replace("scheme", inline._scheme).replace("email", inline._email).getRegex();
-  inline._attribute = /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/;
-  inline.tag = edit(inline.tag).replace("comment", inline._comment).replace("attribute", inline._attribute).getRegex();
-  inline._label = /(?:\[(?:\\.|[^\[\]\\])*\]|\\.|`[^`]*`|[^\[\]\\`])*?/;
-  inline._href = /<(?:\\.|[^\n<>\\])+>|[^\s\x00-\x1f]*/;
-  inline._title = /"(?:\\"?|[^"\\])*"|'(?:\\'?|[^'\\])*'|\((?:\\\)?|[^)\\])*\)/;
-  inline.link = edit(inline.link).replace("label", inline._label).replace("href", inline._href).replace("title", inline._title).getRegex();
-  inline.reflink = edit(inline.reflink).replace("label", inline._label).replace("ref", block._label).getRegex();
-  inline.nolink = edit(inline.nolink).replace("ref", block._label).getRegex();
-  inline.reflinkSearch = edit(inline.reflinkSearch, "g").replace("reflink", inline.reflink).replace("nolink", inline.nolink).getRegex();
-  inline.normal = { ...inline };
-  inline.pedantic = {
-    ...inline.normal,
-    strong: {
-      start: /^__|\*\*/,
-      middle: /^__(?=\S)([\s\S]*?\S)__(?!_)|^\*\*(?=\S)([\s\S]*?\S)\*\*(?!\*)/,
-      endAst: /\*\*(?!\*)/g,
-      endUnd: /__(?!_)/g
-    },
-    em: {
-      start: /^_|\*/,
-      middle: /^()\*(?=\S)([\s\S]*?\S)\*(?!\*)|^_(?=\S)([\s\S]*?\S)_(?!_)/,
-      endAst: /\*(?!\*)/g,
-      endUnd: /_(?!_)/g
-    },
-    link: edit(/^!?\[(label)\]\((.*?)\)/).replace("label", inline._label).getRegex(),
-    reflink: edit(/^!?\[(label)\]\s*\[([^\]]*)\]/).replace("label", inline._label).getRegex()
-  };
-  inline.gfm = {
-    ...inline.normal,
-    escape: edit(inline.escape).replace("])", "~|])").getRegex(),
-    _extended_email: /[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![-_])/,
-    url: /^((?:ftp|https?):\/\/|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*|^email/,
-    _backpedal: /(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+/,
-    del: /^(~~?)(?=[^\s~])([\s\S]*?[^\s~])\1(?=[^~]|$)/,
-    text: /^([`~]+|[^`~])(?:(?= {2,}\n)|(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|https?:\/\/|ftp:\/\/|www\.|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)))/
-  };
-  inline.gfm.url = edit(inline.gfm.url, "i").replace("email", inline.gfm._extended_email).getRegex();
-  inline.breaks = {
-    ...inline.gfm,
-    br: edit(inline.br).replace("{2,}", "*").getRegex(),
-    text: edit(inline.gfm.text).replace("\\b_", "\\b_| {2,}\\n").replace(/\{2,\}/g, "*").getRegex()
-  };
-  function smartypants(text3) {
-    return text3.replace(/---/g, "\u2014").replace(/--/g, "\u2013").replace(/(^|[-\u2014/(\[{"\s])'/g, "$1\u2018").replace(/'/g, "\u2019").replace(/(^|[-\u2014/(\[{\u2018\s])"/g, "$1\u201C").replace(/"/g, "\u201D").replace(/\.{3}/g, "\u2026");
-  }
-  function mangle(text3) {
-    let out = "", i, ch;
-    const l = text3.length;
-    for (i = 0; i < l; i++) {
-      ch = text3.charCodeAt(i);
-      if (Math.random() > 0.5) {
-        ch = "x" + ch.toString(16);
+    html(e2) {
+      let t = this.rules.block.html.exec(e2);
+      if (t) {
+        if (this.lexer.state.lastToken?.type === "paragraph" && !this.rules.other.htmlBeginRegex(4).test(e2)) return;
+        let n = Pe(t[0]);
+        return { type: "html", block: true, raw: n, pre: t[1] === "pre" || t[1] === "script" || t[1] === "style", text: n };
       }
-      out += "&#" + ch + ";";
     }
-    return out;
-  }
-  var Lexer = class _Lexer {
-    constructor(options2) {
-      this.tokens = [];
-      this.tokens.links = /* @__PURE__ */ Object.create(null);
-      this.options = options2 || defaults;
-      this.options.tokenizer = this.options.tokenizer || new Tokenizer();
-      this.tokenizer = this.options.tokenizer;
-      this.tokenizer.options = this.options;
-      this.tokenizer.lexer = this;
-      this.inlineQueue = [];
-      this.state = {
-        inLink: false,
-        inRawBlock: false,
-        top: true
-      };
-      const rules = {
-        block: block.normal,
-        inline: inline.normal
-      };
-      if (this.options.pedantic) {
-        rules.block = block.pedantic;
-        rules.inline = inline.pedantic;
-      } else if (this.options.gfm) {
-        rules.block = block.gfm;
-        if (this.options.breaks) {
-          rules.inline = inline.breaks;
+    def(e2) {
+      let t = this.rules.block.def.exec(e2);
+      if (t) {
+        if (!this.rules.other.startAngleBracket.test(t[2]) && ye(t[2], "()") !== -1) return;
+        let n = K(t[1], this.options.pedantic), r2 = t[2] ? t[2].replace(this.rules.other.hrefBrackets, "$1").replace(this.rules.inline.anyPunctuation, "$1") : "", s = t[3] ? t[3].substring(1, t[3].length - 1).replace(this.rules.inline.anyPunctuation, "$1") : t[3];
+        return { type: "def", tag: n, raw: z(t[0], `
+`), href: r2, title: s };
+      }
+    }
+    table(e2) {
+      let t, n;
+      if (this.options.gfm && !this.options.pedantic) {
+        let i2 = this.rules.other.tableHeader.exec(e2);
+        if (!i2 || !this.rules.other.tableDelimiter.test(i2[2]) || (t = pe(i2[1]), n = i2[2].replace(this.rules.other.tableAlignChars, "").split("|"), t.length !== n.length)) return;
+      }
+      let r2 = this.rules.block.table.exec(e2);
+      if (!r2 || !this.rules.other.tableDelimiter.test(r2[2])) return;
+      t ??= pe(r2[1]), n ??= r2[2].replace(this.rules.other.tableAlignChars, "").split("|");
+      let s = r2[3]?.trim() ? r2[3].replace(this.rules.other.tableRowBlankLine, "").split(`
+`) : [], o = { type: "table", raw: z(r2[0], `
+`), header: [], align: [], rows: [] };
+      if (t.length === n.length) {
+        for (let i2 of n) this.rules.other.tableAlignRight.test(i2) ? o.align.push("right") : this.rules.other.tableAlignCenter.test(i2) ? o.align.push("center") : this.rules.other.tableAlignLeft.test(i2) ? o.align.push("left") : o.align.push(null);
+        for (let i2 = 0; i2 < t.length; i2++) o.header.push({ text: t[i2], tokens: this.lexer.inline(t[i2]), header: true, align: o.align[i2] });
+        for (let i2 of s) o.rows.push(pe(i2, o.header.length).map((a, p) => ({ text: a, tokens: this.lexer.inline(a), header: false, align: o.align[p] })));
+        return o;
+      }
+    }
+    lheading(e2) {
+      let t = this.rules.block.lheading.exec(e2);
+      if (t) {
+        let n = t[1].trim();
+        return { type: "heading", raw: z(t[0], `
+`), depth: t[2].charAt(0) === "=" ? 1 : 2, text: n, tokens: this.lexer.inline(n) };
+      }
+    }
+    paragraph(e2) {
+      let t = this.rules.block.paragraph.exec(e2);
+      if (t) {
+        let n = t[1].charAt(t[1].length - 1) === `
+` ? t[1].slice(0, -1) : t[1];
+        return { type: "paragraph", raw: t[0], text: n, tokens: this.lexer.inline(n) };
+      }
+    }
+    text(e2) {
+      let t = this.rules.block.text.exec(e2);
+      if (t) {
+        let n = t[0], r2 = t[0], s = this.rules.other.textIndentedContinuation.exec(e2.slice(n.length));
+        return s && (n += s[0], r2 += s[0].replace(this.rules.other.codeRemoveIndent, "")), { type: "text", raw: n, text: r2, tokens: this.lexer.inline(r2) };
+      }
+    }
+    escape(e2) {
+      if (e2.charCodeAt(0) !== 92) return;
+      let t = this.rules.inline.escape.exec(e2);
+      if (t) return { type: "escape", raw: t[0], text: t[1] };
+    }
+    tag(e2) {
+      if (e2.charCodeAt(0) !== 60) return;
+      let t = this.rules.inline.tag.exec(e2);
+      if (t) return !this.lexer.state.inLink && this.rules.other.startATag.test(t[0]) ? this.lexer.state.inLink = true : this.lexer.state.inLink && this.rules.other.endATag.test(t[0]) && (this.lexer.state.inLink = false), !this.lexer.state.inRawBlock && this.rules.other.startPreScriptTag.test(t[0]) ? this.lexer.state.inRawBlock = true : this.lexer.state.inRawBlock && this.rules.other.endPreScriptTag.test(t[0]) && (this.lexer.state.inRawBlock = false), { type: "html", raw: t[0], inLink: this.lexer.state.inLink, inRawBlock: this.lexer.state.inRawBlock, block: false, text: t[0] };
+    }
+    link(e2) {
+      if (this.lexer.state.linkParenPossible === false) return;
+      let t = e2.charCodeAt(0);
+      if (t !== 91 && t !== 33) return;
+      let n = this.rules.inline.link.exec(e2);
+      if (n) {
+        let r2 = n[0].charAt(0) === "!" ? 2 : 1;
+        if (!this.options.pedantic && Ve(e2, n[1], r2, this.rules)) return;
+        let s = n[2].trim();
+        if (!this.options.pedantic && this.rules.other.startAngleBracket.test(s)) {
+          if (!this.rules.other.endAngleBracket.test(s)) return;
+          let p = z(s.slice(0, -1), "\\");
+          if ((s.length - p.length) % 2 === 0) return;
         } else {
-          rules.inline = inline.gfm;
+          let p = ye(n[2], "()");
+          if (p === -2) return;
+          if (p > -1) {
+            let d = (n[0].indexOf("!") === 0 ? 5 : 4) + n[1].length + p;
+            n[2] = n[2].substring(0, p), n[0] = n[0].substring(0, d).trim(), n[3] = "";
+          }
+        }
+        let o = z(n[0].slice(0, -1), "\\");
+        if ((n[0].length - o.length) % 2 === 0) return;
+        let i2 = n[2], a = "";
+        if (this.options.pedantic) {
+          let p = this.rules.other.pedanticHrefTitle.exec(i2);
+          p && (i2 = p[1], a = p[3]);
+        } else a = n[3] ? n[3].slice(1, -1) : "";
+        return this.options.pedantic && (i2 = i2.trim()), this.rules.other.startAngleBracket.test(i2) && (this.options.pedantic && !this.rules.other.endAngleBracket.test(s) ? i2 = i2.slice(1) : i2 = i2.slice(1, -1)), Xe(n, { href: i2 && i2.replace(this.rules.inline.anyPunctuation, "$1"), title: a && a.replace(this.rules.inline.anyPunctuation, "$1") }, n[0], this.lexer, this.rules);
+      }
+    }
+    reflink(e2, t) {
+      let n = e2.charCodeAt(0);
+      if (n !== 91 && n !== 33) return;
+      let r2;
+      if ((r2 = this.rules.inline.reflink.exec(e2)) || (r2 = this.rules.inline.nolink.exec(e2))) {
+        let s = r2[0].charAt(0) === "!" ? 2 : 1;
+        if (!this.options.pedantic && Ve(e2, r2[1], s, this.rules)) return;
+        let o = t[K(r2[2] || r2[1], this.options.pedantic)];
+        if (!o) {
+          let i2 = r2[0].charAt(0);
+          return { type: "text", raw: i2, text: i2 };
+        }
+        return Xe(r2, o, r2[0], this.lexer, this.rules);
+      }
+    }
+    emStrong(e2, t, n = "") {
+      let r2 = this.rules.inline.emStrongLDelim.exec(e2);
+      if (!r2 || !r2[1] && !r2[2] && !r2[3] && !r2[4]) return;
+      let s = r2[0][0], o = n === s, i2 = t.length - e2.length, a = i2;
+      for (; !this.options.pedantic && a > 0 && t[a - 1] === s; ) a--;
+      let p = [...t.slice(Math.max(0, a - 2), a)].at(-1) ?? "", u = p === "*" || p === "_" || !!this.rules.inline.punctuation.exec(p);
+      a < i2 && (n = p);
+      let d = a < i2 ? u : n === "*" || n === "_" || !!this.rules.inline.punctuation.exec(n);
+      if (r2[4] && n.match(this.rules.other.unicodeAlphaNumeric)) return;
+      let k = r2[1] || r2[3] || "";
+      if (!k || !n || d) {
+        let g = [...r2[0]].length - 1, c, R, x = g, w = 0, f = i2 - a + g, m = !this.options.pedantic && !!p.trim() && (!!k || s === "*" && !u);
+        if (s !== "*" && s !== "_") return;
+        let _ = s === "*" ? this.rules.inline.emStrongRDelimAst : this.rules.inline.emStrongRDelimUnd, T2 = ce(this, t, s), H = t.length - e2.length + g;
+        if (T2 < H) return;
+        t = t.slice(-1 * e2.length + g);
+        let D2 = T2 - H;
+        for (_.lastIndex = 0; (r2 = _.exec(t)) !== null && !(r2.index > D2); ) {
+          if (c = r2[1] || r2[2] || r2[3] || r2[4] || r2[5] || r2[6], !c) continue;
+          R = [...c].length;
+          let V = R > x - g;
+          if (r2[3] || r2[4]) {
+            x += R;
+            continue;
+          } else if ((r2[5] || r2[6] || m && V) && f % 3 && !((f + R) % 3)) {
+            if (o && (r2[5] || r2[6])) break;
+            w += R;
+            continue;
+          }
+          if (x -= R, x > 0) continue;
+          R = Math.min(R, R + x + w);
+          let ie = [...r2[0]][0].length, Z = e2.slice(0, g + r2.index + ie + R);
+          if (Math.min(g, R) % 2) {
+            let oe = Z.slice(1, -1);
+            return { type: "em", raw: Z, text: oe, tokens: this.lexer.inlineTokens(oe) };
+          }
+          let J = Z.slice(2, -2);
+          return { type: "strong", raw: Z, text: J, tokens: this.lexer.inlineTokens(J) };
         }
       }
-      this.tokenizer.rules = rules;
     }
-    /**
-     * Expose Rules
-     */
+    codespan(e2) {
+      if (e2.charCodeAt(0) !== 96) return;
+      let t = this.rules.inline.code.exec(e2);
+      if (t) {
+        let n = t[2].replace(this.rules.other.newLineCharGlobal, " "), r2 = this.rules.other.nonSpaceChar.test(n), s = this.rules.other.startingSpaceChar.test(n) && this.rules.other.endingSpaceChar.test(n);
+        return r2 && s && (n = n.substring(1, n.length - 1)), { type: "codespan", raw: t[0], text: n };
+      }
+    }
+    br(e2) {
+      let t = e2.charCodeAt(0);
+      if (t !== 32 && t !== 92 && t !== 10) return;
+      let n = this.rules.inline.br.exec(e2);
+      if (n) return { type: "br", raw: n[0] };
+    }
+    del(e2, t, n = "") {
+      if (e2.charCodeAt(0) !== 126) return;
+      let r2 = this.rules.inline.delLDelim.exec(e2);
+      if (!r2) return;
+      if (!(r2[1] || "") || !n || this.rules.inline.punctuation.exec(n)) {
+        let o = [...r2[0]].length - 1, i2, a, p = o, u = this.rules.inline.delRDelim, d = he(this, t), k = t.length - e2.length + o;
+        if (d < k) return;
+        t = t.slice(-1 * e2.length + o);
+        let g = d - k;
+        for (u.lastIndex = 0; (r2 = u.exec(t)) !== null && !(r2.index > g); ) {
+          if (i2 = r2[1] || r2[2] || r2[3] || r2[4] || r2[5] || r2[6], !i2 || (a = [...i2].length, a !== o)) continue;
+          if (r2[3] || r2[4]) {
+            p += a;
+            continue;
+          }
+          if (p -= a, p > 0) continue;
+          a = Math.min(a, a + p);
+          let c = [...r2[0]][0].length, R = e2.slice(0, o + r2.index + c + a), x = R.slice(o, -o);
+          return { type: "del", raw: R, text: x, tokens: this.lexer.inlineTokens(x) };
+        }
+      }
+    }
+    autolink(e2) {
+      if (e2.charCodeAt(0) !== 60) return;
+      let t = this.rules.inline.autolink.exec(e2);
+      if (t) {
+        let n, r2;
+        return t[2] === "@" ? (n = t[1], r2 = "mailto:" + n) : (n = t[1], r2 = n), { type: "link", raw: t[0], text: n, href: r2, autolink: true, tokens: [{ type: "text", raw: n, text: n }] };
+      }
+    }
+    url(e2) {
+      let t;
+      if (t = this.rules.inline.url.exec(e2)) {
+        let n, r2;
+        if (t[2] === "@") n = t[0], r2 = "mailto:" + n;
+        else {
+          let s;
+          do
+            s = t[0], t[0] = this.rules.inline._backpedal.exec(t[0])?.[0] ?? "";
+          while (s !== t[0]);
+          n = t[0], t[1] === "www." ? r2 = "http://" + t[0] : r2 = t[0];
+        }
+        return { type: "link", raw: t[0], text: n, href: r2, autolink: true, tokens: [{ type: "text", raw: n, text: n }] };
+      }
+    }
+    inlineText(e2) {
+      let t = this.rules.inline.text.exec(e2);
+      if (t) {
+        let n = this.lexer.state.inRawBlock;
+        return { type: "text", raw: t[0], text: n ? t[0] : Qe(t[0]), escaped: n };
+      }
+    }
+  };
+  var y = class l {
+    tokens;
+    options;
+    state;
+    inlineQueue;
+    tokenizer;
+    constructor(e2) {
+      this.tokens = [], this.tokens.links = /* @__PURE__ */ Object.create(null), this.options = e2 || $, this.options.tokenizer = this.options.tokenizer || new C(), this.tokenizer = this.options.tokenizer, this.tokenizer.options = this.options, this.tokenizer.lexer = this, this.inlineQueue = [], this.state = { inLink: false, inRawBlock: false, linkEmitted: false, linkParenPossible: true, top: true, inBlockquote: false };
+      let t = { other: b, block: re.normal, inline: W.normal };
+      this.options.pedantic ? (t.block = re.pedantic, t.inline = W.pedantic) : this.options.gfm && (t.block = re.gfm, this.options.breaks ? t.inline = W.breaks : t.inline = W.gfm), this.tokenizer.rules = t;
+    }
     static get rules() {
-      return {
-        block,
-        inline
-      };
+      return { block: re, inline: W };
     }
-    /**
-     * Static Lex Method
-     */
-    static lex(src, options2) {
-      const lexer2 = new _Lexer(options2);
-      return lexer2.lex(src);
+    static lex(e2, t) {
+      return new l(t).lex(e2);
     }
-    /**
-     * Static Lex Inline Method
-     */
-    static lexInline(src, options2) {
-      const lexer2 = new _Lexer(options2);
-      return lexer2.inlineTokens(src);
+    static lexInline(e2, t) {
+      let n = new l(t);
+      return e2.includes("\r") && (e2 = e2.replace(b.carriageReturn, `
+`)), n.inlineTokens(e2);
     }
-    /**
-     * Preprocessing
-     */
-    lex(src) {
-      src = src.replace(/\r\n|\r/g, "\n");
-      this.blockTokens(src, this.tokens);
-      let next;
-      while (next = this.inlineQueue.shift()) {
-        this.inlineTokens(next.src, next.tokens);
+    lex(e2) {
+      e2 = e2.replace(b.carriageReturn, `
+`), this.blockTokens(e2, this.tokens);
+      for (let t = 0; t < this.inlineQueue.length; t++) {
+        let n = this.inlineQueue[t];
+        this.state.inRawBlock = false, this.inlineTokens(n.src, n.tokens);
       }
-      return this.tokens;
+      return this.inlineQueue = [], this.tokens;
     }
-    /**
-     * Lexing
-     */
-    blockTokens(src, tokens = []) {
-      if (this.options.pedantic) {
-        src = src.replace(/\t/g, "    ").replace(/^ +$/gm, "");
-      } else {
-        src = src.replace(/^( *)(\t+)/gm, (_, leading, tabs) => {
-          return leading + "    ".repeat(tabs.length);
-        });
-      }
-      let token, lastToken, cutSrc, lastParagraphClipped;
-      while (src) {
-        if (this.options.extensions && this.options.extensions.block && this.options.extensions.block.some((extTokenizer) => {
-          if (token = extTokenizer.call({ lexer: this }, src, tokens)) {
-            src = src.substring(token.raw.length);
-            tokens.push(token);
-            return true;
-          }
-          return false;
-        })) {
+    blockTokens(e2, t = [], n = false) {
+      this.tokenizer.lexer = this;
+      let r2 = this.state.lastToken;
+      this.options.pedantic && (e2 = e2.replace(b.tabCharGlobal, "    ").replace(b.spaceLine, ""));
+      let s = 1 / 0, o, i2 = this.options.gfm && !this.options.pedantic && this.tokenizer.paragraph === C.prototype.paragraph;
+      for (; e2; ) {
+        if (e2.length < s) s = e2.length;
+        else {
+          this.infiniteLoopError(e2.charCodeAt(0));
+          break;
+        }
+        this.state.lastToken = t.at(-1);
+        let a;
+        if (this.options.extensions?.block?.some((u) => (a = u.call({ lexer: this }, e2, t)) ? (e2 = e2.substring(a.raw.length), t.push(a), true) : false)) continue;
+        if (a = this.tokenizer.space(e2)) {
+          e2 = e2.substring(a.raw.length);
+          let u = t.at(-1);
+          a.raw.length === 1 && u !== void 0 ? u.raw += `
+` : t.push(a);
           continue;
         }
-        if (token = this.tokenizer.space(src)) {
-          src = src.substring(token.raw.length);
-          if (token.raw.length === 1 && tokens.length > 0) {
-            tokens[tokens.length - 1].raw += "\n";
-          } else {
-            tokens.push(token);
-          }
+        if (a = this.tokenizer.code(e2)) {
+          e2 = e2.substring(a.raw.length);
+          let u = t.at(-1);
+          u?.type === "paragraph" || u?.type === "text" ? (u.raw += (u.raw.endsWith(`
+`) ? "" : `
+`) + a.raw, u.text += `
+` + a.text, this.inlineQueue.at(-1).src = u.text) : t.push(a);
           continue;
         }
-        if (token = this.tokenizer.code(src)) {
-          src = src.substring(token.raw.length);
-          lastToken = tokens[tokens.length - 1];
-          if (lastToken && (lastToken.type === "paragraph" || lastToken.type === "text")) {
-            lastToken.raw += "\n" + token.raw;
-            lastToken.text += "\n" + token.text;
-            this.inlineQueue[this.inlineQueue.length - 1].src = lastToken.text;
-          } else {
-            tokens.push(token);
-          }
+        if (a = this.tokenizer.fences(e2)) {
+          e2 = e2.substring(a.raw.length), t.push(a);
           continue;
         }
-        if (token = this.tokenizer.fences(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
+        if (a = this.tokenizer.heading(e2)) {
+          e2 = e2.substring(a.raw.length), t.push(a);
           continue;
         }
-        if (token = this.tokenizer.heading(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
+        if (a = this.tokenizer.hr(e2)) {
+          e2 = e2.substring(a.raw.length), t.push(a);
           continue;
         }
-        if (token = this.tokenizer.hr(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
+        if (a = this.tokenizer.blockquote(e2)) {
+          e2 = e2.substring(a.raw.length), t.push(a);
           continue;
         }
-        if (token = this.tokenizer.blockquote(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
+        if (a = this.tokenizer.list(e2)) {
+          e2 = e2.substring(a.raw.length), t.push(a);
           continue;
         }
-        if (token = this.tokenizer.list(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
+        if (a = this.tokenizer.html(e2)) {
+          e2 = e2.substring(a.raw.length), t.push(a);
           continue;
         }
-        if (token = this.tokenizer.html(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
+        if (a = this.tokenizer.def(e2)) {
+          e2 = e2.substring(a.raw.length);
+          let u = t.at(-1);
+          u?.type === "paragraph" || u?.type === "text" ? (u.raw += (u.raw.endsWith(`
+`) ? "" : `
+`) + a.raw, u.text += `
+` + a.raw, this.inlineQueue.at(-1).src = u.text) : (this.tokens.links[a.tag] || (this.tokens.links[a.tag] = { href: a.href, title: a.title }), t.push(a));
           continue;
         }
-        if (token = this.tokenizer.def(src)) {
-          src = src.substring(token.raw.length);
-          lastToken = tokens[tokens.length - 1];
-          if (lastToken && (lastToken.type === "paragraph" || lastToken.type === "text")) {
-            lastToken.raw += "\n" + token.raw;
-            lastToken.text += "\n" + token.raw;
-            this.inlineQueue[this.inlineQueue.length - 1].src = lastToken.text;
-          } else if (!this.tokens.links[token.tag]) {
-            this.tokens.links[token.tag] = {
-              href: token.href,
-              title: token.title
-            };
-          }
+        if (a = this.tokenizer.table(e2)) {
+          e2 = e2.substring(a.raw.length), t.push(a);
           continue;
         }
-        if (token = this.tokenizer.table(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
+        if (a = this.tokenizer.lheading(e2)) {
+          e2 = e2.substring(a.raw.length), t.push(a);
           continue;
         }
-        if (token = this.tokenizer.lheading(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
+        let p = e2;
+        if (this.options.extensions?.startBlock) {
+          let u = 1 / 0, d = e2.slice(1), k;
+          this.options.extensions.startBlock.forEach((g) => {
+            k = g.call({ lexer: this }, d), typeof k == "number" && k >= 0 && (u = Math.min(u, k));
+          }), u < 1 / 0 && u >= 0 && (p = e2.substring(0, u + 1));
+        }
+        if (this.state.top && (a = this.tokenizer.paragraph(p))) {
+          let u = t.at(-1);
+          (n || u === o && i2) && u?.type === "paragraph" ? (u.raw += (u.raw.endsWith(`
+`) ? "" : `
+`) + a.raw, u.text += `
+` + a.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = u.text, o = u) : (t.push(a), o = a), n = p.length !== e2.length, e2 = e2.substring(a.raw.length);
           continue;
         }
-        cutSrc = src;
-        if (this.options.extensions && this.options.extensions.startBlock) {
-          let startIndex = Infinity;
-          const tempSrc = src.slice(1);
-          let tempStart;
-          this.options.extensions.startBlock.forEach(function(getStartIndex) {
-            tempStart = getStartIndex.call({ lexer: this }, tempSrc);
-            if (typeof tempStart === "number" && tempStart >= 0) {
-              startIndex = Math.min(startIndex, tempStart);
-            }
-          });
-          if (startIndex < Infinity && startIndex >= 0) {
-            cutSrc = src.substring(0, startIndex + 1);
-          }
-        }
-        if (this.state.top && (token = this.tokenizer.paragraph(cutSrc))) {
-          lastToken = tokens[tokens.length - 1];
-          if (lastParagraphClipped && lastToken.type === "paragraph") {
-            lastToken.raw += "\n" + token.raw;
-            lastToken.text += "\n" + token.text;
-            this.inlineQueue.pop();
-            this.inlineQueue[this.inlineQueue.length - 1].src = lastToken.text;
-          } else {
-            tokens.push(token);
-          }
-          lastParagraphClipped = cutSrc.length !== src.length;
-          src = src.substring(token.raw.length);
+        if (a = this.tokenizer.text(e2)) {
+          e2 = e2.substring(a.raw.length);
+          let u = t.at(-1);
+          u?.type === "text" ? (u.raw += (u.raw.endsWith(`
+`) ? "" : `
+`) + a.raw, u.text += `
+` + a.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = u.text) : t.push(a);
           continue;
         }
-        if (token = this.tokenizer.text(src)) {
-          src = src.substring(token.raw.length);
-          lastToken = tokens[tokens.length - 1];
-          if (lastToken && lastToken.type === "text") {
-            lastToken.raw += "\n" + token.raw;
-            lastToken.text += "\n" + token.text;
-            this.inlineQueue.pop();
-            this.inlineQueue[this.inlineQueue.length - 1].src = lastToken.text;
-          } else {
-            tokens.push(token);
-          }
-          continue;
-        }
-        if (src) {
-          const errMsg = "Infinite loop on byte: " + src.charCodeAt(0);
-          if (this.options.silent) {
-            console.error(errMsg);
-            break;
-          } else {
-            throw new Error(errMsg);
-          }
+        if (e2) {
+          this.infiniteLoopError(e2.charCodeAt(0));
+          break;
         }
       }
-      this.state.top = true;
-      return tokens;
+      return this.state.top = true, this.state.lastToken = r2, t;
     }
-    inline(src, tokens = []) {
-      this.inlineQueue.push({ src, tokens });
-      return tokens;
+    inline(e2, t = []) {
+      return this.inlineQueue.push({ src: e2, tokens: t }), t;
     }
-    /**
-     * Lexing/Compiling
-     */
-    inlineTokens(src, tokens = []) {
-      let token, lastToken, cutSrc;
-      let maskedSrc = src;
-      let match;
-      let keepPrevChar, prevChar;
-      if (this.tokens.links) {
-        const links = Object.keys(this.tokens.links);
-        if (links.length > 0) {
-          while ((match = this.tokenizer.rules.inline.reflinkSearch.exec(maskedSrc)) != null) {
-            if (links.includes(match[0].slice(match[0].lastIndexOf("[") + 1, -1))) {
-              maskedSrc = maskedSrc.slice(0, match.index) + "[" + repeatString("a", match[0].length - 2) + "]" + maskedSrc.slice(this.tokenizer.rules.inline.reflinkSearch.lastIndex);
-            }
+    linkInText(e2) {
+      if (!e2.includes("[")) return false;
+      let t = this.tokenizer.rules.inline.link;
+      for (let n of e2.matchAll(this.tokenizer.rules.inline.blockSkip)) if (t.test(n[0]) && e2.charAt(n.index - 1) !== "!") return true;
+      for (let n of e2.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
+        let r2 = n[0], s = r2.lastIndexOf("[");
+        if (!(r2.charAt(0) === "!" || !Object.hasOwn(this.tokens.links, K(r2.slice(s + 1, -1), this.options.pedantic))) && !(s > 1 && this.linkInText(r2.slice(1, s - 1)))) return true;
+      }
+      return false;
+    }
+    inlineTokens(e2, t = []) {
+      this.tokenizer.lexer = this;
+      let n = this.state.linkParenPossible;
+      this.state.linkParenPossible = e2.includes(")");
+      try {
+        return this.#t(e2, t);
+      } finally {
+        this.state.linkParenPossible = n;
+      }
+    }
+    #t(e2, t) {
+      let n = e2.includes("*") || e2.includes("_") || e2.includes("~"), r2 = n || this.options.hooks?.emStrongMask || this.tokenizer.emStrong !== C.prototype.emStrong || this.tokenizer.del !== C.prototype.del ? this.#r(e2) : e2;
+      if (!n) return this.#e(e2, r2, t);
+      We(this.tokenizer, r2);
+      try {
+        return this.#e(e2, r2, t);
+      } finally {
+        Ue(this.tokenizer);
+      }
+    }
+    #e(e2, t, n) {
+      let r2 = false, s = "", o = 1 / 0;
+      for (; e2; ) {
+        if (e2.length < o) o = e2.length;
+        else {
+          this.infiniteLoopError(e2.charCodeAt(0));
+          break;
+        }
+        r2 || (s = ""), r2 = false;
+        let i2;
+        if (this.options.extensions?.inline?.some((u) => (i2 = u.call({ lexer: this }, e2, n)) ? (e2 = e2.substring(i2.raw.length), n.push(i2), true) : false)) continue;
+        if (i2 = this.tokenizer.escape(e2)) {
+          e2 = e2.substring(i2.raw.length), n.push(i2);
+          continue;
+        }
+        if (i2 = this.tokenizer.tag(e2)) {
+          e2 = e2.substring(i2.raw.length), n.push(i2);
+          continue;
+        }
+        if (i2 = this.tokenizer.link(e2)) {
+          e2 = e2.substring(i2.raw.length), n.push(i2);
+          continue;
+        }
+        if (i2 = this.tokenizer.reflink(e2, this.tokens.links)) {
+          e2 = e2.substring(i2.raw.length);
+          let u = n.at(-1);
+          i2.type === "text" && u?.type === "text" ? (u.raw += i2.raw, u.text += i2.text) : n.push(i2);
+          continue;
+        }
+        let a = e2[0];
+        if (a === "*" || a === "_") {
+          let u = t.length - e2.length;
+          if (ce(this.tokenizer, t, a) <= u) {
+            let k = 1;
+            for (; k < e2.length && e2.charCodeAt(k) === a.charCodeAt(0); ) k++;
+            let g = e2.substring(0, k), c = n.at(-1);
+            c?.type === "text" && !c.escaped ? (c.raw += g, c.text += g) : n.push({ type: "text", raw: g, text: g, escaped: false }), e2 = e2.substring(k), s = a, r2 = true;
+            continue;
           }
+        } else if (a === "~") {
+          let u = t.length - e2.length;
+          if (he(this.tokenizer, t) <= u) {
+            let k = 1;
+            for (; k < e2.length && e2.charCodeAt(k) === 126; ) k++;
+            let g = e2.substring(0, k), c = n.at(-1);
+            c?.type === "text" && !c.escaped ? (c.raw += g, c.text += g) : n.push({ type: "text", raw: g, text: g, escaped: false }), e2 = e2.substring(k), s = a, r2 = true;
+            continue;
+          }
+        }
+        if (i2 = this.tokenizer.emStrong(e2, t, s)) {
+          e2 = e2.substring(i2.raw.length), n.push(i2);
+          continue;
+        }
+        if (i2 = this.tokenizer.codespan(e2)) {
+          e2 = e2.substring(i2.raw.length), n.push(i2);
+          continue;
+        }
+        if (i2 = this.tokenizer.br(e2)) {
+          e2 = e2.substring(i2.raw.length), n.push(i2);
+          continue;
+        }
+        if (i2 = this.tokenizer.del(e2, t, s)) {
+          e2 = e2.substring(i2.raw.length), n.push(i2);
+          continue;
+        }
+        if (i2 = this.tokenizer.autolink(e2)) {
+          e2 = e2.substring(i2.raw.length), n.push(i2);
+          continue;
+        }
+        if (!this.state.inLink && (i2 = this.tokenizer.url(e2))) {
+          e2 = e2.substring(i2.raw.length), n.push(i2);
+          continue;
+        }
+        let p = e2;
+        if (this.options.extensions?.startInline) {
+          let u = 1 / 0, d = e2.slice(1), k;
+          this.options.extensions.startInline.forEach((g) => {
+            k = g.call({ lexer: this }, d), typeof k == "number" && k >= 0 && (u = Math.min(u, k));
+          }), u < 1 / 0 && u >= 0 && (p = e2.substring(0, u + 1));
+        }
+        if (i2 = this.tokenizer.inlineText(p)) {
+          e2 = e2.substring(i2.raw.length), i2.raw.slice(-1) !== "_" && (s = i2.raw.slice(-1)), r2 = true;
+          let u = n.at(-1);
+          u?.type === "text" ? (u.raw += i2.raw, u.text += i2.text) : n.push(i2);
+          continue;
+        }
+        if (e2) {
+          this.infiniteLoopError(e2.charCodeAt(0));
+          break;
         }
       }
-      while ((match = this.tokenizer.rules.inline.blockSkip.exec(maskedSrc)) != null) {
-        maskedSrc = maskedSrc.slice(0, match.index) + "[" + repeatString("a", match[0].length - 2) + "]" + maskedSrc.slice(this.tokenizer.rules.inline.blockSkip.lastIndex);
+      return n;
+    }
+    #n(e2) {
+      let { blockSkip: t, tag: n, autolink: r2 } = this.tokenizer.rules.inline, s = "", o = 0, i2;
+      for (t.lastIndex = 0; i2 = t.exec(e2); ) {
+        let a = i2.index + (i2[2] ? i2[2].length : 0), p = i2.index + i2[0].length;
+        if (e2.charAt(a) === "<") {
+          let u = e2.slice(a), d = n.exec(u) || r2.exec(u);
+          if (!d) {
+            t.lastIndex = a + 1;
+            continue;
+          }
+          p = a + d[0].length, t.lastIndex = p;
+        }
+        s += e2.slice(o, a) + "[" + "a".repeat(p - a - 2) + "]", o = p;
       }
-      while ((match = this.tokenizer.rules.inline.escapedEmSt.exec(maskedSrc)) != null) {
-        maskedSrc = maskedSrc.slice(0, match.index + match[0].length - 2) + "++" + maskedSrc.slice(this.tokenizer.rules.inline.escapedEmSt.lastIndex);
-        this.tokenizer.rules.inline.escapedEmSt.lastIndex--;
+      return s + e2.slice(o);
+    }
+    #r(e2) {
+      let t = e2;
+      if (this.tokens.links && e2.includes("[")) {
+        let n = this.tokenizer.rules.inline.reflinkSearch, r2 = (s) => {
+          let o = s.lastIndexOf("[");
+          if (!Object.hasOwn(this.tokens.links, K(s.slice(o + 1, -1), this.options.pedantic))) return s;
+          if (o > 1 && s.charAt(0) !== "!") {
+            let i2 = s.slice(1, o - 1);
+            if (this.linkInText(i2)) return "[" + i2.replace(n, r2) + "][" + "a".repeat(s.length - o - 2) + "]";
+          }
+          return "[" + "a".repeat(s.length - 2) + "]";
+        };
+        t = t.replace(n, r2);
       }
-      while (src) {
-        if (!keepPrevChar) {
-          prevChar = "";
-        }
-        keepPrevChar = false;
-        if (this.options.extensions && this.options.extensions.inline && this.options.extensions.inline.some((extTokenizer) => {
-          if (token = extTokenizer.call({ lexer: this }, src, tokens)) {
-            src = src.substring(token.raw.length);
-            tokens.push(token);
-            return true;
-          }
-          return false;
-        })) {
-          continue;
-        }
-        if (token = this.tokenizer.escape(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          continue;
-        }
-        if (token = this.tokenizer.tag(src)) {
-          src = src.substring(token.raw.length);
-          lastToken = tokens[tokens.length - 1];
-          if (lastToken && token.type === "text" && lastToken.type === "text") {
-            lastToken.raw += token.raw;
-            lastToken.text += token.text;
-          } else {
-            tokens.push(token);
-          }
-          continue;
-        }
-        if (token = this.tokenizer.link(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          continue;
-        }
-        if (token = this.tokenizer.reflink(src, this.tokens.links)) {
-          src = src.substring(token.raw.length);
-          lastToken = tokens[tokens.length - 1];
-          if (lastToken && token.type === "text" && lastToken.type === "text") {
-            lastToken.raw += token.raw;
-            lastToken.text += token.text;
-          } else {
-            tokens.push(token);
-          }
-          continue;
-        }
-        if (token = this.tokenizer.emStrong(src, maskedSrc, prevChar)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          continue;
-        }
-        if (token = this.tokenizer.codespan(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          continue;
-        }
-        if (token = this.tokenizer.br(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          continue;
-        }
-        if (token = this.tokenizer.del(src)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          continue;
-        }
-        if (token = this.tokenizer.autolink(src, mangle)) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          continue;
-        }
-        if (!this.state.inLink && (token = this.tokenizer.url(src, mangle))) {
-          src = src.substring(token.raw.length);
-          tokens.push(token);
-          continue;
-        }
-        cutSrc = src;
-        if (this.options.extensions && this.options.extensions.startInline) {
-          let startIndex = Infinity;
-          const tempSrc = src.slice(1);
-          let tempStart;
-          this.options.extensions.startInline.forEach(function(getStartIndex) {
-            tempStart = getStartIndex.call({ lexer: this }, tempSrc);
-            if (typeof tempStart === "number" && tempStart >= 0) {
-              startIndex = Math.min(startIndex, tempStart);
-            }
-          });
-          if (startIndex < Infinity && startIndex >= 0) {
-            cutSrc = src.substring(0, startIndex + 1);
-          }
-        }
-        if (token = this.tokenizer.inlineText(cutSrc, smartypants)) {
-          src = src.substring(token.raw.length);
-          if (token.raw.slice(-1) !== "_") {
-            prevChar = token.raw.slice(-1);
-          }
-          keepPrevChar = true;
-          lastToken = tokens[tokens.length - 1];
-          if (lastToken && lastToken.type === "text") {
-            lastToken.raw += token.raw;
-            lastToken.text += token.text;
-          } else {
-            tokens.push(token);
-          }
-          continue;
-        }
-        if (src) {
-          const errMsg = "Infinite loop on byte: " + src.charCodeAt(0);
-          if (this.options.silent) {
-            console.error(errMsg);
-            break;
-          } else {
-            throw new Error(errMsg);
-          }
-        }
-      }
-      return tokens;
+      return t = t.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode, (n, r2, s) => s ? "+".repeat(n.length) : r2 ? r2 + n.slice(r2.length, -r2.length).replace(/`/g, "+") + r2 : n), t = this.#n(t), t = this.options.hooks?.emStrongMask?.call({ lexer: this }, t) ?? t, t;
+    }
+    infiniteLoopError(e2) {
+      let t = "Infinite loop on byte: " + e2;
+      if (this.options.silent) console.error(t);
+      else throw new Error(t);
     }
   };
-  var Renderer = class {
-    constructor(options2) {
-      this.options = options2 || defaults;
-    }
-    code(code, infostring, escaped) {
-      const lang = (infostring || "").match(/\S*/)[0];
-      if (this.options.highlight) {
-        const out = this.options.highlight(code, lang);
-        if (out != null && out !== code) {
-          escaped = true;
-          code = out;
-        }
+  function _e(l3, e2 = false) {
+    let t;
+    for (let n = 0; n < l3.length; n++) {
+      let r2 = l3[n], s = r2;
+      if (r2.type === "codespan" || r2.type === "escape" || e2 && r2.type === "text") {
+        let o = P(r2.text, true);
+        o !== r2.text && (s = { ...r2, text: o });
+      } else if (r2.type === "link" && r2.autolink) {
+        let o = P(r2.text, true), i2 = r2.tokens, a = i2 && (i2.length === 1 && i2[0].type === "text" && i2[0].text === r2.text ? o !== r2.text ? [{ ...i2[0], text: o }] : i2 : _e(i2, true));
+        (o !== r2.text || a !== i2) && (s = a !== i2 ? { ...r2, text: o, tokens: a } : { ...r2, text: o });
+      } else if ("tokens" in r2 && r2.tokens) {
+        let o = _e(r2.tokens, e2);
+        o !== r2.tokens && (s = { ...r2, tokens: o });
       }
-      code = code.replace(/\n$/, "") + "\n";
-      if (!lang) {
-        return "<pre><code>" + (escaped ? code : escape(code, true)) + "</code></pre>\n";
-      }
-      return '<pre><code class="' + this.options.langPrefix + escape(lang) + '">' + (escaped ? code : escape(code, true)) + "</code></pre>\n";
+      s !== r2 ? (t || (t = l3.slice(0, n)), t.push(s)) : t && t.push(r2);
     }
-    /**
-     * @param {string} quote
-     */
-    blockquote(quote) {
-      return `<blockquote>
-${quote}</blockquote>
-`;
+    return t || l3;
+  }
+  var M = class {
+    options;
+    parser;
+    constructor(e2) {
+      this.options = e2 || $;
     }
-    html(html2) {
-      return html2;
-    }
-    /**
-     * @param {string} text
-     * @param {string} level
-     * @param {string} raw
-     * @param {any} slugger
-     */
-    heading(text3, level, raw, slugger) {
-      if (this.options.headerIds) {
-        const id = this.options.headerPrefix + slugger.slug(raw);
-        return `<h${level} id="${id}">${text3}</h${level}>
-`;
-      }
-      return `<h${level}>${text3}</h${level}>
-`;
-    }
-    hr() {
-      return this.options.xhtml ? "<hr/>\n" : "<hr>\n";
-    }
-    list(body, ordered, start) {
-      const type = ordered ? "ol" : "ul", startatt = ordered && start !== 1 ? ' start="' + start + '"' : "";
-      return "<" + type + startatt + ">\n" + body + "</" + type + ">\n";
-    }
-    /**
-     * @param {string} text
-     */
-    listitem(text3) {
-      return `<li>${text3}</li>
-`;
-    }
-    checkbox(checked) {
-      return "<input " + (checked ? 'checked="" ' : "") + 'disabled="" type="checkbox"' + (this.options.xhtml ? " /" : "") + "> ";
-    }
-    /**
-     * @param {string} text
-     */
-    paragraph(text3) {
-      return `<p>${text3}</p>
-`;
-    }
-    /**
-     * @param {string} header
-     * @param {string} body
-     */
-    table(header, body) {
-      if (body) body = `<tbody>${body}</tbody>`;
-      return "<table>\n<thead>\n" + header + "</thead>\n" + body + "</table>\n";
-    }
-    /**
-     * @param {string} content
-     */
-    tablerow(content) {
-      return `<tr>
-${content}</tr>
-`;
-    }
-    tablecell(content, flags) {
-      const type = flags.header ? "th" : "td";
-      const tag = flags.align ? `<${type} align="${flags.align}">` : `<${type}>`;
-      return tag + content + `</${type}>
-`;
-    }
-    /**
-     * span level renderer
-     * @param {string} text
-     */
-    strong(text3) {
-      return `<strong>${text3}</strong>`;
-    }
-    /**
-     * @param {string} text
-     */
-    em(text3) {
-      return `<em>${text3}</em>`;
-    }
-    /**
-     * @param {string} text
-     */
-    codespan(text3) {
-      return `<code>${text3}</code>`;
-    }
-    br() {
-      return this.options.xhtml ? "<br/>" : "<br>";
-    }
-    /**
-     * @param {string} text
-     */
-    del(text3) {
-      return `<del>${text3}</del>`;
-    }
-    /**
-     * @param {string} href
-     * @param {string} title
-     * @param {string} text
-     */
-    link(href, title, text3) {
-      href = cleanUrl(this.options.sanitize, this.options.baseUrl, href);
-      if (href === null) {
-        return text3;
-      }
-      let out = '<a href="' + href + '"';
-      if (title) {
-        out += ' title="' + title + '"';
-      }
-      out += ">" + text3 + "</a>";
-      return out;
-    }
-    /**
-     * @param {string} href
-     * @param {string} title
-     * @param {string} text
-     */
-    image(href, title, text3) {
-      href = cleanUrl(this.options.sanitize, this.options.baseUrl, href);
-      if (href === null) {
-        return text3;
-      }
-      let out = `<img src="${href}" alt="${text3}"`;
-      if (title) {
-        out += ` title="${title}"`;
-      }
-      out += this.options.xhtml ? "/>" : ">";
-      return out;
-    }
-    text(text3) {
-      return text3;
-    }
-  };
-  var TextRenderer = class {
-    // no need for block level renderers
-    strong(text3) {
-      return text3;
-    }
-    em(text3) {
-      return text3;
-    }
-    codespan(text3) {
-      return text3;
-    }
-    del(text3) {
-      return text3;
-    }
-    html(text3) {
-      return text3;
-    }
-    text(text3) {
-      return text3;
-    }
-    link(href, title, text3) {
-      return "" + text3;
-    }
-    image(href, title, text3) {
-      return "" + text3;
-    }
-    br() {
+    space(e2) {
       return "";
     }
-  };
-  var Slugger = class {
-    constructor() {
-      this.seen = {};
+    code({ text: e2, lang: t, escaped: n }) {
+      let r2 = (t || "").trim().match(b.notSpaceStart)?.[0], s = e2 ? e2.replace(b.endingNewline, "") + `
+` : "";
+      return r2 ? '<pre><code class="language-' + P(r2) + '">' + (n ? s : P(s, true)) + `</code></pre>
+` : "<pre><code>" + (n ? s : P(s, true)) + `</code></pre>
+`;
     }
-    /**
-     * @param {string} value
-     */
-    serialize(value) {
-      return value.toLowerCase().trim().replace(/<[!\/a-z].*?>/ig, "").replace(/[\u2000-\u206F\u2E00-\u2E7F\\'!"#$%&()*+,./:;<=>?@[\]^`{|}~]/g, "").replace(/\s/g, "-");
+    blockquote({ tokens: e2 }) {
+      return `<blockquote>
+${this.parser.parse(e2)}</blockquote>
+`;
     }
-    /**
-     * Finds the next safe (unique) slug to use
-     * @param {string} originalSlug
-     * @param {boolean} isDryRun
-     */
-    getNextSafeSlug(originalSlug, isDryRun) {
-      let slug = originalSlug;
-      let occurenceAccumulator = 0;
-      if (this.seen.hasOwnProperty(slug)) {
-        occurenceAccumulator = this.seen[originalSlug];
-        do {
-          occurenceAccumulator++;
-          slug = originalSlug + "-" + occurenceAccumulator;
-        } while (this.seen.hasOwnProperty(slug));
+    html({ text: e2 }) {
+      return e2;
+    }
+    def(e2) {
+      return "";
+    }
+    heading({ tokens: e2, depth: t }) {
+      return `<h${t}>${this.parser.parseInline(e2)}</h${t}>
+`;
+    }
+    hr(e2) {
+      return `<hr>
+`;
+    }
+    list(e2) {
+      let t = e2.ordered, n = e2.start, r2 = "";
+      for (let i2 = 0; i2 < e2.items.length; i2++) {
+        let a = e2.items[i2];
+        r2 += this.listitem(a);
       }
-      if (!isDryRun) {
-        this.seen[originalSlug] = occurenceAccumulator;
-        this.seen[slug] = 0;
-      }
-      return slug;
+      let s = t ? "ol" : "ul", o = t && n !== 1 ? ' start="' + n + '"' : "";
+      return "<" + s + o + `>
+` + r2 + "</" + s + `>
+`;
     }
-    /**
-     * Convert string to unique id
-     * @param {object} [options]
-     * @param {boolean} [options.dryrun] Generates the next unique slug without
-     * updating the internal accumulator.
-     */
-    slug(value, options2 = {}) {
-      const slug = this.serialize(value);
-      return this.getNextSafeSlug(slug, options2.dryrun);
+    listitem(e2) {
+      return `<li>${this.parser.parse(e2.tokens)}</li>
+`;
+    }
+    checkbox({ checked: e2 }) {
+      return "<input " + (e2 ? 'checked="" ' : "") + 'disabled="" type="checkbox"> ';
+    }
+    paragraph({ tokens: e2 }) {
+      return `<p>${this.parser.parseInline(e2)}</p>
+`;
+    }
+    table(e2) {
+      let t = "", n = "";
+      for (let s = 0; s < e2.header.length; s++) n += this.tablecell(e2.header[s]);
+      t += this.tablerow({ text: n });
+      let r2 = "";
+      for (let s = 0; s < e2.rows.length; s++) {
+        let o = e2.rows[s];
+        n = "";
+        for (let i2 = 0; i2 < o.length; i2++) n += this.tablecell(o[i2]);
+        r2 += this.tablerow({ text: n });
+      }
+      return r2 && (r2 = `<tbody>${r2}</tbody>`), `<table>
+<thead>
+` + t + `</thead>
+` + r2 + `</table>
+`;
+    }
+    tablerow({ text: e2 }) {
+      return `<tr>
+${e2}</tr>
+`;
+    }
+    tablecell(e2) {
+      let t = this.parser.parseInline(e2.tokens), n = e2.header ? "th" : "td";
+      return (e2.align ? `<${n} align="${e2.align}">` : `<${n}>`) + t + `</${n}>
+`;
+    }
+    strong({ tokens: e2 }) {
+      return `<strong>${this.parser.parseInline(e2)}</strong>`;
+    }
+    em({ tokens: e2 }) {
+      return `<em>${this.parser.parseInline(e2)}</em>`;
+    }
+    codespan({ text: e2 }) {
+      return `<code>${P(e2, true)}</code>`;
+    }
+    br(e2) {
+      return "<br>";
+    }
+    del({ tokens: e2 }) {
+      return `<del>${this.parser.parseInline(e2)}</del>`;
+    }
+    link({ href: e2, title: t, text: n, tokens: r2, autolink: s }) {
+      let o = s ? P(n, true) : this.parser.parseInline(r2), i2 = we(e2);
+      if (i2 === null) return o;
+      e2 = P(i2, s);
+      let a = '<a href="' + e2 + '"';
+      return t && (a += ' title="' + P(t) + '"'), a += ">" + o + "</a>", a;
+    }
+    image({ href: e2, title: t, text: n, tokens: r2 }) {
+      r2 && (n = this.parser.parseInline(_e(r2), this.parser.textRenderer));
+      let s = we(e2);
+      if (s === null) return P(n);
+      e2 = s;
+      let o = `<img src="${P(e2)}" alt="${P(n)}"`;
+      return t && (o += ` title="${P(t)}"`), o += ">", o;
+    }
+    text(e2) {
+      return "tokens" in e2 && e2.tokens ? this.parser.parseInline(e2.tokens) : "escaped" in e2 && e2.escaped ? e2.text : P(e2.text);
     }
   };
-  var Parser = class _Parser {
-    constructor(options2) {
-      this.options = options2 || defaults;
-      this.options.renderer = this.options.renderer || new Renderer();
-      this.renderer = this.options.renderer;
-      this.renderer.options = this.options;
-      this.textRenderer = new TextRenderer();
-      this.slugger = new Slugger();
+  var q = class {
+    parser;
+    strong({ text: e2, tokens: t }) {
+      return t ? this.parser.parseInline(t, this) : e2;
     }
-    /**
-     * Static Parse Method
-     */
-    static parse(tokens, options2) {
-      const parser2 = new _Parser(options2);
-      return parser2.parse(tokens);
+    em({ text: e2, tokens: t }) {
+      return t ? this.parser.parseInline(t, this) : e2;
     }
-    /**
-     * Static Parse Inline Method
-     */
-    static parseInline(tokens, options2) {
-      const parser2 = new _Parser(options2);
-      return parser2.parseInline(tokens);
+    codespan({ text: e2 }) {
+      return e2;
     }
-    /**
-     * Parse Loop
-     */
-    parse(tokens, top = true) {
-      let out = "", i, j, k, l2, l3, row, cell, header, body, token, ordered, start, loose, itemBody, item, checked, task, checkbox, ret;
-      const l = tokens.length;
-      for (i = 0; i < l; i++) {
-        token = tokens[i];
-        if (this.options.extensions && this.options.extensions.renderers && this.options.extensions.renderers[token.type]) {
-          ret = this.options.extensions.renderers[token.type].call({ parser: this }, token);
-          if (ret !== false || !["space", "hr", "heading", "code", "table", "blockquote", "list", "html", "paragraph", "text"].includes(token.type)) {
-            out += ret || "";
+    del({ text: e2, tokens: t }) {
+      return t ? this.parser.parseInline(t, this) : e2;
+    }
+    html({ text: e2 }) {
+      return e2;
+    }
+    text({ text: e2 }) {
+      return e2;
+    }
+    link({ text: e2, tokens: t }) {
+      return t ? this.parser.parseInline(t, this) : e2;
+    }
+    image({ text: e2, tokens: t }) {
+      return t ? this.parser.parseInline(t, this) : e2;
+    }
+    br() {
+      return `
+`;
+    }
+    checkbox({ raw: e2 }) {
+      return e2;
+    }
+  };
+  var S = class l2 {
+    options;
+    renderer;
+    textRenderer;
+    constructor(e2) {
+      this.options = e2 || $, this.options.renderer = this.options.renderer || new M(), this.renderer = this.options.renderer, this.renderer.options = this.options, this.renderer.parser = this, this.textRenderer = new q(), this.textRenderer.parser = this;
+    }
+    static parse(e2, t) {
+      return new l2(t).parse(e2);
+    }
+    static parseInline(e2, t) {
+      return new l2(t).parseInline(e2);
+    }
+    parse(e2) {
+      this.renderer.parser = this;
+      let t = "";
+      for (let n = 0; n < e2.length; n++) {
+        let r2 = e2[n], s = this.options.extensions?.renderers;
+        if (s && Object.hasOwn(s, r2.type) && s[r2.type]) {
+          let i2 = r2, a = s[i2.type].call({ parser: this }, i2);
+          if (a !== false || !["space", "hr", "heading", "code", "table", "blockquote", "list", "checkbox", "html", "def", "paragraph", "text"].includes(i2.type)) {
+            t += a === false ? "" : a ?? "";
             continue;
           }
         }
-        switch (token.type) {
+        let o = r2;
+        switch (o.type) {
           case "space": {
-            continue;
+            t += this.renderer.space(o);
+            break;
           }
           case "hr": {
-            out += this.renderer.hr();
-            continue;
+            t += this.renderer.hr(o);
+            break;
           }
           case "heading": {
-            out += this.renderer.heading(
-              this.parseInline(token.tokens),
-              token.depth,
-              unescape(this.parseInline(token.tokens, this.textRenderer)),
-              this.slugger
-            );
-            continue;
+            t += this.renderer.heading(o);
+            break;
           }
           case "code": {
-            out += this.renderer.code(
-              token.text,
-              token.lang,
-              token.escaped
-            );
-            continue;
+            t += this.renderer.code(o);
+            break;
           }
           case "table": {
-            header = "";
-            cell = "";
-            l2 = token.header.length;
-            for (j = 0; j < l2; j++) {
-              cell += this.renderer.tablecell(
-                this.parseInline(token.header[j].tokens),
-                { header: true, align: token.align[j] }
-              );
-            }
-            header += this.renderer.tablerow(cell);
-            body = "";
-            l2 = token.rows.length;
-            for (j = 0; j < l2; j++) {
-              row = token.rows[j];
-              cell = "";
-              l3 = row.length;
-              for (k = 0; k < l3; k++) {
-                cell += this.renderer.tablecell(
-                  this.parseInline(row[k].tokens),
-                  { header: false, align: token.align[k] }
-                );
-              }
-              body += this.renderer.tablerow(cell);
-            }
-            out += this.renderer.table(header, body);
-            continue;
+            t += this.renderer.table(o);
+            break;
           }
           case "blockquote": {
-            body = this.parse(token.tokens);
-            out += this.renderer.blockquote(body);
-            continue;
+            t += this.renderer.blockquote(o);
+            break;
           }
           case "list": {
-            ordered = token.ordered;
-            start = token.start;
-            loose = token.loose;
-            l2 = token.items.length;
-            body = "";
-            for (j = 0; j < l2; j++) {
-              item = token.items[j];
-              checked = item.checked;
-              task = item.task;
-              itemBody = "";
-              if (item.task) {
-                checkbox = this.renderer.checkbox(checked);
-                if (loose) {
-                  if (item.tokens.length > 0 && item.tokens[0].type === "paragraph") {
-                    item.tokens[0].text = checkbox + " " + item.tokens[0].text;
-                    if (item.tokens[0].tokens && item.tokens[0].tokens.length > 0 && item.tokens[0].tokens[0].type === "text") {
-                      item.tokens[0].tokens[0].text = checkbox + " " + item.tokens[0].tokens[0].text;
-                    }
-                  } else {
-                    item.tokens.unshift({
-                      type: "text",
-                      text: checkbox
-                    });
-                  }
-                } else {
-                  itemBody += checkbox;
-                }
-              }
-              itemBody += this.parse(item.tokens, loose);
-              body += this.renderer.listitem(itemBody, task, checked);
-            }
-            out += this.renderer.list(body, ordered, start);
-            continue;
+            t += this.renderer.list(o);
+            break;
           }
-          case "html": {
-            out += this.renderer.html(token.text);
-            continue;
-          }
-          case "paragraph": {
-            out += this.renderer.paragraph(this.parseInline(token.tokens));
-            continue;
-          }
-          case "text": {
-            body = token.tokens ? this.parseInline(token.tokens) : token.text;
-            while (i + 1 < l && tokens[i + 1].type === "text") {
-              token = tokens[++i];
-              body += "\n" + (token.tokens ? this.parseInline(token.tokens) : token.text);
-            }
-            out += top ? this.renderer.paragraph(body) : body;
-            continue;
-          }
-          default: {
-            const errMsg = 'Token with "' + token.type + '" type was not found.';
-            if (this.options.silent) {
-              console.error(errMsg);
-              return;
-            } else {
-              throw new Error(errMsg);
-            }
-          }
-        }
-      }
-      return out;
-    }
-    /**
-     * Parse Inline Tokens
-     */
-    parseInline(tokens, renderer2) {
-      renderer2 = renderer2 || this.renderer;
-      let out = "", i, token, ret;
-      const l = tokens.length;
-      for (i = 0; i < l; i++) {
-        token = tokens[i];
-        if (this.options.extensions && this.options.extensions.renderers && this.options.extensions.renderers[token.type]) {
-          ret = this.options.extensions.renderers[token.type].call({ parser: this }, token);
-          if (ret !== false || !["escape", "html", "link", "image", "strong", "em", "codespan", "br", "del", "text"].includes(token.type)) {
-            out += ret || "";
-            continue;
-          }
-        }
-        switch (token.type) {
-          case "escape": {
-            out += renderer2.text(token.text);
+          case "checkbox": {
+            t += this.renderer.checkbox(o);
             break;
           }
           case "html": {
-            out += renderer2.html(token.text);
+            t += this.renderer.html(o);
+            break;
+          }
+          case "def": {
+            t += this.renderer.def(o);
+            break;
+          }
+          case "paragraph": {
+            t += this.renderer.paragraph(o);
+            break;
+          }
+          case "text": {
+            t += this.renderer.text(o);
+            break;
+          }
+          default: {
+            let i2 = 'Token with "' + o.type + '" type was not found.';
+            if (this.options.silent) return console.error(i2), "";
+            throw new Error(i2);
+          }
+        }
+      }
+      return t;
+    }
+    parseInline(e2, t = this.renderer) {
+      this.renderer.parser = this;
+      let n = "";
+      for (let r2 = 0; r2 < e2.length; r2++) {
+        let s = e2[r2], o = this.options.extensions?.renderers;
+        if (o && Object.hasOwn(o, s.type) && o[s.type]) {
+          let a = o[s.type].call({ parser: this }, s);
+          if (a !== false || !["escape", "html", "link", "image", "checkbox", "strong", "em", "codespan", "br", "del", "text"].includes(s.type)) {
+            n += a === false ? "" : a ?? "";
+            continue;
+          }
+        }
+        let i2 = s;
+        switch (i2.type) {
+          case "escape": {
+            n += t.text(i2);
+            break;
+          }
+          case "html": {
+            n += t.html(i2);
             break;
           }
           case "link": {
-            out += renderer2.link(token.href, token.title, this.parseInline(token.tokens, renderer2));
+            n += t.link(i2);
             break;
           }
           case "image": {
-            out += renderer2.image(token.href, token.title, token.text);
+            n += t.image(i2);
+            break;
+          }
+          case "checkbox": {
+            n += t.checkbox(i2);
             break;
           }
           case "strong": {
-            out += renderer2.strong(this.parseInline(token.tokens, renderer2));
+            n += t.strong(i2);
             break;
           }
           case "em": {
-            out += renderer2.em(this.parseInline(token.tokens, renderer2));
+            n += t.em(i2);
             break;
           }
           case "codespan": {
-            out += renderer2.codespan(token.text);
+            n += t.codespan(i2);
             break;
           }
           case "br": {
-            out += renderer2.br();
+            n += t.br(i2);
             break;
           }
           case "del": {
-            out += renderer2.del(this.parseInline(token.tokens, renderer2));
+            n += t.del(i2);
             break;
           }
           case "text": {
-            out += renderer2.text(token.text);
+            n += t.text(i2);
             break;
           }
           default: {
-            const errMsg = 'Token with "' + token.type + '" type was not found.';
-            if (this.options.silent) {
-              console.error(errMsg);
-              return;
-            } else {
-              throw new Error(errMsg);
-            }
+            let a = 'Token with "' + i2.type + '" type was not found.';
+            if (this.options.silent) return console.error(a), "";
+            throw new Error(a);
           }
         }
       }
-      return out;
+      return n;
     }
   };
-  var Hooks = class {
-    constructor(options2) {
-      this.options = options2 || defaults;
+  var B = class {
+    options;
+    block;
+    constructor(e2) {
+      this.options = e2 || $;
     }
-    static passThroughHooks = /* @__PURE__ */ new Set([
-      "preprocess",
-      "postprocess"
-    ]);
-    /**
-     * Process markdown before marked
-     */
-    preprocess(markdown) {
-      return markdown;
+    static passThroughHooks = /* @__PURE__ */ new Set(["preprocess", "postprocess", "processAllTokens", "emStrongMask"]);
+    static passThroughHooksRespectAsync = /* @__PURE__ */ new Set(["preprocess", "postprocess", "processAllTokens"]);
+    preprocess(e2) {
+      return e2;
     }
-    /**
-     * Process HTML after marked is finished
-     */
-    postprocess(html2) {
-      return html2;
+    postprocess(e2) {
+      return e2;
+    }
+    processAllTokens(e2) {
+      return e2;
+    }
+    emStrongMask(e2) {
+      return e2;
+    }
+    provideLexer(e2 = this.block) {
+      return e2 ? y.lex : y.lexInline;
+    }
+    provideParser(e2 = this.block) {
+      return e2 ? S.parse : S.parseInline;
     }
   };
-  function onError(silent, async, callback) {
-    return (e2) => {
-      e2.message += "\nPlease report this to https://github.com/markedjs/marked.";
-      if (silent) {
-        const msg = "<p>An error occurred:</p><pre>" + escape(e2.message + "", true) + "</pre>";
-        if (async) {
-          return Promise.resolve(msg);
-        }
-        if (callback) {
-          callback(null, msg);
-          return;
-        }
-        return msg;
-      }
-      if (async) {
-        return Promise.reject(e2);
-      }
-      if (callback) {
-        callback(e2);
-        return;
-      }
-      throw e2;
-    };
+  function v(l3, e2) {
+    if (Array.isArray(e2)) for (let t = 0; t < e2.length; t++) l3.push(e2[t]);
+    else l3.push(e2);
   }
-  function parseMarkdown(lexer2, parser2) {
-    return (src, opt, callback) => {
-      if (typeof opt === "function") {
-        callback = opt;
-        opt = null;
-      }
-      const origOpt = { ...opt };
-      opt = { ...marked.defaults, ...origOpt };
-      const throwError = onError(opt.silent, opt.async, callback);
-      if (typeof src === "undefined" || src === null) {
-        return throwError(new Error("marked(): input parameter is undefined or null"));
-      }
-      if (typeof src !== "string") {
-        return throwError(new Error("marked(): input parameter is of type " + Object.prototype.toString.call(src) + ", string expected"));
-      }
-      checkSanitizeDeprecation(opt);
-      if (opt.hooks) {
-        opt.hooks.options = opt;
-      }
-      if (callback) {
-        const highlight = opt.highlight;
-        let tokens;
-        try {
-          if (opt.hooks) {
-            src = opt.hooks.preprocess(src);
-          }
-          tokens = lexer2(src, opt);
-        } catch (e2) {
-          return throwError(e2);
-        }
-        const done = function(err) {
-          let out;
-          if (!err) {
-            try {
-              if (opt.walkTokens) {
-                marked.walkTokens(tokens, opt.walkTokens);
-              }
-              out = parser2(tokens, opt);
-              if (opt.hooks) {
-                out = opt.hooks.postprocess(out);
-              }
-            } catch (e2) {
-              err = e2;
-            }
-          }
-          opt.highlight = highlight;
-          return err ? throwError(err) : callback(null, out);
-        };
-        if (!highlight || highlight.length < 3) {
-          return done();
-        }
-        delete opt.highlight;
-        if (!tokens.length) return done();
-        let pending2 = 0;
-        marked.walkTokens(tokens, function(token) {
-          if (token.type === "code") {
-            pending2++;
-            setTimeout(() => {
-              highlight(token.text, token.lang, function(err, code) {
-                if (err) {
-                  return done(err);
-                }
-                if (code != null && code !== token.text) {
-                  token.text = code;
-                  token.escaped = true;
-                }
-                pending2--;
-                if (pending2 === 0) {
-                  done();
-                }
-              });
-            }, 0);
-          }
-        });
-        if (pending2 === 0) {
-          done();
-        }
-        return;
-      }
-      if (opt.async) {
-        return Promise.resolve(opt.hooks ? opt.hooks.preprocess(src) : src).then((src2) => lexer2(src2, opt)).then((tokens) => opt.walkTokens ? Promise.all(marked.walkTokens(tokens, opt.walkTokens)).then(() => tokens) : tokens).then((tokens) => parser2(tokens, opt)).then((html2) => opt.hooks ? opt.hooks.postprocess(html2) : html2).catch(throwError);
-      }
-      try {
-        if (opt.hooks) {
-          src = opt.hooks.preprocess(src);
-        }
-        const tokens = lexer2(src, opt);
-        if (opt.walkTokens) {
-          marked.walkTokens(tokens, opt.walkTokens);
-        }
-        let html2 = parser2(tokens, opt);
-        if (opt.hooks) {
-          html2 = opt.hooks.postprocess(html2);
-        }
-        return html2;
-      } catch (e2) {
-        return throwError(e2);
-      }
-    };
-  }
-  function marked(src, opt, callback) {
-    return parseMarkdown(Lexer.lex, Parser.parse)(src, opt, callback);
-  }
-  marked.options = marked.setOptions = function(opt) {
-    marked.defaults = { ...marked.defaults, ...opt };
-    changeDefaults(marked.defaults);
-    return marked;
-  };
-  marked.getDefaults = getDefaults;
-  marked.defaults = defaults;
-  marked.use = function(...args) {
-    const extensions = marked.defaults.extensions || { renderers: {}, childTokens: {} };
-    args.forEach((pack) => {
-      const opts = { ...pack };
-      opts.async = marked.defaults.async || opts.async || false;
-      if (pack.extensions) {
-        pack.extensions.forEach((ext) => {
-          if (!ext.name) {
-            throw new Error("extension name required");
-          }
-          if (ext.renderer) {
-            const prevRenderer = extensions.renderers[ext.name];
-            if (prevRenderer) {
-              extensions.renderers[ext.name] = function(...args2) {
-                let ret = ext.renderer.apply(this, args2);
-                if (ret === false) {
-                  ret = prevRenderer.apply(this, args2);
-                }
-                return ret;
-              };
-            } else {
-              extensions.renderers[ext.name] = ext.renderer;
-            }
-          }
-          if (ext.tokenizer) {
-            if (!ext.level || ext.level !== "block" && ext.level !== "inline") {
-              throw new Error("extension level must be 'block' or 'inline'");
-            }
-            if (extensions[ext.level]) {
-              extensions[ext.level].unshift(ext.tokenizer);
-            } else {
-              extensions[ext.level] = [ext.tokenizer];
-            }
-            if (ext.start) {
-              if (ext.level === "block") {
-                if (extensions.startBlock) {
-                  extensions.startBlock.push(ext.start);
-                } else {
-                  extensions.startBlock = [ext.start];
-                }
-              } else if (ext.level === "inline") {
-                if (extensions.startInline) {
-                  extensions.startInline.push(ext.start);
-                } else {
-                  extensions.startInline = [ext.start];
-                }
-              }
-            }
-          }
-          if (ext.childTokens) {
-            extensions.childTokens[ext.name] = ext.childTokens;
-          }
-        });
-        opts.extensions = extensions;
-      }
-      if (pack.renderer) {
-        const renderer2 = marked.defaults.renderer || new Renderer();
-        for (const prop in pack.renderer) {
-          const prevRenderer = renderer2[prop];
-          renderer2[prop] = (...args2) => {
-            let ret = pack.renderer[prop].apply(renderer2, args2);
-            if (ret === false) {
-              ret = prevRenderer.apply(renderer2, args2);
-            }
-            return ret;
-          };
-        }
-        opts.renderer = renderer2;
-      }
-      if (pack.tokenizer) {
-        const tokenizer = marked.defaults.tokenizer || new Tokenizer();
-        for (const prop in pack.tokenizer) {
-          const prevTokenizer = tokenizer[prop];
-          tokenizer[prop] = (...args2) => {
-            let ret = pack.tokenizer[prop].apply(tokenizer, args2);
-            if (ret === false) {
-              ret = prevTokenizer.apply(tokenizer, args2);
-            }
-            return ret;
-          };
-        }
-        opts.tokenizer = tokenizer;
-      }
-      if (pack.hooks) {
-        const hooks = marked.defaults.hooks || new Hooks();
-        for (const prop in pack.hooks) {
-          const prevHook = hooks[prop];
-          if (Hooks.passThroughHooks.has(prop)) {
-            hooks[prop] = (arg) => {
-              if (marked.defaults.async) {
-                return Promise.resolve(pack.hooks[prop].call(hooks, arg)).then((ret2) => {
-                  return prevHook.call(hooks, ret2);
-                });
-              }
-              const ret = pack.hooks[prop].call(hooks, arg);
-              return prevHook.call(hooks, ret);
-            };
-          } else {
-            hooks[prop] = (...args2) => {
-              let ret = pack.hooks[prop].apply(hooks, args2);
-              if (ret === false) {
-                ret = prevHook.apply(hooks, args2);
-              }
-              return ret;
-            };
-          }
-        }
-        opts.hooks = hooks;
-      }
-      if (pack.walkTokens) {
-        const walkTokens2 = marked.defaults.walkTokens;
-        opts.walkTokens = function(token) {
-          let values = [];
-          values.push(pack.walkTokens.call(this, token));
-          if (walkTokens2) {
-            values = values.concat(walkTokens2.call(this, token));
-          }
-          return values;
-        };
-      }
-      marked.setOptions(opts);
-    });
-  };
-  marked.walkTokens = function(tokens, callback) {
-    let values = [];
-    for (const token of tokens) {
-      values = values.concat(callback.call(marked, token));
-      switch (token.type) {
+  var se = class {
+    defaults = G();
+    options = this.setOptions;
+    parse = this.parseMarkdown(true);
+    parseInline = this.parseMarkdown(false);
+    Parser = S;
+    Renderer = M;
+    TextRenderer = q;
+    Lexer = y;
+    Tokenizer = C;
+    Hooks = B;
+    constructor(...e2) {
+      this.use(...e2);
+    }
+    walkTokens(e2, t) {
+      let n = [];
+      for (let r2 of e2) switch (v(n, t.call(this, r2)), r2.type) {
         case "table": {
-          for (const cell of token.header) {
-            values = values.concat(marked.walkTokens(cell.tokens, callback));
-          }
-          for (const row of token.rows) {
-            for (const cell of row) {
-              values = values.concat(marked.walkTokens(cell.tokens, callback));
-            }
-          }
+          let s = r2;
+          for (let o of s.header) v(n, this.walkTokens(o.tokens, t));
+          for (let o of s.rows) for (let i2 of o) v(n, this.walkTokens(i2.tokens, t));
           break;
         }
         case "list": {
-          values = values.concat(marked.walkTokens(token.items, callback));
+          let s = r2;
+          v(n, this.walkTokens(s.items, t));
           break;
         }
         default: {
-          if (marked.defaults.extensions && marked.defaults.extensions.childTokens && marked.defaults.extensions.childTokens[token.type]) {
-            marked.defaults.extensions.childTokens[token.type].forEach(function(childTokens) {
-              values = values.concat(marked.walkTokens(token[childTokens], callback));
-            });
-          } else if (token.tokens) {
-            values = values.concat(marked.walkTokens(token.tokens, callback));
-          }
+          let s = r2;
+          this.defaults.extensions?.childTokens?.[s.type] ? this.defaults.extensions.childTokens[s.type].forEach((o) => {
+            if (s[o]) {
+              let i2 = s[o].flat(1 / 0);
+              v(n, this.walkTokens(i2, t));
+            }
+          }) : s.tokens && v(n, this.walkTokens(s.tokens, t));
         }
       }
+      return n;
     }
-    return values;
+    use(...e2) {
+      let t = this.defaults.extensions || { renderers: /* @__PURE__ */ Object.create(null), childTokens: /* @__PURE__ */ Object.create(null) };
+      return e2.forEach((n) => {
+        let r2 = { ...n };
+        if (r2.async = this.defaults.async || r2.async || false, n.extensions && (n.extensions.forEach((s) => {
+          if (!s.name) throw new Error("extension name required");
+          if ("renderer" in s && s.renderer) {
+            let o = s.renderer, i2 = t.renderers[s.name];
+            i2 ? t.renderers[s.name] = function(...a) {
+              let p = o.apply(this, a);
+              return p === false && (p = i2.apply(this, a)), p;
+            } : t.renderers[s.name] = o;
+          }
+          if ("tokenizer" in s && s.tokenizer) {
+            if (!s.level || s.level !== "block" && s.level !== "inline") throw new Error("extension level must be 'block' or 'inline'");
+            let o = t[s.level];
+            o ? o.unshift(s.tokenizer) : t[s.level] = [s.tokenizer], s.start && (s.level === "block" ? t.startBlock ? t.startBlock.push(s.start) : t.startBlock = [s.start] : s.level === "inline" && (t.startInline ? t.startInline.push(s.start) : t.startInline = [s.start]));
+          }
+          "childTokens" in s && s.childTokens && (t.childTokens[s.name] = s.childTokens);
+        }), r2.extensions = t), n.renderer) {
+          let s = this.defaults.renderer || new M(this.defaults);
+          for (let o in n.renderer) {
+            if (!(o in s)) throw new Error(`renderer '${o}' does not exist`);
+            if (["options", "parser"].includes(o)) continue;
+            let i2 = o, a = n.renderer[i2];
+            if (a === void 0) continue;
+            let p = s[i2];
+            s[i2] = (...u) => {
+              let d = a.apply(s, u);
+              return d === false && (d = p.apply(s, u)), d === false ? "" : d ?? "";
+            };
+          }
+          r2.renderer = s;
+        }
+        if (n.tokenizer) {
+          let s = this.defaults.tokenizer || new C(this.defaults);
+          for (let o in n.tokenizer) {
+            if (!(o in s)) throw new Error(`tokenizer '${o}' does not exist`);
+            if (["options", "rules", "lexer"].includes(o)) continue;
+            let i2 = o, a = n.tokenizer[i2];
+            if (a === void 0) continue;
+            let p = s[i2];
+            s[i2] = (...u) => {
+              let d = a.apply(s, u);
+              return d === false && (d = p.apply(s, u)), d;
+            };
+          }
+          r2.tokenizer = s;
+        }
+        if (n.hooks) {
+          let s = this.defaults.hooks || new B();
+          for (let o in n.hooks) {
+            if (!(o in s)) throw new Error(`hook '${o}' does not exist`);
+            if (["options", "block"].includes(o)) continue;
+            let i2 = o, a = n.hooks[i2];
+            if (a === void 0) continue;
+            let p = s[i2];
+            B.passThroughHooks.has(o) ? s[i2] = (u) => {
+              if (s.options.async && B.passThroughHooksRespectAsync.has(o)) return (async () => {
+                let k = await a.call(s, u);
+                return p.call(s, k);
+              })();
+              let d = a.call(s, u);
+              return p.call(s, d);
+            } : s[i2] = (...u) => {
+              if (s.options.async) return (async () => {
+                let k = await a.apply(s, u);
+                return k === false && (k = await p.apply(s, u)), k;
+              })();
+              let d = a.apply(s, u);
+              return d === false && (d = p.apply(s, u)), d;
+            };
+          }
+          r2.hooks = s;
+        }
+        if (n.walkTokens) {
+          let s = this.defaults.walkTokens, o = n.walkTokens;
+          r2.walkTokens = function(i2) {
+            let a = [];
+            return v(a, o.call(this, i2)), s && v(a, s.call(this, i2)), a;
+          };
+        }
+        this.defaults = { ...this.defaults, ...r2 };
+      }), this;
+    }
+    setOptions(e2) {
+      return this.defaults = { ...this.defaults, ...e2 }, this;
+    }
+    lexer(e2, t) {
+      return y.lex(e2, t ?? this.defaults);
+    }
+    parser(e2, t) {
+      return S.parse(e2, t ?? this.defaults);
+    }
+    parseMarkdown(e2) {
+      return (n, r2) => {
+        let s = { ...r2 }, o = { ...this.defaults, ...s }, i2 = this.onError(!!o.silent, !!o.async);
+        if (this.defaults.async === true && s.async === false) return i2(new Error("marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise."));
+        if (typeof n > "u" || n === null) return i2(new Error("marked(): input parameter is undefined or null"));
+        if (typeof n != "string") return i2(new Error("marked(): input parameter is of type " + Object.prototype.toString.call(n) + ", string expected"));
+        if (o.hooks && (o.hooks.options = o, o.hooks.block = e2), o.async) return (async () => {
+          let a = o.hooks ? await o.hooks.preprocess(n) : n, u = await (o.hooks ? await o.hooks.provideLexer(e2) : e2 ? y.lex : y.lexInline)(a, o), d = o.hooks ? await o.hooks.processAllTokens(u) : u;
+          o.walkTokens && await Promise.all(this.walkTokens(d, o.walkTokens));
+          let g = await (o.hooks ? await o.hooks.provideParser(e2) : e2 ? S.parse : S.parseInline)(d, o);
+          return o.hooks ? await o.hooks.postprocess(g) : g;
+        })().catch(i2);
+        try {
+          o.hooks && (n = o.hooks.preprocess(n));
+          let p = (o.hooks ? o.hooks.provideLexer(e2) : e2 ? y.lex : y.lexInline)(n, o);
+          o.hooks && (p = o.hooks.processAllTokens(p)), o.walkTokens && this.walkTokens(p, o.walkTokens);
+          let d = (o.hooks ? o.hooks.provideParser(e2) : e2 ? S.parse : S.parseInline)(p, o);
+          return o.hooks && (d = o.hooks.postprocess(d)), d;
+        } catch (a) {
+          return i2(a);
+        }
+      };
+    }
+    onError(e2, t) {
+      return (n) => {
+        let r2 = n instanceof Error ? n : new Error(String(n));
+        if (r2.message += `
+Please report this to https://github.com/markedjs/marked.`, e2) {
+          let s = "<p>An error occurred:</p><pre>" + P(r2.message + "", true) + "</pre>";
+          return t ? Promise.resolve(s) : s;
+        }
+        if (t) return Promise.reject(r2);
+        throw r2;
+      };
+    }
   };
-  marked.parseInline = parseMarkdown(Lexer.lexInline, Parser.parseInline);
-  marked.Parser = Parser;
-  marked.parser = Parser.parse;
-  marked.Renderer = Renderer;
-  marked.TextRenderer = TextRenderer;
-  marked.Lexer = Lexer;
-  marked.lexer = Lexer.lex;
-  marked.Tokenizer = Tokenizer;
-  marked.Slugger = Slugger;
-  marked.Hooks = Hooks;
-  marked.parse = marked;
-  var options = marked.options;
-  var setOptions = marked.setOptions;
-  var use = marked.use;
-  var walkTokens = marked.walkTokens;
-  var parseInline = marked.parseInline;
-  var parser = Parser.parse;
-  var lexer = Lexer.lex;
+  var F = new se();
+  function O(l3, e2) {
+    return F.parse(l3, e2);
+  }
+  function sn(l3, e2) {
+    return F.parseInline(l3, e2);
+  }
+  O.options = O.setOptions = function(l3) {
+    return F.setOptions(l3), O.defaults = F.defaults, ge(O.defaults), O;
+  };
+  O.getDefaults = G;
+  O.defaults = $;
+  function on(...l3) {
+    return F.use(...l3), O.defaults = F.defaults, ge(O.defaults), O;
+  }
+  O.use = on;
+  O.walkTokens = function(l3, e2) {
+    return F.walkTokens(l3, e2);
+  };
+  O.parseInline = sn;
+  O.Parser = S;
+  O.parser = S.parse;
+  O.Renderer = M;
+  O.TextRenderer = q;
+  O.Lexer = y;
+  O.lexer = y.lex;
+  O.Tokenizer = C;
+  O.Hooks = B;
+  O.parse = O;
+  var Xn = O.options;
+  var Vn = O.setOptions;
+  var Jn = O.walkTokens;
+  var Yn = O.parseInline;
+  var tr = S.parse;
+  var nr = y.lex;
 
-  // Learn/node_modules/.pnpm/dompurify@3.4.17/node_modules/dompurify/dist/purify.es.mjs
+  // Learn/node_modules/.pnpm/dompurify@3.5.1/node_modules/dompurify/dist/purify.es.mjs
   function _OverloadYield(e2, d) {
     this.v = e2, this.k = d;
   }
@@ -3754,35 +3195,33 @@ ${content}</tr>
     for (var e2 = 0, n = Array(a); e2 < a; e2++) n[e2] = r2[e2];
     return n;
   }
-  function _arrayWithHoles(r2) {
-    if (Array.isArray(r2)) return r2;
-  }
-  function _iterableToArrayLimit(r2, l) {
-    var t = null == r2 ? null : "undefined" != typeof Symbol && r2[Symbol.iterator] || r2["@@iterator"];
-    if (null != t) {
-      var e2, n, i, u, a = [], f = true, o = false;
+  function _iterableToArrayLimit(r2, t) {
+    var e2 = null == r2 ? null : "undefined" != typeof Symbol && r2[Symbol.iterator] || r2["@@iterator"];
+    if (Array.isArray(r2) && (null == e2 || e2 === ("undefined" != typeof Symbol && [][Symbol.iterator]) || e2 === []["@@iterator"])) return r2;
+    if (null != e2) {
+      var l3, n, i2, a, u = [], o = true, f = false;
       try {
-        if (i = (t = t.call(r2)).next, 0 === l) {
-          if (Object(t) !== t) return;
-          f = false;
-        } else for (; !(f = (e2 = i.call(t)).done) && (a.push(e2.value), a.length !== l); f = true) ;
+        if (i2 = (e2 = e2.call(r2)).next, 0 === t) {
+          if (Object(e2) !== e2) return;
+          o = false;
+        } else for (; !(o = (l3 = i2.call(e2)).done) && (u.push(l3.value), u.length !== t); o = true) ;
       } catch (r3) {
-        o = true, n = r3;
+        f = true, n = r3;
       } finally {
         try {
-          if (!f && null != t.return && (u = t.return(), Object(u) !== u)) return;
+          if (!o && null != e2.return && (a = e2.return(), Object(a) !== a)) return;
         } finally {
-          if (o) throw n;
+          if (f) throw n;
         }
       }
-      return a;
+      return u;
     }
   }
   function _nonIterableRest() {
     throw new TypeError("Invalid attempt to destructure non-iterable instance.\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.");
   }
   function _slicedToArray(r2, e2) {
-    return _arrayWithHoles(r2) || _iterableToArrayLimit(r2, e2) || _unsupportedIterableToArray(r2, e2) || _nonIterableRest();
+    return _iterableToArrayLimit(r2, e2) || _unsupportedIterableToArray(r2, e2) || _nonIterableRest();
   }
   function _unsupportedIterableToArray(r2, a) {
     if (r2) {
@@ -3798,9 +3237,9 @@ ${content}</tr>
         var r2 = e2[t2](n2), o = r2.value, u = o instanceof _OverloadYield;
         Promise.resolve(u ? o.v : o).then(function(n3) {
           if (u) {
-            var i = "return" === t2 && o.k ? t2 : "next";
-            if (!o.k || n3.done) return resume(i, n3);
-            n3 = e2[i](n3).value;
+            var i2 = "return" === t2 && o.k ? t2 : "next";
+            if (!o.k || n3.done) return resume(i2, n3);
+            n3 = e2[i2](n3).value;
           }
           settle(!!r2.done, n3);
         }, function(e3) {
@@ -3818,14 +3257,14 @@ ${content}</tr>
     }
     this._invoke = function(e3, r2) {
       return new Promise(function(o, u) {
-        var i = {
+        var i2 = {
           key: e3,
           arg: r2,
           resolve: o,
           reject: u,
           next: null
         };
-        n ? n = n.next = i : (t = n = i, resume(e3, r2));
+        n ? n = n.next = i2 : (t = n = i2, resume(e3, r2));
       });
     }, "function" != typeof e2.return && (this.return = void 0);
   }
@@ -3839,6 +3278,7 @@ ${content}</tr>
     return this._invoke("return", e2);
   };
   var entries = Object.entries;
+  var objectKeys = Object.keys;
   var setPrototypeOf = Object.setPrototypeOf;
   var isFrozen = Object.isFrozen;
   var getPrototypeOf = Object.getPrototypeOf;
@@ -3864,7 +3304,6 @@ ${content}</tr>
     return new Func(...args);
   };
   var arrayForEach = unapply(Array.prototype.forEach);
-  Array.prototype.indexOf;
   var arrayLastIndexOf = unapply(Array.prototype.lastIndexOf);
   var arrayPop = unapply(Array.prototype.pop);
   var arrayPush = unapply(Array.prototype.push);
@@ -3874,6 +3313,10 @@ ${content}</tr>
   var setCreate = unconstruct(Set);
   var setAdd = unapply(Set.prototype.add);
   var setHas = unapply(Set.prototype.has);
+  var setDelete = unapply(Set.prototype.delete);
+  var mapCreate = unconstruct(Map);
+  var mapGet = unapply(Map.prototype.get);
+  var mapSet = unapply(Map.prototype.set);
   var stringToLowerCase = unapply(String.prototype.toLowerCase);
   var stringToString = unapply(String.prototype.toString);
   var stringMatch = unapply(String.prototype.match);
@@ -3886,11 +3329,14 @@ ${content}</tr>
   var symbolToString = typeof Symbol === "undefined" ? null : unapply(Symbol.prototype.toString);
   var objectHasOwnProperty = unapply(Object.prototype.hasOwnProperty);
   var objectToString = unapply(Object.prototype.toString);
-  var regExpTest = unapply(RegExp.prototype.test);
+  var regExpTestRaw = RegExp.prototype.test;
+  var regExpTest = function regExpTest2(regExp, value) {
+    if (regExp instanceof RegExp) regExp.lastIndex = 0;
+    return apply(regExpTestRaw, regExp, [value]);
+  };
   var typeErrorCreate = unconstruct(TypeError);
   function unapply(func) {
     return function(thisArg) {
-      if (thisArg instanceof RegExp) thisArg.lastIndex = 0;
       for (var _len3 = arguments.length, args = new Array(_len3 > 1 ? _len3 - 1 : 0), _key3 = 1; _key3 < _len3; _key3++) args[_key3 - 1] = arguments[_key3];
       return apply(func, thisArg, args);
     };
@@ -3905,13 +3351,13 @@ ${content}</tr>
     let transformCaseFunc = arguments.length > 2 && arguments[2] !== void 0 ? arguments[2] : stringToLowerCase;
     if (setPrototypeOf) setPrototypeOf(set, null);
     if (!arrayIsArray(array)) return set;
-    let l = array.length;
-    while (l--) {
-      let element = array[l];
+    let l3 = array.length;
+    while (l3--) {
+      let element = array[l3];
       if (typeof element === "string") {
         const lcElement = transformCaseFunc(element);
         if (lcElement !== element) {
-          if (!isFrozen(array)) array[l] = lcElement;
+          if (!isFrozen(array)) array[l3] = lcElement;
           element = lcElement;
         }
       }
@@ -3936,6 +3382,13 @@ ${content}</tr>
       }
     }
     return newObject;
+  }
+  function cloneSet(set) {
+    const newSet = create(null);
+    const keys = objectKeys(set);
+    let l3 = keys.length;
+    while (l3--) newSet[keys[l3]] = set[keys[l3]];
+    return newSet;
   }
   function stringifyValue(value) {
     switch (typeof value) {
@@ -3989,6 +3442,7 @@ ${content}</tr>
     return null;
   }
   function isRegex(value) {
+    if (!value) return false;
     try {
       regExpTest(value, "");
       return true;
@@ -4131,8 +3585,6 @@ ${content}</tr>
     "defs",
     "desc",
     "ellipse",
-    "enterkeyhint",
-    "exportparts",
     "filter",
     "font",
     "g",
@@ -4140,14 +3592,12 @@ ${content}</tr>
     "glyphref",
     "hkern",
     "image",
-    "inputmode",
     "line",
     "lineargradient",
     "marker",
     "mask",
     "metadata",
     "mpath",
-    "part",
     "path",
     "pattern",
     "polygon",
@@ -4647,6 +4097,9 @@ ${content}</tr>
   var MUSTACHE_EXPR = seal(/{{[\w\W]*|^[\w\W]*}}/g);
   var ERB_EXPR = seal(/<%[\w\W]*|^[\w\W]*%>/g);
   var TMPLIT_EXPR = seal(/\${[\w\W]*/g);
+  var TMPL_MARKER = seal(/{{|}}|\${|<%|%>/);
+  var NON_WHITESPACE = seal(/[^\t\n\f\r ]/);
+  var NUL = seal(/\u0000/g);
   var DATA_ATTR = seal(/^data-[\-\w.\u00B7-\uFFFF]+$/);
   var ARIA_ATTR = seal(/^aria-[\-\w]+$/);
   var IS_ALLOWED_URI = seal(/^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i);
@@ -4656,21 +4109,18 @@ ${content}</tr>
   var CUSTOM_ELEMENT = seal(/^[a-z][.\w]*(-[.\w]+)+$/i);
   var ELEMENT_MARKUP_PROBE = seal(/<[/\w!]/g);
   var COMMENT_MARKUP_PROBE = seal(/<[/\w]/g);
+  var COMMENT_UNSAFE = seal(/<[/\w]|^-?>|--!?>|<!-$/g);
   var FALLBACK_TAG_CLOSE = seal(/<\/no(script|embed|frames)/i);
   var SELF_CLOSING_TAG = seal(/\/>/i);
+  var ATTR_VALUE_BREAKOUT = seal(/((--!?|])>)|<\/(style|script|title|xmp|textarea|noscript|iframe|noembed|noframes)/i);
+  var LEADING_WHITESPACE = seal(/^[\r\n\t ]+/);
   var NODE_TYPE = {
     element: 1,
-    attribute: 2,
     text: 3,
-    cdataSection: 4,
-    entityReference: 5,
-    entityNode: 6,
     processingInstruction: 7,
     comment: 8,
     document: 9,
-    documentType: 10,
-    documentFragment: 11,
-    notation: 12
+    documentFragment: 11
   };
   var LITERAL_TEXT_ELEMENTS = freeze(addToSet({}, [
     "style",
@@ -4681,6 +4131,27 @@ ${content}</tr>
     "noframes",
     "plaintext",
     "noscript"
+  ]));
+  var ESCAPABLE_TEXT_ELEMENTS = freeze(addToSet({}, ["textarea", "title"]));
+  var VOID_ELEMENTS = freeze(addToSet({}, [
+    "area",
+    "base",
+    "basefont",
+    "bgsound",
+    "br",
+    "col",
+    "embed",
+    "frame",
+    "hr",
+    "img",
+    "input",
+    "keygen",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr"
   ]));
   var getGlobal = function getGlobal2() {
     return typeof window === "undefined" ? null : window;
@@ -4718,17 +4189,17 @@ ${content}</tr>
       uponSanitizeShadowNode: []
     };
   };
-  var _resolveSetOption = function _resolveSetOption2(cfg, key, fallback, options2) {
-    return objectHasOwnProperty(cfg, key) && arrayIsArray(cfg[key]) ? addToSet(options2.base ? clone(options2.base) : {}, cfg[key], options2.transform) : fallback;
+  var _resolveSetOption = function _resolveSetOption2(cfg, key, fallback, options) {
+    return objectHasOwnProperty(cfg, key) && arrayIsArray(cfg[key]) ? addToSet(options.base ? cloneSet(options.base) : {}, cfg[key], options.transform) : fallback;
   };
-  var _resolveObjectOption = function _resolveObjectOption2(cfg, key, makeFallback) {
+  var _resolveObjectOption = function _resolveObjectOption2(cfg, key, fallback) {
     const value = objectHasOwnProperty(cfg, key) ? cfg[key] : void 0;
-    return value && typeof value === "object" ? clone(value) : makeFallback();
+    return value && typeof value === "object" ? clone(value) : fallback;
   };
   function createDOMPurify() {
     let window2 = arguments.length > 0 && arguments[0] !== void 0 ? arguments[0] : getGlobal();
     const DOMPurify = (root) => createDOMPurify(root);
-    DOMPurify.version = "3.4.17";
+    DOMPurify.version = "3.5.1";
     DOMPurify.removed = [];
     if (!window2 || !window2.document || window2.document.nodeType !== NODE_TYPE.document || !window2.Element) {
       DOMPurify.isSupported = false;
@@ -4737,14 +4208,10 @@ ${content}</tr>
     let document2 = window2.document;
     const originalDocument = document2;
     const currentScript = originalDocument.currentScript;
-    window2.DocumentFragment;
-    const HTMLTemplateElement = window2.HTMLTemplateElement, Node = window2.Node, Element = window2.Element, NodeFilter = window2.NodeFilter;
-    window2.NamedNodeMap === void 0 && (window2.NamedNodeMap || window2.MozNamedAttrMap);
-    window2.HTMLFormElement;
-    const DOMParser = window2.DOMParser, trustedTypes = window2.trustedTypes;
+    const HTMLTemplateElement = window2.HTMLTemplateElement, Node = window2.Node, Element = window2.Element, NodeFilter = window2.NodeFilter, DOMParser = window2.DOMParser, MutationObserver = window2.MutationObserver, trustedTypes = window2.trustedTypes;
     const ElementPrototype = Element.prototype;
-    const cloneNode = lookupGetter(ElementPrototype, "cloneNode");
     const remove = lookupGetter(ElementPrototype, "remove");
+    const removeChild = lookupGetter(ElementPrototype, "removeChild");
     const removeAttributeNode = lookupGetter(ElementPrototype, "removeAttributeNode");
     const getNextSibling = lookupGetter(ElementPrototype, "nextSibling");
     const getChildNodes = lookupGetter(ElementPrototype, "childNodes");
@@ -4763,6 +4230,9 @@ ${content}</tr>
     const getNamespaceURI = lookupAccessor(ElementPrototype, "namespaceURI");
     const _readNamespaceURI = function _readNamespaceURI2(element) {
       return getNamespaceURI ? getNamespaceURI(element) : element.namespaceURI;
+    };
+    const _readAttributes = function _readAttributes2(node) {
+      return _readNodeType(node) === NODE_TYPE.element ? getAttributes(node) : null;
     };
     if (typeof HTMLTemplateElement === "function") {
       const template = document2.createElement("template");
@@ -4784,6 +4254,9 @@ ${content}</tr>
       } finally {
         IN_TRUSTED_TYPES_POLICY--;
       }
+    };
+    const _signOutput = function _signOutput2(html2) {
+      return trustedTypesPolicy && RETURN_TRUSTED_TYPE ? _createTrustedHTML(html2) : html2;
     };
     const _createTrustedScriptURL = function _createTrustedScriptURL2(scriptUrl) {
       _assertNotInTrustedTypesPolicy();
@@ -4822,26 +4295,7 @@ ${content}</tr>
       ...mathMl,
       ...xml
     ]);
-    let CUSTOM_ELEMENT_HANDLING = Object.seal(create(null, {
-      tagNameCheck: {
-        writable: true,
-        configurable: false,
-        enumerable: true,
-        value: null
-      },
-      attributeNameCheck: {
-        writable: true,
-        configurable: false,
-        enumerable: true,
-        value: null
-      },
-      allowCustomizedBuiltInElements: {
-        writable: true,
-        configurable: false,
-        enumerable: true,
-        value: false
-      }
-    }));
+    let CUSTOM_ELEMENT_HANDLING = null;
     let FORBID_TAGS = null;
     let FORBID_ATTR = null;
     const EXTRA_ELEMENT_HANDLING = Object.seal(create(null, {
@@ -4878,7 +4332,8 @@ ${content}</tr>
     let KEEP_CONTENT = true;
     let IN_PLACE = false;
     let IN_PLACE_VISITED = null;
-    let USE_PROFILES = {};
+    let IN_PLACE_RETURNS = null;
+    let USE_PROFILES = false;
     let FORBID_CONTENTS = null;
     const DEFAULT_FORBID_CONTENTS = addToSet({}, [
       "annotation-xml",
@@ -4945,16 +4400,17 @@ ${content}</tr>
       SVG_NAMESPACE,
       HTML_NAMESPACE
     ], stringToString);
-    const DEFAULT_MATHML_TEXT_INTEGRATION_POINTS = freeze([
+    const DEFAULT_MATHML_TEXT_INTEGRATION_POINTS = freeze(addToSet({}, [
       "mi",
       "mo",
       "mn",
       "ms",
       "mtext"
-    ]);
-    let MATHML_TEXT_INTEGRATION_POINTS = addToSet({}, DEFAULT_MATHML_TEXT_INTEGRATION_POINTS);
-    const DEFAULT_HTML_INTEGRATION_POINTS = freeze(["annotation-xml"]);
-    let HTML_INTEGRATION_POINTS = addToSet({}, DEFAULT_HTML_INTEGRATION_POINTS);
+    ]));
+    let MATHML_TEXT_INTEGRATION_POINTS = null;
+    const DEFAULT_HTML_INTEGRATION_POINTS = freeze(addToSet({}, ["annotation-xml"]));
+    let HTML_INTEGRATION_POINTS = null;
+    const DEFAULT_CUSTOM_ELEMENT_HANDLING = freeze(create(null));
     const COMMON_SVG_AND_HTML_ELEMENTS = addToSet({}, [
       "title",
       "style",
@@ -4967,13 +4423,13 @@ ${content}</tr>
     const DEFAULT_PARSER_MEDIA_TYPE = "text/html";
     let transformCaseFunc = null;
     let CONFIG = null;
+    let ACTIVE_CONFIG = null;
     const formElement = document2.createElement("form");
     const isRegexOrFunction = function isRegexOrFunction2(testValue) {
       return testValue instanceof RegExp || testValue instanceof Function;
     };
     const _parseConfig = function _parseConfig2() {
       let cfg = arguments.length > 0 && arguments[0] !== void 0 ? arguments[0] : {};
-      if (CONFIG && CONFIG === cfg) return;
       if (!cfg || typeof cfg !== "object") cfg = {};
       cfg = clone(cfg);
       PARSER_MEDIA_TYPE = SUPPORTED_PARSER_MEDIA_TYPES.indexOf(cfg.PARSER_MEDIA_TYPE) === -1 ? DEFAULT_PARSER_MEDIA_TYPE : cfg.PARSER_MEDIA_TYPE;
@@ -4990,8 +4446,8 @@ ${content}</tr>
         base: DEFAULT_DATA_URI_TAGS
       });
       FORBID_CONTENTS = _resolveSetOption(cfg, "FORBID_CONTENTS", DEFAULT_FORBID_CONTENTS, { transform: transformCaseFunc });
-      FORBID_TAGS = _resolveSetOption(cfg, "FORBID_TAGS", clone({}), { transform: transformCaseFunc });
-      FORBID_ATTR = _resolveSetOption(cfg, "FORBID_ATTR", clone({}), { transform: transformCaseFunc });
+      FORBID_TAGS = _resolveSetOption(cfg, "FORBID_TAGS", create(null), { transform: transformCaseFunc });
+      FORBID_ATTR = _resolveSetOption(cfg, "FORBID_ATTR", create(null), { transform: transformCaseFunc });
       USE_PROFILES = objectHasOwnProperty(cfg, "USE_PROFILES") ? cfg.USE_PROFILES && typeof cfg.USE_PROFILES === "object" ? clone(cfg.USE_PROFILES) : cfg.USE_PROFILES : false;
       ALLOW_ARIA_ATTR = cfg.ALLOW_ARIA_ATTR !== false;
       ALLOW_DATA_ATTR = cfg.ALLOW_DATA_ATTR !== false;
@@ -5010,9 +4466,9 @@ ${content}</tr>
       IN_PLACE = cfg.IN_PLACE || false;
       IS_ALLOWED_URI$1 = isRegex(cfg.ALLOWED_URI_REGEXP) ? cfg.ALLOWED_URI_REGEXP : IS_ALLOWED_URI;
       NAMESPACE = typeof cfg.NAMESPACE === "string" ? cfg.NAMESPACE : HTML_NAMESPACE;
-      MATHML_TEXT_INTEGRATION_POINTS = _resolveObjectOption(cfg, "MATHML_TEXT_INTEGRATION_POINTS", () => addToSet({}, DEFAULT_MATHML_TEXT_INTEGRATION_POINTS));
-      HTML_INTEGRATION_POINTS = _resolveObjectOption(cfg, "HTML_INTEGRATION_POINTS", () => addToSet({}, DEFAULT_HTML_INTEGRATION_POINTS));
-      const customElementHandling = _resolveObjectOption(cfg, "CUSTOM_ELEMENT_HANDLING", () => create(null));
+      MATHML_TEXT_INTEGRATION_POINTS = _resolveObjectOption(cfg, "MATHML_TEXT_INTEGRATION_POINTS", DEFAULT_MATHML_TEXT_INTEGRATION_POINTS);
+      HTML_INTEGRATION_POINTS = _resolveObjectOption(cfg, "HTML_INTEGRATION_POINTS", DEFAULT_HTML_INTEGRATION_POINTS);
+      const customElementHandling = _resolveObjectOption(cfg, "CUSTOM_ELEMENT_HANDLING", DEFAULT_CUSTOM_ELEMENT_HANDLING);
       CUSTOM_ELEMENT_HANDLING = create(null);
       if (objectHasOwnProperty(customElementHandling, "tagNameCheck") && isRegexOrFunction(customElementHandling.tagNameCheck)) CUSTOM_ELEMENT_HANDLING.tagNameCheck = customElementHandling.tagNameCheck;
       if (objectHasOwnProperty(customElementHandling, "attributeNameCheck") && isRegexOrFunction(customElementHandling.attributeNameCheck)) CUSTOM_ELEMENT_HANDLING.attributeNameCheck = customElementHandling.attributeNameCheck;
@@ -5021,6 +4477,7 @@ ${content}</tr>
       if (SAFE_FOR_TEMPLATES) ALLOW_DATA_ATTR = false;
       if (RETURN_DOM_FRAGMENT) RETURN_DOM = true;
       if (USE_PROFILES) {
+        if ((objectHasOwnProperty(cfg, "ALLOWED_TAGS") || objectHasOwnProperty(cfg, "ALLOWED_ATTR")) && typeof console !== "undefined" && typeof console.warn === "function") console.warn("DOMPurify: USE_PROFILES overrides ALLOWED_TAGS and ALLOWED_ATTR. Do not use these options together.");
         ALLOWED_TAGS = addToSet({}, text);
         ALLOWED_ATTR = create(null);
         if (USE_PROFILES.html === true) {
@@ -5048,19 +4505,19 @@ ${content}</tr>
       if (objectHasOwnProperty(cfg, "ADD_TAGS")) {
         if (typeof cfg.ADD_TAGS === "function") EXTRA_ELEMENT_HANDLING.tagCheck = cfg.ADD_TAGS;
         else if (arrayIsArray(cfg.ADD_TAGS)) {
-          if (ALLOWED_TAGS === DEFAULT_ALLOWED_TAGS) ALLOWED_TAGS = clone(ALLOWED_TAGS);
+          if (ALLOWED_TAGS === DEFAULT_ALLOWED_TAGS) ALLOWED_TAGS = cloneSet(ALLOWED_TAGS);
           addToSet(ALLOWED_TAGS, cfg.ADD_TAGS, transformCaseFunc);
         }
       }
       if (objectHasOwnProperty(cfg, "ADD_ATTR")) {
         if (typeof cfg.ADD_ATTR === "function") EXTRA_ELEMENT_HANDLING.attributeCheck = cfg.ADD_ATTR;
         else if (arrayIsArray(cfg.ADD_ATTR)) {
-          if (ALLOWED_ATTR === DEFAULT_ALLOWED_ATTR) ALLOWED_ATTR = clone(ALLOWED_ATTR);
+          if (ALLOWED_ATTR === DEFAULT_ALLOWED_ATTR) ALLOWED_ATTR = cloneSet(ALLOWED_ATTR);
           addToSet(ALLOWED_ATTR, cfg.ADD_ATTR, transformCaseFunc);
         }
       }
       if (objectHasOwnProperty(cfg, "ADD_FORBID_CONTENTS") && arrayIsArray(cfg.ADD_FORBID_CONTENTS)) {
-        if (FORBID_CONTENTS === DEFAULT_FORBID_CONTENTS) FORBID_CONTENTS = clone(FORBID_CONTENTS);
+        if (FORBID_CONTENTS === DEFAULT_FORBID_CONTENTS) FORBID_CONTENTS = cloneSet(FORBID_CONTENTS);
         addToSet(FORBID_CONTENTS, cfg.ADD_FORBID_CONTENTS, transformCaseFunc);
       }
       if (KEEP_CONTENT) ALLOWED_TAGS["#text"] = true;
@@ -5070,7 +4527,7 @@ ${content}</tr>
         "body"
       ]);
       if (ALLOWED_TAGS.table) {
-        addToSet(ALLOWED_TAGS, ["tbody"]);
+        ALLOWED_TAGS.tbody = true;
         delete FORBID_TAGS.tbody;
       }
       if (cfg.TRUSTED_TYPES_POLICY) {
@@ -5091,8 +4548,7 @@ ${content}</tr>
         if (trustedTypesPolicy === void 0) trustedTypesPolicy = _getDefaultTrustedTypesPolicy();
         if (trustedTypesPolicy && typeof emptyHTML === "string") emptyHTML = _createTrustedHTML("");
       }
-      if (freeze) freeze(cfg);
-      CONFIG = cfg;
+      CONFIG = freeze(cfg);
     };
     const ALL_SVG_TAGS = addToSet({}, [
       ...svg$1,
@@ -5100,43 +4556,40 @@ ${content}</tr>
       ...svgDisallowed
     ]);
     const ALL_MATHML_TAGS = addToSet({}, [...mathMl$1, ...mathMlDisallowed]);
-    const _checkSvgNamespace = function _checkSvgNamespace2(tagName, parent, parentTagName) {
-      if (parent.namespaceURI === HTML_NAMESPACE) return tagName === "svg";
-      if (parent.namespaceURI === MATHML_NAMESPACE) return tagName === "svg" && (parentTagName === "annotation-xml" || MATHML_TEXT_INTEGRATION_POINTS[parentTagName]);
+    const _checkSvgNamespace = function _checkSvgNamespace2(tagName, parentNamespace, parentTagName) {
+      if (parentNamespace === HTML_NAMESPACE) return tagName === "svg";
+      if (parentNamespace === MATHML_NAMESPACE) return tagName === "svg" && (parentTagName === "annotation-xml" || MATHML_TEXT_INTEGRATION_POINTS[parentTagName]);
       return Boolean(ALL_SVG_TAGS[tagName]);
     };
-    const _checkMathMlNamespace = function _checkMathMlNamespace2(tagName, parent, parentTagName) {
-      if (parent.namespaceURI === HTML_NAMESPACE) return tagName === "math";
-      if (parent.namespaceURI === SVG_NAMESPACE) return tagName === "math" && HTML_INTEGRATION_POINTS[parentTagName];
+    const _checkMathMlNamespace = function _checkMathMlNamespace2(tagName, parentNamespace, parentTagName) {
+      if (parentNamespace === HTML_NAMESPACE) return tagName === "math";
+      if (parentNamespace === SVG_NAMESPACE) return tagName === "math" && HTML_INTEGRATION_POINTS[parentTagName];
       return Boolean(ALL_MATHML_TAGS[tagName]);
     };
-    const _checkHtmlNamespace = function _checkHtmlNamespace2(tagName, parent, parentTagName) {
-      if (parent.namespaceURI === SVG_NAMESPACE && !HTML_INTEGRATION_POINTS[parentTagName]) return false;
-      if (parent.namespaceURI === MATHML_NAMESPACE && !MATHML_TEXT_INTEGRATION_POINTS[parentTagName]) return false;
+    const _checkHtmlNamespace = function _checkHtmlNamespace2(tagName, parentNamespace, parentTagName) {
+      if (parentNamespace === SVG_NAMESPACE && !HTML_INTEGRATION_POINTS[parentTagName]) return false;
+      if (parentNamespace === MATHML_NAMESPACE && !MATHML_TEXT_INTEGRATION_POINTS[parentTagName]) return false;
       return !ALL_MATHML_TAGS[tagName] && (COMMON_SVG_AND_HTML_ELEMENTS[tagName] || !ALL_SVG_TAGS[tagName]);
     };
     const _checkValidNamespace = function _checkValidNamespace2(element) {
       const elementNamespace = _readNamespaceURI(element);
       const tagName = stringToLowerCase(_readNodeName(element));
       const parentNode = getParentNode(element);
-      let parent;
-      let parentTagName;
+      let parentNamespace = NAMESPACE;
+      let parentTagName = "template";
       if (parentNode && _readNodeType(parentNode) === NODE_TYPE.element) {
-        parent = { namespaceURI: _readNamespaceURI(parentNode) };
+        parentNamespace = _readNamespaceURI(parentNode);
         parentTagName = stringToLowerCase(_readNodeName(parentNode));
-      } else {
-        parent = { namespaceURI: NAMESPACE };
-        parentTagName = "template";
       }
       if (!ALLOWED_NAMESPACES[elementNamespace]) return false;
-      if (elementNamespace === SVG_NAMESPACE) return _checkSvgNamespace(tagName, parent, parentTagName);
-      if (elementNamespace === MATHML_NAMESPACE) return _checkMathMlNamespace(tagName, parent, parentTagName);
-      if (elementNamespace === HTML_NAMESPACE) return _checkHtmlNamespace(tagName, parent, parentTagName);
-      if (PARSER_MEDIA_TYPE === "application/xhtml+xml" && ALLOWED_NAMESPACES[elementNamespace]) return true;
-      return false;
+      if (elementNamespace === SVG_NAMESPACE) return _checkSvgNamespace(tagName, parentNamespace, parentTagName);
+      if (elementNamespace === MATHML_NAMESPACE) return _checkMathMlNamespace(tagName, parentNamespace, parentTagName);
+      if (elementNamespace === HTML_NAMESPACE) return _checkHtmlNamespace(tagName, parentNamespace, parentTagName);
+      return PARSER_MEDIA_TYPE === "application/xhtml+xml";
     };
     const _forceRemove = function _forceRemove2(node) {
       arrayPush(DOMPurify.removed, { element: node });
+      _unmarkVisited(node);
       try {
         getParentNode(node).removeChild(node);
       } catch (_) {
@@ -5159,16 +4612,11 @@ ${content}</tr>
       const childNodes = getChildNodes(root);
       if (childNodes) arrayForEach(arraySlice(childNodes), (child) => {
         try {
-          remove(child);
+          removeChild(root, child);
         } catch (_) {
         }
       });
-      const attributes = _readNodeType(root) === NODE_TYPE.element ? getAttributes(root) : null;
-      if (attributes) for (let i = attributes.length - 1; i >= 0; --i) {
-        const attribute = attributes[i];
-        const name = attribute && attribute.name;
-        if (typeof name === "string") _stripAttributeNode(root, attribute, name);
-      }
+      if (_readNodeType(root) === NODE_TYPE.element) _stripAttributes(root, false);
     };
     const _removeAttribute = function _removeAttribute2(name, element, attr) {
       if (!attr) try {
@@ -5180,14 +4628,10 @@ ${content}</tr>
         attribute: attr || null,
         from: element
       });
-      try {
-        if (attr) removeAttributeNode(element, attr);
-        else element.removeAttribute(name);
+      if (attr) _stripAttributeNode(element, attr, name);
+      else try {
+        element.removeAttribute(name);
       } catch (_) {
-        try {
-          element.removeAttribute(name);
-        } catch (_2) {
-        }
       }
       if (name === "is") {
         if (RETURN_DOM || RETURN_DOM_FRAGMENT) try {
@@ -5200,14 +4644,13 @@ ${content}</tr>
         }
       }
     };
-    const _stripDisallowedAttributes = function _stripDisallowedAttributes2(element) {
+    const _stripAttributes = function _stripAttributes2(element, keepAllowed) {
       const attributes = getAttributes(element);
       if (!attributes) return;
-      for (let i = attributes.length - 1; i >= 0; --i) {
-        const attribute = attributes[i];
+      for (let i2 = attributes.length - 1; i2 >= 0; --i2) {
+        const attribute = attributes[i2];
         const name = attribute && attribute.name;
-        if (typeof name !== "string" || ALLOWED_ATTR[transformCaseFunc(name)]) continue;
-        _stripAttributeNode(element, attribute, name);
+        if (typeof name === "string" && !(keepAllowed && ALLOWED_ATTR[transformCaseFunc(name)])) _stripAttributeNode(element, attribute, name);
       }
     };
     const _walkTree = function _walkTree2(root, visit) {
@@ -5221,12 +4664,12 @@ ${content}</tr>
           if (_isDocumentFragment(shadowRoot)) stack.push(shadowRoot);
         }
         const childNodes = getChildNodes(node);
-        if (childNodes) for (let i = childNodes.length - 1; i >= 0; --i) stack.push(childNodes[i]);
+        if (childNodes) for (let i2 = childNodes.length - 1; i2 >= 0; --i2) stack.push(childNodes[i2]);
       }
     };
     const _neutralizeSubtree = function _neutralizeSubtree2(root) {
       _walkTree(root, (node) => {
-        if (_readNodeType(node) === NODE_TYPE.element) _stripDisallowedAttributes(node);
+        if (_readNodeType(node) === NODE_TYPE.element) _stripAttributes(node, true);
       });
     };
     const _collectLiveNodes = function _collectLiveNodes2(root) {
@@ -5236,13 +4679,31 @@ ${content}</tr>
       }, true);
       return nodes;
     };
+    const _observeMirrorTargets = function _observeMirrorTargets2(before) {
+      let observer = null;
+      if (!MutationObserver) return observer;
+      arrayForEach(before, (node) => {
+        if (_readNodeType(node) === NODE_TYPE.element && transformCaseFunc(_readNodeName(node)) === "selectedcontent") {
+          observer = observer || new MutationObserver(() => void 0);
+          observer.observe(node, { childList: true });
+        }
+      });
+      return observer;
+    };
+    const _neutralizeMirrorCopies = function _neutralizeMirrorCopies2(observer) {
+      arrayForEach(observer.takeRecords(), (record) => {
+        arrayForEach(record.addedNodes, _neutralizeSubtree);
+        arrayForEach(record.removedNodes, _neutralizeSubtree);
+      });
+      observer.disconnect();
+    };
     const _neutralizeEscapedElements = function _neutralizeEscapedElements2(root, before) {
       const reachable = setCreate();
       arrayForEach(_collectLiveNodes(root), (node) => {
         if (_readNodeType(node) === NODE_TYPE.element) setAdd(reachable, node);
       });
       arrayForEach(before, (node) => {
-        if (_readNodeType(node) === NODE_TYPE.element && !setHas(reachable, node)) _stripDisallowedAttributes(node);
+        if (_readNodeType(node) === NODE_TYPE.element && !setHas(reachable, node)) _stripAttributes(node, true);
       });
     };
     const _neutralizeDiscarded = function _neutralizeDiscarded2(root, before) {
@@ -5255,6 +4716,10 @@ ${content}</tr>
       });
       _neutralizeEscapedElements(root, before);
       return rootRemoved;
+    };
+    const _failClosed = function _failClosed2(root, before) {
+      _neutralizeRoot(root);
+      _neutralizeDiscarded(root, before);
     };
     const MAX_UNVISITED_ROUNDS = 8;
     const _sanitizeUnvisitedNodes = function _sanitizeUnvisitedNodes2(root, before) {
@@ -5290,13 +4755,21 @@ ${content}</tr>
       while (node = iterator.nextNode()) {
         if (!setHas(original, node) || setHas(IN_PLACE_VISITED, node)) continue;
         if (inShadow) _executeHooks(hooks.uponSanitizeShadowNode, node, null);
-        _sanitizeElements(node, root);
-        _sanitizeAttributes(node, root);
-        if (_isDocumentFragment(node.content)) _sanitizeShadowDOM2(node.content);
+        _sanitizeNode(node, root);
       }
     };
     const _markVisited = function _markVisited2(node) {
-      if (IN_PLACE_VISITED) setAdd(IN_PLACE_VISITED, node);
+      if (!IN_PLACE_VISITED) return;
+      setAdd(IN_PLACE_VISITED, node);
+      const returns = mapGet(IN_PLACE_RETURNS, node);
+      if (returns === void 0) return;
+      if (returns >= MAX_UNVISITED_ROUNDS) throw typeErrorCreate("the tree kept changing during in-place sanitization; refusing to return it");
+      mapSet(IN_PLACE_RETURNS, node, returns + 1);
+    };
+    const _unmarkVisited = function _unmarkVisited2(node) {
+      if (!IN_PLACE_VISITED) return;
+      setDelete(IN_PLACE_VISITED, node);
+      if (mapGet(IN_PLACE_RETURNS, node) === void 0) mapSet(IN_PLACE_RETURNS, node, 0);
     };
     const _isPatchLinkageAttribute = function _isPatchLinkageAttribute2(lcName, lcTag) {
       if (!SAFE_FOR_XML) return false;
@@ -5331,7 +4804,7 @@ ${content}</tr>
       let leadingWhitespace = null;
       if (FORCE_BODY) dirty = "<remove></remove>" + dirty;
       else {
-        const matches = stringMatch(dirty, /^[\r\n\t ]+/);
+        const matches = stringMatch(dirty, LEADING_WHITESPACE);
         leadingWhitespace = matches && matches[0];
       }
       if (PARSER_MEDIA_TYPE === "application/xhtml+xml" && NAMESPACE === HTML_NAMESPACE) dirty = '<html xmlns="http://www.w3.org/1999/xhtml"><head></head><body>' + dirty + "</body></html>";
@@ -5353,8 +4826,9 @@ ${content}</tr>
       return WHOLE_DOCUMENT ? doc.documentElement : body;
     };
     const _createNodeIterator = function _createNodeIterator2(root) {
+      let characterDataOnly = arguments.length > 1 && arguments[1] !== void 0 ? arguments[1] : false;
       const doc = getOwnerDocument ? getOwnerDocument(root) : root.ownerDocument;
-      return createNodeIterator.call(doc || root, root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_TEXT | NodeFilter.SHOW_PROCESSING_INSTRUCTION | NodeFilter.SHOW_CDATA_SECTION, null);
+      return createNodeIterator.call(doc || root, root, (characterDataOnly ? 0 : NodeFilter.SHOW_ELEMENT) | NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_TEXT | NodeFilter.SHOW_PROCESSING_INSTRUCTION | NodeFilter.SHOW_CDATA_SECTION, null);
     };
     const _stripTemplateExpressions = function _stripTemplateExpressions2(value) {
       value = stringReplace(value, MUSTACHE_EXPR$1, " ");
@@ -5370,13 +4844,64 @@ ${content}</tr>
         if (_isDocumentFragment(tmpl.content)) _scrubTemplateExpressions2(tmpl.content);
       });
     };
+    const TABLE_STRUCTURE = "table,tbody,thead,tfoot,tr,colgroup";
+    const TABLE_CONTENT = addToSet({}, [
+      "caption",
+      "colgroup",
+      "col",
+      "thead",
+      "tbody",
+      "tfoot",
+      "tr",
+      "td",
+      "th",
+      "style",
+      "script",
+      "template"
+    ]);
+    const _fosterTableContent = function _fosterTableContent2(root) {
+      var _root$querySelectorAl;
+      if (PARSER_MEDIA_TYPE === "application/xhtml+xml") return;
+      const structures = (_root$querySelectorAl = root.querySelectorAll) === null || _root$querySelectorAl === void 0 ? void 0 : _root$querySelectorAl.call(root, TABLE_STRUCTURE);
+      if (!structures || structures.length === 0) return;
+      arrayForEach(structures, (structure) => {
+        arrayForEach(arraySlice(getChildNodes(structure)), (child) => {
+          const nodeType = _readNodeType(child);
+          if (!(nodeType === NODE_TYPE.text ? regExpTest(NON_WHITESPACE, child.data) : nodeType === NODE_TYPE.element && !TABLE_CONTENT[stringToLowerCase(_readNodeName(child))])) return;
+          let table = structure;
+          while (table && stringToLowerCase(_readNodeName(table)) !== "table") table = table === root ? null : getParentNode(table);
+          const tableParent = table && table !== root ? getParentNode(table) : null;
+          if (tableParent) try {
+            tableParent.insertBefore(child, table);
+          } catch (_) {
+          }
+        });
+      });
+    };
     const _scrubOwnCharacterData = function _scrubOwnCharacterData2(node) {
+      _fosterTableContent(node);
       node.normalize();
-      const doc = getOwnerDocument ? getOwnerDocument(node) : node.ownerDocument;
-      const walker = createNodeIterator.call(doc || node, node, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_CDATA_SECTION | NodeFilter.SHOW_PROCESSING_INSTRUCTION, null);
+      const walker = _createNodeIterator(node, true);
+      let previousText = null;
       let currentNode = walker.nextNode();
       while (currentNode) {
-        currentNode.data = _stripTemplateExpressions(currentNode.data);
+        let data = currentNode.data;
+        if (regExpTest(NUL, data)) {
+          data = stringReplace(data, NUL, "");
+          currentNode.data = data;
+        }
+        if (regExpTest(TMPL_MARKER, data)) {
+          data = _stripTemplateExpressions(data);
+          currentNode.data = data;
+        }
+        if (data && _readNodeType(currentNode) === NODE_TYPE.text) {
+          if (previousText) {
+            const tail = previousText.data;
+            const boundary = tail[tail.length - 1] + data[0];
+            if (regExpTest(TMPL_MARKER, boundary)) previousText.data = _stripTemplateExpressions(tail + data[0]);
+          }
+          previousText = currentNode;
+        }
         currentNode = walker.nextNode();
       }
     };
@@ -5386,21 +4911,20 @@ ${content}</tr>
       if (transformCaseFunc(realTagName) !== "form") return false;
       return typeof element.nodeName !== "string" || typeof element.textContent !== "string" || typeof element.removeChild !== "function" || element.attributes !== getAttributes(element) || typeof element.removeAttribute !== "function" || typeof element.removeAttributeNode !== "function" || typeof element.getAttributeNode !== "function" || typeof element.setAttribute !== "function" || typeof element.namespaceURI !== "string" || typeof element.insertBefore !== "function" || typeof element.hasChildNodes !== "function" || element.nodeType !== getNodeType(element) || element.childNodes !== getChildNodes(element);
     };
-    const _isDocumentFragment = function _isDocumentFragment2(value) {
-      if (!getNodeType || typeof value !== "object" || value === null) return false;
+    const _nodeTypeOf = function _nodeTypeOf2(value) {
+      if (!getNodeType || typeof value !== "object" || value === null) return null;
       try {
-        return getNodeType(value) === NODE_TYPE.documentFragment;
+        const nodeType = getNodeType(value);
+        return typeof nodeType === "number" ? nodeType : null;
       } catch (_) {
-        return false;
+        return null;
       }
     };
+    const _isDocumentFragment = function _isDocumentFragment2(value) {
+      return _nodeTypeOf(value) === NODE_TYPE.documentFragment;
+    };
     const _isNode = function _isNode2(value) {
-      if (!getNodeType || typeof value !== "object" || value === null) return false;
-      try {
-        return typeof getNodeType(value) === "number";
-      } catch (_) {
-        return false;
-      }
+      return _nodeTypeOf(value) !== null;
     };
     function _executeHooks(hooks2, currentNode, data) {
       if (hooks2.length === 0) return;
@@ -5408,11 +4932,20 @@ ${content}</tr>
         hook.call(DOMPurify, currentNode, data, CONFIG);
       });
     }
-    const _isUnsafeNode = function _isUnsafeNode2(currentNode, tagName) {
-      if (SAFE_FOR_XML && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML)) return true;
-      if (SAFE_FOR_XML && LITERAL_TEXT_ELEMENTS[tagName] && _readNodeType(currentNode) === NODE_TYPE.element && _readNamespaceURI(currentNode) === HTML_NAMESPACE && (_isNode(currentNode.firstElementChild) || typeof currentNode.textContent === "string" && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent))) return true;
-      if (currentNode.nodeType === NODE_TYPE.processingInstruction) return true;
-      if (SAFE_FOR_XML && currentNode.nodeType === NODE_TYPE.comment && regExpTest(COMMENT_MARKUP_PROBE, currentNode.data)) return true;
+    const _isMalformedElement = function _isMalformedElement2(currentNode, tagName) {
+      const isVoid = Boolean(VOID_ELEMENTS[tagName]);
+      const literal = Boolean(LITERAL_TEXT_ELEMENTS[tagName]);
+      if (!isVoid && !literal && !ESCAPABLE_TEXT_ELEMENTS[tagName]) return false;
+      if (_readNamespaceURI(currentNode) !== HTML_NAMESPACE) return false;
+      if (isVoid) return currentNode.hasChildNodes();
+      if (_isNode(currentNode.firstElementChild)) return true;
+      return literal && typeof currentNode.textContent === "string" && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent);
+    };
+    const _isUnsafeNode = function _isUnsafeNode2(currentNode, tagName, nodeType, root) {
+      if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && !(tagName === "body" && getParentNode(currentNode) === root) && currentNode.hasChildNodes() && !_isNode(currentNode.firstElementChild) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.textContent) && regExpTest(ELEMENT_MARKUP_PROBE, currentNode.innerHTML)) return true;
+      if (SAFE_FOR_XML && nodeType === NODE_TYPE.element && _isMalformedElement(currentNode, tagName)) return true;
+      if (nodeType === NODE_TYPE.processingInstruction) return true;
+      if (SAFE_FOR_XML && nodeType === NODE_TYPE.comment && regExpTest(COMMENT_UNSAFE, currentNode.data)) return true;
       return false;
     };
     const _matchesNameCheck = function _matchesNameCheck2(check, name) {
@@ -5428,12 +4961,9 @@ ${content}</tr>
       if (KEEP_CONTENT && !FORBID_CONTENTS[tagName] && !FORBID_CONTENTS[stringToLowerCase(tagName)]) {
         const parentNode = getParentNode(currentNode);
         const childNodes = getChildNodes(currentNode);
-        if (childNodes && parentNode) {
+        if (childNodes && parentNode && currentNode !== root) {
           const childCount = childNodes.length;
-          for (let i = childCount - 1; i >= 0; --i) {
-            const hoisted = currentNode === root ? cloneNode(childNodes[i], true) : childNodes[i];
-            parentNode.insertBefore(hoisted, getNextSibling(currentNode));
-          }
+          for (let i2 = childCount - 1; i2 >= 0; --i2) parentNode.insertBefore(childNodes[i2], getNextSibling(currentNode));
         }
       }
       _forceRemove(currentNode);
@@ -5441,11 +4971,12 @@ ${content}</tr>
     };
     const _forkSharedAllowlist = function _forkSharedAllowlist2(hookList, set, defaultSet, setConfigSet) {
       if (hookList.length === 0) return set;
-      return set === defaultSet || set === setConfigSet ? clone(set) : set;
+      return set === defaultSet || set === setConfigSet ? cloneSet(set) : set;
     };
     const _handleHookDetachedNode = function _handleHookDetachedNode2(currentNode, root) {
       if (currentNode === root || getParentNode(currentNode) !== null) return false;
       if (IN_PLACE) _neutralizeSubtree(currentNode);
+      _unmarkVisited(currentNode);
       return true;
     };
     const _sanitizeElements = function _sanitizeElements2(currentNode, root) {
@@ -5457,25 +4988,19 @@ ${content}</tr>
         return true;
       }
       const tagName = transformCaseFunc(_readNodeName(currentNode));
+      const nodeType = _readNodeType(currentNode);
       ALLOWED_TAGS = _forkSharedAllowlist(hooks.uponSanitizeElement, ALLOWED_TAGS, DEFAULT_ALLOWED_TAGS, SET_CONFIG_ALLOWED_TAGS);
       _executeHooks(hooks.uponSanitizeElement, currentNode, {
         tagName,
         allowedTags: ALLOWED_TAGS
       });
       if (_handleHookDetachedNode(currentNode, root)) return true;
-      if (_isUnsafeNode(currentNode, tagName)) {
+      if (_isUnsafeNode(currentNode, tagName, nodeType, root)) {
         _forceRemove(currentNode);
         return true;
       }
-      if (FORBID_TAGS[tagName] || !(EXTRA_ELEMENT_HANDLING.tagCheck instanceof Function && EXTRA_ELEMENT_HANDLING.tagCheck(tagName)) && !ALLOWED_TAGS[tagName]) {
-        const removed = _sanitizeDisallowedNode(currentNode, tagName, root);
-        if (removed === false) {
-          _executeHooks(hooks.afterSanitizeElements, currentNode, null);
-          if (_handleHookDetachedNode(currentNode, root)) return true;
-        }
-        return removed;
-      }
-      if (_readNodeType(currentNode) === NODE_TYPE.element && !_checkValidNamespace(currentNode)) {
+      if ((FORBID_TAGS[tagName] || !(EXTRA_ELEMENT_HANDLING.tagCheck instanceof Function && EXTRA_ELEMENT_HANDLING.tagCheck(tagName)) && !ALLOWED_TAGS[tagName]) && _sanitizeDisallowedNode(currentNode, tagName, root)) return true;
+      if (nodeType === NODE_TYPE.element && !_checkValidNamespace(currentNode)) {
         _forceRemove(currentNode);
         return true;
       }
@@ -5483,9 +5008,10 @@ ${content}</tr>
         _forceRemove(currentNode);
         return true;
       }
-      if (SAFE_FOR_TEMPLATES && currentNode.nodeType === NODE_TYPE.text) {
-        const content = _stripTemplateExpressions(currentNode.textContent);
-        if (currentNode.textContent !== content) {
+      if (SAFE_FOR_TEMPLATES && nodeType === NODE_TYPE.text) {
+        const text3 = currentNode.textContent;
+        const content = _stripTemplateExpressions(text3);
+        if (text3 !== content) {
           arrayPush(DOMPurify.removed, { element: currentNode.cloneNode() });
           currentNode.textContent = content;
         }
@@ -5502,9 +5028,10 @@ ${content}</tr>
       if (ALLOW_ARIA_ATTR && regExpTest(ARIA_ATTR$1, lcName)) return true;
       if (!nameIsPermitted) return _isBasicCustomElement(lcTag) && _matchesNameCheck(CUSTOM_ELEMENT_HANDLING.tagNameCheck, lcTag) && _matchesNameCheck(CUSTOM_ELEMENT_HANDLING.attributeNameCheck, lcName, lcTag) || lcName === "is" && CUSTOM_ELEMENT_HANDLING.allowCustomizedBuiltInElements && _matchesNameCheck(CUSTOM_ELEMENT_HANDLING.tagNameCheck, value);
       if (URI_SAFE_ATTRIBUTES[lcName]) return true;
-      if (regExpTest(IS_ALLOWED_URI$1, stringReplace(value, ATTR_WHITESPACE$1, ""))) return true;
+      const compactValue = stringReplace(value, ATTR_WHITESPACE$1, "");
+      if (regExpTest(IS_ALLOWED_URI$1, compactValue)) return true;
       if ((lcName === "src" || lcName === "xlink:href" || lcName === "href") && lcTag !== "script" && stringIndexOf(value, "data:") === 0 && DATA_URI_TAGS[lcTag]) return true;
-      if (ALLOW_UNKNOWN_PROTOCOLS && !regExpTest(IS_SCRIPT_OR_DATA$1, stringReplace(value, ATTR_WHITESPACE$1, ""))) return true;
+      if (ALLOW_UNKNOWN_PROTOCOLS && !regExpTest(IS_SCRIPT_OR_DATA$1, compactValue)) return true;
       return !value;
     };
     const RESERVED_CUSTOM_ELEMENT_NAMES = addToSet({}, [
@@ -5544,13 +5071,13 @@ ${content}</tr>
       }
     };
     const _isUnsafeAttributeValue = function _isUnsafeAttributeValue2(name, value) {
-      if (SAFE_FOR_XML && regExpTest(/((--!?|])>)|<\/(style|script|title|xmp|textarea|noscript|iframe|noembed|noframes)/i, value)) return true;
-      return stringToLowerCase(name) === "attributename" && stringMatch(value, "href") !== null;
+      if (SAFE_FOR_XML && regExpTest(ATTR_VALUE_BREAKOUT, value)) return true;
+      return stringToLowerCase(name) === "attributename" && stringIndexOf(value, "href") !== -1;
     };
     const _sanitizeAttributes = function _sanitizeAttributes2(currentNode, root) {
       _executeHooks(hooks.beforeSanitizeAttributes, currentNode, null);
       if (_handleHookDetachedNode(currentNode, root)) return;
-      const attributes = currentNode.attributes;
+      const attributes = _readAttributes(currentNode);
       if (!attributes || _isClobbered(currentNode)) return;
       ALLOWED_ATTR = _forkSharedAllowlist(hooks.uponSanitizeAttribute, ALLOWED_ATTR, DEFAULT_ALLOWED_ATTR, SET_CONFIG_ALLOWED_ATTR);
       const hookEvent = {
@@ -5560,10 +5087,11 @@ ${content}</tr>
         allowedAttributes: ALLOWED_ATTR,
         forceKeepAttr: void 0
       };
-      let l = attributes.length;
-      const lcTag = transformCaseFunc(currentNode.nodeName);
-      while (l--) {
-        const attr = attributes[l];
+      let l3 = attributes.length;
+      const lcTag = transformCaseFunc(_readNodeName(currentNode));
+      while (l3--) {
+        const attr = attributes[l3];
+        if (!attr) continue;
         const name = attr.name, namespaceURI = attr.namespaceURI, attrValue = attr.value;
         const lcName = transformCaseFunc(name);
         const initValue = attrValue;
@@ -5606,15 +5134,18 @@ ${content}</tr>
       _executeHooks(hooks.afterSanitizeAttributes, currentNode, null);
       _handleHookDetachedNode(currentNode, root);
     };
+    const _sanitizeNode = function _sanitizeNode2(node, root) {
+      _sanitizeElements(node, root);
+      _sanitizeAttributes(node, root);
+      if (_isDocumentFragment(node.content)) _sanitizeShadowDOM2(node.content);
+    };
     const _sanitizeShadowDOM2 = function _sanitizeShadowDOM(fragment) {
       let shadowNode = null;
       const shadowIterator = _createNodeIterator(fragment);
       _executeHooks(hooks.beforeSanitizeShadowDOM, fragment, null);
       while (shadowNode = shadowIterator.nextNode()) {
         _executeHooks(hooks.uponSanitizeShadowNode, shadowNode, null);
-        _sanitizeElements(shadowNode, fragment);
-        _sanitizeAttributes(shadowNode, fragment);
-        if (_isDocumentFragment(shadowNode.content)) _sanitizeShadowDOM2(shadowNode.content);
+        _sanitizeNode(shadowNode, fragment);
         if (_readNodeType(shadowNode) === NODE_TYPE.element) {
           const innerSr = getShadowRoot(shadowNode);
           if (_isDocumentFragment(innerSr)) {
@@ -5640,8 +5171,8 @@ ${content}</tr>
         const node = item.node;
         const isElement = _readNodeType(node) === NODE_TYPE.element;
         const childNodes = getChildNodes(node);
-        if (childNodes) for (let i = childNodes.length - 1; i >= 0; --i) stack.push({
-          node: childNodes[i],
+        if (childNodes) for (let i2 = childNodes.length - 1; i2 >= 0; --i2) stack.push({
+          node: childNodes[i2],
           shadow: null
         });
         if (isElement) {
@@ -5666,7 +5197,7 @@ ${content}</tr>
         }
       }
     };
-    DOMPurify.sanitize = function(dirty) {
+    const _sanitize = function _sanitize2(dirty) {
       let cfg = arguments.length > 1 && arguments[1] !== void 0 ? arguments[1] : {};
       let body = null;
       let importedNode = null;
@@ -5683,59 +5214,65 @@ ${content}</tr>
         ALLOWED_TAGS = SET_CONFIG_ALLOWED_TAGS;
         ALLOWED_ATTR = SET_CONFIG_ALLOWED_ATTR;
       } else _parseConfig(cfg);
-      if (hooks.uponSanitizeElement.length > 0 || hooks.uponSanitizeAttribute.length > 0) ALLOWED_TAGS = clone(ALLOWED_TAGS);
-      if (hooks.uponSanitizeAttribute.length > 0) ALLOWED_ATTR = clone(ALLOWED_ATTR);
+      ACTIVE_CONFIG = CONFIG;
       DOMPurify.removed = [];
       const inPlace = IN_PLACE && typeof dirty !== "string" && _isNode(dirty);
       let inPlaceNodes = [];
       const outerVisited = IN_PLACE_VISITED;
+      const outerReturns = IN_PLACE_RETURNS;
       if (inPlace) {
         _neutralizePatchLinkage(dirty);
-        const nn = _readNodeName(dirty);
-        if (typeof nn === "string") {
-          const tagName = transformCaseFunc(nn);
+        inPlaceNodes = _collectLiveNodes(dirty);
+        const nn2 = _readNodeName(dirty);
+        if (typeof nn2 === "string") {
+          const tagName = transformCaseFunc(nn2);
           if (!ALLOWED_TAGS[tagName] || FORBID_TAGS[tagName]) {
-            _neutralizeRoot(dirty);
+            _failClosed(dirty, inPlaceNodes);
             throw typeErrorCreate("root node is forbidden and cannot be sanitized in-place");
           }
         }
         if (_isClobbered(dirty)) {
-          _neutralizeRoot(dirty);
+          _failClosed(dirty, inPlaceNodes);
           throw typeErrorCreate("root node is clobbered and cannot be sanitized in-place");
         }
-        inPlaceNodes = _collectLiveNodes(dirty);
         IN_PLACE_VISITED = setCreate();
+        IN_PLACE_RETURNS = mapCreate();
       } else if (_isNode(dirty)) {
         body = _initDocument("<!---->");
-        importedNode = body.ownerDocument.importNode(dirty, true);
-        if (importedNode.nodeType === NODE_TYPE.element && importedNode.nodeName === "BODY") body = importedNode;
-        else if (importedNode.nodeName === "HTML") body = importedNode;
-        else body.appendChild(importedNode);
+        const scratchDocument = body.ownerDocument;
+        importedNode = scratchDocument.importNode(dirty, true);
+        const isHtmlElement = importedNode.nodeType === NODE_TYPE.element && _readNamespaceURI(importedNode) === HTML_NAMESPACE;
+        if (isHtmlElement && scratchDocument.body && importedNode.nodeName === "BODY") {
+          scratchDocument.documentElement.replaceChild(importedNode, scratchDocument.body);
+          body = importedNode;
+        } else if (isHtmlElement && importedNode.nodeName === "HTML") {
+          scratchDocument.replaceChild(importedNode, scratchDocument.documentElement);
+          body = importedNode;
+        } else body.appendChild(importedNode);
         _sanitizeAttachedShadowRoots(body);
       } else {
-        if (!RETURN_DOM && !SAFE_FOR_TEMPLATES && !WHOLE_DOCUMENT && dirty.indexOf("<") === -1) return trustedTypesPolicy && RETURN_TRUSTED_TYPE ? _createTrustedHTML(dirty) : dirty;
+        if (!RETURN_DOM && !SAFE_FOR_TEMPLATES && !WHOLE_DOCUMENT && dirty.indexOf("<") === -1) return _signOutput(dirty);
         body = _initDocument(dirty);
         if (!body) return RETURN_DOM ? null : RETURN_TRUSTED_TYPE ? emptyHTML : "";
       }
       if (body && FORCE_BODY) _forceRemove(body.firstChild);
       const walkRoot = inPlace ? dirty : body;
+      let mirrorObserver = null;
       try {
-        if (inPlace) _sanitizeAttachedShadowRoots(dirty);
-        const nodeIterator = _createNodeIterator(walkRoot);
-        while (currentNode = nodeIterator.nextNode()) {
-          _sanitizeElements(currentNode, walkRoot);
-          _sanitizeAttributes(currentNode, walkRoot);
-          if (_isDocumentFragment(currentNode.content)) _sanitizeShadowDOM2(currentNode.content);
+        if (inPlace) {
+          mirrorObserver = _observeMirrorTargets(inPlaceNodes);
+          _sanitizeAttachedShadowRoots(dirty);
         }
+        const nodeIterator = _createNodeIterator(walkRoot);
+        while (currentNode = nodeIterator.nextNode()) _sanitizeNode(currentNode, walkRoot);
         if (inPlace) _sanitizeUnvisitedNodes(dirty, inPlaceNodes);
       } catch (error) {
-        if (inPlace) {
-          _neutralizeRoot(dirty);
-          _neutralizeDiscarded(dirty, inPlaceNodes);
-        }
+        if (inPlace) _failClosed(dirty, inPlaceNodes);
         throw error;
       } finally {
+        if (mirrorObserver) _neutralizeMirrorCopies(mirrorObserver);
         IN_PLACE_VISITED = outerVisited;
+        IN_PLACE_RETURNS = outerReturns;
       }
       if (inPlace) {
         if (_neutralizeDiscarded(dirty, inPlaceNodes)) throw typeErrorCreate("a node selected for removal could not be safely returned; refusing to sanitize in place");
@@ -5751,10 +5288,29 @@ ${content}</tr>
         if (ALLOWED_ATTR.shadowroot || ALLOWED_ATTR.shadowrootmode) returnNode = importNode.call(originalDocument, returnNode, true);
         return returnNode;
       }
+      if (SAFE_FOR_TEMPLATES) _scrubOwnCharacterData(body);
       let serializedHTML = WHOLE_DOCUMENT ? body.outerHTML : body.innerHTML;
       if (WHOLE_DOCUMENT && ALLOWED_TAGS["!doctype"] && body.ownerDocument && body.ownerDocument.doctype && body.ownerDocument.doctype.name && regExpTest(DOCTYPE_NAME, body.ownerDocument.doctype.name)) serializedHTML = "<!DOCTYPE " + body.ownerDocument.doctype.name + ">\n" + serializedHTML;
-      if (SAFE_FOR_TEMPLATES) serializedHTML = _stripTemplateExpressions(serializedHTML);
-      return trustedTypesPolicy && RETURN_TRUSTED_TYPE ? _createTrustedHTML(serializedHTML) : serializedHTML;
+      return _signOutput(serializedHTML);
+    };
+    DOMPurify.sanitize = function(dirty) {
+      let cfg = arguments.length > 1 && arguments[1] !== void 0 ? arguments[1] : {};
+      const outerConfig = ACTIVE_CONFIG;
+      const outerTags = ALLOWED_TAGS;
+      const outerAttr = ALLOWED_ATTR;
+      const outerRemoved = DOMPurify.removed;
+      ACTIVE_CONFIG = null;
+      try {
+        return _sanitize(dirty, cfg);
+      } finally {
+        ACTIVE_CONFIG = outerConfig;
+        if (outerConfig) {
+          if (!SET_CONFIG) _parseConfig(outerConfig);
+          ALLOWED_TAGS = outerTags;
+          ALLOWED_ATTR = outerAttr;
+          DOMPurify.removed = outerRemoved;
+        }
+      }
     };
     DOMPurify.setConfig = function() {
       let cfg = arguments.length > 0 && arguments[0] !== void 0 ? arguments[0] : {};
@@ -5802,7 +5358,7 @@ ${content}</tr>
   }
   var purify_default = createDOMPurify();
 
-  // Learn/node_modules/.pnpm/katex@0.19.0/node_modules/katex/dist/katex.mjs
+  // Learn/node_modules/.pnpm/katex@0.19.1/node_modules/katex/dist/katex.mjs
   var ParseError = class _ParseError extends Error {
     // The underlying error message without any context added.
     constructor(message, token) {
@@ -5857,7 +5413,7 @@ ${content}</tr>
     "'": "&#x27;"
   };
   var ESCAPE_REGEX = /[&><"']/g;
-  var escape2 = (text3) => String(text3).replace(ESCAPE_REGEX, (match) => ESCAPE_LOOKUP[match]);
+  var escape = (text3) => String(text3).replace(ESCAPE_REGEX, (match) => ESCAPE_LOOKUP[match]);
   var getBaseElem = (group) => {
     if (group.type === "ordgroup") {
       if (group.body.length === 1) {
@@ -5880,17 +5436,17 @@ ${content}</tr>
   var characterNodesTypes = /* @__PURE__ */ new Set(["mathord", "textord", "atom"]);
   var isCharacterBox = (group) => characterNodesTypes.has(getBaseElem(group).type);
   var protocolFromUrl = (url) => {
-    var protocol2 = /^[\x00-\x20]*([^\\/#?]*?)(:|&#0*58|&#x0*3a|&colon)/i.exec(url);
-    if (!protocol2) {
+    var protocol = /^[\x00-\x20]*([^\\/#?]*?)(:|&#0*58|&#x0*3a|&colon)/i.exec(url);
+    if (!protocol) {
       return "_relative";
     }
-    if (protocol2[2] !== ":") {
+    if (protocol[2] !== ":") {
       return null;
     }
-    if (!/^[a-zA-Z][a-zA-Z0-9+\-.]*$/.test(protocol2[1])) {
+    if (!/^[a-zA-Z][a-zA-Z0-9+\-.]*$/.test(protocol[1])) {
       return null;
     }
-    return protocol2[1].toLowerCase();
+    return protocol[1].toLowerCase();
   };
   var SETTINGS_SCHEMA = {
     displayMode: {
@@ -6006,15 +5562,15 @@ ${content}</tr>
     var type = Array.isArray(schema.type) ? schema.type[0] : schema.type;
     return getImplicitDefault(type);
   }
-  function applySetting(target, prop, options2, schema) {
-    var optionValue = Object.prototype.hasOwnProperty.call(options2, prop) ? options2[prop] : void 0;
+  function applySetting(target, prop, options, schema) {
+    var optionValue = Object.prototype.hasOwnProperty.call(options, prop) ? options[prop] : void 0;
     var processor = Object.prototype.hasOwnProperty.call(schema, "processor") ? schema.processor : void 0;
     target[prop] = optionValue !== void 0 ? processor ? processor(optionValue) : optionValue : getDefaultValue(schema);
   }
   var Settings = class {
-    constructor(options2) {
-      if (options2 === void 0) {
-        options2 = {};
+    constructor(options) {
+      if (options === void 0) {
+        options = {};
       }
       this.displayMode = void 0;
       this.output = void 0;
@@ -6030,11 +5586,11 @@ ${content}</tr>
       this.maxSize = void 0;
       this.maxExpand = void 0;
       this.globalGroup = void 0;
-      options2 = options2 || {};
+      options = options || {};
       for (var prop of Object.keys(SETTINGS_SCHEMA)) {
         var schema = SETTINGS_SCHEMA[prop];
         if (schema) {
-          applySetting(this, prop, options2, schema);
+          applySetting(this, prop, options, schema);
         }
       }
     }
@@ -6048,11 +5604,11 @@ ${content}</tr>
      */
     isTrusted(context) {
       if ("url" in context && context.url && !context.protocol) {
-        var protocol2 = protocolFromUrl(context.url);
-        if (protocol2 == null) {
+        var protocol = protocolFromUrl(context.url);
+        if (protocol == null) {
           return false;
         }
-        context.protocol = protocol2;
+        context.protocol = protocol;
       }
       var trust = typeof this.trust === "function" ? this.trust(context) : this.trust;
       return Boolean(trust);
@@ -6117,21 +5673,21 @@ ${content}</tr>
   var Dc = 1;
   var T = 2;
   var Tc = 3;
-  var S = 4;
+  var S2 = 4;
   var Sc = 5;
   var SS = 6;
   var SSc = 7;
-  var styles = [new Style(D, 0, false), new Style(Dc, 0, true), new Style(T, 1, false), new Style(Tc, 1, true), new Style(S, 2, false), new Style(Sc, 2, true), new Style(SS, 3, false), new Style(SSc, 3, true)];
-  var sup = [S, Sc, S, Sc, SS, SSc, SS, SSc];
+  var styles = [new Style(D, 0, false), new Style(Dc, 0, true), new Style(T, 1, false), new Style(Tc, 1, true), new Style(S2, 2, false), new Style(Sc, 2, true), new Style(SS, 3, false), new Style(SSc, 3, true)];
+  var sup = [S2, Sc, S2, Sc, SS, SSc, SS, SSc];
   var sub = [Sc, Sc, Sc, Sc, SSc, SSc, SSc, SSc];
-  var fracNum = [T, Tc, S, Sc, SS, SSc, SS, SSc];
+  var fracNum = [T, Tc, S2, Sc, SS, SSc, SS, SSc];
   var fracDen = [Tc, Tc, Sc, Sc, SSc, SSc, SSc, SSc];
   var cramp = [Dc, Dc, Tc, Tc, Sc, Sc, SSc, SSc];
   var text$1 = [D, Dc, T, Tc, T, Tc, T, Tc];
   var Style$1 = {
     DISPLAY: styles[D],
     TEXT: styles[T],
-    SCRIPT: styles[S],
+    SCRIPT: styles[S2],
     SCRIPTSCRIPT: styles[SS]
   };
   var scriptData = [{
@@ -6194,11 +5750,11 @@ ${content}</tr>
     blocks: [[44032, 55215]]
   }];
   function scriptFromCodepoint(codepoint) {
-    for (var i = 0; i < scriptData.length; i++) {
-      var script2 = scriptData[i];
-      for (var _i = 0; _i < script2.blocks.length; _i++) {
-        var block2 = script2.blocks[_i];
-        if (codepoint >= block2[0] && codepoint <= block2[1]) {
+    for (var i2 = 0; i2 < scriptData.length; i2++) {
+      var script2 = scriptData[i2];
+      for (var _i6 = 0; _i6 < script2.blocks.length; _i6++) {
+        var block = script2.blocks[_i6];
+        if (codepoint >= block[0] && codepoint <= block[1]) {
           return script2.name;
         }
       }
@@ -6206,10 +5762,10 @@ ${content}</tr>
     return null;
   }
   var allBlocks = [];
-  scriptData.forEach((s) => s.blocks.forEach((b) => allBlocks.push(...b)));
+  scriptData.forEach((s) => s.blocks.forEach((b2) => allBlocks.push(...b2)));
   function supportedCodepoint(codepoint) {
-    for (var i = 0; i < allBlocks.length; i += 2) {
-      if (codepoint >= allBlocks[i] && codepoint <= allBlocks[i + 1]) {
+    for (var i2 = 0; i2 < allBlocks.length; i2 += 2) {
+      if (codepoint >= allBlocks[i2] && codepoint <= allBlocks[i2 + 1]) {
         return true;
       }
     }
@@ -6232,9 +5788,9 @@ ${content}</tr>
   var sqrtSize4 = function sqrtSize42(extraVinculum, hLinePad2) {
     return "M473," + (2713 + extraVinculum + hLinePad2) + "\nc339.3,-1799.3,509.3,-2700,510,-2702 l" + extraVinculum / 5.298 + " -" + extraVinculum + "\nc3.3,-7.3,9.3,-11,18,-11 H400000v" + (40 + extraVinculum) + "H1017.7\ns-90.5,478,-276.2,1466c-185.7,988,-279.5,1483,-281.5,1485c-2,6,-10,9,-24,9\nc-8,0,-12,-0.7,-12,-2c0,-1.3,-5.3,-32,-16,-92c-50.7,-293.3,-119.7,-693.3,-207,-1200\nc0,-1.3,-5.3,8.7,-16,30c-10.7,21.3,-21.3,42.7,-32,64s-16,33,-16,33s-26,-26,-26,-26\ns76,-153,76,-153s77,-151,77,-151c0.7,0.7,35.7,202,105,604c67.3,400.7,102,602.7,104,\n606zM" + (1001 + extraVinculum) + " " + hLinePad2 + "h400000v" + (40 + extraVinculum) + "H1017.7z";
   };
-  var phasePath = function phasePath2(y) {
-    var x = y / 2;
-    return "M400000 " + y + " H0 L" + x + " 0 l65 45 L145 " + (y - 80) + " H400000z";
+  var phasePath = function phasePath2(y2) {
+    var x = y2 / 2;
+    return "M400000 " + y2 + " H0 L" + x + " 0 l65 45 L145 " + (y2 - 80) + " H400000z";
   };
   var sqrtTall = function sqrtTall2(extraVinculum, hLinePad2, viewBoxHeight) {
     var vertSegment = viewBoxHeight - 54 - hLinePad2 - extraVinculum;
@@ -6421,16 +5977,16 @@ ${content}</tr>
     /** Convert the fragment into a node. */
     toNode() {
       var frag = document.createDocumentFragment();
-      for (var i = 0; i < this.children.length; i++) {
-        frag.appendChild(this.children[i].toNode());
+      for (var i2 = 0; i2 < this.children.length; i2++) {
+        frag.appendChild(this.children[i2].toNode());
       }
       return frag;
     }
     /** Convert the fragment into HTML markup. */
     toMarkup() {
       var markup = "";
-      for (var i = 0; i < this.children.length; i++) {
-        markup += this.children[i].toMarkup();
+      for (var i2 = 0; i2 < this.children.length; i2++) {
+        markup += this.children[i2].toMarkup();
       }
       return markup;
     }
@@ -6487,18 +6043,18 @@ ${content}</tr>
     }
     return unit in ptPerUnit || unit in relativeUnit || unit === "ex";
   };
-  var calculateSize = function calculateSize2(sizeValue, options2) {
+  var calculateSize = function calculateSize2(sizeValue, options) {
     var scale;
     if (sizeValue.unit in ptPerUnit) {
-      scale = ptPerUnit[sizeValue.unit] / options2.fontMetrics().ptPerEm / options2.sizeMultiplier;
+      scale = ptPerUnit[sizeValue.unit] / options.fontMetrics().ptPerEm / options.sizeMultiplier;
     } else if (sizeValue.unit === "mu") {
-      scale = options2.fontMetrics().cssEmPerMu;
+      scale = options.fontMetrics().cssEmPerMu;
     } else {
       var unitOptions;
-      if (options2.style.isTight()) {
-        unitOptions = options2.havingStyle(options2.style.text());
+      if (options.style.isTight()) {
+        unitOptions = options.havingStyle(options.style.text());
       } else {
-        unitOptions = options2;
+        unitOptions = options;
       }
       if (sizeValue.unit === "ex") {
         scale = unitOptions.fontMetrics().xHeight;
@@ -6507,11 +6063,11 @@ ${content}</tr>
       } else {
         throw new ParseError("Invalid unit: '" + sizeValue.unit + "'");
       }
-      if (unitOptions !== options2) {
-        scale *= unitOptions.sizeMultiplier / options2.sizeMultiplier;
+      if (unitOptions !== options) {
+        scale *= unitOptions.sizeMultiplier / options.sizeMultiplier;
       }
     }
-    return Math.min(sizeValue.number * scale, options2.maxSize);
+    return Math.min(sizeValue.number * scale, options.maxSize);
   };
   var makeEm = function makeEm2(n) {
     return +n.toFixed(4) + "em";
@@ -6529,18 +6085,18 @@ ${content}</tr>
     }
     return styles2;
   };
-  var initNode = function initNode2(classes, options2, style) {
+  var initNode = function initNode2(classes, options, style) {
     this.classes = classes || [];
     this.attributes = {};
     this.height = 0;
     this.depth = 0;
     this.maxFontSize = 0;
     this.style = style || {};
-    if (options2) {
-      if (options2.style.isTight()) {
+    if (options) {
+      if (options.style.isTight()) {
         this.classes.push("mtight");
       }
-      var color = options2.getColor();
+      var color = options.getColor();
       if (color) {
         this.style.color = color;
       }
@@ -6553,8 +6109,8 @@ ${content}</tr>
     for (var attr of Object.keys(this.attributes)) {
       node.setAttribute(attr, this.attributes[attr]);
     }
-    for (var i = 0; i < this.children.length; i++) {
-      node.appendChild(this.children[i].toNode());
+    for (var i2 = 0; i2 < this.children.length; i2++) {
+      node.appendChild(this.children[i2].toNode());
     }
     return node;
   };
@@ -6562,27 +6118,27 @@ ${content}</tr>
   var toMarkup = function toMarkup2(tagName) {
     var markup = "<" + tagName;
     if (this.classes.length) {
-      markup += ' class="' + escape2(createClass(this.classes)) + '"';
+      markup += ' class="' + escape(createClass(this.classes)) + '"';
     }
     var styles2 = cssStyleToString(this.style);
     if (styles2) {
-      markup += ' style="' + escape2(styles2) + '"';
+      markup += ' style="' + escape(styles2) + '"';
     }
     for (var attr of Object.keys(this.attributes)) {
       if (invalidAttributeNameRegex.test(attr)) {
         throw new ParseError("Invalid attribute name '" + attr + "'");
       }
-      markup += " " + attr + '="' + escape2(this.attributes[attr]) + '"';
+      markup += " " + attr + '="' + escape(this.attributes[attr]) + '"';
     }
     markup += ">";
-    for (var i = 0; i < this.children.length; i++) {
-      markup += this.children[i].toMarkup();
+    for (var i2 = 0; i2 < this.children.length; i2++) {
+      markup += this.children[i2].toMarkup();
     }
     markup += "</" + tagName + ">";
     return markup;
   };
   var Span = class {
-    constructor(classes, children, options2, style) {
+    constructor(classes, children, options, style) {
       this.children = void 0;
       this.attributes = void 0;
       this.classes = void 0;
@@ -6592,7 +6148,7 @@ ${content}</tr>
       this.maxFontSize = void 0;
       this.style = void 0;
       this.italic = void 0;
-      initNode.call(this, classes, options2, style);
+      initNode.call(this, classes, options, style);
       this.children = children || [];
     }
     /**
@@ -6614,7 +6170,7 @@ ${content}</tr>
     }
   };
   var Anchor = class {
-    constructor(href, classes, children, options2) {
+    constructor(href, classes, children, options) {
       this.children = void 0;
       this.attributes = void 0;
       this.classes = void 0;
@@ -6622,7 +6178,7 @@ ${content}</tr>
       this.depth = void 0;
       this.maxFontSize = void 0;
       this.style = void 0;
-      initNode.call(this, classes, options2);
+      initNode.call(this, classes, options);
       this.children = children || [];
       this.setAttribute("href", href);
     }
@@ -6668,10 +6224,10 @@ ${content}</tr>
       return node;
     }
     toMarkup() {
-      var markup = '<img src="' + escape2(this.src) + '"' + (' alt="' + escape2(this.alt) + '"');
+      var markup = '<img src="' + escape(this.src) + '"' + (' alt="' + escape(this.alt) + '"');
       var styles2 = cssStyleToString(this.style);
       if (styles2) {
-        markup += ' style="' + escape2(styles2) + '"';
+        markup += ' style="' + escape(styles2) + '"';
       }
       markup += "'/>";
       return markup;
@@ -6750,7 +6306,7 @@ ${content}</tr>
       if (this.classes.length) {
         needsSpan = true;
         markup += ' class="';
-        markup += escape2(createClass(this.classes));
+        markup += escape(createClass(this.classes));
         markup += '"';
       }
       var styles2 = "";
@@ -6760,9 +6316,9 @@ ${content}</tr>
       styles2 += cssStyleToString(this.style);
       if (styles2) {
         needsSpan = true;
-        markup += ' style="' + escape2(styles2) + '"';
+        markup += ' style="' + escape(styles2) + '"';
       }
-      var escaped = escape2(this.text);
+      var escaped = escape(this.text);
       if (needsSpan) {
         markup += ">";
         markup += escaped;
@@ -6786,19 +6342,19 @@ ${content}</tr>
       for (var attr of Object.keys(this.attributes)) {
         node.setAttribute(attr, this.attributes[attr]);
       }
-      for (var i = 0; i < this.children.length; i++) {
-        node.appendChild(this.children[i].toNode());
+      for (var i2 = 0; i2 < this.children.length; i2++) {
+        node.appendChild(this.children[i2].toNode());
       }
       return node;
     }
     toMarkup() {
       var markup = '<svg xmlns="http://www.w3.org/2000/svg"';
       for (var attr of Object.keys(this.attributes)) {
-        markup += " " + attr + '="' + escape2(this.attributes[attr]) + '"';
+        markup += " " + attr + '="' + escape(this.attributes[attr]) + '"';
       }
       markup += ">";
-      for (var i = 0; i < this.children.length; i++) {
-        markup += this.children[i].toMarkup();
+      for (var i2 = 0; i2 < this.children.length; i2++) {
+        markup += this.children[i2].toMarkup();
       }
       markup += "</svg>";
       return markup;
@@ -6823,9 +6379,9 @@ ${content}</tr>
     }
     toMarkup() {
       if (this.alternate) {
-        return '<path d="' + escape2(this.alternate) + '"/>';
+        return '<path d="' + escape(this.alternate) + '"/>';
       } else {
-        return '<path d="' + escape2(path[this.pathName]) + '"/>';
+        return '<path d="' + escape(path[this.pathName]) + '"/>';
       }
     }
   };
@@ -6845,7 +6401,7 @@ ${content}</tr>
     toMarkup() {
       var markup = "<line";
       for (var attr of Object.keys(this.attributes)) {
-        markup += " " + attr + '="' + escape2(this.attributes[attr]) + '"';
+        markup += " " + attr + '="' + escape(this.attributes[attr]) + '"';
       }
       markup += "/>";
       return markup;
@@ -9105,14 +8661,14 @@ ${content}</tr>
     if (!fontMetricsData[font]) {
       throw new Error("Font metrics not found for font: " + font + ".");
     }
-    var ch = character.charCodeAt(0);
-    var metrics = fontMetricsData[font][ch];
+    var ch2 = character.charCodeAt(0);
+    var metrics = fontMetricsData[font][ch2];
     if (!metrics && character[0] in extraCharacterMap) {
-      ch = extraCharacterMap[character[0]].charCodeAt(0);
-      metrics = fontMetricsData[font][ch];
+      ch2 = extraCharacterMap[character[0]].charCodeAt(0);
+      metrics = fontMetricsData[font][ch2];
     }
     if (!metrics && mode === "text") {
-      if (supportedCodepoint(ch)) {
+      if (supportedCodepoint(ch2)) {
         metrics = fontMetricsData[font][77];
       }
     }
@@ -10003,11 +9559,11 @@ ${content}</tr>
     var L = wideChar2.charCodeAt(1);
     var codePoint = (H - 55296) * 1024 + (L - 56320) + 65536;
     if (119808 <= codePoint && codePoint < 120484) {
-      var i = Math.floor((codePoint - 119808) / 26);
-      return wideLatinLetterData[i];
+      var i2 = Math.floor((codePoint - 119808) / 26);
+      return wideLatinLetterData[i2];
     } else if (120782 <= codePoint && codePoint <= 120831) {
-      var _i = Math.floor((codePoint - 120782) / 10);
-      return wideNumeralData[_i];
+      var _i6 = Math.floor((codePoint - 120782) / 10);
+      return wideNumeralData[_i6];
     } else if (codePoint === 120485 || codePoint === 120486) {
       return wideLatinLetterData[0];
     } else if (120486 < codePoint && codePoint < 120782) {
@@ -10065,46 +9621,46 @@ ${content}</tr>
       metrics: getCharacterMetrics(value, fontName, mode)
     };
   };
-  var makeSymbol = function makeSymbol2(value, fontName, mode, options2, classes) {
+  var makeSymbol = function makeSymbol2(value, fontName, mode, options, classes) {
     var lookup = lookupSymbol(value, fontName, mode);
     var metrics = lookup.metrics;
     value = lookup.value;
     var symbolNode;
     if (metrics) {
       var italic2 = metrics.italic;
-      if (mode === "text" || options2 && options2.font === "mathit") {
+      if (mode === "text" || options && options.font === "mathit") {
         italic2 = 0;
       }
       symbolNode = new SymbolNode(value, metrics.height, metrics.depth, italic2, metrics.skew, metrics.width, classes);
     } else {
       handleStrict({
-        strict: options2.strict,
+        strict: options.strict,
         errorCode: "symbolNotInFont",
         errorMsg: "No character metrics for '" + value + "' in style '" + fontName + "' and mode '" + mode + "'",
         report: true
       });
       symbolNode = new SymbolNode(value, 0, 0, 0, 0, 0, classes);
     }
-    symbolNode.maxFontSize = options2.sizeMultiplier;
-    if (options2.style.isTight()) {
+    symbolNode.maxFontSize = options.sizeMultiplier;
+    if (options.style.isTight()) {
       symbolNode.classes.push("mtight");
     }
-    var color = options2.getColor();
+    var color = options.getColor();
     if (color) {
       symbolNode.style.color = color;
     }
     return symbolNode;
   };
-  var mathsym = function mathsym2(value, mode, options2, classes) {
+  var mathsym = function mathsym2(value, mode, options, classes) {
     if (classes === void 0) {
       classes = [];
     }
-    if (options2.font === "boldsymbol" && lookupSymbol(value, "Main-Bold", mode).metrics) {
-      return makeSymbol(value, "Main-Bold", mode, options2, classes.concat(["mathbf"]));
+    if (options.font === "boldsymbol" && lookupSymbol(value, "Main-Bold", mode).metrics) {
+      return makeSymbol(value, "Main-Bold", mode, options, classes.concat(["mathbf"]));
     } else if (value === "\\" || symbols[mode][value].font === "main") {
-      return makeSymbol(value, "Main-Regular", mode, options2, classes);
+      return makeSymbol(value, "Main-Regular", mode, options, classes);
     } else {
-      return makeSymbol(value, "AMS-Regular", mode, options2, classes.concat(["amsrm"]));
+      return makeSymbol(value, "AMS-Regular", mode, options, classes.concat(["amsrm"]));
     }
   };
   var boldSymbol = function boldSymbol2(value, mode, type) {
@@ -10120,12 +9676,12 @@ ${content}</tr>
       };
     }
   };
-  var makeOrd = function makeOrd2(group, options2) {
+  var makeOrd = function makeOrd2(group, options) {
     var type = group.type === "mathord" ? "mathord" : "textord";
     var mode = group.mode;
     var text3 = group.text;
     var classes = ["mord"];
-    var font = options2.font, fontFamily = options2.fontFamily, fontWeight = options2.fontWeight, fontShape = options2.fontShape;
+    var font = options.font, fontFamily = options.fontFamily, fontWeight = options.fontWeight, fontShape = options.fontShape;
     var useFont = mode === "math" || mode === "text" && !!font;
     var fontOrFamily = useFont ? font : fontFamily;
     var wideFontName = "";
@@ -10136,7 +9692,7 @@ ${content}</tr>
       wideFontClass = wideCharData[mode + "Class"];
     }
     if (wideFontName) {
-      return makeSymbol(text3, wideFontName, mode, options2, classes.concat(wideFontClass));
+      return makeSymbol(text3, wideFontName, mode, options, classes.concat(wideFontClass));
     } else if (fontOrFamily) {
       var fontName;
       var fontClasses;
@@ -10152,28 +9708,28 @@ ${content}</tr>
         fontClasses = [fontFamily, fontWeight, fontShape];
       }
       if (lookupSymbol(text3, fontName, mode).metrics) {
-        return makeSymbol(text3, fontName, mode, options2, classes.concat(fontClasses));
+        return makeSymbol(text3, fontName, mode, options, classes.concat(fontClasses));
       } else if (Object.prototype.hasOwnProperty.call(ligatures, text3) && fontName.slice(0, 10) === "Typewriter") {
         var parts = [];
-        for (var i = 0; i < text3.length; i++) {
-          parts.push(makeSymbol(text3[i], fontName, mode, options2, classes.concat(fontClasses)));
+        for (var i2 = 0; i2 < text3.length; i2++) {
+          parts.push(makeSymbol(text3[i2], fontName, mode, options, classes.concat(fontClasses)));
         }
         return makeFragment(parts);
       }
     }
     if (type === "mathord") {
-      return makeSymbol(text3, "Math-Italic", mode, options2, classes.concat(["mathnormal"]));
+      return makeSymbol(text3, "Math-Italic", mode, options, classes.concat(["mathnormal"]));
     } else if (type === "textord") {
       var _font = symbols[mode][text3] && symbols[mode][text3].font;
       if (_font === "ams") {
         var _fontName = retrieveTextFontName("amsrm", fontWeight, fontShape);
-        return makeSymbol(text3, _fontName, mode, options2, classes.concat("amsrm", fontWeight, fontShape));
+        return makeSymbol(text3, _fontName, mode, options, classes.concat("amsrm", fontWeight, fontShape));
       } else if (_font === "main" || !_font) {
         var _fontName2 = retrieveTextFontName("textrm", fontWeight, fontShape);
-        return makeSymbol(text3, _fontName2, mode, options2, classes.concat(fontWeight, fontShape));
+        return makeSymbol(text3, _fontName2, mode, options, classes.concat(fontWeight, fontShape));
       } else {
         var _fontName3 = retrieveTextFontName(_font, fontWeight, fontShape);
-        return makeSymbol(text3, _fontName3, mode, options2, classes.concat(_fontName3, fontWeight, fontShape));
+        return makeSymbol(text3, _fontName3, mode, options, classes.concat(_fontName3, fontWeight, fontShape));
       }
     } else {
       throw new Error("unexpected type: " + type + " in makeOrd");
@@ -10202,16 +9758,16 @@ ${content}</tr>
     return true;
   };
   var tryCombineChars = (chars) => {
-    for (var i = 0; i < chars.length - 1; i++) {
-      var prev = chars[i];
-      var next = chars[i + 1];
+    for (var i2 = 0; i2 < chars.length - 1; i2++) {
+      var prev = chars[i2];
+      var next = chars[i2 + 1];
       if (prev instanceof SymbolNode && next instanceof SymbolNode && canCombine(prev, next)) {
         prev.text += next.text;
         prev.height = Math.max(prev.height, next.height);
         prev.depth = Math.max(prev.depth, next.depth);
         prev.italic = next.italic;
-        chars.splice(i + 1, 1);
-        i--;
+        chars.splice(i2 + 1, 1);
+        i2--;
       }
     }
     return chars;
@@ -10220,8 +9776,8 @@ ${content}</tr>
     var height = 0;
     var depth = 0;
     var maxFontSize = 0;
-    for (var i = 0; i < elem.children.length; i++) {
-      var child = elem.children[i];
+    for (var i2 = 0; i2 < elem.children.length; i2++) {
+      var child = elem.children[i2];
       if (child.height > height) {
         height = child.height;
       }
@@ -10236,21 +9792,21 @@ ${content}</tr>
     elem.depth = depth;
     elem.maxFontSize = maxFontSize;
   };
-  var makeSpan = function makeSpan2(classes, children, options2, style) {
-    var span = new Span(classes, children, options2, style);
+  var makeSpan = function makeSpan2(classes, children, options, style) {
+    var span = new Span(classes, children, options, style);
     sizeElementFromChildren(span);
     return span;
   };
-  var makeSvgSpan = (classes, children, options2, style) => new Span(classes, children, options2, style);
-  var makeLineSpan = function makeLineSpan2(className, options2, thickness) {
-    var line = makeSpan([className], [], options2);
-    line.height = Math.max(thickness || options2.fontMetrics().defaultRuleThickness, options2.minRuleThickness);
+  var makeSvgSpan = (classes, children, options, style) => new Span(classes, children, options, style);
+  var makeLineSpan = function makeLineSpan2(className, options, thickness) {
+    var line = makeSpan([className], [], options);
+    line.height = Math.max(thickness || options.fontMetrics().defaultRuleThickness, options.minRuleThickness);
     line.style.borderBottomWidth = makeEm(line.height);
     line.maxFontSize = 1;
     return line;
   };
-  var makeAnchor = function makeAnchor2(href, classes, children, options2) {
-    var anchor = new Anchor(href, classes, children, options2);
+  var makeAnchor = function makeAnchor2(href, classes, children, options) {
+    var anchor = new Anchor(href, classes, children, options);
     sizeElementFromChildren(anchor);
     return anchor;
   };
@@ -10259,9 +9815,9 @@ ${content}</tr>
     sizeElementFromChildren(fragment);
     return fragment;
   };
-  var wrapFragment = function wrapFragment2(group, options2) {
+  var wrapFragment = function wrapFragment2(group, options) {
     if (group instanceof DocumentFragment) {
-      return makeSpan([], [group], options2);
+      return makeSpan([], [group], options);
     }
     return group;
   };
@@ -10271,15 +9827,15 @@ ${content}</tr>
       var children = [oldChildren[0]];
       var _depth = -oldChildren[0].shift - oldChildren[0].elem.depth;
       var currPos = _depth;
-      for (var i = 1; i < oldChildren.length; i++) {
-        var diff = -oldChildren[i].shift - currPos - oldChildren[i].elem.depth;
-        var size = diff - (oldChildren[i - 1].elem.height + oldChildren[i - 1].elem.depth);
+      for (var i2 = 1; i2 < oldChildren.length; i2++) {
+        var diff = -oldChildren[i2].shift - currPos - oldChildren[i2].elem.depth;
+        var size = diff - (oldChildren[i2 - 1].elem.height + oldChildren[i2 - 1].elem.depth);
         currPos = currPos + diff;
         children.push({
           type: "kern",
           size
         });
-        children.push(oldChildren[i]);
+        children.push(oldChildren[i2]);
       }
       return {
         children,
@@ -10289,8 +9845,8 @@ ${content}</tr>
     var depth;
     if (params.positionType === "top") {
       var bottom = params.positionData;
-      for (var _i = 0; _i < params.children.length; _i++) {
-        var child = params.children[_i];
+      for (var _i6 = 0; _i6 < params.children.length; _i6++) {
+        var child = params.children[_i6];
         bottom -= child.type === "kern" ? child.size : child.elem.height + child.elem.depth;
       }
       depth = bottom;
@@ -10314,11 +9870,11 @@ ${content}</tr>
       depth
     };
   };
-  var makeVList = function makeVList2(params, options2) {
+  var makeVList = function makeVList2(params, options) {
     var _getVListChildrenAndD = getVListChildrenAndDepth(params), children = _getVListChildrenAndD.children, depth = _getVListChildrenAndD.depth;
     var pstrutSize = 0;
-    for (var i = 0; i < children.length; i++) {
-      var child = children[i];
+    for (var i2 = 0; i2 < children.length; i2++) {
+      var child = children[i2];
       if (child.type === "elem") {
         var elem = child.elem;
         pstrutSize = Math.max(pstrutSize, elem.maxFontSize, elem.height);
@@ -10331,8 +9887,8 @@ ${content}</tr>
     var minPos = depth;
     var maxPos = depth;
     var currPos = depth;
-    for (var _i2 = 0; _i2 < children.length; _i2++) {
-      var _child = children[_i2];
+    for (var _i22 = 0; _i22 < children.length; _i22++) {
+      var _child = children[_i22];
       if (_child.type === "kern") {
         currPos += _child.size;
       } else {
@@ -10373,9 +9929,9 @@ ${content}</tr>
     vtable.depth = -minPos;
     return vtable;
   };
-  var makeGlue = (measurement, options2) => {
-    var rule = makeSpan(["mspace"], [], options2);
-    var size = calculateSize(measurement, options2);
+  var makeGlue = (measurement, options) => {
+    var rule = makeSpan(["mspace"], [], options);
+    var size = calculateSize(measurement, options);
     rule.style.marginRight = makeEm(size);
     return rule;
   };
@@ -10474,7 +10030,7 @@ ${content}</tr>
     oiiintSize1: ["oiiintSize1", 1.304, 0.499],
     oiiintSize2: ["oiiintSize2", 1.98, 0.659]
   };
-  var staticSvg = function staticSvg2(value, options2) {
+  var staticSvg = function staticSvg2(value, options) {
     var _svgData$value = svgData[value], pathName = _svgData$value[0], width = _svgData$value[1], height = _svgData$value[2];
     var path2 = new PathNode(pathName);
     var svgNode = new SvgNode([path2], {
@@ -10485,7 +10041,7 @@ ${content}</tr>
       "viewBox": "0 0 " + 1e3 * width + " " + 1e3 * height,
       "preserveAspectRatio": "xMinYMin"
     });
-    var span = makeSvgSpan(["katex-overlay"], [svgNode], options2);
+    var span = makeSvgSpan(["katex-overlay"], [svgNode], options);
     span.height = height;
     span.style.height = makeEm(height);
     span.style.width = makeEm(width);
@@ -10578,8 +10134,8 @@ ${content}</tr>
   var _mathmlGroupBuilders = {};
   function defineFunction(data) {
     var type = data.type, names = data.names, htmlBuilder3 = data.htmlBuilder, mathmlBuilder3 = data.mathmlBuilder;
-    for (var i = 0; i < names.length; ++i) {
-      _functions[names[i]] = data;
+    for (var i2 = 0; i2 < names.length; ++i2) {
+      _functions[names[i2]] = data;
     }
     if (type) {
       if (htmlBuilder3) {
@@ -10623,13 +10179,13 @@ ${content}</tr>
     mpunct: "mpunct",
     minner: "minner"
   };
-  var buildExpression$1 = function buildExpression(expression, options2, isRealGroup, surrounding) {
+  var buildExpression$1 = function buildExpression(expression, options, isRealGroup, surrounding) {
     if (surrounding === void 0) {
       surrounding = [null, null];
     }
     var groups = [];
-    for (var i = 0; i < expression.length; i++) {
-      var output = buildGroup$1(expression[i], options2);
+    for (var i2 = 0; i2 < expression.length; i2++) {
+      var output = buildGroup$1(expression[i2], options);
       if (output instanceof DocumentFragment) {
         var children = output.children;
         groups.push(...children);
@@ -10641,17 +10197,17 @@ ${content}</tr>
     if (!isRealGroup) {
       return groups;
     }
-    var glueOptions = options2;
+    var glueOptions = options;
     if (expression.length === 1) {
       var node = expression[0];
       if (node.type === "sizing") {
-        glueOptions = options2.havingSize(node.size);
+        glueOptions = options.havingSize(node.size);
       } else if (node.type === "styling") {
-        glueOptions = options2.havingStyle(styleMap$1[node.style]);
+        glueOptions = options.havingStyle(styleMap$1[node.style]);
       }
     }
-    var dummyPrev = makeSpan([surrounding[0] || "leftmost"], [], options2);
-    var dummyNext = makeSpan([surrounding[1] || "rightmost"], [], options2);
+    var dummyPrev = makeSpan([surrounding[0] || "leftmost"], [], options);
+    var dummyNext = makeSpan([surrounding[1] || "rightmost"], [], options);
     var isRoot = isRealGroup === "root";
     _traverseNonSpaceNodes(groups, (node2, prev) => {
       var prevType = prev.classes[0];
@@ -10681,9 +10237,9 @@ ${content}</tr>
     if (next) {
       nodes.push(next);
     }
-    var i = 0;
-    for (; i < nodes.length; i++) {
-      var node = nodes[i];
+    var i2 = 0;
+    for (; i2 < nodes.length; i2++) {
+      var node = nodes[i2];
       var partialGroup = checkPartialGroup(node);
       if (partialGroup) {
         _traverseNonSpaceNodes(partialGroup.children, callback, prev, null, isRoot);
@@ -10697,7 +10253,7 @@ ${content}</tr>
             prev.insertAfter(result);
           } else {
             nodes.unshift(result);
-            i++;
+            i2++;
           }
         }
       }
@@ -10708,8 +10264,8 @@ ${content}</tr>
       }
       prev.insertAfter = /* @__PURE__ */ ((index) => (n) => {
         nodes.splice(index + 1, 0, n);
-        i++;
-      })(i);
+        i2++;
+      })(i2);
     }
     if (next) {
       nodes.pop();
@@ -10745,19 +10301,19 @@ ${content}</tr>
     var className = node.classes[0];
     return DomEnum[className] || null;
   };
-  var makeNullDelimiter = function makeNullDelimiter2(options2, classes) {
-    var moreClasses = ["nulldelimiter"].concat(options2.baseSizingClasses());
+  var makeNullDelimiter = function makeNullDelimiter2(options, classes) {
+    var moreClasses = ["nulldelimiter"].concat(options.baseSizingClasses());
     return makeSpan(classes.concat(moreClasses));
   };
-  var buildGroup$1 = function buildGroup(group, options2, baseOptions) {
+  var buildGroup$1 = function buildGroup(group, options, baseOptions) {
     if (!group) {
       return makeSpan();
     }
     if (_htmlGroupBuilders[group.type]) {
-      var groupNode = _htmlGroupBuilders[group.type](group, options2);
-      if (baseOptions && options2.size !== baseOptions.size) {
-        groupNode = makeSpan(options2.sizingClasses(baseOptions), [groupNode], options2);
-        var multiplier = options2.sizeMultiplier / baseOptions.sizeMultiplier;
+      var groupNode = _htmlGroupBuilders[group.type](group, options);
+      if (baseOptions && options.size !== baseOptions.size) {
+        groupNode = makeSpan(options.sizingClasses(baseOptions), [groupNode], options);
+        var multiplier = options.sizeMultiplier / baseOptions.sizeMultiplier;
         groupNode.height *= multiplier;
         groupNode.depth *= multiplier;
       }
@@ -10766,8 +10322,8 @@ ${content}</tr>
       throw new ParseError("Got group of unknown type: '" + group.type + "'");
     }
   };
-  function buildHTMLUnbreakable(children, options2) {
-    var body = makeSpan(["katex-base"], children, options2);
+  function buildHTMLUnbreakable(children, options) {
+    var body = makeSpan(["katex-base"], children, options);
     var strut = makeSpan(["katex-strut"]);
     strut.style.height = makeEm(body.height + body.depth);
     if (body.depth) {
@@ -10776,49 +10332,49 @@ ${content}</tr>
     body.children.unshift(strut);
     return body;
   }
-  function buildHTML(tree, options2) {
+  function buildHTML(tree, options) {
     var tag = null;
     if (tree.length === 1 && tree[0].type === "tag") {
       tag = tree[0].tag;
       tree = tree[0].body;
     }
-    var expression = buildExpression$1(tree, options2, "root");
+    var expression = buildExpression$1(tree, options, "root");
     var eqnNum;
     if (expression.length === 2 && expression[1].hasClass("katex-tag")) {
       eqnNum = expression.pop();
     }
     var children = [];
     var parts = [];
-    for (var i = 0; i < expression.length; i++) {
-      parts.push(expression[i]);
-      if (expression[i].hasClass("mbin") || expression[i].hasClass("mrel") || expression[i].hasClass("allowbreak")) {
+    for (var i2 = 0; i2 < expression.length; i2++) {
+      parts.push(expression[i2]);
+      if (expression[i2].hasClass("mbin") || expression[i2].hasClass("mrel") || expression[i2].hasClass("allowbreak")) {
         var nobreak = false;
-        while (i < expression.length - 1 && expression[i + 1].hasClass("mspace") && !expression[i + 1].hasClass("katex-newline")) {
-          i++;
-          parts.push(expression[i]);
-          if (expression[i].hasClass("nobreak")) {
+        while (i2 < expression.length - 1 && expression[i2 + 1].hasClass("mspace") && !expression[i2 + 1].hasClass("katex-newline")) {
+          i2++;
+          parts.push(expression[i2]);
+          if (expression[i2].hasClass("nobreak")) {
             nobreak = true;
           }
         }
         if (!nobreak) {
-          children.push(buildHTMLUnbreakable(parts, options2));
+          children.push(buildHTMLUnbreakable(parts, options));
           parts = [];
         }
-      } else if (expression[i].hasClass("katex-newline")) {
+      } else if (expression[i2].hasClass("katex-newline")) {
         parts.pop();
         if (parts.length > 0) {
-          children.push(buildHTMLUnbreakable(parts, options2));
+          children.push(buildHTMLUnbreakable(parts, options));
           parts = [];
         }
-        children.push(expression[i]);
+        children.push(expression[i2]);
       }
     }
     if (parts.length > 0) {
-      children.push(buildHTMLUnbreakable(parts, options2));
+      children.push(buildHTMLUnbreakable(parts, options));
     }
     var tagChild;
     if (tag) {
-      tagChild = buildHTMLUnbreakable(buildExpression$1(tag, options2, true), options2);
+      tagChild = buildHTMLUnbreakable(buildExpression$1(tag, options, true), options);
       tagChild.classes = ["katex-tag"];
       children.push(tagChild);
     } else if (eqnNum) {
@@ -10875,15 +10431,15 @@ ${content}</tr>
       if (this.classes.length > 0) {
         node.className = createClass(this.classes);
       }
-      for (var i = 0; i < this.children.length; i++) {
-        if (this.children[i] instanceof TextNode && this.children[i + 1] instanceof TextNode) {
-          var text3 = this.children[i].toText() + this.children[++i].toText();
-          while (this.children[i + 1] instanceof TextNode) {
-            text3 += this.children[++i].toText();
+      for (var i2 = 0; i2 < this.children.length; i2++) {
+        if (this.children[i2] instanceof TextNode && this.children[i2 + 1] instanceof TextNode) {
+          var text3 = this.children[i2].toText() + this.children[++i2].toText();
+          while (this.children[i2 + 1] instanceof TextNode) {
+            text3 += this.children[++i2].toText();
           }
           node.appendChild(new TextNode(text3).toNode());
         } else {
-          node.appendChild(this.children[i].toNode());
+          node.appendChild(this.children[i2].toNode());
         }
       }
       return node;
@@ -10897,15 +10453,15 @@ ${content}</tr>
         var attr = _ref4[0];
         var value = _ref4[1];
         markup += " " + attr + '="';
-        markup += escape2(value);
+        markup += escape(value);
         markup += '"';
       }
       if (this.classes.length > 0) {
-        markup += ' class ="' + escape2(createClass(this.classes)) + '"';
+        markup += ' class ="' + escape(createClass(this.classes)) + '"';
       }
       markup += ">";
-      for (var i = 0; i < this.children.length; i++) {
-        markup += this.children[i].toMarkup();
+      for (var i2 = 0; i2 < this.children.length; i2++) {
+        markup += this.children[i2].toMarkup();
       }
       markup += "</" + this.type + ">";
       return markup;
@@ -10933,7 +10489,7 @@ ${content}</tr>
      * (representing the text itself).
      */
     toMarkup() {
-      return escape2(this.toText());
+      return escape(this.toText());
     }
     /**
      * Converts the text node into a string
@@ -11006,9 +10562,9 @@ ${content}</tr>
   };
   var noVariantSymbols = /* @__PURE__ */ new Set(["\\imath", "\\jmath"]);
   var rowLikeTypes = /* @__PURE__ */ new Set(["mrow", "mtable"]);
-  var makeText = function makeText2(text3, mode, options2) {
+  var makeText = function makeText2(text3, mode, options) {
     var _options$fontFamily, _options$font;
-    if (symbols[mode][text3] && symbols[mode][text3].replace && text3.charCodeAt(0) !== 55349 && !(Object.prototype.hasOwnProperty.call(ligatures, text3) && ((options2 == null || (_options$fontFamily = options2.fontFamily) == null ? void 0 : _options$fontFamily.slice(4, 6)) === "tt" || (options2 == null || (_options$font = options2.font) == null ? void 0 : _options$font.slice(4, 6)) === "tt"))) {
+    if (symbols[mode][text3] && symbols[mode][text3].replace && text3.charCodeAt(0) !== 55349 && !(Object.prototype.hasOwnProperty.call(ligatures, text3) && ((options == null || (_options$fontFamily = options.fontFamily) == null ? void 0 : _options$fontFamily.slice(4, 6)) === "tt" || (options == null || (_options$font = options.font) == null ? void 0 : _options$font.slice(4, 6)) === "tt"))) {
       text3 = symbols[mode][text3].replace;
     }
     return new TextNode(text3);
@@ -11032,29 +10588,29 @@ ${content}</tr>
     mathsf: "sans-serif",
     mathtt: "monospace"
   };
-  var getVariant = (group, options2) => {
+  var getVariant = (group, options) => {
     if (group.mode === "text") {
-      if (options2.fontFamily === "texttt") {
+      if (options.fontFamily === "texttt") {
         return "monospace";
-      } else if (options2.fontFamily === "textsf") {
-        if (options2.fontShape === "textit" && options2.fontWeight === "textbf") {
+      } else if (options.fontFamily === "textsf") {
+        if (options.fontShape === "textit" && options.fontWeight === "textbf") {
           return "sans-serif-bold-italic";
-        } else if (options2.fontShape === "textit") {
+        } else if (options.fontShape === "textit") {
           return "sans-serif-italic";
-        } else if (options2.fontWeight === "textbf") {
+        } else if (options.fontWeight === "textbf") {
           return "bold-sans-serif";
         } else {
           return "sans-serif";
         }
-      } else if (options2.fontShape === "textit" && options2.fontWeight === "textbf") {
+      } else if (options.fontShape === "textit" && options.fontWeight === "textbf") {
         return "bold-italic";
-      } else if (options2.fontShape === "textit") {
+      } else if (options.fontShape === "textit") {
         return "italic";
-      } else if (options2.fontWeight === "textbf") {
+      } else if (options.fontWeight === "textbf") {
         return "bold";
       }
     }
-    var font = options2.font;
+    var font = options.font;
     if (!font || font === "mathnormal") {
       return null;
     }
@@ -11093,9 +10649,9 @@ ${content}</tr>
       return false;
     }
   }
-  var buildExpression2 = function buildExpression3(expression, options2, isOrdgroup) {
+  var buildExpression2 = function buildExpression3(expression, options, isOrdgroup) {
     if (expression.length === 1) {
-      var group = buildGroup2(expression[0], options2);
+      var group = buildGroup2(expression[0], options);
       if (isOrdgroup && group instanceof MathNode && group.type === "mo") {
         group.setAttribute("lspace", "0em");
         group.setAttribute("rspace", "0em");
@@ -11104,8 +10660,8 @@ ${content}</tr>
     }
     var groups = [];
     var lastGroup;
-    for (var i = 0; i < expression.length; i++) {
-      var _group = buildGroup2(expression[i], options2);
+    for (var i2 = 0; i2 < expression.length; i2++) {
+      var _group = buildGroup2(expression[i2], options);
       if (_group instanceof MathNode && lastGroup instanceof MathNode) {
         if (_group.type === "mtext" && lastGroup.type === "mtext" && _group.getAttribute("mathvariant") === lastGroup.getAttribute("mathvariant")) {
           lastGroup.children.push(..._group.children);
@@ -11141,21 +10697,21 @@ ${content}</tr>
     }
     return groups;
   };
-  var buildExpressionRow = function buildExpressionRow2(expression, options2, isOrdgroup) {
-    return makeRow(buildExpression2(expression, options2, isOrdgroup));
+  var buildExpressionRow = function buildExpressionRow2(expression, options, isOrdgroup) {
+    return makeRow(buildExpression2(expression, options, isOrdgroup));
   };
-  var buildGroup2 = function buildGroup3(group, options2) {
+  var buildGroup2 = function buildGroup3(group, options) {
     if (!group) {
       return new MathNode("mrow");
     }
     if (_mathmlGroupBuilders[group.type]) {
-      return _mathmlGroupBuilders[group.type](group, options2);
+      return _mathmlGroupBuilders[group.type](group, options);
     } else {
       throw new ParseError("Got group of unknown type: '" + group.type + "'");
     }
   };
-  function buildMathML(tree, texExpression, options2, isDisplayMode, forMathmlOnly) {
-    var expression = buildExpression2(tree, options2);
+  function buildMathML(tree, texExpression, options, isDisplayMode, forMathmlOnly) {
+    var expression = buildExpression2(tree, options);
     var wrapper;
     if (expression.length === 1 && expression[0] instanceof MathNode && rowLikeTypes.has(expression[0].type)) {
       wrapper = expression[0];
@@ -11461,23 +11017,23 @@ ${content}</tr>
     return node;
   };
   var buildTree = function buildTree2(tree, expression, settings2) {
-    var options2 = optionsFromSettings(settings2);
+    var options = optionsFromSettings(settings2);
     var katexNode;
     if (settings2.output === "mathml") {
-      return buildMathML(tree, expression, options2, settings2.displayMode, true);
+      return buildMathML(tree, expression, options, settings2.displayMode, true);
     } else if (settings2.output === "html") {
-      var htmlNode = buildHTML(tree, options2);
+      var htmlNode = buildHTML(tree, options);
       katexNode = makeSpan(["katex"], [htmlNode]);
     } else {
-      var mathMLNode = buildMathML(tree, expression, options2, settings2.displayMode, false);
-      var _htmlNode = buildHTML(tree, options2);
+      var mathMLNode = buildMathML(tree, expression, options, settings2.displayMode, false);
+      var _htmlNode = buildHTML(tree, options);
       katexNode = makeSpan(["katex"], [mathMLNode, _htmlNode]);
     }
     return displayWrap(katexNode, settings2);
   };
   var buildHTMLTree = function buildHTMLTree2(tree, settings2) {
-    var options2 = optionsFromSettings(settings2);
-    var htmlNode = buildHTML(tree, options2);
+    var options = optionsFromSettings(settings2);
+    var htmlNode = buildHTML(tree, options);
     var katexNode = makeSpan(["katex"], [htmlNode]);
     return displayWrap(katexNode, settings2);
   };
@@ -11585,7 +11141,7 @@ ${content}</tr>
     xleftequilibrium: [["shortbaraboveleftharpoon", "shortrightharpoonabovebar"], 1.75, 716]
   };
   var wideAccentLabels = /* @__PURE__ */ new Set(["widehat", "widecheck", "widetilde", "utilde"]);
-  var stretchySvg = function stretchySvg2(group, options2) {
+  var stretchySvg = function stretchySvg2(group, options) {
     function buildSvgSpan_() {
       var viewBoxWidth = 4e5;
       var label = group.label.slice(1);
@@ -11628,7 +11184,7 @@ ${content}</tr>
           "preserveAspectRatio": "none"
         });
         return {
-          span: makeSvgSpan([], [svgNode], options2),
+          span: makeSvgSpan([], [svgNode], options),
           minWidth: 0,
           height: _height
         };
@@ -11658,15 +11214,15 @@ ${content}</tr>
         } else {
           throw new Error("Correct katexImagesData or update code here to support\n                    " + numSvgChildren + " children.");
         }
-        for (var i = 0; i < numSvgChildren; i++) {
-          var _path = new PathNode(paths[i]);
+        for (var i2 = 0; i2 < numSvgChildren; i2++) {
+          var _path = new PathNode(paths[i2]);
           var _svgNode = new SvgNode([_path], {
             "width": "400em",
             "height": makeEm(_height2),
             "viewBox": "0 0 " + viewBoxWidth + " " + _viewBoxHeight,
-            "preserveAspectRatio": aligns[i] + " slice"
+            "preserveAspectRatio": aligns[i2] + " slice"
           });
-          var _span = makeSvgSpan([widthClasses[i]], [_svgNode], options2);
+          var _span = makeSvgSpan([widthClasses[i2]], [_svgNode], options);
           if (numSvgChildren === 1) {
             return {
               span: _span,
@@ -11679,7 +11235,7 @@ ${content}</tr>
           }
         }
         return {
-          span: makeSpan(["katex-stretchy"], spans, options2),
+          span: makeSpan(["katex-stretchy"], spans, options),
           minWidth: _minWidth,
           height: _height2
         };
@@ -11693,13 +11249,13 @@ ${content}</tr>
     }
     return span;
   };
-  var stretchyEnclose = function stretchyEnclose2(inner2, label, topPad, bottomPad, options2) {
+  var stretchyEnclose = function stretchyEnclose2(inner2, label, topPad, bottomPad, options) {
     var img;
     var totalHeight = inner2.height + inner2.depth + topPad + bottomPad;
     if (/fbox|color|angl/.test(label)) {
-      img = makeSpan(["katex-stretchy", label], [], options2);
+      img = makeSpan(["katex-stretchy", label], [], options);
       if (label === "fbox") {
-        var color = options2.color && options2.getColor();
+        var color = options.color && options.getColor();
         if (color) {
           img.style.borderColor = color;
         }
@@ -11728,7 +11284,7 @@ ${content}</tr>
         "width": "100%",
         "height": makeEm(totalHeight)
       });
-      img = makeSvgSpan([], [svgNode], options2);
+      img = makeSvgSpan([], [svgNode], options);
     }
     img.height = totalHeight;
     img.style.height = makeEm(totalHeight);
@@ -11781,7 +11337,7 @@ ${content}</tr>
       return getBaseSymbol(group.children[0]);
     }
   };
-  var htmlBuilder$a = (grp, options2) => {
+  var htmlBuilder$a = (grp, options) => {
     var base;
     var group;
     var supSubGroup;
@@ -11789,13 +11345,13 @@ ${content}</tr>
       group = assertNodeType(grp.base, "accent");
       base = group.base;
       grp.base = base;
-      supSubGroup = assertSpan(buildGroup$1(grp, options2));
+      supSubGroup = assertSpan(buildGroup$1(grp, options));
       grp.base = group;
     } else {
       group = assertNodeType(grp, "accent");
       base = group.base;
     }
-    var body = buildGroup$1(base, options2.havingCrampedStyle());
+    var body = buildGroup$1(base, options.havingCrampedStyle());
     var mustShift = group.isShifty && isCharacterBox(base);
     var skew = 0;
     if (mustShift) {
@@ -11803,20 +11359,20 @@ ${content}</tr>
       skew = (_getBaseSymbol$skew = (_getBaseSymbol = getBaseSymbol(body)) == null ? void 0 : _getBaseSymbol.skew) != null ? _getBaseSymbol$skew : 0;
     }
     var accentBelow = group.label === "\\c";
-    var clearance = accentBelow ? body.height + body.depth : Math.min(body.height, options2.fontMetrics().xHeight);
+    var clearance = accentBelow ? body.height + body.depth : Math.min(body.height, options.fontMetrics().xHeight);
     var accentBody;
     if (!group.isStretchy) {
       var accent2;
       var width;
       if (group.label === "\\vec") {
-        accent2 = staticSvg("vec", options2);
+        accent2 = staticSvg("vec", options);
         width = svgData.vec[1];
       } else {
         accent2 = makeOrd({
           type: "textord",
           mode: group.mode,
           text: group.label
-        }, options2);
+        }, options);
         accent2 = assertSymbolDomNode(accent2);
         accent2.italic = 0;
         width = accent2.width;
@@ -11852,7 +11408,7 @@ ${content}</tr>
         }]
       });
     } else {
-      accentBody = stretchySvg(group, options2);
+      accentBody = stretchySvg(group, options);
       accentBody = makeVList({
         positionType: "firstBaseline",
         children: [{
@@ -11869,7 +11425,7 @@ ${content}</tr>
         }]
       });
     }
-    var accentWrap = makeSpan(["mord", "katex-accent"], [accentBody], options2);
+    var accentWrap = makeSpan(["mord", "katex-accent"], [accentBody], options);
     if (supSubGroup) {
       supSubGroup.children[0] = accentWrap;
       supSubGroup.height = Math.max(accentWrap.height, supSubGroup.height);
@@ -11879,9 +11435,9 @@ ${content}</tr>
       return accentWrap;
     }
   };
-  var mathmlBuilder$9 = (group, options2) => {
+  var mathmlBuilder$9 = (group, options) => {
     var accentNode = group.isStretchy ? stretchyMathML(group.label) : new MathNode("mo", [makeText(group.label, group.mode)]);
-    var node = new MathNode("mover", [buildGroup2(group.base, options2), accentNode]);
+    var node = new MathNode("mover", [buildGroup2(group.base, options), accentNode]);
     node.setAttribute("accent", "true");
     return node;
   };
@@ -11941,18 +11497,18 @@ ${content}</tr>
     names: ["\\underleftarrow", "\\underrightarrow", "\\underleftrightarrow", "\\undergroup", "\\underlinesegment", "\\utilde"],
     numArgs: 1,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       var base = args[0];
       return {
         type: "accentUnder",
-        mode: parser2.mode,
+        mode: parser.mode,
         label: funcName,
         base
       };
     },
-    htmlBuilder: (group, options2) => {
-      var innerGroup = buildGroup$1(group.base, options2);
-      var accentBody = stretchySvg(group, options2);
+    htmlBuilder: (group, options) => {
+      var innerGroup = buildGroup$1(group.base, options);
+      var accentBody = stretchySvg(group, options);
       var kern = group.label === "\\utilde" ? 0.12 : 0;
       var vlist = makeVList({
         positionType: "top",
@@ -11969,11 +11525,11 @@ ${content}</tr>
           elem: innerGroup
         }]
       });
-      return makeSpan(["mord", "accentunder"], [vlist], options2);
+      return makeSpan(["mord", "accentunder"], [vlist], options);
     },
-    mathmlBuilder: (group, options2) => {
+    mathmlBuilder: (group, options) => {
       var accentNode = stretchyMathML(group.label);
-      var node = new MathNode("munder", [buildGroup2(group.base, options2), accentNode]);
+      var node = new MathNode("munder", [buildGroup2(group.base, options), accentNode]);
       node.setAttribute("accentunder", "true");
       return node;
     }
@@ -12019,36 +11575,36 @@ ${content}</tr>
     numArgs: 1,
     numOptionalArgs: 1,
     handler(_ref2, args, optArgs) {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       return {
         type: "xArrow",
-        mode: parser2.mode,
+        mode: parser.mode,
         label: funcName,
         body: args[0],
         below: optArgs[0]
       };
     },
-    htmlBuilder(group, options2) {
-      var style = options2.style;
-      var newOptions = options2.havingStyle(style.sup());
-      var upperGroup = wrapFragment(buildGroup$1(group.body, newOptions, options2), options2);
+    htmlBuilder(group, options) {
+      var style = options.style;
+      var newOptions = options.havingStyle(style.sup());
+      var upperGroup = wrapFragment(buildGroup$1(group.body, newOptions, options), options);
       var arrowPrefix = group.label.slice(0, 2) === "\\x" ? "x" : "cd";
       upperGroup.classes.push(arrowPrefix + "-arrow-pad");
       var lowerGroup;
       if (group.below) {
-        newOptions = options2.havingStyle(style.sub());
-        lowerGroup = wrapFragment(buildGroup$1(group.below, newOptions, options2), options2);
+        newOptions = options.havingStyle(style.sub());
+        lowerGroup = wrapFragment(buildGroup$1(group.below, newOptions, options), options);
         lowerGroup.classes.push(arrowPrefix + "-arrow-pad");
       }
-      var arrowBody = stretchySvg(group, options2);
-      var arrowShift = -options2.fontMetrics().axisHeight + 0.5 * arrowBody.height;
-      var upperShift = -options2.fontMetrics().axisHeight - 0.5 * arrowBody.height - 0.111;
+      var arrowBody = stretchySvg(group, options);
+      var arrowShift = -options.fontMetrics().axisHeight + 0.5 * arrowBody.height;
+      var upperShift = -options.fontMetrics().axisHeight - 0.5 * arrowBody.height - 0.111;
       if (upperGroup.depth > 0.25 || group.label === "\\xleftequilibrium") {
         upperShift -= upperGroup.depth;
       }
       var vlist;
       if (lowerGroup) {
-        var lowerShift = -options2.fontMetrics().axisHeight + lowerGroup.height + 0.5 * arrowBody.height + 0.111;
+        var lowerShift = -options.fontMetrics().axisHeight + lowerGroup.height + 0.5 * arrowBody.height + 0.111;
         vlist = makeVList({
           positionType: "individualShift",
           children: [{
@@ -12081,22 +11637,22 @@ ${content}</tr>
           }]
         });
       }
-      return makeSpan(["mrel", "x-arrow"], [vlist], options2);
+      return makeSpan(["mrel", "x-arrow"], [vlist], options);
     },
-    mathmlBuilder(group, options2) {
+    mathmlBuilder(group, options) {
       var arrowNode = stretchyMathML(group.label);
       arrowNode.setAttribute("minsize", group.label.charAt(0) === "x" ? "1.75em" : "3.0em");
       var node;
       if (group.body) {
-        var upperNode = paddedNode(buildGroup2(group.body, options2));
+        var upperNode = paddedNode(buildGroup2(group.body, options));
         if (group.below) {
-          var lowerNode = paddedNode(buildGroup2(group.below, options2));
+          var lowerNode = paddedNode(buildGroup2(group.below, options));
           node = new MathNode("munderover", [arrowNode, lowerNode, upperNode]);
         } else {
           node = new MathNode("mover", [arrowNode, upperNode]);
         }
       } else if (group.below) {
-        var _lowerNode = paddedNode(buildGroup2(group.below, options2));
+        var _lowerNode = paddedNode(buildGroup2(group.below, options));
         node = new MathNode("munder", [arrowNode, _lowerNode]);
       } else {
         node = paddedNode();
@@ -12105,13 +11661,13 @@ ${content}</tr>
       return node;
     }
   });
-  function htmlBuilder$9(group, options2) {
-    var elements = buildExpression$1(group.body, options2, true);
-    return makeSpan([group.mclass], elements, options2);
+  function htmlBuilder$9(group, options) {
+    var elements = buildExpression$1(group.body, options, true);
+    return makeSpan([group.mclass], elements, options);
   }
-  function mathmlBuilder$8(group, options2) {
+  function mathmlBuilder$8(group, options) {
     var node;
-    var inner2 = buildExpression2(group.body, options2);
+    var inner2 = buildExpression2(group.body, options);
     if (group.mclass === "minner") {
       node = new MathNode("mpadded", inner2);
     } else if (group.mclass === "mord") {
@@ -12147,11 +11703,11 @@ ${content}</tr>
     numArgs: 1,
     primitive: true,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       var body = args[0];
       return {
         type: "mclass",
-        mode: parser2.mode,
+        mode: parser.mode,
         mclass: "m" + funcName.slice(5),
         body: ordargument(body),
         isCharacterBox: isCharacterBox(body)
@@ -12173,10 +11729,10 @@ ${content}</tr>
     names: ["\\@binrel"],
     numArgs: 2,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       return {
         type: "mclass",
-        mode: parser2.mode,
+        mode: parser.mode,
         mclass: binrelClass(args[0]),
         body: ordargument(args[1]),
         isCharacterBox: isCharacterBox(args[1])
@@ -12188,7 +11744,7 @@ ${content}</tr>
     names: ["\\stackrel", "\\overset", "\\underset"],
     numArgs: 2,
     handler(_ref3, args) {
-      var parser2 = _ref3.parser, funcName = _ref3.funcName;
+      var parser = _ref3.parser, funcName = _ref3.funcName;
       var baseArg = args[1];
       var shiftedArg = args[0];
       var mclass;
@@ -12220,7 +11776,7 @@ ${content}</tr>
       };
       return {
         type: "mclass",
-        mode: parser2.mode,
+        mode: parser.mode,
         mclass,
         body: [supsub],
         isCharacterBox: isCharacterBox(supsub)
@@ -12233,17 +11789,17 @@ ${content}</tr>
     numArgs: 1,
     allowedInText: true,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       return {
         type: "pmb",
-        mode: parser2.mode,
+        mode: parser.mode,
         mclass: binrelClass(args[0]),
         body: ordargument(args[0])
       };
     },
-    htmlBuilder(group, options2) {
-      var elements = buildExpression$1(group.body, options2, true);
-      var node = makeSpan([group.mclass], elements, options2);
+    htmlBuilder(group, options) {
+      var elements = buildExpression$1(group.body, options, true);
+      var node = makeSpan([group.mclass], elements, options);
       node.style.textShadow = "0.02em 0.01em 0.04px";
       return node;
     },
@@ -12278,39 +11834,39 @@ ${content}</tr>
   var isLabelEnd = (node, endChar) => {
     return (node.type === "mathord" || node.type === "atom") && node.text === endChar;
   };
-  function cdArrow(arrowChar, labels, parser2) {
+  function cdArrow(arrowChar, labels, parser) {
     var funcName = cdArrowFunctionName[arrowChar];
     switch (funcName) {
       case "\\\\cdrightarrow":
       case "\\\\cdleftarrow":
-        return parser2.callFunction(funcName, [labels[0]], [labels[1]]);
+        return parser.callFunction(funcName, [labels[0]], [labels[1]]);
       case "\\uparrow":
       case "\\downarrow": {
-        var leftLabel = parser2.callFunction("\\\\cdleft", [labels[0]], []);
+        var leftLabel = parser.callFunction("\\\\cdleft", [labels[0]], []);
         var bareArrow = {
           type: "atom",
           text: funcName,
           mode: "math",
           family: "rel"
         };
-        var sizedArrow = parser2.callFunction("\\Big", [bareArrow], []);
-        var rightLabel = parser2.callFunction("\\\\cdright", [labels[1]], []);
+        var sizedArrow = parser.callFunction("\\Big", [bareArrow], []);
+        var rightLabel = parser.callFunction("\\\\cdright", [labels[1]], []);
         var arrowGroup = {
           type: "ordgroup",
           mode: "math",
           body: [leftLabel, sizedArrow, rightLabel]
         };
-        return parser2.callFunction("\\\\cdparent", [arrowGroup], []);
+        return parser.callFunction("\\\\cdparent", [arrowGroup], []);
       }
       case "\\\\cdlongequal":
-        return parser2.callFunction("\\\\cdlongequal", [], []);
+        return parser.callFunction("\\\\cdlongequal", [], []);
       case "\\Vert": {
         var arrow = {
           type: "textord",
           text: "\\Vert",
           mode: "math"
         };
-        return parser2.callFunction("\\Big", [arrow], []);
+        return parser.callFunction("\\Big", [arrow], []);
       }
       default:
         return {
@@ -12320,39 +11876,39 @@ ${content}</tr>
         };
     }
   }
-  function parseCD(parser2) {
+  function parseCD(parser) {
     var parsedRows = [];
-    parser2.gullet.beginGroup();
-    parser2.gullet.macros.set("\\cr", "\\\\\\relax");
-    parser2.gullet.beginGroup();
+    parser.gullet.beginGroup();
+    parser.gullet.macros.set("\\cr", "\\\\\\relax");
+    parser.gullet.beginGroup();
     while (true) {
-      parsedRows.push(parser2.parseExpression(false, "\\\\"));
-      parser2.gullet.endGroup();
-      parser2.gullet.beginGroup();
-      var next = parser2.fetch().text;
+      parsedRows.push(parser.parseExpression(false, "\\\\"));
+      parser.gullet.endGroup();
+      parser.gullet.beginGroup();
+      var next = parser.fetch().text;
       if (next === "&" || next === "\\\\") {
-        parser2.consume();
+        parser.consume();
       } else if (next === "\\end") {
         if (parsedRows[parsedRows.length - 1].length === 0) {
           parsedRows.pop();
         }
         break;
       } else {
-        throw new ParseError("Expected \\\\ or \\cr or \\end", parser2.nextToken);
+        throw new ParseError("Expected \\\\ or \\cr or \\end", parser.nextToken);
       }
     }
     var row = [];
     var body = [row];
-    for (var i = 0; i < parsedRows.length; i++) {
-      var rowNodes = parsedRows[i];
+    for (var i2 = 0; i2 < parsedRows.length; i2++) {
+      var rowNodes = parsedRows[i2];
       var cell = newCell();
-      for (var j = 0; j < rowNodes.length; j++) {
-        if (!isStartOfArrow(rowNodes[j])) {
-          cell.body.push(rowNodes[j]);
+      for (var j2 = 0; j2 < rowNodes.length; j2++) {
+        if (!isStartOfArrow(rowNodes[j2])) {
+          cell.body.push(rowNodes[j2]);
         } else {
           row.push(cell);
-          j += 1;
-          var arrowChar = assertSymbolNodeType(rowNodes[j]).text;
+          j2 += 1;
+          var arrowChar = assertSymbolNodeType(rowNodes[j2]).text;
           var labels = new Array(2);
           labels[0] = {
             type: "ordgroup",
@@ -12368,10 +11924,10 @@ ${content}</tr>
           else if ("<>AV".includes(arrowChar)) {
             for (var labelNum = 0; labelNum < 2; labelNum++) {
               var inLabel = true;
-              for (var k = j + 1; k < rowNodes.length; k++) {
+              for (var k = j2 + 1; k < rowNodes.length; k++) {
                 if (isLabelEnd(rowNodes[k], arrowChar)) {
                   inLabel = false;
-                  j = k;
+                  j2 = k;
                   break;
                 }
                 if (isStartOfArrow(rowNodes[k])) {
@@ -12380,13 +11936,13 @@ ${content}</tr>
                 labels[labelNum].body.push(rowNodes[k]);
               }
               if (inLabel) {
-                throw new ParseError("Missing a " + arrowChar + " character to complete a CD arrow.", rowNodes[j]);
+                throw new ParseError("Missing a " + arrowChar + " character to complete a CD arrow.", rowNodes[j2]);
               }
             }
           } else {
-            throw new ParseError('Expected one of "<>AV=|." after @', rowNodes[j]);
+            throw new ParseError('Expected one of "<>AV=|." after @', rowNodes[j2]);
           }
-          var arrow = cdArrow(arrowChar, labels, parser2);
+          var arrow = cdArrow(arrowChar, labels, parser);
           var wrappedArrow = {
             type: "styling",
             body: [arrow],
@@ -12399,7 +11955,7 @@ ${content}</tr>
           cell = newCell();
         }
       }
-      if (i % 2 === 0) {
+      if (i2 % 2 === 0) {
         row.push(cell);
       } else {
         row.shift();
@@ -12407,8 +11963,8 @@ ${content}</tr>
       row = [];
       body.push(row);
     }
-    parser2.gullet.endGroup();
-    parser2.gullet.endGroup();
+    parser.gullet.endGroup();
+    parser.gullet.endGroup();
     var cols = new Array(body[0].length).fill({
       type: "align",
       align: "c",
@@ -12434,25 +11990,25 @@ ${content}</tr>
     names: ["\\\\cdleft", "\\\\cdright"],
     numArgs: 1,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       return {
         type: "cdlabel",
-        mode: parser2.mode,
+        mode: parser.mode,
         side: funcName.slice(4),
         label: args[0]
       };
     },
-    htmlBuilder(group, options2) {
-      var newOptions = options2.havingStyle(options2.style.sup());
-      var label = wrapFragment(buildGroup$1(group.label, newOptions, options2), options2);
+    htmlBuilder(group, options) {
+      var newOptions = options.havingStyle(options.style.sup());
+      var label = wrapFragment(buildGroup$1(group.label, newOptions, options), options);
       label.classes.push("cd-label-" + group.side);
       label.style.bottom = makeEm(0.8 - label.depth);
       label.height = 0;
       label.depth = 0;
       return label;
     },
-    mathmlBuilder(group, options2) {
-      var label = new MathNode("mrow", [buildGroup2(group.label, options2)]);
+    mathmlBuilder(group, options) {
+      var label = new MathNode("mrow", [buildGroup2(group.label, options)]);
       label = new MathNode("mpadded", [label]);
       label.setAttribute("width", "0");
       if (group.side === "left") {
@@ -12470,20 +12026,20 @@ ${content}</tr>
     names: ["\\\\cdparent"],
     numArgs: 1,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       return {
         type: "cdlabelparent",
-        mode: parser2.mode,
+        mode: parser.mode,
         fragment: args[0]
       };
     },
-    htmlBuilder(group, options2) {
-      var parent = wrapFragment(buildGroup$1(group.fragment, options2), options2);
+    htmlBuilder(group, options) {
+      var parent = wrapFragment(buildGroup$1(group.fragment, options), options);
       parent.classes.push("cd-vert-arrow");
       return parent;
     },
-    mathmlBuilder(group, options2) {
-      return new MathNode("mrow", [buildGroup2(group.fragment, options2)]);
+    mathmlBuilder(group, options) {
+      return new MathNode("mrow", [buildGroup2(group.fragment, options)]);
     }
   });
   defineFunction({
@@ -12492,7 +12048,7 @@ ${content}</tr>
     numArgs: 1,
     allowedInText: true,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var arg = assertNodeType(args[0], "ordgroup");
       var number = assertCharacterGroup(arg, "\\@char has non-numeric argument");
       var code = parseInt(number);
@@ -12509,17 +12065,17 @@ ${content}</tr>
       }
       return {
         type: "textord",
-        mode: parser2.mode,
+        mode: parser.mode,
         text: text3
       };
     }
   });
-  var htmlBuilder$8 = (group, options2) => {
-    var elements = buildExpression$1(group.body, options2.withColor(group.color), false);
+  var htmlBuilder$8 = (group, options) => {
+    var elements = buildExpression$1(group.body, options.withColor(group.color), false);
     return makeFragment(elements);
   };
-  var mathmlBuilder$7 = (group, options2) => {
-    var inner2 = buildExpression2(group.body, options2.withColor(group.color));
+  var mathmlBuilder$7 = (group, options) => {
+    var inner2 = buildExpression2(group.body, options.withColor(group.color));
     var node = new MathNode("mstyle", inner2);
     node.setAttribute("mathcolor", group.color);
     return node;
@@ -12531,12 +12087,12 @@ ${content}</tr>
     allowedInText: true,
     argTypes: ["color", "original"],
     handler(_ref2, args) {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var color = assertNodeType(args[0], "color-token").color;
       var body = args[1];
       return {
         type: "color",
-        mode: parser2.mode,
+        mode: parser.mode,
         color,
         body: ordargument(body)
       };
@@ -12551,13 +12107,13 @@ ${content}</tr>
     allowedInText: true,
     argTypes: ["color"],
     handler(_ref2, args) {
-      var parser2 = _ref2.parser, breakOnTokenText = _ref2.breakOnTokenText;
+      var parser = _ref2.parser, breakOnTokenText = _ref2.breakOnTokenText;
       var color = assertNodeType(args[0], "color-token").color;
-      parser2.gullet.macros.set("\\current@color", color);
-      var body = parser2.parseExpression(true, breakOnTokenText);
+      parser.gullet.macros.set("\\current@color", color);
+      var body = parser.parseExpression(true, breakOnTokenText);
       return {
         type: "color",
-        mode: parser2.mode,
+        mode: parser.mode,
         color,
         body
       };
@@ -12570,39 +12126,39 @@ ${content}</tr>
     numOptionalArgs: 0,
     allowedInText: true,
     handler(_ref2) {
-      var parser2 = _ref2.parser;
-      var size = parser2.gullet.future().text === "[" ? parser2.parseSizeGroup(true) : null;
-      var newLine = !parser2.settings.displayMode || !handleStrict({
-        strict: parser2.settings.strict,
+      var parser = _ref2.parser;
+      var size = parser.gullet.future().text === "[" ? parser.parseSizeGroup(true) : null;
+      var newLine = !parser.settings.displayMode || !handleStrict({
+        strict: parser.settings.strict,
         errorCode: "newLineInDisplayMode",
         errorMsg: "In LaTeX, \\\\ or \\newline does nothing in display mode",
         report: false
       });
       return {
         type: "cr",
-        mode: parser2.mode,
+        mode: parser.mode,
         newLine,
         size: size && assertNodeType(size, "size").value
       };
     },
     // The following builders are called only at the top level,
     // not within tabular/array environments.
-    htmlBuilder(group, options2) {
-      var span = makeSpan(["mspace"], [], options2);
+    htmlBuilder(group, options) {
+      var span = makeSpan(["mspace"], [], options);
       if (group.newLine) {
         span.classes.push("katex-newline");
         if (group.size) {
-          span.style.marginTop = makeEm(calculateSize(group.size, options2));
+          span.style.marginTop = makeEm(calculateSize(group.size, options));
         }
       }
       return span;
     },
-    mathmlBuilder(group, options2) {
+    mathmlBuilder(group, options) {
       var node = new MathNode("mspace");
       if (group.newLine) {
         node.setAttribute("linebreak", "newline");
         if (group.size) {
-          node.setAttribute("height", makeEm(calculateSize(group.size, options2)));
+          node.setAttribute("height", makeEm(calculateSize(group.size, options)));
         }
       }
       return node;
@@ -12626,28 +12182,28 @@ ${content}</tr>
     }
     return name;
   };
-  var getRHS = (parser2) => {
-    var tok = parser2.gullet.popToken();
+  var getRHS = (parser) => {
+    var tok = parser.gullet.popToken();
     if (tok.text === "=") {
-      tok = parser2.gullet.popToken();
+      tok = parser.gullet.popToken();
       if (tok.text === " ") {
-        tok = parser2.gullet.popToken();
+        tok = parser.gullet.popToken();
       }
     }
     return tok;
   };
-  var letCommand = (parser2, name, tok, global) => {
-    var macro = parser2.gullet.macros.get(tok.text);
+  var letCommand = (parser, name, tok, global) => {
+    var macro = parser.gullet.macros.get(tok.text);
     if (macro == null) {
       tok.noexpand = true;
       macro = {
         tokens: [tok],
         numArgs: 0,
         // reproduce the same behavior in expansion
-        unexpandable: !parser2.gullet.isExpandable(tok.text)
+        unexpandable: !parser.gullet.isExpandable(tok.text)
       };
     }
-    parser2.gullet.macros.set(name, macro, global);
+    parser.gullet.macros.set(name, macro, global);
   };
   defineFunction({
     type: "internal",
@@ -12660,14 +12216,14 @@ ${content}</tr>
     numArgs: 0,
     allowedInText: true,
     handler(_ref2) {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
-      parser2.consumeSpaces();
-      var token = parser2.fetch();
+      var parser = _ref2.parser, funcName = _ref2.funcName;
+      parser.consumeSpaces();
+      var token = parser.fetch();
       if (globalMap[token.text]) {
         if (funcName === "\\global" || funcName === "\\\\globallong") {
           token.text = globalMap[token.text];
         }
-        return assertNodeType(parser2.parseFunction(), "internal");
+        return assertNodeType(parser.parseFunction(), "internal");
       }
       throw new ParseError("Invalid token after macro prefix", token);
     }
@@ -12679,8 +12235,8 @@ ${content}</tr>
     allowedInText: true,
     primitive: true,
     handler(_ref2) {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
-      var tok = parser2.gullet.popToken();
+      var parser = _ref2.parser, funcName = _ref2.funcName;
+      var tok = parser.gullet.popToken();
       var name = tok.text;
       if (/^(?:[\\{}$&#^_]|EOF)$/.test(name)) {
         throw new ParseError("Expected a control sequence", tok);
@@ -12688,15 +12244,15 @@ ${content}</tr>
       var numArgs = 0;
       var insert;
       var delimiters2 = [[]];
-      while (parser2.gullet.future().text !== "{") {
-        tok = parser2.gullet.popToken();
+      while (parser.gullet.future().text !== "{") {
+        tok = parser.gullet.popToken();
         if (tok.text === "#") {
-          if (parser2.gullet.future().text === "{") {
-            insert = parser2.gullet.future();
+          if (parser.gullet.future().text === "{") {
+            insert = parser.gullet.future();
             delimiters2[numArgs].push("{");
             break;
           }
-          tok = parser2.gullet.popToken();
+          tok = parser.gullet.popToken();
           if (!/^[1-9]$/.test(tok.text)) {
             throw new ParseError('Invalid argument number "' + tok.text + '"');
           }
@@ -12711,22 +12267,22 @@ ${content}</tr>
           delimiters2[numArgs].push(tok.text);
         }
       }
-      var _parser$gullet$consum = parser2.gullet.consumeArg(), tokens = _parser$gullet$consum.tokens;
+      var _parser$gullet$consum = parser.gullet.consumeArg(), tokens = _parser$gullet$consum.tokens;
       if (insert) {
         tokens.unshift(insert);
       }
       if (funcName === "\\edef" || funcName === "\\xdef") {
-        tokens = parser2.gullet.expandTokens(tokens);
+        tokens = parser.gullet.expandTokens(tokens);
         tokens.reverse();
       }
-      parser2.gullet.macros.set(name, {
+      parser.gullet.macros.set(name, {
         tokens,
         numArgs,
         delimiters: delimiters2
       }, funcName === globalMap[funcName]);
       return {
         type: "internal",
-        mode: parser2.mode
+        mode: parser.mode
       };
     }
   });
@@ -12741,14 +12297,14 @@ ${content}</tr>
     allowedInText: true,
     primitive: true,
     handler(_ref3) {
-      var parser2 = _ref3.parser, funcName = _ref3.funcName;
-      var name = checkControlSequence(parser2.gullet.popToken());
-      parser2.gullet.consumeSpaces();
-      var tok = getRHS(parser2);
-      letCommand(parser2, name, tok, funcName === "\\\\globallet");
+      var parser = _ref3.parser, funcName = _ref3.funcName;
+      var name = checkControlSequence(parser.gullet.popToken());
+      parser.gullet.consumeSpaces();
+      var tok = getRHS(parser);
+      letCommand(parser, name, tok, funcName === "\\\\globallet");
       return {
         type: "internal",
-        mode: parser2.mode
+        mode: parser.mode
       };
     }
   });
@@ -12763,16 +12319,16 @@ ${content}</tr>
     allowedInText: true,
     primitive: true,
     handler(_ref4) {
-      var parser2 = _ref4.parser, funcName = _ref4.funcName;
-      var name = checkControlSequence(parser2.gullet.popToken());
-      var middle = parser2.gullet.popToken();
-      var tok = parser2.gullet.popToken();
-      letCommand(parser2, name, tok, funcName === "\\\\globalfuture");
-      parser2.gullet.pushToken(tok);
-      parser2.gullet.pushToken(middle);
+      var parser = _ref4.parser, funcName = _ref4.funcName;
+      var name = checkControlSequence(parser.gullet.popToken());
+      var middle = parser.gullet.popToken();
+      var tok = parser.gullet.popToken();
+      letCommand(parser, name, tok, funcName === "\\\\globalfuture");
+      parser.gullet.pushToken(tok);
+      parser.gullet.pushToken(middle);
       return {
         type: "internal",
-        mode: parser2.mode
+        mode: parser.mode
       };
     }
   });
@@ -12784,58 +12340,58 @@ ${content}</tr>
     }
     return metrics;
   };
-  var styleWrap = function styleWrap2(delim, toStyle, options2, classes) {
-    var newOptions = options2.havingBaseStyle(toStyle);
-    var span = makeSpan(classes.concat(newOptions.sizingClasses(options2)), [delim], options2);
-    var delimSizeMultiplier = newOptions.sizeMultiplier / options2.sizeMultiplier;
+  var styleWrap = function styleWrap2(delim, toStyle, options, classes) {
+    var newOptions = options.havingBaseStyle(toStyle);
+    var span = makeSpan(classes.concat(newOptions.sizingClasses(options)), [delim], options);
+    var delimSizeMultiplier = newOptions.sizeMultiplier / options.sizeMultiplier;
     span.height *= delimSizeMultiplier;
     span.depth *= delimSizeMultiplier;
     span.maxFontSize = newOptions.sizeMultiplier;
     return span;
   };
-  var centerSpan = function centerSpan2(span, options2, style) {
-    var newOptions = options2.havingBaseStyle(style);
-    var shift = (1 - options2.sizeMultiplier / newOptions.sizeMultiplier) * options2.fontMetrics().axisHeight;
+  var centerSpan = function centerSpan2(span, options, style) {
+    var newOptions = options.havingBaseStyle(style);
+    var shift = (1 - options.sizeMultiplier / newOptions.sizeMultiplier) * options.fontMetrics().axisHeight;
     span.classes.push("delimcenter");
     span.style.top = makeEm(shift);
     span.height -= shift;
     span.depth += shift;
   };
-  var makeSmallDelim = function makeSmallDelim2(delim, style, center, options2, mode, classes) {
-    var text3 = makeSymbol(delim, "Main-Regular", mode, options2);
-    var span = styleWrap(text3, style, options2, classes);
+  var makeSmallDelim = function makeSmallDelim2(delim, style, center, options, mode, classes) {
+    var text3 = makeSymbol(delim, "Main-Regular", mode, options);
+    var span = styleWrap(text3, style, options, classes);
     if (center) {
-      centerSpan(span, options2, style);
+      centerSpan(span, options, style);
     }
     return span;
   };
-  var mathrmSize = function mathrmSize2(value, size, mode, options2) {
-    return makeSymbol(value, "Size" + size + "-Regular", mode, options2);
+  var mathrmSize = function mathrmSize2(value, size, mode, options) {
+    return makeSymbol(value, "Size" + size + "-Regular", mode, options);
   };
-  var makeLargeDelim = function makeLargeDelim2(delim, size, center, options2, mode, classes) {
-    var inner2 = mathrmSize(delim, size, mode, options2);
-    var span = styleWrap(makeSpan(["delimsizing", "size" + size], [inner2], options2), Style$1.TEXT, options2, classes);
+  var makeLargeDelim = function makeLargeDelim2(delim, size, center, options, mode, classes) {
+    var inner2 = mathrmSize(delim, size, mode, options);
+    var span = styleWrap(makeSpan(["delimsizing", "size" + size], [inner2], options), Style$1.TEXT, options, classes);
     if (center) {
-      centerSpan(span, options2, Style$1.TEXT);
+      centerSpan(span, options, Style$1.TEXT);
     }
     return span;
   };
-  var makeGlyphSpan = function makeGlyphSpan2(symbol, font, mode, options2) {
+  var makeGlyphSpan = function makeGlyphSpan2(symbol, font, mode, options) {
     var sizeClass;
     if (font === "Size1-Regular") {
       sizeClass = "delim-size1";
     } else {
       sizeClass = "delim-size4";
     }
-    var corner = makeSpan(["delimsizinginner", sizeClass], [makeSpan([], [makeSymbol(symbol, font, mode, options2)])]);
+    var corner = makeSpan(["delimsizinginner", sizeClass], [makeSpan([], [makeSymbol(symbol, font, mode, options)])]);
     return {
       type: "elem",
       elem: corner
     };
   };
-  var makeInner = function makeInner2(ch, height, options2) {
-    var width = fontMetricsData["Size4-Regular"][ch.charCodeAt(0)] ? fontMetricsData["Size4-Regular"][ch.charCodeAt(0)][4] : fontMetricsData["Size1-Regular"][ch.charCodeAt(0)][4];
-    var path2 = new PathNode("inner", innerPath(ch, Math.round(1e3 * height)));
+  var makeInner = function makeInner2(ch2, height, options) {
+    var width = fontMetricsData["Size4-Regular"][ch2.charCodeAt(0)] ? fontMetricsData["Size4-Regular"][ch2.charCodeAt(0)][4] : fontMetricsData["Size1-Regular"][ch2.charCodeAt(0)][4];
+    var path2 = new PathNode("inner", innerPath(ch2, Math.round(1e3 * height)));
     var svgNode = new SvgNode([path2], {
       "width": makeEm(width),
       "height": makeEm(height),
@@ -12844,7 +12400,7 @@ ${content}</tr>
       "viewBox": "0 0 " + 1e3 * width + " " + Math.round(1e3 * height),
       "preserveAspectRatio": "xMinYMin"
     });
-    var span = makeSvgSpan([], [svgNode], options2);
+    var span = makeSvgSpan([], [svgNode], options);
     span.height = height;
     span.style.height = makeEm(height);
     span.style.width = makeEm(width);
@@ -12860,7 +12416,7 @@ ${content}</tr>
   };
   var verts = /* @__PURE__ */ new Set(["|", "\\lvert", "\\rvert", "\\vert"]);
   var doubleVerts = /* @__PURE__ */ new Set(["\\|", "\\lVert", "\\rVert", "\\Vert"]);
-  var makeStackedDelim = function makeStackedDelim2(delim, heightTotal, center, options2, mode, classes) {
+  var makeStackedDelim = function makeStackedDelim2(delim, heightTotal, center, options, mode, classes) {
     var top;
     var middle;
     var repeat;
@@ -12995,9 +12551,9 @@ ${content}</tr>
     var minHeight = topHeightTotal + bottomHeightTotal + middleHeightTotal;
     var repeatCount = Math.max(0, Math.ceil((heightTotal - minHeight) / (middleFactor * repeatHeightTotal)));
     var realHeightTotal = minHeight + repeatCount * middleFactor * repeatHeightTotal;
-    var axisHeight = options2.fontMetrics().axisHeight;
+    var axisHeight = options.fontMetrics().axisHeight;
     if (center) {
-      axisHeight *= options2.sizeMultiplier;
+      axisHeight *= options.sizeMultiplier;
     }
     var depth = realHeightTotal / 2 - axisHeight;
     var stack = [];
@@ -13013,7 +12569,7 @@ ${content}</tr>
         "height": height,
         "viewBox": "0 0 " + viewBoxWidth + " " + viewBoxHeight
       });
-      var wrapper = makeSvgSpan([], [svg2], options2);
+      var wrapper = makeSvgSpan([], [svg2], options);
       wrapper.height = viewBoxHeight / 1e3;
       wrapper.style.width = width;
       wrapper.style.height = height;
@@ -13022,33 +12578,33 @@ ${content}</tr>
         elem: wrapper
       });
     } else {
-      stack.push(makeGlyphSpan(bottom, font, mode, options2));
+      stack.push(makeGlyphSpan(bottom, font, mode, options));
       stack.push(lap);
       if (middle === null) {
         var innerHeight = realHeightTotal - topHeightTotal - bottomHeightTotal + 2 * lapInEms;
-        stack.push(makeInner(repeat, innerHeight, options2));
+        stack.push(makeInner(repeat, innerHeight, options));
       } else {
         var _innerHeight = (realHeightTotal - topHeightTotal - bottomHeightTotal - middleHeightTotal) / 2 + 2 * lapInEms;
-        stack.push(makeInner(repeat, _innerHeight, options2));
+        stack.push(makeInner(repeat, _innerHeight, options));
         stack.push(lap);
-        stack.push(makeGlyphSpan(middle, font, mode, options2));
+        stack.push(makeGlyphSpan(middle, font, mode, options));
         stack.push(lap);
-        stack.push(makeInner(repeat, _innerHeight, options2));
+        stack.push(makeInner(repeat, _innerHeight, options));
       }
       stack.push(lap);
-      stack.push(makeGlyphSpan(top, font, mode, options2));
+      stack.push(makeGlyphSpan(top, font, mode, options));
     }
-    var newOptions = options2.havingBaseStyle(Style$1.TEXT);
+    var newOptions = options.havingBaseStyle(Style$1.TEXT);
     var inner2 = makeVList({
       positionType: "bottom",
       positionData: depth,
       children: stack
     });
-    return styleWrap(makeSpan(["delimsizing", "mult"], [inner2], newOptions), Style$1.TEXT, options2, classes);
+    return styleWrap(makeSpan(["delimsizing", "mult"], [inner2], newOptions), Style$1.TEXT, options, classes);
   };
   var vbPad = 80;
   var emPad = 0.08;
-  var sqrtSvg = function sqrtSvg2(sqrtName, height, viewBoxHeight, extraVinculum, options2) {
+  var sqrtSvg = function sqrtSvg2(sqrtName, height, viewBoxHeight, extraVinculum, options) {
     var path2 = sqrtPath(sqrtName, extraVinculum, viewBoxHeight);
     var pathNode = new PathNode(sqrtName, path2);
     var svg2 = new SvgNode([pathNode], {
@@ -13058,13 +12614,13 @@ ${content}</tr>
       "viewBox": "0 0 400000 " + viewBoxHeight,
       "preserveAspectRatio": "xMinYMin slice"
     });
-    return makeSvgSpan(["hide-tail"], [svg2], options2);
+    return makeSvgSpan(["hide-tail"], [svg2], options);
   };
-  var makeSqrtImage = function makeSqrtImage2(height, options2) {
-    var newOptions = options2.havingBaseSizing();
+  var makeSqrtImage = function makeSqrtImage2(height, options) {
+    var newOptions = options.havingBaseSizing();
     var delim = traverseSequence("\\surd", height * newOptions.sizeMultiplier, stackLargeDelimiterSequence, newOptions);
     var sizeMultiplier = newOptions.sizeMultiplier;
-    var extraVinculum = Math.max(0, options2.minRuleThickness - options2.fontMetrics().sqrtRuleThickness);
+    var extraVinculum = Math.max(0, options.minRuleThickness - options.fontMetrics().sqrtRuleThickness);
     var span;
     var spanHeight;
     var texHeight;
@@ -13079,21 +12635,21 @@ ${content}</tr>
       }
       spanHeight = (1 + extraVinculum + emPad) / sizeMultiplier;
       texHeight = (1 + extraVinculum) / sizeMultiplier;
-      span = sqrtSvg("sqrtMain", spanHeight, viewBoxHeight, extraVinculum, options2);
+      span = sqrtSvg("sqrtMain", spanHeight, viewBoxHeight, extraVinculum, options);
       span.style.minWidth = "0.853em";
       advanceWidth = 0.833 / sizeMultiplier;
     } else if (delim.type === "large") {
       viewBoxHeight = (1e3 + vbPad) * sizeToMaxHeight[delim.size];
       texHeight = (sizeToMaxHeight[delim.size] + extraVinculum) / sizeMultiplier;
       spanHeight = (sizeToMaxHeight[delim.size] + extraVinculum + emPad) / sizeMultiplier;
-      span = sqrtSvg("sqrtSize" + delim.size, spanHeight, viewBoxHeight, extraVinculum, options2);
+      span = sqrtSvg("sqrtSize" + delim.size, spanHeight, viewBoxHeight, extraVinculum, options);
       span.style.minWidth = "1.02em";
       advanceWidth = 1 / sizeMultiplier;
     } else {
       spanHeight = height + extraVinculum + emPad;
       texHeight = height + extraVinculum;
       viewBoxHeight = Math.floor(1e3 * height + extraVinculum) + vbPad;
-      span = sqrtSvg("sqrtTall", spanHeight, viewBoxHeight, extraVinculum, options2);
+      span = sqrtSvg("sqrtTall", spanHeight, viewBoxHeight, extraVinculum, options);
       span.style.minWidth = "0.742em";
       advanceWidth = 1.056;
     }
@@ -13106,23 +12662,23 @@ ${content}</tr>
       // This actually should depend on the chosen font -- e.g. \boldmath
       // should use the thicker surd symbols from e.g. KaTeX_Main-Bold, and
       // have thicker rules.
-      ruleWidth: (options2.fontMetrics().sqrtRuleThickness + extraVinculum) * sizeMultiplier
+      ruleWidth: (options.fontMetrics().sqrtRuleThickness + extraVinculum) * sizeMultiplier
     };
   };
   var stackLargeDelimiters = /* @__PURE__ */ new Set(["(", "\\lparen", ")", "\\rparen", "[", "\\lbrack", "]", "\\rbrack", "\\{", "\\lbrace", "\\}", "\\rbrace", "\\lfloor", "\\rfloor", "\u230A", "\u230B", "\\lceil", "\\rceil", "\u2308", "\u2309", "\\surd"]);
   var stackAlwaysDelimiters = /* @__PURE__ */ new Set(["\\uparrow", "\\downarrow", "\\updownarrow", "\\Uparrow", "\\Downarrow", "\\Updownarrow", "|", "\\|", "\\vert", "\\Vert", "\\lvert", "\\rvert", "\\lVert", "\\rVert", "\\lgroup", "\\rgroup", "\u27EE", "\u27EF", "\\lmoustache", "\\rmoustache", "\u23B0", "\u23B1"]);
   var stackNeverDelimiters = /* @__PURE__ */ new Set(["<", ">", "\\langle", "\\rangle", "/", "\\backslash", "\\lt", "\\gt"]);
   var sizeToMaxHeight = [0, 1.2, 1.8, 2.4, 3];
-  var makeSizedDelim = function makeSizedDelim2(delim, size, options2, mode, classes) {
+  var makeSizedDelim = function makeSizedDelim2(delim, size, options, mode, classes) {
     if (delim === "<" || delim === "\\lt" || delim === "\u27E8") {
       delim = "\\langle";
     } else if (delim === ">" || delim === "\\gt" || delim === "\u27E9") {
       delim = "\\rangle";
     }
     if (stackLargeDelimiters.has(delim) || stackNeverDelimiters.has(delim)) {
-      return makeLargeDelim(delim, size, false, options2, mode, classes);
+      return makeLargeDelim(delim, size, false, options, mode, classes);
     } else if (stackAlwaysDelimiters.has(delim)) {
-      return makeStackedDelim(delim, sizeToMaxHeight[size], false, options2, mode, classes);
+      return makeStackedDelim(delim, sizeToMaxHeight[size], false, options, mode, classes);
     } else {
       throw new ParseError("Illegal delimiter: '" + delim + "'");
     }
@@ -13197,17 +12753,17 @@ ${content}</tr>
       throw new Error("Add support for delim type '" + delimKind + "' here.");
     }
   };
-  var traverseSequence = function traverseSequence2(delim, height, sequence, options2) {
-    var start = Math.min(2, 3 - options2.style.size);
-    for (var i = start; i < sequence.length; i++) {
-      var delimType = sequence[i];
+  var traverseSequence = function traverseSequence2(delim, height, sequence, options) {
+    var start = Math.min(2, 3 - options.style.size);
+    for (var i2 = start; i2 < sequence.length; i2++) {
+      var delimType = sequence[i2];
       if (delimType.type === "stack") {
         break;
       }
       var metrics = getMetrics(delim, delimTypeToFont(delimType), "math");
       var heightDepth = metrics.height + metrics.depth;
       if (delimType.type === "small") {
-        var newOptions = options2.havingBaseStyle(delimType.style);
+        var newOptions = options.havingBaseStyle(delimType.style);
         heightDepth *= newOptions.sizeMultiplier;
       }
       if (heightDepth > height) {
@@ -13216,7 +12772,7 @@ ${content}</tr>
     }
     return sequence[sequence.length - 1];
   };
-  var makeCustomSizedDelim = function makeCustomSizedDelim2(delim, height, center, options2, mode, classes) {
+  var makeCustomSizedDelim = function makeCustomSizedDelim2(delim, height, center, options, mode, classes) {
     if (delim === "<" || delim === "\\lt" || delim === "\u27E8") {
       delim = "\\langle";
     } else if (delim === ">" || delim === "\\gt" || delim === "\u27E9") {
@@ -13230,19 +12786,19 @@ ${content}</tr>
     } else {
       sequence = stackAlwaysDelimiterSequence;
     }
-    var delimType = traverseSequence(delim, height, sequence, options2);
+    var delimType = traverseSequence(delim, height, sequence, options);
     if (delimType.type === "small") {
-      return makeSmallDelim(delim, delimType.style, center, options2, mode, classes);
+      return makeSmallDelim(delim, delimType.style, center, options, mode, classes);
     } else if (delimType.type === "large") {
-      return makeLargeDelim(delim, delimType.size, center, options2, mode, classes);
+      return makeLargeDelim(delim, delimType.size, center, options, mode, classes);
     } else {
-      return makeStackedDelim(delim, height, center, options2, mode, classes);
+      return makeStackedDelim(delim, height, center, options, mode, classes);
     }
   };
-  var makeLeftRightDelim = function makeLeftRightDelim2(delim, height, depth, options2, mode, classes) {
-    var axisHeight = options2.fontMetrics().axisHeight * options2.sizeMultiplier;
+  var makeLeftRightDelim = function makeLeftRightDelim2(delim, height, depth, options, mode, classes) {
+    var axisHeight = options.fontMetrics().axisHeight * options.sizeMultiplier;
     var delimiterFactor = 901;
-    var delimiterExtend = 5 / options2.fontMetrics().ptPerEm;
+    var delimiterExtend = 5 / options.fontMetrics().ptPerEm;
     var maxDistFromAxis = Math.max(height - axisHeight, depth + axisHeight);
     var totalHeight = Math.max(
       // In real TeX, calculations are done using integral values which are
@@ -13257,7 +12813,7 @@ ${content}</tr>
       maxDistFromAxis / 500 * delimiterFactor,
       2 * maxDistFromAxis - delimiterExtend
     );
-    return makeCustomSizedDelim(delim, totalHeight, true, options2, mode, classes);
+    return makeCustomSizedDelim(delim, totalHeight, true, options, mode, classes);
   };
   var delimiterSizes = {
     "\\bigl": {
@@ -13354,11 +12910,11 @@ ${content}</tr>
         delim: delim.text
       };
     },
-    htmlBuilder: (group, options2) => {
+    htmlBuilder: (group, options) => {
       if (group.delim === ".") {
         return makeSpan([group.mclass]);
       }
-      return makeSizedDelim(group.delim, group.size, options2, group.mode, [group.mclass]);
+      return makeSizedDelim(group.delim, group.size, options, group.mode, [group.mclass]);
     },
     mathmlBuilder: (group) => {
       var children = [];
@@ -13409,67 +12965,67 @@ ${content}</tr>
     primitive: true,
     handler: (context, args) => {
       var delim = checkDelimiter(args[0], context);
-      var parser2 = context.parser;
-      ++parser2.leftrightDepth;
-      var body = parser2.parseExpression(false);
-      --parser2.leftrightDepth;
-      parser2.expect("\\right", false);
-      var right = assertNodeType(parser2.parseFunction(), "leftright-right");
+      var parser = context.parser;
+      ++parser.leftrightDepth;
+      var body = parser.parseExpression(false);
+      --parser.leftrightDepth;
+      parser.expect("\\right", false);
+      var right = assertNodeType(parser.parseFunction(), "leftright-right");
       return {
         type: "leftright",
-        mode: parser2.mode,
+        mode: parser.mode,
         body,
         left: delim.text,
         right: right.delim,
         rightColor: right.color
       };
     },
-    htmlBuilder: (group, options2) => {
+    htmlBuilder: (group, options) => {
       assertParsed(group);
-      var inner2 = buildExpression$1(group.body, options2, true, ["mopen", "mclose"]);
+      var inner2 = buildExpression$1(group.body, options, true, ["mopen", "mclose"]);
       var innerHeight = 0;
       var innerDepth = 0;
       var hadMiddle = false;
-      for (var i = 0; i < inner2.length; i++) {
-        var node = inner2[i];
+      for (var i2 = 0; i2 < inner2.length; i2++) {
+        var node = inner2[i2];
         if (isMiddleDelimNode(node)) {
           hadMiddle = true;
         } else {
-          innerHeight = Math.max(inner2[i].height, innerHeight);
-          innerDepth = Math.max(inner2[i].depth, innerDepth);
+          innerHeight = Math.max(inner2[i2].height, innerHeight);
+          innerDepth = Math.max(inner2[i2].depth, innerDepth);
         }
       }
-      innerHeight *= options2.sizeMultiplier;
-      innerDepth *= options2.sizeMultiplier;
+      innerHeight *= options.sizeMultiplier;
+      innerDepth *= options.sizeMultiplier;
       var leftDelim;
       if (group.left === ".") {
-        leftDelim = makeNullDelimiter(options2, ["mopen"]);
+        leftDelim = makeNullDelimiter(options, ["mopen"]);
       } else {
-        leftDelim = makeLeftRightDelim(group.left, innerHeight, innerDepth, options2, group.mode, ["mopen"]);
+        leftDelim = makeLeftRightDelim(group.left, innerHeight, innerDepth, options, group.mode, ["mopen"]);
       }
       inner2.unshift(leftDelim);
       if (hadMiddle) {
-        for (var _i = 1; _i < inner2.length; _i++) {
-          var middleDelim = inner2[_i];
+        for (var _i6 = 1; _i6 < inner2.length; _i6++) {
+          var middleDelim = inner2[_i6];
           if (isMiddleDelimNode(middleDelim)) {
             var isMiddle = middleDelim.isMiddle;
-            inner2[_i] = makeLeftRightDelim(isMiddle.delim, innerHeight, innerDepth, isMiddle.options, group.mode, []);
+            inner2[_i6] = makeLeftRightDelim(isMiddle.delim, innerHeight, innerDepth, isMiddle.options, group.mode, []);
           }
         }
       }
       var rightDelim;
       if (group.right === ".") {
-        rightDelim = makeNullDelimiter(options2, ["mclose"]);
+        rightDelim = makeNullDelimiter(options, ["mclose"]);
       } else {
-        var colorOptions = group.rightColor ? options2.withColor(group.rightColor) : options2;
+        var colorOptions = group.rightColor ? options.withColor(group.rightColor) : options;
         rightDelim = makeLeftRightDelim(group.right, innerHeight, innerDepth, colorOptions, group.mode, ["mclose"]);
       }
       inner2.push(rightDelim);
-      return makeSpan(["minner"], inner2, options2);
+      return makeSpan(["minner"], inner2, options);
     },
-    mathmlBuilder: (group, options2) => {
+    mathmlBuilder: (group, options) => {
       assertParsed(group);
-      var inner2 = buildExpression2(group.body, options2);
+      var inner2 = buildExpression2(group.body, options);
       if (group.left !== ".") {
         var leftNode = new MathNode("mo", [makeText(group.left, group.mode)]);
         leftNode.setAttribute("fence", "true");
@@ -13502,20 +13058,20 @@ ${content}</tr>
         delim: delim.text
       };
     },
-    htmlBuilder: (group, options2) => {
+    htmlBuilder: (group, options) => {
       var middleDelim;
       if (group.delim === ".") {
-        middleDelim = makeNullDelimiter(options2, []);
+        middleDelim = makeNullDelimiter(options, []);
       } else {
-        middleDelim = makeSizedDelim(group.delim, 1, options2, group.mode, []);
+        middleDelim = makeSizedDelim(group.delim, 1, options, group.mode, []);
         middleDelim.isMiddle = {
           delim: group.delim,
-          options: options2
+          options
         };
       }
       return middleDelim;
     },
-    mathmlBuilder: (group, options2) => {
+    mathmlBuilder: (group, options) => {
       var textNode = group.delim === "\\vert" || group.delim === "|" ? makeText("|", "text") : makeText(group.delim, group.mode);
       var middleNode = new MathNode("mo", [textNode]);
       middleNode.setAttribute("fence", "true");
@@ -13524,27 +13080,27 @@ ${content}</tr>
       return middleNode;
     }
   });
-  var htmlBuilder$7 = (group, options2) => {
-    var inner2 = wrapFragment(buildGroup$1(group.body, options2), options2);
+  var htmlBuilder$7 = (group, options) => {
+    var inner2 = wrapFragment(buildGroup$1(group.body, options), options);
     var label = group.label.slice(1);
-    var scale = options2.sizeMultiplier;
+    var scale = options.sizeMultiplier;
     var img;
     var imgShift;
     var isSingleChar = isCharacterBox(group.body);
     if (label === "sout") {
       img = makeSpan(["katex-stretchy", "katex-sout"]);
-      img.height = options2.fontMetrics().defaultRuleThickness / scale;
-      imgShift = -0.5 * options2.fontMetrics().xHeight;
+      img.height = options.fontMetrics().defaultRuleThickness / scale;
+      imgShift = -0.5 * options.fontMetrics().xHeight;
     } else if (label === "phase") {
       var lineWeight = calculateSize({
         number: 0.6,
         unit: "pt"
-      }, options2);
+      }, options);
       var clearance = calculateSize({
         number: 0.35,
         unit: "ex"
-      }, options2);
-      var newOptions = options2.havingBaseSizing();
+      }, options);
+      var newOptions = options.havingBaseSizing();
       scale = scale / newOptions.sizeMultiplier;
       var angleHeight = inner2.height + inner2.depth + lineWeight + clearance;
       inner2.style.paddingLeft = makeEm(angleHeight / 2 + lineWeight);
@@ -13556,7 +13112,7 @@ ${content}</tr>
         "viewBox": "0 0 400000 " + viewBoxHeight,
         "preserveAspectRatio": "xMinYMin slice"
       });
-      img = makeSvgSpan(["hide-tail"], [svgNode], options2);
+      img = makeSvgSpan(["hide-tail"], [svgNode], options);
       img.style.height = makeEm(angleHeight);
       imgShift = inner2.depth + lineWeight + clearance;
     } else {
@@ -13574,21 +13130,21 @@ ${content}</tr>
       var ruleThickness = 0;
       if (/box/.test(label)) {
         ruleThickness = Math.max(
-          options2.fontMetrics().fboxrule,
+          options.fontMetrics().fboxrule,
           // default
-          options2.minRuleThickness
+          options.minRuleThickness
         );
-        topPad = options2.fontMetrics().fboxsep + (label === "colorbox" ? 0 : ruleThickness);
+        topPad = options.fontMetrics().fboxsep + (label === "colorbox" ? 0 : ruleThickness);
         bottomPad = topPad;
       } else if (label === "angl") {
-        ruleThickness = Math.max(options2.fontMetrics().defaultRuleThickness, options2.minRuleThickness);
+        ruleThickness = Math.max(options.fontMetrics().defaultRuleThickness, options.minRuleThickness);
         topPad = 4 * ruleThickness;
         bottomPad = Math.max(0, 0.25 - inner2.depth);
       } else {
         topPad = isSingleChar ? 0.2 : 0;
         bottomPad = topPad;
       }
-      img = stretchyEnclose(inner2, label, topPad, bottomPad, options2);
+      img = stretchyEnclose(inner2, label, topPad, bottomPad, options);
       if (/fbox|boxed|fcolorbox/.test(label)) {
         img.style.borderStyle = "solid";
         img.style.borderWidth = makeEm(ruleThickness);
@@ -13647,14 +13203,14 @@ ${content}</tr>
       vlist.depth = inner2.depth;
     }
     if (/cancel/.test(label) && !isSingleChar) {
-      return makeSpan(["mord", "cancel-lap"], [vlist], options2);
+      return makeSpan(["mord", "cancel-lap"], [vlist], options);
     } else {
-      return makeSpan(["mord"], [vlist], options2);
+      return makeSpan(["mord"], [vlist], options);
     }
   };
-  var mathmlBuilder$6 = (group, options2) => {
+  var mathmlBuilder$6 = (group, options) => {
     var fboxsep;
-    var node = new MathNode(group.label.includes("colorbox") ? "mpadded" : "menclose", [buildGroup2(group.body, options2)]);
+    var node = new MathNode(group.label.includes("colorbox") ? "mpadded" : "menclose", [buildGroup2(group.body, options)]);
     switch (group.label) {
       case "\\cancel":
         node.setAttribute("notation", "updiagonalstrike");
@@ -13676,16 +13232,16 @@ ${content}</tr>
         break;
       case "\\fcolorbox":
       case "\\colorbox":
-        fboxsep = options2.fontMetrics().fboxsep * options2.fontMetrics().ptPerEm;
+        fboxsep = options.fontMetrics().fboxsep * options.fontMetrics().ptPerEm;
         node.setAttribute("width", "+" + 2 * fboxsep + "pt");
         node.setAttribute("height", "+" + 2 * fboxsep + "pt");
         node.setAttribute("lspace", fboxsep + "pt");
         node.setAttribute("voffset", fboxsep + "pt");
         if (group.label === "\\fcolorbox") {
           var thk = Math.max(
-            options2.fontMetrics().fboxrule,
+            options.fontMetrics().fboxrule,
             // default
-            options2.minRuleThickness
+            options.minRuleThickness
           );
           node.setAttribute("style", "border: " + makeEm(thk) + " solid " + group.borderColor);
         }
@@ -13706,12 +13262,12 @@ ${content}</tr>
     allowedInText: true,
     argTypes: ["color", "hbox"],
     handler(_ref2, args, optArgs) {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       var color = assertNodeType(args[0], "color-token").color;
       var body = args[1];
       return {
         type: "enclose",
-        mode: parser2.mode,
+        mode: parser.mode,
         label: funcName,
         backgroundColor: color,
         body
@@ -13727,13 +13283,13 @@ ${content}</tr>
     allowedInText: true,
     argTypes: ["color", "color", "hbox"],
     handler(_ref2, args, optArgs) {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       var borderColor = assertNodeType(args[0], "color-token").color;
       var backgroundColor = assertNodeType(args[1], "color-token").color;
       var body = args[2];
       return {
         type: "enclose",
-        mode: parser2.mode,
+        mode: parser.mode,
         label: funcName,
         backgroundColor,
         borderColor,
@@ -13748,10 +13304,10 @@ ${content}</tr>
     argTypes: ["hbox"],
     allowedInText: true,
     handler(_ref3, args) {
-      var parser2 = _ref3.parser;
+      var parser = _ref3.parser;
       return {
         type: "enclose",
-        mode: parser2.mode,
+        mode: parser.mode,
         label: "\\fbox",
         body: args[0]
       };
@@ -13762,11 +13318,11 @@ ${content}</tr>
     names: ["\\cancel", "\\bcancel", "\\xcancel", "\\phase"],
     numArgs: 1,
     handler(_ref4, args) {
-      var parser2 = _ref4.parser, funcName = _ref4.funcName;
+      var parser = _ref4.parser, funcName = _ref4.funcName;
       var body = args[0];
       return {
         type: "enclose",
-        mode: parser2.mode,
+        mode: parser.mode,
         label: funcName,
         body
       };
@@ -13778,10 +13334,10 @@ ${content}</tr>
     numArgs: 1,
     allowedInText: true,
     handler(_ref5, args) {
-      var parser2 = _ref5.parser, funcName = _ref5.funcName;
-      if (parser2.mode === "math") {
+      var parser = _ref5.parser, funcName = _ref5.funcName;
+      if (parser.mode === "math") {
         handleStrict({
-          strict: parser2.settings.strict,
+          strict: parser.settings.strict,
           errorCode: "mathVsSout",
           errorMsg: "LaTeX's \\sout works only in text mode",
           report: true
@@ -13790,7 +13346,7 @@ ${content}</tr>
       var body = args[0];
       return {
         type: "enclose",
-        mode: parser2.mode,
+        mode: parser.mode,
         label: funcName,
         body
       };
@@ -13803,10 +13359,10 @@ ${content}</tr>
     argTypes: ["hbox"],
     allowedInText: false,
     handler(_ref6, args) {
-      var parser2 = _ref6.parser;
+      var parser = _ref6.parser;
       return {
         type: "enclose",
-        mode: parser2.mode,
+        mode: parser.mode,
         label: "\\angl",
         body: args[0]
       };
@@ -13822,8 +13378,8 @@ ${content}</tr>
       numOptionalArgs: 0,
       handler: handler2
     };
-    for (var i = 0; i < names.length; ++i) {
-      _environments[names[i]] = data;
+    for (var i2 = 0; i2 < names.length; ++i2) {
+      _environments[names[i2]] = data;
     }
     if (htmlBuilder3) {
       _htmlGroupBuilders[type] = htmlBuilder3;
@@ -13838,11 +13394,11 @@ ${content}</tr>
   }
   var SourceLocation = class _SourceLocation {
     // End offset, zero-based exclusive.
-    constructor(lexer2, start, end) {
+    constructor(lexer, start, end) {
       this.lexer = void 0;
       this.start = void 0;
       this.end = void 0;
-      this.lexer = lexer2;
+      this.lexer = lexer;
       this.start = start;
       this.end = end;
     }
@@ -13882,20 +13438,20 @@ ${content}</tr>
       return new _Token(text3, SourceLocation.range(this, endToken));
     }
   };
-  function getHLines(parser2) {
+  function getHLines(parser) {
     var hlineInfo = [];
-    parser2.consumeSpaces();
-    var nxt = parser2.fetch().text;
+    parser.consumeSpaces();
+    var nxt = parser.fetch().text;
     if (nxt === "\\relax") {
-      parser2.consume();
-      parser2.consumeSpaces();
-      nxt = parser2.fetch().text;
+      parser.consume();
+      parser.consumeSpaces();
+      nxt = parser.fetch().text;
     }
     while (nxt === "\\hline" || nxt === "\\hdashline") {
-      parser2.consume();
+      parser.consume();
       hlineInfo.push(nxt === "\\hdashline");
-      parser2.consumeSpaces();
-      nxt = parser2.fetch().text;
+      parser.consumeSpaces();
+      nxt = parser.fetch().text;
     }
     return hlineInfo;
   }
@@ -13911,14 +13467,14 @@ ${content}</tr>
       return !name.includes("*");
     }
   }
-  function parseArray(parser2, _ref2, style) {
+  function parseArray(parser, _ref2, style) {
     var hskipBeforeAndAfter = _ref2.hskipBeforeAndAfter, addJot = _ref2.addJot, cols = _ref2.cols, arraystretch = _ref2.arraystretch, colSeparationType = _ref2.colSeparationType, autoTag = _ref2.autoTag, singleRow = _ref2.singleRow, emptySingleRow = _ref2.emptySingleRow, maxNumCols = _ref2.maxNumCols, leqno = _ref2.leqno;
-    parser2.gullet.beginGroup();
+    parser.gullet.beginGroup();
     if (!singleRow) {
-      parser2.gullet.macros.set("\\cr", "\\\\\\relax");
+      parser.gullet.macros.set("\\cr", "\\\\\\relax");
     }
     if (!arraystretch) {
-      var stretch = parser2.gullet.expandMacroAsText("\\arraystretch");
+      var stretch = parser.gullet.expandMacroAsText("\\arraystretch");
       if (stretch == null) {
         arraystretch = 1;
       } else {
@@ -13928,7 +13484,7 @@ ${content}</tr>
         }
       }
     }
-    parser2.gullet.beginGroup();
+    parser.gullet.beginGroup();
     var row = [];
     var body = [row];
     var rowGaps = [];
@@ -13936,55 +13492,55 @@ ${content}</tr>
     var tags = autoTag != null ? [] : void 0;
     function beginRow() {
       if (autoTag) {
-        parser2.gullet.macros.set("\\@eqnsw", "1", true);
+        parser.gullet.macros.set("\\@eqnsw", "1", true);
       }
     }
     function endRow() {
       if (tags) {
-        if (parser2.gullet.macros.get("\\df@tag")) {
-          tags.push(parser2.subparse([new Token("\\df@tag")]));
-          parser2.gullet.macros.set("\\df@tag", void 0, true);
+        if (parser.gullet.macros.get("\\df@tag")) {
+          tags.push(parser.subparse([new Token("\\df@tag")]));
+          parser.gullet.macros.set("\\df@tag", void 0, true);
         } else {
-          tags.push(Boolean(autoTag) && parser2.gullet.macros.get("\\@eqnsw") === "1");
+          tags.push(Boolean(autoTag) && parser.gullet.macros.get("\\@eqnsw") === "1");
         }
       }
     }
     beginRow();
-    hLinesBeforeRow.push(getHLines(parser2));
+    hLinesBeforeRow.push(getHLines(parser));
     while (true) {
-      var cellBody = parser2.parseExpression(false, singleRow ? "\\end" : "\\\\");
-      parser2.gullet.endGroup();
-      parser2.gullet.beginGroup();
+      var cellBody = parser.parseExpression(false, singleRow ? "\\end" : "\\\\");
+      parser.gullet.endGroup();
+      parser.gullet.beginGroup();
       var cell = {
         type: "ordgroup",
-        mode: parser2.mode,
+        mode: parser.mode,
         body: cellBody
       };
       if (style) {
         cell = {
           type: "styling",
-          mode: parser2.mode,
+          mode: parser.mode,
           style,
           resetFont: true,
           body: [cell]
         };
       }
       row.push(cell);
-      var next = parser2.fetch().text;
+      var next = parser.fetch().text;
       if (next === "&") {
         if (maxNumCols && row.length === maxNumCols) {
           if (singleRow || colSeparationType) {
-            throw new ParseError("Too many tab characters: &", parser2.nextToken);
+            throw new ParseError("Too many tab characters: &", parser.nextToken);
           } else {
             handleStrict({
-              strict: parser2.settings.strict,
+              strict: parser.settings.strict,
               errorCode: "textEnv",
               errorMsg: "Too few columns specified in the {array} column argument.",
               report: true
             });
           }
         }
-        parser2.consume();
+        parser.consume();
       } else if (next === "\\end") {
         endRow();
         if (row.length === 1 && cell.type === "styling" && cell.body.length === 1 && cell.body[0].type === "ordgroup" && cell.body[0].body.length === 0 && (body.length > 1 || !emptySingleRow) && !Array.isArray(tags == null ? void 0 : tags[tags.length - 1]) && !(autoTag && (tags == null ? void 0 : tags[tags.length - 1]) === true)) {
@@ -13995,26 +13551,26 @@ ${content}</tr>
         }
         break;
       } else if (next === "\\\\") {
-        parser2.consume();
+        parser.consume();
         var size = void 0;
-        if (parser2.gullet.future().text !== " ") {
-          size = parser2.parseSizeGroup(true);
+        if (parser.gullet.future().text !== " ") {
+          size = parser.parseSizeGroup(true);
         }
         rowGaps.push(size ? size.value : null);
         endRow();
-        hLinesBeforeRow.push(getHLines(parser2));
+        hLinesBeforeRow.push(getHLines(parser));
         row = [];
         body.push(row);
         beginRow();
       } else {
-        throw new ParseError("Expected & or \\\\ or \\cr or \\end", parser2.nextToken);
+        throw new ParseError("Expected & or \\\\ or \\cr or \\end", parser.nextToken);
       }
     }
-    parser2.gullet.endGroup();
-    parser2.gullet.endGroup();
+    parser.gullet.endGroup();
+    parser.gullet.endGroup();
     return {
       type: "array",
-      mode: parser2.mode,
+      mode: parser.mode,
       addJot,
       arraystretch,
       body,
@@ -14034,42 +13590,42 @@ ${content}</tr>
       return "text";
     }
   }
-  var htmlBuilder$6 = function htmlBuilder(group, options2) {
+  var htmlBuilder$6 = function htmlBuilder(group, options) {
     var r2;
     var c;
-    var nr = group.body.length;
+    var nr2 = group.body.length;
     var hLinesBeforeRow = group.hLinesBeforeRow;
     var nc = 0;
-    var body = new Array(nr);
+    var body = new Array(nr2);
     var hlines = [];
     var ruleThickness = Math.max(
       // From LaTeX \showthe\arrayrulewidth. Equals 0.04 em.
-      options2.fontMetrics().arrayRuleWidth,
-      options2.minRuleThickness
+      options.fontMetrics().arrayRuleWidth,
+      options.minRuleThickness
     );
-    var pt = 1 / options2.fontMetrics().ptPerEm;
-    var arraycolsep = 5 * pt;
+    var pt2 = 1 / options.fontMetrics().ptPerEm;
+    var arraycolsep = 5 * pt2;
     if (group.colSeparationType && group.colSeparationType === "small") {
-      var localMultiplier = options2.havingStyle(Style$1.SCRIPT).sizeMultiplier;
-      arraycolsep = 0.2778 * (localMultiplier / options2.sizeMultiplier);
+      var localMultiplier = options.havingStyle(Style$1.SCRIPT).sizeMultiplier;
+      arraycolsep = 0.2778 * (localMultiplier / options.sizeMultiplier);
     }
     var baselineskip = group.colSeparationType === "CD" ? calculateSize({
       number: 3,
       unit: "ex"
-    }, options2) : 12 * pt;
-    var jot = 3 * pt;
+    }, options) : 12 * pt2;
+    var jot = 3 * pt2;
     var arrayskip = group.arraystretch * baselineskip;
     var arstrutHeight = 0.7 * arrayskip;
     var arstrutDepth = 0.3 * arrayskip;
     var totalHeight = 0;
     function setHLinePos(hlinesInGap) {
-      for (var i = 0; i < hlinesInGap.length; ++i) {
-        if (i > 0) {
+      for (var i2 = 0; i2 < hlinesInGap.length; ++i2) {
+        if (i2 > 0) {
           totalHeight += 0.25;
         }
         hlines.push({
           pos: totalHeight,
-          isDashed: hlinesInGap[i]
+          isDashed: hlinesInGap[i2]
         });
       }
     }
@@ -14088,7 +13644,7 @@ ${content}</tr>
         pos: 0
       };
       for (c = 0; c < inrow.length; ++c) {
-        var elt = buildGroup$1(inrow[c], options2);
+        var elt = buildGroup$1(inrow[c], options);
         if (depth < elt.depth) {
           depth = elt.depth;
         }
@@ -14100,7 +13656,7 @@ ${content}</tr>
       var rowGap = group.rowGaps[r2];
       var gap = 0;
       if (rowGap) {
-        gap = calculateSize(rowGap, options2);
+        gap = calculateSize(rowGap, options);
         if (gap > 0) {
           gap += arstrutDepth;
           if (depth < gap) {
@@ -14120,24 +13676,24 @@ ${content}</tr>
       body[r2] = outrow;
       setHLinePos(hLinesBeforeRow[r2 + 1]);
     }
-    var offset = totalHeight / 2 + options2.fontMetrics().axisHeight;
+    var offset = totalHeight / 2 + options.fontMetrics().axisHeight;
     var colDescriptions = group.cols || [];
     var cols = [];
     var colSep;
     var colDescrNum;
     var tagSpans = [];
     if (group.tags && group.tags.some((tag2) => tag2)) {
-      for (r2 = 0; r2 < nr; ++r2) {
+      for (r2 = 0; r2 < nr2; ++r2) {
         var rw = body[r2];
         var shift = rw.pos - offset;
         var tag = group.tags[r2];
         var tagSpan = void 0;
         if (tag === true) {
-          tagSpan = makeSpan(["eqn-num"], [], options2);
+          tagSpan = makeSpan(["eqn-num"], [], options);
         } else if (tag === false) {
-          tagSpan = makeSpan([], [], options2);
+          tagSpan = makeSpan([], [], options);
         } else {
-          tagSpan = makeSpan([], buildExpression$1(tag, options2, true), options2);
+          tagSpan = makeSpan([], buildExpression$1(tag, options, true), options);
         }
         tagSpan.depth = rw.depth;
         tagSpan.height = rw.height;
@@ -14162,12 +13718,12 @@ ${content}</tr>
         var _colDescr;
         if (!firstSeparator) {
           colSep = makeSpan(["arraycolsep"], []);
-          colSep.style.width = makeEm(options2.fontMetrics().doubleRuleSep);
+          colSep.style.width = makeEm(options.fontMetrics().doubleRuleSep);
           cols.push(colSep);
         }
         if (colDescr.separator === "|" || colDescr.separator === ":") {
           var lineType = colDescr.separator === "|" ? "solid" : "dashed";
-          var separator = makeSpan(["vertical-separator"], [], options2);
+          var separator = makeSpan(["vertical-separator"], [], options);
           separator.style.height = makeEm(totalHeight);
           separator.style.borderRightWidth = makeEm(ruleThickness);
           separator.style.borderRightStyle = lineType;
@@ -14198,7 +13754,7 @@ ${content}</tr>
         }
       }
       var colElems = [];
-      for (r2 = 0; r2 < nr; ++r2) {
+      for (r2 = 0; r2 < nr2; ++r2) {
         var row = body[r2];
         var elem = row.cells[c];
         if (!elem) {
@@ -14231,8 +13787,8 @@ ${content}</tr>
     }
     var tableBody = makeSpan(["mtable"], cols);
     if (hlines.length > 0) {
-      var line = makeLineSpan("katex-hline", options2, ruleThickness);
-      var dashes = makeLineSpan("katex-hdashline", options2, ruleThickness);
+      var line = makeLineSpan("katex-hline", options, ruleThickness);
+      var dashes = makeLineSpan("katex-hdashline", options, ruleThickness);
       var vListElems = [{
         type: "elem",
         elem: tableBody,
@@ -14261,13 +13817,13 @@ ${content}</tr>
       });
     }
     if (tagSpans.length === 0) {
-      return makeSpan(["mord"], [tableBody], options2);
+      return makeSpan(["mord"], [tableBody], options);
     } else {
       var eqnNumCol = makeVList({
         positionType: "individualShift",
         children: tagSpans
       });
-      var tagCol = makeSpan(["katex-tag"], [eqnNumCol], options2);
+      var tagCol = makeSpan(["katex-tag"], [eqnNumCol], options);
       return makeFragment([tableBody, tagCol]);
     }
   };
@@ -14276,17 +13832,17 @@ ${content}</tr>
     l: "left ",
     r: "right "
   };
-  var mathmlBuilder$5 = function mathmlBuilder(group, options2) {
+  var mathmlBuilder$5 = function mathmlBuilder(group, options) {
     var tbl = [];
     var glue = new MathNode("mtd", [], ["mtr-glue"]);
     var tag = new MathNode("mtd", [], ["mml-eqn-num"]);
-    for (var i = 0; i < group.body.length; i++) {
-      var rw = group.body[i];
+    for (var i2 = 0; i2 < group.body.length; i2++) {
+      var rw = group.body[i2];
       var row = [];
-      for (var j = 0; j < rw.length; j++) {
-        row.push(new MathNode("mtd", [buildGroup2(rw[j], options2)]));
+      for (var j2 = 0; j2 < rw.length; j2++) {
+        row.push(new MathNode("mtd", [buildGroup2(rw[j2], options)]));
       }
-      if (group.tags && group.tags[i]) {
+      if (group.tags && group.tags[i2]) {
         row.unshift(glue);
         row.push(glue);
         if (group.leqno) {
@@ -14316,8 +13872,8 @@ ${content}</tr>
         menclose += "bottom ";
         iEnd -= 1;
       }
-      for (var _i = iStart; _i < iEnd; _i++) {
-        var col = cols[_i];
+      for (var _i6 = iStart; _i6 < iEnd; _i6++) {
+        var col = cols[_i6];
         if (col.type === "align") {
           align += alignMap[col.align];
           if (prevTypeWasAlign) {
@@ -14339,8 +13895,8 @@ ${content}</tr>
     if (group.colSeparationType === "align") {
       var _cols = group.cols || [];
       var spacing2 = "";
-      for (var _i2 = 1; _i2 < _cols.length; _i2++) {
-        spacing2 += _i2 % 2 ? "0em " : "1em ";
+      for (var _i22 = 1; _i22 < _cols.length; _i22++) {
+        spacing2 += _i22 % 2 ? "0em " : "1em ";
       }
       table.setAttribute("columnspacing", spacing2.trim());
     } else if (group.colSeparationType === "alignat" || group.colSeparationType === "gather") {
@@ -14356,8 +13912,8 @@ ${content}</tr>
     var hlines = group.hLinesBeforeRow;
     menclose += hlines[0].length > 0 ? "left " : "";
     menclose += hlines[hlines.length - 1].length > 0 ? "right " : "";
-    for (var _i3 = 1; _i3 < hlines.length - 1; _i3++) {
-      rowLines += hlines[_i3].length === 0 ? "none " : hlines[_i3][0] ? "dashed " : "solid ";
+    for (var _i32 = 1; _i32 < hlines.length - 1; _i32++) {
+      rowLines += hlines[_i32].length === 0 ? "none " : hlines[_i32][0] ? "dashed " : "solid ";
     }
     if (/[sd]/.test(rowLines)) {
       table.setAttribute("rowlines", rowLines.trim());
@@ -14405,8 +13961,8 @@ ${content}</tr>
     }
     var isAligned = !numCols;
     res.body.forEach(function(row) {
-      for (var i2 = 1; i2 < row.length; i2 += 2) {
-        var styling = assertNodeType(row[i2], "styling");
+      for (var i3 = 1; i3 < row.length; i3 += 2) {
+        var styling = assertNodeType(row[i3], "styling");
         var ordgroup = assertNodeType(styling.body[0], "ordgroup");
         ordgroup.body.unshift(emptyGroup);
       }
@@ -14419,15 +13975,15 @@ ${content}</tr>
         numCols = row.length;
       }
     });
-    for (var i = 0; i < numCols; ++i) {
+    for (var i2 = 0; i2 < numCols; ++i2) {
       var align = "r";
       var pregap = 0;
-      if (i % 2 === 1) {
+      if (i2 % 2 === 1) {
         align = "l";
-      } else if (i > 0 && isAligned) {
+      } else if (i2 > 0 && isAligned) {
         pregap = 1;
       }
-      cols[i] = {
+      cols[i2] = {
         type: "align",
         align,
         pregap,
@@ -14502,19 +14058,19 @@ ${content}</tr>
         }]
       };
       if (context.envName.charAt(context.envName.length - 1) === "*") {
-        var parser2 = context.parser;
-        parser2.consumeSpaces();
-        if (parser2.fetch().text === "[") {
-          parser2.consume();
-          parser2.consumeSpaces();
-          colAlign = parser2.fetch().text;
+        var parser = context.parser;
+        parser.consumeSpaces();
+        if (parser.fetch().text === "[") {
+          parser.consume();
+          parser.consumeSpaces();
+          colAlign = parser.fetch().text;
           if (!"lcr".includes(colAlign)) {
-            throw new ParseError("Expected l or c or r", parser2.nextToken);
+            throw new ParseError("Expected l or c or r", parser.nextToken);
           }
-          parser2.consume();
-          parser2.consumeSpaces();
-          parser2.expect("]");
-          parser2.consume();
+          parser.consume();
+          parser.consumeSpaces();
+          parser.expect("]");
+          parser.consume();
           payload.cols = [{
             type: "align",
             align: colAlign
@@ -14732,7 +14288,7 @@ ${content}</tr>
     numArgs: 1,
     argTypes: ["text"],
     handler(_ref2, args) {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       var nameGroup = args[0];
       if (nameGroup.type !== "ordgroup") {
         throw new ParseError("Invalid environment name", nameGroup);
@@ -14743,16 +14299,16 @@ ${content}</tr>
           throw new ParseError("No such environment: " + envName, nameGroup);
         }
         var env = environments[envName];
-        var _parser$parseArgument = parser2.parseArguments("\\begin{" + envName + "}", env), _args = _parser$parseArgument.args, optArgs = _parser$parseArgument.optArgs;
+        var _parser$parseArgument = parser.parseArguments("\\begin{" + envName + "}", env), _args = _parser$parseArgument.args, optArgs = _parser$parseArgument.optArgs;
         var context = {
-          mode: parser2.mode,
+          mode: parser.mode,
           envName,
-          parser: parser2
+          parser
         };
         var result = env.handler(context, _args, optArgs);
-        parser2.expect("\\end", false);
-        var endNameToken = parser2.nextToken;
-        var end = assertNodeType(parser2.parseFunction(), "environment");
+        parser.expect("\\end", false);
+        var endNameToken = parser.nextToken;
+        var end = assertNodeType(parser.parseFunction(), "environment");
         if (end.name !== envName) {
           throw new ParseError("Mismatch: \\begin{" + envName + "} matched by \\end{" + end.name + "}", endNameToken);
         }
@@ -14760,20 +14316,20 @@ ${content}</tr>
       }
       return {
         type: "environment",
-        mode: parser2.mode,
+        mode: parser.mode,
         name: envName,
         nameGroup
       };
     }
   });
-  var htmlBuilder$5 = (group, options2) => {
+  var htmlBuilder$5 = (group, options) => {
     var font = group.font;
-    var newOptions = options2.withFont(font);
+    var newOptions = options.withFont(font);
     return buildGroup$1(group.body, newOptions);
   };
-  var mathmlBuilder$4 = (group, options2) => {
+  var mathmlBuilder$4 = (group, options) => {
     var font = group.font;
-    var newOptions = options2.withFont(font);
+    var newOptions = options.withFont(font);
     return buildGroup2(group.body, newOptions);
   };
   var fontAliases = {
@@ -14805,12 +14361,12 @@ ${content}</tr>
     numArgs: 1,
     allowedInArgument: true,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       var body = normalizeArgument(args[0]);
       var func = funcName in fontAliases ? fontAliases[funcName] : funcName;
       return {
         type: "font",
-        mode: parser2.mode,
+        mode: parser.mode,
         font: func.slice(1),
         body
       };
@@ -14823,15 +14379,15 @@ ${content}</tr>
     names: ["\\boldsymbol", "\\bm"],
     numArgs: 1,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var body = args[0];
       return {
         type: "mclass",
-        mode: parser2.mode,
+        mode: parser.mode,
         mclass: binrelClass(body),
         body: [{
           type: "font",
-          mode: parser2.mode,
+          mode: parser.mode,
           font: "boldsymbol",
           body
         }],
@@ -14845,73 +14401,73 @@ ${content}</tr>
     numArgs: 0,
     allowedInText: true,
     handler: (_ref3, args) => {
-      var parser2 = _ref3.parser, funcName = _ref3.funcName, breakOnTokenText = _ref3.breakOnTokenText;
-      var mode = parser2.mode;
-      var body = parser2.parseExpression(true, breakOnTokenText);
+      var parser = _ref3.parser, funcName = _ref3.funcName, breakOnTokenText = _ref3.breakOnTokenText;
+      var mode = parser.mode;
+      var body = parser.parseExpression(true, breakOnTokenText);
       return {
         type: "font",
         mode,
         font: "math" + funcName.slice(1),
         body: {
           type: "ordgroup",
-          mode: parser2.mode,
+          mode: parser.mode,
           body
         }
       };
     }
   });
-  var htmlBuilder$4 = (group, options2) => {
-    var style = options2.style;
+  var htmlBuilder$4 = (group, options) => {
+    var style = options.style;
     var nstyle = style.fracNum();
     var dstyle = style.fracDen();
     var newOptions;
-    newOptions = options2.havingStyle(nstyle);
-    var numerm = buildGroup$1(group.numer, newOptions, options2);
+    newOptions = options.havingStyle(nstyle);
+    var numerm = buildGroup$1(group.numer, newOptions, options);
     if (group.continued) {
-      var hStrut = 8.5 / options2.fontMetrics().ptPerEm;
-      var dStrut = 3.5 / options2.fontMetrics().ptPerEm;
+      var hStrut = 8.5 / options.fontMetrics().ptPerEm;
+      var dStrut = 3.5 / options.fontMetrics().ptPerEm;
       numerm.height = numerm.height < hStrut ? hStrut : numerm.height;
       numerm.depth = numerm.depth < dStrut ? dStrut : numerm.depth;
     }
-    newOptions = options2.havingStyle(dstyle);
-    var denomm = buildGroup$1(group.denom, newOptions, options2);
+    newOptions = options.havingStyle(dstyle);
+    var denomm = buildGroup$1(group.denom, newOptions, options);
     var rule;
     var ruleWidth;
     var ruleSpacing;
     if (group.hasBarLine) {
       if (group.barSize) {
-        ruleWidth = calculateSize(group.barSize, options2);
-        rule = makeLineSpan("frac-line", options2, ruleWidth);
+        ruleWidth = calculateSize(group.barSize, options);
+        rule = makeLineSpan("frac-line", options, ruleWidth);
       } else {
-        rule = makeLineSpan("frac-line", options2);
+        rule = makeLineSpan("frac-line", options);
       }
       ruleWidth = rule.height;
       ruleSpacing = rule.height;
     } else {
       rule = null;
       ruleWidth = 0;
-      ruleSpacing = options2.fontMetrics().defaultRuleThickness;
+      ruleSpacing = options.fontMetrics().defaultRuleThickness;
     }
     var numShift;
     var clearance;
     var denomShift;
     if (style.size === Style$1.DISPLAY.size) {
-      numShift = options2.fontMetrics().num1;
+      numShift = options.fontMetrics().num1;
       if (ruleWidth > 0) {
         clearance = 3 * ruleSpacing;
       } else {
         clearance = 7 * ruleSpacing;
       }
-      denomShift = options2.fontMetrics().denom1;
+      denomShift = options.fontMetrics().denom1;
     } else {
       if (ruleWidth > 0) {
-        numShift = options2.fontMetrics().num2;
+        numShift = options.fontMetrics().num2;
         clearance = ruleSpacing;
       } else {
-        numShift = options2.fontMetrics().num3;
+        numShift = options.fontMetrics().num3;
         clearance = 3 * ruleSpacing;
       }
-      denomShift = options2.fontMetrics().denom2;
+      denomShift = options.fontMetrics().denom2;
     }
     var frac;
     if (!rule) {
@@ -14933,7 +14489,7 @@ ${content}</tr>
         }]
       });
     } else {
-      var axisHeight = options2.fontMetrics().axisHeight;
+      var axisHeight = options.fontMetrics().axisHeight;
       if (numShift - numerm.depth - (axisHeight + 0.5 * ruleWidth) < clearance) {
         numShift += clearance - (numShift - numerm.depth - (axisHeight + 0.5 * ruleWidth));
       }
@@ -14958,39 +14514,39 @@ ${content}</tr>
         }]
       });
     }
-    newOptions = options2.havingStyle(style);
-    frac.height *= newOptions.sizeMultiplier / options2.sizeMultiplier;
-    frac.depth *= newOptions.sizeMultiplier / options2.sizeMultiplier;
+    newOptions = options.havingStyle(style);
+    frac.height *= newOptions.sizeMultiplier / options.sizeMultiplier;
+    frac.depth *= newOptions.sizeMultiplier / options.sizeMultiplier;
     var delimSize;
     if (style.size === Style$1.DISPLAY.size) {
-      delimSize = options2.fontMetrics().delim1;
+      delimSize = options.fontMetrics().delim1;
     } else if (style.size === Style$1.SCRIPTSCRIPT.size) {
-      delimSize = options2.havingStyle(Style$1.SCRIPT).fontMetrics().delim2;
+      delimSize = options.havingStyle(Style$1.SCRIPT).fontMetrics().delim2;
     } else {
-      delimSize = options2.fontMetrics().delim2;
+      delimSize = options.fontMetrics().delim2;
     }
     var leftDelim;
     var rightDelim;
     if (group.leftDelim == null) {
-      leftDelim = makeNullDelimiter(options2, ["mopen"]);
+      leftDelim = makeNullDelimiter(options, ["mopen"]);
     } else {
-      leftDelim = makeCustomSizedDelim(group.leftDelim, delimSize, true, options2.havingStyle(style), group.mode, ["mopen"]);
+      leftDelim = makeCustomSizedDelim(group.leftDelim, delimSize, true, options.havingStyle(style), group.mode, ["mopen"]);
     }
     if (group.continued) {
       rightDelim = makeSpan([]);
     } else if (group.rightDelim == null) {
-      rightDelim = makeNullDelimiter(options2, ["mclose"]);
+      rightDelim = makeNullDelimiter(options, ["mclose"]);
     } else {
-      rightDelim = makeCustomSizedDelim(group.rightDelim, delimSize, true, options2.havingStyle(style), group.mode, ["mclose"]);
+      rightDelim = makeCustomSizedDelim(group.rightDelim, delimSize, true, options.havingStyle(style), group.mode, ["mclose"]);
     }
-    return makeSpan(["mord"].concat(newOptions.sizingClasses(options2)), [leftDelim, makeSpan(["mfrac"], [frac]), rightDelim], options2);
+    return makeSpan(["mord"].concat(newOptions.sizingClasses(options)), [leftDelim, makeSpan(["mfrac"], [frac]), rightDelim], options);
   };
-  var mathmlBuilder$3 = (group, options2) => {
-    var node = new MathNode("mfrac", [buildGroup2(group.numer, options2), buildGroup2(group.denom, options2)]);
+  var mathmlBuilder$3 = (group, options) => {
+    var node = new MathNode("mfrac", [buildGroup2(group.numer, options), buildGroup2(group.denom, options)]);
     if (!group.hasBarLine) {
       node.setAttribute("linethickness", "0px");
     } else if (group.barSize) {
-      var ruleWidth = calculateSize(group.barSize, options2);
+      var ruleWidth = calculateSize(group.barSize, options);
       node.setAttribute("linethickness", makeEm(ruleWidth));
     }
     if (group.leftDelim != null || group.rightDelim != null) {
@@ -15041,7 +14597,7 @@ ${content}</tr>
     numArgs: 2,
     allowedInArgument: true,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       var numer = args[0];
       var denom = args[1];
       var hasBarLine;
@@ -15086,7 +14642,7 @@ ${content}</tr>
       }
       return wrapWithStyle({
         type: "genfrac",
-        mode: parser2.mode,
+        mode: parser.mode,
         numer,
         denom,
         continued,
@@ -15105,7 +14661,7 @@ ${content}</tr>
     numArgs: 0,
     infix: true,
     handler(_ref2) {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName, token = _ref2.token;
+      var parser = _ref2.parser, funcName = _ref2.funcName, token = _ref2.token;
       var replaceWith;
       switch (funcName) {
         case "\\over":
@@ -15128,7 +14684,7 @@ ${content}</tr>
       }
       return {
         type: "infix",
-        mode: parser2.mode,
+        mode: parser.mode,
         replaceWith,
         token
       };
@@ -15150,7 +14706,7 @@ ${content}</tr>
     allowedInArgument: true,
     argTypes: ["math", "math", "size", "text", "math", "math"],
     handler(_ref3, args) {
-      var parser2 = _ref3.parser;
+      var parser = _ref3.parser;
       var numer = args[4];
       var denom = args[5];
       var leftNode = normalizeArgument(args[0]);
@@ -15179,7 +14735,7 @@ ${content}</tr>
       }
       return wrapWithStyle({
         type: "genfrac",
-        mode: parser2.mode,
+        mode: parser.mode,
         numer,
         denom,
         continued: false,
@@ -15197,12 +14753,12 @@ ${content}</tr>
     argTypes: ["size"],
     infix: true,
     handler(_ref4, args) {
-      var parser2 = _ref4.parser;
+      var parser = _ref4.parser;
       _ref4.funcName;
       var token = _ref4.token;
       return {
         type: "infix",
-        mode: parser2.mode,
+        mode: parser.mode,
         replaceWith: "\\\\abovefrac",
         size: assertNodeType(args[0], "size").value,
         token
@@ -15215,7 +14771,7 @@ ${content}</tr>
     numArgs: 3,
     argTypes: ["math", "size", "math"],
     handler: (_ref5, args) => {
-      var parser2 = _ref5.parser;
+      var parser = _ref5.parser;
       _ref5.funcName;
       var numer = args[0];
       var barSize = assertNodeType(args[1], "infix").size;
@@ -15226,7 +14782,7 @@ ${content}</tr>
       var hasBarLine = barSize.number > 0;
       return {
         type: "genfrac",
-        mode: parser2.mode,
+        mode: parser.mode,
         numer,
         denom,
         continued: false,
@@ -15237,18 +14793,18 @@ ${content}</tr>
       };
     }
   });
-  var htmlBuilder$3 = (grp, options2) => {
-    var style = options2.style;
+  var htmlBuilder$3 = (grp, options) => {
+    var style = options.style;
     var supSubGroup;
     var group;
     if (grp.type === "supsub") {
-      supSubGroup = grp.sup ? buildGroup$1(grp.sup, options2.havingStyle(style.sup()), options2) : buildGroup$1(grp.sub, options2.havingStyle(style.sub()), options2);
+      supSubGroup = grp.sup ? buildGroup$1(grp.sup, options.havingStyle(style.sup()), options) : buildGroup$1(grp.sub, options.havingStyle(style.sub()), options);
       group = assertNodeType(grp.base, "horizBrace");
     } else {
       group = assertNodeType(grp, "horizBrace");
     }
-    var body = buildGroup$1(group.base, options2.havingBaseStyle(Style$1.DISPLAY));
-    var braceBody = stretchySvg(group, options2);
+    var body = buildGroup$1(group.base, options.havingBaseStyle(Style$1.DISPLAY));
+    var braceBody = stretchySvg(group, options);
     var vlist;
     if (group.isOver) {
       vlist = makeVList({
@@ -15283,7 +14839,7 @@ ${content}</tr>
       });
     }
     if (supSubGroup) {
-      var vSpan = makeSpan(["minner", group.isOver ? "mover" : "munder"], [vlist], options2);
+      var vSpan = makeSpan(["minner", group.isOver ? "mover" : "munder"], [vlist], options);
       if (group.isOver) {
         vlist = makeVList({
           positionType: "firstBaseline",
@@ -15315,21 +14871,21 @@ ${content}</tr>
         });
       }
     }
-    return makeSpan(["minner", group.isOver ? "mover" : "munder"], [vlist], options2);
+    return makeSpan(["minner", group.isOver ? "mover" : "munder"], [vlist], options);
   };
-  var mathmlBuilder$2 = (group, options2) => {
+  var mathmlBuilder$2 = (group, options) => {
     var accentNode = stretchyMathML(group.label);
-    return new MathNode(group.isOver ? "mover" : "munder", [buildGroup2(group.base, options2), accentNode]);
+    return new MathNode(group.isOver ? "mover" : "munder", [buildGroup2(group.base, options), accentNode]);
   };
   defineFunction({
     type: "horizBrace",
     names: ["\\overbrace", "\\underbrace", "\\overbracket", "\\underbracket"],
     numArgs: 1,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       return {
         type: "horizBrace",
-        mode: parser2.mode,
+        mode: parser.mode,
         label: funcName,
         isOver: funcName.includes("\\over"),
         base: args[0]
@@ -15345,28 +14901,28 @@ ${content}</tr>
     argTypes: ["url", "original"],
     allowedInText: true,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var body = args[1];
       var href = assertNodeType(args[0], "url").url;
-      if (!parser2.settings.isTrusted({
+      if (!parser.settings.isTrusted({
         command: "\\href",
         url: href
       })) {
-        return parser2.formatUnsupportedCmd("\\href");
+        return parser.formatUnsupportedCmd("\\href");
       }
       return {
         type: "href",
-        mode: parser2.mode,
+        mode: parser.mode,
         href,
         body: ordargument(body)
       };
     },
-    htmlBuilder: (group, options2) => {
-      var elements = buildExpression$1(group.body, options2, false);
-      return makeAnchor(group.href, [], elements, options2);
+    htmlBuilder: (group, options) => {
+      var elements = buildExpression$1(group.body, options, false);
+      return makeAnchor(group.href, [], elements, options);
     },
-    mathmlBuilder: (group, options2) => {
-      var math3 = buildExpressionRow(group.body, options2);
+    mathmlBuilder: (group, options) => {
+      var math3 = buildExpressionRow(group.body, options);
       if (!(math3 instanceof MathNode)) {
         math3 = new MathNode("mrow", [math3]);
       }
@@ -15381,17 +14937,17 @@ ${content}</tr>
     argTypes: ["url"],
     allowedInText: true,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var href = assertNodeType(args[0], "url").url;
-      if (!parser2.settings.isTrusted({
+      if (!parser.settings.isTrusted({
         command: "\\url",
         url: href
       })) {
-        return parser2.formatUnsupportedCmd("\\url");
+        return parser.formatUnsupportedCmd("\\url");
       }
       var chars = [];
-      for (var i = 0; i < href.length; i++) {
-        var c = href[i];
+      for (var i2 = 0; i2 < href.length; i2++) {
+        var c = href[i2];
         if (c === "~") {
           c = "\\textasciitilde";
         }
@@ -15403,13 +14959,13 @@ ${content}</tr>
       }
       var body = {
         type: "text",
-        mode: parser2.mode,
+        mode: parser.mode,
         font: "\\texttt",
         body: chars
       };
       return {
         type: "href",
-        mode: parser2.mode,
+        mode: parser.mode,
         href,
         body: ordargument(body)
       };
@@ -15423,19 +14979,19 @@ ${content}</tr>
     allowedInText: true,
     primitive: true,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       return {
         type: "hbox",
-        mode: parser2.mode,
+        mode: parser.mode,
         body: ordargument(args[0])
       };
     },
-    htmlBuilder(group, options2) {
-      var elements = buildExpression$1(group.body, options2.withFont(""), false);
+    htmlBuilder(group, options) {
+      var elements = buildExpression$1(group.body, options.withFont(""), false);
       return makeFragment(elements);
     },
-    mathmlBuilder(group, options2) {
-      return new MathNode("mrow", buildExpression2(group.body, options2.withFont("")));
+    mathmlBuilder(group, options) {
+      return new MathNode("mrow", buildExpression2(group.body, options.withFont("")));
     }
   });
   defineFunction({
@@ -15445,13 +15001,13 @@ ${content}</tr>
     argTypes: ["raw", "original"],
     allowedInText: true,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       _ref2.token;
       var value = assertNodeType(args[0], "raw").string;
       var body = args[1];
-      if (parser2.settings.strict) {
+      if (parser.settings.strict) {
         handleStrict({
-          strict: parser2.settings.strict,
+          strict: parser.settings.strict,
           errorCode: "htmlExtension",
           errorMsg: "HTML extension is disabled on strict mode",
           report: true
@@ -15485,20 +15041,20 @@ ${content}</tr>
           var ESCAPED_COMMA = "{,}";
           var data = [];
           var current = "";
-          for (var i = 0; i < value.length; i++) {
-            if (value.startsWith(ESCAPED_COMMA, i)) {
+          for (var i2 = 0; i2 < value.length; i2++) {
+            if (value.startsWith(ESCAPED_COMMA, i2)) {
               current += ",";
-              i += ESCAPED_COMMA.length - 1;
-            } else if (value[i] === ",") {
+              i2 += ESCAPED_COMMA.length - 1;
+            } else if (value[i2] === ",") {
               data.push(current);
               current = "";
             } else {
-              current += value[i];
+              current += value[i2];
             }
           }
           data.push(current);
-          for (var _i = 0; _i < data.length; _i++) {
-            var item = data[_i];
+          for (var _i6 = 0; _i6 < data.length; _i6++) {
+            var item = data[_i6];
             var firstEquals = item.indexOf("=");
             if (firstEquals < 0) {
               throw new ParseError("\\htmlData key/value '" + item + "' missing equals sign");
@@ -15516,23 +15072,23 @@ ${content}</tr>
         default:
           throw new Error("Unrecognized html command");
       }
-      if (!parser2.settings.isTrusted(trustContext)) {
-        return parser2.formatUnsupportedCmd(funcName);
+      if (!parser.settings.isTrusted(trustContext)) {
+        return parser.formatUnsupportedCmd(funcName);
       }
       return {
         type: "html",
-        mode: parser2.mode,
+        mode: parser.mode,
         attributes,
         body: ordargument(body)
       };
     },
-    htmlBuilder: (group, options2) => {
-      var elements = buildExpression$1(group.body, options2, false);
+    htmlBuilder: (group, options) => {
+      var elements = buildExpression$1(group.body, options, false);
       var classes = ["enclosing"];
       if (group.attributes.class) {
         classes.push(...group.attributes.class.trim().split(/\s+/));
       }
-      var span = makeSpan(classes, elements, options2);
+      var span = makeSpan(classes, elements, options);
       for (var _ref3 of Object.entries(group.attributes)) {
         var attr = _ref3[0];
         var value = _ref3[1];
@@ -15542,8 +15098,8 @@ ${content}</tr>
       }
       return span;
     },
-    mathmlBuilder: (group, options2) => {
-      return buildExpressionRow(group.body, options2);
+    mathmlBuilder: (group, options) => {
+      return buildExpressionRow(group.body, options);
     }
   });
   defineFunction({
@@ -15553,20 +15109,20 @@ ${content}</tr>
     allowedInArgument: true,
     allowedInText: true,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       return {
         type: "htmlmathml",
-        mode: parser2.mode,
+        mode: parser.mode,
         html: ordargument(args[0]),
         mathml: ordargument(args[1])
       };
     },
-    htmlBuilder: (group, options2) => {
-      var elements = buildExpression$1(group.html, options2, false);
+    htmlBuilder: (group, options) => {
+      var elements = buildExpression$1(group.html, options, false);
       return makeFragment(elements);
     },
-    mathmlBuilder: (group, options2) => {
-      return buildExpressionRow(group.mathml, options2);
+    mathmlBuilder: (group, options) => {
+      return buildExpressionRow(group.mathml, options);
     }
   });
   var sizeData = function sizeData2(str) {
@@ -15599,7 +15155,7 @@ ${content}</tr>
     argTypes: ["raw", "url"],
     allowedInText: false,
     handler: (_ref2, args, optArgs) => {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var width = {
         number: 0,
         unit: "em"
@@ -15616,8 +15172,8 @@ ${content}</tr>
       if (optArgs[0]) {
         var attributeStr = assertNodeType(optArgs[0], "raw").string;
         var attributes = attributeStr.split(",");
-        for (var i = 0; i < attributes.length; i++) {
-          var keyVal = attributes[i].split("=");
+        for (var i2 = 0; i2 < attributes.length; i2++) {
+          var keyVal = attributes[i2].split("=");
           if (keyVal.length === 2) {
             var str = keyVal[1].trim();
             switch (keyVal[0].trim()) {
@@ -15645,15 +15201,15 @@ ${content}</tr>
         alt = alt.replace(/^.*[\\/]/, "");
         alt = alt.substring(0, alt.lastIndexOf("."));
       }
-      if (!parser2.settings.isTrusted({
+      if (!parser.settings.isTrusted({
         command: "\\includegraphics",
         url: src
       })) {
-        return parser2.formatUnsupportedCmd("\\includegraphics");
+        return parser.formatUnsupportedCmd("\\includegraphics");
       }
       return {
         type: "includegraphics",
-        mode: parser2.mode,
+        mode: parser.mode,
         alt,
         width,
         height,
@@ -15661,15 +15217,15 @@ ${content}</tr>
         src
       };
     },
-    htmlBuilder: (group, options2) => {
-      var height = calculateSize(group.height, options2);
+    htmlBuilder: (group, options) => {
+      var height = calculateSize(group.height, options);
       var depth = 0;
       if (group.totalheight.number > 0) {
-        depth = calculateSize(group.totalheight, options2) - height;
+        depth = calculateSize(group.totalheight, options) - height;
       }
       var width = 0;
       if (group.width.number > 0) {
-        width = calculateSize(group.width, options2);
+        width = calculateSize(group.width, options);
       }
       var style = {
         height: makeEm(height + depth)
@@ -15685,18 +15241,18 @@ ${content}</tr>
       node.depth = depth;
       return node;
     },
-    mathmlBuilder: (group, options2) => {
+    mathmlBuilder: (group, options) => {
       var node = new MathNode("mglyph", []);
       node.setAttribute("alt", group.alt);
-      var height = calculateSize(group.height, options2);
+      var height = calculateSize(group.height, options);
       var depth = 0;
       if (group.totalheight.number > 0) {
-        depth = calculateSize(group.totalheight, options2) - height;
+        depth = calculateSize(group.totalheight, options) - height;
         node.setAttribute("valign", makeEm(-depth));
       }
       node.setAttribute("height", makeEm(height + depth));
       if (group.width.number > 0) {
-        var width = calculateSize(group.width, options2);
+        var width = calculateSize(group.width, options);
         node.setAttribute("width", makeEm(width));
       }
       node.setAttribute("src", group.src);
@@ -15711,23 +15267,23 @@ ${content}</tr>
     primitive: true,
     allowedInText: true,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       var size = assertNodeType(args[0], "size");
-      if (parser2.settings.strict) {
+      if (parser.settings.strict) {
         var mathFunction = funcName[1] === "m";
         var muUnit = size.value.unit === "mu";
         if (mathFunction) {
           if (!muUnit) {
             handleStrict({
-              strict: parser2.settings.strict,
+              strict: parser.settings.strict,
               errorCode: "mathVsTextUnits",
               errorMsg: "LaTeX's " + funcName + " supports only mu units, " + ("not " + size.value.unit + " units"),
               report: true
             });
           }
-          if (parser2.mode !== "math") {
+          if (parser.mode !== "math") {
             handleStrict({
-              strict: parser2.settings.strict,
+              strict: parser.settings.strict,
               errorCode: "mathVsTextUnits",
               errorMsg: "LaTeX's " + funcName + " works only in math mode",
               report: true
@@ -15736,7 +15292,7 @@ ${content}</tr>
         } else {
           if (muUnit) {
             handleStrict({
-              strict: parser2.settings.strict,
+              strict: parser.settings.strict,
               errorCode: "mathVsTextUnits",
               errorMsg: "LaTeX's " + funcName + " doesn't support mu units",
               report: true
@@ -15746,15 +15302,15 @@ ${content}</tr>
       }
       return {
         type: "kern",
-        mode: parser2.mode,
+        mode: parser.mode,
         dimension: size.value
       };
     },
-    htmlBuilder(group, options2) {
-      return makeGlue(group.dimension, options2);
+    htmlBuilder(group, options) {
+      return makeGlue(group.dimension, options);
     },
-    mathmlBuilder(group, options2) {
-      var dimension = calculateSize(group.dimension, options2);
+    mathmlBuilder(group, options) {
+      var dimension = calculateSize(group.dimension, options);
       return new SpaceNode(dimension);
     }
   });
@@ -15764,36 +15320,36 @@ ${content}</tr>
     numArgs: 1,
     allowedInText: true,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       var body = args[0];
       return {
         type: "lap",
-        mode: parser2.mode,
+        mode: parser.mode,
         alignment: funcName.slice(5),
         body
       };
     },
-    htmlBuilder: (group, options2) => {
+    htmlBuilder: (group, options) => {
       var inner2;
       if (group.alignment === "clap") {
-        inner2 = makeSpan([], [buildGroup$1(group.body, options2)]);
-        inner2 = makeSpan(["katex-inner"], [inner2], options2);
+        inner2 = makeSpan([], [buildGroup$1(group.body, options)]);
+        inner2 = makeSpan(["katex-inner"], [inner2], options);
       } else {
-        inner2 = makeSpan(["katex-inner"], [buildGroup$1(group.body, options2)]);
+        inner2 = makeSpan(["katex-inner"], [buildGroup$1(group.body, options)]);
       }
       var fix = makeSpan(["katex-fix"], []);
-      var node = makeSpan([group.alignment], [inner2, fix], options2);
+      var node = makeSpan([group.alignment], [inner2, fix], options);
       var strut = makeSpan(["katex-strut"]);
       strut.style.height = makeEm(node.height + node.depth);
       if (node.depth) {
         strut.style.verticalAlign = makeEm(-node.depth);
       }
       node.children.unshift(strut);
-      node = makeSpan(["katex-thinbox"], [node], options2);
-      return makeSpan(["mord", "katex-vbox"], [node], options2);
+      node = makeSpan(["katex-thinbox"], [node], options);
+      return makeSpan(["mord", "katex-vbox"], [node], options);
     },
-    mathmlBuilder: (group, options2) => {
-      var node = new MathNode("mpadded", [buildGroup2(group.body, options2)]);
+    mathmlBuilder: (group, options) => {
+      var node = new MathNode("mpadded", [buildGroup2(group.body, options)]);
       if (group.alignment !== "rlap") {
         var offset = group.alignment === "llap" ? "-1" : "-0.5";
         node.setAttribute("lspace", offset + "width");
@@ -15809,16 +15365,16 @@ ${content}</tr>
     allowedInText: true,
     allowedInMath: false,
     handler(_ref2, args) {
-      var funcName = _ref2.funcName, parser2 = _ref2.parser;
-      var outerMode = parser2.mode;
-      parser2.switchMode("math");
+      var funcName = _ref2.funcName, parser = _ref2.parser;
+      var outerMode = parser.mode;
+      parser.switchMode("math");
       var close2 = funcName === "\\(" ? "\\)" : "$";
-      var body = parser2.parseExpression(false, close2);
-      parser2.expect(close2);
-      parser2.switchMode(outerMode);
+      var body = parser.parseExpression(false, close2);
+      parser.expect(close2);
+      parser.switchMode(outerMode);
       return {
         type: "styling",
-        mode: parser2.mode,
+        mode: parser.mode,
         style: "text",
         resetFont: true,
         body
@@ -15836,8 +15392,8 @@ ${content}</tr>
       throw new ParseError("Mismatched " + context.funcName);
     }
   });
-  var chooseMathStyle = (group, options2) => {
-    switch (options2.style.size) {
+  var chooseMathStyle = (group, options) => {
+    switch (options.style.size) {
       case Style$1.DISPLAY.size:
         return group.display;
       case Style$1.TEXT.size:
@@ -15856,54 +15412,54 @@ ${content}</tr>
     numArgs: 4,
     primitive: true,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       return {
         type: "mathchoice",
-        mode: parser2.mode,
+        mode: parser.mode,
         display: ordargument(args[0]),
         text: ordargument(args[1]),
         script: ordargument(args[2]),
         scriptscript: ordargument(args[3])
       };
     },
-    htmlBuilder: (group, options2) => {
-      var body = chooseMathStyle(group, options2);
-      var elements = buildExpression$1(body, options2, false);
+    htmlBuilder: (group, options) => {
+      var body = chooseMathStyle(group, options);
+      var elements = buildExpression$1(body, options, false);
       return makeFragment(elements);
     },
-    mathmlBuilder: (group, options2) => {
-      var body = chooseMathStyle(group, options2);
-      return buildExpressionRow(body, options2);
+    mathmlBuilder: (group, options) => {
+      var body = chooseMathStyle(group, options);
+      return buildExpressionRow(body, options);
     }
   });
-  var assembleSupSub = (base, supGroup, subGroup, options2, style, slant, baseShift) => {
+  var assembleSupSub = (base, supGroup, subGroup, options, style, slant, baseShift) => {
     base = makeSpan([], [base]);
     var subIsSingleCharacter = subGroup && isCharacterBox(subGroup);
     var sub2;
     var sup2;
     if (supGroup) {
-      var elem = buildGroup$1(supGroup, options2.havingStyle(style.sup()), options2);
+      var elem = buildGroup$1(supGroup, options.havingStyle(style.sup()), options);
       sup2 = {
         elem,
-        kern: Math.max(options2.fontMetrics().bigOpSpacing1, options2.fontMetrics().bigOpSpacing3 - elem.depth)
+        kern: Math.max(options.fontMetrics().bigOpSpacing1, options.fontMetrics().bigOpSpacing3 - elem.depth)
       };
     }
     if (subGroup) {
-      var _elem = buildGroup$1(subGroup, options2.havingStyle(style.sub()), options2);
+      var _elem = buildGroup$1(subGroup, options.havingStyle(style.sub()), options);
       sub2 = {
         elem: _elem,
-        kern: Math.max(options2.fontMetrics().bigOpSpacing2, options2.fontMetrics().bigOpSpacing4 - _elem.height)
+        kern: Math.max(options.fontMetrics().bigOpSpacing2, options.fontMetrics().bigOpSpacing4 - _elem.height)
       };
     }
     var finalGroup;
     if (sup2 && sub2) {
-      var bottom = options2.fontMetrics().bigOpSpacing5 + sub2.elem.height + sub2.elem.depth + sub2.kern + base.depth + baseShift;
+      var bottom = options.fontMetrics().bigOpSpacing5 + sub2.elem.height + sub2.elem.depth + sub2.kern + base.depth + baseShift;
       finalGroup = makeVList({
         positionType: "bottom",
         positionData: bottom,
         children: [{
           type: "kern",
-          size: options2.fontMetrics().bigOpSpacing5
+          size: options.fontMetrics().bigOpSpacing5
         }, {
           type: "elem",
           elem: sub2.elem,
@@ -15923,7 +15479,7 @@ ${content}</tr>
           marginLeft: makeEm(slant)
         }, {
           type: "kern",
-          size: options2.fontMetrics().bigOpSpacing5
+          size: options.fontMetrics().bigOpSpacing5
         }]
       });
     } else if (sub2) {
@@ -15933,7 +15489,7 @@ ${content}</tr>
         positionData: top,
         children: [{
           type: "kern",
-          size: options2.fontMetrics().bigOpSpacing5
+          size: options.fontMetrics().bigOpSpacing5
         }, {
           type: "elem",
           elem: sub2.elem,
@@ -15963,7 +15519,7 @@ ${content}</tr>
           marginLeft: makeEm(slant)
         }, {
           type: "kern",
-          size: options2.fontMetrics().bigOpSpacing5
+          size: options.fontMetrics().bigOpSpacing5
         }]
       });
     } else {
@@ -15971,14 +15527,14 @@ ${content}</tr>
     }
     var parts = [finalGroup];
     if (sub2 && slant !== 0 && !subIsSingleCharacter) {
-      var spacer = makeSpan(["mspace"], [], options2);
+      var spacer = makeSpan(["mspace"], [], options);
       spacer.style.marginRight = makeEm(slant);
       parts.unshift(spacer);
     }
-    return makeSpan(["mop", "op-limits"], parts, options2);
+    return makeSpan(["mop", "op-limits"], parts, options);
   };
   var noSuccessor = /* @__PURE__ */ new Set(["\\smallint"]);
-  var htmlBuilder$2 = (grp, options2) => {
+  var htmlBuilder$2 = (grp, options) => {
     var supGroup;
     var subGroup;
     var hasLimits = false;
@@ -15991,7 +15547,7 @@ ${content}</tr>
     } else {
       group = assertNodeType(grp, "op");
     }
-    var style = options2.style;
+    var style = options.style;
     var large = false;
     if (style.size === Style$1.DISPLAY.size && group.symbol && !noSuccessor.has(group.name)) {
       large = true;
@@ -16005,10 +15561,10 @@ ${content}</tr>
         stash = group.name.slice(1);
         group.name = stash === "oiint" ? "\\iint" : "\\iiint";
       }
-      base = makeSymbol(group.name, fontName, "math", options2, ["mop", "op-symbol", large ? "large-op" : "small-op"]);
+      base = makeSymbol(group.name, fontName, "math", options, ["mop", "op-symbol", large ? "large-op" : "small-op"]);
       symbolItalic = base.italic;
       if (stash.length > 0) {
-        var oval = staticSvg(stash + "Size" + (large ? "2" : "1"), options2);
+        var oval = staticSvg(stash + "Size" + (large ? "2" : "1"), options);
         base = makeVList({
           positionType: "individualShift",
           children: [{
@@ -16026,29 +15582,29 @@ ${content}</tr>
         base.italic = symbolItalic;
       }
     } else if (group.body) {
-      var inner2 = buildExpression$1(group.body, options2, true);
+      var inner2 = buildExpression$1(group.body, options, true);
       if (inner2.length === 1 && inner2[0] instanceof SymbolNode) {
         base = inner2[0];
         base.classes[0] = "mop";
       } else {
-        base = makeSpan(["mop"], inner2, options2);
+        base = makeSpan(["mop"], inner2, options);
       }
     } else {
       var output = [];
-      for (var i = 1; i < group.name.length; i++) {
-        output.push(mathsym(group.name[i], group.mode, options2));
+      for (var i2 = 1; i2 < group.name.length; i2++) {
+        output.push(mathsym(group.name[i2], group.mode, options));
       }
-      base = makeSpan(["mop"], output, options2);
+      base = makeSpan(["mop"], output, options);
     }
     var baseShift = 0;
     var slant = 0;
     if ((base instanceof SymbolNode || group.name === "\\oiint" || group.name === "\\oiiint") && !group.suppressBaseShift) {
       var _base$italic;
-      baseShift = (base.height - base.depth) / 2 - options2.fontMetrics().axisHeight;
+      baseShift = (base.height - base.depth) / 2 - options.fontMetrics().axisHeight;
       slant = (_base$italic = base.italic) != null ? _base$italic : 0;
     }
     if (hasLimits) {
-      return assembleSupSub(base, supGroup, subGroup, options2, style, slant, baseShift);
+      return assembleSupSub(base, supGroup, subGroup, options, style, slant, baseShift);
     } else {
       if (baseShift) {
         base.style.position = "relative";
@@ -16057,7 +15613,7 @@ ${content}</tr>
       return base;
     }
   };
-  var mathmlBuilder$1 = (group, options2) => {
+  var mathmlBuilder$1 = (group, options) => {
     var node;
     if (group.symbol) {
       node = new MathNode("mo", [makeText(group.name, group.mode)]);
@@ -16065,7 +15621,7 @@ ${content}</tr>
         node.setAttribute("largeop", "false");
       }
     } else if (group.body) {
-      node = new MathNode("mo", buildExpression2(group.body, options2));
+      node = new MathNode("mo", buildExpression2(group.body, options));
     } else {
       node = new MathNode("mi", [new TextNode(group.name.slice(1))]);
       var operator = new MathNode("mo", [makeText("\u2061", "text")]);
@@ -16096,14 +15652,14 @@ ${content}</tr>
     names: ["\\coprod", "\\bigvee", "\\bigwedge", "\\biguplus", "\\bigcap", "\\bigcup", "\\intop", "\\prod", "\\sum", "\\bigotimes", "\\bigoplus", "\\bigodot", "\\bigsqcup", "\\smallint", "\u220F", "\u2210", "\u2211", "\u22C0", "\u22C1", "\u22C2", "\u22C3", "\u2A00", "\u2A01", "\u2A02", "\u2A04", "\u2A06"],
     numArgs: 0,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       var fName = funcName;
       if (fName.length === 1) {
         fName = singleCharBigOps[fName];
       }
       return {
         type: "op",
-        mode: parser2.mode,
+        mode: parser.mode,
         limits: true,
         parentIsSupSub: false,
         symbol: true,
@@ -16119,11 +15675,11 @@ ${content}</tr>
     numArgs: 1,
     primitive: true,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var body = args[0];
       return {
         type: "op",
-        mode: parser2.mode,
+        mode: parser.mode,
         limits: false,
         parentIsSupSub: false,
         symbol: false,
@@ -16144,10 +15700,10 @@ ${content}</tr>
     names: ["\\arcsin", "\\arccos", "\\arctan", "\\arctg", "\\arcctg", "\\arg", "\\ch", "\\cos", "\\cosec", "\\cosh", "\\cot", "\\cotg", "\\coth", "\\csc", "\\ctg", "\\cth", "\\deg", "\\dim", "\\exp", "\\hom", "\\ker", "\\lg", "\\ln", "\\log", "\\sec", "\\sin", "\\sinh", "\\sh", "\\tan", "\\tanh", "\\tg", "\\th"],
     numArgs: 0,
     handler(_ref3) {
-      var parser2 = _ref3.parser, funcName = _ref3.funcName;
+      var parser = _ref3.parser, funcName = _ref3.funcName;
       return {
         type: "op",
-        mode: parser2.mode,
+        mode: parser.mode,
         limits: false,
         parentIsSupSub: false,
         symbol: false,
@@ -16160,10 +15716,10 @@ ${content}</tr>
     names: ["\\det", "\\gcd", "\\inf", "\\lim", "\\max", "\\min", "\\Pr", "\\sup"],
     numArgs: 0,
     handler(_ref4) {
-      var parser2 = _ref4.parser, funcName = _ref4.funcName;
+      var parser = _ref4.parser, funcName = _ref4.funcName;
       return {
         type: "op",
-        mode: parser2.mode,
+        mode: parser.mode,
         limits: true,
         parentIsSupSub: false,
         symbol: false,
@@ -16177,14 +15733,14 @@ ${content}</tr>
     numArgs: 0,
     allowedInArgument: true,
     handler(_ref5) {
-      var parser2 = _ref5.parser, funcName = _ref5.funcName;
+      var parser = _ref5.parser, funcName = _ref5.funcName;
       var fName = funcName;
       if (fName.length === 1) {
         fName = singleCharIntegrals[fName];
       }
       return {
         type: "op",
-        mode: parser2.mode,
+        mode: parser.mode,
         limits: false,
         parentIsSupSub: false,
         symbol: true,
@@ -16192,7 +15748,7 @@ ${content}</tr>
       };
     }
   });
-  var htmlBuilder$1 = (grp, options2) => {
+  var htmlBuilder$1 = (grp, options) => {
     var supGroup;
     var subGroup;
     var hasLimits = false;
@@ -16219,28 +15775,28 @@ ${content}</tr>
           return child2;
         }
       });
-      var expression = buildExpression$1(body, options2.withFont("mathrm"), true);
-      for (var i = 0; i < expression.length; i++) {
-        var child = expression[i];
+      var expression = buildExpression$1(body, options.withFont("mathrm"), true);
+      for (var i2 = 0; i2 < expression.length; i2++) {
+        var child = expression[i2];
         if (child instanceof SymbolNode) {
           child.text = child.text.replace(/\u2212/, "-").replace(/\u2217/, "*");
         }
       }
-      base = makeSpan(["mop"], expression, options2);
+      base = makeSpan(["mop"], expression, options);
     } else {
-      base = makeSpan(["mop"], [], options2);
+      base = makeSpan(["mop"], [], options);
     }
     if (hasLimits) {
-      return assembleSupSub(base, supGroup, subGroup, options2, options2.style, 0, 0);
+      return assembleSupSub(base, supGroup, subGroup, options, options.style, 0, 0);
     } else {
       return base;
     }
   };
-  var mathmlBuilder2 = (group, options2) => {
-    var expression = buildExpression2(group.body, options2.withFont("mathrm"));
+  var mathmlBuilder2 = (group, options) => {
+    var expression = buildExpression2(group.body, options.withFont("mathrm"));
     var isAllString = true;
-    for (var i = 0; i < expression.length; i++) {
-      var node = expression[i];
+    for (var i2 = 0; i2 < expression.length; i2++) {
+      var node = expression[i2];
       if (node instanceof SpaceNode) ;
       else if (node instanceof MathNode) {
         switch (node.type) {
@@ -16284,11 +15840,11 @@ ${content}</tr>
     names: ["\\operatorname@", "\\operatornamewithlimits"],
     numArgs: 1,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       var body = args[0];
       return {
         type: "operatorname",
-        mode: parser2.mode,
+        mode: parser.mode,
         body: ordargument(body),
         alwaysHandleSupSub: funcName === "\\operatornamewithlimits",
         limits: false,
@@ -16301,14 +15857,14 @@ ${content}</tr>
   defineMacro("\\operatorname", "\\@ifstar\\operatornamewithlimits\\operatorname@");
   defineFunctionBuilders({
     type: "ordgroup",
-    htmlBuilder(group, options2) {
+    htmlBuilder(group, options) {
       if (group.semisimple) {
-        return makeFragment(buildExpression$1(group.body, options2, false));
+        return makeFragment(buildExpression$1(group.body, options, false));
       }
-      return makeSpan(["mord"], buildExpression$1(group.body, options2, true), options2);
+      return makeSpan(["mord"], buildExpression$1(group.body, options, true), options);
     },
-    mathmlBuilder(group, options2) {
-      return buildExpressionRow(group.body, options2, true);
+    mathmlBuilder(group, options) {
+      return buildExpressionRow(group.body, options, true);
     }
   });
   defineFunction({
@@ -16316,18 +15872,18 @@ ${content}</tr>
     names: ["\\overline"],
     numArgs: 1,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var body = args[0];
       return {
         type: "overline",
-        mode: parser2.mode,
+        mode: parser.mode,
         body
       };
     },
-    htmlBuilder(group, options2) {
-      var innerGroup = buildGroup$1(group.body, options2.havingCrampedStyle());
-      var line = makeLineSpan("overline-line", options2);
-      var defaultRuleThickness = options2.fontMetrics().defaultRuleThickness;
+    htmlBuilder(group, options) {
+      var innerGroup = buildGroup$1(group.body, options.havingCrampedStyle());
+      var line = makeLineSpan("overline-line", options);
+      var defaultRuleThickness = options.fontMetrics().defaultRuleThickness;
       var vlist = makeVList({
         positionType: "firstBaseline",
         children: [{
@@ -16344,12 +15900,12 @@ ${content}</tr>
           size: defaultRuleThickness
         }]
       });
-      return makeSpan(["mord", "katex-overline"], [vlist], options2);
+      return makeSpan(["mord", "katex-overline"], [vlist], options);
     },
-    mathmlBuilder(group, options2) {
+    mathmlBuilder(group, options) {
       var operator = new MathNode("mo", [new TextNode("\u203E")]);
       operator.setAttribute("stretchy", "true");
-      var node = new MathNode("mover", [buildGroup2(group.body, options2), operator]);
+      var node = new MathNode("mover", [buildGroup2(group.body, options), operator]);
       node.setAttribute("accent", "true");
       return node;
     }
@@ -16360,20 +15916,20 @@ ${content}</tr>
     numArgs: 1,
     allowedInText: true,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var body = args[0];
       return {
         type: "phantom",
-        mode: parser2.mode,
+        mode: parser.mode,
         body: ordargument(body)
       };
     },
-    htmlBuilder: (group, options2) => {
-      var elements = buildExpression$1(group.body, options2.withPhantom(), false);
+    htmlBuilder: (group, options) => {
+      var elements = buildExpression$1(group.body, options.withPhantom(), false);
       return makeFragment(elements);
     },
-    mathmlBuilder: (group, options2) => {
-      var inner2 = buildExpression2(group.body, options2);
+    mathmlBuilder: (group, options) => {
+      var inner2 = buildExpression2(group.body, options);
       return new MathNode("mphantom", inner2);
     }
   });
@@ -16384,21 +15940,21 @@ ${content}</tr>
     numArgs: 1,
     allowedInText: true,
     handler: (_ref2, args) => {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var body = args[0];
       return {
         type: "vphantom",
-        mode: parser2.mode,
+        mode: parser.mode,
         body
       };
     },
-    htmlBuilder: (group, options2) => {
-      var inner2 = makeSpan(["katex-inner"], [buildGroup$1(group.body, options2.withPhantom())]);
+    htmlBuilder: (group, options) => {
+      var inner2 = makeSpan(["katex-inner"], [buildGroup$1(group.body, options.withPhantom())]);
       var fix = makeSpan(["katex-fix"], []);
-      return makeSpan(["mord", "rlap"], [inner2, fix], options2);
+      return makeSpan(["mord", "rlap"], [inner2, fix], options);
     },
-    mathmlBuilder: (group, options2) => {
-      var inner2 = buildExpression2(ordargument(group.body), options2);
+    mathmlBuilder: (group, options) => {
+      var inner2 = buildExpression2(ordargument(group.body), options);
       var phantom = new MathNode("mphantom", inner2);
       var node = new MathNode("mpadded", [phantom]);
       node.setAttribute("width", "0px");
@@ -16412,19 +15968,19 @@ ${content}</tr>
     argTypes: ["size", "hbox"],
     allowedInText: true,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var amount = assertNodeType(args[0], "size").value;
       var body = args[1];
       return {
         type: "raisebox",
-        mode: parser2.mode,
+        mode: parser.mode,
         dy: amount,
         body
       };
     },
-    htmlBuilder(group, options2) {
-      var body = buildGroup$1(group.body, options2);
-      var dy = calculateSize(group.dy, options2);
+    htmlBuilder(group, options) {
+      var body = buildGroup$1(group.body, options);
+      var dy = calculateSize(group.dy, options);
       return makeVList({
         positionType: "shift",
         positionData: -dy,
@@ -16434,18 +15990,18 @@ ${content}</tr>
         }]
       });
     },
-    mathmlBuilder(group, options2) {
-      var node = new MathNode("mpadded", [buildGroup2(group.body, options2)]);
+    mathmlBuilder(group, options) {
+      var node = new MathNode("mpadded", [buildGroup2(group.body, options)]);
       var dy = group.dy.number + group.dy.unit;
       node.setAttribute("voffset", dy);
       return node;
     }
   });
   var handler = (_ref2, args) => {
-    var parser2 = _ref2.parser;
+    var parser = _ref2.parser;
     return {
       type: "reflectbox",
-      mode: parser2.mode,
+      mode: parser.mode,
       body: args[0]
     };
   };
@@ -16456,11 +16012,11 @@ ${content}</tr>
     argTypes: ["hbox"],
     allowedInText: true,
     handler,
-    htmlBuilder(group, options2) {
-      return makeSpan(["mord", "reflectbox"], [buildGroup$1(group.body, options2)], options2);
+    htmlBuilder(group, options) {
+      return makeSpan(["mord", "reflectbox"], [buildGroup$1(group.body, options)], options);
     },
-    mathmlBuilder(group, options2) {
-      return buildGroup2(group.body, options2);
+    mathmlBuilder(group, options) {
+      return buildGroup2(group.body, options);
     }
   });
   defineFunction({
@@ -16477,10 +16033,10 @@ ${content}</tr>
     allowedInText: true,
     allowedInArgument: true,
     handler(_ref2) {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       return {
         type: "internal",
-        mode: parser2.mode
+        mode: parser.mode
       };
     }
   });
@@ -16493,37 +16049,37 @@ ${content}</tr>
     allowedInMath: true,
     argTypes: ["size", "size", "size"],
     handler(_ref2, args, optArgs) {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var shift = optArgs[0];
       var width = assertNodeType(args[0], "size");
       var height = assertNodeType(args[1], "size");
       return {
         type: "rule",
-        mode: parser2.mode,
+        mode: parser.mode,
         shift: shift && assertNodeType(shift, "size").value,
         width: width.value,
         height: height.value
       };
     },
-    htmlBuilder(group, options2) {
-      var rule = makeSpan(["mord", "katex-rule"], [], options2);
-      var width = calculateSize(group.width, options2);
-      var height = calculateSize(group.height, options2);
-      var shift = group.shift ? calculateSize(group.shift, options2) : 0;
+    htmlBuilder(group, options) {
+      var rule = makeSpan(["mord", "katex-rule"], [], options);
+      var width = calculateSize(group.width, options);
+      var height = calculateSize(group.height, options);
+      var shift = group.shift ? calculateSize(group.shift, options) : 0;
       rule.style.borderRightWidth = makeEm(width);
       rule.style.borderTopWidth = makeEm(height);
       rule.style.bottom = makeEm(shift);
       rule.width = width;
       rule.height = height + shift;
       rule.depth = -shift;
-      rule.maxFontSize = height * 1.125 * options2.sizeMultiplier;
+      rule.maxFontSize = height * 1.125 * options.sizeMultiplier;
       return rule;
     },
-    mathmlBuilder(group, options2) {
-      var width = calculateSize(group.width, options2);
-      var height = calculateSize(group.height, options2);
-      var shift = group.shift ? calculateSize(group.shift, options2) : 0;
-      var color = options2.color && options2.getColor() || "black";
+    mathmlBuilder(group, options) {
+      var width = calculateSize(group.width, options);
+      var height = calculateSize(group.height, options);
+      var shift = group.shift ? calculateSize(group.shift, options) : 0;
+      var color = options.color && options.getColor() || "black";
       var rule = new MathNode("mspace");
       rule.setAttribute("mathbackground", color);
       rule.setAttribute("width", makeEm(width));
@@ -16539,25 +16095,25 @@ ${content}</tr>
       return wrapper;
     }
   });
-  function sizingGroup(value, options2, baseOptions) {
-    var inner2 = buildExpression$1(value, options2, false);
-    var multiplier = options2.sizeMultiplier / baseOptions.sizeMultiplier;
-    for (var i = 0; i < inner2.length; i++) {
-      var pos = inner2[i].classes.indexOf("katex-sizing");
+  function sizingGroup(value, options, baseOptions) {
+    var inner2 = buildExpression$1(value, options, false);
+    var multiplier = options.sizeMultiplier / baseOptions.sizeMultiplier;
+    for (var i2 = 0; i2 < inner2.length; i2++) {
+      var pos = inner2[i2].classes.indexOf("katex-sizing");
       if (pos < 0) {
-        Array.prototype.push.apply(inner2[i].classes, options2.sizingClasses(baseOptions));
-      } else if (inner2[i].classes[pos + 1] === "reset-size" + options2.size) {
-        inner2[i].classes[pos + 1] = "reset-size" + baseOptions.size;
+        Array.prototype.push.apply(inner2[i2].classes, options.sizingClasses(baseOptions));
+      } else if (inner2[i2].classes[pos + 1] === "reset-size" + options.size) {
+        inner2[i2].classes[pos + 1] = "reset-size" + baseOptions.size;
       }
-      inner2[i].height *= multiplier;
-      inner2[i].depth *= multiplier;
+      inner2[i2].height *= multiplier;
+      inner2[i2].depth *= multiplier;
     }
     return makeFragment(inner2);
   }
   var sizeFuncs = ["\\tiny", "\\sixptsize", "\\scriptsize", "\\footnotesize", "\\small", "\\normalsize", "\\large", "\\Large", "\\LARGE", "\\huge", "\\Huge"];
-  var htmlBuilder2 = (group, options2) => {
-    var newOptions = options2.havingSize(group.size);
-    return sizingGroup(group.body, newOptions, options2);
+  var htmlBuilder2 = (group, options) => {
+    var newOptions = options.havingSize(group.size);
+    return sizingGroup(group.body, newOptions, options);
   };
   defineFunction({
     type: "sizing",
@@ -16565,19 +16121,19 @@ ${content}</tr>
     numArgs: 0,
     allowedInText: true,
     handler: (_ref2, args) => {
-      var breakOnTokenText = _ref2.breakOnTokenText, funcName = _ref2.funcName, parser2 = _ref2.parser;
-      var body = parser2.parseExpression(false, breakOnTokenText);
+      var breakOnTokenText = _ref2.breakOnTokenText, funcName = _ref2.funcName, parser = _ref2.parser;
+      var body = parser.parseExpression(false, breakOnTokenText);
       return {
         type: "sizing",
-        mode: parser2.mode,
+        mode: parser.mode,
         // Figure out what size to use based on the list of functions above
         size: sizeFuncs.indexOf(funcName) + 1,
         body
       };
     },
     htmlBuilder: htmlBuilder2,
-    mathmlBuilder: (group, options2) => {
-      var newOptions = options2.havingSize(group.size);
+    mathmlBuilder: (group, options) => {
+      var newOptions = options.havingSize(group.size);
       var inner2 = buildExpression2(group.body, newOptions);
       var node = new MathNode("mstyle", inner2);
       node.setAttribute("mathsize", makeEm(newOptions.sizeMultiplier));
@@ -16591,14 +16147,14 @@ ${content}</tr>
     numOptionalArgs: 1,
     allowedInText: true,
     handler: (_ref2, args, optArgs) => {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var smashHeight = false;
       var smashDepth = false;
       var tbArg = optArgs[0] && assertNodeType(optArgs[0], "ordgroup");
       if (tbArg) {
         var letter;
-        for (var i = 0; i < tbArg.body.length; ++i) {
-          var node = tbArg.body[i];
+        for (var i2 = 0; i2 < tbArg.body.length; ++i2) {
+          var node = tbArg.body[i2];
           letter = assertSymbolNodeType(node).text;
           if (letter === "t") {
             smashHeight = true;
@@ -16617,14 +16173,14 @@ ${content}</tr>
       var body = args[0];
       return {
         type: "smash",
-        mode: parser2.mode,
+        mode: parser.mode,
         body,
         smashHeight,
         smashDepth
       };
     },
-    htmlBuilder: (group, options2) => {
-      var node = makeSpan([], [buildGroup$1(group.body, options2)]);
+    htmlBuilder: (group, options) => {
+      var node = makeSpan([], [buildGroup$1(group.body, options)]);
       if (!group.smashHeight && !group.smashDepth) {
         return node;
       }
@@ -16635,15 +16191,15 @@ ${content}</tr>
         node.depth = 0;
       }
       if (group.smashHeight && group.smashDepth) {
-        return makeSpan(["mord", "katex-smash"], [node], options2);
+        return makeSpan(["mord", "katex-smash"], [node], options);
       }
       if (node.children) {
-        for (var i = 0; i < node.children.length; i++) {
+        for (var i2 = 0; i2 < node.children.length; i2++) {
           if (group.smashHeight) {
-            node.children[i].height = 0;
+            node.children[i2].height = 0;
           }
           if (group.smashDepth) {
-            node.children[i].depth = 0;
+            node.children[i2].depth = 0;
           }
         }
       }
@@ -16654,10 +16210,10 @@ ${content}</tr>
           elem: node
         }]
       });
-      return makeSpan(["mord"], [smashedNode], options2);
+      return makeSpan(["mord"], [smashedNode], options);
     },
-    mathmlBuilder: (group, options2) => {
-      var node = new MathNode("mpadded", [buildGroup2(group.body, options2)]);
+    mathmlBuilder: (group, options) => {
+      var node = new MathNode("mpadded", [buildGroup2(group.body, options)]);
       if (group.smashHeight) {
         node.setAttribute("height", "0px");
       }
@@ -16673,31 +16229,31 @@ ${content}</tr>
     numArgs: 1,
     numOptionalArgs: 1,
     handler(_ref2, args, optArgs) {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       var index = optArgs[0];
       var body = args[0];
       return {
         type: "sqrt",
-        mode: parser2.mode,
+        mode: parser.mode,
         body,
         index
       };
     },
-    htmlBuilder(group, options2) {
-      var inner2 = buildGroup$1(group.body, options2.havingCrampedStyle());
+    htmlBuilder(group, options) {
+      var inner2 = buildGroup$1(group.body, options.havingCrampedStyle());
       if (inner2.height === 0) {
-        inner2.height = options2.fontMetrics().xHeight;
+        inner2.height = options.fontMetrics().xHeight;
       }
-      inner2 = wrapFragment(inner2, options2);
-      var metrics = options2.fontMetrics();
+      inner2 = wrapFragment(inner2, options);
+      var metrics = options.fontMetrics();
       var theta = metrics.defaultRuleThickness;
       var phi = theta;
-      if (options2.style.id < Style$1.TEXT.id) {
-        phi = options2.fontMetrics().xHeight;
+      if (options.style.id < Style$1.TEXT.id) {
+        phi = options.fontMetrics().xHeight;
       }
       var lineClearance = theta + phi / 4;
       var minDelimiterHeight = inner2.height + inner2.depth + lineClearance + theta;
-      var _makeSqrtImage = makeSqrtImage(minDelimiterHeight, options2), img = _makeSqrtImage.span, ruleWidth = _makeSqrtImage.ruleWidth, advanceWidth = _makeSqrtImage.advanceWidth;
+      var _makeSqrtImage = makeSqrtImage(minDelimiterHeight, options), img = _makeSqrtImage.span, ruleWidth = _makeSqrtImage.ruleWidth, advanceWidth = _makeSqrtImage.advanceWidth;
       var delimDepth = img.height - ruleWidth;
       if (delimDepth > inner2.height + inner2.depth + lineClearance) {
         lineClearance = (lineClearance + delimDepth - inner2.height - inner2.depth) / 2;
@@ -16722,10 +16278,10 @@ ${content}</tr>
         }]
       });
       if (!group.index) {
-        return makeSpan(["mord", "sqrt"], [body], options2);
+        return makeSpan(["mord", "sqrt"], [body], options);
       } else {
-        var newOptions = options2.havingStyle(Style$1.SCRIPTSCRIPT);
-        var rootm = buildGroup$1(group.index, newOptions, options2);
+        var newOptions = options.havingStyle(Style$1.SCRIPTSCRIPT);
+        var rootm = buildGroup$1(group.index, newOptions, options);
         var toShift = 0.6 * (body.height - body.depth);
         var rootVList = makeVList({
           positionType: "shift",
@@ -16736,12 +16292,12 @@ ${content}</tr>
           }]
         });
         var rootVListWrap = makeSpan(["katex-root"], [rootVList]);
-        return makeSpan(["mord", "sqrt"], [rootVListWrap, body], options2);
+        return makeSpan(["mord", "sqrt"], [rootVListWrap, body], options);
       }
     },
-    mathmlBuilder(group, options2) {
+    mathmlBuilder(group, options) {
       var body = group.body, index = group.index;
-      return index ? new MathNode("mroot", [buildGroup2(body, options2), buildGroup2(index, options2)]) : new MathNode("msqrt", [buildGroup2(body, options2)]);
+      return index ? new MathNode("mroot", [buildGroup2(body, options), buildGroup2(index, options)]) : new MathNode("msqrt", [buildGroup2(body, options)]);
     }
   });
   var styleMap = {
@@ -16760,32 +16316,32 @@ ${content}</tr>
     allowedInText: true,
     primitive: true,
     handler(_ref2, args) {
-      var breakOnTokenText = _ref2.breakOnTokenText, funcName = _ref2.funcName, parser2 = _ref2.parser;
-      var body = parser2.parseExpression(true, breakOnTokenText);
+      var breakOnTokenText = _ref2.breakOnTokenText, funcName = _ref2.funcName, parser = _ref2.parser;
+      var body = parser.parseExpression(true, breakOnTokenText);
       var style = funcName.slice(1, funcName.length - 5);
       if (!isStyleStr(style)) {
         throw new Error("Unknown style: " + style);
       }
       return {
         type: "styling",
-        mode: parser2.mode,
+        mode: parser.mode,
         // Figure out what style to use by pulling out the style from
         // the function name
         style,
         body
       };
     },
-    htmlBuilder(group, options2) {
+    htmlBuilder(group, options) {
       var newStyle = styleMap[group.style];
-      var newOptions = options2.havingStyle(newStyle);
+      var newOptions = options.havingStyle(newStyle);
       if (group.resetFont) {
         newOptions = newOptions.withFont("");
       }
-      return sizingGroup(group.body, newOptions, options2);
+      return sizingGroup(group.body, newOptions, options);
     },
-    mathmlBuilder(group, options2) {
+    mathmlBuilder(group, options) {
       var newStyle = styleMap[group.style];
-      var newOptions = options2.havingStyle(newStyle);
+      var newOptions = options.havingStyle(newStyle);
       if (group.resetFont) {
         newOptions = newOptions.withFont("");
       }
@@ -16803,15 +16359,15 @@ ${content}</tr>
       return node;
     }
   });
-  var htmlBuilderDelegate = function htmlBuilderDelegate2(group, options2) {
+  var htmlBuilderDelegate = function htmlBuilderDelegate2(group, options) {
     var base = group.base;
     if (!base) {
       return null;
     } else if (base.type === "op") {
-      var delegate = base.limits && (options2.style.size === Style$1.DISPLAY.size || base.alwaysHandleSupSub);
+      var delegate = base.limits && (options.style.size === Style$1.DISPLAY.size || base.alwaysHandleSupSub);
       return delegate ? htmlBuilder$2 : null;
     } else if (base.type === "operatorname") {
-      var _delegate = base.alwaysHandleSupSub && (options2.style.size === Style$1.DISPLAY.size || base.limits);
+      var _delegate = base.alwaysHandleSupSub && (options.style.size === Style$1.DISPLAY.size || base.limits);
       return _delegate ? htmlBuilder$1 : null;
     } else if (base.type === "accent") {
       return isCharacterBox(base.base) ? htmlBuilder$a : null;
@@ -16824,42 +16380,42 @@ ${content}</tr>
   };
   defineFunctionBuilders({
     type: "supsub",
-    htmlBuilder(group, options2) {
-      var builderDelegate = htmlBuilderDelegate(group, options2);
+    htmlBuilder(group, options) {
+      var builderDelegate = htmlBuilderDelegate(group, options);
       if (builderDelegate) {
-        return builderDelegate(group, options2);
+        return builderDelegate(group, options);
       }
       var valueBase = group.base, valueSup = group.sup, valueSub = group.sub;
-      var base = buildGroup$1(valueBase, options2);
+      var base = buildGroup$1(valueBase, options);
       var supm;
       var subm;
-      var metrics = options2.fontMetrics();
+      var metrics = options.fontMetrics();
       var supShift = 0;
       var subShift = 0;
       var isCharBox = valueBase && isCharacterBox(valueBase);
       if (valueSup) {
-        var newOptions = options2.havingStyle(options2.style.sup());
-        supm = buildGroup$1(valueSup, newOptions, options2);
+        var newOptions = options.havingStyle(options.style.sup());
+        supm = buildGroup$1(valueSup, newOptions, options);
         if (!isCharBox) {
-          supShift = base.height - newOptions.fontMetrics().supDrop * newOptions.sizeMultiplier / options2.sizeMultiplier;
+          supShift = base.height - newOptions.fontMetrics().supDrop * newOptions.sizeMultiplier / options.sizeMultiplier;
         }
       }
       if (valueSub) {
-        var _newOptions = options2.havingStyle(options2.style.sub());
-        subm = buildGroup$1(valueSub, _newOptions, options2);
+        var _newOptions = options.havingStyle(options.style.sub());
+        subm = buildGroup$1(valueSub, _newOptions, options);
         if (!isCharBox) {
-          subShift = base.depth + _newOptions.fontMetrics().subDrop * _newOptions.sizeMultiplier / options2.sizeMultiplier;
+          subShift = base.depth + _newOptions.fontMetrics().subDrop * _newOptions.sizeMultiplier / options.sizeMultiplier;
         }
       }
       var minSupShift;
-      if (options2.style === Style$1.DISPLAY) {
+      if (options.style === Style$1.DISPLAY) {
         minSupShift = metrics.sup1;
-      } else if (options2.style.cramped) {
+      } else if (options.style.cramped) {
         minSupShift = metrics.sup3;
       } else {
         minSupShift = metrics.sup2;
       }
-      var multiplier = options2.sizeMultiplier;
+      var multiplier = options.sizeMultiplier;
       var marginRight = makeEm(0.5 / metrics.ptPerEm / multiplier);
       var marginLeft = null;
       if (subm) {
@@ -16927,9 +16483,9 @@ ${content}</tr>
         throw new Error("supsub must have either sup or sub.");
       }
       var mclass = getTypeOfDomTree(base, "right") || "mord";
-      return makeSpan([mclass], [base, makeSpan(["msupsub"], [supsub])], options2);
+      return makeSpan([mclass], [base, makeSpan(["msupsub"], [supsub])], options);
     },
-    mathmlBuilder(group, options2) {
+    mathmlBuilder(group, options) {
       var isBrace = false;
       var isOver;
       var isSup;
@@ -16943,39 +16499,39 @@ ${content}</tr>
       if (group.base && (group.base.type === "op" || group.base.type === "operatorname")) {
         group.base.parentIsSupSub = true;
       }
-      var children = [buildGroup2(group.base, options2)];
+      var children = [buildGroup2(group.base, options)];
       if (group.sub) {
-        children.push(buildGroup2(group.sub, options2));
+        children.push(buildGroup2(group.sub, options));
       }
       if (group.sup) {
-        children.push(buildGroup2(group.sup, options2));
+        children.push(buildGroup2(group.sup, options));
       }
       var nodeType;
       if (isBrace) {
         nodeType = isOver ? "mover" : "munder";
       } else if (!group.sub) {
         var base = group.base;
-        if (base && base.type === "op" && base.limits && (options2.style === Style$1.DISPLAY || base.alwaysHandleSupSub)) {
+        if (base && base.type === "op" && base.limits && (options.style === Style$1.DISPLAY || base.alwaysHandleSupSub)) {
           nodeType = "mover";
-        } else if (base && base.type === "operatorname" && base.alwaysHandleSupSub && (base.limits || options2.style === Style$1.DISPLAY)) {
+        } else if (base && base.type === "operatorname" && base.alwaysHandleSupSub && (base.limits || options.style === Style$1.DISPLAY)) {
           nodeType = "mover";
         } else {
           nodeType = "msup";
         }
       } else if (!group.sup) {
         var _base = group.base;
-        if (_base && _base.type === "op" && _base.limits && (options2.style === Style$1.DISPLAY || _base.alwaysHandleSupSub)) {
+        if (_base && _base.type === "op" && _base.limits && (options.style === Style$1.DISPLAY || _base.alwaysHandleSupSub)) {
           nodeType = "munder";
-        } else if (_base && _base.type === "operatorname" && _base.alwaysHandleSupSub && (_base.limits || options2.style === Style$1.DISPLAY)) {
+        } else if (_base && _base.type === "operatorname" && _base.alwaysHandleSupSub && (_base.limits || options.style === Style$1.DISPLAY)) {
           nodeType = "munder";
         } else {
           nodeType = "msub";
         }
       } else {
         var _base2 = group.base;
-        if (_base2 && _base2.type === "op" && _base2.limits && options2.style === Style$1.DISPLAY) {
+        if (_base2 && _base2.type === "op" && _base2.limits && options.style === Style$1.DISPLAY) {
           nodeType = "munderover";
-        } else if (_base2 && _base2.type === "operatorname" && _base2.alwaysHandleSupSub && (options2.style === Style$1.DISPLAY || _base2.limits)) {
+        } else if (_base2 && _base2.type === "operatorname" && _base2.alwaysHandleSupSub && (options.style === Style$1.DISPLAY || _base2.limits)) {
           nodeType = "munderover";
         } else {
           nodeType = "msubsup";
@@ -16986,13 +16542,13 @@ ${content}</tr>
   });
   defineFunctionBuilders({
     type: "atom",
-    htmlBuilder(group, options2) {
-      return mathsym(group.text, group.mode, options2, ["m" + group.family]);
+    htmlBuilder(group, options) {
+      return mathsym(group.text, group.mode, options, ["m" + group.family]);
     },
-    mathmlBuilder(group, options2) {
+    mathmlBuilder(group, options) {
       var node = new MathNode("mo", [makeText(group.text, group.mode)]);
       if (group.family === "bin") {
-        var variant = getVariant(group, options2);
+        var variant = getVariant(group, options);
         if (variant === "bold-italic") {
           node.setAttribute("mathvariant", variant);
         }
@@ -17011,12 +16567,12 @@ ${content}</tr>
   };
   defineFunctionBuilders({
     type: "mathord",
-    htmlBuilder(group, options2) {
-      return makeOrd(group, options2);
+    htmlBuilder(group, options) {
+      return makeOrd(group, options);
     },
-    mathmlBuilder(group, options2) {
-      var node = new MathNode("mi", [makeText(group.text, group.mode, options2)]);
-      var variant = getVariant(group, options2) || "italic";
+    mathmlBuilder(group, options) {
+      var node = new MathNode("mi", [makeText(group.text, group.mode, options)]);
+      var variant = getVariant(group, options) || "italic";
       if (variant !== defaultVariant[node.type]) {
         node.setAttribute("mathvariant", variant);
       }
@@ -17025,12 +16581,12 @@ ${content}</tr>
   });
   defineFunctionBuilders({
     type: "textord",
-    htmlBuilder(group, options2) {
-      return makeOrd(group, options2);
+    htmlBuilder(group, options) {
+      return makeOrd(group, options);
     },
-    mathmlBuilder(group, options2) {
-      var text3 = makeText(group.text, group.mode, options2);
-      var variant = getVariant(group, options2) || "normal";
+    mathmlBuilder(group, options) {
+      var text3 = makeText(group.text, group.mode, options);
+      var variant = getVariant(group, options) || "normal";
       var node;
       if (group.mode === "text") {
         node = new MathNode("mtext", [text3]);
@@ -17055,25 +16611,25 @@ ${content}</tr>
   }]]);
   defineFunctionBuilders({
     type: "spacing",
-    htmlBuilder(group, options2) {
+    htmlBuilder(group, options) {
       var regularSpaceItem = regularSpace.get(group.text);
       var cssSpaceClass = cssSpace.get(group.text);
       if (regularSpaceItem) {
         var className = regularSpaceItem.className || "";
         if (group.mode === "text") {
-          var ord = makeOrd(group, options2);
+          var ord = makeOrd(group, options);
           ord.classes.push(className);
           return ord;
         } else {
-          return makeSpan(["mspace", className], [mathsym(group.text, group.mode, options2)], options2);
+          return makeSpan(["mspace", className], [mathsym(group.text, group.mode, options)], options);
         }
       } else if (cssSpaceClass) {
-        return makeSpan(["mspace", cssSpaceClass], [], options2);
+        return makeSpan(["mspace", cssSpaceClass], [], options);
       } else {
         throw new ParseError('Unknown type of space "' + group.text + '"');
       }
     },
-    mathmlBuilder(group, options2) {
+    mathmlBuilder(group, options) {
       var node;
       if (regularSpace.has(group.text)) {
         node = new MathNode("mtext", [new TextNode("\xA0")]);
@@ -17092,8 +16648,8 @@ ${content}</tr>
   };
   defineFunctionBuilders({
     type: "tag",
-    mathmlBuilder(group, options2) {
-      var table = new MathNode("mtable", [new MathNode("mtr", [pad(), new MathNode("mtd", [buildExpressionRow(group.body, options2)]), pad(), new MathNode("mtd", [buildExpressionRow(group.tag, options2)])])]);
+    mathmlBuilder(group, options) {
+      var table = new MathNode("mtable", [new MathNode("mtr", [pad(), new MathNode("mtd", [buildExpressionRow(group.body, options)]), pad(), new MathNode("mtd", [buildExpressionRow(group.tag, options)])])]);
       table.setAttribute("width", "100%");
       return table;
     }
@@ -17113,18 +16669,18 @@ ${content}</tr>
     "\\textit": "textit",
     "\\textup": "textup"
   };
-  var optionsWithFont = (group, options2) => {
+  var optionsWithFont = (group, options) => {
     var font = group.font;
     if (!font) {
-      return options2;
+      return options;
     } else if (textFontFamilies[font]) {
-      return options2.withTextFontFamily(textFontFamilies[font]);
+      return options.withTextFontFamily(textFontFamilies[font]);
     } else if (textFontWeights[font]) {
-      return options2.withTextFontWeight(textFontWeights[font]);
+      return options.withTextFontWeight(textFontWeights[font]);
     } else if (font === "\\emph") {
-      return options2.fontShape === "textit" ? options2.withTextFontShape("textup") : options2.withTextFontShape("textit");
+      return options.fontShape === "textit" ? options.withTextFontShape("textup") : options.withTextFontShape("textit");
     }
-    return options2.withTextFontShape(textFontShapes[font]);
+    return options.withTextFontShape(textFontShapes[font]);
   };
   defineFunction({
     type: "text",
@@ -17148,22 +16704,22 @@ ${content}</tr>
     allowedInArgument: true,
     allowedInText: true,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser, funcName = _ref2.funcName;
+      var parser = _ref2.parser, funcName = _ref2.funcName;
       var body = args[0];
       return {
         type: "text",
-        mode: parser2.mode,
+        mode: parser.mode,
         body: ordargument(body),
         font: funcName
       };
     },
-    htmlBuilder(group, options2) {
-      var newOptions = optionsWithFont(group, options2);
+    htmlBuilder(group, options) {
+      var newOptions = optionsWithFont(group, options);
       var inner2 = buildExpression$1(group.body, newOptions, true);
       return makeSpan(["mord", "text"], inner2, newOptions);
     },
-    mathmlBuilder(group, options2) {
-      var newOptions = optionsWithFont(group, options2);
+    mathmlBuilder(group, options) {
+      var newOptions = optionsWithFont(group, options);
       return buildExpressionRow(group.body, newOptions);
     }
   });
@@ -17173,17 +16729,17 @@ ${content}</tr>
     numArgs: 1,
     allowedInText: true,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       return {
         type: "underline",
-        mode: parser2.mode,
+        mode: parser.mode,
         body: args[0]
       };
     },
-    htmlBuilder(group, options2) {
-      var innerGroup = buildGroup$1(group.body, options2);
-      var line = makeLineSpan("underline-line", options2);
-      var defaultRuleThickness = options2.fontMetrics().defaultRuleThickness;
+    htmlBuilder(group, options) {
+      var innerGroup = buildGroup$1(group.body, options);
+      var line = makeLineSpan("underline-line", options);
+      var defaultRuleThickness = options.fontMetrics().defaultRuleThickness;
       var vlist = makeVList({
         positionType: "top",
         positionData: innerGroup.height,
@@ -17201,12 +16757,12 @@ ${content}</tr>
           elem: innerGroup
         }]
       });
-      return makeSpan(["mord", "katex-underline"], [vlist], options2);
+      return makeSpan(["mord", "katex-underline"], [vlist], options);
     },
-    mathmlBuilder(group, options2) {
+    mathmlBuilder(group, options) {
       var operator = new MathNode("mo", [new TextNode("\u203E")]);
       operator.setAttribute("stretchy", "true");
-      var node = new MathNode("munder", [buildGroup2(group.body, options2), operator]);
+      var node = new MathNode("munder", [buildGroup2(group.body, options), operator]);
       node.setAttribute("accentunder", "true");
       return node;
     }
@@ -17219,16 +16775,16 @@ ${content}</tr>
     // In LaTeX, \vcenter can act only on a box.
     allowedInText: false,
     handler(_ref2, args) {
-      var parser2 = _ref2.parser;
+      var parser = _ref2.parser;
       return {
         type: "vcenter",
-        mode: parser2.mode,
+        mode: parser.mode,
         body: args[0]
       };
     },
-    htmlBuilder(group, options2) {
-      var body = buildGroup$1(group.body, options2);
-      var axisHeight = options2.fontMetrics().axisHeight;
+    htmlBuilder(group, options) {
+      var body = buildGroup$1(group.body, options);
+      var axisHeight = options.fontMetrics().axisHeight;
       var dy = 0.5 * (body.height - axisHeight - (body.depth + axisHeight));
       return makeVList({
         positionType: "shift",
@@ -17239,8 +16795,8 @@ ${content}</tr>
         }]
       });
     },
-    mathmlBuilder(group, options2) {
-      var mpadded = new MathNode("mpadded", [buildGroup2(group.body, options2)], ["vcenter"]);
+    mathmlBuilder(group, options) {
+      var mpadded = new MathNode("mpadded", [buildGroup2(group.body, options)], ["vcenter"]);
       return new MathNode("mrow", [mpadded]);
     }
   });
@@ -17252,20 +16808,20 @@ ${content}</tr>
     handler(context, args, optArgs) {
       throw new ParseError("\\verb ended by end of line instead of matching delimiter");
     },
-    htmlBuilder(group, options2) {
+    htmlBuilder(group, options) {
       var text3 = makeVerb(group);
       var body = [];
-      var newOptions = options2.havingStyle(options2.style.text());
-      for (var i = 0; i < text3.length; i++) {
-        var c = text3[i];
+      var newOptions = options.havingStyle(options.style.text());
+      for (var i2 = 0; i2 < text3.length; i2++) {
+        var c = text3[i2];
         if (c === "~") {
           c = "\\textasciitilde";
         }
         body.push(makeSymbol(c, "Typewriter-Regular", group.mode, newOptions, ["mord", "texttt"]));
       }
-      return makeSpan(["mord", "text"].concat(newOptions.sizingClasses(options2)), tryCombineChars(body), newOptions);
+      return makeSpan(["mord", "text"].concat(newOptions.sizingClasses(options)), tryCombineChars(body), newOptions);
     },
-    mathmlBuilder(group, options2) {
+    mathmlBuilder(group, options) {
       var text3 = new TextNode(makeVerb(group));
       var node = new MathNode("mtext", [text3]);
       node.setAttribute("mathvariant", "monospace");
@@ -17290,7 +16846,7 @@ ${content}</tr>
   "|\\\\verb\\*([^]).*?\\4|\\\\verb([^*a-zA-Z]).*?\\5" + // \verb unstarred
   ("|" + controlWordWhitespaceRegexString) + // \macroName + spaces
   ("|" + controlSymbolRegexString + ")");
-  var Lexer2 = class {
+  var Lexer = class {
     constructor(input, settings2) {
       this.input = void 0;
       this.settings = void 0;
@@ -17429,8 +16985,8 @@ ${content}</tr>
         global = false;
       }
       if (global) {
-        for (var i = 0; i < this.undefStack.length; i++) {
-          delete this.undefStack[i][name];
+        for (var i2 = 0; i2 < this.undefStack.length; i2++) {
+          delete this.undefStack[i2][name];
         }
         if (this.undefStack.length > 0) {
           this.undefStack[this.undefStack.length - 1][name] = value;
@@ -18144,7 +17700,7 @@ ${content}</tr>
      * (with existing macros etc.).
      */
     feed(input) {
-      this.lexer = new Lexer2(input, this.settings);
+      this.lexer = new Lexer(input, this.settings);
     }
     /**
      * Switches between "text" and "math" modes.
@@ -18301,16 +17857,16 @@ ${content}</tr>
           throw new ParseError("The length of delimiters doesn't match the number of args!");
         }
         var delims = delimiters2[0];
-        for (var i = 0; i < delims.length; i++) {
+        for (var i2 = 0; i2 < delims.length; i2++) {
           var tok = this.popToken();
-          if (delims[i] !== tok.text) {
+          if (delims[i2] !== tok.text) {
             throw new ParseError("Use of the macro doesn't match its definition", tok);
           }
         }
       }
       var args = [];
-      for (var _i = 0; _i < numArgs; _i++) {
-        args.push(this.consumeArg(delimiters2 && delimiters2[_i + 1]).tokens);
+      for (var _i6 = 0; _i6 < numArgs; _i6++) {
+        args.push(this.consumeArg(delimiters2 && delimiters2[_i6 + 1]).tokens);
       }
       return args;
     }
@@ -18359,17 +17915,17 @@ ${content}</tr>
       var args = this.consumeArgs(expansion.numArgs, expansion.delimiters);
       if (expansion.numArgs) {
         tokens = tokens.slice();
-        for (var i = tokens.length - 1; i >= 0; --i) {
-          var tok = tokens[i];
+        for (var i2 = tokens.length - 1; i2 >= 0; --i2) {
+          var tok = tokens[i2];
           if (tok.text === "#") {
-            if (i === 0) {
+            if (i2 === 0) {
               throw new ParseError("Incomplete placeholder at end of macro body", tok);
             }
-            tok = tokens[--i];
+            tok = tokens[--i2];
             if (tok.text === "#") {
-              tokens.splice(i + 1, 1);
+              tokens.splice(i2 + 1, 1);
             } else if (/^[1-9]$/.test(tok.text)) {
-              tokens.splice(i, 2, ...args[+tok.text - 1]);
+              tokens.splice(i2, 2, ...args[+tok.text - 1]);
             } else {
               throw new ParseError("Not a valid argument number", tok);
             }
@@ -18468,7 +18024,7 @@ ${content}</tr>
             ++numArgs;
           }
         }
-        var bodyLexer = new Lexer2(expansion, this.settings);
+        var bodyLexer = new Lexer(expansion, this.settings);
         var tokens = [];
         var tok = bodyLexer.lex();
         while (tok.text !== "EOF") {
@@ -19003,7 +18559,7 @@ ${content}</tr>
     "\u038F": "\u03A9\u0301",
     "\u1FFA": "\u03A9\u0300"
   };
-  var Parser2 = class _Parser {
+  var Parser = class _Parser {
     constructor(input, settings2) {
       this.mode = void 0;
       this.gullet = void 0;
@@ -19140,13 +18696,13 @@ ${content}</tr>
     handleInfixNodes(body) {
       var overIndex = -1;
       var funcName;
-      for (var i = 0; i < body.length; i++) {
-        var node = body[i];
+      for (var i2 = 0; i2 < body.length; i2++) {
+        var node = body[i2];
         if (node.type === "infix") {
           if (overIndex !== -1) {
             throw new ParseError("only one infix operator per group", node.token);
           }
-          overIndex = i;
+          overIndex = i2;
           funcName = node.replaceWith;
         }
       }
@@ -19208,11 +18764,11 @@ ${content}</tr>
      */
     formatUnsupportedCmd(text3) {
       var textordArray = [];
-      for (var i = 0; i < text3.length; i++) {
+      for (var i2 = 0; i2 < text3.length; i2++) {
         textordArray.push({
           type: "textord",
           mode: "text",
-          text: text3[i]
+          text: text3[i2]
         });
       }
       var textNode = {
@@ -19402,12 +18958,12 @@ ${content}</tr>
       }
       var args = [];
       var optArgs = [];
-      for (var i = 0; i < totalArgs; i++) {
+      for (var i2 = 0; i2 < totalArgs; i2++) {
         var _funcData$argTypes;
-        var argType = (_funcData$argTypes = funcData.argTypes) == null ? void 0 : _funcData$argTypes[i];
-        var isOptional = i < numOptionalArgs;
+        var argType = (_funcData$argTypes = funcData.argTypes) == null ? void 0 : _funcData$argTypes[i2];
+        var isOptional = i2 < numOptionalArgs;
         if ("primitive" in funcData && funcData.primitive && argType == null || // \sqrt expands into primitive if optional argument doesn't exist
-        funcData.type === "sqrt" && i === 1 && optArgs[0] == null) {
+        funcData.type === "sqrt" && i2 === 1 && optArgs[0] == null) {
           argType = "primitive";
         }
         var arg = this.parseGroupOfType("argument to '" + func + "'", argType, isOptional);
@@ -19450,7 +19006,11 @@ ${content}</tr>
           } : null;
         }
         case "raw": {
+          this.gullet.consumeSpaces();
+          var percentCatcode = this.gullet.lexer.catcodes["%"];
+          this.gullet.lexer.setCatcode("%", 12);
           var token = this.parseStringGroup(optional);
+          this.gullet.lexer.setCatcode("%", percentCatcode);
           return token != null ? {
             type: "raw",
             mode: "text",
@@ -19586,11 +19146,13 @@ ${content}</tr>
      * and setting the catcode of % as an active character (as in \hyperref).
      */
     parseUrlGroup(optional) {
+      var percentCatcode = this.gullet.lexer.catcodes["%"];
+      var tildeCatcode = this.gullet.lexer.catcodes["~"];
       this.gullet.lexer.setCatcode("%", 13);
       this.gullet.lexer.setCatcode("~", 12);
       var res = this.parseStringGroup(optional);
-      this.gullet.lexer.setCatcode("%", 14);
-      this.gullet.lexer.setCatcode("~", 13);
+      this.gullet.lexer.setCatcode("%", percentCatcode);
+      this.gullet.lexer.setCatcode("~", tildeCatcode);
       if (res == null) {
         return null;
       }
@@ -19679,20 +19241,20 @@ ${content}</tr>
      */
     formLigatures(group) {
       var n = group.length - 1;
-      for (var i = 0; i < n; ++i) {
-        var a = group[i];
+      for (var i2 = 0; i2 < n; ++i2) {
+        var a = group[i2];
         if (a.type !== "textord") {
           continue;
         }
-        var v = a.text;
-        var next = group[i + 1];
+        var v2 = a.text;
+        var next = group[i2 + 1];
         if (!next || next.type !== "textord") {
           continue;
         }
-        if (v === "-" && next.text === "-") {
-          var afterNext = group[i + 2];
-          if (i + 1 < n && afterNext && afterNext.type === "textord" && afterNext.text === "-") {
-            group.splice(i, 3, {
+        if (v2 === "-" && next.text === "-") {
+          var afterNext = group[i2 + 2];
+          if (i2 + 1 < n && afterNext && afterNext.type === "textord" && afterNext.text === "-") {
+            group.splice(i2, 3, {
               type: "textord",
               mode: "text",
               loc: SourceLocation.range(a, afterNext),
@@ -19700,7 +19262,7 @@ ${content}</tr>
             });
             n -= 2;
           } else {
-            group.splice(i, 2, {
+            group.splice(i2, 2, {
               type: "textord",
               mode: "text",
               loc: SourceLocation.range(a, next),
@@ -19709,12 +19271,12 @@ ${content}</tr>
             n -= 1;
           }
         }
-        if ((v === "'" || v === "`") && next.text === v) {
-          group.splice(i, 2, {
+        if ((v2 === "'" || v2 === "`") && next.text === v2) {
+          group.splice(i2, 2, {
             type: "textord",
             mode: "text",
             loc: SourceLocation.range(a, next),
-            text: v + v
+            text: v2 + v2
           });
           n -= 1;
         }
@@ -19828,8 +19390,8 @@ ${content}</tr>
       }
       this.consume();
       if (match) {
-        for (var i = 0; i < match[0].length; i++) {
-          var accent2 = match[0][i];
+        for (var i2 = 0; i2 < match[0].length; i2++) {
+          var accent2 = match[0][i2];
           if (!unicodeAccents[accent2]) {
             throw new ParseError("Unknown accent ' " + accent2 + "'", nucleus);
           }
@@ -19851,17 +19413,17 @@ ${content}</tr>
       return symbol;
     }
   };
-  Parser2.endOfExpression = /* @__PURE__ */ new Set(["}", "\\endgroup", "\\end", "\\right", "&"]);
+  Parser.endOfExpression = /* @__PURE__ */ new Set(["}", "\\endgroup", "\\end", "\\right", "&"]);
   var parseTree = function parseTree2(toParse, settings2) {
     if (!(typeof toParse === "string" || toParse instanceof String)) {
       throw new TypeError("KaTeX can only parse string typed expression");
     }
-    var parser2 = new Parser2(toParse, settings2);
-    delete parser2.gullet.macros.current["\\df@tag"];
-    var tree = parser2.parse();
-    delete parser2.gullet.macros.current["\\current@color"];
-    delete parser2.gullet.macros.current["\\color"];
-    if (parser2.gullet.macros.get("\\df@tag")) {
+    var parser = new Parser(toParse, settings2);
+    delete parser.gullet.macros.current["\\df@tag"];
+    var tree = parser.parse();
+    delete parser.gullet.macros.current["\\current@color"];
+    delete parser.gullet.macros.current["\\color"];
+    if (parser.gullet.macros.get("\\df@tag")) {
       if (!settings2.displayMode) {
         throw new ParseError("\\tag works only in display equations");
       }
@@ -19869,14 +19431,14 @@ ${content}</tr>
         type: "tag",
         mode: "text",
         body: tree,
-        tag: parser2.subparse([new Token("\\df@tag")])
+        tag: parser.subparse([new Token("\\df@tag")])
       }];
     }
     return tree;
   };
-  var render = function render2(expression, baseNode, options2) {
+  var render = function render2(expression, baseNode, options) {
     baseNode.textContent = "";
-    var node = renderToDomTree(expression, options2).toNode();
+    var node = renderToDomTree(expression, options).toNode();
     baseNode.appendChild(node);
   };
   if (typeof document !== "undefined") {
@@ -19887,25 +19449,25 @@ ${content}</tr>
       };
     }
   }
-  var renderToString = function renderToString2(expression, options2) {
-    var markup = renderToDomTree(expression, options2).toMarkup();
+  var renderToString = function renderToString2(expression, options) {
+    var markup = renderToDomTree(expression, options).toMarkup();
     return markup;
   };
-  var generateParseTree = function generateParseTree2(expression, options2) {
-    var settings2 = new Settings(options2);
+  var generateParseTree = function generateParseTree2(expression, options) {
+    var settings2 = new Settings(options);
     return parseTree(expression, settings2);
   };
-  var renderError = function renderError2(error, expression, options2) {
-    if (options2.throwOnError || !(error instanceof ParseError)) {
+  var renderError = function renderError2(error, expression, options) {
+    if (options.throwOnError || !(error instanceof ParseError)) {
       throw error;
     }
     var node = makeSpan(["katex-error"], [new SymbolNode(expression)]);
     node.setAttribute("title", error.toString());
-    node.setAttribute("style", "color:" + options2.errorColor);
+    node.setAttribute("style", "color:" + options.errorColor);
     return node;
   };
-  var renderToDomTree = function renderToDomTree2(expression, options2) {
-    var settings2 = new Settings(options2);
+  var renderToDomTree = function renderToDomTree2(expression, options) {
+    var settings2 = new Settings(options);
     try {
       var tree = parseTree(expression, settings2);
       return buildTree(tree, expression, settings2);
@@ -19913,8 +19475,8 @@ ${content}</tr>
       return renderError(error, expression, settings2);
     }
   };
-  var renderToHTMLTree = function renderToHTMLTree2(expression, options2) {
-    var settings2 = new Settings(options2);
+  var renderToHTMLTree = function renderToHTMLTree2(expression, options) {
+    var settings2 = new Settings(options);
     try {
       var tree = parseTree(expression, settings2);
       return buildHTMLTree(tree, settings2);
@@ -19922,7 +19484,7 @@ ${content}</tr>
       return renderError(error, expression, settings2);
     }
   };
-  var version = "0.19.0";
+  var version = "0.19.1";
   var __domTree = {
     Span,
     Anchor,
@@ -20228,14 +19790,27 @@ ${content}</tr>
   core_default.registerLanguage("r", r);
   var esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   var math2 = (text3, displayMode) => katex.renderToString(text3, { displayMode, throwOnError: false, trust: false, strict: "ignore", maxExpand: 500, maxSize: 20 });
-  var renderer = new marked.Renderer();
-  renderer.html = esc;
-  renderer.code = (code, info = "") => {
-    const language = info.trim().split(/[ \t]+/, 1)[0].toLowerCase();
-    const isR = language === "r" || language === "rscript";
-    return `<div class="code-block"><div class="code-actions"><span>${isR ? "R" : "Code"}</span><button type="button" data-code="copy">Copy</button>${isR ? '<button type="button" data-code="r">Open in R</button>' : ""}</div><pre><code>${isR ? core_default.highlight(code, { language: "r" }).value : esc(code)}</code></pre></div>`;
+  var expandLeadingTabs = (s) => s.replace(/^( *)(\t+)/gm, (_, spaces, tabs) => spaces + "    ".repeat(tabs.length));
+  function marked4Text({ raw, text: text3, codeBlockStyle }) {
+    if (codeBlockStyle === "indented") return text3.replace(/\n+$/, "");
+    const fence = /^( {1,3})(`{3}|~{3})/.exec(raw);
+    if (!fence || !text3) return text3.replace(/\n$/, "");
+    const indent = fence[1].length;
+    return raw.split("\n").slice(1, 1 + text3.replace(/\n$/, "").split("\n").length).map((line) => fence[2] === "~~~" || (/^\s+/.exec(line)?.[0].length ?? 0) < indent ? line : line.slice(indent)).join("\n");
+  }
+  var renderer = {
+    html: ({ text: text3 }) => esc(text3),
+    code(token) {
+      const code = marked4Text(token);
+      const language = (token.lang ?? "").trim().split(/[ \t]+/, 1)[0].toLowerCase();
+      const isR = language === "r" || language === "rscript";
+      return `<div class="code-block"><div class="code-actions"><span>${isR ? "R" : "Code"}</span><button type="button" data-code="copy">Copy</button>${isR ? '<button type="button" data-code="r">Open in R</button>' : ""}</div><pre><code>${isR ? core_default.highlight(code, { language: "r" }).value : esc(code)}</code></pre></div>`;
+    }
   };
-  marked.use({ renderer, mangle: false, headerIds: false, extensions: [
+  var escapeRawText = (token) => {
+    if (token.type === "text" && token.escaped) token.escaped = false;
+  };
+  O.use({ renderer, walkTokens: escapeRawText, hooks: { preprocess: expandLeadingTabs }, extensions: [
     { name: "mathBlock", level: "block", start: (src) => src.search(/\\\[|\$\$/), tokenizer(src) {
       const m = /^(?:\\\[([\s\S]+?)\\\]|\$\$([\s\S]+?)\$\$)(?:\n|$)/.exec(src);
       if (m) return { type: "mathBlock", raw: m[0], text: m[1] ?? m[2] };
@@ -20246,8 +19821,10 @@ ${content}</tr>
     }, renderer: (t) => math2(t.text, false) }
   ] });
   function richText(text3) {
-    return purify_default.sanitize(marked.parse(String(text3)), { USE_PROFILES: { html: true, mathMl: true, svg: true }, FORBID_TAGS: ["img", "video", "audio", "iframe", "style", "form", "input", "textarea", "select"], FORBID_ATTR: ["id", "name"], ALLOW_DATA_ATTR: true });
+    return purify_default.sanitize(O.parse(String(text3)), { USE_PROFILES: { html: true, mathMl: true, svg: true }, FORBID_TAGS: ["img", "video", "audio", "iframe", "style", "form", "input", "textarea", "select"], FORBID_ATTR: ["id", "name"], ALLOW_DATA_ATTR: true });
   }
+  var shownCode = (button) => button.closest(".code-block")?.querySelector("pre>code")?.textContent;
+  var codeButtons = (element, kind) => Array.from(element.querySelectorAll(`.code-block>.code-actions>button[data-code${kind ? `=${kind}` : ""}]`)).filter((button) => typeof shownCode(button) === "string");
   function bindRichText(element, { copy, openR }) {
     element.querySelectorAll("a").forEach((a) => {
       if (!/^https?:\/\//i.test(a.getAttribute("href") ?? "")) a.removeAttribute("href");
@@ -20256,11 +19833,12 @@ ${content}</tr>
         a.rel = "noopener noreferrer";
       }
     });
-    element.querySelectorAll("[data-code]").forEach((button) => button.onclick = () => {
-      const code = button.closest(".code-block").querySelector("code").textContent;
+    codeButtons(element).forEach((button) => button.onclick = () => {
+      const code = shownCode(button);
+      if (typeof code !== "string") return;
       if (button.dataset.code === "r") {
-        const message = button.closest("[data-message-id]");
-        openR(code, { messageID: message?.dataset.messageId, blockIndex: message ? Array.from(message.querySelectorAll("[data-code=r]")).indexOf(button) : -1 });
+        const message = button.closest("[data-message-id]"), buttons = message ? codeButtons(message, "r") : [], blockIndex = buttons.indexOf(button);
+        openR(code, { messageID: message?.dataset.messageId, blockIndex, before: buttons.slice(0, Math.max(blockIndex, 0)).map(shownCode) });
       } else Promise.resolve(copy(code)).then((copied) => {
         if (copied === false) return;
         button.textContent = "Copied";
@@ -20281,12 +19859,12 @@ ${content}</tr>
   function recordHTML(r2) {
     const section = (title, body2) => `<section><h2>${e(title)}</h2>${body2}</section>`;
     const para = (s) => `<p>${e(s)}</p>`;
-    const numbered = r2.attempts.some((a) => a.questionSnapshots.some((q) => q.sameAsAttempt !== void 0));
-    const attempts = r2.attempts.map((a, i) => `<h3>${numbered ? `Attempt ${i + 1} \xB7 ` : ""}${e(a.course?.title ?? (a.questionSet === "all" ? "All questions" : a.track))} \xB7 ${e(a.status)}${numbered ? ` \xB7 started ${e(a.startedAt)}` : ""}</h3>${para(a.result ? `Provisional score: ${a.result.score}/${a.result.total}` : "Attempt not completed" + (a.status === "ended early" ? ` \xB7 ${a.answers.length}/${a.questionIds.length} answered; unanswered questions are not listed` : ""))}` + a.questionSnapshots.map((entry) => {
-      const repeat = entry.sameAsAttempt !== void 0, q = repeat ? r2.attempts[entry.sameAsAttempt].questionSnapshots.find((x) => x.id === entry.id && x.sameAsAttempt === void 0) : entry, ans = a.answers.find((x) => x.questionId === q.id);
-      return `<h4>${numbered ? e(`${q.id} v${q.version} \u2014 `) : ""}${e(q.topic)}</h4>${repeat ? para(`Question, options and feedback as in attempt ${entry.sameAsAttempt + 1}.`) : para(q.stem) + `<ol type="A">${q.options.map((o) => `<li>${e(o.text)}</li>`).join("")}</ol>`}${para(`First answer: ${ans?.choice ?? "\u2014"} \xB7 Key: ${q.correct ?? "withheld"} \xB7 Confidence: ${ans?.confidence ?? "\u2014"}`)}${para("Reasoning: " + (ans?.reasoning ?? "\u2014"))}${para("Reflection: " + (ans?.reflection ?? "\u2014"))}${repeat ? "" : para(q.explanation ?? "Feedback withheld until the attempt ends")}`;
+    const numbered = r2.attempts.some((a) => a.questionSnapshots.some((q2) => q2.sameAsAttempt !== void 0));
+    const attempts = r2.attempts.map((a, i2) => `<h3>${numbered ? `Attempt ${i2 + 1} \xB7 ` : ""}${e(a.course?.title ?? (a.questionSet === "all" ? "All questions" : a.track))} \xB7 ${e(a.status)}${numbered ? ` \xB7 started ${e(a.startedAt)}` : ""}</h3>${para(a.result ? `Provisional score: ${a.result.score}/${a.result.total}` : "Attempt not completed" + (a.status === "ended early" ? ` \xB7 ${a.answers.length}/${a.questionIds.length} answered; unanswered questions are not listed` : ""))}` + a.questionSnapshots.map((entry) => {
+      const repeat = entry.sameAsAttempt !== void 0, q2 = repeat ? r2.attempts[entry.sameAsAttempt].questionSnapshots.find((x) => x.id === entry.id && x.sameAsAttempt === void 0) : entry, ans = a.answers.find((x) => x.questionId === q2.id);
+      return `<h4>${numbered ? e(`${q2.id} v${q2.version} \u2014 `) : ""}${e(q2.topic)}</h4>${repeat ? para(`Question, options and feedback as in attempt ${entry.sameAsAttempt + 1}.`) : para(q2.stem) + `<ol type="A">${q2.options.map((o) => `<li>${e(o.text)}</li>`).join("")}</ol>`}${para(`First answer: ${ans?.choice ?? "\u2014"} \xB7 Key: ${q2.correct ?? "withheld"} \xB7 Confidence: ${ans?.confidence ?? "\u2014"}`)}${para("Reasoning: " + (ans?.reasoning ?? "\u2014"))}${para("Reflection: " + (ans?.reflection ?? "\u2014"))}${repeat ? "" : para(q2.explanation ?? "Feedback withheld until the attempt ends")}`;
     }).join("")).join("");
-    const body = `<h1>StatsDirect learning record</h1>${para(r2.learner.name || "Learner")}${para(r2.learner.email || "")}${para(`Prepared ${r2.exportedAt}`)}${para(r2.pathway + " \xB7 " + r2.rExperience)}${para(r2.learner.goal || r2.learningOptions.needs || "")}${para(r2.marking)}${para(r2.reviewStatus)}` + section("Practice attempts", attempts || para("No practice attempts")) + section("Document sharing confirmations", (r2.sharingConsents ?? []).map((c) => para(`${c.at} \xB7 question ${c.requestID} \xB7 ${c.policyVersion}`) + para(c.statement) + para(c.documents.map((d) => `${d.title} (${d.kind}) \xB7 revision ${d.version}`).join("; "))).join("") || para("No document sharing confirmed")) + section("Learning conversation", r2.conversation.map((c) => `<article><h3>${c.role === "user" ? "Learner" : "Tutor"} \xB7 ${e(c.lessonTitle ?? c.source)}</h3><small>${e(c.at)}</small>${exportRichText(c.text)}${(c.courseSources ?? []).length ? para("Lesson context supplied: " + c.courseSources.map((s) => s.title + (s.url ? " \u2014 " + s.url : "")).join("; ")) : ""}${(c.workspaceSources ?? []).length ? para("StatsDirect context: " + c.workspaceSources.join("; ")) : ""}</article>`).join("")) + section("Course and assessment", Object.entries(r2.training).map(([k, v]) => para(k + ": " + v)).join("")) + section("Practical submissions", r2.courseWork.map((w) => `<h3>${e(w.lessonTitle)}</h3>${para(w.text)}`).join("")) + section("Analysis evidence", r2.evidence.map((x) => `<h3>${e(x.title)}</h3><pre>${e(x.text)}</pre>`).join("")) + section("Provider responses", r2.providerReviews.map((x) => para(`${x.provider}: ${x.decision}
+    const body = `<h1>StatsDirect learning record</h1>${para(r2.learner.name || "Learner")}${para(r2.learner.email || "")}${para(`Prepared ${r2.exportedAt}`)}${para(r2.pathway + " \xB7 " + r2.rExperience)}${para(r2.learner.goal || r2.learningOptions.needs || "")}${para(r2.marking)}${para(r2.reviewStatus)}` + section("Practice attempts", attempts || para("No practice attempts")) + section("Document sharing confirmations", (r2.sharingConsents ?? []).map((c) => para(`${c.at} \xB7 question ${c.requestID} \xB7 ${c.policyVersion}`) + para(c.statement) + para(c.documents.map((d) => `${d.title} (${d.kind}) \xB7 revision ${d.version}`).join("; "))).join("") || para("No document sharing confirmed")) + section("Learning conversation", r2.conversation.map((c) => `<article><h3>${c.role === "user" ? "Learner" : "Tutor"} \xB7 ${e(c.lessonTitle ?? c.source)}</h3><small>${e(c.at)}</small>${exportRichText(c.text)}${(c.courseSources ?? []).length ? para("Lesson context supplied: " + c.courseSources.map((s) => s.title + (s.url ? " \u2014 " + s.url : "")).join("; ")) : ""}${(c.workspaceSources ?? []).length ? para("StatsDirect context: " + c.workspaceSources.join("; ")) : ""}</article>`).join("")) + section("Course and assessment", Object.entries(r2.training).map(([k, v2]) => para(k + ": " + v2)).join("")) + section("Practical submissions", r2.courseWork.map((w) => `<h3>${e(w.lessonTitle)}</h3>${para(w.text)}`).join("")) + section("Analysis evidence", r2.evidence.map((x) => `<h3>${e(x.title)}</h3><pre>${e(x.text)}</pre>`).join("")) + section("Provider responses", r2.providerReviews.map((x) => para(`${x.provider}: ${x.decision}
 ${x.feedback}
 ${x.creditStatement ?? ""}
 ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "Not supplied")) + section("Learning activities", r2.activities.map((x) => para(`${x.at} \u2014 ${x.text}`)).join("")) + section("Versions and diagnostics", `<pre>${e(JSON.stringify(r2.diagnostics ?? {}, null, 2))}</pre>`);
@@ -27275,7 +26853,7 @@ ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "No
   function createSession(track, mode, id = crypto.randomUUID(), providerPack = null, allQuestions = false) {
     if (!tracks2[track] || !["learn", "test"].includes(mode)) throw new Error("Choose a valid learning path and mode.");
     const useAllQuestions = allQuestions && !providerPack;
-    const selected = providerPack?.questions ?? (useAllQuestions ? questions2 : questions2.filter((q) => q.track === track || q.track === "core"));
+    const selected = providerPack?.questions ?? (useAllQuestions ? questions2 : questions2.filter((q2) => q2.track === track || q2.track === "core"));
     if (!selected.length) throw Error("This course has no practice questions.");
     return {
       id,
@@ -27287,7 +26865,7 @@ ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "No
       startedAt: (/* @__PURE__ */ new Date()).toISOString(),
       completedAt: null,
       ...useAllQuestions ? { questionSet: "all" } : {},
-      questionIds: selected.map((q) => q.id),
+      questionIds: selected.map((q2) => q2.id),
       questionSnapshots: structuredClone(selected),
       answers: [],
       hints: [],
@@ -27301,16 +26879,16 @@ ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "No
     if (!session[kind].includes(questionId)) session[kind].push(questionId);
   }
   function recordAnswer(session, questionId, choice, confidence, reasoning = "") {
-    const q = sessionQuestion(session, questionId);
+    const q2 = sessionQuestion(session, questionId);
     if (session.completedAt || session.questionIds[session.answers.length] !== questionId) throw new Error("This question is not awaiting an answer.");
-    if (!q.options.some((o) => o.id === choice) || !["unsure", "fairly", "confident"].includes(confidence)) throw new Error("Choose an answer and your confidence.");
+    if (!q2.options.some((o) => o.id === choice) || !["unsure", "fairly", "confident"].includes(confidence)) throw new Error("Choose an answer and your confidence.");
     session.answers.push({
       questionId,
-      questionVersion: q.version,
+      questionVersion: q2.version,
       choice,
       confidence,
       reasoning: String(reasoning).slice(0, 1500),
-      correct: choice === q.correct,
+      correct: choice === q2.correct,
       answeredAt: (/* @__PURE__ */ new Date()).toISOString(),
       assisted: session.hints.includes(questionId) || session.explanations.includes(questionId)
     });
@@ -27325,18 +26903,18 @@ ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "No
       total: session.questionIds.length,
       assisted: session.answers.filter((a) => a.assisted).length,
       revisit: revisit.map((a) => {
-        const q = sessionQuestion(session, a.questionId);
+        const q2 = sessionQuestion(session, a.questionId);
         return {
-          topic: q.topic,
-          objective: q.objective,
-          help: q.help,
+          topic: q2.topic,
+          objective: q2.objective,
+          help: q2.help,
           reason: !a.correct ? a.confidence === "confident" ? "Confident but incorrect" : "Incorrect answer" : a.assisted ? "Answered with teaching support" : "Correct, but uncertain"
         };
       })
     };
   }
   function sessionQuestion(session, id) {
-    return session.questionSnapshots?.find((q) => q.id === id) ?? questions2.find((q) => q.id === id);
+    return session.questionSnapshots?.find((q2) => q2.id === id) ?? questions2.find((q2) => q2.id === id);
   }
 
   // Learn/Upstream/Learning/provider-course.mjs
@@ -27360,10 +26938,10 @@ ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "No
   var validEmail = (s) => typeof s === "string" && s.length <= 254 && !/\s/.test(s) && /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$/.test(s);
   var courseKey = (p) => p?.schemaVersion === 2 ? `${p.id}:${p.version}` : "";
   function courseLessons(pack) {
-    return (pack?.lessons ?? []).map((l) => ({ ...l, id: `course:${courseKey(pack)}:${l.id}`, topic: l.topic || pack.title, steps: l.steps || "", challenge: l.challenge || "Explain what you have learned and how you would use it in your work.", providerCourse: true }));
+    return (pack?.lessons ?? []).map((l3) => ({ ...l3, id: `course:${courseKey(pack)}:${l3.id}`, topic: l3.topic || pack.title, steps: l3.steps || "", challenge: l3.challenge || "Explain what you have learned and how you would use it in your work.", providerCourse: true }));
   }
   function courseQuestions(pack) {
-    return (pack?.questions ?? []).map((q) => ({ ...q, id: `course:${courseKey(pack)}:${q.id}`, track: "core", version: pack.version, topic: q.topic || pack.title, objective: q.objective || "", hint: q.hint || "Explain the population, variables and comparison before choosing.", lesson: q.lesson || "Use the course notes and explain your reasoning.", help: q.help || "", options: q.options.map((o) => ({ ...o, feedback: o.feedback || q.explanation })) }));
+    return (pack?.questions ?? []).map((q2) => ({ ...q2, id: `course:${courseKey(pack)}:${q2.id}`, track: "core", version: pack.version, topic: q2.topic || pack.title, objective: q2.objective || "", hint: q2.hint || "Explain the population, variables and comparison before choosing.", lesson: q2.lesson || "Use the course notes and explain your reasoning.", help: q2.help || "", options: q2.options.map((o) => ({ ...o, feedback: o.feedback || q2.explanation })) }));
   }
   function adoptCourse(state2, pack) {
     const key = courseKey(pack);
@@ -27389,7 +26967,7 @@ ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "No
   function newPortfolio() {
     return { schemaVersion: 2, id: crypto.randomUUID(), startedAt: (/* @__PURE__ */ new Date()).toISOString(), profile: "foundation", stage: "menus", lesson: "epidemiology", view: "study", identity: { name: "", email: "", goal: "" }, learning: { statisticalSkills: "beginner", needs: "", qualifications: "", priorKnowledge: "", targetDate: "", focus: ["epidemiology", "causal"], style: "Worked examples and questions" }, training: trainingDefaults(), courseKey: "", courseWork: [], workDrafts: {}, providerReviews: [], evidence: [], conversation: [], sharingConsents: [], activities: [], attempts: [], quiz: null, reflection: "", draft: "" };
   }
-  var canonical = (v) => Array.isArray(v) ? "[" + v.map((x) => x === void 0 ? "null" : canonical(x)).join(",") + "]" : v !== null && typeof v === "object" ? "{" + Object.keys(v).filter((k) => v[k] !== void 0).sort().map((k) => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}" : JSON.stringify(v);
+  var canonical = (v2) => Array.isArray(v2) ? "[" + v2.map((x) => x === void 0 ? "null" : canonical(x)).join(",") + "]" : v2 !== null && typeof v2 === "object" ? "{" + Object.keys(v2).filter((k) => v2[k] !== void 0).sort().map((k) => JSON.stringify(k) + ":" + canonical(v2[k])).join(",") + "}" : JSON.stringify(v2);
   function packPortfolio(state2) {
     const questions3 = [], publications = [], seen = /* @__PURE__ */ new Map();
     const intern = (list, kind, value) => {
@@ -27402,7 +26980,7 @@ ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "No
     };
     const pack = (session) => {
       const { questionSnapshots, contentPublication, questionIds, ...rest } = session;
-      if (Array.isArray(questionSnapshots) && Array.isArray(questionIds) && questionSnapshots.length === questionIds.length && questionSnapshots.every((q, i) => q?.id === questionIds[i])) rest.questionRefs = questionSnapshots.map((q) => intern(questions3, "q", q));
+      if (Array.isArray(questionSnapshots) && Array.isArray(questionIds) && questionSnapshots.length === questionIds.length && questionSnapshots.every((q2, i2) => q2?.id === questionIds[i2])) rest.questionRefs = questionSnapshots.map((q2) => intern(questions3, "q", q2));
       else {
         rest.questionIds = questionIds;
         if (questionSnapshots !== void 0) rest.questionSnapshots = questionSnapshots;
@@ -27419,20 +26997,20 @@ ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "No
     const fail = () => {
       throw new Error("The saved learning record is incompatible. It has not been overwritten.");
     };
-    const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+    const object = (v2) => v2 !== null && typeof v2 === "object" && !Array.isArray(v2);
     if (!object(shared) || !Array.isArray(shared.questions) || !Array.isArray(shared.publications) || !Array.isArray(value.attempts)) fail();
-    const at = (list, i) => Number.isInteger(i) && i >= 0 && i < list.length ? structuredClone(list[i]) : fail();
+    const at2 = (list, i2) => Number.isInteger(i2) && i2 >= 0 && i2 < list.length ? structuredClone(list[i2]) : fail();
     const unpack = (session) => {
       if (!object(session)) return session;
       const { questionRefs, publicationRef, ...rest2 } = session;
       if (questionRefs !== void 0) {
         if (!Array.isArray(questionRefs) || rest2.questionSnapshots !== void 0 || rest2.questionIds !== void 0) fail();
-        rest2.questionSnapshots = questionRefs.map((i) => at(shared.questions, i));
-        rest2.questionIds = rest2.questionSnapshots.map((q) => q?.id);
+        rest2.questionSnapshots = questionRefs.map((i2) => at2(shared.questions, i2));
+        rest2.questionIds = rest2.questionSnapshots.map((q2) => q2?.id);
       }
       if (publicationRef !== void 0) {
         if (rest2.contentPublication !== void 0) fail();
-        rest2.contentPublication = at(shared.publications, publicationRef);
+        rest2.contentPublication = at2(shared.publications, publicationRef);
       }
       return rest2;
     };
@@ -27441,23 +27019,23 @@ ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "No
   }
   function restorePortfolio(value) {
     value = unpackPortfolio(value);
-    const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-    const strings = (v, keys) => object(v) && keys.every((k) => typeof v[k] === "string");
-    const validQuestion = (q) => strings(q, ["id", "topic", "stem", "correct", "explanation", "hint", "lesson", "help"]) && Array.isArray(q.options) && q.options.length >= 2 && q.options.length <= 8 && q.options.every((o) => strings(o, ["id", "text", "feedback"])) && q.options.filter((o) => o.id === q.correct).length === 1;
+    const object = (v2) => v2 !== null && typeof v2 === "object" && !Array.isArray(v2);
+    const strings = (v2, keys) => object(v2) && keys.every((k) => typeof v2[k] === "string");
+    const validQuestion = (q2) => strings(q2, ["id", "topic", "stem", "correct", "explanation", "hint", "lesson", "help"]) && Array.isArray(q2.options) && q2.options.length >= 2 && q2.options.length <= 8 && q2.options.every((o) => strings(o, ["id", "text", "feedback"])) && q2.options.filter((o) => o.id === q2.correct).length === 1;
     const validSession = (s) => {
       if (!strings(s, ["id", "track", "mode", "startedAt"]) || !tracks[s.track] || !["learn", "test"].includes(s.mode) || !Array.isArray(s.questionIds) || !s.questionIds.length || new Set(s.questionIds).size !== s.questionIds.length || !Array.isArray(s.answers) || s.answers.length > s.questionIds.length || !["hints", "explanations"].every((k) => Array.isArray(s[k]) && s[k].every((id) => s.questionIds.includes(id)))) return false;
-      if (s.questionSnapshots !== void 0 && (!Array.isArray(s.questionSnapshots) || s.questionSnapshots.length !== s.questionIds.length || !s.questionSnapshots.every(validQuestion) || new Set(s.questionSnapshots.map((q) => q.id)).size !== s.questionIds.length)) return false;
+      if (s.questionSnapshots !== void 0 && (!Array.isArray(s.questionSnapshots) || s.questionSnapshots.length !== s.questionIds.length || !s.questionSnapshots.every(validQuestion) || new Set(s.questionSnapshots.map((q2) => q2.id)).size !== s.questionIds.length)) return false;
       if (!s.questionIds.every((id) => typeof id === "string" && validQuestion(sessionQuestion(s, id)))) return false;
       if (!["completedAt", "endedAt"].every((k) => s[k] === void 0 || s[k] === null || typeof s[k] === "string") || Boolean(s.completedAt) !== (s.answers.length === s.questionIds.length)) return false;
-      return s.answers.every((a, i) => strings(a, ["questionId", "choice", "confidence", "reasoning", "answeredAt"]) && a.questionId === s.questionIds[i] && ["unsure", "fairly", "confident"].includes(a.confidence) && typeof a.assisted === "boolean" && typeof a.correct === "boolean" && sessionQuestion(s, a.questionId).options.some((o) => o.id === a.choice) && a.correct === (a.choice === sessionQuestion(s, a.questionId).correct));
+      return s.answers.every((a, i2) => strings(a, ["questionId", "choice", "confidence", "reasoning", "answeredAt"]) && a.questionId === s.questionIds[i2] && ["unsure", "fairly", "confident"].includes(a.confidence) && typeof a.assisted === "boolean" && typeof a.correct === "boolean" && sessionQuestion(s, a.questionId).options.some((o) => o.id === a.choice) && a.correct === (a.choice === sessionQuestion(s, a.questionId).correct));
     };
-    const defaults2 = newPortfolio();
-    const learning = value?.learning === void 0 ? defaults2.learning : object(value.learning) ? { statisticalSkills: "beginner", ...value.learning } : value.learning;
+    const defaults = newPortfolio();
+    const learning = value?.learning === void 0 ? defaults.learning : object(value.learning) ? { statisticalSkills: "beginner", ...value.learning } : value.learning;
     if (value?.sharingConsents !== void 0 && (!Array.isArray(value.sharingConsents) || !value.sharingConsents.every((c) => strings(c, ["id", "at", "requestID", "policyVersion", "statement"]) && c.noPersonIdentifiers === true && Array.isArray(c.documents) && c.documents.every((d) => strings(d, ["id", "title", "kind"]) && Number.isInteger(d.version))))) throw Error("The saved sharing confirmations are incompatible. The record has not been overwritten.");
-    const validTraining = (v) => strings(v, Object.keys(trainingDefaults()).filter((k) => k !== "assessmentType")) && (v.assessmentType === void 0 || Object.hasOwn(assessmentTypes, v.assessmentType));
+    const validTraining = (v2) => strings(v2, Object.keys(trainingDefaults()).filter((k) => k !== "assessmentType")) && (v2.assessmentType === void 0 || Object.hasOwn(assessmentTypes, v2.assessmentType));
     if (value?.training !== void 0 && !validTraining(value.training) || value?.courseKey !== void 0 && typeof value.courseKey !== "string" || value?.courseWork !== void 0 && (!Array.isArray(value.courseWork) || !value.courseWork.every((w) => strings(w, ["id", "at", "courseKey", "lessonID", "lessonTitle", "objective", "task", "text", "status"]) && validTraining(w.training))) || value?.workDrafts !== void 0 && (!object(value.workDrafts) || !Object.values(value.workDrafts).every((x) => typeof x === "string")) || value?.providerReviews !== void 0 && (!Array.isArray(value.providerReviews) || !value.providerReviews.every((r2) => strings(r2, ["portfolioID", "provider", "reviewer", "reviewedAt", "decision", "feedback", "verification"]))) || value?.evidence !== void 0 && (!Array.isArray(value.evidence) || !value.evidence.every((r2) => strings(r2, ["title", "at", "text"])))) throw Error("The saved course record is incompatible. It has not been overwritten.");
     if (!strings(value, ["id", "startedAt", "profile", "stage", "lesson", "view", "reflection", "draft"]) || value.schemaVersion !== 2 || !tracks[value.profile] || !stages[value.stage] || !["study", "options", "sources", "practice", "record"].includes(value.view) || !strings(value.identity, ["name", "email", "goal"]) || !Object.hasOwn(statisticalSkills, learning?.statisticalSkills) || !strings(learning, ["needs", "qualifications", "priorKnowledge", "targetDate", "style"]) || !Array.isArray(learning.focus) || !learning.focus.every((x) => typeof x === "string") || !Array.isArray(value.conversation) || !value.conversation.every((c) => strings(c, ["id", "at", "role", "text", "source"]) && ["user", "assistant"].includes(c.role) && ["lessonId", "lessonTitle"].every((k) => c[k] === void 0 || typeof c[k] === "string") && (c.lessonPrompt === void 0 || typeof c.lessonPrompt === "boolean") && (!c.workspaceSources || Array.isArray(c.workspaceSources) && c.workspaceSources.every((s) => typeof s === "string")) && (!c.courseSources || Array.isArray(c.courseSources) && c.courseSources.every((s) => strings(s, ["id", "title"])))) || !Array.isArray(value.attempts) || !value.attempts.every(validSession) || value.quiz !== null && !validSession(value.quiz) || !Array.isArray(value.activities) || !value.activities.every((a) => strings(a, ["at", "text"]))) throw new Error("The saved learning record is incompatible. It has not been overwritten.");
-    return { ...defaults2, ...value, training: currentTraining(value.training), learning: { ...learning, focus: [.../* @__PURE__ */ new Set(["epidemiology", "causal", ...learning.focus])] } };
+    return { ...defaults, ...value, training: currentTraining(value.training), learning: { ...learning, focus: [.../* @__PURE__ */ new Set(["epidemiology", "causal", ...learning.focus])] } };
   }
   function transcriptEntry(state2, role, text3, source = "study guide", details = {}) {
     const entry = { id: crypto.randomUUID(), at: (/* @__PURE__ */ new Date()).toISOString(), role, text: text3, source, ...details };
@@ -27465,7 +27043,7 @@ ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "No
     return entry;
   }
   function recordQuestion(record, entry) {
-    return entry.sameAsAttempt === void 0 ? entry : record.attempts[entry.sameAsAttempt].questionSnapshots.find((q) => q.id === entry.id && q.sameAsAttempt === void 0);
+    return entry.sameAsAttempt === void 0 ? entry : record.attempts[entry.sameAsAttempt].questionSnapshots.find((q2) => q2.id === entry.id && q2.sameAsAttempt === void 0);
   }
   function reviewRecord(state2) {
     const seenQuestions = /* @__PURE__ */ new Map(), seenPublications = /* @__PURE__ */ new Map();
@@ -27480,18 +27058,18 @@ ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "No
         }),
         result: session.completedAt ? learnerResult(session) : null,
         questionSnapshots: (session.endedAt && !session.completedAt ? session.questionIds.slice(0, session.answers.length) : session.questionIds).map((id) => {
-          const q = structuredClone(sessionQuestion(session, id));
+          const q2 = structuredClone(sessionQuestion(session, id));
           if (session.mode === "test" && !session.completedAt && !session.endedAt) {
-            delete q.correct;
-            delete q.explanation;
-            delete q.hint;
-            delete q.lesson;
-            q.options = q.options.map(({ id: id2, text: text3 }) => ({ id: id2, text: text3 }));
+            delete q2.correct;
+            delete q2.explanation;
+            delete q2.hint;
+            delete q2.lesson;
+            q2.options = q2.options.map(({ id: id2, text: text3 }) => ({ id: id2, text: text3 }));
           }
-          const key = canonical(q), first = seenQuestions.get(key);
-          if (first !== void 0) return { id: q.id, sameAsAttempt: first };
+          const key = canonical(q2), first = seenQuestions.get(key);
+          if (first !== void 0) return { id: q2.id, sameAsAttempt: first };
           seenQuestions.set(key, index);
-          return q;
+          return q2;
         }),
         status: session.completedAt ? "completed" : session.endedAt ? "ended early" : "in progress"
       };
@@ -27526,26 +27104,26 @@ ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "No
       conversation: structuredClone(state2.conversation),
       activities: structuredClone(state2.activities),
       reflection: state2.reflection,
-      ...attempts.some((a) => a.questionSnapshots.some((q) => q.sameAsAttempt !== void 0) || a.contentPublication?.sameAsAttempt !== void 0) ? { repeatedContent: "An entry {id, sameAsAttempt: n} in an attempt's questionSnapshots, or {sameAsAttempt: n} as its contentPublication, stands for the same content given in full in attempts[n]." } : {}
+      ...attempts.some((a) => a.questionSnapshots.some((q2) => q2.sameAsAttempt !== void 0) || a.contentPublication?.sameAsAttempt !== void 0) ? { repeatedContent: "An entry {id, sameAsAttempt: n} in an attempt's questionSnapshots, or {sameAsAttempt: n} as its contentPublication, stands for the same content given in full in attempts[n]." } : {}
     };
   }
   function reviewText(record) {
     const lines = ["STATSDIRECT \u2014 LEARNING RECORD", "External review request", `Prepared: ${record.exportedAt}`, `Record: ${record.portfolioID}`, `Started: ${record.startedAt}`, "", `Learner: ${record.learner.name || "(not supplied)"}`, `Reply email: ${record.learner.email || "(not supplied)"}`, `Learning goal: ${record.learner.goal || "(not supplied)"}`, `Pathway: ${record.pathway}`, `Statistical skills: ${statisticalSkills[record.learningOptions?.statisticalSkills] || "Not recorded"}`, `R experience: ${record.rExperience}`, `Exams / qualifications: ${record.learningOptions?.qualifications || "(not supplied)"}`, `Learning needs: ${record.learningOptions?.needs || "(not supplied)"}`, `Prior knowledge: ${record.learningOptions?.priorKnowledge || "(not supplied)"}`, `Target date: ${record.learningOptions?.targetDate || "(not supplied)"}`, `Focus: ${(record.learningOptions?.focus || []).join(", ")}`, `Preferred teaching style: ${record.learningOptions?.style || ""}`, "", record.questionSource, record.marking, record.reviewStatus, "", "PRACTICE ATTEMPTS"];
-    const numbered = record.attempts.some((a) => a.questionSnapshots.some((q) => q.sameAsAttempt !== void 0));
-    for (const [i, a] of record.attempts.entries()) {
+    const numbered = record.attempts.some((a) => a.questionSnapshots.some((q2) => q2.sameAsAttempt !== void 0));
+    for (const [i2, a] of record.attempts.entries()) {
       if (a.course) lines.push(`Provider assessment: ${a.course.title} \xB7 ${a.course.provider} \xB7 version ${a.course.version}`);
       if (a.questionSet === "all") lines.push("Question set: All questions");
-      lines.push("", `${numbered ? `Attempt ${i + 1} \u2014 ` : ""}${tracks[a.track].title} \u2014 ${a.mode === "test" ? "Independent practice (unsupervised)" : "Supported practice"} \u2014 ${a.status}`, `Started: ${a.startedAt} | Completed: ${a.completedAt || "not completed"}`, a.result ? `Provisional score: ${a.result.score}/${a.result.total}; ${a.result.assisted} answers flagged as assisted` : `Answered: ${a.answers.length}/${a.questionIds.length}${a.status === "ended early" ? "; unanswered questions are not listed" : ""}`);
+      lines.push("", `${numbered ? `Attempt ${i2 + 1} \u2014 ` : ""}${tracks[a.track].title} \u2014 ${a.mode === "test" ? "Independent practice (unsupervised)" : "Supported practice"} \u2014 ${a.status}`, `Started: ${a.startedAt} | Completed: ${a.completedAt || "not completed"}`, a.result ? `Provisional score: ${a.result.score}/${a.result.total}; ${a.result.assisted} answers flagged as assisted` : `Answered: ${a.answers.length}/${a.questionIds.length}${a.status === "ended early" ? "; unanswered questions are not listed" : ""}`);
       for (const entry of a.questionSnapshots) {
-        const q = recordQuestion(record, entry), repeat = entry.sameAsAttempt !== void 0, answer = a.answers.find((x) => x.questionId === q.id);
-        lines.push("", `${q.id} v${q.version} \u2014 ${q.topic}`, ...repeat ? [`Question, options and feedback as in attempt ${entry.sameAsAttempt + 1}.`] : [q.stem, ...q.options.map((o) => `${o.id}. ${o.text}`)], `First answer: ${answer?.choice || "not answered"} | Key: ${q.correct || "withheld until the attempt ends"}`, `Confidence: ${answer?.confidence || "not recorded"} | Assisted: ${answer?.assisted ?? false}`, `Reasoning before answer: ${answer?.reasoning || "(none)"}`, `Reflection after feedback: ${answer?.reflection || "(none)"}`, ...repeat ? [] : [`Feedback: ${q.explanation || "withheld until the attempt ends"}`, q.help ? `Help: https://www.statsdirect.com/help/${q.help}` : ""]);
+        const q2 = recordQuestion(record, entry), repeat = entry.sameAsAttempt !== void 0, answer = a.answers.find((x) => x.questionId === q2.id);
+        lines.push("", `${q2.id} v${q2.version} \u2014 ${q2.topic}`, ...repeat ? [`Question, options and feedback as in attempt ${entry.sameAsAttempt + 1}.`] : [q2.stem, ...q2.options.map((o) => `${o.id}. ${o.text}`)], `First answer: ${answer?.choice || "not answered"} | Key: ${q2.correct || "withheld until the attempt ends"}`, `Confidence: ${answer?.confidence || "not recorded"} | Assisted: ${answer?.assisted ?? false}`, `Reasoning before answer: ${answer?.reasoning || "(none)"}`, `Reflection after feedback: ${answer?.reflection || "(none)"}`, ...repeat ? [] : [`Feedback: ${q2.explanation || "withheld until the attempt ends"}`, q2.help ? `Help: https://www.statsdirect.com/help/${q2.help}` : ""]);
       }
     }
     lines.push("", "DOCUMENT SHARING CONFIRMATIONS");
     for (const c of record.sharingConsents ?? []) lines.push("", `${c.at} \xB7 question ${c.requestID} \xB7 ${c.policyVersion}`, c.statement, ...c.documents.map((d) => `${d.title} (${d.kind}) \xB7 revision ${d.version}`));
     lines.push("", "COMPLETE LEARNING CONVERSATION");
     for (const c of record.conversation) lines.push("", `[${c.at}] ${c.role === "user" ? "Learner" : "Tutor"} \u2014 ${c.source}${c.lessonTitle ? " \xB7 " + c.lessonTitle : ""}${c.model ? " / " + c.model : ""}`, c.text, ...(c.courseSources ?? []).map((s) => "Lesson context supplied: " + s.id + " \u2014 " + s.title + (s.url ? " \xB7 " + s.url : "") + (s.retrievedAt ? " \xB7 retrieved " + s.retrievedAt : "")), ...(c.workspaceSources ?? []).map((s) => "StatsDirect context: " + s));
-    lines.push("", "PROVIDER AND COURSE", ...Object.entries(record.training ?? {}).map(([k, v]) => `${k === "assessmentType" ? "Assessment type" : k}: ${k === "assessmentType" ? assessmentTypes[v] ?? v : v}`), "", "PRACTICAL SUBMISSIONS");
+    lines.push("", "PROVIDER AND COURSE", ...Object.entries(record.training ?? {}).map(([k, v2]) => `${k === "assessmentType" ? "Assessment type" : k}: ${k === "assessmentType" ? assessmentTypes[v2] ?? v2 : v2}`), "", "PRACTICAL SUBMISSIONS");
     for (const w of record.courseWork ?? []) lines.push("", `${w.at} \xB7 ${w.training.courseTitle} v${w.training.courseVersion} \xB7 ${w.lessonTitle}`, `Objective: ${w.objective}`, `Task: ${w.task}`, w.text, w.status);
     lines.push("", "ATTACHED ANALYSIS EVIDENCE");
     for (const e2 of record.evidence ?? []) lines.push("", `${e2.at} \xB7 ${e2.title}`, e2.text);
@@ -27558,9 +27136,9 @@ ${x.verification}`)).join("")) + section("Reflection", para(r2.reflection || "No
     return lines.join("\n");
   }
   function practiceContext(state2) {
-    const q = state2.quiz;
-    if (!q || q.mode === "test" && !q.completedAt) return "";
-    const item = sessionQuestion(q, q.questionIds[Math.min(q.answers.length, q.questionIds.length - 1)]);
+    const q2 = state2.quiz;
+    if (!q2 || q2.mode === "test" && !q2.completedAt) return "";
+    const item = sessionQuestion(q2, q2.questionIds[Math.min(q2.answers.length, q2.questionIds.length - 1)]);
     return item ? `${item.stem}
 ${item.options.map((x) => x.id + ". " + x.text).join("\n")}
 Teaching rationale: ${item.explanation}` : "";
@@ -27600,7 +27178,7 @@ Teaching rationale: ${item.explanation}` : "";
   function labelStudyGuides(state2, lessons) {
     for (const entry of state2.conversation) {
       if (entry.source !== "Study guide" || entry.role !== "assistant") continue;
-      const origin = lessons.find((l) => l.challenge === entry.text || (l.previousChallenges ?? []).includes(entry.text));
+      const origin = lessons.find((l3) => l3.challenge === entry.text || (l3.previousChallenges ?? []).includes(entry.text));
       if (origin) {
         entry.lessonId = origin.id;
         entry.lessonTitle = origin.title;
@@ -27610,7 +27188,7 @@ Teaching rationale: ${item.explanation}` : "";
   }
   function ensureLessonPrompt(state2, lessons) {
     labelStudyGuides(state2, lessons);
-    const current = lessons.find((l) => l.id === state2.lesson);
+    const current = lessons.find((l3) => l3.id === state2.lesson);
     if (!current || typeof current.challenge !== "string" || !current.challenge.trim()) return false;
     const latest = lessonConversation(state2).findLast((c) => c.lessonPrompt === true);
     if (latest?.lessonId === current.id && latest.text === current.challenge) return false;
@@ -34392,7 +33970,7 @@ if (FALSE) {
     const section = (title, html3) => html3 ? `<h3>${esc4(title)}</h3>${html3}` : "";
     let html2 = learningTargetHTML(lesson2, esc4) + `<p>${esc4(lesson2.summary)}</p><p>${esc4(lesson2.steps)}</p>`;
     if (lesson2.learningObjectives?.length) html2 += section("What you will learn", list(lesson2.learningObjectives));
-    if (lesson2.prerequisites?.length) html2 += `<p><strong>Useful preparation:</strong> ${lesson2.prerequisites.map((id) => esc4(catalogue.find((l) => l.id === id)?.title ?? id)).join("; ")}.</p>`;
+    if (lesson2.prerequisites?.length) html2 += `<p><strong>Useful preparation:</strong> ${lesson2.prerequisites.map((id) => esc4(catalogue.find((l3) => l3.id === id)?.title ?? id)).join("; ")}.</p>`;
     if (lesson2.keyConcepts?.length) html2 += section("Key ideas", lesson2.keyConcepts.map((c) => `<p><strong>${esc4(c.term)}.</strong> ${esc4(c.explanation)}</p>`).join(""));
     if (lesson2.workedExample) html2 += section("Interpreting this example", `<p>${esc4(lesson2.workedExample.design)}</p><p>${esc4(lesson2.workedExample.interpretation)}</p>`);
     if (lesson2.misconceptions?.length) html2 += section("Common mistakes", lesson2.misconceptions.map((m) => `<p><strong>${esc4(m.claim)}</strong><br>${esc4(m.correction)}</p>`).join(""));
@@ -34403,7 +33981,7 @@ if (FALSE) {
   }
 
   // Learn/Upstream/Learning/course-ui.mjs
-  var esc2 = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  var esc2 = (v2) => String(v2 ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   function trainingHTML(state2, pack) {
     const t = state2.training;
     return `
@@ -34426,21 +34004,21 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
 </details></section>`;
   }
   function bindTraining(state2, { save: save2 }) {
-    const $2 = (id) => document.getElementById(id);
-    for (const key of ["providerName", "courseTitle", "courseVersion", "reviewEmail", "requirements", "cpdStatement"]) $2(key).oninput = () => {
-      state2.training[key] = $2(key).value;
+    const $3 = (id) => document.getElementById(id);
+    for (const key of ["providerName", "courseTitle", "courseVersion", "reviewEmail", "requirements", "cpdStatement"]) $3(key).oninput = () => {
+      state2.training[key] = $3(key).value;
       save2();
     };
-    $2("assessmentType").onchange = () => {
-      state2.training.assessmentType = $2("assessmentType").value;
-      $2("assessmentNote").textContent = assessmentNotes[state2.training.assessmentType];
+    $3("assessmentType").onchange = () => {
+      state2.training.assessmentType = $3("assessmentType").value;
+      $3("assessmentNote").textContent = assessmentNotes[state2.training.assessmentType];
       save2();
     };
   }
-  function courseWorkHTML(state2, l) {
-    if (!l.providerCourse) return "";
-    const saved = state2.courseWork.filter((w) => w.lessonID === l.id);
-    return `<details class="lesson-guide course-work"><summary>Practical work and course submission${saved.length ? " \xB7 " + saved.length + " saved" : ""}</summary><p><strong>Learning objective:</strong> ${esc2(l.objective)}</p><p>${esc2(l.challenge)}</p>${(l.readingURLs ?? []).map((u) => `<p><a href="${esc2(safeURL(u))}" target="_blank" rel="noopener">Read course resource \u2197</a></p>`).join("")}<label for="courseAnswer">Your answer, interpretation or practical findings</label><textarea id="courseAnswer" rows="4" maxlength="20000">${esc2(state2.workDrafts[l.id] ?? "")}</textarea><button id="saveCourseWork">Save submission to my learning record</button><p class="small">Each saved submission is retained for your provider to review. Attach report or R snapshots from My learning record.</p></details>`;
+  function courseWorkHTML(state2, l3) {
+    if (!l3.providerCourse) return "";
+    const saved = state2.courseWork.filter((w) => w.lessonID === l3.id);
+    return `<details class="lesson-guide course-work"><summary>Practical work and course submission${saved.length ? " \xB7 " + saved.length + " saved" : ""}</summary><p><strong>Learning objective:</strong> ${esc2(l3.objective)}</p><p>${esc2(l3.challenge)}</p>${(l3.readingURLs ?? []).map((u) => `<p><a href="${esc2(safeURL(u))}" target="_blank" rel="noopener">Read course resource \u2197</a></p>`).join("")}<label for="courseAnswer">Your answer, interpretation or practical findings</label><textarea id="courseAnswer" rows="4" maxlength="20000">${esc2(state2.workDrafts[l3.id] ?? "")}</textarea><button id="saveCourseWork">Save submission to my learning record</button><p class="small">Each saved submission is retained for your provider to review. Attach report or R snapshots from My learning record.</p></details>`;
   }
   function providerRecordHTML(state2, workspace2) {
     return `<section class="card"><h2>Course work and analysis evidence</h2><p>${esc2(state2.training.courseTitle || "No named course")} ${state2.training.courseVersion ? "\xB7 " + esc2(state2.training.courseVersion) : ""} \xB7 ${state2.courseWork.length} practical submission(s)</p>${state2.courseWork.map((w) => `<details><summary>${esc2(w.lessonTitle)} \xB7 ${esc2(new Date(w.at).toLocaleString())}</summary><p>${esc2(w.text)}</p><p class="small">${esc2(w.status)}</p></details>`).join("")}
@@ -34466,7 +34044,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   }
 
   // Learn/Upstream/Learning/app.mjs
-  var $ = (id) => document.getElementById(id);
+  var $2 = (id) => document.getElementById(id);
   var esc3 = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   var state = newPortfolio();
   var loaded = false;
@@ -34500,23 +34078,23 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   var sendLabel = () => settings.disabled ? "Online tutor disabled" : settings.configured ? "Send" : settings.signingIn ? "Finish sign-in" : "Use my ChatGPT";
   var independent = () => state.quiz?.mode === "test" && !state.quiz.completedAt;
   function notice(text3) {
-    $("notice").textContent = text3;
-    $("noticeBanner").hidden = !text3;
+    $2("notice").textContent = text3;
+    $2("noticeBanner").hidden = !text3;
   }
-  $("dismissNotice").onclick = () => notice("");
+  $2("dismissNotice").onclick = () => notice("");
   function save() {
     if (!loaded) return;
     state.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     revision++;
     reviewApproved = false;
-    $("saveStatus").textContent = "Saving\u2026";
+    $2("saveStatus").textContent = "Saving\u2026";
     if (native) post({ action: "save", state: packPortfolio(state), revision });
     else {
       try {
         localStorage.setItem("statsdirect-learning-preview", JSON.stringify(packPortfolio(state)));
-        $("saveStatus").textContent = "Saved in this browser";
+        $2("saveStatus").textContent = "Saved in this browser";
       } catch {
-        $("saveStatus").textContent = "Not saved \u2014 export before closing";
+        $2("saveStatus").textContent = "Not saved \u2014 export before closing";
       }
     }
   }
@@ -34541,27 +34119,27 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       return { title: coursePack.title, count: providerCount };
     }
     if (source === "all") return { title: "All questions", count: questions.length };
-    const count = questions.filter((q) => q.track === state.profile || q.track === "core").length;
+    const count = questions.filter((q2) => q2.track === state.profile || q2.track === "core").length;
     return { title: tracks[state.profile].title, count };
   }
   function updatePracticeCount({ count } = practiceQuestionSet()) {
-    $("practiceNav").querySelector("span").textContent = count;
+    $2("practiceNav").querySelector("span").textContent = count;
   }
   function render3() {
     document.body.classList.toggle("study-mode", state.view === "study");
     document.body.classList.toggle("conversation-focus", state.view === "study" && state.conversationFocus === true);
-    $("workspaceContext").hidden = state.view !== "study";
+    $2("workspaceContext").hidden = state.view !== "study";
     const provider = courseLessons(coursePack);
-    const lessonButton = (l, i) => `<button data-lesson="${esc3(l.id)}" class="${state.view === "study" && state.lesson === l.id ? "current" : ""}" ${independent() || pending ? "disabled" : ""}>${i + 1}. ${esc3(l.title)}</button>`;
-    $("lessons").innerHTML = (provider.length ? '<p class="lesson-group">StatsDirect lessons</p>' : "") + lessons_default.map(lessonButton).join("") + (provider.length ? '<p class="lesson-group">Provider course</p>' + provider.map(lessonButton).join("") : "");
-    $("practiceNav").classList.toggle("current", state.view === "practice");
-    $("practiceNav").disabled = Boolean(pending);
-    $("recordNav").classList.toggle("current", state.view === "record");
-    $("sourcesNav").classList.toggle("current", state.view === "sources");
-    $("sourcesNav").disabled = independent();
+    const lessonButton = (l3, i2) => `<button data-lesson="${esc3(l3.id)}" class="${state.view === "study" && state.lesson === l3.id ? "current" : ""}" ${independent() || pending ? "disabled" : ""}>${i2 + 1}. ${esc3(l3.title)}</button>`;
+    $2("lessons").innerHTML = (provider.length ? '<p class="lesson-group">StatsDirect lessons</p>' : "") + lessons_default.map(lessonButton).join("") + (provider.length ? '<p class="lesson-group">Provider course</p>' + provider.map(lessonButton).join("") : "");
+    $2("practiceNav").classList.toggle("current", state.view === "practice");
+    $2("practiceNav").disabled = Boolean(pending);
+    $2("recordNav").classList.toggle("current", state.view === "record");
+    $2("sourcesNav").classList.toggle("current", state.view === "sources");
+    $2("sourcesNav").disabled = independent();
     updatePracticeCount();
-    $("options").disabled = independent() || Boolean(pending);
-    $("settings").disabled = Boolean(pending) || Boolean(settings.disabled);
+    $2("options").disabled = independent() || Boolean(pending);
+    $2("settings").disabled = Boolean(pending) || Boolean(settings.disabled);
     if (state.view === "options") renderOptions();
     else if (state.view === "sources") renderSources();
     else if (state.view === "practice") renderPractice();
@@ -34584,9 +34162,9 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     return letters2.length >= 3 ? `<div class="quick-answers" role="group" aria-label="Choose an answer">${letters2.map((x) => `<button type="button" data-answer="${x}">Answer ${x}</button>`).join("")}</div>` : "";
   };
   function renderStudy() {
-    const l = lesson();
+    const l3 = lesson();
     if (ensureLessonPrompt(state, allLessons())) save();
-    const key = state.id + ":" + l.id, reading = renderedStudy === key ? conversationReading($("messages")) : null;
+    const key = state.id + ":" + l3.id, reading = renderedStudy === key ? conversationReading($2("messages")) : null;
     const previousMaterial = renderedStudy === key ? document.querySelector(".lesson-material") : null;
     renderedStudy = key;
     const materialScroll = previousMaterial?.scrollTop ?? 0;
@@ -34594,7 +34172,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       open: detail.open,
       scrollTop: detail.scrollTop
     }));
-    $("main").innerHTML = `<section class="lesson-material" aria-label="Lesson materials"><section class="intro"><div class="eyebrow">${esc3(l.topic)}</div><h1>${esc3(l.title)}</h1>${l.providerCourse ? `<p class="small">From ${esc3(coursePack.title)}</p>` : ""}</section><div class="actions">${l.operation ? '<button class="primary" data-action="example">Try in StatsDirect</button>' : ""}${l.r ? '<button data-action="r">Explore in R</button>' : ""}${l.help ? '<button class="link-button" data-action="help">Read help \u2197</button>' : ""}</div><details class="lesson-guide"><summary>Lesson guide and worked example</summary>${lessonGuideHTML(l, allLessons(), esc3, safeURL)}</details>${courseWorkHTML(state, l)}</section>
+    $2("main").innerHTML = `<section class="lesson-material" aria-label="Lesson materials"><section class="intro"><div class="eyebrow">${esc3(l3.topic)}</div><h1>${esc3(l3.title)}</h1>${l3.providerCourse ? `<p class="small">From ${esc3(coursePack.title)}</p>` : ""}</section><div class="actions">${l3.operation ? '<button class="primary" data-action="example">Try in StatsDirect</button>' : ""}${l3.r ? '<button data-action="r">Explore in R</button>' : ""}${l3.help ? '<button class="link-button" data-action="help">Read help \u2197</button>' : ""}</div><details class="lesson-guide"><summary>Lesson guide and worked example</summary>${lessonGuideHTML(l3, allLessons(), esc3, safeURL)}</details>${courseWorkHTML(state, l3)}</section>
   <section class="chat"><div class="chat-heading"><strong>Your biostatistics tutor</strong><button id="focusConversation" class="link-button">${state.conversationFocus ? "Show lesson controls" : "Expand conversation"}</button><span id="tutorBadge" class="badge">${esc3(settings.label)}</span></div><div id="messages" class="messages" role="log" aria-label="Learning conversation"></div><div class="composer"><label for="question">${esc3(composerLabel())}</label><textarea id="question" rows="2" maxlength="4000" aria-describedby="composerKeys connectionPrivacy" placeholder="${esc3(composerPlaceholder())}" ${pending ? "disabled" : ""}>${esc3(state.draft)}</textarea><div class="composer-bottom"><div><small id="composerKeys">Enter sends. Shift+Enter adds a line.</small><small id="connectionPrivacy">${esc3(privacyText())}</small></div><button id="send" class="primary" ${pending || settings.disabled ? "disabled" : ""}>${esc3(sendLabel())}</button>${pending ? '<button id="stop">Stop</button>' : ""}</div><p class="small" id="chatStatus" role="status">${pending ? "The tutor is thinking\u2026" : ""}</p></div><div class="suggestions"><button data-prompt="Explain this without assuming I know any statistics.">Explain simply</button><button data-prompt="Ask me one original exam-style question on this topic, then wait for my answer.">Test my understanding</button><button data-prompt="Walk me through the bundled R example line by line, and suggest one small change I can try.">Help me learn R</button></div></section>`;
     const material = document.querySelector(".lesson-material");
     material.querySelectorAll("details").forEach((detail, index) => {
@@ -34604,21 +34182,21 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     });
     material.scrollTop = materialScroll;
     const thread = visibleLessonConversation(state), last = thread.at(-1);
-    $("messages").innerHTML = thread.map((c) => {
-      const guide = guidePresentation(c, l);
+    $2("messages").innerHTML = thread.map((c) => {
+      const guide = guidePresentation(c, l3);
       const content = `<div class="message-body">${bodyHTML(c.text)}</div>${furtherReadingHTML(c)}${c.workspaceSources?.length ? `<div class="small context-used">Used: ${c.workspaceSources.map(esc3).join("; ")}</div>` : ""}`;
       if (guide.earlier) return `<details class="earlier-guide" data-message-id="${esc3(c.id)}"><summary>${esc3(guide.label)}</summary>${content}</details>`;
       return `<article data-message-id="${esc3(c.id)}" class="message ${c.role === "user" ? "user" : ""}"><div class="message-label">${c.role === "user" ? "YOU" : esc3(guide.label.toUpperCase())}${c.model ? " \xB7 " + esc3(c.model) : ""}</div>${content}${c === last && c.role === "assistant" ? quickAnswersHTML(c) : ""}</article>`;
     }).join("");
-    if ($("courseAnswer")) {
-      $("courseAnswer").oninput = () => {
-        state.workDrafts[l.id] = $("courseAnswer").value;
+    if ($2("courseAnswer")) {
+      $2("courseAnswer").oninput = () => {
+        state.workDrafts[l3.id] = $2("courseAnswer").value;
         save();
       };
-      $("saveCourseWork").onclick = () => {
+      $2("saveCourseWork").onclick = () => {
         try {
-          submitCourseWork(state, l, $("courseAnswer").value);
-          activity("Saved practical submission: " + l.title);
+          submitCourseWork(state, l3, $2("courseAnswer").value);
+          activity("Saved practical submission: " + l3.title);
           notice("Submission saved to My learning record.");
           renderStudy();
         } catch (e2) {
@@ -34626,7 +34204,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
         }
       };
     }
-    $("focusConversation").onclick = () => {
+    $2("focusConversation").onclick = () => {
       state.conversationFocus = !state.conversationFocus;
       save();
       render3();
@@ -34634,29 +34212,29 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     bindConversation();
     if (pending) renderStream(false);
     renderWorkspace();
-    restoreConversationReading($("messages"), reading);
-    $("question").oninput = () => {
-      state.draft = $("question").value;
+    restoreConversationReading($2("messages"), reading);
+    $2("question").oninput = () => {
+      state.draft = $2("question").value;
       save();
     };
-    $("question").onkeydown = (event) => {
+    $2("question").onkeydown = (event) => {
       if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       if (!event.repeat) send();
     };
-    $("send").onclick = () => settings.configured ? send() : configure();
-    if ($("stop")) $("stop").onclick = () => {
+    $2("send").onclick = () => settings.configured ? send() : configure();
+    if ($2("stop")) $2("stop").onclick = () => {
       const id = pending;
       post({ action: "cancel", id });
       window.statsDirectLearn.tutorError({ id, message: "Reply stopped. You can send another question." });
     };
-    document.querySelectorAll("[data-action]").forEach((b) => b.onclick = () => openActivity(b.dataset.action));
+    document.querySelectorAll("[data-action]").forEach((b2) => b2.onclick = () => openActivity(b2.dataset.action));
     document.querySelectorAll("[data-prompt]").forEach((button) => {
       button.disabled = Boolean(pending) || Boolean(settings.disabled);
       button.onclick = () => {
         if (settings.configured) send(button.dataset.prompt);
         else {
-          const question = $("question");
+          const question = $2("question");
           if (!question.value.trim()) {
             question.value = state.draft = button.dataset.prompt;
             save();
@@ -34665,21 +34243,21 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
         }
       };
     });
-    document.querySelectorAll("[data-answer]").forEach((b) => {
-      b.disabled = Boolean(pending);
-      b.onclick = () => {
-        state.draft = "My answer: " + b.dataset.answer + ", because ";
+    document.querySelectorAll("[data-answer]").forEach((b2) => {
+      b2.disabled = Boolean(pending);
+      b2.onclick = () => {
+        state.draft = "My answer: " + b2.dataset.answer + ", because ";
         save();
         renderStudy();
-        const q = $("question");
-        q.focus();
-        q.setSelectionRange(q.value.length, q.value.length);
+        const q2 = $2("question");
+        q2.focus();
+        q2.setSelectionRange(q2.value.length, q2.value.length);
       };
     });
   }
   function bindConversation() {
     const generation = bridgeGeneration, lessonID = lesson().id;
-    bindRichText($("messages"), {
+    bindRichText($2("messages"), {
       copy: (code) => {
         if (native) post({ action: "copyCode", code });
         else navigator.clipboard.writeText(code).catch(() => notice("Select the code and copy it."));
@@ -34691,36 +34269,36 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     });
   }
   function renderStream(preserve = true) {
-    if (!$("messages") || !pending) return;
-    let article = $("streamedReply");
-    const reading = preserve ? conversationReading($("messages")) : null;
+    if (!$2("messages") || !pending) return;
+    let article = $2("streamedReply");
+    const reading = preserve ? conversationReading($2("messages")) : null;
     if (!article) {
       article = document.createElement("article");
       article.id = "streamedReply";
       article.dataset.messageId = pending;
       article.className = "message";
-      $("messages").append(article);
+      $2("messages").append(article);
     }
     article.innerHTML = '<div class="message-label">TUTOR \xB7 REPLYING</div><div class="message-body">' + richText(streamedText || "Thinking\u2026") + "</div>";
     bindConversation();
-    if (preserve) restoreConversationReading($("messages"), reading);
+    if (preserve) restoreConversationReading($2("messages"), reading);
   }
   function refreshEvidenceChoices() {
-    const select = $("evidenceDocument");
+    const select = $2("evidenceDocument");
     if (!select) return;
     const previous = select.value;
     const choices = workspace.choices.filter((d) => ["report", "r"].includes(d.kind));
     select.innerHTML = choices.length ? choices.map((d) => `<option value="${esc3(d.id)}">${esc3(d.title)}</option>`).join("") : '<option value="">Open a report or R session first</option>';
     if (choices.some((d) => d.id === previous)) select.value = previous;
-    $("captureEvidence").disabled = !choices.length;
+    $2("captureEvidence").disabled = !choices.length;
   }
   function renderWorkspace() {
-    const element = $("workspaceContext");
+    const element = $2("workspaceContext");
     if (!element) return;
     element.innerHTML = `<label for="workspaceChoice">Tutor context</label><div class="workspace-controls"><select id="workspaceChoice" ${pending || independent() || settings.disabled ? "disabled" : ""}><option value="__none__">Lessons only \xB7 no documents</option><option value="">All open documents \xB7 focus active</option>${workspace.choices.map((d) => `<option value="${esc3(d.id)}">${esc3(d.title)}</option>`).join("")}</select><button id="refreshWorkspace" class="link-button" ${pending ? "disabled" : ""}>Refresh</button></div><small id="workspaceLabel" role="status" title="${esc3(workspace.label)}">${esc3(workspace.label)}</small>`;
-    $("workspaceChoice").value = workspace.choice;
-    $("workspaceChoice").onchange = () => post({ action: "workspace", choice: $("workspaceChoice").value });
-    $("refreshWorkspace").onclick = () => post({ action: "workspace" });
+    $2("workspaceChoice").value = workspace.choice;
+    $2("workspaceChoice").onchange = () => post({ action: "workspace", choice: $2("workspaceChoice").value });
+    $2("refreshWorkspace").onclick = () => post({ action: "workspace" });
   }
   function configure() {
     if (settings.disabled) {
@@ -34733,15 +34311,15 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   function openActivity(action) {
     if (independent()) return;
     teachingSupport();
-    const l = lesson();
-    activity(`${action === "r" ? "Opened bundled R example" : action === "help" ? "Opened help" : "Opened StatsDirect analysis"}: ${l.title}`);
-    if (native) post({ action, lesson: l.id });
-    else if (action === "help") window.open("../Help/" + l.help, "_blank");
+    const l3 = lesson();
+    activity(`${action === "r" ? "Opened bundled R example" : action === "help" ? "Opened help" : "Opened StatsDirect analysis"}: ${l3.title}`);
+    if (native) post({ action, lesson: l3.id });
+    else if (action === "help") window.open("../Help/" + l3.help, "_blank");
     else notice(`Open this learning window in ${words().application} to start the ` + (action === "r" ? "R session" : "StatsDirect analysis") + ".");
   }
   function send(prompt) {
     if (pending || independent() || settings.disabled) return;
-    const text3 = (prompt ?? $("question")?.value ?? state.draft).trim();
+    const text3 = (prompt ?? $2("question")?.value ?? state.draft).trim();
     if (!text3) return;
     if (!settings.configured) {
       configure();
@@ -34775,9 +34353,9 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   function renderPractice() {
     const qz = state.quiz;
     const summary = ({ title, count }) => `${title} \xB7 ${count} questions.`;
-    $("main").innerHTML = `<div class="eyebrow">PRACTICE WITH PURPOSE</div><h1>Put your understanding to work</h1><p class="subtle"><span id="questionSetSummary">${esc3(summary(practiceQuestionSet()))}</span> These practice sets do not establish exam readiness.</p>`;
+    $2("main").innerHTML = `<div class="eyebrow">PRACTICE WITH PURPOSE</div><h1>Put your understanding to work</h1><p class="subtle"><span id="questionSetSummary">${esc3(summary(practiceQuestionSet()))}</span> These practice sets do not establish exam readiness.</p>`;
     if (!qz) {
-      $("main").insertAdjacentHTML("beforeend", `<section class="card">
+      $2("main").insertAdjacentHTML("beforeend", `<section class="card">
       <h2>Choose how to practise</h2>
       <p>Supported practice gives feedback after each answer. Independent practice pauses the tutor and withholds feedback until the end.</p>
       <label for="questionSource">Question set</label><select id="questionSource">
@@ -34788,67 +34366,67 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       <div class="actions"><button class="primary" id="supported">Supported practice</button><button id="independent">Independent practice</button></div>
       <p class="small">First answers are retained. Confidence and reasoning help you reflect. They do not alter the score.</p>
     </section>`);
-      const source = $("questionSource");
-      $("supported").onclick = () => startQuiz("learn", source.value);
-      $("independent").onclick = () => startQuiz("test", source.value);
+      const source = $2("questionSource");
+      $2("supported").onclick = () => startQuiz("learn", source.value);
+      $2("independent").onclick = () => startQuiz("test", source.value);
       source.onchange = () => {
         const selected = practiceQuestionSet(source.value);
         updatePracticeCount(selected);
-        $("questionSetSummary").textContent = summary(selected);
+        $2("questionSetSummary").textContent = summary(selected);
       };
       return;
     }
     if (qz.completedAt) {
       const r2 = learnerResult(qz);
-      $("main").insertAdjacentHTML("beforeend", `<section class="card"><div class="eyebrow">${qz.mode === "test" ? "INDEPENDENT PRACTICE \xB7 UNSUPERVISED" : "SUPPORTED PRACTICE"}</div><p class="score">${r2.score}<small> / ${r2.total} \xB7 provisional score</small></p><p>${r2.assisted ? `${r2.assisted} answer(s) used recorded teaching support.` : "No in-app assistance was recorded for these answers."}</p><p class="small">This score has not been independently verified. Prior exposure or help outside this app cannot be ruled out.</p>${qz.answers.map((a) => {
-        const q2 = sessionQuestion(qz, a.questionId);
-        return `<div class="review-line"><strong>${a.correct ? "\u2713" : "\u21BB"} ${esc3(q2.topic)}</strong><p>Your answer: ${a.choice} \xB7 Key: ${q2.correct} \xB7 Confidence: ${esc3(a.confidence)}${a.assisted ? " \xB7 Assisted" : ""}</p><p>${esc3(q2.explanation)}</p></div>`;
+      $2("main").insertAdjacentHTML("beforeend", `<section class="card"><div class="eyebrow">${qz.mode === "test" ? "INDEPENDENT PRACTICE \xB7 UNSUPERVISED" : "SUPPORTED PRACTICE"}</div><p class="score">${r2.score}<small> / ${r2.total} \xB7 provisional score</small></p><p>${r2.assisted ? `${r2.assisted} answer(s) used recorded teaching support.` : "No in-app assistance was recorded for these answers."}</p><p class="small">This score has not been independently verified. Prior exposure or help outside this app cannot be ruled out.</p>${qz.answers.map((a) => {
+        const q3 = sessionQuestion(qz, a.questionId);
+        return `<div class="review-line"><strong>${a.correct ? "\u2713" : "\u21BB"} ${esc3(q3.topic)}</strong><p>Your answer: ${a.choice} \xB7 Key: ${q3.correct} \xB7 Confidence: ${esc3(a.confidence)}${a.assisted ? " \xB7 Assisted" : ""}</p><p>${esc3(q3.explanation)}</p></div>`;
       }).join("")}<div class="actions"><button id="reviewResults" class="primary">Review my learning record</button><button id="morePractice">New practice attempt</button><button id="discussResults">Discuss with the tutor</button></div></section>`);
-      $("reviewResults").onclick = () => navigate("record");
-      $("morePractice").onclick = () => {
+      $2("reviewResults").onclick = () => navigate("record");
+      $2("morePractice").onclick = () => {
         state.attempts.push(state.quiz);
         state.quiz = null;
         save();
         render3();
       };
-      $("discussResults").onclick = () => {
+      $2("discussResults").onclick = () => {
         state.draft = "Help me understand these provisional practice results and plan my next study step:\n" + qz.answers.map((a) => {
-          const q2 = sessionQuestion(qz, a.questionId);
-          return `${q2.topic}: chose ${a.choice}; key ${q2.correct}. ${q2.explanation}`;
+          const q3 = sessionQuestion(qz, a.questionId);
+          return `${q3.topic}: chose ${a.choice}; key ${q3.correct}. ${q3.explanation}`;
         }).join("\n");
         navigate("study");
       };
       return;
     }
-    const q = sessionQuestion(qz, qz.questionIds[qz.answers.length]);
-    $("main").insertAdjacentHTML("beforeend", `<section class="card"><div class="eyebrow">${qz.mode === "test" ? "INDEPENDENT" : "SUPPORTED"} \xB7 QUESTION ${qz.answers.length + 1} OF ${qz.questionIds.length}</div>${qz.course ? `<p class="small">${esc3(qz.course.title)} \xB7 version ${esc3(qz.course.version)}</p>` : ""}<p class="question">${esc3(q.stem)}</p>${learningTargetHTML(q, esc3)}<form id="answerForm"><div class="options">${q.options.map((o) => `<label class="option"><input type="radio" name="answer" value="${o.id}" required><span><b>${o.id}.</b> ${esc3(o.text)}</span></label>`).join("")}</div><div class="form-row"><div><label for="confidence">How confident are you?</label><select id="confidence" required><option value="">Choose confidence</option><option value="unsure">Unsure</option><option value="fairly">Fairly confident</option><option value="confident">Confident</option></select></div><div><label for="reasoning">Your reasoning (optional)</label><textarea id="reasoning" rows="2" maxlength="1500" placeholder="What led you to this answer?"></textarea></div></div><div class="actions"><button class="primary" type="submit">Submit first answer</button>${qz.mode === "learn" ? '<button id="hint" type="button">Give me a hint</button><button id="teach" type="button">Explain the principle</button>' : ""}</div></form><div id="hintText" class="small"></div><button id="endPractice" class="link-button">End this attempt early</button></section><div id="feedback"></div>`);
-    $("answerForm").onsubmit = (e2) => {
+    const q2 = sessionQuestion(qz, qz.questionIds[qz.answers.length]);
+    $2("main").insertAdjacentHTML("beforeend", `<section class="card"><div class="eyebrow">${qz.mode === "test" ? "INDEPENDENT" : "SUPPORTED"} \xB7 QUESTION ${qz.answers.length + 1} OF ${qz.questionIds.length}</div>${qz.course ? `<p class="small">${esc3(qz.course.title)} \xB7 version ${esc3(qz.course.version)}</p>` : ""}<p class="question">${esc3(q2.stem)}</p>${learningTargetHTML(q2, esc3)}<form id="answerForm"><div class="options">${q2.options.map((o) => `<label class="option"><input type="radio" name="answer" value="${o.id}" required><span><b>${o.id}.</b> ${esc3(o.text)}</span></label>`).join("")}</div><div class="form-row"><div><label for="confidence">How confident are you?</label><select id="confidence" required><option value="">Choose confidence</option><option value="unsure">Unsure</option><option value="fairly">Fairly confident</option><option value="confident">Confident</option></select></div><div><label for="reasoning">Your reasoning (optional)</label><textarea id="reasoning" rows="2" maxlength="1500" placeholder="What led you to this answer?"></textarea></div></div><div class="actions"><button class="primary" type="submit">Submit first answer</button>${qz.mode === "learn" ? '<button id="hint" type="button">Give me a hint</button><button id="teach" type="button">Explain the principle</button>' : ""}</div></form><div id="hintText" class="small"></div><button id="endPractice" class="link-button">End this attempt early</button></section><div id="feedback"></div>`);
+    $2("answerForm").onsubmit = (e2) => {
       e2.preventDefault();
       const choice = new FormData(e2.target).get("answer");
-      const confidence = $("confidence").value;
-      const reasoning = $("reasoning").value;
+      const confidence = $2("confidence").value;
+      const reasoning = $2("reasoning").value;
       try {
-        recordAnswer(qz, q.id, choice, confidence, reasoning);
-        activity(`Answered ${q.id}: ${choice}; confidence ${confidence}${qz.mode === "learn" ? "; " + (choice === q.correct ? "correct" : "incorrect") : ""}`);
+        recordAnswer(qz, q2.id, choice, confidence, reasoning);
+        activity(`Answered ${q2.id}: ${choice}; confidence ${confidence}${qz.mode === "learn" ? "; " + (choice === q2.correct ? "correct" : "incorrect") : ""}`);
         if (qz.mode === "learn") {
-          feedback = { q, choice };
+          feedback = { q: q2, choice };
           renderFeedback();
         } else render3();
       } catch (error) {
         notice(error.message);
       }
     };
-    if ($("hint")) $("hint").onclick = () => {
-      recordAssistance(qz, q.id, "hints");
-      $("hintText").textContent = q.hint;
-      activity(`Hint shown for ${q.id}`);
+    if ($2("hint")) $2("hint").onclick = () => {
+      recordAssistance(qz, q2.id, "hints");
+      $2("hintText").textContent = q2.hint;
+      activity(`Hint shown for ${q2.id}`);
     };
-    if ($("teach")) $("teach").onclick = () => {
-      recordAssistance(qz, q.id, "explanations");
-      $("hintText").textContent = q.lesson;
-      activity(`Teaching principle shown for ${q.id}`);
+    if ($2("teach")) $2("teach").onclick = () => {
+      recordAssistance(qz, q2.id, "explanations");
+      $2("hintText").textContent = q2.lesson;
+      activity(`Teaching principle shown for ${q2.id}`);
     };
-    $("endPractice").onclick = () => {
+    $2("endPractice").onclick = () => {
       qz.endedAt = (/* @__PURE__ */ new Date()).toISOString();
       state.attempts.push(qz);
       state.quiz = null;
@@ -34857,66 +34435,66 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     };
   }
   function renderFeedback() {
-    const { q, choice } = feedback;
-    const option = q.options.find((o) => o.id === choice);
-    $("answerForm").querySelectorAll("input,select,textarea,button").forEach((x) => x.disabled = true);
-    $("endPractice").disabled = true;
-    $("feedback").innerHTML = `<div class="feedback ${choice === q.correct ? "" : "wrong"}"><h2>${choice === q.correct ? "Correct" : "A useful point to revisit"}</h2><p>${esc3(option.feedback)}</p>${option.feedback.trim() === q.explanation.trim() ? "" : `<p>${esc3(q.explanation)}</p>`}<label for="answerReflection">What will you take from this? (optional reflection)</label><textarea id="answerReflection" rows="2" maxlength="1500"></textarea><button id="nextQuestion" class="primary">${state.quiz.completedAt ? "See my results" : "Next question"}</button></div>`;
-    $("answerReflection").oninput = () => {
-      const answer = state.quiz.answers.find((a) => a.questionId === q.id);
+    const { q: q2, choice } = feedback;
+    const option = q2.options.find((o) => o.id === choice);
+    $2("answerForm").querySelectorAll("input,select,textarea,button").forEach((x) => x.disabled = true);
+    $2("endPractice").disabled = true;
+    $2("feedback").innerHTML = `<div class="feedback ${choice === q2.correct ? "" : "wrong"}"><h2>${choice === q2.correct ? "Correct" : "A useful point to revisit"}</h2><p>${esc3(option.feedback)}</p>${option.feedback.trim() === q2.explanation.trim() ? "" : `<p>${esc3(q2.explanation)}</p>`}<label for="answerReflection">What will you take from this? (optional reflection)</label><textarea id="answerReflection" rows="2" maxlength="1500"></textarea><button id="nextQuestion" class="primary">${state.quiz.completedAt ? "See my results" : "Next question"}</button></div>`;
+    $2("answerReflection").oninput = () => {
+      const answer = state.quiz.answers.find((a) => a.questionId === q2.id);
       if (answer) {
-        answer.reflection = $("answerReflection").value;
+        answer.reflection = $2("answerReflection").value;
         save();
       }
     };
-    $("nextQuestion").onclick = () => {
+    $2("nextQuestion").onclick = () => {
       feedback = null;
       render3();
     };
-    $("feedback").scrollIntoView({ block: "nearest" });
+    $2("feedback").scrollIntoView({ block: "nearest" });
   }
   function renderRecord() {
     const record = reviewRecord(state), text3 = reviewText(record);
     reviewApproved = false;
-    $("main").innerHTML = `<div class="eyebrow">YOUR LEARNING PORTFOLIO</div><h1>A record you can reflect on and share</h1><p class="subtle">Your answers, explanations, confidence, learning conversation and practical activities stay together. Prepare a review request when you are ready.</p><section class="card"><h2>About you and your learning</h2><div class="form-row"><div><label for="learnerName">Name for the reviewer</label><input id="learnerName" maxlength="120" value="${esc3(state.identity.name)}" autocomplete="name"></div><div><label for="learnerEmail">Reply email</label><input id="learnerEmail" type="email" maxlength="180" value="${esc3(state.identity.email)}" autocomplete="email"></div></div><label for="goal">Course, professional role or learning goal</label><input id="goal" maxlength="500" value="${esc3(state.identity.goal)}"><label for="reflection">Reflection and next learning step</label><textarea id="reflection" rows="3" maxlength="3000" placeholder="What did you learn, and what will you practise next?">${esc3(state.reflection)}</textarea><p class="small">Identity fields are kept locally and included in your review record. They are not automatically sent to the AI tutor.</p></section>${providerRecordHTML(state, workspace)}<section class="card"><h2>Review before sharing</h2><p>${record.attempts.filter((a) => a.completedAt).length} completed practice attempt(s) \xB7 ${state.conversation.length} conversation entries \xB7 ${state.activities.length} practical activities</p><p class="small">These are unsupervised learning records, not certificates. Any assessment decision or CPD recognition comes from your provider under their stated conditions.</p><details><summary>Preview the complete record to be attached</summary><pre id="recordPreview" class="record-preview">${esc3(text3)}</pre></details><div class="actions"><select id="recordFormat" aria-label="Export format"><option value="pdf">PDF document</option><option value="docx">Word document</option><option value="html">HTML document</option><option value="json">JSON record and diagnostics</option><option value="txt">Plain text</option></select><button id="exportRecord">Export learning record\u2026</button></div><label for="recipient">Ask for external review</label><input id="recipient" type="email" maxlength="254" value="${esc3(state.training.reviewEmail)}" list="reviewRecipients"><datalist id="reviewRecipients"><option value="support@statisticalhelp.org"><option value="chil@liverpool.ac.uk"></datalist><label id="mailConsent"><input id="consent" type="checkbox"><span>I have reviewed the record and want to include the full conversation and practice answers in an email to this recipient.</span></label><div class="actions"><button id="emailRecord" class="primary" disabled>Prepare email draft\u2026</button></div><p class="small">Opens Mail with the record attached. You review and send the message. Your chosen tutor or training provider reviews the record. StatsDirect does not award credits or arrange a reviewer.</p></section>`;
-    for (const [id, key] of [["learnerName", "name"], ["learnerEmail", "email"], ["goal", "goal"]]) $(id).oninput = () => {
-      state.identity[key] = $(id).value;
+    $2("main").innerHTML = `<div class="eyebrow">YOUR LEARNING PORTFOLIO</div><h1>A record you can reflect on and share</h1><p class="subtle">Your answers, explanations, confidence, learning conversation and practical activities stay together. Prepare a review request when you are ready.</p><section class="card"><h2>About you and your learning</h2><div class="form-row"><div><label for="learnerName">Name for the reviewer</label><input id="learnerName" maxlength="120" value="${esc3(state.identity.name)}" autocomplete="name"></div><div><label for="learnerEmail">Reply email</label><input id="learnerEmail" type="email" maxlength="180" value="${esc3(state.identity.email)}" autocomplete="email"></div></div><label for="goal">Course, professional role or learning goal</label><input id="goal" maxlength="500" value="${esc3(state.identity.goal)}"><label for="reflection">Reflection and next learning step</label><textarea id="reflection" rows="3" maxlength="3000" placeholder="What did you learn, and what will you practise next?">${esc3(state.reflection)}</textarea><p class="small">Identity fields are kept locally and included in your review record. They are not automatically sent to the AI tutor.</p></section>${providerRecordHTML(state, workspace)}<section class="card"><h2>Review before sharing</h2><p>${record.attempts.filter((a) => a.completedAt).length} completed practice attempt(s) \xB7 ${state.conversation.length} conversation entries \xB7 ${state.activities.length} practical activities</p><p class="small">These are unsupervised learning records, not certificates. Any assessment decision or CPD recognition comes from your provider under their stated conditions.</p><details><summary>Preview the complete record to be attached</summary><pre id="recordPreview" class="record-preview">${esc3(text3)}</pre></details><div class="actions"><select id="recordFormat" aria-label="Export format"><option value="pdf">PDF document</option><option value="docx">Word document</option><option value="html">HTML document</option><option value="json">JSON record and diagnostics</option><option value="txt">Plain text</option></select><button id="exportRecord">Export learning record\u2026</button></div><label for="recipient">Ask for external review</label><input id="recipient" type="email" maxlength="254" value="${esc3(state.training.reviewEmail)}" list="reviewRecipients"><datalist id="reviewRecipients"><option value="support@statisticalhelp.org"><option value="chil@liverpool.ac.uk"></datalist><label id="mailConsent"><input id="consent" type="checkbox"><span>I have reviewed the record and want to include the full conversation and practice answers in an email to this recipient.</span></label><div class="actions"><button id="emailRecord" class="primary" disabled>Prepare email draft\u2026</button></div><p class="small">Opens Mail with the record attached. You review and send the message. Your chosen tutor or training provider reviews the record. StatsDirect does not award credits or arrange a reviewer.</p></section>`;
+    for (const [id, key] of [["learnerName", "name"], ["learnerEmail", "email"], ["goal", "goal"]]) $2(id).oninput = () => {
+      state.identity[key] = $2(id).value;
       save();
       updatePreview();
     };
-    $("reflection").oninput = () => {
-      state.reflection = $("reflection").value;
+    $2("reflection").oninput = () => {
+      state.reflection = $2("reflection").value;
       save();
       updatePreview();
     };
-    $("captureEvidence").onclick = () => {
-      if (native) post({ action: "captureLearningEvidence", documentID: $("evidenceDocument").value });
+    $2("captureEvidence").onclick = () => {
+      if (native) post({ action: "captureLearningEvidence", documentID: $2("evidenceDocument").value });
       else notice(`Open ${words().app} to attach analysis evidence.`);
     };
-    $("importProviderReview").onclick = () => {
+    $2("importProviderReview").onclick = () => {
       if (native) post({ action: "importProviderReview" });
       else notice(`Provider response import is available in ${words().app}.`);
     };
-    $("exportRecord").onclick = exportRecord;
-    $("consent").onchange = () => {
-      reviewApproved = $("consent").checked;
-      $("emailRecord").disabled = !reviewApproved;
+    $2("exportRecord").onclick = exportRecord;
+    $2("consent").onchange = () => {
+      reviewApproved = $2("consent").checked;
+      $2("emailRecord").disabled = !reviewApproved;
     };
-    $("recipient").oninput = () => {
-      state.training.reviewEmail = $("recipient").value;
+    $2("recipient").oninput = () => {
+      state.training.reviewEmail = $2("recipient").value;
       save();
       updatePreview();
       reviewApproved = false;
-      $("consent").checked = false;
-      $("emailRecord").disabled = true;
+      $2("consent").checked = false;
+      $2("emailRecord").disabled = true;
     };
-    $("emailRecord").onclick = () => {
+    $2("emailRecord").onclick = () => {
       if (!reviewApproved) return;
-      if (!$("learnerEmail").checkValidity()) {
-        $("learnerEmail").reportValidity();
+      if (!$2("learnerEmail").checkValidity()) {
+        $2("learnerEmail").reportValidity();
         return;
       }
-      const recipient = $("recipient").value.trim();
+      const recipient = $2("recipient").value.trim();
       if (!validEmail(recipient)) {
         notice("Enter a single valid assessment email address.");
         return;
@@ -34930,7 +34508,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     const unfinishedPractice = Boolean(state.quiz && !state.quiz.completedAt);
     const profileDisabled = unfinishedPractice || Boolean(pending);
     const stageDisabled = independent() || pending;
-    $("main").innerHTML = `<h1>Learning options</h1>
+    $2("main").innerHTML = `<h1>Learning options</h1>
   <section class="card"><h2>Your experience level and goals</h2>
   <div class="form-row">
     <div><label for="optionProfile">Professional or study context</label><select id="optionProfile" ${profileDisabled ? 'disabled aria-describedby="profileUnavailable"' : ""}>${Object.entries(tracks).map(([id, t]) => `<option value="${id}" ${state.profile === id ? "selected" : ""}>${esc3(t.title)}</option>`).join("")}</select></div>
@@ -34949,17 +34527,17 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   <label for="style">How would you like the tutor to help?</label><select id="style">${["Worked examples and questions", "Step-by-step explanations", "Exam-style questions with feedback", "Discuss my reasoning", "Connect StatsDirect to R"].map((t) => `<option ${o.style === t ? "selected" : ""}>${t}</option>`).join("")}</select></details></section>
   ${trainingHTML(state, coursePack)}
   <div class="actions"><button id="applyOptions" class="primary">Return to learning</button><span id="optionSaved" class="small" role="status">Changes are saved as you edit.</span></div>`;
-    for (const id of ["statisticalSkills", "qualifications", "needs", "priorKnowledge", "targetDate", "style"]) $(id).oninput = () => {
-      o[id] = $(id).value;
+    for (const id of ["statisticalSkills", "qualifications", "needs", "priorKnowledge", "targetDate", "style"]) $2(id).oninput = () => {
+      o[id] = $2(id).value;
       save();
     };
-    if ($("returnToPractice")) $("returnToPractice").onclick = () => navigate("practice");
-    $("optionProfile").onchange = (event) => {
+    if ($2("returnToPractice")) $2("returnToPractice").onclick = () => navigate("practice");
+    $2("optionProfile").onchange = (event) => {
       state.profile = event.target.value;
       activity("Learning pathway changed to " + tracks[state.profile].title);
       updatePracticeCount();
     };
-    $("optionStage").onchange = (event) => {
+    $2("optionStage").onchange = (event) => {
       state.stage = event.target.value;
       activity("R learning stage changed to " + stages[state.stage]);
     };
@@ -34967,32 +34545,32 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       o.focus = Array.from(document.querySelectorAll("[name=focus]:checked")).map((x) => x.value);
       save();
     });
-    $("exampleCourse").onclick = () => {
+    $2("exampleCourse").onclick = () => {
       if (native) post({ action: "exampleCourse" });
       else notice(`Open ${words().app} to load the example provider course.`);
     };
-    $("importCourse").onclick = () => {
+    $2("importCourse").onclick = () => {
       if (native) post({ action: "importCoursePack" });
       else notice(`Course pack import is available in ${words().application}.`);
     };
     bindTraining(state, { save });
-    $("applyOptions").onclick = () => {
+    $2("applyOptions").onclick = () => {
       activity("Updated learning options");
       navigate("study");
     };
   }
   function renderSources() {
-    $("main").innerHTML = `<div class="eyebrow">EXAMINATION EXAMPLES</div><h1>Find sample questions and study guidance</h1><p class="subtle">Choose the published specification or sample questions for your exam and sitting. Our practice questions use original wording and fictional data; they are not endorsed by the examining bodies.</p>${examGroups.map((group) => `<details class="card"><summary>${esc3(group.title)}</summary>${group.sources.map((source) => `<div class="review-line"><h2><a href="${esc3(source.url)}" target="_blank" rel="noopener">${esc3(source.title)} \u2197</a></h2><p>${esc3(source.note)}</p></div>`).join("")}</details>`).join("")}<section class="card"><h2>Practise explaining a result</h2><p>For public-health examinations, build the ability to discuss evidence with a colleague or member of the public as well as answering knowledge questions. The tutor can role-play a fictional service manager and give formative feedback.</p><button id="communication" class="primary">Prepare a conversation exercise</button></section>`;
-    $("communication").onclick = () => {
+    $2("main").innerHTML = `<div class="eyebrow">EXAMINATION EXAMPLES</div><h1>Find sample questions and study guidance</h1><p class="subtle">Choose the published specification or sample questions for your exam and sitting. Our practice questions use original wording and fictional data; they are not endorsed by the examining bodies.</p>${examGroups.map((group) => `<details class="card"><summary>${esc3(group.title)}</summary>${group.sources.map((source) => `<div class="review-line"><h2><a href="${esc3(source.url)}" target="_blank" rel="noopener">${esc3(source.title)} \u2197</a></h2><p>${esc3(source.note)}</p></div>`).join("")}</details>`).join("")}<section class="card"><h2>Practise explaining a result</h2><p>For public-health examinations, build the ability to discuss evidence with a colleague or member of the public as well as answering knowledge questions. The tutor can role-play a fictional service manager and give formative feedback.</p><button id="communication" class="primary">Prepare a conversation exercise</button></section>`;
+    $2("communication").onclick = () => {
       state.draft = communicationPrompt;
       state.lesson = "precision";
       navigate("study");
     };
   }
   function updatePreview() {
-    $("recordPreview").textContent = reviewText(reviewRecord(state));
-    $("consent").checked = false;
-    $("emailRecord").disabled = true;
+    $2("recordPreview").textContent = reviewText(reviewRecord(state));
+    $2("consent").checked = false;
+    $2("emailRecord").disabled = true;
   }
   function exportPayload() {
     const record = reviewRecord(state);
@@ -35000,7 +34578,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   }
   function exportRecord() {
     const payload = exportPayload();
-    if (native) post({ action: "export", format: $("recordFormat")?.value ?? "pdf", ...payload });
+    if (native) post({ action: "export", format: $2("recordFormat")?.value ?? "pdf", ...payload });
     else {
       const url = URL.createObjectURL(new Blob([payload.text], { type: "text/plain" }));
       const a = document.createElement("a");
@@ -35017,9 +34595,9 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     render3();
     if (view === "options") window.scrollTo(0, 0);
   }
-  $("settings").onclick = configure;
-  $("options").onclick = () => navigate("options");
-  $("lessons").onclick = (e2) => {
+  $2("settings").onclick = configure;
+  $2("options").onclick = () => navigate("options");
+  $2("lessons").onclick = (e2) => {
     const button = e2.target.closest("[data-lesson]");
     if (!button || button.disabled) return;
     teachingSupport();
@@ -35032,9 +34610,9 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     activity("Opened lesson: " + lesson().title);
     render3();
   };
-  $("sourcesNav").onclick = () => navigate("sources");
-  $("practiceNav").onclick = () => navigate("practice");
-  $("recordNav").onclick = () => navigate("record");
+  $2("sourcesNav").onclick = () => navigate("sources");
+  $2("practiceNav").onclick = () => navigate("practice");
+  $2("recordNav").onclick = () => navigate("record");
   window.statsDirectLearn = {
     hostContract: host_contract_default.hostContract,
     bridgeGeneration(value) {
@@ -35047,7 +34625,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
         streamedText = "";
         renderedStudy = null;
         state = value ? restorePortfolio(value) : newPortfolio();
-        if (!state.lesson.startsWith("course:") && !lessons_default.some((l) => l.id === state.lesson)) state.lesson = "epidemiology";
+        if (!state.lesson.startsWith("course:") && !lessons_default.some((l3) => l3.id === state.lesson)) state.lesson = "epidemiology";
         labelStudyGuides(state, lessons_default);
         if (independent()) state.view = "practice";
         welcome();
@@ -35061,23 +34639,23 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     loadError(message) {
       loaded = false;
       document.body.classList.remove("study-mode");
-      $("workspaceContext").hidden = true;
-      $("main").innerHTML = '<h1>The learning record needs attention</h1><p id="loadError"></p>';
-      $("loadError").textContent = message;
+      $2("workspaceContext").hidden = true;
+      $2("main").innerHTML = '<h1>The learning record needs attention</h1><p id="loadError"></p>';
+      $2("loadError").textContent = message;
       notice("The existing record has not been overwritten.");
     },
     settings(value) {
       const wasSigningIn = settings.signingIn;
       settings = value;
       hostClass();
-      $("settings").disabled = Boolean(pending) || Boolean(value.disabled);
-      $("settings").textContent = value.disabled ? "Online tutor disabled" : value.configured ? "Tutor connection" : value.signingIn ? "Finish ChatGPT sign-in" : "Use my ChatGPT";
-      if ($("tutorBadge")) $("tutorBadge").textContent = value.label;
-      if ($("send")) {
-        $("send").textContent = sendLabel();
-        $("send").disabled = Boolean(pending) || Boolean(value.disabled);
+      $2("settings").disabled = Boolean(pending) || Boolean(value.disabled);
+      $2("settings").textContent = value.disabled ? "Online tutor disabled" : value.configured ? "Tutor connection" : value.signingIn ? "Finish ChatGPT sign-in" : "Use my ChatGPT";
+      if ($2("tutorBadge")) $2("tutorBadge").textContent = value.label;
+      if ($2("send")) {
+        $2("send").textContent = sendLabel();
+        $2("send").disabled = Boolean(pending) || Boolean(value.disabled);
       }
-      if ($("connectionPrivacy")) $("connectionPrivacy").textContent = privacyText();
+      if ($2("connectionPrivacy")) $2("connectionPrivacy").textContent = privacyText();
       document.querySelectorAll("[data-prompt]").forEach((button) => {
         button.disabled = Boolean(pending) || Boolean(value.disabled);
       });
@@ -35116,12 +34694,12 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       save();
     },
     toolActivity(value) {
-      if (value.id === pending && $("chatStatus")) $("chatStatus").textContent = value.text;
+      if (value.id === pending && $2("chatStatus")) $2("chatStatus").textContent = value.text;
     },
     saved(value) {
       if (value === revision) {
-        $("saveStatus").textContent = `Saved on ${words().computer}`;
-        if ($("optionSaved")) $("optionSaved").textContent = `Saved on ${words().computer}`;
+        $2("saveStatus").textContent = `Saved on ${words().computer}`;
+        if ($2("optionSaved")) $2("optionSaved").textContent = `Saved on ${words().computer}`;
       }
     },
     notice,
@@ -35153,7 +34731,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       coursePack = value;
       adoptCourse(state, value);
       if (loaded) {
-        if (!allLessons().some((l) => l.id === state.lesson)) state.lesson = "epidemiology";
+        if (!allLessons().some((l3) => l3.id === state.lesson)) state.lesson = "epidemiology";
         save();
         render3();
       }
@@ -35191,6 +34769,6 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
 /*! Bundled license information:
 
 dompurify/dist/purify.es.mjs:
-  (*! @license DOMPurify 3.4.17 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.4.17/LICENSE *)
+  (*! @license DOMPurify 3.5.1 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.1/LICENSE *)
   (*! regenerator-runtime -- Copyright (c) 2014-present, Facebook, Inc. -- license (MIT): https://github.com/babel/babel/blob/main/packages/babel-helpers/LICENSE *)
 */

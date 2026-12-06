@@ -67,7 +67,7 @@ if (sd(d) == 0) {
   cat(sprintf("Power (for %g%% significance) = %.2f%%\n", 100 * alpha, 100 * pw$power))
 }
 
-# StatsDirect's agreement analysis option adds the 95% limits of agreement of
+# StatsDirect's agreement analysis option adds the limits of agreement of
 # Bland and Altman: use the selected confidence level's normal quantile with the sample SD of the differences.
 if (!exists("agreement") || is.null(agreement)) agreement <- paired # older saved results
 if (paired && isTRUE(agreement)) {

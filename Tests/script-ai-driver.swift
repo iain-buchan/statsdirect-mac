@@ -261,6 +261,7 @@ import WebKit
         try await checkRReplay(v,first,workbook)
         try await checkFenceLanguageReplay(v,first)
         try await checkCodeBlockMatching(v,first)
+        try await checkCutBlockClicks(v,first)
         ai.newConversation()
         try check(ai.contextPanel.isHidden,"a new conversation reuses the accepted app session")
         try check(ai.conversations[first.id]?.messages.isEmpty==true && ai.shareScript.state == .off && ai.shareWorkbook.state == .off,"New conversation removes prior context from subsequent prompts")
@@ -437,6 +438,93 @@ import WebKit
         restoreBoard();ai.showNotice(noticeBefore)
         try check(afterUnmatched=="unchanged" && label=="Copy","Copy on a block the pane cannot match (no closing fence) copies nothing, says so, and the page does not say Copied")
         try check(openedNothing,"Open in R on a block the pane cannot match opens nothing and says so")
+    }
+    /// The review of learning-v1.1.13 (5 December 2026). Under a numbered step, marked 18 ends a fence at an R console line
+    /// at the left margin; the stray closing fence then swallows the next block, "mean(x)". The page shows the R blocks
+    /// x <- c(1, 2, 3) (cut short), x <- c(4, 5, 6) and mean(x); this pane reads four. Matching the last click by its text
+    /// alone would open the pane's first mean(x), in a script without x <- c(4, 5, 6). Every R block of that reply must
+    /// open nothing and say so. A closing fence followed by a tab ends the page's first block but not the pane's, so the
+    /// page's second block, y <- 2, is the pane's second block too, after a first block that holds the fence lines: only
+    /// the code the page sends for the R blocks before it (`before`) tells them apart. A reply the page shows as the pane
+    /// reads it opens the clicked block with each R block before it, however often their code repeats. Raw HTML in a reply
+    /// that carries the code buttons' attribute is not a block: the page renders and its real block opens.
+    @MainActor static func checkCutBlockClicks(_ v:Viewer,_ first:Document) async throws {
+        let ai=v.scriptAI
+        let cut="1. In the console:\n   ```r\n   x <- c(1, 2, 3)\n> mean(x)\n[1] 2\n   ```\n\nCheck the mean:\n\n```r\nmean(x)\n```\n\nNow change the data:\n\n```r\nx <- c(4, 5, 6)\n```\n\n```r\nmean(x)\n```"
+        let plain="```r\nx <- c(1, 2, 3)\n```\n\n```r\nmean(x)\n```\n\n```r\nx <- c(4, 5, 6)\n```\n\n```r\nmean(x)\n```"
+        let fenceTab="```r\nx <- 1\n```\t\n\n```r\ny <- 2\n```\n\n```r\ny <- 2\n```"
+        let stray="In HTML, <code> and <b data-code=r @x> mark it.\n\n```r\nmean(x)\n```"
+        let cutID="cut-block-"+UUID().uuidString,plainID="same-code-"+UUID().uuidString
+        let tabID="fence-tab-"+UUID().uuidString,strayID="stray-attribute-"+UUID().uuidString
+        ai.conversations[first.id]!.messages.append(contentsOf:[["id":cutID,"role":"assistant","text":cut],["id":plainID,"role":"assistant","text":plain],
+                                                                ["id":tabID,"role":"assistant","text":fenceTab],["id":strayID,"role":"assistant","text":stray]])
+        func rButtons(_ id: String) -> String { "document.querySelector('[data-message-id=\""+id+"\"]').querySelectorAll('[data-code=r]')" }
+        // The page's R blocks of each reply, as marked 18 shows them.
+        let ids=[cutID,plainID,tabID,strayID]
+        let expected=["x <- c(1, 2, 3)|x <- c(4, 5, 6)|mean(x)","x <- c(1, 2, 3)|mean(x)|x <- c(4, 5, 6)|mean(x)","x <- 1|y <- 2|y <- 2","mean(x)"].joined(separator:" / ")
+        let perReply=ids.map { "Array.from(\(rButtons($0)),b=>b.closest('.code-block')?.querySelector('code')?.textContent??'(none)').join('|')" }
+        let pageBlocks="["+perReply.joined(separator:",")+"].join(' / ')"
+        var seen=""
+        func shown() async throws {
+            do { try await wait { seen=(try? await js(ai,pageBlocks)) as? String ?? ""; return seen==expected } }
+            catch { throw NSError(domain:"ScriptAI",code:3,userInfo:[NSLocalizedDescriptionKey:"The page shows the R blocks "+seen.debugDescription+", not "+expected.debugDescription]) }
+        }
+        ai.open(first)
+        try await shown()
+        let noticeBefore=ai.notice.stringValue
+        func refused(_ id: String,_ index: Int,_ what: String) async throws {
+            ai.showNotice("")
+            let count=v.documents.count
+            _=try await js(ai,"\(rButtons(id))[\(index)].click();true")
+            try await wait { ai.notice.stringValue==ConversationRScript.unmatchedNotice || v.documents.count != count }
+            try await Task.sleep(nanoseconds:300_000_000)
+            let opened=v.documents.count==count ? "" : v.active?.rPane?.editor.string ?? "?"
+            let detail=opened.isEmpty ? "" : "; it opened a script ending: "+String(opened.suffix(160)).debugDescription
+            try check(opened.isEmpty && ai.notice.stringValue==ConversationRScript.unmatchedNotice,"Open in R on R block \(index+1) of "+what+" opens nothing and says so"+detail)
+            if !opened.isEmpty { v.remove(v.active!);v.tabs.selectTabViewItem(first.item);ai.open(first) }
+        }
+        for index in 0..<3 { try await refused(cutID,index,"a reply whose first block the page cuts short") }
+        try await refused(tabID,1,"a reply whose first block ends at a closing fence followed by a tab, where only `before` differs from the pane's")
+        for index in [0,2] { try await refused(tabID,index,"a reply whose first block ends at a closing fence followed by a tab") }
+        // Posted as the page posts Open in R on the plain reply's second block: a `before` that is not a list, or a `code`
+        // that is not text, matches nothing; a page that sends no `before` is matched by position and text.
+        let generation=ai.conversations[first.id]!.generation
+        func post(_ click: [String:Any]) async throws {
+            var message: [String:Any]=["action":"openR","generation":generation,"messageID":plainID,"blockIndex":1]
+            message.merge(click) { $1 }
+            _=try await js(ai,"window.webkit.messageHandlers.statsDirectAI.postMessage("+String(decoding:try JSONSerialization.data(withJSONObject:message),as:UTF8.self)+");true")
+        }
+        for (click,what) in [(["before":NSNull(),"code":"mean(x)"] as [String:Any],"a `before` that is not a list"),
+                             (["before":["x <- c(1, 2, 3)"],"code":NSNull()] as [String:Any],"a `code` that is not text")] {
+            ai.showNotice("")
+            let count=v.documents.count
+            try await post(click)
+            try await wait { ai.notice.stringValue==ConversationRScript.unmatchedNotice || v.documents.count != count }
+            try await Task.sleep(nanoseconds:300_000_000)
+            let openedNothing=v.documents.count==count
+            if !openedNothing { v.remove(v.active!);v.tabs.selectTabViewItem(first.item);ai.open(first) }
+            try check(openedNothing && ai.notice.stringValue==ConversationRScript.unmatchedNotice,"Open in R sent with "+what+" opens nothing and says so")
+        }
+        ai.showNotice(noticeBefore)
+        // The script's part for the selected reply: its R blocks up to the clicked one, each under its label (ConversationRScript.build).
+        let plainBlocks=["x <- c(1, 2, 3)","mean(x)","x <- c(4, 5, 6)","mean(x)"]
+        func selected(_ count: Int,_ blocks: [String]) -> String { (0..<count).map { "\n# Selected message — R block \($0+1)\n"+blocks[$0]+"\n" }.joined() }
+        func opens(_ click: () async throws -> Void,_ suffix: String,_ what: String) async throws {
+            let count=v.documents.count
+            try await click()
+            try await wait { v.documents.count==count+1 && v.active?.rPane != nil && v.active !== first }
+            let opened=v.active!,source=opened.rPane!.editor.string
+            try check(source.hasSuffix(suffix) && !opened.rPane!.isRunning,what+" opens that block with each R block before it, and runs nothing")
+            v.remove(opened);v.tabs.selectTabViewItem(first.item);ai.open(first)
+            try await shown()
+        }
+        for index in [1,3] {
+            try await opens({ _=try await js(ai,"\(rButtons(plainID))[\(index)].click();true") },selected(index+1,plainBlocks),
+                            "Open in R on R block \(index+1) of a reply that repeats mean(x)")
+        }
+        try await opens({ try await post(["code":"mean(x)"]) },selected(2,plainBlocks),"Open in R sent with no `before`, as an older page sends it,")
+        try await opens({ _=try await js(ai,"\(rButtons(strayID))[0].click();true") },selected(1,["mean(x)"]),
+                        "Open in R on the R block of a reply whose text carries the code buttons' attribute in raw HTML")
     }
 
 }

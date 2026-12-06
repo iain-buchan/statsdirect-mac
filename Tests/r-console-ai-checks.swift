@@ -152,6 +152,53 @@ extension RConsoleIntegrationTests {
         try check(viewer.active === doc && viewer.documents.count == documentCount && pane.session.sessionId == sessionId
                   && pane.sourceText == edited && !pane.outputText.contains(approvedSource),
                   "Run below the reply runs its two blocks in order, reusing variables without replaying the approved source")
+        // Review of learning-v1.1.13 (5 December 2026): the page offers Run only where this pane's R blocks up to the block
+        // show the code the page shows there. Under a numbered step marked 18 cuts the first block of `cut` short at the
+        // console line and swallows the first mean(x); none of its blocks may run. Every block of `plain` may. In `fenceTab`
+        // a closing fence followed by a tab ends the page's first block but not the pane's, so no block may run, although
+        // the second is the pane's second block too. In `quoted` only the last block differs, so the three before it may run.
+        // In `stray`, raw HTML that carries the code buttons' attribute is no block, and the real block may run.
+        if let chat = ai.conversations[doc.id] {
+            let saved = chat.messages
+            let cut = "1. In the console:\n   ```r\n   x <- c(1, 2, 3)\n> mean(x)\n[1] 2\n   ```\n\nCheck the mean:\n\n```r\nmean(x)\n```\n\nNow change the data:\n\n```r\nx <- c(4, 5, 6)\n```\n\n```r\nmean(x)\n```"
+            let plain = "```r\nx <- c(1, 2, 3)\n```\n\n```r\nmean(x)\n```\n\n```r\nx <- c(4, 5, 6)\n```\n\n```r\nmean(x)\n```"
+            let fenceTab = "```r\nx <- 1\n```\t\n\n```r\ny <- 2\n```\n\n```r\ny <- 2\n```"
+            let quoted = "```r\nx <- 1\n```\n\n```r\nmean(x)\n```\n\n```r\nx <- 5\n```\n\n> ```r\n> mean(x)\nsummary(x)\n> ```"
+            let stray = "In HTML, <code> and <b data-code=r @x> mark it.\n\n```r\nmean(x)\n```"
+            let replies = [("cut-block", cut), ("same-code", plain), ("fence-tab", fenceTab), ("quoted-block", quoted), ("stray-attribute", stray)]
+            chat.messages += replies.map { ["id": $0.0, "role": "assistant", "text": $0.1, "rSessionID": sessionId] }
+            ai.open(doc)
+            let expected = "---|RRRR|---|RRR-|R"
+            var offered = ""
+            do {
+                try await wait("Run offered where the page shows the pane's R blocks") {
+                    offered = (try? await ai.transcript.web.evaluateJavaScript("""
+                        ['cut-block','same-code','fence-tab','quoted-block','stray-attribute'].map(id=>Array.from(document.querySelectorAll(`[data-message-id="${id}"] [data-code=r]`),b=>b.disabled?'-':'R').join('')).join('|')
+                        """)) as? String ?? ""
+                    return offered == expected
+                }
+            } catch { throw ChatGPTTutor.Failure(message: "Run in this R session is offered as \(offered.debugDescription), not \(expected.debugDescription)") }
+            try check(true, "Run in this R session is offered on a block only where the pane's R blocks up to it show the page's code: \(expected)")
+            let output = pane.outputText
+            ai.showNotice("")
+            ai.runCode(generation: chat.generation, messageID: "cut-block", blockIndex: 2, shown: "mean(x)", before: ["x <- c(1, 2, 3)", "x <- c(4, 5, 6)"])
+            try check(ai.notice.stringValue == ConversationRScript.unmatchedNotice && !pane.isBusy && pane.outputText == output,
+                      "asked to run the last block of a reply whose first block the page cuts short, the pane runs nothing and says so")
+            // Posted as the page would post Run on the second block of `fenceTab`, where only `before` differs from the pane's
+            // reading: it must reach the matcher through the page's message.
+            ai.showNotice("")
+            let click: [String: Any] = ["action": "runR", "generation": chat.generation, "messageID": "fence-tab", "blockIndex": 1,
+                                        "before": ["x <- 1"], "code": "y <- 2"]
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: click), as: UTF8.self)
+            _ = try await ai.transcript.web.evaluateJavaScript("window.webkit.messageHandlers.statsDirectAI.postMessage(" + json + "); true")
+            try await wait("Run sent with the code before the block") {
+                ai.notice.stringValue == ConversationRScript.unmatchedNotice || pane.isBusy || pane.outputText != output
+            }
+            try await Task.sleep(nanoseconds: 300_000_000)
+            try check(ai.notice.stringValue == ConversationRScript.unmatchedNotice && !pane.isBusy && pane.outputText == output,
+                      "Run in this R session sent for a block whose earlier R block the pane reads differently runs nothing and says so")
+            chat.messages = saved; ai.showNotice(""); ai.open(doc)
+        }
 
         guard let interactiveChat=ai.conversations[doc.id], let runnableID=interactiveChat.messages.last?["id"] else {
             throw ChatGPTTutor.Failure(message:"The runnable reply was not saved")

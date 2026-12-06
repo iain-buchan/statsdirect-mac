@@ -216,6 +216,36 @@ import PDFKit
   precondition(rDoc.rConsolePane?.hasWorkspace == false && rDoc.rConsolePane?.isBusy == false,"external handoff does not execute code in the embedded console")
   print("PASS: the production console Open in R handoff writes the exact tutor replay for R or RStudio without executing it");fflush(stdout)
   v.tabs.selectTabViewItem(learn.item)
+  // learning-v1.1.13: Open in R sends the code the page shows in the message's R blocks before the clicked one, and the host
+  // opens its own block only when its R blocks up to that place show the same code (HOST-CONTRACT.md, Code blocks). A closing
+  // fence followed by a tab ends the page's first block but not the host's, so the page's second block, y <- 2, is the host's
+  // second block too, after a first block that holds the fence lines: it opens nothing, and the page says so.
+  let current=learn.learningState!
+  var withTab=current
+  let fenceTab="```r\nx <- 1\n```\t\n\n```r\ny <- 2\n```\n\n```r\ny <- 2\n```"
+  withTab["conversation"]=(current["conversation"] as? [[String:Any]] ?? [])+[["id":"fence-tab","at":"2026-10-06T12:01:00Z","role":"assistant","text":fenceTab,"source":"Native test","lessonId":"paired","lessonTitle":"Paired measurements"]]
+  func savedTab() -> Bool { (learn.learningState?["conversation"] as? [[String:Any]] ?? []).contains { $0["id"] as? String == "fence-tab" } }
+  let tabButtons="document.querySelectorAll('[data-message-id=\"fence-tab\"] [data-code=r]')"
+  v.learningScript(learn,"restore",withTab)
+  try await ProviderLearningTests.wait {
+    let page=try? await v.learningJavaScript(learn,"({shown:Array.from(\(tabButtons),b=>b.closest('.code-block').querySelector('code').textContent).join('|')})")
+    return page?["shown"] as? String == "x <- 1|y <- 2|y <- 2" && savedTab()
+  }
+  let documents=v.documents.count
+  func learningNotice() async -> String? { (try? await v.learningJavaScript(learn,"({text:document.getElementById('notice').textContent})"))?["text"] as? String }
+  _=try await v.learningJavaScript(learn,"({ok:(document.getElementById('notice').textContent='',\(tabButtons)[1].click(),true)})")
+  try await ProviderLearningTests.wait { await learningNotice() == ConversationRScript.unmatchedNotice || v.documents.count != documents }
+  try await Task.sleep(nanoseconds:300_000_000)
+  let tabNotice=await learningNotice()
+  if v.documents.count != documents || tabNotice != ConversationRScript.unmatchedNotice {
+    throw LearningTutor.Failure(message:"Open in R on a block after one the host reads differently should open nothing and say so; documents \(documents) became \(v.documents.count), notice \(tabNotice.debugDescription)")
+  }
+  print("PASS: Learning's Open in R on a block whose earlier R block the host reads differently opens nothing and says so");fflush(stdout)
+  v.learningScript(learn,"restore",current)
+  try await ProviderLearningTests.wait {
+    (try? await v.learningJavaScript(learn,"({ok:!document.querySelector('[data-message-id=\"fence-tab\"]')&&!!document.querySelector('.katex')})"))?["ok"] as? Bool == true && !savedTab()
+  }
+  _=try await v.learningJavaScript(learn,"({ok:(document.getElementById('notice').textContent='',true)})")
   _=try await v.learningJavaScript(learn,"({ok:document.querySelector('[data-lesson=diagnostic]').click()===undefined})")
   let switched=try await v.learningJavaScript(learn,"({old:!!document.querySelector('.katex')})");precondition(switched["old"] as? Bool == false)
   _=try await v.learningJavaScript(learn,"({ok:document.querySelector('[data-lesson=paired]').click()===undefined})")

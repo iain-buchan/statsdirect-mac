@@ -55,6 +55,41 @@ Notices ship in `Content/Licenses`. Sources: [pinned NPOI package](https://www.n
 Newer NPOI packages have different licence/dependency considerations; upgrading
 this pin requires reviewing those rather than silently importing the whole stack.
 
+5 December 2026 (Mac 1.1.19): the pin moved to NPOI 2.7.6 after that review.
+Its Apache-2.0 licence text is byte-identical to 2.7.4's, and NPOI.Core's own
+package references are unchanged; 2.7.6 raises its BouncyCastle minimum to 2.6.2.
+The package's new NSax dependency is not used by NPOI.Core and is not shipped,
+because only the core assembly is referenced. 2.7.6 removed
+`POIFSFileSystem.HasPOIFSHeader`, so `FullEngine/WorkbookImport.cs` compares the
+eight-byte OLE2 signature itself. NPOI 2.8.x stays out: its packages carry a
+different licence (the OSMF EULA), which needs a separate review.
+
+Later on 5 December 2026, Iain typed in the Mac session: "I have viewed and
+accept the licenses for NPOI 2.8 and SixLabors.Fonts 2". So Mac 1.1.19 takes:
+
+- NPOI 2.8.1, the newest release. The source stays Apache-2.0, and the
+  Apache-2.0 text in the package is byte-identical to 2.7.6's. From 2.8 the
+  NuGet binaries also carry the OSMF EULA (`OSMFEULA.txt`): a maintenance fee
+  for users who use NPOI in revenue-generating activities with annual gross
+  revenue of US$10,000 or more. The notice in `Content/Licenses` now carries
+  both texts. Only the core assembly is referenced, as before, now from
+  `lib/net10.0` (2.7.x used `lib/net8.0`).
+  2.8 replaced the SixLabors image and font libraries in NPOI's own
+  dependencies with SkiaSharp, and dropped NSax. SkiaSharp, SixLabors.ImageSharp
+  and NSax are not shipped; NPOI.Core 2.8.1 references no SixLabors assembly,
+  and SixLabors.Fonts ships only for ClosedXML (below). The BIFF8 writer and
+  number reader do not use them, and the Excel tests pass.
+  The package's build check for the EULA (`build/NPOI.targets`) is not
+  imported, because the package is downloaded rather than referenced.
+  `AcceptNPOIOSMFLicense` in the project file records the acceptance.
+- SixLabors.Fonts 2.1.3, which only ClosedXML uses. It is under the Six Labors
+  Split License, which licenses it under Apache-2.0 to software under an open
+  source licence; StatsDirect is MIT-licensed. ClosedXML 0.105.1 accepts
+  SixLabors.Fonts from 1.0.0 up to, but not including, 3.0.0. 2.2.0 and later
+  carry a build step that stops a Release build without a Six Labors licence
+  key, so the pin stays at 2.1.3, the last 2.x release without it. The 3.x
+  releases are outside ClosedXML's range.
+
 ### Coordinated Windows source update
 
 The Windows chat committed and pushed `52146ce5f34b2d3ce54fc84a18819fd150ad0d22`

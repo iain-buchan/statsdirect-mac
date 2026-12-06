@@ -73,8 +73,7 @@ import Foundation
                 }
                 var result: [String:Any] = ["title": boundedMetadata(entry.title), "operation": boundedMetadata(entry.operation),
                                             "text": text, "truncated": truncated]
-                result["pairedMeanConfidencePercent"] = AIQuestionNotes.pairedMeanConfidencePercent(
-                    operation:entry.operation,displayed:text,truncated:truncated)
+                addPairedLevels(to:&result, operation:entry.operation, displayed:text, truncated:truncated)
                 return result
             }
         }
@@ -87,6 +86,15 @@ import Foundation
         var units = value.utf16.prefix(200)
         if let last = units.last, (0xd800...0xdbff).contains(last) { units = units.dropLast() }
         return String(decoding: units, as: UTF16.self)
+    }
+
+    private static func addPairedLevels(to result: inout [String:Any], operation: String, displayed: String, truncated: Bool) {
+        result["pairedMeanConfidencePercent"] = AIQuestionNotes.pairedMeanConfidencePercent(
+            operation:operation,displayed:displayed,truncated:truncated)
+        guard let agreement = AIQuestionNotes.pairedAgreementConfidencePercent(
+            operation:operation,displayed:displayed,truncated:truncated) else { return }
+        result["pairedAgreementConfidencePercent"] = agreement
+        result["agreementRCodeNote"] = AIQuestionNotes.agreementLevel(agreement)
     }
 
     static func snapshot(viewer: Viewer, document: Document, resultID: String?) async throws -> [String:Any] {
@@ -120,8 +128,9 @@ import Foundation
            let entry=entries.first(where:{$0.id==id}) {
             focus["title"]=String(entry.title.prefix(200));focus["operation"]=entry.operation
             // Read from the text sent, as Windows reads it (ReportAIContext.AddPairedMeanConfidenceLevel).
-            focus["pairedMeanConfidencePercent"]=AIQuestionNotes.pairedMeanConfidencePercent(
-                operation:entry.operation,displayed:focus["text"] as? String ?? "",truncated:focus["truncated"] as? Bool != false)
+            let displayed = focus["text"] as? String ?? ""
+            let truncated = focus["truncated"] as? Bool != false
+            addPairedLevels(to:&focus, operation:entry.operation, displayed:displayed, truncated:truncated)
             value["focusedResult"]=focus
         }
         value["scope"]="Displayed report text and chart labels only. No chart pixels, hidden run records, original worksheet values or source file paths are included unless they appear in the displayed report. The report may contain user edits."
@@ -131,14 +140,38 @@ import Foundation
 
 extension AIQuestionNotes {
     /// For a report the worksheet assistant may read: forResults over its analysis results, newest first, by the same
-    /// rule for what an analysis result is as statsdirect_read_report_results (analysisResults above).
-    @MainActor static func forReport(_ entries: [ReportEntry], workbook: Document) -> [String] {
-        let analyses = Array(entries.reversed().filter {
+    /// rule for what an analysis result is as statsdirect_read_report_results (analysisResults above), then the displayed
+    /// level of the limits of agreement and where the analysis read its data, in Windows' order (QuestionLines.ForResult,
+    /// then the source note). The level is read as Windows reads it (ScriptAIPane.NewestResultLinesAsync): from the text
+    /// that tool gives for the same result, so that the question and the tool say the same. A report that is being drawn
+    /// again is waited for briefly. One that still cannot be read, or that changes or leaves the front while it is read,
+    /// leaves that line out; the other lines come from the results' own HTML, as before.
+    @MainActor static func forReport(_ report: Document, viewer: Viewer, workbook: Document) async -> [String] {
+        let revision = report.reportRevision, front = viewer.active
+        let analyses = Array((report.reportEntries ?? []).reversed().filter {
             !$0.operation.isEmpty || $0.record != nil || $0.title.hasPrefix("R output · ")
         }.prefix(4))
         let result = forResults(analyses.map { (operation: $0.operation, body: $0.editedBody ?? $0.body) })
-        guard let index = result.subject, let source = dataSource(record:analyses[index].record,in:workbook) else { return result.notes }
-        return result.notes + [source]
+        guard let index = result.subject else { return result.notes }
+        var notes = result.notes
+        if notes.contains(reportAgreementIncluded), analyses[index].operation == "TPaired" {
+            // A report is drawn again each time a result is added to it, and StatsDirect's offer to interpret the new result
+            // can be answered before that has finished: wait for it, for two seconds at most, so that the level is not lost
+            // to the moment of the Yes. Stop ends the wait; the caller's check then ends the request.
+            var waits = 0
+            while report.web.isLoading, waits < 40, !Task.isCancelled {
+                waits += 1
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            if let page = try? await ReportAIContext.analysisResults(viewer: viewer, document: report, offset: 0),
+               report.reportRevision == revision, viewer.active === front, viewer.documents.contains(where: { $0 === report }),
+               let results = page["results"] as? [[String:Any]], results.indices.contains(index),
+               let level = results[index]["agreementRCodeNote"] as? String {
+                notes.append(level)
+            }
+        }
+        if let source = dataSource(record:analyses[index].record,in:workbook) { notes.append(source) }
+        return notes
     }
 
     @MainActor static func dataSource(record: String?, in workbook: Document) -> String? {

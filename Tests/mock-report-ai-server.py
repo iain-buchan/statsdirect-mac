@@ -7,6 +7,23 @@ assert home.name=='chatgpt-mock' and 'OPENAI_API_KEY' not in os.environ
 signed=False
 threads={}
 pending={}
+# Pin the shared agreement plot and separate Bayesian interval wording used by the worksheet, report and script prompts.
+AGREEMENT_PLOT_RULES=(
+ "Use the agreement confidence level shown in the StatsDirect report or set for this analysis.",
+ "Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and agreement_level is a proportion.",
+ "If you cannot determine the confidence level, read it from the report with statsdirect_read_report_results when that tool is available, and ask for it only if the report does not show it.",
+ ("When a paired Bayesian R script also prints ordinary limits of agreement, assign bayesian_level and agreement_level "
+  "on separate lines as independent numeric proportions, even when both are equal. Use bayesian_level for credible and "
+  "posterior predictive intervals and their labels. Use agreement_level for the ordinary limits of agreement, their label "
+  "and the Bland–Altman plot title. On a follow-up that changes the Bayesian interval level, keep agreement_level at the "
+  "report's original displayed agreement level unless the user explicitly asks to change the limits of agreement. Rebuild "
+  "any earlier script that used one level for both. For example, a 90% Bayesian interval after a 95% agreement report uses "
+  "bayesian_level <- 0.90 and agreement_level <- 0.95. Check that the explanation, printed interval labels and plot title "
+  "match the code before replying."),
+ "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
+ "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement.",
+ "In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.",
+)
 def send(value): print(json.dumps(value),flush=True)
 def finish(thread,text):
  send({'method':'item/agentMessage/delta','params':{'threadId':thread,'turnId':'turn','itemId':'answer','delta':text}})
@@ -41,18 +58,27 @@ for line in sys.stdin:
                  'agreement), the R code must also draw the Bland–Altman plot',
                  'Do not replace the plot or the limits with a sentence.',
                  'Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.',
-                 'If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.'):
+                 'If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.',
+                 *AGREEMENT_PLOT_RULES):
    assert phrase in instructions, phrase
-  # Windows' sentences for the paired Bayesian level (tests/Learning/WorksheetAnalysis.cs BayesianIntervalRules, 5.3.31), and
-  # its definition of the field a shared report's focused result may carry.
+  # Windows' sentences for the paired Bayesian level (tests/Learning/WorksheetAnalysis.cs BayesianIntervalRules, ReportMatchRule
+  # and DefinedPosteriorRules, 5.3.32: pull request 93 at b07435c5), and its definition of the field a shared report's focused
+  # result may carry.
   for phrase in ("Use the interval level the user explicitly requests.",
                  "use the confidence level of the mean difference from a permitted read of that result in this turn or from details the user supplied",
                  "If that result's level is unknown, ask which level to use instead of assuming 95%.",
-                 "For a new paired Bayesian analysis with no existing result to match, state and use 95% if the user gives no level.",
+                 "For a new paired Bayesian analysis with no existing result to match, say in the reply that 95% is used, and use it, if the user gives no level.",
                  "the equal-tailed credible interval for the mean has the same limits as the two-sided paired t confidence interval at the same level using the same complete pairs and subtraction order",
+                 "Otherwise state the equivalence conditionally.",
+                 "State the level of each interval. Quote figures only from a current permitted read, shared output or details the user supplied. Do not work out new figures yourself, such as an interval at a level the report does not show or a posterior probability; say that the R code prints them.",
                  "Claim a match to the report only when these conditions and its interval level are established from a current permitted read or details the user supplied. Otherwise state the equivalence conditionally.",
+                 "With n >= 2 and sd(d) > 0, under the stated normal model for paired differences with the reference prior p(mu, sigma) proportional to 1/sigma, the equal-tailed credible interval for the mean has the same limits",
+                 "If there are fewer than two complete pairs or the differences are constant, explain that this reference-prior posterior is undefined.",
                  "Do not infer its level from the agreement limits, a predictive interval, an earlier reply or current analysis settings.",
-                 "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits.") + ("In shared report results, pairedMeanConfidencePercent is the displayed confidence level of that result's mean difference, as a percentage.",):
+                 "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits.",
+                 "In shared report results, pairedMeanConfidencePercent is the displayed confidence level of that result's mean difference, as a percentage.",
+                 "pairedAgreementConfidencePercent is the displayed level of that result's ordinary limits of agreement, as a percentage.",
+                 "agreementRCodeNote is StatsDirect's guidance for R code that prints those limits. It does not request R code."):
    assert phrase in instructions, phrase
   assert params['sandbox']=='read-only' and params['environments']==[] and params['ephemeral']
   assert not {t['name'] for t in params['dynamicTools']}&{'statsdirect_run_analysis','statsdirect_open_analysis'}
@@ -86,10 +112,11 @@ for line in sys.stdin:
                "each within-pair difference against the mean of its pair, with lines for the mean difference and the "
                "ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a "
                "sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. "
-               "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same "
-               "complete paired differences in the same subtraction order and confidence is a proportion. If you "
-               "cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits "
-               "of agreement” and omit the in-plot legend. "
+               "Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same "
+               "complete paired differences in the same subtraction order and agreement_level is a proportion. If you "
+               "cannot determine the confidence level, read it from the report with statsdirect_read_report_results when "
+               "that tool is available, and ask for it only if the report does not show it. Title the plot “Mean "
+               "difference and [level]% limits of agreement” and omit the in-plot legend. "
                "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. "
                "In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.")
    omitted='For this question: the analysis in the report did not include agreement. Leave the Bland–Altman plot and the limits of agreement out of any R code unless the user asks for them.'
@@ -97,6 +124,14 @@ for line in sys.stdin:
    gives='limits of agreement' in report['focusedResult']['text'].lower()
    assert first.count(included)==(1 if gives else 0) and first.count(omitted)==(0 if gives else 1) and first.count(direction)==1, first
    assert gives, 'the fixture ran the paired t test with its agreement analysis'
+   # The displayed level of its limits of agreement follows, as on Windows (QuestionLines.ForSnapshot and ForResult): the
+   # focused result's own note, word for word, before any data line.
+   level=('For this result: the displayed ordinary limits of agreement are at 95%. If you provide R code that prints those '
+          'limits, set agreement_level <- 0.95 unless the user asks to change the limits of agreement. This note does not ask for R code.')
+   assert report['focusedResult']['pairedAgreementConfidencePercent']==95 and report['focusedResult']['agreementRCodeNote']==level, report['focusedResult']
+   assert first.count(level)==1 and first.count('For this result:')==1 and first.index(direction)<first.index(level), first
+   assert 'the workbook is shared' not in first or first.index(level)<first.index('For this question: the workbook is shared'), first
+   assert 'the user has allowed StatsDirect to read the report in front' not in first, 'only the worksheet AI Assist asks for a report to be allowed: '+first
    assert ('the workbook is shared, and its current selection can be read' in first)==any(d['kind']=='grid' for d in context['documents']), first
    assert report['chartCount']>0 and report['chartImagesIncluded'] is False
    assert len(context['documents'])==1 and context['documents'][0]['kind']=='report'

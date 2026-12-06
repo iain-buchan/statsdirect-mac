@@ -124,8 +124,14 @@ extension Viewer {
                   let messageID=body["messageID"] as? String, let blockIndex=body["blockIndex"] as? Int,
                   let lessonID=body["lessonID"] as? String, lessonID == doc.learningState?["lesson"] as? String else { return }
             do {
-                // The page's own text for the clicked block (learning-v1.1.6); a page that sends none goes by position, as before.
-                let code=try learningRScript(doc,messageID:messageID,lessonID:lessonID,blockIndex:blockIndex,shown:body["code"] as? String)
+                // The page's own text for the clicked block (learning-v1.1.6) and for the R blocks before it (learning-v1.1.13).
+                // A page that sends no text goes by position, as before; one that sends no `before`, by position and text.
+                // A `before` that is not a list of strings, or a `code` that is not a string, matches no block.
+                let before=body["before"] as? [String]
+                guard body["before"] == nil || before != nil, body["code"] == nil || body["code"] is String else {
+                    throw ConversationRScript.Failure(message:ConversationRScript.unmatchedNotice)
+                }
+                let code=try learningRScript(doc,messageID:messageID,lessonID:lessonID,blockIndex:blockIndex,shown:body["code"] as? String,before:before)
                 makeRScript(script:code,title:"Tutor example",saved:false,prepareAIScriptPackages:doc.learningRContexts[messageID] != nil)
                 status.stringValue="Review the source, earlier examples and suggested R code before choosing Run"
             } catch { learningScript(doc,"notice",error.localizedDescription) }
@@ -134,7 +140,7 @@ extension Viewer {
         default: learningScript(doc,"notice","StatsDirect does not understand the Learning page's request \"\(action)\". The Learning package and this StatsDirect may be out of step.")
         }
     }
-    func learningRScript(_ doc: Document,messageID: String,lessonID: String,blockIndex: Int,shown: String? = nil) throws -> String {
+    func learningRScript(_ doc: Document,messageID: String,lessonID: String,blockIndex: Int,shown: String? = nil,before: [String]? = nil) throws -> String {
         let rows=(doc.learningState?["conversation"] as? [[String:Any]] ?? []).filter{$0["lessonId"] as? String == lessonID || ($0["lessonId"] == nil && lessonID == "epidemiology")}
         let messages: [[String:String]]=rows.map { row in
             var result=["id":row["id"] as? String ?? "","role":row["role"] as? String ?? "","text":row["text"] as? String ?? ""]
@@ -145,7 +151,7 @@ extension Viewer {
         guard let index=messages.firstIndex(where:{$0["id"]==messageID}) else { throw ConversationRScript.Failure(message:"That conversation has changed. Select its R code again.") }
         var block=blockIndex
         if let shown {
-            block=ConversationRScript.findBlock(ConversationRScript.readBlocks(messages[index]["text"] ?? ""),position:blockIndex,shown:shown)
+            block=ConversationRScript.findBlock(ConversationRScript.readBlocks(messages[index]["text"] ?? ""),position:blockIndex,shown:shown,before:before)
             guard block>=0 else { throw ConversationRScript.Failure(message:ConversationRScript.unmatchedNotice) }
         }
         return try ConversationRScript.build(messages,messageIndex:index,blockIndex:block)

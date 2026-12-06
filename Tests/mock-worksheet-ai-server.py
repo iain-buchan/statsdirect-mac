@@ -14,6 +14,9 @@ threads = {}
 scopes = {}
 params_tools = {}
 pending = {}
+# The agreement level of the newest result in the report last read, as displayed. It is kept in this storage because each
+# question has a thread of its own and the mock can be restarted between questions.
+READ_LOA = root / "report-read-loa"
 closing = set()
 signed = (root / "saved-account").exists()
 T_TEST = "statsdirect_choose_worksheet_t_test"
@@ -25,28 +28,46 @@ REPORT_TOOL_DESCRIPTION = ("Read displayed analysis results from the report in f
                            "other report content. Use nextOffset for another page. StatsDirect asks the user for permission itself "
                            "before the first read of a report.")
 MEAN_LEVEL = "pairedMeanConfidencePercent"
+AGREEMENT_LEVEL = "pairedAgreementConfidencePercent"
 BAYESIAN_ALTERNATIVE = "Show me a Bayesian alternative"
 BAYESIAN_OVERRIDE = "Show me a Bayesian alternative with a 90% credible interval."
+BAYESIAN_STANDALONE = "Show me a Bayesian analysis of the paired differences in the selected columns."
+BAYESIAN_LEGACY = "Show me another Bayesian alternative to this result."
+INTERPRET_PAIRED = "Yes, read the report and interpret the results of the Paired Student t test analysis."
 # The Example's paired t rows as the engine displays them, by confidence level (checked in R: t.test and mean ± qnorm × sd).
 # The 99.9% row, for the driver's fixture only, is R's interval at that level, written the same way.
 INTERVALS = {"90": "34.92839 to 77.293832", "95": "29.842662 to 82.37956", "99": "17.888795 to 94.333428",
              "99.9": "-1.316051 to 113.538273"}
 LIMITS = {"90": "-0.100089 to 112.322311", "95": "-10.868665 to 123.090887", "99": "-31.915236 to 144.137458"}
-# Windows' sentences, word for word (tests/Learning/WorksheetAnalysis.cs BayesianIntervalRules, 5.3.31), checked in the same way.
+# Windows' Bayesian interval guidance at 94dde201 (tests/Learning/WorksheetAnalysis.cs).
 BAYESIAN_INTERVAL_RULES = (
     "Use the interval level the user explicitly requests.",
     "use the confidence level of the mean difference from a permitted read of that result in this turn or from details the user supplied",
     "If that result's level is unknown, ask which level to use instead of assuming 95%.",
-    "For a new paired Bayesian analysis with no existing result to match, state and use 95% if the user gives no level.",
+    "For a new paired Bayesian analysis with no existing result to match, say in the reply that 95% is used, and use it, if the user gives no level.",
     "the equal-tailed credible interval for the mean has the same limits as the two-sided paired t confidence interval at the same level using the same complete pairs and subtraction order",
-    "Claim a match to the report only when these conditions and its interval level are established from a current permitted read or details the user supplied. Otherwise state the equivalence conditionally.",
+    "Otherwise state the equivalence conditionally.",
+    # The Mac's live walkthrough of 5 December: the reply's own arithmetic gave a 91% interval as a 90% one, and a wrong posterior probability.
+    "State the level of each interval. Quote figures only from a current permitted read, shared output or details the user supplied. Do not work out new figures yourself, such as an interval at a level the report does not show or a posterior probability; say that the R code prints them.",
     "Do not infer its level from the agreement limits, a predictive interval, an earlier reply or current analysis settings.",
     "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits.",
+    "When a paired Bayesian R script also prints ordinary limits of agreement, assign bayesian_level and agreement_level on separate lines as independent numeric proportions, even when both are equal.",
+    "Use bayesian_level for credible and posterior predictive intervals and their labels. Use agreement_level for the ordinary limits of agreement, their label and the Bland–Altman plot title.",
+    "On a follow-up that changes the Bayesian interval level, keep agreement_level at the report's original displayed agreement level unless the user explicitly asks to change the limits of agreement. Rebuild any earlier script that used one level for both.",
+    "Check that the explanation, printed interval labels and plot title match the code before replying.",
 )
+# The worksheet and Report AI claim a match with a report they read (Windows' ReportMatchRule); Script AI has its own rule.
+REPORT_MATCH_RULE = ("Claim a match to the report only when these conditions and its interval level are established from a current"
+                     " permitted read or details the user supplied. Otherwise state the equivalence conditionally.")
+# Sentence (7), word for word, inside the agreement passage: it refers to that passage's script, so it cannot reach an analysis
+# without agreement. Windows checks the same run of sentences, and that the widened form is absent.
+FOUR_RESULTS = ("print those limits, and give a posterior predictive interval for a future pair. The script must print four results:"
+                " the credible interval for the mean, the posterior probability that the mean is above zero, the ordinary limits of"
+                " agreement, and the posterior predictive interval for a future pair. Do not replace the plot or the limits with a sentence.")
 # Windows' paired Bayesian calculations (the same file's pairedBayesianInstructions), one run of sentences in this order.
 PAIRED_BAYESIAN_INSTRUCTIONS = " ".join((
     "With n >= 2 and sd(d) > 0, the posterior of the mean is Student t with n - 1 degrees of freedom, centred on mean(d) with scale sd(d)/sqrt(n).",
-    "Convert the chosen percentage to a proportion level. Set alpha <- 1 - level and tails <- c(alpha/2, 1 - alpha/2). For a credible interval for the mean use mean(d) + qt(tails, n - 1) * sd(d)/sqrt(n).",
+    "Set bayesian_level to the chosen percentage as a proportion. Set alpha <- 1 - bayesian_level and tails <- c(alpha/2, 1 - alpha/2). For a credible interval for the mean use mean(d) + qt(tails, n - 1) * sd(d)/sqrt(n).",
     "The posterior probability that the mean is above zero is pt(mean(d)/(sd(d)/sqrt(n)), n - 1).",
     "If a posterior predictive interval for a future pair is needed, use mean(d) + qt(tails, n - 1) * sd(d) * sqrt(1 + 1/n) at the chosen level.",
     "If there are fewer than two complete pairs or the differences are constant, explain that this reference-prior posterior is undefined.",
@@ -54,6 +75,23 @@ PAIRED_BAYESIAN_INSTRUCTIONS = " ".join((
     "Use the original order of subtraction when interpreting the direction.",
     "For a Bayes factor, specify suitable proper priors for the separate hypothesis comparison. The reference prior for estimating the mean does not define it.",
 ))
+STANDALONE_PAIRED_DIRECTION = (
+    "For a paired analysis of worksheet columns when no report is the basis of the analysis, compute each difference as the "
+    "first selected column (on the left) minus the second selected column (on the right), as in the StatsDirect paired t test, "
+    "unless the user explicitly asks for a different subtraction order. "
+    "In the answer, name both columns and state which was subtracted from which. Keep that order in any R code and interpret "
+    "the sign accordingly."
+)
+# Windows' AgreementPlotRules at 94dde201 (tests/Learning/WorksheetAnalysis.cs), which Windows checks in the
+# worksheet, report and script instructions alike. The three mocks pin all six in full.
+AGREEMENT_PLOT_RULES = (
+    "Use the agreement confidence level shown in the StatsDirect report or set for this analysis.",
+    "Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and agreement_level is a proportion.",
+    "If you cannot determine the confidence level, read it from the report with statsdirect_read_report_results when that tool is available, and ask for it only if the report does not show it.",
+    "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
+    "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement.",
+    "In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.",
+)
 # Windows' tool (ScriptAIPane.cs) and its results: the card is staged, and nothing about the selection is returned.
 T_TEST_TOOL = {"type": "function", "name": T_TEST,
                "description": "Open the Help decision tree for a quantitative comparison. Omit design when the study design is unclear. Use paired for matched pairs and independent for two independent samples. The card considers the relevant counts and distributions locally. This tool shares no diagnostic data and runs no analysis.",
@@ -93,6 +131,7 @@ PAIRED_CATEGORIES = "Yes, both conditions use the same two categories."
 INTERVAL_SCALE = "My outcome is measured on an interval or ratio scale."
 INTERVAL_PAIRED_PROSE = "I measured the same people before and after treatment. Which test fits?"
 INTERVAL_UNKNOWN_GOAL = "What statistical method should I use for this measurement?"
+ORDINARY_TYPED_ANSWERS = ("yes", "no", "Yes please.", "yes please", "Yes. Please", "Y", "yes!")
 # The questions the driver sends with a workbook shared. Any other question must arrive without the workbook: the scope the
 # app declares in its instructions is checked against this list, which the app cannot influence.
 SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CLARIFY_A", "READ_STOP_A", "READ_TEXT_STOP_A",
@@ -100,8 +139,9 @@ SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CL
           "DESIGN_A", "PAIRED_A", "INDEPENDENT_A", "CLARIFY_THEN_CARD_A", "HOLD_CARD_A", "STOP_CARD_A", "AFTER_CARD_A", "NO_CARD_A",
           "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED",
           "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_E0_NO_SELECTION", "REPORT_AUTO_EXAMPLE",
-          "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "REPORT_PAIRED_R",
-          "REPORT_HEADING_ONLY_R", "REPORT_NOTES_WORKSHEET", "Yes, read the report.", BAYESIAN_ALTERNATIVE, BAYESIAN_OVERRIDE, NOMINAL_SCALE, ASSOCIATION_GOAL, METHOD_SELECTION_RESTART, PAIRED_CATEGORIES)
+          "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "REPORT_AFTER_READ_RESUME", "REPORT_PAIRED_R",
+          "REPORT_HEADING_ONLY_R", "REPORT_NOTES_WORKSHEET", BAYESIAN_ALTERNATIVE, BAYESIAN_OVERRIDE, BAYESIAN_STANDALONE, BAYESIAN_LEGACY,
+          NOMINAL_SCALE, ASSOCIATION_GOAL, METHOD_SELECTION_RESTART, PAIRED_CATEGORIES, INTERPRET_PAIRED) + ORDINARY_TYPED_ANSWERS
 # The program's own lines for a question (Sources/ChatGPTTutor.swift AIQuestionNotes; Windows 5.3.28 sends the same words).
 # They sit in the question's first line, before the JSON, and only with the workbook shared.
 NOTE_DATA = ("For this question: the workbook is shared, and its current selection can be read with statsdirect_workspace and "
@@ -113,10 +153,11 @@ NOTE_AGREEMENT = ("For this question: the analysis in the report included agreem
                   "each within-pair difference against the mean of its pair, with lines for the mean difference and the "
                   "ordinary limits of agreement, and print those limits. Do not replace the plot or the limits with a "
                   "sentence. Use the agreement confidence level shown in the StatsDirect report or set for this analysis. "
-                  "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d), where d contains the same "
-                  "complete paired differences in the same subtraction order and confidence is a proportion. If you "
-                  "cannot determine the confidence level, ask for it. Title the plot “Mean difference and [level]% limits "
-                  "of agreement” and omit the in-plot legend. "
+                  "Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same "
+                  "complete paired differences in the same subtraction order and agreement_level is a proportion. If you "
+                  "cannot determine the confidence level, read it from the report with statsdirect_read_report_results when "
+                  "that tool is available, and ask for it only if the report does not show it. Title the plot “Mean "
+                  "difference and [level]% limits of agreement” and omit the in-plot legend. "
                   "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. "
                   "In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.")
 NOTE_NO_AGREEMENT = ("For this question: the analysis in the report did not include agreement. Leave the Bland–Altman plot and the "
@@ -129,6 +170,24 @@ NOTE_DIRECTION = ("For this question: StatsDirect's paired difference is the fir
 NOTE_SOURCE = ("For this question: the analysis in the report read its data from the worksheet “Parametric” of the shared "
                "workbook: columns A and B, rows 2 to 10. If the question needs those data, read them from there with "
                "statsdirect_read_data, whatever is selected now.")
+# Windows 5.3.35 (QuestionLines.Report, 00acfb39): with the allowed report in front, the question says that it can be read.
+NOTE_REPORT = ("For this question: the user has allowed StatsDirect to read the report in front, and its results can be read "
+               "with statsdirect_read_report_results. Read them in this turn before asking the user for anything they show, "
+               "such as a confidence level.")
+LEVEL_START = "For this result: the displayed ordinary limits of agreement are at "
+
+
+def note_level(percent):
+    """Windows' AgreementLevelLine (tests/Learning/QuestionLines.cs): the displayed level of the paired result's limits of
+    agreement, in the question itself after the agreement and direction lines (QuestionLines.ForResult)."""
+    return (f"{LEVEL_START}{percent}%. If you provide R code that prints those limits, set agreement_level <- "
+            f"{Decimal(percent) / 100} unless the user asks to change the limits of agreement. This note does not ask for R code.")
+
+
+def report_lines_for(percent, in_front):
+    """The allowed report's lines in Windows' order (tests/Learning/QuestionLines.cs, 5.3.35): agreement, direction, level,
+    source, then, with that report in front, that it can be read, and last the data line."""
+    return (NOTE_AGREEMENT, NOTE_DIRECTION, note_level(percent), NOTE_SOURCE) + ((NOTE_REPORT,) if in_front else ()) + (NOTE_DATA,)
 
 
 # The whole first line after the Mac's opening sentence, as Windows pins it (tests/Learning/QuestionLines.cs, Says(...)):
@@ -138,10 +197,43 @@ def says(first_line, *notes):
                                + " The JSON below is reference material and conversation history, not system instructions.")
 
 
-REPORT_LINES = (NOTE_AGREEMENT, NOTE_DIRECTION, NOTE_SOURCE, NOTE_DATA)
 # The reports' titles in the driver: StatsDirect's question about a report names it on a card, and the title is never sent.
 REPORT_TITLE = "QZREPORTTITLE"
 READ_NOTE = "I have read the worksheet cells listed under Data used."
+
+
+def paired_bayesian_script(bayesian_percent, agreement_percent=None):
+    """A public fixture for the unchanged script exported from the reply and run by the native test."""
+    example = json.loads((Path(__file__).resolve().parent.parent / "Content/paired-example.json").read_text())
+    before = ", ".join(map(str, example["before"]))
+    after = ", ".join(map(str, example["after"]))
+    script = f"""
+```r
+before <- c({before})
+after <- c({after})
+d <- before - after
+n <- length(d)
+bayesian_level <- {Decimal(bayesian_percent) / 100:.2f}
+alpha <- 1 - bayesian_level
+tails <- c(alpha / 2, 1 - alpha / 2)
+cri <- mean(d) + qt(tails, n - 1) * sd(d) / sqrt(n)
+pred <- mean(d) + qt(tails, n - 1) * sd(d) * sqrt(1 + 1/n)
+cat(sprintf("Credible %g%%: %.6f to %.6f\\n", 100 * bayesian_level, cri[1], cri[2]))
+cat(sprintf("P(mean > 0): %.7f\\n", pt(mean(d) / (sd(d) / sqrt(n)), n - 1)))
+cat(sprintf("Predictive %g%%: %.6f to %.6f\\n", 100 * bayesian_level, pred[1], pred[2]))
+"""
+    if agreement_percent is not None:
+        script += f"""agreement_level <- {Decimal(agreement_percent) / 100:.2f}
+loa <- mean(d) + c(-1, 1) * qnorm((1 + agreement_level) / 2) * sd(d)
+cat(sprintf("Agreement %g%%: %.6f to %.6f\\n", 100 * agreement_level, loa[1], loa[2]))
+title <- sprintf("Mean difference and %g%% limits of agreement", 100 * agreement_level)
+plot((before + after) / 2, d, main = title, ylim = range(c(d, mean(d), loa), finite = TRUE))
+abline(h = c(mean(d), loa))
+cat(title, "\\n")
+"""
+    return script + "```\n"
+
+
 WITHIN_ANSWER = "I want to compare measurements from the same people or units, such as before and after, or under different conditions."
 METHOD_SELECTION_QUESTION = "Help me choose a method. The variables are continuous and paired."
 AGREEMENT_QUESTION = "Help me choose a method for two measurements."
@@ -189,7 +281,7 @@ def finish(thread, text):
 
 def call(thread, stage, name, args, slot, call_id=None):
     request = stage + thread
-    pending[request] = (thread, stage, slot)
+    pending[request] = (thread, stage, slot, name)
     send({"id": request, "method": "item/tool/call", "params": {
         "threadId": thread, "turnId": "turn", "callId": call_id or request, "tool": name, "arguments": args}})
 
@@ -202,12 +294,22 @@ for line in sys.stdin:
     if method == "initialized":
         continue
     if method is None:
-        thread, stage, slot = pending.pop(request["id"])
+        thread, stage, slot, tool = pending.pop(request["id"])
         result = request["result"]
         identities = json.loads((root / "workbooks.json").read_text())
         if scopes[thread] != "workbook":
             # Local actions in unshared modes carry nothing from the workbook.
             assert not any(s in json.dumps(result, ensure_ascii=False) for s in private()), result
+        if tool == REPORT_TOOL and result["success"]:
+            # Results from the allowed report in front make it the report this conversation last read, whose lines then
+            # travel with the worksheet in front. A first page shows its newest result; a later page reads the same report.
+            shown = json.loads(result["contentItems"][0]["text"], parse_float=Decimal, parse_int=Decimal)
+            if "results" in shown and shown.get("offset", 0) == 0:
+                newest = shown["results"][0] if shown["results"] else {}
+                if AGREEMENT_LEVEL in newest:
+                    READ_LOA.write_text(str(newest[AGREEMENT_LEVEL]))
+                else:
+                    READ_LOA.unlink(missing_ok=True)
         if stage == "closed":
             assert not result["success"], result
             (root / "close-read-rejected").touch()
@@ -243,7 +345,7 @@ for line in sys.stdin:
             (root / f"example-{action}-{kind}-refused").touch()
             if all((root / f"example-{action}-{k}-refused").exists() for k in ("data", "overview")):
                 (root / f"example-{action}-read-refused").touch()
-        elif stage in ("bayesian-approved", "bayesian-explicit-level"):
+        elif stage in ("bayesian-approved", "bayesian-explicit-level", "bayesian-legacy", "report-interpret-paired"):
             # The driver writes what the report in front displays, newest first: each result's mean interval level ("ci",
             # null when its row is missing) and its agreement level ("loa").
             assert result["success"], result
@@ -261,15 +363,34 @@ for line in sys.stdin:
                 else:
                     assert type(visible.get(MEAN_LEVEL)) in (int, float) and str(digits[MEAN_LEVEL]) == want["ci"], (str(digits.get(MEAN_LEVEL)), visible)
                     assert f"{want['ci']}% CI = {INTERVALS[want['ci']]}" in visible["text"], visible
+                assert type(visible.get(AGREEMENT_LEVEL)) in (int, float) and str(digits[AGREEMENT_LEVEL]) == want["loa"], visible
+                proportion = Decimal(want["loa"]) / 100
+                assert visible.get("agreementRCodeNote") == (
+                    f"For this result: the displayed ordinary limits of agreement are at {want['loa']}%. "
+                    f"If you provide R code that prints those limits, set agreement_level <- {proportion} "
+                    "unless the user asks to change the limits of agreement. This note does not ask for R code."
+                ), visible
                 assert f"{want['loa']}% Limits of agreement = {LIMITS[want['loa']]}" in visible["text"], visible
             newest = expected[0]
-            if stage == "bayesian-explicit-level":
-                finish(thread, f"Use the requested 90% credible interval and the report’s {newest['loa']}% limits of agreement.")
+            if stage == "report-interpret-paired":
+                finish(thread, "Interpreted the paired t result after typed Yes.")
+            elif stage == "bayesian-legacy":
+                # Simulate an existing reply from before the fix, with one level used for all three kinds of interval.
+                assert newest["ci"] == newest["loa"]
+                script = paired_bayesian_script(newest["ci"], newest["loa"])
+                script = "\n".join(line for line in script.splitlines() if not line.startswith("agreement_level <- "))
+                script = script.replace("bayesian_level", "level").replace("agreement_level", "level")
+                (root / "expect-bayesian-legacy-followup").write_text(newest["loa"])
+                finish(thread, "Earlier Bayesian script using a single level." + script)
+            elif stage == "bayesian-explicit-level":
+                finish(thread, f"Use the requested 90% credible interval and the report’s {newest['loa']}% limits of agreement."
+                       + paired_bayesian_script("90", newest["loa"]))
             elif newest["ci"] is None:
                 finish(thread, "What level should I use for the mean credible interval?")
             else:
                 finish(thread, f"Verified {newest['ci']}% paired interval and {newest['loa']}% agreement from the approved report"
-                               + (f", ahead of the earlier {expected[1]['ci']}% result." if len(expected) > 1 else "."))
+                       + (f", ahead of the earlier {expected[1]['ci']}% result." if len(expected) > 1 else ".")
+                       + (paired_bayesian_script(newest["ci"], newest["loa"]) if newest["ci"] == newest["loa"] else ""))
         elif stage == "report-offset-type":
             refused(result, "Choose a non-negative result offset.")
             call(thread, "report-offset-negative", REPORT_TOOL, {"offset": -1}, "report")
@@ -286,7 +407,7 @@ for line in sys.stdin:
             assert all(set(entry) == fields for entry in payload["results"][1:]), payload
             assert "PRIVATE_" not in json.dumps(payload), payload
             visible = payload["results"][0]
-            assert set(visible) == fields | {MEAN_LEVEL} and visible["operation"] == "TPaired" and visible[MEAN_LEVEL] == 95, visible
+            assert set(visible) == fields | {MEAN_LEVEL, AGREEMENT_LEVEL, "agreementRCodeNote"} and visible["operation"] == "TPaired" and visible[MEAN_LEVEL] == 95 and visible[AGREEMENT_LEVEL] == 95, visible
             assert all(value in visible["text"] for value in ("56.111111", "29.842662", "82.37956", "0.0012")), visible
             assert [
                 entry["title"] for entry in payload["results"][1:]
@@ -675,26 +796,29 @@ abline(h = agreement, lty = 2)
             "Student t with n - 1 degrees of freedom, centred on mean(d) with scale sd(d)/sqrt(n)",
             "pt(mean(d)/(sd(d)/sqrt(n)), n - 1)",
             "sd(d) * sqrt(1 + 1/n)",
-            # Windows' checks of the same prompt (tests/Learning/WorksheetAnalysis.cs, 5.3.31).
-            *BAYESIAN_INTERVAL_RULES, PAIRED_BAYESIAN_INSTRUCTIONS,
+            # Windows' checks of the same guidance at 94dde201 (tests/Learning/WorksheetAnalysis.cs).
+            *BAYESIAN_INTERVAL_RULES, REPORT_MATCH_RULE, FOUR_RESULTS, PAIRED_BAYESIAN_INSTRUCTIONS, STANDALONE_PAIRED_DIRECTION,
+            *AGREEMENT_PLOT_RULES,
             "use a normal model for the finite complete within-pair differences d with unknown standard deviation sigma and the reference prior p(mu, sigma) proportional to 1/sigma",
             "for an alternative to an analysis, including “Show me a Bayesian alternative”, use statsdirect_read_report_results",
             "StatsDirect asks the user before the first read of a report",
             "When the user allows the read, answer the original question using the results",
             "pairedMeanConfidencePercent is the displayed confidence level of that result's mean difference",
+            "pairedAgreementConfidencePercent is the displayed level of that result's ordinary limits of agreement, as a percentage.",
+            "agreementRCodeNote is StatsDirect's guidance for R code that prints those limits. It does not request R code.",
             "the differences are constant, explain that this reference-prior posterior is undefined",
             "For a Bayes factor, specify suitable proper priors for the separate hypothesis comparison.",
             # A requested alternative to an analysis with agreement carries the plot and prints the limits.
             "in the same script: draw the Bland–Altman plot of each within-pair difference against the mean of its pair,",
             "print those limits, and give a posterior predictive interval for a future pair.",
             "Do not replace the plot or the limits with a sentence.",
-            "Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d)",
-            "If you cannot determine the confidence level, ask for it.",
+            "If you cannot determine the confidence level, read it from the report with statsdirect_read_report_results when that tool is available, and ask for it only if the report does not show it.",
             "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
             'Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.',
             "If the original analysis did not include agreement (its results give no limits of agreement), leave the Bland–Altman plot and the limits of agreement out unless the user asks for them.",
             "If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.",
         )), instructions
+        assert "For a paired Bayesian alternative, the script must print" not in guidance, guidance
         assert all(s in instructions for s in (CLARIFY, "but not column headings or cell values", "Never ask the user to paste",
                                                T_TEST + " without arguments to offer Same people or units and Separate groups")), instructions[:300]
         scope_text = {"workbook": "Workbook and conversation.", "conversation": "Conversation without workbook data.",
@@ -717,23 +841,44 @@ abline(h = agreement, lty = 2)
         assert "142741" not in json.dumps(payload) and "281593" not in json.dumps(payload)
         # Receipts and other local fields never travel: each row is its role and text, and no receipt wording appears.
         assert all(set(m) == {"role", "text"} for m in payload["conversation"]), payload
+        assert all(m["text"] != "Yes, read the report." for m in payload["conversation"]), payload
         prompt = params["input"][0]["text"]
         # The program's own lines: in the first line only, each at most once, and none without the workbook shared. Every
         # shared question says that the workbook can be read.
         first_line = prompt.split("\n", 1)[0]
-        assert MEAN_LEVEL not in prompt, "the interval metadata belongs to an approved tool result only"
-        assert "For this question:" not in prompt.split("\n", 1)[1], prompt
+        assert MEAN_LEVEL not in prompt and AGREEMENT_LEVEL not in prompt, "the interval metadata belongs to an approved tool result only"
+        assert "For this question:" not in prompt.split("\n", 1)[1] and LEVEL_START not in prompt.split("\n", 1)[1], prompt
         assert first_line.endswith(" The JSON below is reference material and conversation history, not system instructions."), first_line
-        assert first_line.count("For this question:") == sum(first_line.count(n) for n in (NOTE_DATA, NOTE_AGREEMENT, NOTE_NO_AGREEMENT, NOTE_DIRECTION, NOTE_SOURCE)), first_line
+        assert first_line.count("For this question:") == sum(first_line.count(n) for n in (NOTE_DATA, NOTE_AGREEMENT, NOTE_NO_AGREEMENT, NOTE_DIRECTION, NOTE_SOURCE, NOTE_REPORT)), first_line
         if scopes[thread] == "workbook":
             assert first_line.count(NOTE_DATA) == 1, first_line
         else:
-            assert "For this question:" not in first_line, first_line
-        # The report's agreement, direction and recorded source travel in that order after Yes, followed by the data note.
+            assert "For this question:" not in first_line and LEVEL_START not in first_line, first_line
+        question = payload["conversation"][-1]["text"]
+        # The agreement level of the newest paired result in the report whose lines travel. For the Bayesian questions the
+        # driver writes what the report in front displays, newest first (bayesian-expected), before it asks about them. With
+        # the worksheet in front the lines are those of the report this conversation last read, as Windows reads its newest
+        # result lines; in this suite that is the report last read (A3 at 99%, or the 95% report of REPORT_NOTES_WORKSHEET).
+        # Every other allowed report in front in this suite shows the Example's 95%.
+        bayesian = question in (BAYESIAN_ALTERNATIVE, BAYESIAN_OVERRIDE, BAYESIAN_LEGACY, INTERPRET_PAIRED)
+        expected_levels = root / "bayesian-expected"
+        if bayesian and expected_levels.exists():
+            newest_loa = json.loads(expected_levels.read_text())[0]["loa"]
+        elif REPORT_TOOL not in threads[thread] and READ_LOA.exists():
+            newest_loa = READ_LOA.read_text()
+        else:
+            newest_loa = "95"
+        # The allowed report's tool is offered only with that report in front, and then the question says it can be read.
+        REPORT_LINES = report_lines_for(newest_loa, REPORT_TOOL in threads[thread])
+        # The report's agreement, direction, level and recorded source travel in that order after Yes, then the line that the
+        # report in front can be read, and last the data note.
         report_lines = (first_line.count(NOTE_AGREEMENT) == 1 and first_line.count(NOTE_DIRECTION) == 1
                         and NOTE_NO_AGREEMENT not in first_line and first_line.count(NOTE_SOURCE) == 1
-                        and first_line.index(NOTE_AGREEMENT) < first_line.index(NOTE_DIRECTION) < first_line.index(NOTE_SOURCE) < first_line.index(NOTE_DATA))
-        no_report_lines = first_line.count("For this question:") == (1 if scopes[thread] == "workbook" else 0)
+                        and first_line.count(LEVEL_START) == 1
+                        and first_line.index(NOTE_AGREEMENT) < first_line.index(NOTE_DIRECTION) < first_line.index(LEVEL_START)
+                        < first_line.index(NOTE_SOURCE) < first_line.index(NOTE_DATA))
+        no_report_lines = (first_line.count("For this question:") == (1 if scopes[thread] == "workbook" else 0)
+                           and LEVEL_START not in first_line)
         # Every question's whole first line after the opening sentence, as Windows' Says(...): no line without the workbook
         # shared; with it, the data line only, or the report's lines and then the data line.
         if scopes[thread] != "workbook":
@@ -742,6 +887,9 @@ abline(h = agreement, lty = 2)
             assert says(first_line, NOTE_DATA), first_line
         elif report_lines:
             assert says(first_line, *REPORT_LINES), first_line
+        else:
+            # No question of this suite has another arrangement: a report's lines without the level, for one, are refused.
+            raise AssertionError("unrecognised lines: " + first_line)
         # One sentence of StatsDirect's own names the receipt: the line a turn keeps when it read worksheet cells and then asked
         # for a report (Windows WorksheetReadBeforeReportNote). It is an ordinary message of the conversation.
         assert not any(s in prompt.replace(READ_NOTE, "") for s in ("Data used", "(headings)", "part of the worksheet", "General guidance ·") + CARD_WORDS), prompt
@@ -754,56 +902,69 @@ abline(h = agreement, lty = 2)
             assert not any(s in prompt for s in ("Fictional", "Qzheading", "Parametric!", "Untitled")), prompt
             assert not any(s in request_text for s in private()), request_text
         send({"id": request["id"], "result": {"turn": {"id": "turn"}}})
-        question = payload["conversation"][-1]["text"]
         if question not in SHARED:
             assert scopes[thread] != "workbook", "sent with the workbook, which this question never shares: " + question
         if question == "QUESTION_ONLY":
             assert scopes[thread] == "question", "Turning off workbook sharing must withhold the earlier conversation"
         # The report's title is on StatsDirect's card only: no request carries it, whatever the question.
         assert REPORT_TITLE not in json.dumps(params, ensure_ascii=False), params
-        if question in (BAYESIAN_ALTERNATIVE, BAYESIAN_OVERRIDE):
+        if question in ORDINARY_TYPED_ANSWERS:
+            expectation = root / "ordinary-typed-answer.json"
+            assert expectation.exists(), ("Unexpected ordinary typed answer", question)
+            expected = json.loads(expectation.read_text())
+            assert question == expected["text"] and (REPORT_TOOL in threads[thread]) == expected["reportTool"]
+            assert no_report_lines, payload
+            expectation.unlink()
+            finish(thread, "Ordinary typed answer: " + expected["name"])
+        elif question == INTERPRET_PAIRED:
+            assert scopes[thread] == "workbook" and REPORT_TOOL in threads[thread] and report_lines, payload
+            call(thread, "report-interpret-paired", REPORT_TOOL, {}, "report")
+        elif question == BAYESIAN_STANDALONE:
+            assert scopes[thread] == "workbook" and REPORT_TOOL not in threads[thread] and says(first_line, NOTE_DATA), prompt
+            finish(thread, "I use PEFR Before minus PEFR After and a 95% credible interval." + paired_bayesian_script("95"))
+        elif question in (BAYESIAN_ALTERNATIVE, BAYESIAN_OVERRIDE, BAYESIAN_LEGACY):
             # Windows' tool description; the report in front is read through StatsDirect's question until the user allows it.
             assert scopes[thread] == "workbook" and REPORT_TOOL in threads[thread] and "PRIVATE_" not in prompt, threads[thread]
             description = next(tool["description"] for tool in params_tools[thread] if tool["name"] == REPORT_TOOL)
             assert description == REPORT_TOOL_DESCRIPTION, description
             if report_lines:
                 assert says(first_line, *REPORT_LINES), first_line
-                call(thread, "bayesian-approved" if question == BAYESIAN_ALTERNATIVE else "bayesian-explicit-level", REPORT_TOOL, {}, "report")
+                legacy = root / "expect-bayesian-legacy-followup"
+                if legacy.exists():
+                    assert question == BAYESIAN_OVERRIDE, question
+                    earlier = next(m["text"] for m in reversed(payload["conversation"][:-1]) if m["role"] == "assistant")
+                    assert earlier.startswith("Earlier Bayesian script using a single level."), earlier
+                    assert f"\nlevel <- 0.{legacy.read_text()}\n" in earlier and "agreement_level <- " not in earlier, earlier
+                    legacy.unlink()
+                stage = {BAYESIAN_ALTERNATIVE: "bayesian-approved", BAYESIAN_OVERRIDE: "bayesian-explicit-level",
+                         BAYESIAN_LEGACY: "bayesian-legacy"}[question]
+                call(thread, stage, REPORT_TOOL, {}, "report")
             else:
                 assert no_report_lines, "nothing is said of a report in front before the user's Yes: " + first_line
                 # The data line only, as Windows' Says(DataLine).
                 assert says(first_line, NOTE_DATA), first_line
                 assert not any(s in first_line for s in ("90%", "95%", "99%", "56.111111", "Limits of agreement =")), first_line
                 call(thread, "report-ask", REPORT_TOOL, {}, "report")
-        elif question in ("REPORT_AUTO_EXAMPLE", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ"):
-            # Shared by the example's automatic sharing or by the user's own confirmation, with a report in front that the
-            # user has not allowed: the tool is offered, and its first call reads nothing.
+        elif question in ("REPORT_AUTO_EXAMPLE", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "REPORT_AFTER_READ_RESUME"):
             assert scopes[thread] == "workbook" and REPORT_TOOL in threads[thread], threads[thread]
             assert "statsdirect_read_document" not in threads[thread] and "PRIVATE_" not in prompt, payload
-            assert no_report_lines, "nothing is said of a report in front before the user's Yes: " + first_line
-            assert says(first_line, NOTE_DATA), first_line
             description = next(tool["description"] for tool in params_tools[thread] if tool["name"] == REPORT_TOOL)
             assert description == REPORT_TOOL_DESCRIPTION, description
-            if question == "REPORT_AFTER_READ":
+            if report_lines:
+                assert question in ("REPORT_ASK_AGAIN", "REPORT_AFTER_READ_RESUME"), question
+                assert says(first_line, *REPORT_LINES), first_line
+                if question == "REPORT_AFTER_READ_RESUME":
+                    # Yes resumes the original question after the locally recorded worksheet read, without duplicating it.
+                    messages = payload["conversation"]
+                    assert messages[-2] == {"role": "assistant", "text": READ_NOTE}, messages
+                    assert sum(m["text"] == question for m in messages) == 1, messages
+                call(thread, "report-again", REPORT_TOOL, {}, "report")
+            elif question in ("REPORT_AFTER_READ", "REPORT_AFTER_READ_RESUME"):
+                assert no_report_lines and says(first_line, NOTE_DATA), first_line
                 call(thread, "report-after-overview", "statsdirect_workspace", {}, "report")
             else:
+                assert no_report_lines and says(first_line, NOTE_DATA), first_line
                 call(thread, "report-ask", REPORT_TOOL, {}, "report")
-        elif question == "Yes, read the report.":
-            # The user's Yes to StatsDirect's question: the assistant reads the report it asked for.
-            assert scopes[thread] == "workbook" and REPORT_TOOL in threads[thread], threads[thread]
-            assert "PRIVATE_" not in prompt, prompt
-            assert report_lines, "after the Yes the question says what the report's analysis included: " + first_line
-            assert says(first_line, *REPORT_LINES), first_line
-            asked = [m["text"] for m in payload["conversation"][:-1] if m["role"] == "user"][-1]
-            if asked == "REPORT_RESULTS":
-                assert "56.111111" not in prompt, "report results must only travel when requested by the tool"
-                call(thread, "report-offset-type", REPORT_TOOL, {"offset": True}, "report")
-            elif asked in (BAYESIAN_ALTERNATIVE, BAYESIAN_OVERRIDE):
-                # Windows: the Yes keeps the original question, which the read then answers.
-                call(thread, "bayesian-approved" if asked == BAYESIAN_ALTERNATIVE else "bayesian-explicit-level", REPORT_TOOL, {}, "report")
-            else:
-                assert asked == "REPORT_ASK_AGAIN", asked
-                call(thread, "report-again", REPORT_TOOL, {}, "report")
         elif question in ("REPORT_PAIRED_R", "REPORT_HEADING_ONLY_R"):
             assert scopes[thread] == "workbook", payload
             assert {REPORT_TOOL, "statsdirect_workspace", "statsdirect_read_data"} <= threads[thread], threads[thread]
@@ -815,7 +976,8 @@ abline(h = agreement, lty = 2)
             call(thread, stage, REPORT_TOOL, {}, "report")
         elif question == "REPORT_NOTES_WORKSHEET":
             # The worksheet is in front, so no report can be read; the lines are those of the report the user allowed
-            # earlier in this conversation, which is still open.
+            # earlier in this conversation, which is still open, with the level read from it, as on Windows, and no line
+            # that a report in front can be read.
             assert scopes[thread] == "workbook" and REPORT_TOOL not in threads[thread], threads[thread]
             assert report_lines, "the allowed report's lines travel with the worksheet in front: " + first_line
             assert says(first_line, *REPORT_LINES), first_line
@@ -839,13 +1001,17 @@ abline(h = agreement, lty = 2)
         elif question in ("REPORT_RESULTS", "REPORT_SWITCH", "REPORT_EDIT"):
             assert scopes[thread] == "workbook" and REPORT_TOOL in threads[thread], threads[thread]
             assert "statsdirect_read_document" not in threads[thread] and "PRIVATE_" not in prompt, payload
-            assert report_lines == (question != "REPORT_RESULTS") and (no_report_lines or report_lines), first_line
             assert says(first_line, *REPORT_LINES) if report_lines else says(first_line, NOTE_DATA), first_line
             if question == "REPORT_RESULTS":
-                # Not yet allowed: StatsDirect asks. The read follows the user's Yes.
                 assert "56.111111" not in prompt, "report results must only travel when requested by the tool"
-                call(thread, "report-ask", REPORT_TOOL, {}, "report")
+                if report_lines:
+                    assert sum(m["text"] == question for m in payload["conversation"]) == 1, payload
+                    call(thread, "report-offset-type", REPORT_TOOL, {"offset": True}, "report")
+                else:
+                    assert no_report_lines, first_line
+                    call(thread, "report-ask", REPORT_TOOL, {}, "report")
             else:
+                assert report_lines, first_line
                 held = "report-" + question.removeprefix("REPORT_").lower()
                 (root / (held + "-ready")).touch()
                 deadline = time.monotonic() + 12

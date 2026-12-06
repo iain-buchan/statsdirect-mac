@@ -23,7 +23,7 @@ import CryptoKit
         rejects { try fixture.verify(file) } // Matching checksum is insufficient: it must also be an Apple-trusted R installer.
         try Data().write(to: file); rejects { try fixture.verifyChecksum(file) }
         try Data(repeating: 0, count: 101).write(to: file); rejects { try fixture.verifyChecksum(file) }
-        for url in ["http://cran.r-project.org/bin/macosx/sonoma-arm64/base/R-4.6.1-arm64.pkg", "https://example.org/R.pkg", package.url.absoluteString + "?other=1", "https://cran.r-project.org/bin/macosx/R-4.6.0-arm64.pkg"] {
+        for url in ["http://cran.r-project.org/bin/macosx/sonoma-arm64/base/R-4.6.2-arm64.pkg", "https://example.org/R.pkg", package.url.absoluteString + "?other=1", "https://cran.r-project.org/bin/macosx/R-4.6.0-arm64.pkg"] {
             precondition(!package.permits(URL(string: url)))
         }
         for status in [302, 404, 500] {
@@ -31,7 +31,7 @@ import CryptoKit
         }
         rejects { try package.validate(HTTPURLResponse(url: URL(string: "https://example.org/R.pkg")!, statusCode: 200, httpVersion: nil, headerFields: nil)!) }
         rejects { try package.validate(HTTPURLResponse(url: package.url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Length": "999999999"])!) }
-        try package.validate(HTTPURLResponse(url: package.url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Length": "105066342"])!)
+        try package.validate(HTTPURLResponse(url: package.url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Length": "104731180"])!)
         print("PASS runtime detection, failed probes, pinned URL, HTTP failures, size, checksum and unsigned-file rejection")
 
         if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "--fetch" {

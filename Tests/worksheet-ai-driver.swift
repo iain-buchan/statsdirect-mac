@@ -963,6 +963,21 @@ import WebKit
             return request["method"] as? String == "turn/start" || request["result"] != nil
         }
     }
+    func sendOrdinaryAnswer(_ answer: String, _ name: String, offersReport: Bool = false) async throws {
+        let before = dataTraffic().count
+        let expected = storage.appendingPathComponent("ordinary-typed-answer.json")
+        try JSONSerialization.data(withJSONObject: ["text": answer.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                    "name": name, "reportTool": offersReport])
+            .write(to: expected, options: .atomic)
+        pane.input.string = answer
+        pane.send()
+        try await wait("The typed answer did not reach ordinary chat: " + name) {
+            guard !pane.isBusy, pane.clarification == nil, pane.offer == nil,
+                  !FileManager.default.fileExists(atPath: expected.path) else { return false }
+            return (await text(pane)).contains("Ordinary typed answer: " + name)
+        }
+        try check(dataTraffic().count == before + 1, name + ": ordinary chat sends one question and reads nothing")
+    }
     func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
     }
@@ -1200,6 +1215,9 @@ extension WorksheetAIHarness {
         let intervals = ["90": "34.92839 to 77.293832", "95": "29.842662 to 82.37956", "99": "17.888795 to 94.333428",
                          "99.9": "-1.316051 to 113.538273"]
         let limits = ["90": "-0.100089 to 112.322311", "95": "-10.868665 to 123.090887", "99": "-31.915236 to 144.137458"]
+        let expectedCredible = ["90": "34.928390 to 77.293832", "95": "29.842662 to 82.379560", "99": "17.888795 to 94.333428"]
+        let expectedPrediction = ["90": "-10.874534 to 123.096756", "95": "-26.957017 to 139.179240",
+                                  "99": "-64.758466 to 176.980689"]
         func level(_ percent: String) {
             defaults.set(["use-default-ci": true, "default-ci": percent, "selectGroupsByIdentifier": false], forKey: "analysisDefaults")
         }
@@ -1234,19 +1252,27 @@ extension WorksheetAIHarness {
             try await awaitReportCard(report, what)
             let requests = dataTraffic().dropFirst(sent).joined(separator: "\n")
             let results = Array(intervals.values) + Array(limits.values) + ["56.111111"]
-            try check((await assistantRows()) == replies && !requests.contains(report.title) && !requests.contains("pairedMeanConfidencePercent")
+            try check((await assistantRows()) == replies && !requests.contains(report.title)
+                      && !requests.contains("pairedMeanConfidencePercent") && !requests.contains("pairedAgreementConfidencePercent")
                       && !results.contains(where: requests.contains)
                       && !requests.contains("included agreement") && !requests.contains("did not include agreement"),
                       what + ": StatsDirect asks before any result or its confidence level is sent")
         }
-        func refuse(_ what: String) async throws {
+        func refuse(_ what: String, typed: String? = nil) async throws {
             let quiet = dataTraffic(), replies = await assistantRows()
-            try answerReport("no")
+            if let typed {
+                send(typed)
+            } else {
+                try answerReport("no")
+            }
             try await wait("No was not answered on this Mac: " + what) {
                 guard !pane.isBusy, pane.clarification == nil, (await assistantRows()) == replies + 1 else { return false }
                 return (await text(pane)).contains(WorksheetAIPane.reportNotReadReply)
             }
             try check(dataTraffic() == quiet, what + ": No sends neither the report nor a request")
+            if typed != nil {
+                try check(pane.input.string.isEmpty, what + ": the reply field clears")
+            }
         }
         func answered(_ reply: String, _ what: String) async throws {
             try await wait("The mock did not answer: " + what) {
@@ -1255,41 +1281,200 @@ extension WorksheetAIHarness {
             }
             try check(true, what)
         }
+        func runSuggestion(bayesian: String, agreement: String? = nil, for destination: Document) async throws {
+            let before = viewer.documents.count
+            guard let web = pane.transcript.web else { throw ChatGPTTutor.Failure(message: "The conversation web view is unavailable") }
+            try await wait("The newest Bayesian reply did not offer its R script") {
+                (try? await web.evaluateJavaScript("""
+                    !!document.querySelector('article.assistant:last-of-type details[data-r-block] [data-code=r]')
+                    """)) as? Bool == true
+            }
+            _ = try await web.evaluateJavaScript("""
+                (() => {
+                    const block = document.querySelector('article.assistant:last-of-type details[data-r-block]');
+                    block.open = true; block.querySelector('[data-code=r]').click();
+                    return true;
+                })()
+                """)
+            try await wait("Open in R did not present the Bayesian script") {
+                guard let doc = viewer.active, let console = doc.rConsolePane else { return false }
+                return viewer.documents.count == before + 1 && console.session.state == "ready" && !doc.web.isLoading
+            }
+            let review = viewer.active!
+            fixtures.append(review)
+            let console = review.rConsolePane!
+            let source = console.sourceText
+            let lines = source.components(separatedBy: "\n")
+            let expectedAgreement = agreement.map { lines.contains("agreement_level <- 0.\($0)") }
+                ?? !lines.contains { $0.hasPrefix("agreement_level") }
+            let expectedRun = agreement.map { "\(bayesian)% Bayesian and \($0)% agreement intervals and chart" }
+                ?? "\(bayesian)% Bayesian intervals without an agreement chart"
+            try check(lines.contains("bayesian_level <- 0.\(bayesian)") && expectedAgreement && !console.hasWorkspace,
+                      "the reviewed script sets the levels for \(expectedRun)")
+            try await wait("The reviewed Bayesian script did not offer Run") {
+                (try? await review.web.evaluateJavaScript("""
+                    !!window.StatsDirectRConsole && !!document.querySelector('#run:not(:disabled)')
+                    """)) as? Bool == true
+            }
+            _ = try await review.web.evaluateJavaScript("""
+                window.StatsDirectRConsole.setMode('script');
+                document.getElementById('run').click();
+                """)
+            var output = [
+                "Credible \(bayesian)%: \(expectedCredible[bayesian]!)",
+                "P(mean > 0): 0.9994222",
+                "Predictive \(bayesian)%: \(expectedPrediction[bayesian]!)"
+            ]
+            if let agreement {
+                output.append("Agreement \(agreement)%: \(limits[agreement]!)")
+                output.append("Mean difference and \(agreement)% limits of agreement")
+            }
+            let expectedPlot = agreement == nil ? "!document.querySelector('figure.plot')" : """
+                Array.from(document.querySelectorAll('figure.plot img')).some(image => image.complete && image.naturalWidth > 0)
+                """
+            try await wait("R did not return \(expectedRun)") {
+                guard console.session.state == "ready", console.hasWorkspace, output.allSatisfy(console.outputText.contains),
+                      !console.outputText.contains("Error") else { return false }
+                if agreement == nil, console.outputText.contains("Agreement ") { return false }
+                return (try? await review.web.evaluateJavaScript(expectedPlot)) as? Bool == true
+            }
+            try check(console.sourceText == source, "R ran the unchanged script with \(expectedRun)")
+            viewer.remove(review)
+            viewer.tabs.selectTabViewItem(destination.item)
+            try await wait("The document did not return in front for the same conversation") {
+                viewer.active === destination && pane.workbookID == workbook.id && !pane.isBusy
+            }
+        }
+        func reviseBayesianLevel(_ report: Document, original: String) async throws {
+            let replies = await assistantRows()
+            send(override)
+            try await answered("Use the requested 90% credible interval and the report’s \(original)% limits of agreement.",
+                               "the 90% follow-up keeps the approved report’s \(original)% agreement level without a new permission question")
+            let after = await assistantRows()
+            try check(after == replies + 1, "the 90% question gets one new reply in the same conversation")
+            try await runSuggestion(bayesian: "90", agreement: original, for: report)
+        }
+        func followUp(_ report: Document, original: String) async throws {
+            try await runSuggestion(bayesian: original, agreement: original, for: report)
+            try await reviseBayesianLevel(report, original: original)
+            send("Show me another Bayesian alternative to this result.")
+            try await answered("Earlier Bayesian script using a single level.",
+                               "the mock provides a legacy \(original)% answer with one level for all intervals")
+            try await reviseBayesianLevel(report, original: original)
+        }
+
+        func runGuidedPairedAgreement(into destination: Document) async throws {
+            // The new report opens in front; the question about the selection is asked with the worksheet in front again.
+            viewer.tabs.selectTabViewItem(workbook.item)
+            try await select(workbook, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+            try await wait("The worksheet was not in front for the card") { viewer.active === workbook }
+            send("FIXTURE_PAIRED_A")
+            _ = try await waitCard("paired-interval", ["Local check found 9 complete pairs."], "The card did not check the Example's nine pairs")
+            try click("normal")
+            _ = try await offered("Paired Student t test")
+            let opened = viewer.documents.count
+            pane.continueAnalysis()
+            try await wait("Continue did not open the paired t test") {
+                viewer.documents.count == opened + 1 && viewer.active?.kind == "operation" && viewer.active?.operationName == "TPaired"
+            }
+            let operation = viewer.active!
+            fixtures.append(operation)
+            try await runPairedAgreement(operation, into: destination, entries: 1)
+            let interpret = "May I read the report “\(destination.title)” and interpret the results?"
+            try await wait("StatsDirect did not offer to interpret the paired t test: card \(String(describing: pane.clarification?.card.question))") {
+                pane.clarification?.card.reportID == destination.id && pane.clarification?.card.question == interpret && viewer.active === destination
+            }
+        }
+
+        // W4: the selected worksheet columns start a standalone 95% analysis even with a 99% report default.
+        level("99")
+        try await select(workbook, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+        try await wait("The Example worksheet was not in front for W4") { viewer.active === workbook }
+        send("Show me a Bayesian analysis of the paired differences in the selected columns.")
+        try await answered("I use PEFR Before minus PEFR After and a 95% credible interval.",
+                           "W4: the standalone answer names both columns in left-minus-right order and uses 95%")
+        try await runSuggestion(bayesian: "95", for: workbook)
+        for answer in ["yes", "no"] {
+            try await sendOrdinaryAnswer(answer, "no card, typed " + answer)
+        }
 
         // A3 exactly: a 99% paired t with agreement, run from AI Assist's card through Continue; StatsDirect's offer to
         // interpret it is showing and not taken, and the question is typed instead. The live reply read the selection and gave a
         // 95% interval (walkthrough of 5 December 2026).
-        level("99")
         let a3 = report("A3")
-        // The new report opens in front; the question about the selection is asked with the worksheet in front again.
-        viewer.tabs.selectTabViewItem(workbook.item)
-        try await select(workbook, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
-        try await wait("The worksheet was not in front for the card") { viewer.active === workbook }
-        send("FIXTURE_PAIRED_A")
-        _ = try await waitCard("paired-interval", ["Local check found 9 complete pairs."], "The card did not check the Example's nine pairs")
-        try click("normal")
-        _ = try await offered("Paired Student t test")
-        let opened = viewer.documents.count
-        pane.continueAnalysis()
-        try await wait("Continue did not open the paired t test") {
-            viewer.documents.count == opened + 1 && viewer.active?.kind == "operation" && viewer.active?.operationName == "TPaired"
-        }
-        let a3Run = viewer.active!
-        fixtures.append(a3Run)
-        try await runPairedAgreement(a3Run, into: a3, entries: 1)
-        let interpret = "May I read the report “\(a3.title)” and interpret the results?"
-        try await wait("StatsDirect did not offer to interpret the 99% paired t test: card \(String(describing: pane.clarification?.card.question))") {
-            pane.clarification?.card.reportID == a3.id && pane.clarification?.card.question == interpret && viewer.active === a3
-        }
+        try await runGuidedPairedAgreement(into: a3)
         try await shows(a3, ["99% CI = " + intervals["99"]!, "99% Limits of agreement = " + limits["99"]!])
         try expect([("99", "99")])
         try await ask(question, a3, "A3: the question typed while the offer to interpret the 99% result shows")
-        try await refuse("A3")
+        for nearMiss in ["Yes please.", "yes please", "Yes. Please", " Y ", "yes!"] {
+            try await sendOrdinaryAnswer(nearMiss, "report card, typed " + nearMiss.trimmingCharacters(in: .whitespaces),
+                                         offersReport: true)
+            try await ask(question, a3, "A3 after ordinary chat, still unapproved")
+        }
+        for answer in ["yes", "no"] {
+            viewer.tabs.selectTabViewItem(workbook.item)
+            try await wait("The worksheet did not return in front") { viewer.active === workbook }
+            pane.prepareAnalysis("TPaired")
+            try await wait("The analysis offer did not cover the report card") {
+                pane.offer != nil && pane.clarification?.card.reportID == a3.id && pane.guidance.isHidden
+            }
+            // Try the permission-changing Yes with its report in front. No is tried with the worksheet in front.
+            if answer == "yes" { viewer.tabs.selectTabViewItem(a3.item) }
+            try await wait("The offer did not keep the report card hidden") {
+                viewer.active === (answer == "yes" ? a3 : workbook) && pane.offer != nil
+                    && pane.clarification?.card.reportID == a3.id && pane.guidance.isHidden
+            }
+            try await sendOrdinaryAnswer(answer, "hidden report card, typed " + answer, offersReport: answer == "yes")
+            try check(!(await text(pane)).contains(WorksheetAIPane.reportNotReadReply),
+                      "typing " + answer + " under an analysis offer adds no local report refusal")
+            viewer.tabs.selectTabViewItem(a3.item)
+            try await wait("The unapproved report was not in front") { viewer.active === a3 }
+            try await ask(question, a3, "A3 after the hidden-card test, still unapproved")
+        }
+        try await refuse("A3, typed No with full stops", typed: " \t nO..\n")
         try await ask(question, a3, "A3 asked again")
-        try answerReport("yes")
+        let permission = pane.guidanceToken
+        // Stop the mock process to model a pane with no account and a report card already in view.
+        viewer.chatGPTTutor.shutdown()
+        let whileDisconnected = dataTraffic()
+        send(" YES. ")
+        try await wait("Typed Yes without an account did not keep its draft and permission card") {
+            viewer.chatGPTTutor.account == nil && !pane.isBusy && pane.guidanceToken == permission
+                && pane.clarification?.card.reportID == a3.id && pane.input.string == " YES. "
+                && label("worksheet-ai-notice") == "Choose Use my ChatGPT first."
+        }
+        try check(dataTraffic() == whileDisconnected, "typed Yes without an account keeps the card and draft and sends nothing")
+        try await viewer.chatGPTTutor.refreshAccount()
+        try check(viewer.chatGPTTutor.account != nil && pane.input.string == " YES. ",
+                  "the mock account reconnects and the approval draft is still ready")
+        let sent = dataTraffic().count
+        pane.send()
+        try check(pane.clarification == nil && pane.input.string.isEmpty && pane.isBusy,
+                  "the retained typed Yes retires the permission card and clears the reply field when it can send")
+        send("YeS..")
+        try check(pane.input.string == "YeS..", "a second typed Yes while replying stays in the reply field")
         try await answered("Verified 99% paired interval and 99% agreement from the approved report.",
-                           "A3: after Yes the read 99% result gives its level, 99, to the original question")
+                           "A3: typed YES. resumes the original question with the approved 99% result")
+        let traffic = dataTraffic().dropFirst(sent)
+        let starts = traffic.filter {
+            let request = (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+            return request?["method"] as? String == "turn/start"
+        }
+        try check(starts.count == 1, "two successive typed Yes answers start only one reply")
+        let transcript = await text(pane)
+        try check(transcript.contains("Yes, read the report.") && !transcript.contains("YES.") && !transcript.contains("YeS..")
+                    && !traffic.contains(where: { $0.contains("YES.") || $0.contains("YeS..") }),
+                  "the typed words are neither sent nor shown in the conversation, which uses the button's acknowledgement")
         try check(!requestLines().joined(separator: "\n").contains(a3.title), "A3: no request carries the report's title")
+        try await followUp(a3, original: "99")
+
+        let interpretation = report("Interpretation")
+        try await runGuidedPairedAgreement(into: interpretation)
+        try expect([("99", "99")])
+        send("yes")
+        try await answered("Interpreted the paired t result after typed Yes.",
+                           "typed Yes on the interpretation offer sends its interpretation request and reads the approved result")
+        try check(pane.input.string.isEmpty, "accepting the interpretation offer clears the reply field")
 
         // The other levels, each in a report of its own not yet allowed: No sends nothing; Yes gives the result's own level.
         var reports: [String: Document] = [:]
@@ -1301,11 +1486,29 @@ extension WorksheetAIHarness {
             try await shows(made, ["\(percent)% CI = " + intervals[percent]!, "\(percent)% Limits of agreement = " + limits[percent]!])
             try expect([(percent, percent)])
             try await ask(question, made, "the \(percent)% report")
-            try await refuse("the \(percent)% report")
+            try await refuse("the \(percent)% report", typed: percent == "90" ? "no" : nil)
             try await ask(question, made, "the \(percent)% report asked again")
+            if percent == "95", let result = made.reportEntries?.last {
+                for typed in [true, false] {
+                    let quiet = dataTraffic()
+                    viewer.updateReportText(made, id: result.id, html: result.body + "<p>Test revision</p>", refresh: true)
+                    if typed { send("yes") }
+                    else { try answerReport("yes") }
+                    try await wait("The changed report’s old permission card did not retire") {
+                        !pane.isBusy && pane.clarification == nil
+                            && label("worksheet-ai-notice") == "The report or its sharing changed. Bring the report to the front and send your question again."
+                    }
+                    try check(pane.input.string.isEmpty && dataTraffic() == quiet,
+                              "\(typed ? "typed" : "clicked") Yes for an earlier report revision sends no request or report")
+                    viewer.updateReportText(made, id: result.id, html: nil, refresh: true)
+                    try await shows(made, ["95% CI = " + intervals["95"]!])
+                    try await ask(question, made, "the 95% report after the stale Yes")
+                }
+            }
             try answerReport("yes")
             try await answered("Verified \(percent)% paired interval and \(percent)% agreement from the approved report.",
                                "after Yes the read \(percent)% result gives its level, \(percent)")
+            if percent == "95" { try await followUp(made, original: percent) }
         }
 
         // A re-run at 99% in the allowed 95% report: each result gives its own level, the newer first; no question is asked.
@@ -1359,6 +1562,14 @@ extension WorksheetAIHarness {
         try answerReport("yes")
         try await answered("What level should I use for the mean credible interval?",
                            "a read result with no mean interval row has no level, despite its 99% record and the 99% setting")
+
+        // A report is drawn again whenever a result is added to it, and StatsDirect's offer to interpret the new result can
+        // be answered in that moment: the level is waited for, not lost.
+        viewer.renderReport(limitsOnly)
+        let drawing = limitsOnly.web.isLoading
+        let whileDrawing = await AIQuestionNotes.forReport(limitsOnly, viewer: viewer, workbook: workbook)
+        try check(drawing && whileDrawing.contains(AIQuestionNotes.agreementLevel(NSDecimalNumber(string: "99"))),
+                  "a question sent while the allowed report is being drawn again still carries the displayed level of its limits of agreement")
     }
 
     func reportResults(_ previous: Document, pairedROnly: Bool = false) async throws {
@@ -1522,7 +1733,7 @@ extension WorksheetAIHarness {
         try await awaitReply("Read the front report results only. The mean difference was 56.111111.")
         try check((await text(pane)).contains("Yes, read the report.") && pane.clarification == nil
                   && !requestLines().joined(separator: "\n").contains("QZREPORTTITLE"),
-                  "Yes sends “Yes, read the report.” and worksheet AI then reads the current native result and earlier visible results only, with bounded pages; the report's title is still not sent")
+                  "Yes stays visible locally and sends the original question, then worksheet AI reads the permitted results with bounded pages without sending the report title")
 
         // As in the live no-selection failure, the front report is about Parametric, while the live grid is now showing
         // Agreement with no cells selected. The source note must still point the provider to Parametric A2:B10.
@@ -1673,11 +1884,12 @@ extension WorksheetAIHarness {
         try check(pane.share.state == .on && pane.confirm.state == .on, "the confirmation was cleared and given again")
         viewer.tabs.selectTabViewItem(report.item)
         try await waitForReport(report, entries: 6)
-        try await asksFirst("REPORT_ASK_AGAIN", report, "after the confirmation was cleared and given again")
+        start("REPORT_AFTER_READ_RESUME")
+        try await awaitReportCard(report, "after confirmation was cleared and the new question read worksheet cells")
         var repliesBeforeYes = await assistantRows()
         try answerReport("yes")
         try await awaitNewReply("Read the report again after asking again.", after: repliesBeforeYes)
-        try check(true, "Yes after asking again lets the assistant read the report")
+        try check(true, "Yes resumes the exact question after its Data used receipt without duplicating it")
 
         viewer.tabs.selectTabViewItem(workbook.item)
         try await wait("The original worksheet did not return") { pane.workbookID == workbook.id && viewer.active === workbook }
@@ -1837,11 +2049,68 @@ extension WorksheetAIHarness {
         return (first, second)
     }
 
+    /// Copy and Open in R use only the block this pane reads in the saved reply (HOST-CONTRACT.md, Code blocks). A click that
+    /// does not carry the code before the block, or one on a block the page shows with other code, copies or opens nothing
+    /// and says so.
+    func unmatchedSuggestedCode() async throws {
+        let web: WKWebView = pane.transcript.web, tabs = viewer.documents.count, block = "document.querySelector('details[data-r-block]')"
+        guard let messageID = try await web.evaluateJavaScript("\(block).closest('[data-message-id]').dataset.messageId") as? String,
+              let code = try await web.evaluateJavaScript("\(block).querySelector('code').textContent") as? String,
+              let generation = pane.conversationGeneration else { throw ChatGPTTutor.Failure(message: "No Suggested R code to click") }
+        // Posted as the page posts Open in R on the reply's first R block, with a `before` that has an entry too many, then
+        // with one that is not a list.
+        for before in [[code] as Any, NSNull()] {
+            let click: [String: Any] = ["action": "openR", "generation": generation, "messageID": messageID, "blockIndex": 0, "before": before, "code": code]
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: click), as: UTF8.self)
+            pane.showNotice("")
+            _ = try await web.evaluateJavaScript("window.webkit.messageHandlers.statsDirectAI.postMessage(\(json)); true")
+            try await wait("Open in R with `before` \(before) did not say it could not match the block") {
+                label("worksheet-ai-notice") == ConversationRScript.unmatchedNotice
+            }
+            try await Task.sleep(nanoseconds: 300_000_000)
+            try check(viewer.documents.count == tabs,
+                      "Open in R on Suggested R code whose `before` is \(before is NSNull ? "not a list" : "not the R code before it") opens nothing and says so")
+        }
+        let board = NSPasteboard.general
+        let saved = board.pasteboardItems?.map { item in
+            item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) { $0[$1] = item.data(forType: $1) }
+        } ?? []
+        defer {
+            board.clearContents()
+            board.writeObjects(saved.map { data in let item = NSPasteboardItem(); for (type, value) in data { item.setData(value, forType: type) }; return item })
+        }
+        board.clearContents(); board.setString("unchanged", forType: .string)
+        pane.showNotice("")
+        // The page shows the block with a line that the saved reply does not have.
+        func clickChanged(_ button: String) -> String {
+            """
+            (()=>{const b=\(block),c=b.querySelector('code');b.open=true;
+            if(!c.textContent.endsWith('changed_on_the_page <- TRUE'))c.textContent+='\\nchanged_on_the_page <- TRUE';
+            b.querySelector('[data-code=\(button)]').click();return true})()
+            """
+        }
+        _ = try await web.evaluateJavaScript(clickChanged("copy"))
+        try await wait("Copy on a block the pane cannot match did not say so") { label("worksheet-ai-notice") == ConversationRScript.unmatchedNotice }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let copyLabel = try await web.evaluateJavaScript("\(block).querySelector('[data-code=copy]').textContent") as? String
+        try check(board.string(forType: .string) == "unchanged" && copyLabel == "Copy",
+                  "Copy on Suggested R code the pane cannot match copies nothing, says so, and the page does not say Copied")
+        pane.showNotice("")
+        _ = try await web.evaluateJavaScript(clickChanged("r"))
+        try await wait("Open in R on a block the pane cannot match did not say so") { label("worksheet-ai-notice") == ConversationRScript.unmatchedNotice }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try check(viewer.documents.count == tabs, "Open in R on Suggested R code the pane cannot match opens nothing and says so")
+        _ = try await web.callAsyncJavaScript("document.querySelector('details[data-r-block] code').textContent = code; return true",
+                                              arguments: ["code": code], in: nil, contentWorld: .page)
+        pane.showNotice("")
+    }
+
     func methodPicker(_ first: Document, _ second: Document) async throws {
         let folded = try await pane.transcript.web.evaluateJavaScript("!!document.querySelector('details[data-r-block]:not([open])')") as? Bool
         try check(folded == true, "suggested R code is collapsed in the worksheet reply")
         try check(button("Open in R") == nil,
                   "the pane has no Open in R button below the conversation: R code is opened from Suggested R code, as on Windows")
+        try await unmatchedSuggestedCode()
         _ = try await pane.transcript.web.evaluateJavaScript("""
             document.querySelector('details[data-r-block]').open = true;
             document.querySelector('[data-code=r]').click();
@@ -2622,6 +2891,14 @@ extension WorksheetAIHarness {
                   "typing Interval or ratio after the paired goal checks nine pairs locally and consumes the reply")
 
         try await restartUnshared()
+        try await clickInlineClarification("worksheet-ai-help-choose")
+        try await clickInlineClarification("worksheet-ai-choice-within", dimension: "goal")
+        try await wait("The scale card was not ready for an ordinary answer") {
+            pane.clarification?.card.dimension == "scale" && pane.guidanceFingerprint != nil
+        }
+        try await sendOrdinaryAnswer("yes", "measurement-scale card, typed yes")
+
+        try await restartUnshared()
         try await select(example, "selectCells({x:0,y:0,width:1,height:1,stack:[1,2,3,4].map(x => ({x, y:0, width:1, height:1}))})",
                          "Selection: Parametric!A1,B1,C1,D1,…")
         try await clickInlineClarification("worksheet-ai-help-choose")
@@ -2629,6 +2906,7 @@ extension WorksheetAIHarness {
         try await wait("The scale card was not drawn for the five-area selection") {
             pane.clarification?.card.dimension == "scale" && pane.guidanceFingerprint != nil
         }
+        let readyToCheck = dataTraffic()
         let drawn = pane.guidanceToken
         // A change to the fifth area leaves the caption unchanged. The live fingerprint still has to reject the answer.
         try await grid(example, "statsDirectGrid.selectCells({x:0,y:0,width:1,height:1,stack:[1,2,3,5].map(x => ({x, y:0, width:1, height:1}))})")
@@ -2638,7 +2916,7 @@ extension WorksheetAIHarness {
         try await wait("The stale typed reply did not refresh the scale card") {
             pane.guidanceToken != drawn && pane.clarification?.card.dimension == "scale" && pane.guidanceFingerprint != nil
         }
-        try check(pane.input.string == "Interval/ratio" && pane.distribution == nil && !pane.isBusy && dataTraffic() == quiet,
+        try check(pane.input.string == "Interval/ratio" && pane.distribution == nil && !pane.isBusy && dataTraffic() == readyToCheck,
                   "a stale typed scale answer is refused without losing the draft or sending it")
         let stale = pane.guidanceToken
         try await select(example, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
@@ -2647,7 +2925,7 @@ extension WorksheetAIHarness {
         }
         pane.send()
         try await expectPaired()
-        try check(pane.input.string.isEmpty && dataTraffic() == quiet,
+        try check(pane.input.string.isEmpty && dataTraffic() == readyToCheck,
                   "the retained Interval/ratio reply uses the refreshed selection locally")
 
         try await restartUnshared()

@@ -9,6 +9,23 @@ signed=False
 threads={}
 pending={}
 sequence=0
+# Pin the shared agreement plot and separate Bayesian interval wording used by the worksheet, report and script prompts.
+AGREEMENT_PLOT_RULES=(
+ "Use the agreement confidence level shown in the StatsDirect report or set for this analysis.",
+ "Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d), where d contains the same complete paired differences in the same subtraction order and agreement_level is a proportion.",
+ "If you cannot determine the confidence level, read it from the report with statsdirect_read_report_results when that tool is available, and ask for it only if the report does not show it.",
+ ("When a paired Bayesian R script also prints ordinary limits of agreement, assign bayesian_level and agreement_level "
+  "on separate lines as independent numeric proportions, even when both are equal. Use bayesian_level for credible and "
+  "posterior predictive intervals and their labels. Use agreement_level for the ordinary limits of agreement, their label "
+  "and the Bland–Altman plot title. On a follow-up that changes the Bayesian interval level, keep agreement_level at the "
+  "report's original displayed agreement level unless the user explicitly asks to change the limits of agreement. Rebuild "
+  "any earlier script that used one level for both. For example, a 90% Bayesian interval after a 95% agreement report uses "
+  "bayesian_level <- 0.90 and agreement_level <- 0.95. Check that the explanation, printed interval labels and plot title "
+  "match the code before replying."),
+ "Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.",
+ "Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement.",
+ "In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.",
+)
 def send(value): print(json.dumps(value),flush=True)
 def notify(method,params): send({'method':method,'params':params})
 def finish(thread,text):
@@ -41,22 +58,31 @@ for line in sys.stdin:
                  'Do not replace the plot or the limits with a sentence.',
                  'If agreement is relevant to the request and you cannot tell whether the original analysis included it, ask whether to include it.',
                  'Use the agreement confidence level shown in the StatsDirect report or set for this analysis.',
-                 'Compute the ordinary limits as mean(d) ± qnorm((1 + confidence)/2) × sd(d)',
+                 'Compute the ordinary limits as mean(d) ± qnorm((1 + agreement_level)/2) × sd(d)',
                  'Title the plot “Mean difference and [level]% limits of agreement” and omit the in-plot legend.',
-                 'Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.'):
+                 'Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement. In base R, pass ylim = range(c(d, mean(d), loa), finite = TRUE) to plot(), where loa contains the two limits.',
+                 *AGREEMENT_PLOT_RULES):
    assert phrase in instructions, phrase
-  # Windows' sentences for the paired Bayesian level (tests/Learning/WorksheetAnalysis.cs BayesianIntervalRules, 5.3.31), and
-  # where Script AI finds the original level. No result it is sent carries pairedMeanConfidencePercent, and its text does not name it.
+  # Windows' sentences for the paired Bayesian level (tests/Learning/WorksheetAnalysis.cs BayesianIntervalRules, ScriptMatchRule
+  # and DefinedPosteriorRules, 5.3.32: pull request 93 at b07435c5), and where Script AI finds the original level. No result it
+  # is sent carries pairedMeanConfidencePercent, and its text does not name it. Script AI works from a script and its output,
+  # so it claims a match with the original result, never with a report.
   for phrase in ("Use the interval level the user explicitly requests.",
                  "use the confidence level of the mean difference from a permitted read of that result in this turn or from details the user supplied",
                  "If that result's level is unknown, ask which level to use instead of assuming 95%.",
-                 "For a new paired Bayesian analysis with no existing result to match, state and use 95% if the user gives no level.",
+                 "For a new paired Bayesian analysis with no existing result to match, say in the reply that 95% is used, and use it, if the user gives no level.",
                  "the equal-tailed credible interval for the mean has the same limits as the two-sided paired t confidence interval at the same level using the same complete pairs and subtraction order",
-                 "Claim a match to the report only when these conditions and its interval level are established from a current permitted read or details the user supplied. Otherwise state the equivalence conditionally.",
+                 "Otherwise state the equivalence conditionally.",
+                 "State the level of each interval. Quote figures only from a current permitted read, shared output or details the user supplied. Do not work out new figures yourself, such as an interval at a level the report does not show or a posterior probability; say that the R code prints them.",
+                 "Claim a match to the original result only when these conditions and its interval level are established from its shared output or script, a current permitted read or details the user supplied. Otherwise state the equivalence conditionally.",
+                 "With n >= 2 and sd(d) > 0, under the stated normal model for paired differences with the reference prior p(mu, sigma) proportional to 1/sigma, the equal-tailed credible interval for the mean has the same limits",
+                 "If there are fewer than two complete pairs or the differences are constant, explain that this reference-prior posterior is undefined.",
+                 "A t.test call without conf.level uses R's default level of 0.95.",
                  "Do not infer its level from the agreement limits, a predictive interval, an earlier reply or current analysis settings.",
                  "Use the original analysis's level for the ordinary limits of agreement unless the user asks to change those limits.") + ("Identify the original paired t level from its shared output, or from the shared script's conf.level if the relevant call and its level are clear.",):
    assert phrase in instructions, phrase
   assert 'pairedMeanConfidencePercent' not in instructions
+  assert 'Claim a match to the report' not in instructions
   names=[t['name'] for t in params['dynamicTools']];assert not set(names)&{'statsdirect_run_analysis','statsdirect_open_analysis'}
   sequence+=1;thread='script-'+str(sequence);threads[thread]=params;result={'thread':{'id':thread},'model':'script-fixture'}
  elif method=='turn/start':
@@ -67,6 +93,8 @@ for line in sys.stdin:
   # The program's own lines for the question (Sources/ChatGPTTutor.swift AIQuestionNotes) are in its first line, never in the JSON.
   first=params['input'][0]['text'].split('\n',1)[0]
   assert 'For this question:' not in params['input'][0]['text'].split('\n',1)[1]
+  # No report is shared in this suite, so no result's level line is sent.
+  assert 'For this result:' not in params['input'][0]['text'], first
   shared_script=context.get('currentScript',{}).get('script','')+'\n'+context.get('currentScript',{}).get('output','')
   # A shared script with no paired analysis and no agreement in it gets no line about agreement; a shared workbook gets its line.
   if not any(w in shared_script.lower() for w in ('paired','agreement','altman')):assert 'the analysis in the script' not in first, first

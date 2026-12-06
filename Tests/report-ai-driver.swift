@@ -195,6 +195,14 @@ import Darwin
         let both=ScriptAIContext(viewer:v,script:nil,workbook:workbook,report:report,active:{true})
         let data=try await both.call("statsdirect_read_data",["documentId":workbook.id,"columns":[0],"firstRow":2,"lastRow":2])
         try check((data["rCode"] as? String)?.contains("column_0") == true,"separately approved workbook data is available with exact R bindings")
+        // With the workbook shared too, the lines keep Windows' order (QUESTION_LINES_REPORT_AND_WORKBOOK): agreement,
+        // direction, level, the source when the record names the shared workbook, then the data line.
+        _=try await both.context()
+        let bothNotes=both.questionNotes
+        try check(bothNotes.count>=4 && bothNotes[0]==AIQuestionNotes.reportAgreementIncluded && bothNotes[1]==AIQuestionNotes.pairedDirectionAbove
+                  && bothNotes[2]==AIQuestionNotes.agreementLevel(NSDecimalNumber(string:"95")) && bothNotes.last==AIQuestionNotes.dataAvailable
+                  && bothNotes.dropFirst(3).dropLast().allSatisfy{$0.hasPrefix("For this question: the analysis in the report read its data from")},
+                  "with the workbook shared too, the question's lines are in Windows' order: agreement, direction, level, any source, data")
         ai.input.string="Keep my report question"
         v.tabs.selectTabViewItem(unrelatedScript.item)
         try check(ai.scriptID==unrelatedScript.id && ai.shareScript.title.contains("script") && ai.conversations[unrelatedScript.id]?.messages.isEmpty==true,"script conversations stay separate from report conversations")
@@ -267,22 +275,61 @@ import Darwin
         let large=v.appendReport(ReportEntry(id:"large",title:"Long report",operation:"",body:"<p>"+String(repeating:"Large report text ",count:3000)+"</p>",record:nil));try await ready(large)
         let bounded=try await ScriptAIContext(viewer:v,script:nil,workbook:nil,report:large,active:{true}).call("statsdirect_read_document",["documentId":large.id])
         try check((bounded["text"] as? String)?.count==18000 && bounded["truncated"] as? Bool==true,"large reports return explicit bounded excerpts")
-        // Windows' check of the snapshot (tests/Learning/QuestionLines.cs, 5.3.31): the focused paired result's own mean interval
-        // level, read from its displayed text: 99 beside 95% agreement, then 95 once the focus moves to another paired result.
-        // A 99.9% result checks the value as the app writes it, a decimal: 99.9, not 99.900000000000006.
+        func agreementLevel(_ text: String, operation: String = "TPaired", truncated: Bool = false) -> String? {
+            AIQuestionNotes.pairedAgreementConfidencePercent(operation:operation,displayed:text,truncated:truncated)?.stringValue
+        }
+        let agreementRow = "95% Limits of agreement = -10.868665 to 123.090887"
+        try check(agreementLevel("99% CI = 17.888795 to 94.333428\n" + agreementRow) == "95"
+                  && agreementLevel("99,9% Limits of agreement = −1,2E-02 to 2,5") == "99.9"
+                  && agreementLevel("95% Limits of agreement = 2 to 2 (no plot: the differences do not vary)") == "95",
+                  "the exact agreement row supplies its own level, including decimal levels and constant differences")
+        try check(agreementLevel(agreementRow, operation:"Agreement") == nil
+                  && agreementLevel(agreementRow, truncated:true) == nil,
+                  "only a complete displayed paired t result can supply an agreement level")
+        for rejected in [
+            "95% CI = 29.842662 to 82.37956",
+            "95% Posterior predictive interval = -26.957017 to 139.179240",
+            "Limits of agreement = -1 to 2",
+            "0% Limits of agreement = -1 to 2",
+            "100% Limits of agreement = -1 to 2",
+            "95% Limits of agreement = -1 to 2e999",
+            "95% Limits of agreement = NaN to 2",
+            "95% Limits of agreement = -1 to",
+            "95% Limits of agreement = -1 to\n2",
+            "Example: " + agreementRow,
+            agreementRow + " (example only)",
+            agreementRow + "\n99% Limits of agreement = -31.915236 to 144.137458",
+        ] {
+            try check(agreementLevel(rejected) == nil, "the agreement parser refuses " + rejected.debugDescription)
+        }
+
+        // The focused result supplies its own displayed levels, independently. A 99.9% level is sent as a decimal.
         let levels=v.makeReport();try await ready(levels)
         v.appendReport(ReportEntry(id:"level-99",title:"Paired Student t test",operation:"TPaired",body:"<p>Mean of differences = 56.111111 (n = 9)</p><p>99% CI = 17.888795 to 94.333428</p><p>95% Limits of agreement = -10.868665 to 123.090887</p>",record:nil),to:levels)
         v.appendReport(ReportEntry(id:"level-95",title:"Paired Student t test",operation:"TPaired",body:"<p>Mean of differences = 56.111111 (n = 9)</p><p>95% CI = 29.842662 to 82.37956</p>",record:nil),to:levels)
         v.appendReport(ReportEntry(id:"level-999",title:"Paired Student t test",operation:"TPaired",body:"<p>Mean of differences = 56.111111 (n = 9)</p><p>99.9% CI = -1.316051 to 113.538273</p>",record:nil),to:levels)
         try await wait("the three paired results") { (try? await levels.web.evaluateJavaScript("!!document.getElementById('result-level-99')&&!!document.getElementById('result-level-95')&&!!document.getElementById('result-level-999')")) as? Bool == true }
-        func focusedLevel(_ id:String) async throws -> String {
+        func resultLevels(_ result:[String:Any]) throws -> String {
+            let values = ["agreement":result["pairedAgreementConfidencePercent"] ?? NSNull(),
+                          "mean":result["pairedMeanConfidencePercent"] ?? NSNull()]
+            return String(decoding:try JSONSerialization.data(withJSONObject:values,options:[.sortedKeys]),as:UTF8.self)
+        }
+        func focusedLevels(_ id:String) async throws -> String {
             let shot=try await ScriptAIContext(viewer:v,script:nil,workbook:nil,report:levels,reportResultID:id,active:{true}).call("statsdirect_read_document",["documentId":levels.id])
             guard let focus=shot["focusedResult"] as? [String:Any], focus["id"] as? String==id else { return "another result in focus" }
-            return String(decoding:try JSONSerialization.data(withJSONObject:["level":focus["pairedMeanConfidencePercent"] ?? NSNull()]),as:UTF8.self)
+            return try resultLevels(focus)
         }
-        let level99=try await focusedLevel("level-99"), level95=try await focusedLevel("level-95"), level999=try await focusedLevel("level-999")
-        try check(level99=="{\"level\":99}" && level95=="{\"level\":95}","the report snapshot gives the focused paired result's own mean interval level, 99 beside 95% agreement, then 95 (\(level99), \(level95))")
-        try check(level999=="{\"level\":99.9}","the report snapshot writes a 99.9% level as the decimal 99.9 (\(level999))")
+        let level99=try await focusedLevels("level-99"), level95=try await focusedLevels("level-95"), level999=try await focusedLevels("level-999")
+        try check(level99 == #"{"agreement":95,"mean":99}"# && level95 == #"{"agreement":null,"mean":95}"#,
+                  "the report snapshot sends the focused result's own mean and agreement levels (\(level99), \(level95))")
+        try check(level999 == #"{"agreement":null,"mean":99.9}"#,"the report snapshot writes a 99.9% level as the decimal 99.9 (\(level999))")
+        let page = try await ReportAIContext.analysisResults(viewer:v,document:levels,offset:0)
+        let results = page["results"] as? [[String:Any]] ?? []
+        let pagedLevels = try results.map(resultLevels)
+        try check(pagedLevels == [level999, level95, level99],"each paged result sends only its own mean and agreement levels")
+        let agreementNote = "For this result: the displayed ordinary limits of agreement are at 95%. If you provide R code that prints those limits, set agreement_level <- 0.95 unless the user asks to change the limits of agreement. This note does not ask for R code."
+        try check(results.map { $0["agreementRCodeNote"] as? String } == [nil, nil, agreementNote],
+                  "the R assignment is attached only to the result displaying that agreement level")
         let empty=v.makeReport();try await ready(empty);ai.open(empty)
         try check(ai.shareScript.title=="Share this report" && ai.conversations[empty.id]?.messages.isEmpty==true,"empty reports can open an independent methods conversation")
     }

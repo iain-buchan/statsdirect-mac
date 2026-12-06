@@ -119,8 +119,8 @@ struct RInstallPackage {
 
     static func current() throws -> Self {
         #if arch(arm64)
-        let package = Self(version: "4.6.1", url: URL(string: "https://cran.r-project.org/bin/macosx/sonoma-arm64/base/R-4.6.1-arm64.pkg")!,
-                           sha256: "67f6eea4ced4ce48f0a0d4fa3a1cac43d1859a05a88993ee3dff7c52e7edbc4b", minimumOS: 14, maximumBytes: 150 * 1024 * 1024)
+        let package = Self(version: "4.6.2", url: URL(string: "https://cran.r-project.org/bin/macosx/sonoma-arm64/base/R-4.6.2-arm64.pkg")!,
+                           sha256: "a678b4db1fcd71b1b1cc58edcfa4a8d36ee012a02659dde9eab9366e93571157", minimumOS: 14, maximumBytes: 150 * 1024 * 1024)
         guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= package.minimumOS else {
             throw failure("This R installer requires macOS \(package.minimumOS) or later.")
         }

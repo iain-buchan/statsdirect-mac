@@ -53,7 +53,7 @@ import Cocoa
         guard let package else { status.stringValue="AI setup information is missing. Install the latest StatsDirect build."; retry.isHidden=true; return }
         let token=generation
         retry.isHidden=true; cancel.title="Cancel"; progress.isHidden=false; progress.isIndeterminate=true; progress.startAnimation(nil)
-        status.stringValue=isInstalled ? "Checking the installed AI component…" : "Downloading the ChatGPT connection component (about 94 MB)…"
+        status.stringValue=isInstalled ? "Checking the installed AI component…" : "Downloading the ChatGPT connection component (about 127 MB)…"
         task=Task { [weak self] in
             guard let self else { return }
             do {

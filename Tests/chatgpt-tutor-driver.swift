@@ -22,6 +22,7 @@ import Foundation
             (pairedTest + calculation + #"ggplot(pairs, aes(m, d)) + geom_point() + ggtitle("Mean difference and 95% limits of agreement")"#,
              "[1] -10.86866 123.0909"),
             (calculation, ""),
+            ("agreement_level <- 0.95\n" + calculation.replacingOccurrences(of:"confidence",with:"agreement_level"), ""),
             ("d <- dat$before - dat$after\nlower <- mean(d) - 1.96 * sd(d)\nupper <- mean(d) + 1.96 * sd(d)", ""),
             ("pairs$d <- with(pairs, before - after)\nbase::mean(pairs$d) + c(-1, 1) * stats::qnorm(1 - (1 - level) / 2) *\n sd(pairs$d)", ""),
             ("d = x[keep] - y[keep]\nmean(d) + c(-1, +1) * qnorm((1 + 0.99) / 2) * sd(d)", ""),
@@ -426,8 +427,8 @@ import Foundation
             precondition(note.contains("Mean difference and [level]% limits of agreement") && note.contains("omit the in-plot legend"), note)
             precondition(note.contains("Set the vertical axis to show all finite paired differences, the mean difference and both limits of agreement.") &&
                          note.contains("ylim = range(c(d, mean(d), loa), finite = TRUE)"), note)
-            precondition(note.replacingOccurrences(of:" ",with:"").contains("qnorm((1+confidence)/2)"), note)
-            precondition(note.contains("If you cannot determine the confidence level, ask for it."), note)
+            precondition(note.replacingOccurrences(of:" ",with:"").contains("qnorm((1+agreement_level)/2)"), note)
+            precondition(note.contains("If you cannot determine the confidence level, read it from the report with statsdirect_read_report_results when that tool is available, and ask for it only if the report does not show it."), note)
             precondition(!note.contains("95%") && !note.contains("1.96"), "the note must not impose a fixed confidence level: \(note)")
         }
         let excluded = "Give an R alternative, without agreement or a plot."
@@ -439,9 +440,20 @@ import Foundation
                      "the note conveys what the original analysis included while honouring the user’s scope")
         for line in [reportAgreementNote95,AIQuestionNotes.reportAgreementNotIncluded,scriptAgreement95[0],
                      AIQuestionNotes.scriptAgreementNotIncluded,AIQuestionNotes.pairedDirection,AIQuestionNotes.pairedDirectionAbove,
-                     AIQuestionNotes.pairedDirectionBelow,AIQuestionNotes.dataAvailable] {
+                     AIQuestionNotes.pairedDirectionBelow,AIQuestionNotes.dataAvailable,AIQuestionNotes.reportReadable] {
             precondition(line.hasPrefix("For this question: ") && !line.contains("\n") && line.hasSuffix("."), line)
         }
+        // Windows 5.3.35 word for word (QuestionLines.Report and tests/Learning/QuestionLines.cs ReportLine, 00acfb39): with
+        // the allowed report in front, the question says that its results can be read, and are to be read before the user is
+        // asked for anything they show.
+        precondition(AIQuestionNotes.reportReadable == "For this question: the user has allowed StatsDirect to read the report in front, and its results can be read with statsdirect_read_report_results. Read them in this turn before asking the user for anything they show, such as a confidence level.")
+        // The displayed agreement level, as the question and the report tool's agreementRCodeNote both give it (Windows'
+        // AgreementLevelLine): the percentage as displayed and the same value as a proportion.
+        for (percent, proportion) in [("95", "0.95"), ("99", "0.99"), ("90", "0.9"), ("99.9", "0.999"), ("95.5", "0.955")] {
+            let line = AIQuestionNotes.agreementLevel(NSDecimalNumber(string:percent,locale:Locale(identifier:"en_US_POSIX")))
+            precondition(line == "For this result: the displayed ordinary limits of agreement are at \(percent)%. If you provide R code that prints those limits, set agreement_level <- \(proportion) unless the user asks to change the limits of agreement. This note does not ask for R code.", line)
+        }
+        print("PASS: the line that the allowed report in front can be read, and the agreement level line, are Windows' words")
         try await tutor.refreshAccount()
         precondition(tutor.account == nil)
         let url = try await tutor.signIn()

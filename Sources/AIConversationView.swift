@@ -17,10 +17,14 @@ import WebKit
     private var displayTimeout: Task<Void,Never>?
     private var state: [String:Any]=[:]
     private var failureNotice: NSStackView!
-    /// Open in R on a block: generation, message, the block's place among the message's R blocks, and the code as the page shows it.
-    var openR: ((String,String,Int,String?)->Void)?
-    /// Run an explicitly selected block from a finished Script AI reply in its original interactive R session.
-    var runR: ((String,String,Int,String)->Void)?
+    /// Open in R on a block: generation, message, the block's place among the message's R blocks, the code as the page
+    /// shows it, and the code the page shows in each R block before it (nil from a page that sends none).
+    var openR: ((String,String,Int,String?,[String]?)->Void)?
+    /// Run an explicitly selected block from a finished Script AI reply in its original interactive R session; the same
+    /// fields as Open in R.
+    var runR: ((String,String,Int,String,[String]?)->Void)?
+    /// Open in R or Run on a block whose click the pane cannot read (its `before` is not a list of strings): generation.
+    var unmatched: ((String)->Void)?
     /// Copy on a block: generation, message and the code as the page shows it. Answers whether anything was copied.
     var copyCode: ((String,String,String)->Bool)?
     var worksheetStarter: ((String, WorksheetStarter) -> Void)?
@@ -193,9 +197,17 @@ import WebKit
             return
         }
         guard let id=body["messageID"] as? String else { return }
-        // A click sends the block's text; a page that sent none could only go by a real position.
-        if action=="openR",let index=body["blockIndex"] as? Int,body["code"] is String || index>=0 { openR?(generation,id,index,body["code"] as? String) }
-        if action=="runR",let index=body["blockIndex"] as? Int,index>=0,let code=body["code"] as? String { runR?(generation,id,index,code) }
+        // A click sends the block's text and the code of the R blocks before it (HOST-CONTRACT.md, Code blocks); a page
+        // that sent no text could only go by a real position. For Open in R and Run, a `before` that is not a list of
+        // strings, or a `code` that is not a string, matches no block, and the pane says so. Neither is read as a page
+        // that sent none.
+        let before=body["before"] as? [String]
+        guard body["before"] == nil || before != nil, body["code"] == nil || body["code"] is String else {
+            if action=="openR" || action=="runR" { unmatched?(generation) }
+            return
+        }
+        if action=="openR",let index=body["blockIndex"] as? Int,body["code"] is String || index>=0 { openR?(generation,id,index,body["code"] as? String,before) }
+        if action=="runR",let index=body["blockIndex"] as? Int,index>=0,let code=body["code"] as? String { runR?(generation,id,index,code,before) }
     }
     func userContentController(_ controller: WKUserContentController,didReceive message: WKScriptMessage,replyHandler: @escaping @MainActor @Sendable (Any?,String?)->Void) {
         guard message.name=="statsDirectAICopy",message.webView === web,message.frameInfo.isMainFrame,message.frameInfo.request.url?.standardizedFileURL == page,

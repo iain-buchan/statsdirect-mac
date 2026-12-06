@@ -10,10 +10,13 @@ struct FormContractTests {
         try await ProviderLearningTests.wait {(try? await v.learningJavaScript(grid,"({ok:!!window.statsDirectGrid})"))?["ok"] as? Bool == true}
 
         func load(_ data:String) async throws {
-            _=try await BetaFeedbackTests.asyncJavaScript(grid,"const columns="+data+";await statsDirectGrid.loadWorkbook({name:'Form fixture',sheets:[{name:'Data',columns:columns.length,rows:columns[0].length,headerRow:false,cells:columns.flatMap((values,col)=>values.map((text,row)=>({col,row,text:String(text),kind:'number'})))}]});return {ok:true};")
-            // Workbook loading schedules a React render. Select after its column model updates,
-            // as a user would, rather than selecting the previous workbook in the same JS turn.
-            try await ProviderLearningTests.wait {(try? await v.learningJavaScript(grid,"({ok:statsDirectGrid.analysisSource().columns.length===("+data+").length})"))?["ok"] as? Bool == true}
+            _=try await BetaFeedbackTests.asyncJavaScript(grid,"window.formWorkbookBeforeLoad=statsDirectGrid;const columns="+data+";await statsDirectGrid.loadWorkbook({name:'Form fixture',sheets:[{name:'Data',columns:columns.length,rows:columns[0].length,headerRow:false,cells:columns.flatMap((values,col)=>values.map((text,row)=>({col,row,text:String(text),kind:'number'})))}]});return {ok:true};")
+            // Workbook loading schedules a React render, after which the grid publishes statsDirectGrid anew. Select All
+            // takes the extent of the worksheet its commands were published for, so one sent before that render selects
+            // the previous worksheet's extent and is never corrected. Wait for the new commands before selecting, as a
+            // user does after seeing the worksheet. (The column count alone is read from the workbook and is right before
+            // the render; hosted CI lost that race in runs 47285360016 and 47635771836.)
+            try await ProviderLearningTests.wait {(try? await v.learningJavaScript(grid,"({ok:statsDirectGrid!==window.formWorkbookBeforeLoad&&statsDirectGrid.analysisSource().columns.length===("+data+").length})"))?["ok"] as? Bool == true}
             _=try await v.learningJavaScript(grid,"({ok:statsDirectGrid.editCommand('selectAll','')})")
             try await ProviderLearningTests.wait {(try? await v.learningJavaScript(grid,"({ok:statsDirectGrid.analysisSource().range?.last===("+data+")[0].length&&statsDirectGrid.analysisSource().selection.length===("+data+").length})"))?["ok"] as? Bool == true}
         }

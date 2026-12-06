@@ -10,7 +10,11 @@ struct GroupIdentifierTests {
         let grid=v.newDocument(kind:"grid",title:"Group identifier fixture",url:v.root.appendingPathComponent("Grid/index.html"))
         defer {v.remove(grid)}
         try await ProviderLearningTests.wait {(try? await v.learningJavaScript(grid,"({ok:!!window.statsDirectGrid})"))?["ok"] as? Bool == true}
-        _=try await BetaFeedbackTests.asyncJavaScript(grid,"await statsDirectGrid.loadWorkbook({name:'Long data',sheets:[{name:'Groups',columns:2,rows:12,headerRow:false,cells:Array.from({length:12},(_,r)=>[{col:0,row:r,text:String(r+1),kind:'number'},{col:1,row:r,text:r>=1&&r<=4?'A':'B',kind:'text'}]).flat()}]});return {ok:true};")
+        _=try await BetaFeedbackTests.asyncJavaScript(grid,"window.groupWorkbookBeforeLoad=statsDirectGrid;await statsDirectGrid.loadWorkbook({name:'Long data',sheets:[{name:'Groups',columns:2,rows:12,headerRow:false,cells:Array.from({length:12},(_,r)=>[{col:0,row:r,text:String(r+1),kind:'number'},{col:1,row:r,text:r>=1&&r<=4?'A':'B',kind:'text'}]).flat()}]});return {ok:true};")
+        // The grid publishes statsDirectGrid anew after the render that follows a load, and Select All takes the extent of
+        // the worksheet its commands were published for. Wait for the new commands before selecting, as a user does after
+        // seeing the worksheet (see form-contract-driver.swift).
+        try await ProviderLearningTests.wait {(try? await v.learningJavaScript(grid,"({ok:statsDirectGrid!==window.groupWorkbookBeforeLoad})"))?["ok"] as? Bool == true}
         _=try await v.learningJavaScript(grid,"({ok:statsDirectGrid.editCommand('selectAll','')})")
         try await ProviderLearningTests.wait {(try? await v.learningJavaScript(grid,"({ok:statsDirectGrid.analysisSource().range?.last===12})"))?["ok"] as? Bool == true}
 

@@ -13,6 +13,8 @@
     <DebugType>embedded</DebugType>
     <PathMap>$(MSBuildProjectDirectory)/Upstream/StatsDirectUI=StatsDirectUI,$(MSBuildProjectDirectory)=FullEngine</PathMap>
     <EnableSourceLink>false</EnableSourceLink>
+    <!-- Iain accepted NPOI's OSMF EULA on 5 December 2026 ("I have viewed and accept the licenses for NPOI 2.8 and SixLabors.Fonts 2"). -->
+    <AcceptNPOIOSMFLicense>true</AcceptNPOIOSMFLicense>
   </PropertyGroup>
   <Target Name="RequireEngineSubmodule" BeforeTargets="PrepareForBuild">
     <Error Condition="!Exists('$(SourceRoot)/UI/OperationTestHost.cs')" Text="Engine source is missing. Run: git submodule update --init --recursive" />
@@ -26,19 +28,29 @@
     <Compile Include="*.cs;Generated/**/*.cs;Notebook/*.cs" /><Compile Include="$(SourceRoot)/Layout/**/*.cs" Exclude="$(SourceRoot)/Layout/Properties/**/*.cs;$(SourceRoot)/Layout/obj/**/*.cs;$(SourceRoot)/Layout/Formatters/QuantitativeFormatter.cs" /><Compile Include="$(SourceRoot)/R/**/*.cs;$(SourceRoot)/UI/OperationsTester.cs" Exclude="$(SourceRoot)/R/RController.cs;$(SourceRoot)/R/RResultsParserPartial.cs;$(SourceRoot)/R/RInstallation.cs;$(SourceRoot)/R/RDataFiles.cs;$(SourceRoot)/R/WorksheetRLauncher.cs" />
     <PackageReference Include="Antlr4.Runtime" Version="4.6.6" />
     <PackageReference Include="Antlr4" Version="4.6.6" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
-    <PackageReference Include="Microsoft.CodeAnalysis.VisualBasic" Version="5.9.0" />
-    <PackageReference Include="System.Drawing.Common" Version="10.0.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.VisualBasic" Version="5.12.0" />
+    <PackageReference Include="System.Drawing.Common" Version="10.0.15" />
     <PackageReference Include="ClosedXML" Version="0.105.1" />
     <PackageReference Include="ClosedXML.Parser" Version="2.0.0" />
-    <!-- BIFF8 data writer only. Do not ship the OOXML/image/XML-signature import stack.
-         Download the Apache-2.0 core assembly, then declare its writer dependencies explicitly. -->
-    <PackageDownload Include="NPOI" Version="[2.7.4]" />
-    <Reference Include="NPOI.Core"><HintPath>$(NuGetPackageRoot)/npoi/2.7.4/lib/net8.0/NPOI.Core.dll</HintPath></Reference>
+    <!-- ClosedXML's own dependencies, raised within its ranges to their newest releases. SixLabors.Fonts 2 is under the Six Labors
+         Split License, which licenses it to open source software such as StatsDirect under Apache-2.0; Iain accepted that licence on
+         5 December 2026. Fonts 2.2.0 and later stop the build without a Six Labors licence key, so this is the last 2.x release without
+         that check; 3.x is outside ClosedXML 0.105.1's range. -->
+    <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
+    <PackageReference Include="System.IO.Packaging" Version="10.0.15" />
+    <PackageReference Include="ExcelNumberFormat" Version="1.2.0" />
+    <PackageReference Include="SixLabors.Fonts" Version="2.1.3" />
+    <!-- The BIFF8 data writer and number reader only. Do not ship the OOXML/image/XML-signature stack.
+         Download the core assembly, then declare its writer dependencies explicitly. NPOI's source is Apache-2.0; its NuGet binaries
+         from 2.8 are under the OSMF EULA, which Iain accepted on 5 December 2026. A downloaded package's build file is not imported,
+         so AcceptNPOIOSMFLicense above only records that acceptance. -->
+    <PackageDownload Include="NPOI" Version="[2.8.1]" />
+    <Reference Include="NPOI.Core"><HintPath>$(NuGetPackageRoot)/npoi/2.8.1/lib/net10.0/NPOI.Core.dll</HintPath></Reference>
     <PackageReference Include="Enums.NET" Version="5.0.0" />
-    <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" Version="3.0.1" />
+    <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" Version="4.0.1" />
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
-    <PackageReference Include="BouncyCastle.Cryptography" Version="2.6.2" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageReference Include="ExcelDataReader" Version="3.9.0" />
     <Antlr4 Include="$(SourceRoot)/Creole/*.g4" CustomToolNamespace="StatsDirect.Creole" Generator="MSBuild:Compile" Listener="true" Visitor="true" /><Antlr4 Include="$(SourceRoot)/Expressions/*.g4" CustomToolNamespace="StatsDirect.Expressions" Generator="MSBuild:Compile" Listener="true" Visitor="true" />
     <Antlr4 Include="$(SourceRoot)/CsvParser/*.g4" CustomToolNamespace="StatsDirect.CsvParser" Generator="MSBuild:Compile" Listener="true" Visitor="true" /><Antlr4 Include="$(SourceRoot)/R/*.g4" CustomToolNamespace="StatsDirect.R" Generator="MSBuild:Compile" Listener="true" Visitor="true" /><Content Include="$(SourceRoot)/Assets/Operations/**"><Link>Operations/%(RecursiveDir)%(Filename)%(Extension)</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></Content>

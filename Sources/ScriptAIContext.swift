@@ -198,6 +198,9 @@ struct WorksheetAIRead: Codable, Equatable {
             // The displayed text is what the assistant is given; the result's own body covers a long result cut at 6,000 characters.
             notes += AIQuestionNotes.forReportResult(operation: entry.operation,
                 body: (focus["text"] as? String ?? "") + "\n" + (entry.editedBody ?? entry.body))
+            // The displayed level of its limits of agreement, from the text sent, after the agreement and direction lines
+            // (Windows QuestionLines.ForSnapshot and ForResult).
+            if notes.contains(AIQuestionNotes.reportAgreementIncluded), let level = focus["agreementRCodeNote"] as? String { notes.append(level) }
             if let workbook, let source = AIQuestionNotes.dataSource(record:entry.record,in:workbook) { notes.append(source) }
         } else if let scriptSnapshot, scriptSnapshot["language"] as? String == "R" {
             notes += AIQuestionNotes.forScript(source:scriptSnapshot["script"] as? String ?? "",

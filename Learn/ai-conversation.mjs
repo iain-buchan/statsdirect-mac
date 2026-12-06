@@ -14,6 +14,8 @@ new ResizeObserver(rememberBottom).observe(messages);
 const post=value=>window.webkit?.messageHandlers.statsDirectAI.postMessage(value);
 // Copy answers: the host copies its own text for the block shown, or says that it could not match it.
 const copyInHost=value=>{const handler=window.webkit?.messageHandlers.statsDirectAICopy;return handler?handler.postMessage(value).then(copied=>copied===true,()=>false):false;};
+// A button that rich-text.mjs's renderer put in a code block's bar, above the block's code.
+const codeBlockButton=element=>element.matches('.code-block>.code-actions>button')&&!!element.parentElement.parentElement.querySelector(':scope>pre>code');
 // AI Assist's local receipt under a reply: the ranges its bounded reads used. It is built
 // from text only (workbook and sheet names come from files) and stays outside the reply body, so the reading position
 // and the R block numbering are unaffected. The provider never receives it.
@@ -119,17 +121,24 @@ function render(state){
   const label=document.createElement('div');label.className='message-label';label.textContent=row.role==='user'?'You':row.local?'StatsDirect':'ChatGPT';article.append(label);
   if(row.context){const scope=document.createElement('p');scope.className='scope';scope.textContent=row.context;article.append(scope);}
   const body=document.createElement('div');body.className='message-body';
-  if(row.role==='assistant')body.innerHTML=richText(row.text);else {body.classList.add('user-text');body.textContent=row.text;}
+  if(row.role==='assistant'){
+   body.innerHTML=richText(row.text);
+   // Copy, Open in R and Run are rich-text.mjs's buttons on a code block. Raw HTML that marked passes through in a reply's
+   // text can carry their attribute; that is no block, and no host's reading counts it, so it does not act as one here.
+   for(const element of body.querySelectorAll('[data-code]'))if(!codeBlockButton(element))element.removeAttribute('data-code');
+  }else {body.classList.add('user-text');body.textContent=row.text;}
   article.append(body);
   const used=receipt(row,opened);if(used)article.append(used);
   fragment.append(article);
   const approvedGeneration=state.generation;
-  for(const [index,button] of Array.from(body.querySelectorAll('[data-code=r]')).entries()){
+  const rButtons=Array.from(body.querySelectorAll('[data-code=r]'));
+  const shownR=rButtons.map(button=>button.closest('.code-block')?.querySelector('code')?.textContent??null);
+  for(const [index,button] of rButtons.entries()){
    const block=button.closest('.code-block');
    if(state.runRInSession){
     button.textContent='Run in this R session';
-    const shown=block.querySelector('code').textContent;
-    button.disabled=row.pending||!row.rBlockTexts?.includes(shown);
+    // Runnable only when the host's R blocks up to this one show the code shown here, as the host checks (code-blocks.mjs findBlock).
+    button.disabled=row.pending||!Array.isArray(row.rBlockTexts)||shownR.slice(0,index+1).some((code,i)=>row.rBlockTexts[i]!==code);
    }
    if(state.collapseR){
     const disclosure=document.createElement('details'),summary=document.createElement('summary');
@@ -141,9 +150,10 @@ function render(state){
    }
    if(row.unavailableRInputs)button.remove();
   }
-  // Both buttons send the block's text as shown; the host uses only its own reading of the saved reply (code-blocks.mjs).
+  // Both buttons send the block's text as shown, and Open in R and Run the code of the R blocks before it; the host uses
+  // only its own reading of the saved reply (code-blocks.mjs).
   bindRichText(body,{copy:code=>copyInHost({generation:approvedGeneration,messageID:row.id,code}),
-   openR:(code,info)=>post({action:state.runRInSession?'runR':'openR',generation:approvedGeneration,messageID:info.messageID,blockIndex:info.blockIndex,code})});
+   openR:(code,info)=>post({action:state.runRInSession?'runR':'openR',generation:approvedGeneration,messageID:info.messageID,blockIndex:info.blockIndex,before:info.before,code})});
   if(row.pending)body.querySelectorAll('[data-code]').forEach(button=>button.disabled=true);
  }
  fragment.append(worksheetActions(state.worksheetActions??[],state.generation));

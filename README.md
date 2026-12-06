@@ -20,15 +20,16 @@ Open your data with **File → Open**, or choose **Help → Example workbook**, 
 - Choose **Continue in R** from a report's toolbar or context menu to open and run its editable script, or **File → New Script** to start your own. Script and Console views share an interactive workspace, with SVG charts and guided R setup. **Open in R (R+)** opens the script in RStudio or R.app.
 - The script toolbar's **AI** icon opens a conversation beside your code, using your ChatGPT connection. Choose whether to share the script/output and a workbook, and check for person identifiers before sending.
 - Open **Analysis → Calculator** for the StatsDirect expression calculator. It docks below your work or pops out, with wrapping input and saved calculations for the current session.
-- Use **Help → Learning** for biostatistics, epidemiology, practice questions and a tutor connected to your open work. **Use my ChatGPT** downloads its connection component once (about 94 MB, no administrator password), then signs in through your browser; your account’s Codex access and usage allowance apply.
+- Use **Help → Learning** for biostatistics, epidemiology, practice questions and a tutor connected to your open work. **Use my ChatGPT** downloads its connection component once (about 127 MB, no administrator password), then signs in through your browser; your account’s Codex access and usage allowance apply.
 
 ## Build
 
-Requires an Apple Silicon Mac, Xcode command line tools, Python 3, Node.js 24 with pnpm, native Apple Silicon R (for the console headers), and either the .NET 10 SDK or Docker Desktop.
+Requires an Apple Silicon Mac, Xcode command line tools, Python 3, Node.js 26 with pnpm, native Apple Silicon R (for the console headers), and either the .NET 10 SDK or Docker Desktop.
 
 ```sh
 git clone --recurse-submodules https://github.com/iain-buchan/statsdirect-mac.git
 cd statsdirect-mac
+npm install --global corepack   # Node 25 and later no longer include it
 corepack enable
 for dir in Grid Report Learn; do (cd "$dir" && pnpm install --frozen-lockfile); done
 ./build.sh

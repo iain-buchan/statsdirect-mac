@@ -1370,9 +1370,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     @objc func send() {
         let draft = input.string
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clarification?.card.reportRead != nil {
-            let choice = question.lowercased()
+        if offer == nil, clarification?.card.reportRead != nil {
+            var choice = question.lowercased()
+            while choice.hasSuffix(".") { choice.removeLast() }
             if choice == "yes" || choice == "no" {
+                if choice == "yes", submissionContext(question, typed: true) == nil { return }
                 _ = answerReportPermission(choice, token: guidanceToken, typed: true)
                 return
             }

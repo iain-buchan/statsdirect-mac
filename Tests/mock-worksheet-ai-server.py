@@ -30,6 +30,7 @@ BAYESIAN_ALTERNATIVE = "Show me a Bayesian alternative"
 BAYESIAN_OVERRIDE = "Show me a Bayesian alternative with a 90% credible interval."
 BAYESIAN_STANDALONE = "Show me a Bayesian analysis of the paired differences in the selected columns."
 BAYESIAN_LEGACY = "Show me another Bayesian alternative to this result."
+INTERPRET_PAIRED = "Yes, read the report and interpret the results of the Paired Student t test analysis."
 # The Example's paired t rows as the engine displays them, by confidence level (checked in R: t.test and mean ± qnorm × sd).
 # The 99.9% row, for the driver's fixture only, is R's interval at that level, written the same way.
 INTERVALS = {"90": "34.92839 to 77.293832", "95": "29.842662 to 82.37956", "99": "17.888795 to 94.333428",
@@ -127,6 +128,7 @@ PAIRED_CATEGORIES = "Yes, both conditions use the same two categories."
 INTERVAL_SCALE = "My outcome is measured on an interval or ratio scale."
 INTERVAL_PAIRED_PROSE = "I measured the same people before and after treatment. Which test fits?"
 INTERVAL_UNKNOWN_GOAL = "What statistical method should I use for this measurement?"
+ORDINARY_TYPED_ANSWERS = ("yes", "no", "Yes please.", "yes please", "Yes. Please", "Y", "yes!")
 # The questions the driver sends with a workbook shared. Any other question must arrive without the workbook: the scope the
 # app declares in its instructions is checked against this list, which the app cannot influence.
 SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CLARIFY_A", "READ_STOP_A", "READ_TEXT_STOP_A",
@@ -136,7 +138,7 @@ SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CL
           "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_E0_NO_SELECTION", "REPORT_AUTO_EXAMPLE",
           "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "REPORT_AFTER_READ_RESUME", "REPORT_PAIRED_R",
           "REPORT_HEADING_ONLY_R", "REPORT_NOTES_WORKSHEET", BAYESIAN_ALTERNATIVE, BAYESIAN_OVERRIDE, BAYESIAN_STANDALONE, BAYESIAN_LEGACY,
-          NOMINAL_SCALE, ASSOCIATION_GOAL, METHOD_SELECTION_RESTART, PAIRED_CATEGORIES, "yes", "no")
+          NOMINAL_SCALE, ASSOCIATION_GOAL, METHOD_SELECTION_RESTART, PAIRED_CATEGORIES, INTERPRET_PAIRED) + ORDINARY_TYPED_ANSWERS
 # The program's own lines for a question (Sources/ChatGPTTutor.swift AIQuestionNotes; Windows 5.3.28 sends the same words).
 # They sit in the question's first line, before the JSON, and only with the workbook shared.
 NOTE_DATA = ("For this question: the workbook is shared, and its current selection can be read with statsdirect_workspace and "
@@ -312,7 +314,7 @@ for line in sys.stdin:
             (root / f"example-{action}-{kind}-refused").touch()
             if all((root / f"example-{action}-{k}-refused").exists() for k in ("data", "overview")):
                 (root / f"example-{action}-read-refused").touch()
-        elif stage in ("bayesian-approved", "bayesian-explicit-level", "bayesian-legacy"):
+        elif stage in ("bayesian-approved", "bayesian-explicit-level", "bayesian-legacy", "report-interpret-paired"):
             # The driver writes what the report in front displays, newest first: each result's mean interval level ("ci",
             # null when its row is missing) and its agreement level ("loa").
             assert result["success"], result
@@ -339,7 +341,9 @@ for line in sys.stdin:
                 ), visible
                 assert f"{want['loa']}% Limits of agreement = {LIMITS[want['loa']]}" in visible["text"], visible
             newest = expected[0]
-            if stage == "bayesian-legacy":
+            if stage == "report-interpret-paired":
+                finish(thread, "Interpreted the paired t result after typed Yes.")
+            elif stage == "bayesian-legacy":
                 # Simulate an existing reply from before the fix, with one level used for all three kinds of interval.
                 assert newest["ci"] == newest["loa"]
                 script = paired_bayesian_script(newest["ci"], newest["loa"])
@@ -851,9 +855,17 @@ abline(h = agreement, lty = 2)
             assert scopes[thread] == "question", "Turning off workbook sharing must withhold the earlier conversation"
         # The report's title is on StatsDirect's card only: no request carries it, whatever the question.
         assert REPORT_TITLE not in json.dumps(params, ensure_ascii=False), params
-        if question in ("yes", "no"):
-            assert REPORT_TOOL not in threads[thread] and not report_lines, payload
-            finish(thread, f"Ordinary worksheet message: {question}.")
+        if question in ORDINARY_TYPED_ANSWERS:
+            expectation = root / "ordinary-typed-answer.json"
+            assert expectation.exists(), ("Unexpected ordinary typed answer", question)
+            expected = json.loads(expectation.read_text())
+            assert question == expected["text"] and (REPORT_TOOL in threads[thread]) == expected["reportTool"]
+            assert no_report_lines, payload
+            expectation.unlink()
+            finish(thread, "Ordinary typed answer: " + expected["name"])
+        elif question == INTERPRET_PAIRED:
+            assert scopes[thread] == "workbook" and REPORT_TOOL in threads[thread] and report_lines, payload
+            call(thread, "report-interpret-paired", REPORT_TOOL, {}, "report")
         elif question == BAYESIAN_STANDALONE:
             assert scopes[thread] == "workbook" and REPORT_TOOL not in threads[thread] and says(first_line, NOTE_DATA), prompt
             finish(thread, "I use PEFR Before minus PEFR After and a 95% credible interval." + paired_bayesian_script("95"))

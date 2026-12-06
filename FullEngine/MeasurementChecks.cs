@@ -56,7 +56,7 @@ public static class MeasurementChecks {
                 // the verdict on normality and the plot advice.
                 var card = new IntervalCard(decision.Kind, decision).Display();
                 // For the branch buttons: the method and advice of each branch, and the feedback for a branch that contradicts the
-                // counts shown (Windows refuses that branch, never non-normal: ChooseWorksheetAction, :652-656).
+                // counts shown (Windows refuses that branch, never non-normal: ChooseWorksheetAction, :674-678).
                 card["methods"] = ByBranch(decision.Method);
                 card["advice"] = ByBranch(decision.Advice);
                 card["conflict"] = decision.ShownLargeSample is bool large ? decision.Conflict(large) : null;
@@ -130,12 +130,12 @@ public static class MeasurementChecks {
     [UnmanagedCallersOnly]
     public static void Free(IntPtr result) => Marshal.FreeCoTaskMem(result);
 
-    // Windows' WorksheetAction for an interval card, as far as its Display (ScriptAIPane.WorksheetAnalysis.cs:293-328) shows the
+    // Windows' WorksheetAction for an interval card, as far as its Display (ScriptAIPane.WorksheetAnalysis.cs:296-330) shows the
     // decision; the Mac pane keeps the card's token and feedback itself.
     sealed record IntervalCard(string Kind, IntervalDecision Interval) {
         internal JsonObject Display() {
             var card = new JsonObject { ["kind"] = Kind };
-            // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:306-312
+            // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:308-314
             Interval?.AddDetails(card);
             if (Kind == "paired-interval" && Interval?.Pairs is { } pairs)
             {

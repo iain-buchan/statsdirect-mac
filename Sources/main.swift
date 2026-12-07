@@ -18,6 +18,7 @@ final class Document {
     var rPane: RPane?
     var rConsolePane: RConsolePane?
     var gridDirty = false
+    var gridUnavailable = false
     var gridVersion = 0
     /// The workbook came through the bundled example action and its file was verified (DistributedExample).
     var distributedExampleSheetNames: [String]?
@@ -146,6 +147,14 @@ final class ReportWebView: WKWebView {
     weak var document: Document?
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
+        if let document, document.kind != "help" {
+            let navigationItems: Set<String> = ["WKMenuItemIdentifierGoBack", "WKMenuItemIdentifierGoForward", "WKMenuItemIdentifierReload"]
+            for item in menu.items {
+                // Legacy WebKit actions have the corresponding Back, Forward and Reload tags.
+                let navigationTag = [9, 10, 12].contains(item.tag) && item.action == NSSelectorFromString("forwardContextMenuAction:")
+                if navigationItems.contains(item.identifier?.rawValue ?? "") || navigationTag { menu.removeItem(item) }
+            }
+        }
         if let document, document.kind == "report", let viewer = NSApp.delegate as? Viewer { viewer.extendReportMenu(menu, for: document) }
         document?.rConsolePane?.extendChartMenu(menu)
     }
@@ -442,10 +451,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if [#selector(exportReportHTML), #selector(exportReportPDF), #selector(exportReportDOCX)].contains(menuItem.action) { return active?.kind == "report" && active?.fileBusy == false && active?.web.isLoading == false }
         if menuItem.action == #selector(exportReportNotebook) { return active?.kind == "report" && active?.fileBusy == false && active?.web.isLoading == false && window.attachedSheet == nil }
         if menuItem.action == #selector(saveChartSVG) { return active?.hasSVG == true }
-        if [#selector(saveActiveExcel), #selector(exportActiveLegacyExcel), #selector(exportActiveCSV), #selector(saveActiveRDS), #selector(saveActiveRData)].contains(menuItem.action) { return active?.kind == "grid" }
+        if [#selector(saveActiveExcel), #selector(exportActiveLegacyExcel), #selector(exportActiveCSV), #selector(saveActiveRDS), #selector(saveActiveRData)].contains(menuItem.action) { return active?.kind == "grid" && active?.gridUnavailable == false }
         if menuItem.action == #selector(printPage) { if helpPane.isFocused { return true }; return active != nil && active?.kind != "operation" }
-        if menuItem.action == #selector(saveDocument) { menuItem.title = active?.kind == "learn" ? "Export Learning Record…" : active?.kind == "r" ? (active?.rPane?.language == "R" ? "Save R Script…" : "Save Script…") : active?.kind == "grid" ? (active?.rDataFormat != nil ? "Save R Data…" : active?.csvSaveName == nil ? "Save Excel…" : "Save CSV or TSV…") : active?.kind == "analysis" ? "Save Table…" : active?.kind == "report" ? (active?.reportFileURL != nil ? "Save Report" : "Save Report…") : "Save PDF…"; return active != nil && active?.kind != "operation" && active?.fileBusy == false }
-        if menuItem.action == #selector(saveDocumentAs) { menuItem.title = active?.kind == "report" ? "Save Report As…" : "Save As…"; return active != nil && active?.kind != "operation" && active?.fileBusy == false }
+        if menuItem.action == #selector(saveDocument) { menuItem.title = active?.kind == "learn" ? "Export Learning Record…" : active?.kind == "r" ? (active?.rPane?.language == "R" ? "Save R Script…" : "Save Script…") : active?.kind == "grid" ? (active?.rDataFormat != nil ? "Save R Data…" : active?.csvSaveName == nil ? "Save Excel…" : "Save CSV or TSV…") : active?.kind == "analysis" ? "Save Table…" : active?.kind == "report" ? (active?.reportFileURL != nil ? "Save Report" : "Save Report…") : "Save PDF…"; return active != nil && active?.kind != "operation" && active?.fileBusy == false && active?.gridUnavailable == false }
+        if menuItem.action == #selector(saveDocumentAs) { menuItem.title = active?.kind == "report" ? "Save Report As…" : "Save As…"; return active != nil && active?.kind != "operation" && active?.fileBusy == false && active?.gridUnavailable == false }
         if [#selector(closeTab), #selector(printPage), #selector(saveDocument)].contains(menuItem.action) { return active != nil }
         return true
     }
@@ -724,6 +733,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             alert.informativeText = pane.language == "R" ? "Unsaved script edits and R variables will be discarded. Any running script will stop." : "Unsaved script edits will be discarded. A running script will be asked to cancel at its next engine checkpoint."
             alert.addButton(withTitle: pane.language == "R" ? "Close R Session" : "Close Script"); alert.addButton(withTitle: "Cancel")
             alert.beginSheetModal(for: window) { response in if response == .alertFirstButtonReturn { self.remove(doc) } }
+        } else if doc.gridUnavailable {
+            remove(doc)
         } else if doc.gridDirty {
             let alert = NSAlert(); alert.messageText = "Close the data grid?"; alert.informativeText = doc.rDataFormat != nil ? "Unsaved R table edits will be discarded. Save RDS for one table or RData for all tables." : doc.csvSaveName != nil ? "Unsaved CSV/TSV edits will be discarded. Use Save CSV or TSV to keep them." : "Unsaved worksheet edits will be discarded. Use Save Excel to keep all worksheets, or Save CSV for a single data table."
             alert.addButton(withTitle: "Close Grid"); alert.addButton(withTitle: "Cancel")
@@ -828,6 +839,14 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { if let doc = document(for:webView), !doc.learningNeedsRecovery, (error as NSError).code != NSURLErrorCancelled { showError(error.localizedDescription) } }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url, let doc = document(for: webView) else { decisionHandler(.cancel); return }
+        guard !doc.gridUnavailable else { decisionHandler(.cancel); return }
+        // Live document state belongs to its renderer. App-controlled fresh loads
+        // still work, but browser history and reload must not replace that state.
+        if doc.kind != "help", action.targetFrame?.isMainFrame != false,
+           action.navigationType == .reload || action.navigationType == .backForward {
+            decisionHandler(.cancel)
+            return
+        }
         if url.isFileURL {
             let path = url.resolvingSymlinksInPath().path
             let base = doc.access.resolvingSymlinksInPath().path

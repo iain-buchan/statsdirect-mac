@@ -178,6 +178,7 @@ extension Viewer {
         doc.web.callAsyncJavaScript("return window.statsDirectGrid.loadWorkbook(data)", arguments: ["data": workbook], in: nil, in: .page) { result in
             guard self.documents.contains(where: { $0 === doc }) else { return }
             for id in doc.snapshotIDs { SnapshotStore.shared.forget(id) }; doc.snapshotIDs = []
+            guard !doc.gridUnavailable else { return }
             switch result {
             case .failure(let error): self.showError("The worksheet could not be displayed: " + self.javaScriptMessage(error))
             case .success:
@@ -195,13 +196,13 @@ extension Viewer {
     @objc func saveActiveExcel() { if let doc = active, doc.kind == "grid" { saveExcel(doc) } }
     @objc func exportActiveCSV() { if let doc = active, doc.kind == "grid" { saveGrid(doc) } }
     func saveExcel(_ doc: Document) {
-        guard !doc.fileBusy else { return }
+        guard !doc.gridUnavailable, !doc.fileBusy else { return }
         let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "xlsx")!]
         let stem = (doc.workbookName as NSString).deletingPathExtension
         panel.nameFieldStringValue = stem + (doc.workbookDataCopy ? "-data.xlsx" : "-edited.xlsx")
         if doc.workbookDataCopy { panel.message = "Save the imported values as a new workbook. The original keeps its formulas, formatting, macros and any password protection." }
         panel.beginSheetModal(for: window) { response in
-            guard response == .OK, let url = panel.url else { return }
+            guard response == .OK, let url = panel.url, !doc.gridUnavailable else { return }
             guard !self.isImportedWorkbookSource(url, document: doc) else {
                 self.showError("Choose a new filename to keep the original workbook intact.")
                 return
@@ -213,11 +214,12 @@ extension Viewer {
     /// its name and path, so a later analysis records that file (as a Windows run records the grid's saved path), and a record's
     /// pointers are read back from it when the grid is closed.
     func saveExcel(_ doc: Document, to url: URL) {
-        guard !doc.fileBusy else { return }
+        guard !doc.gridUnavailable, !doc.fileBusy else { return }
         let version = doc.gridVersion
         doc.fileBusy = true
         // The grid stores a typed snapshot of the cells to write; the engine reads it by path.
         doc.web.callAsyncJavaScript("return window.statsDirectGrid.excelSnapshot()", arguments: [:], in: nil, in: .page) { result in
+            guard !self.discardUnavailableWorksheetSave(doc, snapshot: try? result.get()) else { return }
             guard case .success(let value) = result, let info = value as? [String: Any], let snapshotID = info["id"] as? String, let file = SnapshotStore.shared.file(for: snapshotID) else {
                 doc.fileBusy = false
                 if case .failure(let error) = result { self.showError("The workbook could not be read from the grid. " + self.javaScriptMessage(error)) }

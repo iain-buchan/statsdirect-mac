@@ -3,8 +3,31 @@ import WebKit
 
 extension Viewer {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if let pane = document(for: webView)?.rConsolePane { pane.load(); return }
-        guard let doc = document(for:webView), doc.kind == "learn" else { return }
+        guard let doc = document(for: webView) else { return }
+        if let pane = doc.rConsolePane { pane.load(); return }
+        if doc.kind == "grid" {
+            guard !doc.gridUnavailable else { return }
+            doc.gridUnavailable = true
+            doc.gridVersion += 1
+            doc.distributedExampleSheetNames = nil
+            doc.aiWorksheet = nil
+            worksheetAI?.worksheetStateChanged(doc)
+            // The source file can be reopened. The terminated renderer's edits and undo history are gone.
+            let example = doc.openedFileURL?.standardizedFileURL == root.appendingPathComponent("Examples/test.xlsx").standardizedFileURL
+            let reopen = example ? "Open the Example workbook again from Help."
+                : doc.openedFileURL != nil ? "Reopen the saved workbook from File."
+                : "Open a new worksheet from File."
+            let loss = doc.gridDirty ? " Unsaved worksheet edits could not be recovered." : ""
+            let label = NSTextField(wrappingLabelWithString: "The worksheet stopped. " + reopen + loss)
+            let panel = NSStackView(views: [label])
+            panel.orientation = .vertical
+            panel.alignment = .leading
+            panel.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+            doc.item.view = panel
+            status.stringValue = "The worksheet stopped. " + reopen
+            return
+        }
+        guard doc.kind == "learn" else { return }
         doc.learningRendererReady = false; doc.learningNeedsRecovery = true
         // The host retains portfolio state and the latest reply event. A reply can
         // continue while this page is unavailable; no replacement request is sent.

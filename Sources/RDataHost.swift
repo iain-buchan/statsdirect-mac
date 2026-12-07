@@ -39,7 +39,7 @@ extension Viewer {
     @objc func saveActiveRDS() { if let doc = active, doc.kind == "grid" { saveRData(doc, format: "rds") } }
     @objc func saveActiveRData() { if let doc = active, doc.kind == "grid" { saveRData(doc, format: "RData") } }
     func saveRData(_ doc: Document, format: String) {
-        guard !doc.fileBusy else { return }
+        guard !doc.gridUnavailable, !doc.fileBusy else { return }
         guard RRuntime.executable() != nil else {
             RInstaller.shared.ensureInstalled { [weak self, weak doc] installed in
                 guard installed, let self, let doc, self.documents.contains(where: { $0 === doc }) else { return }
@@ -51,10 +51,11 @@ extension Viewer {
         panel.nameFieldStringValue = (doc.workbookName as NSString).deletingPathExtension + "-edited." + format
         panel.message = format == "rds" ? "Save the current worksheet as one R table." : "Save all worksheets as named R tables."
         panel.beginSheetModal(for: window) { response in
-            guard response == .OK, let url = panel.url else { return }
+            guard response == .OK, let url = panel.url, !doc.gridUnavailable, !doc.fileBusy else { return }
             let version = doc.gridVersion; doc.fileBusy = true
             // The grid stores the cells as a typed snapshot and returns the table manifest.
             doc.web.callAsyncJavaScript("return window.statsDirectGrid.rDataSnapshot(single)", arguments: ["single": format == "rds"], in: nil, in: .page) { result in
+                guard !self.discardUnavailableWorksheetSave(doc, snapshot: try? result.get()) else { return }
                 guard case .success(let value) = result, let snapshot = value as? [String: Any], let tables = snapshot["tables"] as? [[String: Any]],
                       let snapshotID = snapshot["id"] as? String, let file = SnapshotStore.shared.file(for: snapshotID) else {
                     doc.fileBusy = false

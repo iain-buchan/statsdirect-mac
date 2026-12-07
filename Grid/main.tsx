@@ -21,7 +21,7 @@ import {planWriteBack} from './write-back.mjs';
 import { WorkbookStore, cellKind } from './workbook.mjs';
 import { selectAdjacentCell, cellMovement, arrowKeyEditor } from './navigation';
 import { useColumnDragSelection } from './column-selection';
-import { analysisWorksheetSelection, hasMultipleWorksheetAreas, requireOneWorksheetArea, singleWorksheetSelection } from './worksheet-selection-policy.mjs';
+import { analysisWorksheetSelection, hasMultipleWorksheetAreas, requireOneWorksheetArea, singleWorksheetSelection, worksheetAreas } from './worksheet-selection-policy.mjs';
 declare global {
   interface Window {
     webkit?: any;
@@ -57,6 +57,16 @@ const empty: GridSelection = {
   columns: CompactSelection.empty(),
   rows: CompactSelection.empty()
 };
+type WorksheetEditCommand = 'cut' | 'copy' | 'paste' | 'clear' | 'selectAll';
+type WorksheetContextEvent = {
+  bounds: {x: number; y: number};
+  localEventX: number;
+  localEventY: number;
+  preventDefault: () => void;
+};
+function editingText(element: EventTarget | null) {
+  return element instanceof HTMLElement && (element.matches('input,textarea,select') || element.isContentEditable);
+}
 function App() {
   const [sheetIndex, setSheetIndex] = useState(0);
   const store = workbook.sheets[sheetIndex].store;
@@ -69,6 +79,7 @@ function App() {
     selectedAll = useRef<GridSelection | null>(null);
   selectionRef.current = selection;
   const pendingCut = useRef<any>(null);
+  const pendingContext = useRef<{token: string; selection: GridSelection; store: typeof store; version: number; revision: number} | null>(null);
   const [findOpen,setFindOpen]=useState(false), [findText,setFindText]=useState('');
   const [commandCatalogue, setCommandCatalogue] = useState<WorksheetCommand[]>([]);
   const findInput=useRef<HTMLInputElement>(null), lastFind=useRef('');
@@ -141,7 +152,7 @@ function App() {
     const cols = s.columns.toArray();
     return {
       x: cols[0] ?? 0,
-      y: 0,
+      y: s.rows.first() ?? 0,
       width: cols.length || 1,
       height: Math.max(1, store.usedRows())
     };
@@ -170,6 +181,47 @@ function App() {
       }
     });
   };
+  const worksheetEdit = (command: WorksheetEditCommand, clipboard?: string) => attempt(() => {
+    switch (command) {
+      case 'cut': cut(); break;
+      case 'copy': native('copy', {text: copy()}); break;
+      case 'clear': clear(); break;
+      case 'selectAll': {
+        const all: GridSelection = {...empty, current: {cell: [0, 0], range: {x: 0, y: 0, width: store.columns.length, height: Math.max(1, store.usedRows())}, rangeStack: []}};
+        selectedAll.current = all;
+        setSelection(all);
+        break;
+      }
+      case 'paste':
+        requireOneWorksheetArea(selectionRef.current, 'paste');
+        if (clipboard === undefined) native('paste');
+        else paste(clipboard);
+        break;
+    }
+  });
+  const showContextMenu = (column: number, row: number, event: WorksheetContextEvent) => {
+    event.preventDefault();
+    if (column < -1 || column >= store.columns.length || row < -1 || row >= store.rows || (column === -1 && row === -1)) return;
+    const current = selectionRef.current;
+    const inside = current.rows.hasIndex(row) || current.columns.hasIndex(column) || worksheetAreas(current).some(area =>
+      column >= area.x && column < area.x + area.width && row >= area.y && row < area.y + area.height);
+    const next: GridSelection = inside ? current : row === -1
+      ? {...empty, columns: CompactSelection.fromSingleSelection(column)}
+      : column === -1 ? {...empty, rows: CompactSelection.fromSingleSelection(row)}
+        : {...empty, current: {cell: [column, row], range: {x: column, y: row, width: 1, height: 1}, rangeStack: []}};
+    // Glide may also select a cell outside the previous selection after invoking its callback. Settle on the
+    // worksheet target (a whole row for a row marker) before dispatching a menu command for it.
+    queueMicrotask(() => {
+      if (!inside) {
+        selectionRef.current = next;
+        setSelection(next);
+      }
+      const token = crypto.randomUUID(), editable = !hasMultipleWorksheetAreas(next);
+      pendingContext.current = {token, selection: next, store, version: store.version, revision: workbook.revision};
+      if (!editable) setMessage('Select one worksheet area to use Cut, Copy, Paste or Clear Contents.');
+      native('gridContextMenu', {token, editable, x: event.bounds.x + event.localEventX, y: event.bounds.y + event.localEventY});
+    });
+  };
   useEffect(() => {
     window.statsDirectGrid = {
       setWorksheetCommands: (commands: unknown) => setCommandCatalogue(worksheetCommands(commands)),
@@ -182,24 +234,23 @@ function App() {
           range:selection.current?.range, ranges:selection.current?.rangeStack ?? [], all:selection === selectedAll.current}, scope, options);
       },
       editCommand: (command: string, clipboard: string) => {
-        const focused = document.activeElement as HTMLElement | null;
-        if (focused?.matches('input,textarea,select') || focused?.isContentEditable) return false;
+        if (editingText(document.activeElement)) return false;
         attempt(() => {
           switch (command) {
             case 'undo': if (store.undo()) changed(); break;
             case 'redo': if (store.redo()) changed(); break;
-            case 'copy': native('copy', {text: copy()}); break;
-            case 'cut': cut(); break;
-            case 'paste': paste(clipboard); break;
-            case 'selectAll': {
-              const all: GridSelection = {...empty, current: {cell: [0, 0], range: {x: 0, y: 0, width: store.columns.length, height: Math.max(1, store.usedRows())}, rangeStack: []}};
-              selectedAll.current = all;
-              setSelection(all);
-              break;
-            }
+            case 'copy': case 'cut': case 'paste': case 'clear': case 'selectAll': worksheetEdit(command, clipboard); break;
           }
         });
         return true;
+      },
+      gridContextCommand: (token: string, command: WorksheetEditCommand, clipboard?: string) => {
+        const context = pendingContext.current;
+        if (!context || context.token !== token) return;
+        pendingContext.current = null;
+        if (context.selection !== selectionRef.current || context.store !== store || context.version !== store.version || context.revision !== workbook.revision) return;
+        if (command === 'paste' && clipboard === undefined) return;
+        worksheetEdit(command, clipboard);
       },
       showFind,
       completeCut: (token:string, success:boolean) => {
@@ -405,12 +456,9 @@ function App() {
     {id:'save',label:'Save worksheet (⌘S)',icon:'save',priority:0,run:()=>native('saveDocument')},
     {id:'undo',label:'Undo (⌘Z)',icon:'undo',priority:10,group:true,disabled:!store.canUndo,run:()=>attempt(()=>{if(store.undo())changed();})},
     {id:'redo',label:'Redo (⇧⌘Z)',icon:'redo',priority:10,disabled:!store.canRedo,run:()=>attempt(()=>{if(store.redo())changed();})},
-    {id:'cut',label:'Cut (⌘X)',icon:'cut',priority:10,group:true,disabled:!selected,run:()=>attempt(cut)},
-    {id:'copy',label:'Copy (⌘C)',icon:'copy',priority:10,disabled:!selected,run:()=>attempt(()=>native('copy',{text:copy()}))},
-    {id:'paste',label:'Paste (⌘V)',icon:'paste',priority:10,run:()=>attempt(()=>{
-      requireOneWorksheetArea(selectionRef.current, 'paste');
-      native('paste');
-    })},
+    {id:'cut',label:'Cut (⌘X)',icon:'cut',priority:10,group:true,disabled:!selected,run:()=>worksheetEdit('cut')},
+    {id:'copy',label:'Copy (⌘C)',icon:'copy',priority:10,disabled:!selected,run:()=>worksheetEdit('copy')},
+    {id:'paste',label:'Paste (⌘V)',icon:'paste',priority:10,run:()=>worksheetEdit('paste')},
     {id:'find',label:'Find (⌘F)',icon:'find',priority:20,group:true,run:showFind},
     {id:'clear',label:'Clear selected cells',icon:'clear',priority:40,group:true,disabled:!selected,run:()=>attempt(clear)},
     {id:'analyse',label:'Analyse worksheet (⇧⌘A)',text:'Analyse',icon:'analyse',priority:5,group:true},
@@ -444,7 +492,11 @@ function App() {
           });
         }
       }} /><span>{current && store.formula(current[0], current[1]) ? (store.formulasStale ? "Original Excel formula (save and reopen to refresh): " : "Formula: ") + store.formula(current[0], current[1]) : current && store.formulaResult(current[0], current[1]) ? "Result of an Excel array, spill or data table formula" : "↵ to save and move down"}</span></div>
-  <div className="canvas" ref={container} onMouseDownCapture={columnDrag.onMouseDownCapture}><DataEditor ref={grid} provideEditor={arrowKeyEditor}
+  <div className="canvas" ref={container} onMouseDownCapture={columnDrag.onMouseDownCapture} onContextMenu={event => {
+    if (!editingText(event.target)) event.preventDefault();
+  }}><DataEditor ref={grid} provideEditor={arrowKeyEditor}
+    onCellContextMenu={([column,row],event) => showContextMenu(column,row,event)}
+    onHeaderContextMenu={(column,event) => showContextMenu(column,-1,event)}
     rangeSelect="multi-rect"
     rangeSelectionBlending="mixed"
     columnSelectionBlending="mixed"

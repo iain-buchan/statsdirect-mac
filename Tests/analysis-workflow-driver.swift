@@ -2,6 +2,16 @@ import Cocoa
 import WebKit
 import PDFKit
 
+@MainActor
+private final class WorksheetMenuProbe: NSObject {
+    var menu: NSMenu?
+    @objc func opened(_ notification: Notification) {
+        guard let menu = notification.object as? NSMenu, menu.title == "Worksheet" else { return }
+        self.menu = menu
+        DispatchQueue.main.async { menu.cancelTracking() }
+    }
+}
+
 @main struct AnalysisWorkflowTests {
     @MainActor static func check(_ ok: Bool, _ text: String) throws {
         guard ok else { throw NSError(domain: "AnalysisWorkflow", code: 1, userInfo: [NSLocalizedDescriptionKey: text]) }
@@ -28,7 +38,11 @@ import PDFKit
         let viewer = Viewer(); app.delegate = viewer
         DispatchQueue.main.asyncAfter(deadline: .now()+0.5) {
             Task { @MainActor in
-                do { try await run(viewer); print("PASS: selection and combined analysis workflows"); fflush(stdout) }
+                do {
+                    if CommandLine.arguments.contains("--worksheet-context-only") { try await worksheetContext(viewer) }
+                    else { try await run(viewer); try await worksheetContext(viewer) }
+                    print("PASS: selection and combined analysis workflows"); fflush(stdout)
+                }
                 catch {
                     for grid in viewer.documents where grid.kind == "grid" {
                         print("GRID:", (try? await js(grid,"JSON.stringify({source:window.statsDirectGrid?.analysisSource(),gesture:window.analysisGesture,focus:document.hasFocus(),visibility:document.visibilityState})")) as Any)
@@ -45,6 +59,85 @@ import PDFKit
         DispatchQueue.global().asyncAfter(deadline: .now()+180) { print("FAIL: analysis workflows timed out"); fflush(stdout); exit(1) }
         app.run()
     }
+    @MainActor static func worksheetContext(_ viewer: Viewer) async throws {
+        viewer.window.setContentSize(NSSize(width: 1180, height: 850))
+        viewer.openExampleWorkbook()
+        try await wait {
+            guard let grid = viewer.active, grid.kind == "grid", grid.pendingWorkbook == nil else { return false }
+            return try await yes(grid, "window.statsDirectGrid?.tutorInfo().sheets.some(s=>s.name==='Parametric')===true")
+        }
+        let grid = viewer.active!
+        viewer.window.makeKeyAndOrderFront(nil)
+        viewer.window.contentView?.layoutSubtreeIfNeeded()
+        _ = try await js(grid, "document.querySelector('[role=tablist] [role=tab]').click();true")
+        try await wait { try await yes(grid,"!!document.querySelector('.canvas canvas')") }
+        let probe = WorksheetMenuProbe()
+        let center = NotificationCenter.default
+        center.addObserver(probe, selector: #selector(WorksheetMenuProbe.opened(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
+        defer { center.removeObserver(probe) }
+
+        func rightClick() async throws {
+            _ = try await grid.web.callAsyncJavaScript("""
+            const canvas = document.querySelector('.canvas canvas');
+            const box = canvas.getBoundingClientRect();
+            const x = box.left + 48 + 75, y = box.top + 36 + 14;
+            const target = document.elementFromPoint(x, y);
+            if (!target) throw new Error('Worksheet cell is outside the view');
+            target.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true,button:2,clientX:x,clientY:y}));
+            return true;
+            """, arguments: [:], in: nil, contentWorld: .page)
+            try await wait { probe.menu != nil }
+        }
+        _ = try await js(grid,"statsDirectGrid.selectCells({x:0,y:0,width:2,height:2});true")
+        try await rightClick()
+        let menu = try checkWorksheetMenu(probe.menu)
+        try check(try await yes(grid,"statsDirectGrid.analysisSource().selection.length===2"),"right-click inside the selection preserves both selected columns")
+        let token = (menu.items.first?.representedObject as? [String: String])?["token"]
+        try check(token != nil,"worksheet clipboard menu acts on the right-click selection")
+        let originalSheets = try await js(grid,"JSON.stringify(statsDirectGrid.tutorInfo().sheets.map(s=>s.name))") as? String
+        _ = try await grid.web.callAsyncJavaScript("""
+        statsDirectGrid.gridContextCommand(token,'paste','context reload canary');
+        window.worksheetReloadProbe=true;
+        return true;
+        """,arguments:["token":token!],in:nil,contentWorld:.page)
+        try check(try await yes(grid,"statsDirectGrid.columnValues({columns:[0],first:1,last:1}).columns[0].values[0]==='context reload canary'"),"worksheet Paste changes the selected Example workbook cell before reload")
+        grid.web.reload()
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let afterSheets = try await js(grid,"JSON.stringify(statsDirectGrid.tutorInfo().sheets.map(s=>s.name))") as? String
+        try check(afterSheets == originalSheets && originalSheets != nil,"worksheet reload retains the Example workbook sheets")
+        try check(try await yes(grid,"window.worksheetReloadProbe===true&&statsDirectGrid.columnValues({columns:[0],first:1,last:1}).columns[0].values[0]==='context reload canary'"),"worksheet reload preserves the web view and the unsaved edit")
+
+        probe.menu = nil
+        _ = try await js(grid,"statsDirectGrid.selectCells({x:0,y:0,width:1,height:1,stack:[{x:1,y:2,width:1,height:1}]});true")
+        try await rightClick()
+        let compound = try checkWorksheetMenu(probe.menu)
+        try check(compound.items.filter { !$0.isSeparatorItem && $0.title != "Select All" }.allSatisfy { !$0.isEnabled }
+            && compound.item(withTitle: "Select All")?.isEnabled == true,
+            "compound selections keep both ranges and disable worksheet clipboard and clear actions")
+
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let target = directory.appendingPathComponent("Existing.xlsx")
+        let saved = Data("test output must be preserved".utf8)
+        try saved.write(to: target)
+        viewer.webViewWebContentProcessDidTerminate(grid.web)
+        try check(grid.gridUnavailable && grid.item.view !== grid.web, "terminated worksheet shows an unavailable notice instead of an empty grid")
+        viewer.saveExcel(grid, to: target)
+        try check(!grid.fileBusy && (try? Data(contentsOf: target)) == saved, "Save cannot overwrite an existing file after a worksheet termination")
+        viewer.openExampleWorkbook()
+        try await wait {
+            guard let reopened = viewer.active, reopened !== grid, reopened.kind == "grid", reopened.pendingWorkbook == nil else { return false }
+            return try await yes(reopened, "window.statsDirectGrid?.tutorInfo().sheets.some(s=>s.name==='Parametric')===true")
+        }
+        try check(viewer.active?.gridUnavailable == false, "opening the Example workbook again loads its original sheets")
+    }
+
+    @MainActor static func checkWorksheetMenu(_ menu: NSMenu?) throws -> NSMenu {
+        try check(menu?.items.filter { !$0.isSeparatorItem }.map { $0.title } == ["Cut", "Copy", "Paste", "Clear Contents", "Select All"],"the actual worksheet context menu offers editing actions and no Reload")
+        return menu!
+    }
+
     @MainActor static func run(_ v: Viewer) async throws {
         v.window.setContentSize(NSSize(width: 1180, height: 850))
         v.window.contentView?.layoutSubtreeIfNeeded()

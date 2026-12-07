@@ -76,22 +76,52 @@ private final class WorksheetMenuProbe: NSObject {
         center.addObserver(probe, selector: #selector(WorksheetMenuProbe.opened(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
         defer { center.removeObserver(probe) }
 
-        func rightClick() async throws {
+        func selectForMenu(_ selection: [String: Any]) async throws {
+            _ = try await grid.web.callAsyncJavaScript("""
+            statsDirectGrid.selectCells(selection);
+            let timer;
+            try {
+                await Promise.race([
+                    new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+                    new Promise((_, reject) => {
+                        timer = setTimeout(() => reject(new Error('Worksheet selection did not render before the context menu')), 3000);
+                    })
+                ]);
+            } finally {
+                clearTimeout(timer);
+            }
+            return true;
+            """, arguments: ["selection": selection], in: nil, contentWorld: .page)
+        }
+
+        func rightClick(selectImmediately selection: [String: Any]? = nil) async throws {
+            probe.menu = nil
             _ = try await grid.web.callAsyncJavaScript("""
             const canvas = document.querySelector('.canvas canvas');
             const box = canvas.getBoundingClientRect();
             const x = box.left + 48 + 75, y = box.top + 36 + 14;
             const target = document.elementFromPoint(x, y);
             if (!target) throw new Error('Worksheet cell is outside the view');
+            if (selection) statsDirectGrid.selectCells(selection);
             target.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true,button:2,clientX:x,clientY:y}));
             return true;
-            """, arguments: [:], in: nil, contentWorld: .page)
+            """, arguments: ["selection": selection.map { $0 as Any } ?? NSNull()], in: nil, contentWorld: .page)
             try await wait { probe.menu != nil }
         }
-        _ = try await js(grid,"statsDirectGrid.selectCells({x:0,y:0,width:2,height:2});true")
-        try await rightClick()
+        let twoByTwo = ["x": 0, "y": 0, "width": 2, "height": 2]
+        let hasTwoByTwo = """
+        (() => {
+            const {selection, range} = statsDirectGrid.analysisSource();
+            return selection.join(',') === '0,1' && range?.first === 1 && range?.last === 2;
+        })()
+        """
+        // Glide still sees C5 when the context event and selectCells run in the same task.
+        try await selectForMenu(["x": 2, "y": 4, "width": 1, "height": 1])
+        try check(try await yes(grid, "document.querySelector('.formula label')?.textContent === 'C5'"),
+                  "the previous worksheet selection rendered before the context-menu race")
+        try await rightClick(selectImmediately: twoByTwo)
         let menu = try checkWorksheetMenu(probe.menu)
-        try check(try await yes(grid,"statsDirectGrid.analysisSource().selection.length===2"),"right-click inside the selection preserves both selected columns")
+        try check(try await yes(grid, hasTwoByTwo), "right-click preserves a selection that Glide has not rendered yet")
         let token = (menu.items.first?.representedObject as? [String: String])?["token"]
         try check(token != nil,"worksheet clipboard menu acts on the right-click selection")
         let originalSheets = try await js(grid,"JSON.stringify(statsDirectGrid.tutorInfo().sheets.map(s=>s.name))") as? String
@@ -107,8 +137,8 @@ private final class WorksheetMenuProbe: NSObject {
         try check(afterSheets == originalSheets && originalSheets != nil,"worksheet reload retains the Example workbook sheets")
         try check(try await yes(grid,"window.worksheetReloadProbe===true&&statsDirectGrid.columnValues({columns:[0],first:1,last:1}).columns[0].values[0]==='context reload canary'"),"worksheet reload preserves the web view and the unsaved edit")
 
-        probe.menu = nil
-        _ = try await js(grid,"statsDirectGrid.selectCells({x:0,y:0,width:1,height:1,stack:[{x:1,y:2,width:1,height:1}]});true")
+        try await selectForMenu(["x": 0, "y": 0, "width": 1, "height": 1,
+                                 "stack": [["x": 1, "y": 2, "width": 1, "height": 1]]])
         try await rightClick()
         let compound = try checkWorksheetMenu(probe.menu)
         try check(compound.items.filter { !$0.isSeparatorItem && $0.title != "Select All" }.allSatisfy { !$0.isEnabled }

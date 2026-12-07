@@ -209,13 +209,11 @@ function App() {
       ? {...empty, columns: CompactSelection.fromSingleSelection(column)}
       : column === -1 ? {...empty, rows: CompactSelection.fromSingleSelection(row)}
         : {...empty, current: {cell: [column, row], range: {x: column, y: row, width: 1, height: 1}, rangeStack: []}};
-    // Glide may also select a cell outside the previous selection after invoking its callback. Settle on the
-    // worksheet target (a whole row for a row marker) before dispatching a menu command for it.
+    // Glide can replace the selection after its callback, using a selection
+    // from the previous render. Settle the menu's selection after Glide runs.
     queueMicrotask(() => {
-      if (!inside) {
-        selectionRef.current = next;
-        setSelection(next);
-      }
+      selectionRef.current = next;
+      setSelection(next);
       const token = crypto.randomUUID(), editable = !hasMultipleWorksheetAreas(next);
       pendingContext.current = {token, selection: next, store, version: store.version, revision: workbook.revision};
       if (!editable) setMessage('Select one worksheet area to use Cut, Copy, Paste or Clear Contents.');

@@ -110,7 +110,15 @@ extension Viewer {
             guard let id = doc.analysisJobID, let token = body["token"], var value = body["value"] else { return }
             if var input=value as? [String:Any], input["columns"] != nil {
                 let slices = input["slices"] is [[String: Any]]
-                doc.operationHasSliceInput = doc.operationHasSliceInput || slices
+                if doc.operationName == "ApplyFunction" {
+                    // Keep the geometry from the submitted worksheet read, independent of subsequent selection changes.
+                    let target = input.removeValue(forKey: "worksheetWriteTarget") as? [String: Any]
+                    if slices, let target, target["sheet"] is Int, target["sheetName"] is String,
+                       let sourceID = doc.operationSnapshotSourceID {
+                        doc.operationSliceOutput = (sourceID, target)
+                    } else { doc.operationSliceOutput = nil }
+                    value = input
+                }
                 doc.operationInputRange = input["range"] as? [String: Any]
                 doc.operationInputEntered = input["range"] == nil && !slices
                 // The workbook a worksheet frame came from, as the Document names it (the grid's own name differs for a new
@@ -128,7 +136,6 @@ extension Viewer {
                     guard var input = candidate as? [String: Any], input["slices"] is [[String: Any]],
                           var worksheet = input["worksheet"] as? [String: Any],
                           let source = documents.first(where: { $0.id == doc.operationSnapshotSourceID }), source.kind == "grid" else { continue }
-                    doc.operationHasSliceInput = true
                     worksheet["workbook"] = source.workbookName
                     worksheet["workbookPath"] = source.workbookSourceURL?.path
                     input["worksheet"] = worksheet
@@ -151,6 +158,7 @@ extension Viewer {
         // A completed run stays open in the engine for follow-ons; a rerun replaces it.
         if let previous = doc.completedJobID { doc.completedJobID = nil; analysisRequest(["action": "release", "id": previous], entry: "statsdirect_operation") { _ in } }
         doc.operationInputRange = nil; doc.operationInputEntered = false; doc.operationHasSliceInput = false
+        doc.operationSliceOutput = nil
         let id = UUID().uuidString; doc.analysisJobID = id; doc.analysisCancelled = false; doc.operationStarting = true
         operationScript(doc, "update", ["state": "running", "progress": "Opening input form…"])
         var request: [String: Any] = ["action": "start", "id": id, "operation": operation, "interactiveForms": true]
@@ -275,9 +283,8 @@ extension Viewer {
                 }
             case .success(let output):
                 if starting && doc.operationClosing { self.operationRequest(["action": "cancel", "id": id], doc: doc, id: id); return }
-                var formState = output
-                if doc.operationHasSliceInput { formState["usesSliceInput"] = true }
-                self.operationScript(doc, "update", formState)
+                doc.operationHasSliceInput = output["usesSliceInput"] as? Bool == true
+                self.operationScript(doc, "update", output)
                 switch output["state"] as? String {
                 case "complete", "cancelled", "failed":
                     doc.analysisJobID = nil
@@ -322,13 +329,21 @@ extension Viewer {
         // user chose otherwise; an instant form, which recalculates on every edit, never writes back.
         let live = doc.operationSourceSnapshot?["lazy"] as? Bool == true && !doc.operationInputEntered
         let instant = doc.operationName.flatMap({ analysisCatalog[$0]?["instant"] as? Bool }) == true
-        let placement = instant || doc.operationReportDestination != nil || doc.operationHasSliceInput ? "new"
-            : (doc.outputPlacement ?? (live ? (output["placement"] as? String ?? "new") : "new"))
-        if placement != "new", !frames.isEmpty, let sourceID = doc.operationSourceID ?? doc.operationSnapshotSourceID, let source = documents.first(where: { $0.id == sourceID }), source.kind == "grid" {
+        let sliceOutput = doc.operationHasSliceInput ? doc.operationSliceOutput : nil
+        let placement: String
+        if instant || doc.operationReportDestination != nil { placement = "new" }
+        else if doc.operationHasSliceInput { placement = sliceOutput != nil && doc.outputPlacement != "new" ? "AfterSelection" : "new" }
+        else { placement = doc.outputPlacement ?? (live ? (output["placement"] as? String ?? "new") : "new") }
+        let sourceID = sliceOutput?.documentID ?? doc.operationSourceID ?? doc.operationSnapshotSourceID
+        if placement != "new", !frames.isEmpty, let source = documents.first(where: { $0.id == sourceID }), source.kind == "grid" {
             var request: [String: Any] = ["frames": frames, "placement": placement]
-            if let range = doc.operationInputRange { request["range"] = range }
-            if let sheet = doc.operationSourceSnapshot?["sheet"] { request["sheet"] = sheet }
-            if let name = doc.operationSourceSnapshot?["sheetName"] { request["sheetName"] = name }
+            if let sliceOutput {
+                request["sliceTarget"] = sliceOutput.target
+            } else {
+                if let range = doc.operationInputRange { request["range"] = range }
+                if let sheet = doc.operationSourceSnapshot?["sheet"] { request["sheet"] = sheet }
+                if let name = doc.operationSourceSnapshot?["sheetName"] { request["sheetName"] = name }
+            }
             self.writeAnalysisFrames(request, to: source) { result in
                 switch result {
                 case .success(let value):

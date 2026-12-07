@@ -3647,6 +3647,9 @@ extension WorksheetAIHarness {
     }
 
     func unreadableSelections(_ cards: Document) async throws {
+        try check(pane.share.state == .on && pane.confirm.state == .on,
+                  "the compound selection is tested with workbook sharing confirmed")
+        let trafficBeforeChecks = dataTraffic()
         // Selections that cannot be read leave the card unread; Check gives Windows' text, which each new selection clears.
         for (script, caption) in [("selectCells({x:0,y:0,width:1,height:1})", "Current cell: Cards!A1"),
                                   ("selectCells({x:0,y:0,width:3,height:13})", "Selection: Cards!A1:C13"),
@@ -3658,7 +3661,8 @@ extension WorksheetAIHarness {
             try click("check")
             try await feedback(unpaired, caption + " was not refused")
         }
-        try check(true, "a single cell, three columns, two areas and whole rows are refused with Windows' text, which each new selection clears")
+        try check(pane.offer == nil && dataTraffic() == trafficBeforeChecks,
+                  "with sharing confirmed, single-cell, three-column, disjoint and whole-row checks refuse locally without offering a method or contacting the provider")
         try await select(cards, "selectCells({x:36,y:0,width:2,height:2})", "Selection: Cards!AK1:AL2")
         try await waitCard("paired-interval", ["How many complete pairs are there?"], "AK1:AL2 did not leave the card unread", absent: [unpaired])
         try click("check")

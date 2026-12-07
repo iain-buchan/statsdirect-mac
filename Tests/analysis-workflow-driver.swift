@@ -41,7 +41,15 @@ private final class WorksheetMenuProbe: NSObject {
                 do {
                     if CommandLine.arguments.contains("--worksheet-context-only") { try await worksheetContext(viewer) }
                     else if CommandLine.arguments.contains("--worksheet-repeat-only") { try await worksheetRepeat(viewer) }
-                    else { try await run(viewer); try await worksheetContext(viewer); try await worksheetRepeat(viewer) }
+                    else if CommandLine.arguments.contains("--worksheet-writeback-only") { try await worksheetWriteback(viewer); try await worksheetApplyFunction(viewer) }
+                    else if CommandLine.arguments.contains("--worksheet-transform-only") { try await worksheetApplyFunction(viewer) }
+                    else {
+                        try await run(viewer)
+                        try await worksheetContext(viewer)
+                        try await worksheetRepeat(viewer)
+                        try await worksheetWriteback(viewer)
+                        try await worksheetApplyFunction(viewer)
+                    }
                     print("PASS: selection and combined analysis workflows"); fflush(stdout)
                 }
                 catch {
@@ -711,5 +719,318 @@ private final class WorksheetMenuProbe: NSObject {
         let exact = try await yes(grid,"JSON.stringify(window.statsDirectColumnReads.at(-1)?.slices?.map(s=>[s.column,s.firstRow,s.lastRow]))==='[[0,1,2],[1,5,7],[3,3,3]]'")
         try check(exact,"the generic worksheet form reads each independent range, including the singleton, in acquisition order")
         v.remove(summary)
+    }
+}
+
+extension AnalysisWorkflowTests {
+    @MainActor static func worksheetWriteback(_ viewer: Viewer) async throws {
+        let grid = viewer.newDocument(kind: "grid", title: "Output fixture", url: viewer.root.appendingPathComponent("Grid/index.html"))
+        defer { viewer.remove(grid) }
+        try await wait { try await yes(grid, "!!window.statsDirectGrid") }
+        _ = try await grid.web.callAsyncJavaScript("""
+        const headers = ['First', 'Second', 'Visit date', 'Sentinel'];
+        const numbers = (col, y, values) => values.map((value, i) => ({col,row:y+i,text:String(value),kind:typeof value==='number'?'number':'text'}));
+        await statsDirectGrid.loadWorkbook({name:'Output fixture',sheets:[{name:'Data',rows:100,columns:4,headerRow:true,cells:[
+          ...headers.map((text,col)=>({col,row:0,text,kind:'text'})),
+          ...numbers(0,1,[99,8,2,10,4]),
+          ...numbers(1,8,[11,14,21,31]),
+          ...numbers(1,14,[41,'invalid',51,61]),
+          ...['2026-01-03','2026-01-06','2026-01-09','2026-01-15'].map((text,i)=>({col:2,row:4+i,text,kind:'datetime'})),
+          {col:3,row:12,text:'preserve',kind:'text'}
+        ]}]});
+        return true;
+        """, arguments: [:], in: nil, contentWorld: .page)
+        try await wait { try await yes(grid, "statsDirectGrid.analysisSource().name==='Output fixture / Data'") }
+        let original = try await js(grid, "statsDirectGrid.csvData()") as! String
+        let report = viewer.makeReport()
+        defer { viewer.remove(report) }
+
+        func select(_ column: Int, _ firstRow: Int, stack: [[String: Int]] = []) async throws {
+            _ = try await grid.web.callAsyncJavaScript("""
+            statsDirectGrid.selectCells({x:column,y:firstRow-1,width:1,height:4,stack});
+            return true;
+            """, arguments: ["column": column, "firstRow": firstRow, "stack": stack], in: nil, contentWorld: .page)
+        }
+        func open(_ name: String) throws -> Document {
+            viewer.openAnalysisOperation(name, label: name, sourceID: grid.id)
+            guard let form = viewer.active, form.kind == "operation" else {
+                throw NSError(domain: "AnalysisWorkflow", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not open \(name)"])
+            }
+            return form
+        }
+        func click(_ form: Document, button title: String) async throws {
+            _ = try await form.web.callAsyncJavaScript("""
+            const button = [...document.querySelectorAll('button')].find(b=>b.textContent===title && !b.disabled);
+            if (!button) throw new Error('Missing button: '+title);
+            button.click();
+            return true;
+            """, arguments: ["title": title], in: nil, contentWorld: .page)
+        }
+        func submit(_ form: Document) async throws {
+            let button = "document.querySelector('main[data-operation-state=input] form button[type=submit]:not(:disabled)')"
+            try await wait { try await yes(form, "!!" + button) }
+            _ = try await js(form, button + ".click();true")
+        }
+        func prompt(_ form: Document, contains message: String) async throws -> Bool {
+            try await form.web.callAsyncJavaScript("""
+            return [...document.querySelectorAll('main[data-operation-state=input] form h2')].some(el=>el.textContent.includes(message));
+            """, arguments: ["message": message], in: nil, contentWorld: .page) as? Bool == true
+        }
+        func fill(_ form: Document, _ message: String, _ value: String) async throws {
+            try await wait { try await prompt(form, contains: message) }
+            _ = try await form.web.callAsyncJavaScript("""
+            const heading = [...document.querySelectorAll('main[data-operation-state=input] form h2')].find(el=>el.textContent.includes(message));
+            const input = heading.closest('.prompt-body').querySelector('input[aria-label=Value]');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value);
+            input.dispatchEvent(new Event('input',{bubbles:true}));
+            return true;
+            """, arguments: ["message": message, "value": value], in: nil, contentWorld: .page)
+        }
+        func placeAfterSelection(_ form: Document) async throws {
+            let selector = "document.querySelector('select[name=output-placement]')"
+            try await wait { try await yes(form, "!!\(selector)?.querySelector('option[value=AfterSelection]')") }
+            _ = try await js(form, "(()=>{const select=\(selector);select.value='AfterSelection';select.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
+            try await wait { form.outputPlacement == "AfterSelection" }
+        }
+        func countWorksheets() -> Int { viewer.documents.filter { $0.kind == "grid" }.count }
+        func assertSourceUnchanged(_ message: String, worksheets: Int) async throws {
+            let current = try await js(grid, "statsDirectGrid.csvData()") as? String
+            try check(countWorksheets() == worksheets && current == original, message)
+        }
+        func undoWrite(_ operation: String) async throws {
+            viewer.tabs.selectTabViewItem(grid.item)
+            guard let appMenu = NSApp.mainMenu, let undo = item(appMenu, "undo") else {
+                throw NSError(domain: "AnalysisWorkflow", code: 1, userInfo: [NSLocalizedDescriptionKey: "Edit → Undo missing"])
+            }
+            viewer.editCommand(undo)
+            try await wait { try await js(grid, "statsDirectGrid.csvData()") as? String == original }
+            try check(true, "\(operation): Undo restores all worksheet cells and removes the inserted column")
+        }
+
+        let numericRange = ["x": 0, "y": 2, "width": 1, "height": 4]
+        let refusal = "Choose one worksheet range for an analysis that writes results to the worksheet."
+        // These operations always write data. A disjoint input cannot even reach the engine.
+        let required: [(String,Int,Int,String,[String])] = [
+            ("Rank", 0, 3, "Rank: First", ["3","1","4","2"]),
+            ("Dates", 2, 5, "Visit date~Days from", ["2","5","8","14"])
+        ]
+        for (operation, column, firstRow, title, values) in required {
+            try await select(1, 9, stack: [numericRange])
+            let worksheets = countWorksheets(), results = report.reportEntries?.count ?? 0
+            let form = try open(operation)
+            defer { viewer.remove(form) }
+            let refused = "document.querySelector('[role=alert]')?.textContent===\(viewer.jsString(refusal))"
+            try await wait { try await yes(form, refused) }
+            let revision = form.operationRevision
+            try await submit(form)
+            try await wait { try await yes(form, "document.querySelectorAll('[role=alert]').length>=2") }
+            try check(form.operationRevision == revision && (report.reportEntries?.count ?? 0) == results,
+                      "\(operation): separate ranges are refused before an engine answer or report")
+            try await assertSourceUnchanged("\(operation): refusal leaves the source and worksheet count intact", worksheets: worksheets)
+
+            try await select(column, firstRow)
+            try await click(form, button: "Refresh worksheet")
+            try await placeAfterSelection(form)
+            if operation == "Rank" {
+                try await wait { try await prompt(form, contains: "Select tie correction") }
+            } else {
+                try await fill(form, "Time or date from", "2026-01-01")
+            }
+            try await submit(form)
+            try await wait { form.completedJobID != nil && report.reportEntries?.count == results + 1 }
+            let output = try await grid.web.callAsyncJavaScript("""
+            const result=statsDirectGrid.columnValues({columns:[column+1],first:1,last:firstRow+4}).columns[0];
+            return result.title.startsWith(title) && result.values.slice(1, firstRow-1).every(cell=>cell==='')
+                && result.values.slice(firstRow-1, firstRow+3).join(',')===values.join(',') && result.values[firstRow+3]==='';
+            """, arguments: ["column": column, "firstRow": firstRow, "title": title, "values": values], in: nil, contentWorld: .page) as? Bool == true
+            try check(output && countWorksheets() == worksheets,
+                      "\(operation): a corrected rectangle writes its header and exact aligned values after the source column")
+            try await undoWrite(operation)
+        }
+
+        func enableSummaryOutput(_ form: Document) async throws {
+            try await wait {
+                try await yes(form, "[...document.querySelectorAll('form label')].some(label=>label.textContent.includes('Also save to worksheet?') && label.querySelector('input:not(:disabled)'))")
+            }
+            _ = try await js(form, """
+            (()=>{const box=[...document.querySelectorAll('form label')].find(l=>l.textContent.includes('Also save to worksheet?')).querySelector('input');
+              if(!box.checked)box.click();return true})()
+            """)
+        }
+
+        // The optional output of an accepted disjoint input goes to its own worksheet without touching the source.
+        try await select(1, 9, stack: [numericRange])
+        let worksheets = countWorksheets(), results = report.reportEntries?.count ?? 0
+        let summary = try open("UnivariateSummary")
+        try await wait { try await yes(summary, "!!document.querySelector('.worksheet-slice')&&document.body.innerText.includes('If you save output columns, they open in a new worksheet.')") }
+        try await submit(summary)
+        try await enableSummaryOutput(summary)
+        try await submit(summary)
+        try await wait { summary.completedJobID != nil && countWorksheets() == worksheets + 1 && report.reportEntries?.count == results + 1 }
+        let output = viewer.documents.last { $0.kind == "grid" && $0 !== grid }!
+        defer { viewer.remove(output) }
+        try await wait { try await yes(output, "window.statsDirectGrid?.analysisSource().columns.includes('Mean')===true") }
+        let summaryValues = try await yes(output, """
+        (()=>{const bridge = statsDirectGrid, columns = bridge.analysisSource().columns;
+          const output = bridge.columnValues({columns:[columns.indexOf('Title'),columns.indexOf('Mean')],first:2,last:3}).columns;
+          return output[0].values.join(',')==='First,Second' && output[1].values.map(Number).join(',')==='6,19.25';})()
+        """)
+        try check(summaryValues, "Univariate Summary: the new worksheet records both titles and the expected means")
+        try await assertSourceUnchanged("Univariate Summary: accepted separate ranges write an independent worksheet and preserve the source", worksheets: worksheets + 1)
+        viewer.remove(summary)
+
+        // A rejected separate-range answer must not force a new sheet when corrected to a rectangle.
+        try await select(1, 15, stack: [numericRange])
+        let corrected = try open("UnivariateSummary")
+        defer { viewer.remove(corrected) }
+        try await wait { try await yes(corrected, "document.querySelectorAll('.worksheet-slice').length===2") }
+        try await submit(corrected)
+        try await wait { try await yes(corrected, "document.querySelector('[role=alert]')?.textContent.includes('is not numeric')===true") }
+        try await select(0, 3)
+        try await click(corrected, button: "Refresh worksheet")
+        try await wait { corrected.operationSourceSnapshot?["slices"] == nil }
+        try check(!corrected.operationHasSliceInput, "a rejected separate range does not mark the run as having accepted slice input")
+        try await placeAfterSelection(corrected)
+        try await submit(corrected)
+        try await enableSummaryOutput(corrected)
+        try await submit(corrected)
+        try await wait { corrected.completedJobID != nil && report.reportEntries?.count == results + 2 }
+        let after = try await js(grid, "statsDirectGrid.csvData()") as? String
+        try check(after != original && countWorksheets() == worksheets + 1,
+                  "Univariate Summary: the corrected rectangle writes into the selected original worksheet")
+        try await undoWrite("Univariate Summary")
+    }
+}
+
+extension AnalysisWorkflowTests {
+    @MainActor static func worksheetApplyFunction(_ viewer: Viewer) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let workbook = directory.appendingPathComponent("Transform fixture.xlsx")
+        let seed = viewer.newDocument(kind: "grid", title: "Transform fixture", url: viewer.root.appendingPathComponent("Grid/index.html"))
+        try await wait { try await yes(seed, "!!window.statsDirectGrid") }
+        _ = try await seed.web.callAsyncJavaScript("""
+        const numeric = (col,row,values) => values.map((value,i)=>({col,row:row+i,text:String(value),kind:'number'}));
+        await statsDirectGrid.loadWorkbook({name:'Transform fixture',sheets:[{name:'NoTitles',rows:100,columns:8,headerRow:false,cells:[
+          ...numeric(0,0,[10,20,30,40]), ...numeric(3,5,[1,3,7,9]),
+          {col:1,row:2,text:'gap sentinel',kind:'text'}, {col:6,row:10,text:'end sentinel',kind:'text'}
+        ]}]});
+        return true;
+        """, arguments: [:], in: nil, contentWorld: .page)
+        try await wait { try await yes(seed, "statsDirectGrid.analysisSource().name==='Transform fixture / NoTitles'") }
+        viewer.saveExcel(seed, to: workbook)
+        try await wait { !seed.fileBusy && seed.workbookSourceURL == workbook.resolvingSymlinksInPath() }
+        let saved = try Data(contentsOf: workbook)
+        viewer.remove(seed)
+        viewer.openExcelURL(workbook)
+        try await wait {
+            guard let grid = viewer.active, grid.kind == "grid", grid.workbookID != nil,
+                  grid.workbookSourceURL == workbook.resolvingSymlinksInPath(), grid.pendingWorkbook == nil else { return false }
+            return try await yes(grid, "window.statsDirectGrid?.analysisSource().name==='Transform fixture.xlsx / NoTitles'")
+        }
+        let grid = viewer.active!
+        defer { viewer.remove(grid) }
+        try check(try await yes(grid, "statsDirectGrid.analysisSource().hasTitle===false"), "the reopened Excel transform fixture has no worksheet headers")
+        let original = try await js(grid, "statsDirectGrid.csvData()") as? String
+        let report = viewer.makeReport()
+        defer { viewer.remove(report) }
+        let a = ["x": 0, "y": 0, "width": 1, "height": 4], d = ["x": 3, "y": 5, "width": 1, "height": 4]
+
+        func submit(_ form: Document) async throws {
+            let button = "document.querySelector('main[data-operation-state=input] form button[type=submit]:not(:disabled)')"
+            try await wait { try await yes(form, "!!" + button) }
+            _ = try await js(form, button + ".click();true")
+        }
+        func text(_ form: Document, _ title: String, _ value: String) async throws {
+            try await wait { try await yes(form, "document.querySelector('main[data-operation-state=input] form h2')?.textContent.includes(" + viewer.jsString(title) + ") === true") }
+            _ = try await form.web.callAsyncJavaScript("""
+            const input = document.querySelector('form input[aria-label=Value]');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value);
+            input.dispatchEvent(new Event('input',{bubbles:true}));
+            return true;
+            """, arguments: ["value": value], in: nil, contentWorld: .page)
+        }
+
+        for scenario in ["forward", "reverse", "new", "changed", "single"] {
+            let reverse = scenario == "reverse", single = scenario == "single"
+            let first = reverse ? d : a, last = reverse ? a : d
+            _ = try await grid.web.callAsyncJavaScript("""
+            statsDirectGrid.selectCells({...last,stack:single?[]:[first]});return true;
+            """, arguments: ["first": first, "last": last, "single": single], in: nil, contentWorld: .page)
+            viewer.openAnalysisOperation("ApplyFunction", label: "Apply Function", sourceID: grid.id)
+            guard let form = viewer.active, form.kind == "operation" else {
+                try check(false, "Apply Function opens for separate ranges"); return
+            }
+            defer { viewer.remove(form) }
+            if !single {
+                try await wait { try await yes(form, "document.querySelectorAll('.worksheet-slice').length===2 && document.querySelector('select[name=output-placement]')?.value==='AfterSelection'") }
+                try check(try await yes(form, "Array.from(document.querySelector('select[name=output-placement]').options,o=>o.value).join(',')==='AfterSelection,new'"),
+                          "Apply Function offers insertion after the first selected area and a new worksheet (\(scenario))")
+            }
+            if scenario == "new" {
+                _ = try await js(form, """
+                (()=>{const select=document.querySelector('select[name=output-placement]');select.value='new';
+                  select.dispatchEvent(new Event('change',{bubbles:true}));return true;})()
+                """)
+                try await wait { form.outputPlacement == "new" }
+            }
+            let docsBefore = Set(viewer.documents.filter { $0.kind == "grid" }.map(\.id))
+            let reportsBefore = report.reportEntries?.count ?? 0
+            if !single { try await submit(form) }
+            try await text(form, "Enter an expression", single ? "X1*2" : "X1-X2")
+            if scenario == "forward" {
+                _ = try await js(grid, "statsDirectGrid.selectCells({x:4,y:0,width:1,height:4});true")
+            }
+            if scenario == "changed" {
+                _ = try await js(grid, "statsDirectGrid.setCellText({col:6,row:10,text:'edited sentinel'});true")
+                try await wait { try await yes(grid, "statsDirectGrid.csvData().includes('edited sentinel')") }
+            }
+            let sourceBeforeOutput = try await js(grid, "statsDirectGrid.csvData()") as? String
+            try await submit(form)
+            try await text(form, "New column name", "Paired difference")
+            try await submit(form)
+            try await wait { form.completedJobID != nil && report.reportEntries?.count == reportsBefore + 1 }
+
+            let expected = (reverse ? [-9,-17,-23,-31] : [9,17,23,31]).map(String.init).joined(separator: ",")
+            if scenario == "new" || scenario == "changed" {
+                guard let results = viewer.documents.first(where: { $0.kind == "grid" && !docsBefore.contains($0.id) }) else {
+                    try check(false, "Apply Function opened its result on a new worksheet (\(scenario))"); return
+                }
+                defer { viewer.remove(results) }
+                try await wait { try await yes(results, "window.statsDirectGrid?.analysisSource().columns.includes('Paired difference')===true") }
+                let values = try await js(results, "statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')") as? String
+                let sourceUnchanged = try await js(grid, "statsDirectGrid.csvData()") as? String == sourceBeforeOutput
+                try check(values == expected && sourceUnchanged, "Apply Function keeps the source and places exact values in a new worksheet (\(scenario))")
+                if scenario == "changed" {
+                    try check(report.reportEntries?.last?.body.contains("The worksheet has changed") == true,
+                              "an edit after acquisition explains why Apply Function opened a new worksheet")
+                }
+            } else if single {
+                let values = try await js(grid, "statsDirectGrid.columnValues({columns:[4],first:1,last:9}).columns[0].values.join(',')") as? String
+                try check(values == ",,,,,2,6,14,18", "one-range Apply Function still writes beside the original data rows on an unheaded worksheet")
+            } else {
+                let column = reverse ? 4 : 1
+                let pasted = try await grid.web.callAsyncJavaScript("""
+                const bridge = statsDirectGrid;
+                const data = bridge.columnValues({columns:[column], first:1,last:6}).columns[0].values;
+                const shifted = bridge.columnValues({columns:[7], first:11,last:11}).columns[0].values[0];
+                const gap = bridge.columnValues({columns:[column===1?2:1], first:3,last:3}).columns[0].values[0];
+                return data[0] === 'Paired difference' && data.slice(1,5).join(',') === expected &&
+                  data[5] === '' && shifted === 'end sentinel' && gap === 'gap sentinel';
+                """, arguments: ["column": column, "expected": expected], in: nil, contentWorld: .page) as? Bool == true
+                try check(pasted, "Apply Function inserts after the first selected area with title row 1 and four exact values (\(scenario))")
+            }
+            if scenario != "new" {
+                viewer.tabs.selectTabViewItem(grid.item)
+                guard let appMenu = NSApp.mainMenu, let undo = item(appMenu, "undo") else {
+                    try check(false, "Apply Function has the native Undo command"); return
+                }
+                viewer.editCommand(undo)
+                try await wait { try await js(grid, "statsDirectGrid.csvData()") as? String == original }
+                try check(true, "one native Undo restores the worksheet, including every shifted cell (\(scenario))")
+            }
+        }
+        try check(try Data(contentsOf: workbook) == saved, "Apply Function did not alter the saved XLSX before Save")
     }
 }

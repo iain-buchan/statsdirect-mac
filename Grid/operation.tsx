@@ -310,8 +310,14 @@ function InstantEditor({steps,onRun,busy}:{steps:any[],onRun:(steps:any[])=>void
 }
 function App(){
   const [config,setConfig]=useState<any>({title:'Analysis'}),[worksheetSource,setSource]=useState<any>(null),[state,setState]=useState<any>({state:'ready'}),[busy,setBusy]=useState(false),[error,setError]=useState('');
-  const source=React.useMemo(()=>state.writesWorksheet&&!state.optionalWorksheetOutput&&worksheetSource?.slices?
-    {...worksheetSource,selectionError:'Choose one worksheet range for an analysis that writes results to the worksheet.'}:worksheetSource,[worksheetSource,state.writesWorksheet,state.optionalWorksheetOutput]);
+  const isTransform = config.id === 'ApplyFunction';
+  const source=React.useMemo(()=>{
+    if (!worksheetSource?.slices) return worksheetSource;
+    if (isTransform) return {...worksheetSource, sliceWriteArea: worksheetSource.firstArea};
+    return state.writesWorksheet && !state.optionalWorksheetOutput
+      ? {...worksheetSource, selectionError: 'Choose one worksheet range for an analysis that writes results to the worksheet.'}
+      : worksheetSource;
+  },[worksheetSource,isTransform,state.writesWorksheet,state.optionalWorksheetOutput]);
   const [repeat,setRepeat]=useState(false);
   const autoSelection=useRef(new Set<number>());
   const answers=useRef(new InstantAnswers()),pairedAgreement=useRef(false),pendingAgreement=useRef<boolean|undefined>(undefined);
@@ -342,7 +348,10 @@ function App(){
   const isActive=['input','running'].includes(state.state),isSettings=['AnalysisOptions','MetaCalculationOptions','MetaPlotOptions'].includes(config.id);
   const usesSlices = !!source?.slices || !!state.usesSliceInput;
   const canWriteBack = source?.lazy && !usesSlices && !config.reportDestination;
-  const outputPlacement = config.reportDestination || usesSlices ? 'new' : placement ?? (source?.lazy ? state.placement ?? 'new' : 'new');
+  const transformSlices = isTransform && usesSlices && !!source?.lazy;
+  const outputPlacement = config.reportDestination ? 'new'
+    : transformSlices ? (placement === 'new' ? 'new' : 'AfterSelection')
+    : usesSlices ? 'new' : placement ?? (source?.lazy ? state.placement ?? 'new' : 'new');
   const instructions = isSettings ? 'Review all defaults below, then save them together.'
     : config.reportDestination ? `Report destination: ${config.reportDestination}`
     : 'Results collect in the active report. Use File → New Report to start another.';
@@ -354,6 +363,11 @@ function App(){
     {error&&<p className="error" role="alert">{error}</p>}
     {state.writesWorksheet&&!config.instant&&source&&isActive&&(config.reportDestination
       ? <p className="source">Output columns open in a new worksheet.</p>
+      : transformSlices ? <label className="source">Write the results <select name="output-placement" value={outputPlacement}
+          onChange={e=>{setPlacement(e.target.value);native('outputMode',{placement:e.target.value});}}>
+          <option value="AfterSelection">after the first selected area (inserted)</option>
+          <option value="new">into a new worksheet document</option>
+        </select></label>
       : usesSlices ? (state.optionalWorksheetOutput ? <p className="source">If you save output columns, they open in a new worksheet.</p> : null)
       : <label className="source">Write the results <select name="output-placement" value={outputPlacement} onChange={e=>{setPlacement(e.target.value);native('outputMode',{placement:e.target.value});}}><option value="new">into a new worksheet document</option>{canWriteBack&&<><option value="AfterSelection">after the selected worksheet columns (inserted)</option><option value="BeforeSelection">before the selected worksheet columns (inserted)</option><option value="ReplaceSelection">in place of the selected worksheet columns</option><option value="LastColumn">after the last used worksheet column</option><option value="FirstColumn">as the first worksheet columns (inserted)</option></>}</select></label>)}
     {config.derivedOutput&&source&&!usesSlices&&isActive&&outputPlacement==='new'&&<label className="source"><input type="checkbox" checked={includeSource} onChange={e=>{setIncludeSource(e.target.checked);native('outputMode',{includeSource:e.target.checked});}}/> Keep original worksheet columns alongside the derived columns in a new worksheet. Uncheck for derived columns only.</label>}

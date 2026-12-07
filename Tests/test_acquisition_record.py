@@ -6,6 +6,7 @@ worksheets through the real Mac host, including a genuine subsequent cell edit.
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 from copy import deepcopy
@@ -105,6 +106,62 @@ stopifnot(max(abs(c(ci, pi[2:3]) - c(''' + ','.join(map(str, wanted)) + '''))) <
             assert run.returncode == 0, (degree, run.stdout, run.stderr)
         print('PASS: polynomial degree', degree, 'retains original paired missing rows; generated R fit and intervals match native follow-on', flush=True)
     session.close(child['id']); session.close(parent['id'])
+
+    # A follow-on from a pointer-only PCA must inherit both disjoint spans in acquisition order.
+    size = 2600
+    earlier = [i % 41 - 20 for i in range(size)]
+    later = [2 * value + i % 13 - 4 for i, value in enumerate(earlier)]
+    spans = [[9001, 11600], [1, 2600]]
+    columns = [{'title': 'Later', 'values': later}, {'title': 'Earlier', 'values': earlier}]
+    data = {
+        'source': 'Two spans.xlsx / Data', 'columns': columns,
+        'worksheet': {'workbook': 'Two spans.xlsx', 'workbookPath': '/tmp/Two spans.xlsx',
+                      'sheet': 0, 'sheetName': 'Data', 'hasTitle': False},
+        'slices': [{'column': 0, 'firstRow': first, 'lastRow': last, 'hasTitle': False}
+                   for first, last in spans],
+    }
+    pca = session.run('PCRCovariance', {'data': data, 'correctForReversal': False}, keep=True)
+    try:
+        assert 'PCRScores' in {item['operation'] for item in pca['suggestions']}
+        scores = session.run('PCRScores', {}, parent=pca['id'])
+    finally:
+        session.close(pca['id'])
+    pca_record = json.loads(pca['record'])
+    scores_record = json.loads(scores['record'])
+    pca_input = next(item for item in pca_record['inputs'] if item['name'] == 'data')
+    scores_input, = scores_record['inputs']
+    assert scores_record['rootOperation'] == 'PCRCovariance' and scores_input['inherited'] is True
+    assert 'data' not in pca_record and 'data' not in scores_record
+    assert scores_input['columns'] == pca_input['columns']
+    assert [column['column'] for column in scores_input['columns']] == [1, 1]
+    assert [column['rows'] for column in scores_input['columns']] == spans
+    replay = script(scores_record, [{'name': 'data', 'columns': columns}])
+    assert 'has changed in the workbook' not in replay and 'prcomp(q, scale. = FALSE)' in replay
+    rows = re.findall(r'<tr><td><span class="subtotal">(\d+)</span></td><td>([^<]+)</td><td>([^<]+)</td></tr>', scores['html'])
+    assert [int(row[0]) for row in rows] == list(range(1, size + 1))
+    with tempfile.TemporaryDirectory(prefix='acquisition-slice-follow-on-', dir=ROOT / '.build') as folder:
+        script_file = Path(folder) / 'scores.R'
+        script_file.write_text(replay + '''
+args <- commandArgs(trailingOnly=TRUE)
+observed <- as.matrix(read.table(args[1]))
+original <- as.matrix(read.table(args[2]))
+# StatsDirect projects raw observations onto the covariance eigenvectors.
+expected <- as.matrix(q) %*% pc$rotation
+stopifnot(identical(dim(observed), dim(expected)), all(as.matrix(q) == original))
+# A component's sign is arbitrary. Choose one orientation for each entire column.
+for (j in seq_len(ncol(observed))) {
+  stopifnot(min(max(abs(observed[, j] - expected[, j])), max(abs(observed[, j] + expected[, j]))) < 1e-6)
+}
+''')
+        observed = Path(folder) / 'observed.tsv'
+        observed.write_text(''.join(f'{first}\t{second}\n' for _, first, second in rows))
+        original = Path(folder) / 'original.tsv'
+        original.write_text(''.join(f'{first}\t{second}\n' for first, second in zip(later, earlier)))
+        run = subprocess.run([rscript(), '--vanilla', str(script_file), str(observed), str(original)],
+                             cwd=folder, text=True, capture_output=True, timeout=30)
+        assert run.returncode == 0, run.stdout + run.stderr
+    print('PASS: a PCA follow-on inherits both ordered worksheet spans and all 5,200 report scores match its R replay', flush=True)
+
     print(f'PASS: {count} real Mac analyses preserve immutable selected-data records through saved-record R replay', flush=True)
 finally:
     session.finish()

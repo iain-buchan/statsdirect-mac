@@ -53,7 +53,10 @@ export function analysisMetadata(workbook, sheetIndex, selection) {
     columnEnds,
     width: used.length ? used[used.length - 1] + 1 : 0,
     ...(incompatible ? {selectionError: 'Select worksheet cells or columns for this analysis. Use one kind of selection.'} : {}),
-    ...(slices ? {slices: slices.map(slice => describeSlice(store, slice)), revision} : {}),
+    ...(slices ? {
+      slices: slices.map(slice => describeSlice(store, slice)), revision,
+      firstArea: {x: areas[0].x, width: areas[0].width}
+    } : {}),
     lazy: true,
     ...chosen
   };
@@ -109,11 +112,15 @@ function describeSlice(store, {column, firstRow, lastRow}) {
   return {column, firstRow, lastRow, first, nearby, sheet, numericBelow: !!next && numericText.test(next)};
 }
 
+export function requireWorksheetRevision(workbook, store, revision) {
+  if (!revision || revision.workbook !== workbook.revision || revision.sheet !== store.version || revision.headerRow !== !!store.headerRow)
+    throw new Error('The worksheet has changed. Refresh worksheet before continuing.');
+}
+
 function readSlices(workbook, sheetIndex, request) {
   const store = requestedSheet(workbook, sheetIndex, request).store;
   const {revision, slices} = request;
-  if (!revision || revision.workbook !== workbook.revision || revision.sheet !== store.version || revision.headerRow !== !!store.headerRow)
-    throw new Error('The worksheet has changed. Refresh worksheet before continuing.');
+  requireWorksheetRevision(workbook, store, revision);
   if (!slices.length || slices.length > MAX_COLS)
     throw new Error('Choose at least one worksheet range.');
   let errors = 0, uncached = 0;

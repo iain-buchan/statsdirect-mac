@@ -77,6 +77,7 @@ final class Document {
     var operationSourceSnapshot: [String: Any]?
     var operationInputRange: [String: Any]?
     var operationHasSliceInput = false
+    var operationSliceOutput: (documentID: String, target: [String: Any])?
     var includeSourceColumns = true
     // Where an analysis writes its output frames: a Windows placement name, or "new" for a new document.
     var outputPlacement: String?

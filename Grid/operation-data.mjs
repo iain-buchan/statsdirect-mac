@@ -124,7 +124,8 @@ export function worksheetSliceInput(source, slices, prompt) {
   if (!slices.every(({firstRow, lastRow, heading}) => Number.isInteger(firstRow) && Number.isInteger(lastRow) &&
       firstRow > 0 && lastRow >= firstRow && lastRow <= MAX_ROWS && heading))
     throw new Error('Enter valid first and last rows for each worksheet range.');
-  return {lazy: true, request: sliceRequest(source, slices), workbook: source.workbook, source: source.name};
+  return {lazy: true, request: sliceRequest(source, slices), workbook: source.workbook, source: source.name,
+    ...(source.sliceWriteArea ? {sliceWriteArea: source.sliceWriteArea} : {})};
 }
 
 // A refused answer comes back to the data chooser to be corrected. One that was read from a worksheet carries the range it
@@ -194,8 +195,11 @@ export function worksheetInputFrom(pending, data) {
         throw new Error('The worksheet returned a different range. Refresh worksheet before continuing.');
       return {...origin, heading};
     });
+    const worksheetWriteTarget = pending.sliceWriteArea
+      ? {sheet, sheetName, area: pending.sliceWriteArea, revision: pending.request.revision} : undefined;
     return {source: pending.source, slices: origins, preserveRows: true, columns: frame,
-      worksheet: {workbook: pending.workbook, sheet, sheetName, titles: frame.map(c => c.title)}};
+      worksheet: {workbook: pending.workbook, sheet, sheetName, titles: frame.map(c => c.title)},
+      ...(worksheetWriteTarget ? {worksheetWriteTarget} : {})};
   }
   const read = data.columns.map(c=>({title:c.title,values:c.values.map(v=>v??'')}));
   // Where the columns came from, for the run record: the engine ignores it and keeps it in the history.

@@ -179,3 +179,68 @@ test('the chosen placement comes before the selection the steps keep: every fram
   apply(b, before);
   assert.deepEqual([0, 1, 2, 3, 4, 5].map(c => text(b, c, 0)), ['dose', 'yfit', 'studentised', 'jackknife', 'weight', 'note']);   // the selected column moved along, once
 });
+
+test('top-aligned results insert at the right edge of the first area in either selection order', () => {
+  const areas = [
+    {firstRow: 6, lastRow: 7, columns: [1, 2]},
+    {firstRow: 10, lastRow: 11, columns: [4]}
+  ];
+  const cells = [
+    {col: 1, row: 5, text: '10', kind: 'number'}, {col: 1, row: 6, text: '20', kind: 'number'},
+    {col: 2, row: 5, text: '11', kind: 'number'}, {col: 2, row: 6, text: '21', kind: 'number'},
+    {col: 3, row: 7, text: 'gap', kind: 'text'},
+    {col: 4, row: 9, text: '12', kind: 'number'}, {col: 4, row: 10, text: '22', kind: 'number'},
+    {col: 5, row: 0, text: 'right sentinel', kind: 'text'}
+  ];
+  for (const [firstArea, insertAt] of [[areas[0], 3], [areas[1], 5]]) {
+    const s = sheet(false);
+    s.setLoaded(cells);
+    s.cols[5].displayWidth = 215;
+    const originalColumns = s.cols.slice(), before = s.csv();
+    const plan = planWriteBack(s, [frame('Result', ['33', '63'])], 'AfterSelection',
+      {columns: firstArea.columns}, {startAtTop: true});
+    assert.deepEqual(plan.inserts, [{col: insertAt, count: 1}]);
+    assert.deepEqual(plan.written, [{x: insertAt, y: 0, width: 1, height: 3}]);
+    assert.equal(apply(s, plan), true);
+    assert.equal(s.headerRow, false);
+    assert.deepEqual([0, 1, 2, firstArea.firstRow - 1].map(row => s.get(insertAt, row)), ['Result', '33', '63', '']);
+    assert.equal(s.kind(insertAt, 0), 'text');
+    assert.equal(s.kind(insertAt, 1), 'number');
+    const movedColumn = i => i < insertAt ? i : i + 1;
+    originalColumns.forEach((column, i) => assert.equal(s.cols[movedColumn(i)], column));
+    for (const cell of cells) {
+      assert.equal(s.get(movedColumn(cell.col), cell.row), cell.text);
+      assert.equal(s.kind(movedColumn(cell.col), cell.row), cell.kind);
+    }
+    assert.equal(s.cols[6].displayWidth, 215);
+    assert.deepEqual(s.inserts, plan.inserts);
+    s.undo();
+    assert.equal(s.csv(), before);
+    assert.deepEqual(s.inserts, []);
+    assert.equal(s.canUndo, false);
+    assert.equal(s.headerRow, false);
+  }
+});
+
+test('top-aligned output still refuses insertion beyond the rightmost Excel column without an edit', () => {
+  const s = sheet(false);
+  s.setLoaded([{col: MAX_COLS - 1, row: 8, text: '7', kind: 'number'}]);
+  const before = s.version;
+  assert.throws(() => planWriteBack(s, [frame('Result', ['9'])], 'AfterSelection',
+    {columns: [MAX_COLS - 1]}, {startAtTop: true}), /No room to write output data/);
+  assert.equal(s.version, before);
+  assert.equal(s.get(MAX_COLS - 1, 8), '7');
+  assert.deepEqual(s.inserts, []);
+  assert.equal(s.canUndo, false);
+});
+
+test('ordinary selected-range output still aligns values to input rows and honours the worksheet title setting', () => {
+  for (const header of [true, false]) {
+    const s = sheet(header);
+    const plan = planWriteBack(s, [frame('Result', ['33', '63'])], 'AfterSelection',
+      {firstRow: 6, lastRow: 7, columns: [0]});
+    apply(s, plan);
+    assert.deepEqual([0, 1, 5, 6].map(row => s.get(1, row)), [header ? 'Result' : '', '', '33', '63']);
+    assert.equal(s.headerRow, header);
+  }
+});

@@ -136,4 +136,13 @@ check(mixed.columns.length===1&&mixed.columns[0]===0&&mixed.range?.x===1&&mixed.
 check(!!statsDirectGrid.analysisSource().selectionError&&!statsDirectGrid.analysisSource().selection.length,
   'analysis refuses a mixed worksheet selection without choosing one kind for the user');
 check(throwsLike(()=>statsDirectGrid.copyText(),/Select one worksheet area to copy/),'mixed worksheet axes cannot silently take precedence in Copy');
-return passed.join('\n');
+
+// Leave a rendered two-area selection and hit coordinates for AppKit to deliver
+// a trusted Shift-click to this test app after the JavaScript helper returns.
+await dragCells(0,1,3);await dragCells(1,5,7,{metaKey:true});
+check(areasEqual(areaA,areaB),'two areas are ready before the native Shift-click');
+window.trustedShiftClick = false;
+document.addEventListener('mousedown', event => {
+  if (event.isTrusted && event.shiftKey) window.trustedShiftClick = true;
+}, {once:true,capture:true});
+return {checks: passed.join('\n'), point: point(1,9)};

@@ -11,7 +11,7 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
   if (!Array.isArray(frames) || !frames.length) throw new Error('There is no data to write.');
   if (!PLACEMENTS.includes(placement)) throw new Error('Unknown write position.');
   const edits = [], written = [], inserts = [];
-  const header = !!store.headerRow;
+  const header = !!store.headerRow || !!options.startAtTop;
   let rows = store.rows, cols = store.columns.length;
   // The selected columns of the analysis input, as the Windows grid uses its current selection.
   const selected = Array.isArray(range?.columns) ? range.columns.filter(c => Number.isInteger(c) && c >= 0 && c < MAX_COLS) : [];
@@ -72,7 +72,8 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
     // the first data row. A frame without titles (a rotated block) starts in the title row, as on Windows.
     const length = Math.max(0, ...lengths);
     const inputRows = range && Number.isInteger(range.firstRow) && Number.isInteger(range.lastRow) ? range.lastRow - range.firstRow + 1 : 0;
-    const top = !titled ? 0 : inputRows > 0 && inputRows === length && range.firstRow >= (header ? 2 : 1) ? range.firstRow - 1 : header ? 1 : 0;
+    const top = !titled ? 0 : !options.startAtTop && inputRows > 0 && inputRows === length && range.firstRow >= (header ? 2 : 1)
+      ? range.firstRow - 1 : header ? 1 : 0;
     if (top + length > MAX_ROWS) throw new Error('This exceeds the Excel worksheet dimensions.');
     for (let v = 0; v < count; v++) {
       const c = first + v, title = cell.get(`${v},0`);

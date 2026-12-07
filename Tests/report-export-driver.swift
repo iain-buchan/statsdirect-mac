@@ -1337,6 +1337,73 @@ extension ReportExportTests {
                   && sliceScript.status=="R script of the analysis opened" && snapshotFiles()==sliceSnapshots,
                   "the reopened result must read only the exact spans from the closed workbook in saved order: \(headLines(sliceScript.text)) · \(sliceScript.status)")
         print("PASS: a saved and reopened result re-reads both 2,600-row spans of one closed worksheet column, in selection order, and removes its snapshots");fflush(stdout)
+        try await settled(sliceReopened)
+        let notebookFile=output.appendingPathComponent("closed-separate-ranges.ipynb")
+        try await v.writeReportNotebook(sliceReopened,to:notebookFile)
+        let notebookBytes=try Data(contentsOf:notebookFile)
+        let notebook=try JSONSerialization.jsonObject(with:notebookBytes) as? [String:Any]
+        let notebookMetadata=notebook?["metadata"] as? [String:Any]
+        let statsdirect=notebookMetadata?["statsdirect"] as? [String:Any]
+        let notebookEntries=statsdirect?["entries"] as? [[String:Any]] ?? []
+        let datasets=(notebookEntries.first?["datasets"] as? [[String:Any]] ?? [])
+            .filter{$0["kind"] as? String=="frame" && $0["name"] as? String=="data"}
+        let columns=datasets.first?["columns"] as? [[String:Any]] ?? []
+        let resolved=datasets.first?["resolvedPointer"] as? [String:Any]
+        let resolvedColumns=resolved?["Columns"] as? [[String:Any]] ?? []
+        let upperValues=Array(100..<2700), lowerValues=(0..<2600).map{100+$0-($0.isMultiple(of:2) ? 1 : 3)}
+        try check(notebookEntries.count==1 && datasets.count==1 && columns.count==2
+                  && columns.compactMap{$0["values"] as? [Int]}==[lowerValues,upperValues]
+                  && columns.allSatisfy{$0["verifiedAgainstRun"] as? Bool==true && $0["moved"] as? Bool==false}
+                  && resolvedColumns.compactMap{$0["Column"] as? Int}==[1,1]
+                  && resolvedColumns.compactMap{$0["FirstRow"] as? Int}==[9001,1]
+                  && resolvedColumns.compactMap{$0["LastRow"] as? Int}==[11600,2600]
+                  && snapshotFiles()==sliceSnapshots,
+                  "the notebook exported only the two verified closed-workbook spans, in acquisition order")
+        let notebookCells=notebook?["cells"] as? [[String:Any]] ?? []
+        let code=notebookCells.filter{$0["cell_type"] as? String=="code"}.compactMap { cell in
+            cell["source"] as? String ?? (cell["source"] as? [String])?.joined()
+        }
+        try check(!code.isEmpty,"the closed-workbook notebook includes R replay")
+        let notebookScript=output.appendingPathComponent("closed-separate-ranges.R")
+        try code.joined(separator:"\n\n").write(to:notebookScript,atomically:true,encoding:.utf8)
+        let replay=try RInstallProcess.run("/usr/bin/env",["Rscript","--vanilla",notebookScript.path],timeout:60)
+        try replay.output.write(to:output.appendingPathComponent("closed-separate-ranges-r.log"),atomically:true,encoding:.utf8)
+        try check(replay.status==0 && replay.output.contains("Mean of differences = -2  (n = 2600)")
+                  && replay.output.contains("95% CI = -2.038463 to -1.961537"),
+                  "the exported R cells reproduce the closed-workbook result: \(replay.output)")
+        print("PASS: a notebook exported from the reopened report preserves both verified spans and runs its paired replay in R");fflush(stdout)
+
+        // Change just one selected cell on disk, then test a missing file. Neither can replace the successful export.
+        let originalWorkbook=try Data(contentsOf:sliceWorkbook)
+        defer { try? originalWorkbook.write(to:sliceWorkbook,options:.atomic) }
+        v.openExcelURL(sliceWorkbook)
+        try await wait("the separate-range workbook reopened for one edit",timeout:60) {
+            v.documents.contains{$0.kind=="grid" && $0.workbookSourceURL?.path==sliceWorkbook.resolvingSymlinksInPath().path && $0.pendingWorkbook==nil}
+        }
+        guard let changedGrid=v.documents.last(where:{$0.workbookSourceURL?.path==sliceWorkbook.resolvingSymlinksInPath().path}) else {
+            throw NSError(domain:"ReportExportTests",code:1,userInfo:[NSLocalizedDescriptionKey:"the separate-range workbook could not be reopened"])
+        }
+        try await wait("the reopened worksheet values") {
+            (try? await js(changedGrid,"({ok:statsDirectGrid.columnValues({columns:[0],first:9001,last:9001}).columns[0].values[0]==='99'})"))?["ok"] as? Bool==true
+        }
+        _=try await js(changedGrid,"({ok:(statsDirectGrid.setCellText({col:0,row:9000,text:'333333'}),true)})")
+        try await wait("the selected cell changed") {
+            (try? await js(changedGrid,"({ok:statsDirectGrid.columnValues({columns:[0],first:9001,last:9001}).columns[0].values[0]==='333333'})"))?["ok"] as? Bool==true && changedGrid.gridDirty
+        }
+        v.saveExcel(changedGrid,to:sliceWorkbook)
+        try await wait("the edited workbook saved",timeout:60) { !changedGrid.fileBusy && !changedGrid.gridDirty }
+        v.remove(changedGrid)
+        func refusesNotebook(_ reason:String) async throws {
+            var failure=""
+            do { try await v.writeReportNotebook(sliceReopened,to:notebookFile) }
+            catch { failure=error.localizedDescription }
+            try check(failure.contains(reason) && (try Data(contentsOf:notebookFile))==notebookBytes && snapshotFiles()==sliceSnapshots,
+                      "a notebook replacement must refuse \(reason), preserving the prior export and cleaning up: \(failure)")
+        }
+        try await refusesNotebook("differs from the values used by the original analysis")
+        try FileManager.default.removeItem(at:sliceWorkbook)
+        try await refusesNotebook("is not open and was not found")
+        print("PASS: one changed span or a missing closed workbook refuses notebook replacement and cleans up snapshots");fflush(stdout)
         v.remove(sliceReopened); v.activeReportID=report.id
     }
 }

@@ -16,7 +16,7 @@ import { tutorInfo, tutorData } from './tutor-data.mjs';
 import { aiWorksheetState, selectionFingerprint, headingCells, worksheetAISelection } from './ai-selection.mjs';
 import { measurementColumns, measurementTransfer } from './measurement-columns.mjs';
 import { decodeSnapshot, encodeSnapshot } from './snapshot.mjs';
-import {analysisMetadata, columnValues, snapshotColumns, requestedSheet} from './analysis-source.mjs';
+import {analysisMetadata, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision} from './analysis-source.mjs';
 import {planWriteBack} from './write-back.mjs';
 import { WorkbookStore, cellKind } from './workbook.mjs';
 import { selectAdjacentCell, cellMovement, arrowKeyEditor } from './navigation';
@@ -31,8 +31,18 @@ declare global {
 const workbook = new WorkbookStore();
 let prepared: any = null;
 function prepareWriteFrames(request: any, sheetIndex: number) {
-  const sheet = requestedSheet(workbook, sheetIndex, request), target = sheet.store;
-  const plan = planWriteBack(target, request?.frames, request?.placement, request?.range, {backed:workbook.backed});
+  const sliceTarget = request?.sliceTarget;
+  const sheet = requestedSheet(workbook, sheetIndex, sliceTarget ?? request), target = sheet.store;
+  let range = request?.range;
+  if (sliceTarget) {
+    requireWorksheetRevision(workbook, target, sliceTarget.revision);
+    const {x, width} = sliceTarget.area ?? {};
+    if (request.placement !== 'AfterSelection' || !Number.isInteger(x) || !Number.isInteger(width)
+        || x < 0 || width < 1 || width > target.columns.length - x) throw new Error('Refresh worksheet to choose the output location.');
+    range = {columns: Array.from({length: width}, (_, i) => x + i)};
+  }
+  const plan = planWriteBack(target, request?.frames, request?.placement, range,
+    {backed: workbook.backed, startAtTop: !!sliceTarget});
   const token = crypto.randomUUID();
   prepared = {token, sheet, plan, revision:workbook.revision, versions:workbook.sheets.map(s => [s.store, s.store.version])};
   const inserts = workbook.sheets.map(sh => ({name:sh.name, inserts:[...sh.store.inserts,...(sh === sheet ? plan.inserts : [])]})).filter(sh => sh.inserts.length);
@@ -77,19 +87,20 @@ function App() {
   const grid = useRef<DataEditorRef>(null),
     selectionRef = useRef(selection),
     selectedAll = useRef<GridSelection | null>(null),
-    extending = useRef<GridSelection>();
+    extending = useRef<{event: Event; selection: GridSelection}>();
   selectionRef.current = selection;
-  // Glide computes the new active rectangle but clears its earlier areas when
-  // Shift extends it. Keep those areas for this event, leaving other gestures
-  // and Glide's hit testing, anchoring and scrolling in charge of the selection.
-  const beginAreaExtension = () => {
-    const current = selectionRef.current;
-    if (!current.current || !hasMultipleWorksheetAreas(current)) return;
-    extending.current = current;
-    queueMicrotask(() => { extending.current = undefined; });
+  // Glide computes the new active rectangle but drops earlier areas on Shift.
+  // Retain them through the native event, including Glide's window-level handler.
+  const beginAreaExtension = (event: Event) => {
+    const selection = selectionRef.current;
+    if (!selection.current || !hasMultipleWorksheetAreas(selection)) return;
+    const extension = {event, selection};
+    extending.current = extension;
+    setTimeout(() => { if (extending.current === extension) extending.current = undefined; }, 0);
   };
   const selectFromGrid = (next: GridSelection) => {
-    const previous = extending.current;
+    const extension = extending.current;
+    const previous = extension && extension.event.eventPhase !== Event.NONE ? extension.selection : undefined;
     const prior = previous?.current;
     const active = next.current;
     if (previous && prior && active && active.cell[0] === prior.cell[0] && active.cell[1] === prior.cell[1]) {
@@ -512,7 +523,7 @@ function App() {
   <div className="canvas" ref={container} onMouseDownCapture={event => {
     columnDrag.onMouseDownCapture(event);
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.shiftKey) { beginAreaExtension(); return; }
+    if (event.shiftKey) { beginAreaExtension(event.nativeEvent); return; }
     // A plain press on the active cell drops the other areas first: see activeAreaAlone.
     const current = activeAreaAlone(selectionRef.current);
     const bounds = current && grid.current?.getBounds(current.cell[0], current.cell[1]);
@@ -527,7 +538,7 @@ function App() {
     onCellContextMenu={([column,row],event) => showContextMenu(column,row,event)}
     onHeaderContextMenu={(column,event) => showContextMenu(column,-1,event)}
     onKeyDown={event => {
-      if (event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.startsWith('Arrow')) beginAreaExtension();
+      if (event.shiftKey && !event.altKey && event.key.startsWith('Arrow') && event.rawEvent) beginAreaExtension(event.rawEvent.nativeEvent);
     }}
     rangeSelect="multi-rect"
     rangeSelectionBlending="mixed"

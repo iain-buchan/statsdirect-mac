@@ -1,10 +1,12 @@
 // Checks the Mac descriptor contract against the Windows InlineParameterPreparer
 // semantics for every XML parameter, including parameters inside conditional steps.
 // This is a descriptor audit with controlled contexts, not a numerical branch replay.
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using StatsDirect.Data;
+using StatsDirect.Numerics;
 using StatsDirect.Templates;
 using StatsDirect.TemplateProcessing;
 using StatsDirect.UI;
@@ -20,6 +22,8 @@ var results = new List<object>(); var failures = new List<string>(); int checked
 var controls=new Dictionary<string,JsonElement>();
 var worksheetContracts = new List<(string route, DataAcquisitionMode mode)>();
 var predecessorCases = new List<string>();
+var acquisitionCases = new List<string>();
+var boundaryCases = new List<string>();
 void Control(JsonElement descriptor) {
     string kind=descriptor.GetProperty("kind").GetString();
     if(kind=="grid")return; // Real Cuzick and stratified grids are covered by the native engine test.
@@ -47,7 +51,70 @@ bool SupportsSliceMode(DataAcquisitionMode mode, bool embedded) => mode switch {
     DataAcquisitionMode.NotSet when embedded => false,
     _ => throw new Exception("Review the worksheet route for acquisition mode " + mode)
 };
-object WorksheetContract(FrameParameter frame, JsonElement descriptor, ParameterBag context) {
+const string fixtureBook = "/fixtures/Catalogue.xlsx";
+const string fixtureSheet = "Measurements";
+var fixtureWorksheet = new { workbook = "Display name.xlsx", workbookPath = fixtureBook, sheetName = fixtureSheet, sheet = 2, hasTitle = true };
+
+WorksheetColumn FixtureColumn(DataAcquisitionMode mode, int i, int rows, int dataFirstRow, bool hasTitle, bool separate) {
+    bool skipMissing = mode == DataAcquisitionMode.NumericSkipMissing;
+    int sourceRows = skipMissing ? rows + 2 : rows;
+    string[] values = Enumerable.Range(0, sourceRows).Select(r => mode switch {
+        DataAcquisitionMode.DateReplaceMissing => new DateTime(2026, 1, 1).AddDays(r + i).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        DataAcquisitionMode.Text when r == 0 => i % 2 == 0 ? "008" : "2026-01-03",
+        DataAcquisitionMode.Text or DataAcquisitionMode.CategoryReplaceMissing => $"Level {i + 1}.{r + 1}",
+        _ => $"{10 * (i + 1) + r}.25"
+    }).ToArray();
+    if (rows > 2 || skipMissing) values[1] = "*";
+    // The existing rectangular category reader trims a shared blank tail.
+    // A separate slice keeps its own physical end, even with a trailing blank.
+    if (skipMissing || separate && mode == DataAcquisitionMode.CategoryReplaceMissing) values[^1] = "";
+    return new WorksheetColumn($"Column fixture {i + 1}", values,
+        separate ? (i % 2 == 0 ? 7 : 2) : 30 - i,
+        dataFirstRow, hasTitle);
+}
+object SliceAnswer(WorksheetColumn[] columns) => new {
+    source = fixtureSheet, worksheet = fixtureWorksheet,
+    columns = columns.Select(column => new { title = column.Title, values = column.Values }),
+    slices = columns.Select(column => new { column = column.Column, firstRow = column.FirstRow, lastRow = column.LastRow, hasTitle = column.HasTitle })
+};
+object RectangleAnswer(WorksheetColumn[] columns) => new {
+    source = fixtureSheet, worksheet = fixtureWorksheet, preserveRows = true,
+    columns = columns.Select(column => new { title = column.Title, values = column.Values }),
+    range = new { columns = columns.Select(column => column.Column), firstRow = columns[0].DataFirstRow, lastRow = columns[0].LastRow }
+};
+void CheckAcquiredFrame(FrameParameter parameter, ParameterBag context, WorksheetColumn[] columns, object answer) {
+    var mode = parameter.SelectionMode;
+    var acquired = Parse(parameter, answer, context)[parameter.Name].AsDataFrame;
+    var expectedMode = mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows ? DataAcquisitionMode.NumericPreserveRows : mode;
+    Equal(acquired.Name, fixtureSheet, "acquired frame name");
+    Equal(acquired.VariableCount, columns.Length, "acquired column count");
+    for (int i = 0; i < columns.Length; i++) {
+        var column = columns[i];
+        var variable = acquired.Variables[i];
+        if (variable.Origin is not WorksheetOrigin origin) throw new Exception($"No worksheet origin for acquired column {i + 1}.");
+        Equal(variable.Title, column.Title, $"column {i + 1} acquired in selection order");
+        Equal(new { origin.WorkbookPath, origin.WorksheetName, origin.Column, origin.TopRow, origin.Rows, origin.HasTitle, origin.Mode, origin.WasFiltered, origin.FirstDataRow },
+            new { WorkbookPath = fixtureBook, WorksheetName = fixtureSheet, column.Column, TopRow = column.FirstRow - 1,
+                Rows = column.Values.Length + (column.HasTitle ? 1 : 0), column.HasTitle, Mode = expectedMode, WasFiltered = false,
+                FirstDataRow = expectedMode == DataAcquisitionMode.NumericReplaceMissing ? column.DataFirstRow - 1 : -1 }, $"column {i + 1} physical worksheet origin");
+        if (mode == DataAcquisitionMode.Text) {
+            Equal(((StringVariable)variable).Data, column.Values, "text values");
+        } else if (mode == DataAcquisitionMode.CategoryReplaceMissing) {
+            var categories = (ClassifierVariable)variable;
+            Equal(categories.Data.Select(code => code == Constant.MISSING ? "*" : categories.GroupWithId(code).Label).ToArray(),
+                column.Values.Select(value => value == "" ? "*" : value).ToArray(), "category values and missing positions");
+        } else if (mode == DataAcquisitionMode.DateReplaceMissing) {
+            Equal(((DateVariable)variable).Data, column.Values.Select(value => value == "*" ? DateTime.MinValue :
+                DateTime.ParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray(), "date values");
+        } else {
+            double[] numbers = column.Values.Select(value => value == "*" || value == "" ? Constant.MISSING :
+                double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
+            if (mode == DataAcquisitionMode.NumericSkipMissing) numbers = numbers.Where(value => value != Constant.MISSING).ToArray();
+            Equal(((DoubleVariable)variable).Data, numbers, "numeric values and missing positions");
+        }
+    }
+}
+object WorksheetContract(string id, FrameParameter frame, JsonElement descriptor, ParameterBag context) {
     // Use the compiled template metadata. In particular, the authored mode is not always the reader used by the host.
     bool sliceMode = SupportsSliceMode(frame.SelectionMode, embedded: !frame.CanSelect);
     bool supportsSlices = frame.CanSelect && sliceMode;
@@ -80,6 +147,27 @@ object WorksheetContract(FrameParameter frame, JsonElement descriptor, Parameter
         ? $"Choose {minimum} to {maximum} columns." : "Choose one worksheet slice for each selected column.";
     Refuses(frame, new { columns, slices }, context, refusal);
     if (canPivot) Refuses(frame, new { columns, slices, layout = "long" }, context, singleArea);
+
+    int rows = resolvedRows ?? 4;
+    int width = Math.Max(2, minimum);
+    var ordered = Enumerable.Range(0, width).Select(i => FixtureColumn(frame.SelectionMode, i,
+        rows + (resolvedRows == null && !frame.ColumnsAreSameLength ? i % 2 : 0),
+        9 + (i % 2 == 0 ? 24 : 0) + i * 4, hasTitle: i % 2 == 1, separate: true)).ToArray();
+    if (supportsSlices) {
+        var rectangle = Enumerable.Range(0, minimum).Select(i => FixtureColumn(frame.SelectionMode, i, rows, 2, hasTitle: true, separate: false)).ToArray();
+        CheckAcquiredFrame(frame, context, rectangle, RectangleAnswer(rectangle));
+        acquisitionCases.Add(id + " rectangle");
+        if (width <= maximum) {
+            CheckAcquiredFrame(frame, context, ordered, SliceAnswer(ordered));
+            acquisitionCases.Add(id + " ordered slices");
+        } else {
+            Refuses(frame, SliceAnswer(ordered), context, $"Choose {minimum} to {maximum} columns.");
+            boundaryCases.Add(id + " too many slices");
+        }
+    } else {
+        Refuses(frame, SliceAnswer(ordered), context, singleArea);
+        boundaryCases.Add(id + " coherent area required");
+    }
 
     worksheetContracts.Add((route, frame.SelectionMode));
     return new {
@@ -122,8 +210,85 @@ ParameterBag Context(Operation operation) {
     b["stat_in"]=FilledParameterFactory.Output("Odds ratio");b["use_ratio"]=FilledParameterFactory.Output(true);
     return b;
 }
+IEnumerable<FrameParameter> Frames(string operation) =>
+    Parameters(TemplateFactory.Operations[operation].Steps).Select(item => item.p).OfType<FrameParameter>();
+FrameParameter FramePrompt(string operation, string name) => Frames(operation).Single(parameter => parameter.Name == name);
+
+void WorksheetBoundaryFixtures() {
+    const int rows = 6;
+    var data = FramePrompt("WeightedUnivariateSummary", "data");
+    var weights = FramePrompt("WeightedUnivariateSummary", "weights");
+    var groups = new[] {
+        FixtureColumn(data.SelectionMode, 0, rows, 3, hasTitle: true, separate: true),
+        FixtureColumn(data.SelectionMode, 1, rows, 13, hasTitle: false, separate: true)
+    };
+    foreach (var order in new[] { groups, groups.Reverse().ToArray(), new[] { groups[0] with { Values = groups[0].Values[..^1] }, groups[1] } }) {
+        var context = new ParameterBag();
+        context.AddInput(data.Name, Parse(data, SliceAnswer(order), context)[data.Name].AsDataFrame);
+        int requiredFirst = order.First(column => column.Values.Length == rows).DataFirstRow;
+        int wrongFirst = order.First(column => column.DataFirstRow != requiredFirst).DataFirstRow;
+        var correct = FixtureColumn(weights.SelectionMode, 2, rows, requiredFirst, hasTitle: false, separate: true);
+        var wrong = correct with { DataFirstRow = wrongFirst };
+        Equal(Describe(weights, context).GetProperty("matchedRows"),
+            new { first = requiredFirst, last = requiredFirst + rows - 1 }, "first acquired slice supplies the matched rows");
+        Refuses(weights, SliceAnswer(new[] { wrong }), context,
+            Formatting.SelectedRowsMessage(wrong.Column, -1, wrongFirst - 1, wrong.LastRow - 1, requiredFirst - 1, correct.LastRow - 1));
+        CheckAcquiredFrame(weights, context, new[] { correct }, SliceAnswer(new[] { correct }));
+        boundaryCases.Add($"weights follow selection order ({requiredFirst}–{correct.LastRow})");
+    }
+
+    // Compacted observations must not claim a physical row for each surviving value.
+    // Use the real skip-missing input, then supply it as the synthetic predecessor.
+    var independent = FramePrompt("MannWhitney", "data");
+    var deleted = new[] {
+        FixtureColumn(independent.SelectionMode, 0, rows, 11, hasTitle: true, separate: true),
+        FixtureColumn(independent.SelectionMode, 1, rows, 31, hasTitle: false, separate: true)
+    };
+    var compacted = new ParameterBag();
+    compacted.AddInput(data.Name, Parse(independent, SliceAnswer(deleted), compacted)[independent.Name].AsDataFrame);
+    var shifted = FixtureColumn(weights.SelectionMode, 0, rows, 40, hasTitle: false, separate: true);
+    Equal(Describe(weights, compacted).GetProperty("length"), rows, "compacted observations retain a count");
+    Equal(Optional(Describe(weights, compacted), "matchedRows"), null, "compacted observations have no row match");
+    CheckAcquiredFrame(weights, compacted, new[] { shifted }, SliceAnswer(new[] { shifted }));
+    boundaryCases.Add("compacted predecessor matches by count only");
+
+    var predictors = FramePrompt("MultipleLinearRegression", "predictors");
+    var regression = new ParameterBag();
+    regression.AddInput("outcome", Parse(FramePrompt("MultipleLinearRegression", "outcome"), SliceAnswer(new[] { groups[0] }), regression)["outcome"].AsDataFrame);
+    var predictor = FixtureColumn(predictors.SelectionMode, 0, rows, groups[0].DataFirstRow, hasTitle: false, separate: true);
+    var misplacedText = FixtureColumn(DataAcquisitionMode.Text, 1, rows, groups[1].DataFirstRow, hasTitle: true, separate: true);
+    Refuses(predictors, SliceAnswer(new[] { predictor, misplacedText }), regression,
+        Formatting.PredictorRowsMessage(misplacedText.Column, misplacedText.FirstRow - 1, misplacedText.DataFirstRow - 1, misplacedText.LastRow - 1,
+            groups[0].DataFirstRow - 1, groups[0].LastRow - 1));
+    Refuses(predictors, SliceAnswer(new[] { predictor, misplacedText with { Values = misplacedText.Values[..^1] } }), regression,
+        Formatting.PredictorRowCountMessage(misplacedText.Column, rows - 1, rows));
+    var corrected = FixtureColumn(predictors.SelectionMode, 1, rows, groups[0].DataFirstRow, hasTitle: true, separate: true);
+    CheckAcquiredFrame(predictors, regression, new[] { predictor, corrected }, SliceAnswer(new[] { predictor, corrected }));
+    boundaryCases.Add("predictor length and physical rows validated before coding");
+
+    var kappa = FramePrompt("Kappa", "weights");
+    var kappaContext = Context(TemplateFactory.Operations["Kappa"]);
+    var fixedRows = Enumerable.Range(0, 3).Select(i => FixtureColumn(kappa.SelectionMode, i, 3, 8 + 5 * i, hasTitle: true, separate: true)).ToArray();
+    fixedRows[1] = fixedRows[1] with { Values = fixedRows[1].Values[..^1] };
+    Refuses(kappa, SliceAnswer(fixedRows), kappaContext, "Exactly 3 rows are required.");
+    boundaryCases.Add("every slice must meet the fixed row count");
+
+    var paired = FramePrompt("TPaired", "data");
+    var inconsistentHeading = new {
+        source = fixtureSheet, worksheet = fixtureWorksheet,
+        columns = groups.Select(column => new { title = column.Title, values = column.Values }),
+        slices = groups.Select(column => new { column = column.Column, firstRow = column.FirstRow, lastRow = column.LastRow, hasTitle = !column.HasTitle })
+    };
+    Refuses(paired, inconsistentHeading, new ParameterBag(), "The values must match the selected worksheet rows after any heading is removed.");
+    boundaryCases.Add("consumed title must agree with the number of supplied values");
+
+    var unequal = new[] { groups[0], groups[1] with { Values = groups[1].Values[..^1] } };
+    Refuses(paired, SliceAnswer(unequal), new ParameterBag(), "Columns must have the same number of rows. Use * for missing observations.");
+    boundaryCases.Add("unequal paired slices are refused before calculation");
+}
+
 void PredecessorFixture(string operation, string name, string option, string optionValue, string[] predecessorOrder, string available) {
-    var parameters = Parameters(TemplateFactory.Operations[operation].Steps).Select(item => item.p).OfType<FrameParameter>();
+    var parameters = Frames(operation);
     var parameter = parameters.Single(p => p.Name == name);
     var context = new ParameterBag();
     context.AddInput(option, optionValue);
@@ -181,6 +346,12 @@ foreach(var operation in TemplateFactory.Operations.Values.OrderBy(o=>o.Name)) {
         Equal(fresh.GetProperty("name"),p.Name,"parameter name");
         Equal(fresh.GetProperty("prompt"),p.Prompt(processor,context,p.Title??"Enter a value"),"prompt");
         Equal(fresh.GetProperty("skip"),p.CancelSkipsParameter,"skip action");
+        if ((p is Double2By2Parameter or Double2By2ByKParameter or SpecialParameter) && fresh.GetProperty("kind").GetString() == "grid") {
+            var separate = Enumerable.Range(0, 2).Select(i => FixtureColumn(DataAcquisitionMode.NumericReplaceMissing, i, 2,
+                2 + i * 5, hasTitle: false, separate: true)).ToArray();
+            Refuses(p, SliceAnswer(separate), context, "Choose a single worksheet area for this input.");
+            boundaryCases.Add(id + " fixed or special table");
+        }
         object retained=null; object defaultValue=null; object worksheet=null;
         switch(p) {
             case BooleanParameter b: defaultValue=b.DefaultValue(processor,context)??false;retained=!(bool)defaultValue;break;
@@ -201,7 +372,7 @@ foreach(var operation in TemplateFactory.Operations.Values.OrderBy(o=>o.Name)) {
                 for(int i=0;i<o.Options.Count;i++)Equal(choices[i].GetProperty("selected"),!o.Options[i].Selected,"retained tick "+o.Options[i].Name);
                 break;
             case FrameParameter f:
-                worksheet=WorksheetContract(f,fresh,context);
+                worksheet=WorksheetContract(id,f,fresh,context);
                 context.AddInput(p.Name,Frame(2,4));var initialized=Describe(p,context);Equal(initialized.GetProperty("rows"),4,"prepared rows");Equal(initialized.GetProperty("initial").GetProperty("columns").GetArrayLength(),2,"prepared columns");break;
             case Double2By2Parameter t:
                 context.AddInput(t.TopLeftName,1d);context.AddInput(t.TopRightName,2d);context.AddInput(t.BottomLeftName,3d);context.AddInput(t.BottomRightName,4d);
@@ -242,12 +413,21 @@ foreach (var (operation, name, option, value, predecessors, available) in new[] 
     try { PredecessorFixture(operation, name, option, value, predecessors, available); }
     catch (Exception error) { failures.Add(operation + "/" + name + " predecessors: " + (error.InnerException ?? error).Message); }
 }
+try { WorksheetBoundaryFixtures(); }
+catch (Exception error) { failures.Add("Worksheet acquisition boundaries: " + (error.InnerException ?? error).Message); }
+
 string report=args.FirstOrDefault()??"form-descriptors.json";
 var worksheetRoutes = worksheetContracts.GroupBy(item => item).OrderBy(group => group.Key.route).ThenBy(group => group.Key.mode)
     .Select(group => new { group.Key.route, effectiveMode = group.Key.mode.ToString(), count = group.Count() }).ToArray();
-File.WriteAllText(report,JsonSerializer.Serialize(new{operations=TemplateFactory.Operations.Count,checkedCount,routed,failures=failures.Count,results,worksheetRoutes,predecessorCases},new JsonSerializerOptions{WriteIndented=true}));
+File.WriteAllText(report,JsonSerializer.Serialize(new{operations=TemplateFactory.Operations.Count,checkedCount,routed,failures=failures.Count,results,worksheetRoutes,predecessorCases,acquisitionCases,boundaryCases},new JsonSerializerOptions{WriteIndented=true}));
 File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(report))!,"form-controls.json"),JsonSerializer.Serialize(controls.Values));
 foreach(var error in failures.Take(25))Console.WriteLine("FAIL "+error);
 Console.WriteLine($"Descriptor audit: {checkedCount} passed, {routed} explicit host routes, {failures.Count} failed; {report}");
 Console.WriteLine($"Worksheet selections: {worksheetContracts.Count} compiled frame contracts and {predecessorCases.Count} matched-predecessor cases.");
+Console.WriteLine($"Worksheet acquisition: {acquisitionCases.Count} accepted payloads, {boundaryCases.Count} boundary cases.");
 return failures.Count==0?0:1;
+
+record WorksheetColumn(string Title, string[] Values, int Column, int DataFirstRow, bool HasTitle) {
+    public int FirstRow => DataFirstRow - (HasTitle ? 1 : 0);
+    public int LastRow => DataFirstRow + Values.Length - 1;
+}

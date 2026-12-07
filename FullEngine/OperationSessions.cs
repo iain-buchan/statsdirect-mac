@@ -149,7 +149,21 @@ internal sealed class OperationJob {
         optionalWorksheetOutput = writesWorksheet && operation.Steps.OfType<ParametersStep>()
             .SelectMany(step => step.Parameters).OfType<BooleanParameter>().Any(parameter => parameter.Name == "output-to-frame");
     }
-    public object Snapshot() { lock (sync) return new { id = Id, state, token, prompt, progress, fraction, error, html, console = consoleOutput, frames, analysisOptions, values = outputs, suggestions, parent = parentId, writesWorksheet, optionalWorksheetOutput, placement, history = state == "complete" ? (object)history.ToArray() : history.Select(h => new { title = h.Title }).ToArray(), record, recipe }; }
+    public object Snapshot() {
+        lock (sync) {
+            // History contains only accepted answers, including those inherited by follow-ons.
+            // A proposed slice may still be refused, so it cannot decide worksheet placement.
+            bool usesSliceInput = history.Any(item => item.Kind == "grid" && item.Value is JsonElement input &&
+                input.ValueKind == JsonValueKind.Object && input.TryGetProperty("slices", out var slices) &&
+                slices.ValueKind == JsonValueKind.Array && slices.GetArrayLength() != 0);
+            return new {
+                id = Id, state, token, prompt, progress, fraction, error, html, console = consoleOutput, frames,
+                analysisOptions, values = outputs, suggestions, parent = parentId, writesWorksheet, optionalWorksheetOutput,
+                placement, usesSliceInput, history = state == "complete" ? (object)history.ToArray() :
+                    history.Select(h => new { title = h.Title }).ToArray(), record, recipe
+            };
+        }
+    }
     static void NoteOperation(ParameterBag bag, string name) {
         if (!bag.ContainsKey(MemoryName)) bag.AddInput(MemoryName, new List<string>());
         var list = bag[MemoryName].AsStringList;

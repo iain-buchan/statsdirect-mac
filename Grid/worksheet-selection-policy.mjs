@@ -16,6 +16,14 @@ export function requireOneWorksheetArea(selection, action) {
   if (hasMultipleWorksheetAreas(selection)) throw new Error(`Select one worksheet area to ${action}.`);
 }
 
+// The grid library leaves the selection as it is when a plain press lands on the cell that is already active, so a
+// drag from there would keep every earlier area. This is the active range on its own, for a plain press on that cell
+// to start again from, as a plain press on any other cell does. Null when there is no other area to drop.
+export function activeAreaAlone(selection) {
+  const current = selection.current;
+  return current?.range && hasMultipleWorksheetAreas(selection) ? {...current, rangeStack: []} : null;
+}
+
 export function analysisWorksheetSelection(selection, revision) {
   const range = selection.current?.range;
   const stack = selection.current?.rangeStack;

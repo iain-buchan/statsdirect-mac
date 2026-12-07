@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {analysisWorksheetSelection, hasMultipleWorksheetAreas, requireOneWorksheetArea, singleWorksheetSelection} from './worksheet-selection-policy.mjs';
+import {activeAreaAlone, analysisWorksheetSelection, hasMultipleWorksheetAreas, requireOneWorksheetArea, singleWorksheetSelection} from './worksheet-selection-policy.mjs';
 
 const compact = (...indexes) => ({length: indexes.length, toArray: () => indexes});
 const empty = {columns: compact(), rows: compact()};
@@ -46,4 +46,16 @@ test('single-area operations still accept legacy selections and refuse all compo
     assert.throws(() => requireOneWorksheetArea(selected, 'copy'), /Select one worksheet area to copy/);
     assert.deepEqual(singleWorksheetSelection(selected), {multipleAreas: true});
   }
+});
+
+test('a plain press on the active cell starts again from the active range, dropping the other areas', () => {
+  // No area, or one: nothing to drop.
+  assert.equal(activeAreaAlone(empty), null);
+  assert.equal(activeAreaAlone(cellSelection(one)), null);
+  // Two ranges: the active range on its own.
+  assert.deepEqual(activeAreaAlone(cellSelection(two, [one])), {range: two, rangeStack: []});
+  // A range with a ticked column: the range on its own.
+  assert.deepEqual(activeAreaAlone({...cellSelection(one), columns: compact(3)}), {range: one, rangeStack: []});
+  // Ticked columns and rows without a range are left to the grid.
+  assert.equal(activeAreaAlone({columns: compact(1), rows: compact(2)}), null);
 });

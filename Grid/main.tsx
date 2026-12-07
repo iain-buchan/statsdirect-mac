@@ -21,7 +21,7 @@ import {planWriteBack} from './write-back.mjs';
 import { WorkbookStore, cellKind } from './workbook.mjs';
 import { selectAdjacentCell, cellMovement, arrowKeyEditor } from './navigation';
 import { useColumnDragSelection } from './column-selection';
-import { analysisWorksheetSelection, hasMultipleWorksheetAreas, requireOneWorksheetArea, singleWorksheetSelection, worksheetAreas } from './worksheet-selection-policy.mjs';
+import { activeAreaAlone, analysisWorksheetSelection, hasMultipleWorksheetAreas, requireOneWorksheetArea, singleWorksheetSelection, worksheetAreas } from './worksheet-selection-policy.mjs';
 declare global {
   interface Window {
     webkit?: any;
@@ -490,7 +490,18 @@ function App() {
           });
         }
       }} /><span>{current && store.formula(current[0], current[1]) ? (store.formulasStale ? "Original Excel formula (save and reopen to refresh): " : "Formula: ") + store.formula(current[0], current[1]) : current && store.formulaResult(current[0], current[1]) ? "Result of an Excel array, spill or data table formula" : "↵ to save and move down"}</span></div>
-  <div className="canvas" ref={container} onMouseDownCapture={columnDrag.onMouseDownCapture} onContextMenu={event => {
+  <div className="canvas" ref={container} onMouseDownCapture={event => {
+    columnDrag.onMouseDownCapture(event);
+    // A plain press on the active cell drops the other areas first: see activeAreaAlone.
+    if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+    const current = activeAreaAlone(selectionRef.current);
+    const bounds = current && grid.current?.getBounds(current.cell[0], current.cell[1]);
+    if (!bounds || event.clientX < bounds.x || event.clientX >= bounds.x + bounds.width ||
+        event.clientY < bounds.y || event.clientY >= bounds.y + bounds.height) return;
+    const next: GridSelection = {...empty, current};
+    selectionRef.current = next;
+    setSelection(next);
+  }} onContextMenu={event => {
     if (!editingText(event.target)) event.preventDefault();
   }}><DataEditor ref={grid} provideEditor={arrowKeyEditor}
     onCellContextMenu={([column,row],event) => showContextMenu(column,row,event)}

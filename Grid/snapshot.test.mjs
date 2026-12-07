@@ -5,7 +5,7 @@ import { encodeSnapshot, decodeSnapshot } from './snapshot.mjs';
 import { GridStore, MAX_ROWS, MAX_COLS } from './store.mjs';
 import { WorkbookStore } from './workbook.mjs';
 import { analysisMetadata, columnValues, snapshotColumns } from './analysis-source.mjs';
-import { worksheetInput, worksheetInputFrom, worksheetRows, screenSelection, worksheetSliceInput, suggestedSliceHeading, refusedWorksheetAnswer } from './operation-data.mjs';
+import { worksheetInput, worksheetInputFrom, worksheetRows, screenSelection, worksheetSliceInput, suggestedSliceHeading, sliceHeadingChoices, sliceHeading, sliceData, refusedWorksheetAnswer } from './operation-data.mjs';
 
 const column = (col, rows, kinds, nums, texts = [], formulas = []) => ({col, rows, kinds, nums, texts: new Map(texts), formulas: new Map(formulas)});
 
@@ -199,4 +199,36 @@ test('the heading suggestions retain dates and unique categories as observations
   assert.equal(source.slices[0].nearby,undefined);
   assert.equal(source.slices[1].first,'a');
   assert.equal(suggestedSliceHeading(source.slices[1],'CategoryReplaceMissing'),'sheet');
+});
+
+test('a range offers only the title choices that differ, and says how many rows of data each leaves', () => {
+  const book = new WorkbookStore();
+  book.load({name:'Titles.xlsx', sheets:[{name:'Titles', rows:14, columns:2, cells:[
+    {col:0,row:0,text:'Before',kind:'text'}, {col:1,row:0,text:'Group',kind:'text'},
+    {col:0,row:1,text:'1',kind:'number'}, {col:0,row:2,text:'2',kind:'number'}, {col:0,row:3,text:'3',kind:'number'},
+    {col:1,row:1,text:'a',kind:'text'}, {col:1,row:2,text:'b',kind:'text'},
+    {col:0,row:9,text:'After',kind:'text'},
+    {col:0,row:10,text:'4',kind:'number'}, {col:0,row:11,text:'6',kind:'number'}
+  ]}]});
+  book.sheets[0].store.headerRow = true;
+  const source = analysisMetadata(book,0,{areas:[
+    {x:0,y:0,width:1,height:4}, {x:0,y:9,width:1,height:3}, {x:0,y:10,width:1,height:2}, {x:1,y:0,width:1,height:3}]});
+  const [headed, titled, below, category] = source.slices;
+  // A1:A4 on a headed sheet: the heading is the title and the only choice where numbers are read.
+  assert.deepEqual(sliceHeadingChoices(headed,'NumericPreserveRows'), ['sheet']);
+  assert.deepEqual(sliceData(headed,'sheet'), {count:3, firstRow:2});
+  // B1:B3 read as categories: the heading may also be counted as a value.
+  assert.deepEqual(sliceHeadingChoices(category,'CategoryReplaceMissing'), ['sheet','data']);
+  assert.deepEqual(sliceData(category,'data'), {count:3, firstRow:1});
+  // A10:A12 starts with its own title; A11:A12 has it just above.
+  assert.deepEqual(sliceHeadingChoices(titled,'NumericPreserveRows'), ['sheet','first']);
+  assert.deepEqual(sliceData(titled,'first'), {count:2, firstRow:11});
+  assert.deepEqual(sliceData(titled,'sheet'), {count:3, firstRow:10});
+  assert.deepEqual(sliceHeadingChoices(below,'NumericPreserveRows'), ['sheet','nearby']);
+  assert.deepEqual(sliceData(below,'nearby'), {count:2, firstRow:11});
+  // A choice made before the rows were changed is kept only while the new rows still offer it.
+  assert.equal(sliceHeading(titled,'NumericPreserveRows','sheet'), 'sheet');
+  assert.equal(sliceHeading(below,'NumericPreserveRows','first'), 'nearby');
+  assert.equal(sliceHeading(headed,'NumericPreserveRows','data'), 'sheet');
+  assert.equal(sliceHeading(titled,'NumericPreserveRows',undefined), suggestedSliceHeading(titled,'NumericPreserveRows'));
 });

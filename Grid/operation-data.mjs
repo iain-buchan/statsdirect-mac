@@ -78,6 +78,30 @@ export function suggestedSliceHeading(slice, mode) {
   return 'sheet';
 }
 
+// The title choices that differ for this range. On a range that starts at the worksheet heading in row 1, `sheet`
+// takes that heading out of the data, so `first` would only repeat it; counting the heading as a value (`data`) can
+// only fail where numbers are read.
+export function sliceHeadingChoices(slice, mode) {
+  const numeric = typeof mode === 'string' && mode.startsWith('Numeric');
+  const headed = slice.firstRow === 1 && !!slice.sheet;
+  const choices = ['sheet'];
+  if (slice.nearby) choices.push('nearby');
+  if (slice.first && !headed) choices.push('first');
+  if (headed && !numeric) choices.push('data');
+  return choices;
+}
+
+// A title chosen before the rows were changed is kept while it still applies to the new rows.
+export function sliceHeading(slice, mode, chosen) {
+  return chosen && sliceHeadingChoices(slice, mode).includes(chosen) ? chosen : suggestedSliceHeading(slice, mode);
+}
+
+// The rows of data a range supplies once any title cell is taken out, and the worksheet row they start at.
+export function sliceData(slice, heading) {
+  const titled = heading === 'first' || heading === 'sheet' && slice.firstRow === 1 && !!slice.sheet;
+  return {count: slice.lastRow - slice.firstRow + 1 - (titled ? 1 : 0), firstRow: slice.firstRow + (titled ? 1 : 0)};
+}
+
 export function sliceRequest(source, slices, headingsOnly = false) {
   if (!source?.lazy || !source.revision) throw new Error('Refresh worksheet to use separate worksheet ranges.');
   return {

@@ -14,3 +14,11 @@
 .roles fieldset{border:1px solid #e0e5e7;border-radius:6px;padding:8px 10px;margin:0}
 .roles legend{font-weight:600;padding:0 4px}
 .fields .checkbox-field{flex-direction:row;align-items:center}.fields input:disabled,.fields select:disabled{opacity:.5}
+.worksheet-slices{display:flex;flex-direction:column;gap:10px;margin:10px 0}
+.worksheet-slices>.hint{margin:0}
+.worksheet-slice{border:1px solid #e0e5e7;border-radius:6px;padding:10px 12px;margin:0;display:flex;flex-direction:column;gap:8px}
+.worksheet-slice legend{padding:0 6px;font-weight:600}
+.slice-summary{margin:0}
+.slice-order{display:flex;gap:4px;align-self:flex-end}
+.slice-order button{min-width:34px}
+.worksheet-slice select{max-width:100%}

@@ -8,7 +8,7 @@ import {ResultPreview} from './ResultPreview';
 import {InstantAnswers} from './instant-answers.mjs';
 import {columnName,MAX_ROWS} from './store.mjs';
 import {EntryTable} from './entry-table.mjs';
-import {worksheetInput,worksheetInputFrom,worksheetRows,refusedWorksheetAnswer,worksheetSliceInput,suggestedSliceHeading,sliceRequest,HEADINGS_ONLY} from './operation-data.mjs';
+import {worksheetInput,worksheetInputFrom,worksheetRows,refusedWorksheetAnswer,worksheetSliceInput,sliceHeadingChoices,sliceHeading,sliceData,sliceRequest,HEADINGS_ONLY} from './operation-data.mjs';
 import {selectAdjacentCell, cellMovement, arrowKeyEditor} from './navigation';
 declare global { interface Window { statsDirectOperation:any; webkit?:any; } }
 const native=(action:string,extra:object={})=>window.webkit?.messageHandlers?.statsDirectOperation?.postMessage({action,...extra});
@@ -28,27 +28,44 @@ type SliceDraft = {column:number, firstRow:number|string, lastRow:number|string,
 function sliceRows(slice:SliceDraft) {
   return {column:slice.column, firstRow:Number(slice.firstRow), lastRow:Number(slice.lastRow)};
 }
-function SliceChooser({source,drafts,choices,mode,onChange}:{source:any,drafts:SliceDraft[],choices:any[],mode:string,onChange:(i:number,part:Partial<SliceDraft>)=>void}) {
+const validSliceRows=(s:{firstRow:number,lastRow:number})=>Number.isInteger(s.firstRow)&&Number.isInteger(s.lastRow)&&s.firstRow>=1&&s.lastRow>=s.firstRow&&s.lastRow<=MAX_ROWS;
+const unequalRows=(counts:number[])=>`The ranges hold different numbers of rows (${counts.join(', ')}). This analysis needs the same number in each.`;
+function SliceChooser({source,drafts,choices,mode,equalLength,onChange,onMove}:{source:any,drafts:SliceDraft[],choices:any[],mode:string,equalLength:boolean,onChange:(i:number,part:Partial<SliceDraft>)=>void,onMove:(i:number,by:number)=>void}) {
+  // What each range will supply, once its rows have been looked up in the worksheet.
+  const shown=drafts.map((slice,i)=>{
+    const candidate=choices[i], heading=candidate?sliceHeading(candidate,mode,slice.heading):'sheet';
+    return {candidate,heading,data:candidate?sliceData(candidate,heading):undefined};
+  });
+  const counts=shown.map(s=>s.data?.count);
+  const unequal=equalLength&&counts.every(n=>n!==undefined)&&new Set(counts).size>1;
   return <div className="worksheet-slices">
+    {drafts.length>1&&<p className="hint">The ranges are used in the order shown. Use the arrows to change the order.</p>}
     {drafts.map((slice,i)=>{
-      const candidate=choices[i], heading=slice.heading??(candidate?suggestedSliceHeading(candidate,mode):'sheet');
-      const label=candidate?.sheet||source.columns[slice.column]||columnName(slice.column);
-      const selectedTitle=heading==='first'||heading==='sheet'&&candidate?.sheet&&Number(slice.firstRow)===1;
+      const {candidate,heading,data}=shown[i], cell=columnName(slice.column);
+      const label=candidate?.sheet||source.columns[slice.column]||cell;
+      const offered=candidate?sliceHeadingChoices(candidate,mode):['sheet'];
+      const headed=!!candidate?.sheet&&candidate.firstRow===1;
+      const title=heading==='first'?candidate.first:heading==='nearby'?candidate.nearby.label:label;
       return <fieldset key={i} className="worksheet-slice">
-        <legend>{i+1}. {columnName(slice.column)}{slice.firstRow}:{columnName(slice.column)}{slice.lastRow}</legend>
+        <legend>{i+1}. {cell}{slice.firstRow}:{cell}{slice.lastRow}</legend>
+        <p className="slice-summary">{data?<>{title} · {data.count} {data.count===1?'row':'rows'} of data from worksheet row {data.firstRow}</>:validSliceRows(sliceRows(slice))?'Reading these rows…':'Enter the first and last worksheet rows.'}</p>
         <div className="row-range">
-          <label>First worksheet row<input type="number" min="1" max={MAX_ROWS} value={slice.firstRow} onChange={e=>onChange(i,{firstRow:e.target.value,heading:undefined})}/></label>
-          <label>Last worksheet row<input type="number" min="1" max={MAX_ROWS} value={slice.lastRow} onChange={e=>onChange(i,{lastRow:e.target.value,heading:undefined})}/></label>
+          <label>First worksheet row<input type="number" min="1" max={MAX_ROWS} value={slice.firstRow} onChange={e=>onChange(i,{firstRow:e.target.value})}/></label>
+          <label>Last worksheet row<input type="number" min="1" max={MAX_ROWS} value={slice.lastRow} onChange={e=>onChange(i,{lastRow:e.target.value})}/></label>
+          {drafts.length>1&&<span className="slice-order">
+            <button type="button" disabled={i===0} aria-label={`Move range ${i+1} up`} title="Move up" onClick={()=>onMove(i,-1)}>↑</button>
+            <button type="button" disabled={i===drafts.length-1} aria-label={`Move range ${i+1} down`} title="Move down" onClick={()=>onMove(i,1)}>↓</button>
+          </span>}
         </div>
-        <label>Column title <select value={heading} disabled={!candidate} onChange={e=>onChange(i,{heading:e.target.value})}>
-          <option value="sheet">{candidate?.sheet?label+' (worksheet heading)':label}</option>
-          {candidate?.nearby&&<option value="nearby">{candidate.nearby.label} ({columnName(slice.column)}{candidate.nearby.row})</option>}
-          {candidate?.first&&<option value="first">{candidate.first} ({columnName(slice.column)}{slice.firstRow}, exclude this cell)</option>}
-          {candidate?.sheet&&Number(slice.firstRow)===1&&<option value="data">{label} (keep the selected first cell as data)</option>}
-        </select></label>
-        {selectedTitle&&<p className="hint">Data begins at worksheet row {Number(slice.firstRow)+1}.</p>}
+        {candidate&&offered.length>1&&<label>Column title <select value={heading} onChange={e=>onChange(i,{heading:e.target.value})}>
+          <option value="sheet">{label} · {headed?'heading in row 1':candidate.sheet?'worksheet heading':'no title'}</option>
+          {offered.includes('nearby')&&<option value="nearby">{candidate.nearby.label} · title in {cell}{candidate.nearby.row}, above the range</option>}
+          {offered.includes('first')&&<option value="first">{candidate.first} · title in {cell}{candidate.firstRow}, the first selected cell</option>}
+          {offered.includes('data')&&<option value="data">{label} · count {cell}1 as a value too</option>}
+        </select></label>}
       </fieldset>;
     })}
+    {unequal&&<p role="status" className="error">{unequalRows(counts as number[])}</p>}
   </div>;
 }
 function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any,onChange:(v:any)=>void,initial:any,onChooseColumns:()=>void}) {
@@ -141,8 +158,13 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
       if(sliceError)throw new Error(sliceError);
       if(drafts.length){
         if(headingError)throw new Error(headingError);
-        if(sliceChoices.some(c=>!c))throw new Error('Check the first and last worksheet rows for each selected range.');
-        return worksheetSliceInput(source,draftBounds.map((s,i)=>({...s,heading:drafts[i].heading??suggestedSliceHeading(sliceChoices[i],p.mode)})),p);
+        if(!draftBounds.every(validSliceRows))throw new Error('Check the first and last worksheet rows for each selected range.');
+        if(!source?.revision)throw new Error('Refresh worksheet to use separate worksheet ranges.');
+        if(sliceChoices.some(c=>!c))throw new Error('The worksheet is still being read for these rows. Press Continue again.');
+        const chosen=draftBounds.map((s,i)=>({...s,heading:sliceHeading(sliceChoices[i],p.mode,drafts[i].heading)}));
+        const counts=chosen.map((s,i)=>sliceData(sliceChoices[i],s.heading).count);
+        if(p.equalLength&&new Set(counts).size>1)throw new Error(unequalRows(counts));
+        return worksheetSliceInput(source,chosen,p);
       }
       if(longOnly&&!longLayout)return {layout:'columns'};
       if(noData)return noRows(()=>setNoDataPointed(n=>n+1));
@@ -158,7 +180,7 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
     <div className="switch"><button type="button" className={useSheet?'chosen':''} disabled={!source} onClick={()=>setUseSheet(true)}>Worksheet columns</button><button type="button" className={!useSheet?'chosen':''} onClick={()=>setUseSheet(false)}>Enter / paste data</button><button type="button" onClick={()=>native('refresh')}>Refresh worksheet</button></div>
     {useSheet&&source?<><p className="source">{source.name} · snapshot of the last selected worksheet</p>
       {canPivot&&!longOnly&&<div className="switch layout-switch"><span>Groups are</span><button type="button" className={!byIdentifier?'chosen':''} onClick={()=>{setByIdentifier(false);native('groupsByIdentifier',{value:false});}}>in separate columns</button><button type="button" className={byIdentifier?'chosen':''} onClick={()=>{setByIdentifier(true);native('groupsByIdentifier',{value:true});}}>{twoWay?'identified by treatment and block columns':'identified by a column of group labels'}</button></div>}
-      {sliceError?<><p role="alert" className="error">{sliceError}</p>{longOnly&&<button type="button" onClick={onChooseColumns}>Use separate columns</button>}</>:drafts.length?<SliceChooser source={source} drafts={drafts} choices={sliceChoices} mode={p.mode} onChange={(i,part)=>setDrafts(previous=>previous.map((s,j)=>i===j?{...s,...part}:s))}/>:<>
+      {sliceError?<><p role="alert" className="error">{sliceError}</p>{longOnly&&<button type="button" onClick={onChooseColumns}>Use separate columns</button>}</>:drafts.length?<SliceChooser source={source} drafts={drafts} choices={sliceChoices} mode={p.mode} equalLength={!!p.equalLength} onChange={(i,part)=>setDrafts(previous=>previous.map((s,j)=>i===j?{...s,...part}:s))} onMove={(i,by)=>setDrafts(previous=>{const j=i+by;if(j<0||j>=previous.length)return previous;const next=[...previous];[next[i],next[j]]=[next[j],next[i]];return next;})}/>:<>
       {longOnly&&!canPivot&&<p className="hint">This layout reads a live worksheet. With entered or lesson data, continue with separate columns and choose that layout when asked again, or open a worksheet and press Refresh worksheet.</p>}
       {longLayout?<>
         <p>{covariance?'Choose the predictor (X) column, the outcome (Y) column(s), one per replicate, and the column(s) whose values label each observation\u2019s group (series).':`Choose the data column, then the ${twoWay?`${idLabel.toLowerCase()} and the ${blockLabel.toLowerCase()} columns`:'column(s) whose values label each observation\u2019s group'}.`} {p.maxColumns<10000?`${p.minColumns}–${p.maxColumns} groups allowed.`:`At least ${p.minColumns} group(s).`}</p>
@@ -217,7 +239,7 @@ function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register
 // The paired-test data and agreement choice share one Run, as on Windows.
 // The engine still validates both answers through its normal input boundary.
 function PairedPrompt({p,source,initial,initialAgreement,busy,onSubmit}:{p:any,source:any,initial:any,initialAgreement:boolean,busy:boolean,onSubmit:(input:any,agreement:boolean)=>void}) {
-  const [editing,setEditing]=useState(!!initial),[agreement,setAgreement]=useState(initialAgreement),[error,setError]=useState(''),[loading,setLoading]=useState(false),[columnCount,setColumnCount]=useState(0);
+  const [editing,setEditing]=useState(!!initial),[agreement,setAgreement]=useState(initialAgreement),[error,setError]=useState(''),[loading,setLoading]=useState(false),[columnCount,setColumnCount]=useState(0),[rangeCount,setRangeCount]=useState(0);
   const reader=useRef<()=>any>(()=>{throw new Error('Choose the paired measurements.');}),resolving=useRef(false),tutorKey=useRef(Symbol());
   const selected=source?.selection??[];
   const rows=worksheetRows(source,selected,p.length,p.matchedRows);
@@ -241,7 +263,8 @@ function PairedPrompt({p,source,initial,initialAgreement,busy,onSubmit}:{p:any,s
     <h2>Paired measurements</h2>
     {p.error&&<p className="error" role="alert">{p.error}</p>}
     {compact?<><p className="source">{source.name}</p><p className="selection">{selected.map((c:number)=>source.columns[c]).join(' → ')}<br/>Worksheet rows {rows.first}–{rows.last}</p><button type="button" onClick={()=>setEditing(true)}>Change data…</button></>:
-      <DataInput p={p} source={chooserSource} initial={initial??p.initial} onChooseColumns={()=>onSubmit({layout:'columns'},agreement)} onChange={f=>{reader.current=f;try{const input=f();setColumnCount(input.layout?0:input.lazy?(input.request.slices??input.request.columns).length:input.columns.length);}catch{setColumnCount(0);}}}/>}
+      <DataInput p={p} source={chooserSource} initial={initial??p.initial} onChooseColumns={()=>onSubmit({layout:'columns'},agreement)} onChange={f=>{reader.current=f;try{const input=f();setColumnCount(input.layout?0:input.lazy?(input.request.slices??input.request.columns).length:input.columns.length);setRangeCount(input.lazy&&input.request.slices?input.request.slices.length:0);}catch{setColumnCount(0);setRangeCount(0);}}}/>}
+    {!compact&&rangeCount===2&&<p className="hint">The paired t test takes each difference as range 1 minus range 2.</p>}
     <p><label><input type="checkbox" name="paired-agreement" disabled={count===1} checked={agreement&&count!==1} onChange={e=>setAgreement(e.target.checked)}/>Agreement analysis</label></p>
     {count===1&&<p className="hint">One column is treated as differences. Agreement analysis needs the two original measurement columns.</p>}
     {error&&<p className="error" role="alert">{error}</p>}

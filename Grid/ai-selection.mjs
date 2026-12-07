@@ -2,6 +2,7 @@
 // anything at all and whether row 1 holds the column names. None of this is sent to the provider; the pane uses it for
 // its Selection label, for the choices it offers an empty workbook and to read its distribution card again.
 import {columnName} from './store.mjs';
+import {worksheetAreas} from './worksheet-selection-policy.mjs';
 
 const MAX_AREAS = 4;
 
@@ -41,16 +42,15 @@ function rowsLabel(rows, bounds) {
 
 // selection: a Glide GridSelection ({current?: {range, rangeStack}, columns, rows}); bounds: {columns, rows} of the sheet.
 export function selectionAddress(selection, bounds) {
-  const current = selection?.current;
-  if (current?.range) {
-    const areas = [current.range, ...(current.rangeStack ?? [])].map(rect => rectangleLabel(rect, bounds)).filter(Boolean);
-    if (!areas.length) return {label: '', singleCell: false};
-    const label = areas.slice(0, MAX_AREAS).map(a => a.label).join(',') + (areas.length > MAX_AREAS ? ',…' : '');
-    return {label, singleCell: areas.length === 1 && areas[0].single};
-  }
-  if (selection?.columns?.length) return {label: columnsLabel(selection.columns.toArray(), bounds) ?? '', singleCell: false};
-  if (selection?.rows?.length) return {label: rowsLabel(selection.rows, bounds) ?? '', singleCell: false};
-  return {label: '', singleCell: false};
+  const rectangles = selection ? worksheetAreas(selection) : [];
+  const areas = rectangles.map(rect => rectangleLabel(rect, bounds)).filter(Boolean);
+  const rectLabel = areas.slice(0, MAX_AREAS).map(a => a.label).join(',') + (areas.length > MAX_AREAS ? ',…' : '');
+  const columns = selection?.columns?.length ? columnsLabel(selection.columns.toArray(), bounds) : '';
+  const rows = rowsLabel(selection?.rows, bounds);
+  return {
+    label: [rectLabel, columns, rows].filter(Boolean).join(','),
+    singleCell: !selection?.columns?.length && !selection?.rows?.length && rectangles.length === 1 && areas[0]?.single === true,
+  };
 }
 
 // Any stored cell, formula (including one whose cached result is blank) or array/spill result span, on any sheet,

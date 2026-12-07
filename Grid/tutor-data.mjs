@@ -7,6 +7,7 @@ function extent(store) {
   return {lastRow:Math.max(store.headerRow?1:0,store.usedRows()),columns:store.usedColumns()};
 }
 function selectionFor(store,selection={}) {
+  if (selection.multipleAreas) return {multipleAreas:true};
   const cols=selection.columns??[],rows=selection.rows??[],range=selection.range;
   const selected=worksheetSelection(cols,range);
   if(rows.length){const ordered=[...rows].sort((a,b)=>a-b);if(ordered.at(-1)-ordered[0]+1!==ordered.length)return {...selected,noncontiguousRows:true};selected.range={first:ordered[0]+1,last:ordered.at(-1)+1};}
@@ -24,6 +25,8 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   const sheet=workbook.sheets[index],store=sheet.store;
   if(sheet.hidden)throw Error('Show this worksheet in StatsDirect before using it with the tutor.');
   const bounds=extent(store),selected=index===sheetIndex?selectionFor(store,selection):{};
+  if (selected.multipleAreas && !(Array.isArray(options.columns) && Number.isInteger(options.firstRow) && Number.isInteger(options.lastRow)))
+    throw Error('Select one worksheet area, or specify columns and their first and last worksheet rows.');
   if(selected.noncontiguousRows&&options.firstRow===undefined)throw Error('Select one continuous row range, or specify its first and last worksheet rows.');
   const columns=options.columns??(selected.selection?.length?selected.selection:bounds.columns);
   if(!Array.isArray(columns)||!columns.length||columns.length>32||new Set(columns).size!==columns.length||columns.some(c=>!Number.isInteger(c)||c<0||c>=store.columns.length))throw Error('Choose 1–32 distinct column indexes from the worksheet metadata.');

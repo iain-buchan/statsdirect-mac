@@ -15,9 +15,10 @@ function book(sheets) { const w = new WorkbookStore(); w.load({name: 'Fixture.xl
 test('a rectangle, a single cell and extra rectangles read as A1 addresses', () => {
   assert.deepEqual(selectionAddress(rect(0, 1, 2, 4), bounds), {label: 'A2:B5', singleCell: false});
   assert.deepEqual(selectionAddress(rect(1, 2, 1, 1), bounds), {label: 'B3', singleCell: true});
-  assert.deepEqual(selectionAddress(rect(0, 0, 1, 1, [{x: 3, y: 0, width: 1, height: 3}]), bounds), {label: 'A1,D1:D3', singleCell: false});
+  assert.deepEqual(selectionAddress(rect(0, 0, 1, 1, [{x: 3, y: 0, width: 1, height: 3}]), bounds), {label: 'D1:D3,A1', singleCell: false});
   const many = rect(0, 0, 1, 1, [1, 2, 3, 4, 5].map(x => ({x, y: 0, width: 1, height: 1})));
-  assert.equal(selectionAddress(many, bounds).label, 'A1,B1,C1,D1,…');
+  assert.equal(selectionAddress(many, bounds).label, 'B1,C1,D1,E1,…');
+  assert.deepEqual(selectionAddress({...rect(0, 0, 1, 1), ...columns([3, 4])}, bounds), {label: 'A1,D:D', singleCell: false});
 });
 
 test('a selection beyond the sheet is clipped, and one wholly outside shows nothing', () => {

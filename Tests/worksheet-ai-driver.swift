@@ -2376,12 +2376,13 @@ extension WorksheetAIHarness {
         let earlyTranscript = await text(pane)
         try check(!early && pane.clarification != nil && !pane.isBusy && !earlyTranscript.contains("My investigation is a comparison of two independent groups."),
                   "a click delivered before the page reports a new selection is refused against the live grid")
-        // Five areas read "A1,B1,C1,D1,…", so a change to the fifth leaves the caption, and the page, quiet.
-        try await grid(first, "statsDirectGrid.selectCells({x:0,y:0,width:1,height:1,stack:[1,2,3,4].map(x => ({x, y:0, width:1, height:1}))})")
+        // Areas are listed in the order selected, the current one last. Five read "A1,B1,C1,D1,…", so a change to the
+        // fifth, the current one, leaves the caption, and the page, quiet.
+        try await grid(first, "statsDirectGrid.selectCells({x:4,y:0,width:1,height:1,stack:[0,1,2,3].map(x => ({x, y:0, width:1, height:1}))})")
         try await wait("The five-area selection was not shown") { pane.selectionLabel.stringValue == "Selection: Parametric!A1,B1,C1,D1,…" }
         try await wait("The card's selection was not read again") { pane.guidanceFingerprint != nil }
         let captionToken = pane.guidanceToken
-        try await grid(first, "statsDirectGrid.selectCells({x:0,y:0,width:1,height:1,stack:[1,2,3,5].map(x => ({x, y:0, width:1, height:1}))})")
+        try await grid(first, "statsDirectGrid.selectCells({x:5,y:0,width:1,height:1,stack:[0,1,2,3].map(x => ({x, y:0, width:1, height:1}))})")
         try await Task.sleep(for: .milliseconds(400))
         try check(pane.guidanceToken == captionToken, "the page reports nothing for a change its short caption does not show")
         let hidden = await pane.answerClarification("independent", token: captionToken)
@@ -2907,7 +2908,7 @@ extension WorksheetAIHarness {
         try await sendOrdinaryAnswer("yes", "measurement-scale card, typed yes")
 
         try await restartUnshared()
-        try await select(example, "selectCells({x:0,y:0,width:1,height:1,stack:[1,2,3,4].map(x => ({x, y:0, width:1, height:1}))})",
+        try await select(example, "selectCells({x:4,y:0,width:1,height:1,stack:[0,1,2,3].map(x => ({x, y:0, width:1, height:1}))})",
                          "Selection: Parametric!A1,B1,C1,D1,…")
         try await clickInlineClarification("worksheet-ai-help-choose")
         try await clickInlineClarification("worksheet-ai-choice-within", dimension: "goal")
@@ -2917,7 +2918,7 @@ extension WorksheetAIHarness {
         let readyToCheck = dataTraffic()
         let drawn = pane.guidanceToken
         // A change to the fifth area leaves the caption unchanged. The live fingerprint still has to reject the answer.
-        try await grid(example, "statsDirectGrid.selectCells({x:0,y:0,width:1,height:1,stack:[1,2,3,5].map(x => ({x, y:0, width:1, height:1}))})")
+        try await grid(example, "statsDirectGrid.selectCells({x:5,y:0,width:1,height:1,stack:[0,1,2,3].map(x => ({x, y:0, width:1, height:1}))})")
         try check(pane.guidanceToken == drawn, "the fifth-area change has not replaced the scale card")
         pane.input.string = "Interval/ratio"
         pane.send()
@@ -3646,10 +3647,13 @@ extension WorksheetAIHarness {
     }
 
     func unreadableSelections(_ cards: Document) async throws {
+        try check(pane.share.state == .on && pane.confirm.state == .on,
+                  "the compound selection is tested with workbook sharing confirmed")
+        let trafficBeforeChecks = dataTraffic()
         // Selections that cannot be read leave the card unread; Check gives Windows' text, which each new selection clears.
         for (script, caption) in [("selectCells({x:0,y:0,width:1,height:1})", "Current cell: Cards!A1"),
                                   ("selectCells({x:0,y:0,width:3,height:13})", "Selection: Cards!A1:C13"),
-                                  ("selectCells({x:0,y:0,width:1,height:13,stack:[{x:1,y:0,width:1,height:13}]})", "Selection: Cards!A1:A13,B1:B13"),
+                                  ("selectCells({x:1,y:0,width:1,height:13,stack:[{x:0,y:0,width:1,height:13}]})", "Selection: Cards!A1:A13,B1:B13"),
                                   ("selectRows([[0,13]])", "Selection: Cards!1:13")] {
             try await select(cards, script, caption)
             try await waitCard("paired-interval", ["How many complete pairs are there?", "Check selected pairs"], caption + " did not leave the card unread",
@@ -3657,7 +3661,8 @@ extension WorksheetAIHarness {
             try click("check")
             try await feedback(unpaired, caption + " was not refused")
         }
-        try check(true, "a single cell, three columns, two areas and whole rows are refused with Windows' text, which each new selection clears")
+        try check(pane.offer == nil && dataTraffic() == trafficBeforeChecks,
+                  "with sharing confirmed, single-cell, three-column, disjoint and whole-row checks refuse locally without offering a method or contacting the provider")
         try await select(cards, "selectCells({x:36,y:0,width:2,height:2})", "Selection: Cards!AK1:AL2")
         try await waitCard("paired-interval", ["How many complete pairs are there?"], "AK1:AL2 did not leave the card unread", absent: [unpaired])
         try click("check")
@@ -3668,10 +3673,11 @@ extension WorksheetAIHarness {
         try await feedback("Cell AN5: ‘abc’ is not numeric. Correct it or use * for a missing value.", "Text in a pair was not refused")
         try await keptThroughToolbar(cards, "the paired card for AN1:AO6 and its Check feedback")
         try check(true, "Check refuses a difference too large to check and text in a pair, with the cell named, as the analysis would")
-        // Five areas read "A1,B1,C1,D1,…", so a change to the fifth leaves the caption, and the page, quiet.
-        try await select(cards, "selectCells({x:0,y:0,width:1,height:1,stack:[1,2,3,4].map(x => ({x, y:0, width:1, height:1}))})", "Selection: Cards!A1,B1,C1,D1,…")
+        // Areas are listed in the order selected, the current one last. Five read "A1,B1,C1,D1,…", so a change to the
+        // fifth, the current one, leaves the caption, and the page, quiet.
+        try await select(cards, "selectCells({x:4,y:0,width:1,height:1,stack:[0,1,2,3].map(x => ({x, y:0, width:1, height:1}))})", "Selection: Cards!A1,B1,C1,D1,…")
         let areas = try await waitCard("paired-interval", ["How many complete pairs are there?"], "Five areas did not leave the card unread", absent: ["Cell AN5"])
-        try await grid(cards, "statsDirectGrid.selectCells({x:0,y:0,width:1,height:1,stack:[1,2,3,5].map(x => ({x, y:0, width:1, height:1}))})")
+        try await grid(cards, "statsDirectGrid.selectCells({x:5,y:0,width:1,height:1,stack:[0,1,2,3].map(x => ({x, y:0, width:1, height:1}))})")
         try await Task.sleep(for: .milliseconds(400))
         try check(pane.guidanceToken == areas.token, "the page reports nothing for a change its short caption does not show")
         let unseen = await pane.answerCard("check", token: areas.token)

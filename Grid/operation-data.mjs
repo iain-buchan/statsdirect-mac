@@ -10,11 +10,20 @@ export function worksheetSelection(columns, range) {
 // so beside its rows (operation.tsx DataInput) until the user selects data or enters the rows.
 export const HEADINGS_ONLY='The selection holds only the column names in row 1, so it contains no data. Select the data below them in the worksheet, then press Refresh worksheet.';
 export function headingsOnly(source){return !!source?.range&&source.range.last<(source.firstRow??1);}
-export function worksheetRows(source, selected, requiredLength) {
+// A selection matched row by row to an earlier one must come from that selection's rows (HostParameters.CheckSelectedRows and
+// CheckPredictorRows refuse any others), so `matched`, the earlier selection's rows as the host gives them ({first,last},
+// numbered from 1), is what is proposed when this worksheet has those rows. A rectangle the user selected with exactly the
+// rows asked for is their own choice of rows and is kept as it is: if it is misplaced the answer is refused, naming the rows.
+export function worksheetRows(source, selected, requiredLength, matched) {
   const first=Math.max(source?.firstRow??1,source?.range?.first??1);
   // No rows, whatever length the prompt asks for: `last` before `first`, which worksheetInput refuses, so nothing is read.
   if (headingsOnly(source)) return {first,last:first-1,none:true};
-  if (requiredLength) return {first,last:first+requiredLength-1};
+  if (requiredLength) {
+    const ownRows=!!source?.range&&Math.min(source.rows??source.range.last,source.range.last)-first+1===requiredLength;
+    if (!ownRows && Number.isInteger(matched?.first) && Number.isInteger(matched?.last) && matched.last-matched.first+1===requiredLength
+        && matched.first>=(source?.firstRow??1) && matched.last<=(source?.rows??matched.last)) return {first:matched.first,last:matched.last,matched:true};
+    return {first,last:first+requiredLength-1};
+  }
   if (source?.range) return {first,last:Math.max(first,Math.min(source.rows,source.range.last))};
   if (source?.columnEnds) return {first,last:selected.reduce((end,c)=>Math.max(end,source.columnEnds[c]??0),first)};
   const columns=new Set(selected);
@@ -61,6 +70,64 @@ export function worksheetInput(source, selected, first, last, layout) {
     return {title:source.columns[col],values};
   })};
 }
+export function suggestedSliceHeading(slice, mode) {
+  if (slice.firstRow === 1 && slice.sheet) return 'sheet';
+  const numeric = typeof mode === 'string' && mode.startsWith('Numeric');
+  if (numeric && slice.first && slice.numericBelow) return 'first';
+  if (numeric && slice.nearby) return 'nearby';
+  return 'sheet';
+}
+
+// The title choices that differ for this range. On a range that starts at the worksheet heading in row 1, `sheet`
+// takes that heading out of the data, so `first` would only repeat it; counting the heading as a value (`data`) can
+// only fail where numbers are read. A title found in row 1 just above the range is that same worksheet heading, so it
+// is not offered twice.
+export function sliceHeadingChoices(slice, mode) {
+  const numeric = typeof mode === 'string' && mode.startsWith('Numeric');
+  const headed = slice.firstRow === 1 && !!slice.sheet;
+  const choices = ['sheet'];
+  if (slice.nearby && !(slice.sheet && slice.nearby.row === 1)) choices.push('nearby');
+  if (slice.first && !headed) choices.push('first');
+  if (headed && !numeric) choices.push('data');
+  return choices;
+}
+
+// A title chosen before the rows were changed is kept while it still applies to the new rows.
+export function sliceHeading(slice, mode, chosen) {
+  const choices = sliceHeadingChoices(slice, mode);
+  if (chosen && choices.includes(chosen)) return chosen;
+  const suggested = suggestedSliceHeading(slice, mode);
+  return choices.includes(suggested) ? suggested : 'sheet';
+}
+
+// The rows of data a range supplies once any title cell is taken out, and the worksheet row they start at.
+export function sliceData(slice, heading) {
+  const titled = heading === 'first' || heading === 'sheet' && slice.firstRow === 1 && !!slice.sheet;
+  return {count: slice.lastRow - slice.firstRow + 1 - (titled ? 1 : 0), firstRow: slice.firstRow + (titled ? 1 : 0)};
+}
+
+export function sliceRequest(source, slices, headingsOnly = false) {
+  if (!source?.lazy || !source.revision) throw new Error('Refresh worksheet to use separate worksheet ranges.');
+  return {
+    sheet: source.sheet, sheetName: source.sheetName, revision: source.revision, headingsOnly,
+    slices: slices.map(({column, firstRow, lastRow, heading}) => ({column, firstRow, lastRow, heading}))
+  };
+}
+
+export function worksheetSliceInput(source, slices, prompt) {
+  if (!prompt.supportsSlices) throw new Error('Choose one worksheet range for this input, then refresh the worksheet.');
+  if (slices.length < prompt.minColumns || slices.length > prompt.maxColumns) {
+    if (prompt.maxColumns === 1) throw new Error('Choose one worksheet column.');
+    const count = prompt.minColumns === prompt.maxColumns ? String(prompt.minColumns) : prompt.minColumns + '–' + prompt.maxColumns;
+    throw new Error('Choose ' + count + ' worksheet columns.');
+  }
+  if (!slices.every(({firstRow, lastRow, heading}) => Number.isInteger(firstRow) && Number.isInteger(lastRow) &&
+      firstRow > 0 && lastRow >= firstRow && lastRow <= MAX_ROWS && heading))
+    throw new Error('Enter valid first and last rows for each worksheet range.');
+  return {lazy: true, request: sliceRequest(source, slices), workbook: source.workbook, source: source.name,
+    ...(source.sliceWriteArea ? {sliceWriteArea: source.sliceWriteArea} : {})};
+}
+
 // A refused answer comes back to the data chooser to be corrected. One that was read from a worksheet carries the range it
 // was read from, and is shown again as that choice of worksheet columns and rows, never as its values in the entry table:
 // entered values have no worksheet rows, so a second Continue would send the refused values past the check that row-matched
@@ -72,18 +139,25 @@ export function worksheetInput(source, selected, first, last, layout) {
 //   selection, with an empty entry table.
 // A worksheet answer names its workbook and sheet (worksheetInputFrom); a lesson's snapshot names only its source.
 export function refusedWorksheetAnswer(source, initial) {
-  const range=initial?.range;
-  if (!source || !Array.isArray(range?.columns)) return null;
+  const range=initial?.range, slices=initial?.slices;
+  if (!source || !(Array.isArray(range?.columns) || Array.isArray(slices))) return null;
   const from=initial.worksheet;
   const sameSheet=from ? from.workbook===source.workbook && from.sheet===source.sheet && from.sheetName===source.sheetName
     : typeof initial.source==='string' && initial.source.startsWith(source.name+' · rows ');
+  if (Array.isArray(slices)) {
+    const available = slices.length && slices.every(s => source.columns?.[s.column] !== undefined);
+    return sameSheet && available ? {slices: slices.map(s => ({...s}))} : {gone: true};
+  }
   const held=range.columns.length>0 && range.columns.every(c=>Number.isInteger(c) && c>=0 && source.columns?.[c]!==undefined);
   if (!sameSheet || !held || !Number.isInteger(range.firstRow) || !Number.isInteger(range.lastRow)) return {gone:true};
   return {columns:[...range.columns], first:range.firstRow, last:range.lastRow};
 }
 // Screen forms take an explicitly highlighted rectangle, never a cropped larger selection.
 export function screenInput(source, prompt) {
-  if (!prompt.screen || !source?.range || !source.selection?.length) return null;
+  if (!prompt.screen) return null;
+  if (source?.selectionError) throw new Error(source.selectionError);
+  if (source?.slices) throw new Error('Select one rectangular worksheet range to fill this table.');
+  if (!source?.range || !source.selection?.length) return null;
   const {first,last}=source.range, columns=source.selection;
   const rows=last-first+1;
   if (columns.length<prompt.minColumns || columns.length>prompt.maxColumns ||
@@ -110,7 +184,23 @@ export function worksheetInputFrom(pending, data) {
   if (!data || !Array.isArray(data.columns)) throw new Error('The worksheet did not return the selected columns. Refresh the worksheet.');
   if (data.errors > 0) throw new Error('The selection contains Excel errors. Correct them in Excel and reopen the workbook.');
   if (data.uncached > 0) throw new Error('Recalculate and save this workbook in Excel, then reopen it before analysing formula cells.');
-  const {sheet, sheetName, columns, first, last} = pending.request;
+  const {sheet, sheetName, columns, first, last, slices} = pending.request;
+  if (slices) {
+    if (data.columns.length !== slices.length) throw new Error('The worksheet did not return every selected range.');
+    const frame = data.columns.map(({title, values}) => ({title, values: values.map(v => v ?? '')}));
+    const origins = data.columns.map(({origin}, i) => {
+      const {column, firstRow, lastRow, heading} = slices[i];
+      if (!origin || origin.column !== column || origin.firstRow !== firstRow || origin.lastRow !== lastRow ||
+          typeof origin.hasTitle !== 'boolean' || frame[i].values.length !== lastRow - firstRow + (origin.hasTitle ? 0 : 1))
+        throw new Error('The worksheet returned a different range. Refresh worksheet before continuing.');
+      return {...origin, heading};
+    });
+    const worksheetWriteTarget = pending.sliceWriteArea
+      ? {sheet, sheetName, area: pending.sliceWriteArea, revision: pending.request.revision} : undefined;
+    return {source: pending.source, slices: origins, preserveRows: true, columns: frame,
+      worksheet: {workbook: pending.workbook, sheet, sheetName, titles: frame.map(c => c.title)},
+      ...(worksheetWriteTarget ? {worksheetWriteTarget} : {})};
+  }
   const read = data.columns.map(c=>({title:c.title,values:c.values.map(v=>v??'')}));
   // Where the columns came from, for the run record: the engine ignores it and keeps it in the history.
   const worksheet = {workbook:pending.workbook, sheet, sheetName, hasTitle:!!pending.hasTitle, titles:read.map(c=>c.title)};

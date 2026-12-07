@@ -944,9 +944,9 @@ extension ReportExportTests {
             return object
         }
         func definedHash(_ texts:[String]) -> String { SHA256.hash(data:Data(texts.joined(separator:"\n").utf8)).map{String(format:"%02x",$0)}.joined().prefix(16).description }
-        // A form run on the grid's current worksheet: the chosen columns and rows through the form's own controls, every other prompt by
-        // its default (No to a yes/no question), as a user would answer it; the result is kept in the report.
-        func runForm(_ grid:Document, operation:String, columns:[Int], rows:(Int,Int)) async throws -> Document {
+        // A form run on the grid's current worksheet: use the preselected separate ranges, or choose columns and rows
+        // through the form's own controls. Every other prompt uses its default (No to a yes/no question).
+        func runForm(_ grid:Document, operation:String, columns:[Int]=[], rows:(Int,Int)?=nil) async throws -> Document {
             let d=v.newDocument(kind:"operation",title:operation+" record fixture",url:v.root.appendingPathComponent("Grid/operation.html"))
             d.operationSourceID=grid.id
             try await wait("the \(operation) form") { d.operationReady && d.operationSourceSnapshot != nil }
@@ -964,11 +964,15 @@ extension ReportExportTests {
                     let ready=try await js(d,"({ok:!!document.querySelector('main[data-operation-token=\"\(token)\"][data-operation-state=\"input\"] form')})")
                     guard ready["ok"] as? Bool == true else { try await Task.sleep(nanoseconds:50_000_000);continue }
                     let kind=state["kind"] as? String ?? ""
-                    if kind=="grid" {
+                    if kind=="grid", let rows {
                         try await wait("the column chooser") { (try? await js(d,"({ok:document.querySelectorAll('.column-chooser input').length>0})"))?["ok"] as? Bool == true }
                         _=try await js(d,"(()=>{const inputs=document.querySelectorAll('.column-chooser input');for(const i of \(columns)){if(!inputs[i].checked)inputs[i].click();}return {ok:true};})()")
                         _=try await js(d,"(()=>{const inputs=document.querySelectorAll('.row-range input'),set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;[\(rows.0),\(rows.1)].forEach((value,i)=>{set.call(inputs[i],String(value));inputs[i].dispatchEvent(new Event('input',{bubbles:true}));});return {ok:true};})()")
                         try await wait("the row range") { (try? await js(d,"({ok:document.querySelectorAll('.row-range input')[0].value==='\(rows.0)'&&document.querySelectorAll('.row-range input')[1].value==='\(rows.1)'})"))?["ok"] as? Bool == true }
+                    } else if kind=="grid" {
+                        try await wait("the selected ranges") {
+                            (try? await js(d,"(()=>{const summaries=[...document.querySelectorAll('.slice-summary')];return {ok:summaries.length===2&&summaries.every(s=>s.textContent.includes('2600 rows of data'))};})()"))?["ok"] as? Bool == true
+                        }
                     } else if kind=="boolean" { _=try await js(d,"({ok:(document.querySelectorAll('.yesno input')[1].click(),true)})") }
                     _=try await js(d,"({ok:(document.querySelector('form').requestSubmit(),true)})")
                     answered.insert(token)
@@ -1286,5 +1290,120 @@ extension ReportExportTests {
         // 12. The same rule over every follow-on the shared manifest routes by its parent, and through both ways a saved result comes
         //     back, the saved report and the notebook: Codex's routing fixtures (Tests/report-recipe-routing-checks.swift).
         try await recipeRouting(v, output: output); v.activeReportID=report.id
+
+        // A result too large to embed its values must keep both physical row spans when saved and reopened.
+        let sliceReport=v.makeReport()
+        v.newWorksheet()
+        let sliceGrid=v.documents.last{$0.kind=="grid"}!
+        try await wait("the separate-range worksheet") { (try? await js(sliceGrid,"({ok:!!window.statsDirectGrid})"))?["ok"] as? Bool == true }
+        _=try await asyncJS(sliceGrid,"""
+            await statsDirectGrid.loadWorkbook({name:'Separate ranges',sheets:[{name:'Sheet1',columns:1,rows:11600,headerRow:false,cells:[
+              ...Array.from({length:2600},(_,i)=>({col:0,row:i,text:String(100+i),kind:'number'})),
+              {col:0,row:5000,text:'999999',kind:'number'},
+              ...Array.from({length:2600},(_,i)=>({col:0,row:9000+i,text:String(100+i-(i%2===0?1:3)),kind:'number'}))
+            ]}]});return true;
+            """)
+        try await wait("both spans in the worksheet") { (try? await js(sliceGrid,"({ok:statsDirectGrid.tutorInfo().sheets[0].lastDataRow===11600})"))?["ok"] as? Bool == true }
+        let sliceWorkbook=output.appendingPathComponent("separate-ranges.xlsx")
+        v.saveExcel(sliceGrid,to:sliceWorkbook)
+        try await wait("the saved separate-range workbook", timeout:60) { !sliceGrid.fileBusy && sliceGrid.workbookSourceURL==sliceWorkbook.resolvingSymlinksInPath() }
+        // Select the bottom span first to catch accidental sorting by row and grouping by column.
+        _=try await js(sliceGrid,"({ok:(statsDirectGrid.selectCells({x:0,y:0,width:1,height:2600,stack:[{x:0,y:9000,width:1,height:2600}]}),true)})")
+        try await wait("both selected spans") { (try? await js(sliceGrid,"({ok:statsDirectGrid.analysisSource().slices?.length===2})"))?["ok"] as? Bool == true }
+        let sliceForm=try await runForm(sliceGrid,operation:"TPaired")
+        v.remove(sliceForm)
+        try await wait("the separate-range result") { sliceReport.reportEntries?.count==1 }
+        let sliceEntry=sliceReport.reportEntries!.first!, sliceRecord=try record(sliceEntry)
+        let sliceInput=(sliceRecord["inputs"] as? [[String:Any]])?.first
+        let slicePointers=sliceInput?["columns"] as? [[String:Any]] ?? []
+        try check(sliceRecord["data"]==nil && sliceInput?["path"] as? String==sliceWorkbook.resolvingSymlinksInPath().path
+                  && slicePointers.compactMap{$0["column"] as? Int}==[1,1]
+                  && slicePointers.compactMap{$0["rows"] as? [Int]}==[[9001,11600],[1,2600]],
+                  "the large separate-range result must store ordered pointers and no embedded values: \(slicePointers)")
+        let sliceFile=output.appendingPathComponent("separate-ranges.html")
+        try await settled(sliceReport)
+        try await v.reportExportData(sliceReport,format:.html).write(to:sliceFile)
+        v.remove(sliceReport);v.remove(sliceGrid)
+        let sliceReopened=try await v.importReport(sliceFile)
+        try check(sliceReopened.reportEntries?.first?.record==sliceEntry.record && sliceReopened.reportEntries?.first?.recipe==true,
+                  "the reopened report retains the large result's ordered record and R recipe")
+        let snapshotFiles = { Set((try? FileManager.default.contentsOfDirectory(atPath:store.path))?.filter{$0.hasSuffix(".sdcol")} ?? []) }
+        let sliceSnapshots=snapshotFiles()
+        let sliceScript=try await continueInR(sliceReopened,id:sliceReopened.reportEntries!.first!.id)
+        let upper=(0..<2600).map{String(100+$0)}.joined(separator:", ")
+        let lower=(0..<2600).map{String(100+$0-($0.isMultiple(of:2) ? 1 : 3))}.joined(separator:", ")
+        try check(sliceScript.text.contains("before <- c(\(lower))") && sliceScript.text.contains("after <- c(\(upper))")
+                  && !sliceScript.text.contains("# NOTE:") && !sliceScript.text.contains("could not be read")
+                  && sliceScript.status=="R script of the analysis opened" && snapshotFiles()==sliceSnapshots,
+                  "the reopened result must read only the exact spans from the closed workbook in saved order: \(headLines(sliceScript.text)) · \(sliceScript.status)")
+        print("PASS: a saved and reopened result re-reads both 2,600-row spans of one closed worksheet column, in selection order, and removes its snapshots");fflush(stdout)
+        try await settled(sliceReopened)
+        let notebookFile=output.appendingPathComponent("closed-separate-ranges.ipynb")
+        try await v.writeReportNotebook(sliceReopened,to:notebookFile)
+        let notebookBytes=try Data(contentsOf:notebookFile)
+        let notebook=try JSONSerialization.jsonObject(with:notebookBytes) as? [String:Any]
+        let notebookMetadata=notebook?["metadata"] as? [String:Any]
+        let statsdirect=notebookMetadata?["statsdirect"] as? [String:Any]
+        let notebookEntries=statsdirect?["entries"] as? [[String:Any]] ?? []
+        let datasets=(notebookEntries.first?["datasets"] as? [[String:Any]] ?? [])
+            .filter{$0["kind"] as? String=="frame" && $0["name"] as? String=="data"}
+        let columns=datasets.first?["columns"] as? [[String:Any]] ?? []
+        let resolved=datasets.first?["resolvedPointer"] as? [String:Any]
+        let resolvedColumns=resolved?["Columns"] as? [[String:Any]] ?? []
+        let upperValues=Array(100..<2700), lowerValues=(0..<2600).map{100+$0-($0.isMultiple(of:2) ? 1 : 3)}
+        try check(notebookEntries.count==1 && datasets.count==1 && columns.count==2
+                  && columns.compactMap{$0["values"] as? [Int]}==[lowerValues,upperValues]
+                  && columns.allSatisfy{$0["verifiedAgainstRun"] as? Bool==true && $0["moved"] as? Bool==false}
+                  && resolvedColumns.compactMap{$0["Column"] as? Int}==[1,1]
+                  && resolvedColumns.compactMap{$0["FirstRow"] as? Int}==[9001,1]
+                  && resolvedColumns.compactMap{$0["LastRow"] as? Int}==[11600,2600]
+                  && snapshotFiles()==sliceSnapshots,
+                  "the notebook exported only the two verified closed-workbook spans, in acquisition order")
+        let notebookCells=notebook?["cells"] as? [[String:Any]] ?? []
+        let code=notebookCells.filter{$0["cell_type"] as? String=="code"}.compactMap { cell in
+            cell["source"] as? String ?? (cell["source"] as? [String])?.joined()
+        }
+        try check(!code.isEmpty,"the closed-workbook notebook includes R replay")
+        let notebookScript=output.appendingPathComponent("closed-separate-ranges.R")
+        try code.joined(separator:"\n\n").write(to:notebookScript,atomically:true,encoding:.utf8)
+        let replay=try RInstallProcess.run("/usr/bin/env",["Rscript","--vanilla",notebookScript.path],timeout:60)
+        try replay.output.write(to:output.appendingPathComponent("closed-separate-ranges-r.log"),atomically:true,encoding:.utf8)
+        try check(replay.status==0 && replay.output.contains("Mean of differences = -2  (n = 2600)")
+                  && replay.output.contains("95% CI = -2.038463 to -1.961537"),
+                  "the exported R cells reproduce the closed-workbook result: \(replay.output)")
+        print("PASS: a notebook exported from the reopened report preserves both verified spans and runs its paired replay in R");fflush(stdout)
+
+        // Change just one selected cell on disk, then test a missing file. Neither can replace the successful export.
+        let originalWorkbook=try Data(contentsOf:sliceWorkbook)
+        defer { try? originalWorkbook.write(to:sliceWorkbook,options:.atomic) }
+        v.openExcelURL(sliceWorkbook)
+        try await wait("the separate-range workbook reopened for one edit",timeout:60) {
+            v.documents.contains{$0.kind=="grid" && $0.workbookSourceURL?.path==sliceWorkbook.resolvingSymlinksInPath().path && $0.pendingWorkbook==nil}
+        }
+        guard let changedGrid=v.documents.last(where:{$0.workbookSourceURL?.path==sliceWorkbook.resolvingSymlinksInPath().path}) else {
+            throw NSError(domain:"ReportExportTests",code:1,userInfo:[NSLocalizedDescriptionKey:"the separate-range workbook could not be reopened"])
+        }
+        try await wait("the reopened worksheet values") {
+            (try? await js(changedGrid,"({ok:statsDirectGrid.columnValues({columns:[0],first:9001,last:9001}).columns[0].values[0]==='99'})"))?["ok"] as? Bool==true
+        }
+        _=try await js(changedGrid,"({ok:(statsDirectGrid.setCellText({col:0,row:9000,text:'333333'}),true)})")
+        try await wait("the selected cell changed") {
+            (try? await js(changedGrid,"({ok:statsDirectGrid.columnValues({columns:[0],first:9001,last:9001}).columns[0].values[0]==='333333'})"))?["ok"] as? Bool==true && changedGrid.gridDirty
+        }
+        v.saveExcel(changedGrid,to:sliceWorkbook)
+        try await wait("the edited workbook saved",timeout:60) { !changedGrid.fileBusy && !changedGrid.gridDirty }
+        v.remove(changedGrid)
+        func refusesNotebook(_ reason:String) async throws {
+            var failure=""
+            do { try await v.writeReportNotebook(sliceReopened,to:notebookFile) }
+            catch { failure=error.localizedDescription }
+            try check(failure.contains(reason) && (try Data(contentsOf:notebookFile))==notebookBytes && snapshotFiles()==sliceSnapshots,
+                      "a notebook replacement must refuse \(reason), preserving the prior export and cleaning up: \(failure)")
+        }
+        try await refusesNotebook("differs from the values used by the original analysis")
+        try FileManager.default.removeItem(at:sliceWorkbook)
+        try await refusesNotebook("is not open and was not found")
+        print("PASS: one changed span or a missing closed workbook refuses notebook replacement and cleans up snapshots");fflush(stdout)
+        v.remove(sliceReopened); v.activeReportID=report.id
     }
 }

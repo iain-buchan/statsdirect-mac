@@ -284,16 +284,34 @@ result = s.run('TPaired', {'data': sheet_answer(2, 'Parametric', [0, 1], 2, 8, [
 ragged = json.loads(result['record']); rh = ragged['data']['data']
 check(rh['x'] == [1, 2, None, 4, 5, None] and rh['y'] == [2, 4, 6, 8, None, 12] and ragged['inputs'][0]['columns'][0]['rows'] == [1, 7],
       'interior missing values and a column\'s blank within the kept rows stay, so the pairs keep their alignment')
-# a selection blank in every row has no data row to keep, so since 5.3.7 the record keeps its original range: one not under a title
-# records rows [3, 22] with the hash of its 20 blank cells and 20 missing values held, and its script has vectors of NA. (5.3.6 wrote
-# [3, 2] with empty held values; the Mac's record reader still accepts that range for records saved then, as
-# Tests/report-notebook-import-checks.swift checks.)
-result = s.run('TPaired', {'data': sheet_answer(2, 'Parametric', [0, 1], 3, 22, ['a', 'b'], [[''] * 20, [''] * 20]), 'gamma': 95, 'doAgreement': False})
-blank_record = json.loads(result['record']); blank_columns = blank_record['inputs'][0]['columns']
-blank_script = rs.write(result['record'], None, [])['text']
-check([c['rows'] for c in blank_columns] == [[3, 22], [3, 22]] and not any(c['hasTitle'] for c in blank_columns) and all(c['hash'] == defined_hash([''] * 20) for c in blank_columns)
-      and blank_record['data']['data'] == {'a': [None] * 20, 'b': [None] * 20} and 'before <- c(NA, NA, ' in blank_script and '   # a, column 1, rows 3 to 22' in blank_script,
-      'a selection blank in every row, not under a title, keeps its original range [3, 22] with its 20 missing values held (5.3.7)')
+# Engine 5.3.38 refuses zero or one usable difference. No incomplete run
+# should appear in a report, even when Agreement is requested.
+for values, detail in [
+    ([[''] * 20, [''] * 20], 'rows with a number in both columns: none was found.'),
+    ([[1, '', ''], [2, 3, '']], 'rows with a number in both columns: only one was found.'),
+    ([['', '', '']], 'differences: the selected column has no number.'),
+    ([[1, '', '']], 'differences: the selected column has only one number.'),
+]:
+    names = ['a', 'b'][:len(values)]
+    frame = sheet_answer(2, 'Parametric', list(range(len(values))), 3, 2+len(values[0]), names, values)
+    ident, refused = s.start('TPaired')
+    answers = {'data': frame, 'gamma': 95, 'doAgreement': len(values) == 2}
+    while refused['state'] == 'input' and not refused['prompt'].get('error'):
+        s.request(action='answer', id=ident, token=refused['token'], value=answers[refused['prompt']['name']])
+        refused = s.wait(ident)
+    s.close(ident)
+    check(refused['state'] == 'failed' and refused['error'] == 'Paired t Test: The paired t test needs at least two ' + detail
+          and not refused.get('record') and not refused.get('html'), 'no report or record for ' + detail)
+# Keep reading the shape formerly produced for a wholly blank 5.3.7 input
+# without asking the newer engine to calculate that invalid paired test.
+blank_record = json.loads(json.dumps(ragged))
+blank_columns = blank_record['inputs'][0]['columns']
+for column, name in zip(blank_columns, ['a', 'b']):
+    column.update(title=name, rows=[3, 22], hasTitle=False, hash=defined_hash([''] * 20))
+blank_record['data']['data'] = {'a': [None] * 20, 'b': [None] * 20}
+blank_script = rs.write(json.dumps(blank_record), None, [])['text']
+check('before <- c(NA, NA, ' in blank_script and '   # a, column 1, rows 3 to 22' in blank_script,
+      'a historic wholly blank record still reads its held data and original range')
 # the large run: the values are read again by the pointers; the hash comparison through ReadFrame under the recorded mode
 same = [{'name': 'data', 'columns': [{'title': 'x', 'values': [str(v) for v in x], 'kinds': ['number'] * 2600}, {'title': 'y', 'values': [str(v) for v in y], 'kinds': ['number'] * 2600}]}]
 script = rs.write(big_record, None, same)

@@ -25,6 +25,31 @@ test('cell rectangles preserve their exact row and column selection',()=>{
  assert.deepEqual(worksheetSelection([],{x:1,y:4,width:1,height:1}),{selection:[1],range:{first:5,last:5}});
  assert.deepEqual(worksheetSelection([1,0],{x:1,y:4,width:2,height:5}),{selection:[1,0]});
 });
+test('a selection matched to an earlier one is offered that selection\'s rows',()=>{
+ // Times were read from rows 3 to 42 (40 values). The deaths and the group identifiers must come from the same rows.
+ const sheet={...source,rows:100}, matched={first:3,last:42};
+ // Whole columns, or nothing selected: the earlier selection's rows, not 40 rows from the first data row (2 to 41).
+ assert.deepEqual(worksheetRows({...sheet,selection:[2]},[2],40,matched),{first:3,last:42,matched:true});
+ assert.deepEqual(worksheetRows(sheet,[2],40,matched),{first:3,last:42,matched:true});
+ // The cursor resting in a cell, or a rectangle of another size, is not a choice of 40 rows either.
+ assert.deepEqual(worksheetRows({...sheet,...worksheetSelection([],{x:2,y:6,width:1,height:1})},[2],40,matched),{first:3,last:42,matched:true});
+ assert.deepEqual(worksheetRows({...sheet,...worksheetSelection([],{x:2,y:1,width:1,height:12})},[2],40,matched),{first:3,last:42,matched:true});
+ // A rectangle of exactly 40 data rows is the user's own choice and is kept, right or wrong: the engine refuses a misplaced one.
+ assert.deepEqual(worksheetRows({...sheet,...worksheetSelection([],{x:2,y:1,width:1,height:40})},[2],40,matched),{first:2,last:41});
+ assert.deepEqual(worksheetRows({...sheet,...worksheetSelection([],{x:2,y:0,width:1,height:41})},[2],40,matched),{first:2,last:41});
+ assert.deepEqual(worksheetRows({...sheet,...worksheetSelection([],{x:2,y:2,width:1,height:40})},[2],40,matched),{first:3,last:42});
+ // Rows this worksheet does not have, a count that is not the one asked for, or rows the host does not know: as before.
+ assert.deepEqual(worksheetRows({...sheet,rows:41,selection:[2]},[2],40,matched),{first:2,last:41});
+ assert.deepEqual(worksheetRows({...sheet,selection:[2]},[2],40,{first:1,last:40}),{first:2,last:41});
+ assert.deepEqual(worksheetRows({...sheet,selection:[2]},[2],40,{first:3,last:41}),{first:2,last:41});
+ assert.deepEqual(worksheetRows({...sheet,selection:[2]},[2],40,undefined),{first:2,last:41});
+ assert.deepEqual(worksheetRows({...sheet,selection:[2]},[2],40,{first:'3',last:'42'}),{first:2,last:41});
+ // The column names alone still read nothing, and a selection with no length asked for is not touched.
+ assert.deepEqual(worksheetRows({...sheet,...worksheetSelection([],{x:2,y:0,width:1,height:1})},[2],40,matched),{first:2,last:1,none:true});
+ assert.deepEqual(worksheetRows({...sheet,selection:[0]},[0],undefined,matched),{first:2,last:4});
+ // The rows proposed are read as they stand.
+ assert.equal(worksheetInput({...sheet,selection:[2]},[1],3,42).source,source.name+' · rows 3–42');
+});
 test('a rectangle of the column names alone reads no row, and one that takes in data rows reads exactly those rows',()=>{
  // Headings in A1:B1 with "First row has column names", and 12 and 7 in A2:B2: A1:B1 holds no data.
  const titled={...source,rows:100,cells:[{col:0,row:0,text:'Before'},{col:1,row:0,text:'After'},{col:0,row:1,text:'12'},{col:1,row:1,text:'7'}]};

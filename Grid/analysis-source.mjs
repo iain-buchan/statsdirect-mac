@@ -3,7 +3,7 @@
 // A form used to receive every cell of the sheet as JSON. It now receives metadata (column
 // titles, the extent of each column, the selection) and asks for the chosen columns when the
 // user submits a step, so a sheet of Excel's full size costs the form nothing until then.
-import { MAX_ROWS } from './store.mjs';
+import { MAX_COLS, MAX_ROWS } from './store.mjs';
 import { worksheetSelection } from './operation-data.mjs';
 
 // Inline small tables for instant forms. Larger selections are read by the entry form
@@ -30,7 +30,10 @@ export function columnEnd(store, c) {
 export function analysisMetadata(workbook, sheetIndex, selection) {
   const sheet = workbook.sheets[sheetIndex], store = sheet.store;
   const firstRow = store.headerRow ? 2 : 1;
-  const chosen = worksheetSelection(selection.columns ?? [], selection.range);
+  const {areas, rowCount, selectionConflict, revision} = selection;
+  const incompatible = selectionConflict || (rowCount && !selection.range && !selection.columns?.length);
+  const slices = !incompatible && areas?.length > 1 ? worksheetSlices(areas, store.columns.length) : undefined;
+  const chosen = incompatible || slices ? {selection: []} : worksheetSelection(selection.columns ?? [], selection.range);
   const columnEnds = store.columns.map((_, c) => columnEnd(store, c));
   const used = store.usedColumns();
   // The workbook and sheet names, the sheet index and whether row 1 holds the titles travel with
@@ -49,6 +52,11 @@ export function analysisMetadata(workbook, sheetIndex, selection) {
     formulasStale: store.formulasStale,
     columnEnds,
     width: used.length ? used[used.length - 1] + 1 : 0,
+    ...(incompatible ? {selectionError: 'Select worksheet cells or columns for this analysis. Use one kind of selection.'} : {}),
+    ...(slices ? {
+      slices: slices.map(slice => describeSlice(store, slice)), revision,
+      firstArea: {x: areas[0].x, width: areas[0].width}
+    } : {}),
     lazy: true,
     ...chosen
   };
@@ -65,6 +73,76 @@ export function analysisMetadata(workbook, sheetIndex, selection) {
     }
   }
   return source;
+}
+
+// One rectangle can contribute several variables. Repeat columns and overlaps have
+// independent identities by position in this ordered list.
+export function worksheetSlices(areas, width) {
+  const slices = [];
+  for (const {x, y, width: columns, height: rows} of areas) {
+    if (![x, y, columns, rows].every(Number.isInteger) || x < 0 || y < 0 || columns < 1 || rows < 1 ||
+        x + columns > width || y + rows > MAX_ROWS || slices.length + columns > MAX_COLS)
+      throw new Error('Choose valid worksheet ranges.');
+    for (let column = x; column < x + columns; column++)
+      slices.push({column, firstRow: y + 1, lastRow: y + rows});
+  }
+  return slices;
+}
+
+const missingTitle = /^(?:\*|\.|NA|N\/A|NaN|MISSING|NULL)$/i;
+const numericText = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const dateText = /^(?:\d{1,4}[-/.]\d{1,2}(?:[-/.]\d{1,4})?(?:[ T].*)?|(?=.*\d)(?=.*\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b)[\w\s,./-]+)$/i;
+
+function titleText(store, column, row) {
+  if (row < 0 || store.kind(column, row) !== 'text' || store.formula(column, row) || store.formulaUnavailable(column, row)) return;
+  const text = store.get(column, row).trim();
+  if (text && !missingTitle.test(text) && !numericText.test(text) && !dateText.test(text)) return text;
+}
+
+function describeSlice(store, {column, firstRow, lastRow}) {
+  const start = firstRow - 1;
+  const first = lastRow > firstRow ? titleText(store, column, start) : undefined;
+  let nearby;
+  for (let row = start - 1; row >= Math.max(0, start - 2); row--) {
+    const label = titleText(store, column, row);
+    if (label) { nearby = {label, row: row + 1}; break; }
+  }
+  const sheet = store.headerRow ? store.get(column, 0).trim() : '';
+  const next = first && store.get(column, start + 1).trim();
+  return {column, firstRow, lastRow, first, nearby, sheet, numericBelow: !!next && numericText.test(next)};
+}
+
+export function requireWorksheetRevision(workbook, store, revision) {
+  if (!revision || revision.workbook !== workbook.revision || revision.sheet !== store.version || revision.headerRow !== !!store.headerRow)
+    throw new Error('The worksheet has changed. Refresh worksheet before continuing.');
+}
+
+function readSlices(workbook, sheetIndex, request) {
+  const store = requestedSheet(workbook, sheetIndex, request).store;
+  const {revision, slices} = request;
+  requireWorksheetRevision(workbook, store, revision);
+  if (!slices.length || slices.length > MAX_COLS)
+    throw new Error('Choose at least one worksheet range.');
+  let errors = 0, uncached = 0;
+  const columns = slices.map(slice => {
+    const {column, firstRow, lastRow, heading} = slice;
+    if (![column, firstRow, lastRow].every(Number.isInteger) || column < 0 || column >= store.columns.length ||
+        firstRow < 1 || lastRow < firstRow || lastRow > MAX_ROWS)
+      throw new Error('Enter valid first and last rows for each worksheet range.');
+    const choices = describeSlice(store, slice);
+    if (request.headingsOnly) return choices;
+    const selectedSheetHeading = firstRow === 1 && heading === 'sheet' && !!choices.sheet;
+    const hasTitle = selectedSheetHeading || heading === 'first';
+    if (hasTitle && (firstRow === lastRow || (heading === 'first' && !choices.first)))
+      throw new Error('Choose a text heading followed by data, or keep the first cell as data.');
+    if (heading === 'nearby' && !choices.nearby) throw new Error('The nearby worksheet heading is no longer available.');
+    const data = columnValues(workbook, sheetIndex, {...request, slices: undefined, columns: [column], first: firstRow + (hasTitle ? 1 : 0), last: lastRow});
+    errors += data.errors;
+    uncached += data.uncached;
+    const title = heading === 'first' ? choices.first : heading === 'nearby' ? choices.nearby.label : store.columnTitle(column);
+    return {title, values: data.columns[0].values, origin: {column, firstRow, lastRow, hasTitle}};
+  });
+  return {columns, errors, uncached};
 }
 
 // Errors a form reports for a column read, in the words the forms have always used.
@@ -85,6 +163,7 @@ export function requestedSheet(workbook, sheetIndex, request) {
   return sheet;
 }
 export function columnValues(workbook, sheetIndex, request) {
+  if (Array.isArray(request?.slices)) return readSlices(workbook, sheetIndex, request);
   const sheet = requestedSheet(workbook, sheetIndex, request), store = sheet.store;
   const columns = request?.columns, first = request?.first, last = request?.last;
   // blankBeyond: a column beyond the sheet's width is read as blank cells rather than refused (the reader looking for a column that

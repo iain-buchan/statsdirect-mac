@@ -5,7 +5,7 @@ import { encodeSnapshot, decodeSnapshot } from './snapshot.mjs';
 import { GridStore, MAX_ROWS, MAX_COLS } from './store.mjs';
 import { WorkbookStore } from './workbook.mjs';
 import { analysisMetadata, columnValues, snapshotColumns } from './analysis-source.mjs';
-import { worksheetInput, worksheetInputFrom, worksheetRows, screenSelection } from './operation-data.mjs';
+import { worksheetInput, worksheetInputFrom, worksheetRows, screenSelection, worksheetSliceInput, suggestedSliceHeading, sliceHeadingChoices, sliceHeading, sliceData, refusedWorksheetAnswer } from './operation-data.mjs';
 
 const column = (col, rows, kinds, nums, texts = [], formulas = []) => ({col, rows, kinds, nums, texts: new Map(texts), formulas: new Map(formulas)});
 
@@ -154,4 +154,86 @@ test('R factor metadata moves with columns and follows undo', () => {
   const out=rDataTables(book).tables[0].columns;
   assert.equal(out[0].type,'double'); assert.equal(out[1].type,'factor'); assert.deepEqual(out[1].levels,['a','b']);
   s.undo(); assert.equal(rDataTables(book).tables[0].columns[0].type,'factor');
+});
+
+test('ordered worksheet slices keep duplicate columns, exact bounds and separate headings', () => {
+  const book = new WorkbookStore();
+  book.load({name: 'Slices.xlsx', sheets: [{name:'Ranges', rows:20, columns:2, cells:[
+    {col:0,row:0,text:'Sheet heading',kind:'text'},
+    {col:0,row:1,text:'Before',kind:'text'},
+    {col:0,row:2,text:'1',kind:'number'}, {col:0,row:3,text:'2',kind:'number'},
+    {col:0,row:5,text:'#REF!',kind:'error'},
+    {col:0,row:9,text:'After',kind:'text'},
+    {col:0,row:10,text:'*',kind:'text'},
+    {col:0,row:11,text:'4',kind:'number'}, {col:0,row:12,text:'6',kind:'number'}
+  ]}]});
+  const store = book.sheets[0].store;
+  const revision = {workbook:book.revision, sheet:store.version, headerRow:store.headerRow};
+  const source = analysisMetadata(book, 0, {areas:[{x:0,y:11,width:1,height:2},{x:0,y:1,width:1,height:3}], revision});
+  const slices = source.slices.map(s => ({...s, heading:suggestedSliceHeading(s,'NumericPreserveRows')}));
+  assert.deepEqual(slices.map(s=>[s.column,s.firstRow,s.lastRow,s.heading]), [[0,12,13,'nearby'],[0,2,4,'first']]);
+  assert.deepEqual(slices[0].nearby, {label:'After',row:10});
+  const pending = worksheetSliceInput(source,slices,{supportsSlices:true,minColumns:1,maxColumns:2});
+  const data = columnValues(book,0,pending.request);
+  const frame = worksheetInputFrom(pending,data);
+  assert.deepEqual(frame.columns,[{title:'After',values:['4','6']},{title:'Before',values:['1','2']}]);
+  assert.deepEqual(frame.slices.map(s=>[s.column,s.firstRow,s.lastRow,s.hasTitle]),[[0,12,13,false],[0,2,4,true]]);
+  assert.deepEqual(refusedWorksheetAnswer(source,frame), {slices:frame.slices});
+  assert.throws(()=>worksheetSliceInput(source,slices,{supportsSlices:false,minColumns:1,maxColumns:2}),/one worksheet range/);
+  assert.throws(()=>screenSelection(source,{screen:true}),/one rectangular/);
+  const gapIncluded = columnValues(book,0,{...pending.request,slices:[{...pending.request.slices[0],firstRow:6,heading:'sheet'}]});
+  assert.equal(gapIncluded.errors,1);
+  store.paste(0,11,'5');
+  assert.throws(()=>columnValues(book,0,pending.request),/worksheet has changed/);
+});
+
+test('the heading suggestions retain dates and unique categories as observations', () => {
+  const book = new WorkbookStore();
+  book.load({name:'Types.xlsx', sheets:[{name:'Types', rows:8, columns:2, cells:[
+    {col:0,row:1,text:'Jan 2024',kind:'text'},
+    {col:0,row:2,text:'2026-01-05',kind:'text'}, {col:0,row:3,text:'1',kind:'number'},
+    {col:1,row:2,text:'a',kind:'text'}, {col:1,row:3,text:'b',kind:'text'}
+  ]}]});
+  const source = analysisMetadata(book,0,{areas:[{x:0,y:2,width:1,height:2},{x:1,y:2,width:1,height:2}]});
+  assert.equal(source.slices[0].first,undefined);
+  assert.equal(source.slices[0].nearby,undefined);
+  assert.equal(source.slices[1].first,'a');
+  assert.equal(suggestedSliceHeading(source.slices[1],'CategoryReplaceMissing'),'sheet');
+});
+
+test('a range offers only the title choices that differ, and says how many rows of data each leaves', () => {
+  const book = new WorkbookStore();
+  book.load({name:'Titles.xlsx', sheets:[{name:'Titles', rows:14, columns:2, cells:[
+    {col:0,row:0,text:'Before',kind:'text'}, {col:1,row:0,text:'Group',kind:'text'},
+    {col:0,row:1,text:'1',kind:'number'}, {col:0,row:2,text:'2',kind:'number'}, {col:0,row:3,text:'3',kind:'number'},
+    {col:1,row:1,text:'a',kind:'text'}, {col:1,row:2,text:'b',kind:'text'},
+    {col:0,row:9,text:'After',kind:'text'},
+    {col:0,row:10,text:'4',kind:'number'}, {col:0,row:11,text:'6',kind:'number'}
+  ]}]});
+  book.sheets[0].store.headerRow = true;
+  const source = analysisMetadata(book,0,{areas:[
+    {x:0,y:0,width:1,height:4}, {x:0,y:9,width:1,height:3}, {x:0,y:10,width:1,height:2}, {x:1,y:0,width:1,height:3},
+    {x:0,y:1,width:1,height:3}]});
+  const [headed, titled, below, category, under] = source.slices;
+  // A1:A4 on a headed sheet: the heading is the title and the only choice where numbers are read.
+  assert.deepEqual(sliceHeadingChoices(headed,'NumericPreserveRows'), ['sheet']);
+  assert.deepEqual(sliceData(headed,'sheet'), {count:3, firstRow:2});
+  // B1:B3 read as categories: the heading may also be counted as a value.
+  assert.deepEqual(sliceHeadingChoices(category,'CategoryReplaceMissing'), ['sheet','data']);
+  assert.deepEqual(sliceData(category,'data'), {count:3, firstRow:1});
+  // A10:A12 starts with its own title; A11:A12 has it just above.
+  assert.deepEqual(sliceHeadingChoices(titled,'NumericPreserveRows'), ['sheet','first']);
+  assert.deepEqual(sliceData(titled,'first'), {count:2, firstRow:11});
+  assert.deepEqual(sliceData(titled,'sheet'), {count:3, firstRow:10});
+  assert.deepEqual(sliceHeadingChoices(below,'NumericPreserveRows'), ['sheet','nearby']);
+  assert.deepEqual(sliceData(below,'nearby'), {count:2, firstRow:11});
+  // A2:A4 on a headed sheet: the title just above is the worksheet heading itself, so it is one choice, not two.
+  assert.deepEqual(sliceHeadingChoices(under,'NumericPreserveRows'), ['sheet']);
+  assert.equal(sliceHeading(under,'NumericPreserveRows',undefined), 'sheet');
+  assert.deepEqual(sliceData(under,'sheet'), {count:3, firstRow:2});
+  // A choice made before the rows were changed is kept only while the new rows still offer it.
+  assert.equal(sliceHeading(titled,'NumericPreserveRows','sheet'), 'sheet');
+  assert.equal(sliceHeading(below,'NumericPreserveRows','first'), 'nearby');
+  assert.equal(sliceHeading(headed,'NumericPreserveRows','data'), 'sheet');
+  assert.equal(sliceHeading(titled,'NumericPreserveRows',undefined), suggestedSliceHeading(titled,'NumericPreserveRows'));
 });

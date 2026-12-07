@@ -31,8 +31,16 @@ internal static class HostParameters {
                 d["clearSelection"] = f.ShouldClearSelectionFirst;
                 d["mode"] = f.DataAcquisitionMode.ToString(); d["equalLength"] = f.ColumnsAreSameLength;
                 if (!f.CanSelect) d["screen"] = true;
+                if (SupportsWorksheetSlices(f)) d["supportsSlices"] = true;
+                var matchedFrame = f.HasLength ? null : MatchedFrame(f, context);
                 if (f.HasLength) d["length"] = f.Length(processor, context);
-                if (f.SameLengthAsParameter != null) foreach (string other in f.SameLengthAsParameter) if (context.ContainsKey(other)) d["length"] = context[other].AsDataFrame.MaxRows;
+                else if (matchedFrame != null) d["length"] = matchedFrame.MaxRows;
+                // The worksheet rows (numbered from 1) of the selection this one is matched to, when they are known and run without
+                // a gap: the form proposes them (Grid/operation-data.mjs worksheetRows), since CheckSelectedRows and
+                // CheckPredictorRows accept no others. Windows proposes nothing: each range is selected on its worksheet.
+                if (matchedFrame != null && matchedFrame.MaxRows >= 1 && MatchedRows(matchedFrame) is int[] matchedRows
+                    && matchedRows[^1] - matchedRows[0] == matchedRows.Length - 1)
+                    d["matchedRows"] = new { first = matchedRows[0] + 1, last = matchedRows[^1] + 1 };
                 // Windows lets these frames come from long data: one data column plus group identifiers
                 // (or treatment and block identifiers), pivoted into one variable per group.
                 // Only numeric frames pivot (the Windows routine reads the data column as numbers); the layout last
@@ -91,6 +99,10 @@ internal static class HostParameters {
         return variable is ClassifierVariable categories ? categories.SortedCategoryNames : Enumerable.Range(0,variable.Length).Select(i=>Convert.ToString(variable.DataAsObject(i))).ToArray();
     }
     static void Grid(Dictionary<string, object> d, int min, int max) { d["kind"] = "grid"; d["minColumns"] = min; d["maxColumns"] = max; d["rows"] = 12; }
+    static bool SupportsWorksheetSlices(FrameParameter frame) => frame.CanSelect && frame.SelectionMode is
+        DataAcquisitionMode.NumericSkipMissing or DataAcquisitionMode.NumericReplaceMissing or
+        DataAcquisitionMode.CategoryReplaceMissing or DataAcquisitionMode.Text or DataAcquisitionMode.DateReplaceMissing or
+        DataAcquisitionMode.NumericPreserveRows or DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows;
     static void DescribeSpecial(SpecialParameter p, Dictionary<string, object> d) {
         string[] labels = p.SpecialType switch {
             "chi-2-column" => new[] { "Successes", "Failures" }, "chi-3-column" => new[] { "Successes", "Failures", "Score" },
@@ -111,6 +123,9 @@ internal static class HostParameters {
             if (p.CancelSkipsParameter == null) throw new ArgumentException("This value is required.");
             return new ParameterBag();
         }
+        JsonElement slices = default;
+        bool hasSlices = input.ValueKind == JsonValueKind.Object && input.TryGetProperty("slices", out slices);
+        if (hasSlices && p is not FrameParameter) throw new ArgumentException("Choose a single worksheet area for this input.");
         var bag = new ParameterBag(); object value;
         switch (p) {
             case BooleanParameter: if (input.ValueKind != JsonValueKind.True && input.ValueKind != JsonValueKind.False) throw new ArgumentException("Select yes or no."); value = input.GetBoolean(); break;
@@ -123,16 +138,20 @@ internal static class HostParameters {
             case OptionsParameter o: foreach (var option in o.Options) bag.AddInput(option.Name, input.TryGetProperty(option.Name, out var flag) && flag.GetBoolean()); return bag;
             case FrameParameter f:
                 bool longLayout = IsLongLayout(input);
+                WorksheetOrigin[] sliceOrigins = null;
+                if (hasSlices && (longLayout || !SupportsWorksheetSlices(f)))
+                    throw new ArgumentException("Choose a single worksheet area for this input.");
                 // As on Windows, the number of columns and, for regression predictors, their rows are checked before any column
                 // is read, so a selection is asked for again before any question about dummy coding (ReadFrame asks as it reads).
                 if (!longLayout && input.ValueKind == JsonValueKind.Object && input.TryGetProperty("columns", out var chosen)
                     && chosen.ValueKind == JsonValueKind.Array && chosen.GetArrayLength() > 0) {
                     if (chosen.GetArrayLength() < f.MinimumColumns(processor, context) || chosen.GetArrayLength() > f.MaximumColumns(processor, context))
                         throw new ArgumentException($"Choose {f.MinimumColumns(processor, context)} to {f.MaximumColumns(processor, context)} columns.");
-                    if (f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) CheckPredictorRows(f, input, context);
+                    if (hasSlices) sliceOrigins = SelectedSliceOrigins(input, f.SelectionMode, chosen, slices);
+                    if (f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) CheckPredictorRows(f, input, context, sliceOrigins);
                 }
                 var frame = longLayout ? PivotLongFrame(input, f, processor, context, host) : ReadFrame(input, f.SelectionMode, host,
-                    f.Operation?.Name == "ControlPlot" && f.Name == "X", codingRows: CoxCodingRows(f, context));
+                    f.Operation?.Name == "ControlPlot" && f.Name == "X", codingRows: CoxCodingRows(f, context), sliceOrigins: sliceOrigins);
                 var count = longLayout ? frame.VariableCount : input.GetProperty("columns").GetArrayLength();
                 // Windows pads pivoted groups of unequal size with missing values once the user accepts.
                 if (longLayout && f.ColumnsAreSameLength && frame.MinRows != frame.MaxRows) {
@@ -142,9 +161,15 @@ internal static class HostParameters {
                 }
                 if (count < f.MinimumColumns(processor, context) || count > f.MaximumColumns(processor, context)) throw new ArgumentException($"Choose {f.MinimumColumns(processor, context)} to {f.MaximumColumns(processor, context)} columns.");
                 if (f.ColumnsAreSameLength && frame.MinRows != frame.MaxRows) throw new ArgumentException("Columns must have the same number of rows. Use * for missing observations.");
-                if (f.HasLength && frame.MaxRows != f.Length(processor, context)) throw new ArgumentException($"Exactly {f.Length(processor, context)} rows are required.");
-                if (f.SameLengthAsParameter != null) foreach (var name in f.SameLengthAsParameter) if (context.ContainsKey(name) && frame.MaxRows != context[name].AsDataFrame.MaxRows) throw new ArgumentException($"The data must have {context[name].AsDataFrame.MaxRows} rows, matching the earlier selection.");
-                CheckSelectedRows(f, frame, context);
+                if (f.HasLength) {
+                    int requiredLength = f.Length(processor, context);
+                    if (frame.MaxRows != requiredLength || hasSlices && frame.MinRows != requiredLength)
+                        throw new ArgumentException($"Exactly {requiredLength} rows are required.");
+                } else if (MatchedFrame(f, context) is DataFrame reference) {
+                    if (frame.MaxRows != reference.MaxRows || hasSlices && frame.MinRows != reference.MaxRows)
+                        throw new ArgumentException($"The data must have {reference.MaxRows} rows, matching the earlier selection.");
+                    CheckSelectedRows(f, frame, reference);
+                }
                 value = frame; break;
             case Double2By2Parameter t:
                 var cells = ReadFrame(input, DataAcquisitionMode.NumericReplaceMissing); if (cells.VariableCount != 2 || cells.MinRows != 2 || cells.MaxRows != 2) throw new ArgumentException("Enter all four values in the 2 × 2 table.");
@@ -200,21 +225,20 @@ internal static class HostParameters {
     // The zero-based row read as the heading of a column whose data rows are known, or -1 (Windows WorksheetHeadingRow with every
     // row visible): the row above its first data row, when its origin counts a heading in.
     static int HeadingRow(WorksheetOrigin origin, int[] rows) => origin != null && origin.HasTitle && rows.Length > 0 && rows[0] - 1 >= origin.TopRow ? rows[0] - 1 : -1;
-    static void CheckSelectedRows(FrameParameter f, DataFrame frame, ParameterBag context) {
+    static void CheckSelectedRows(FrameParameter f, DataFrame frame, DataFrame matched) {
         if (f.SameLengthAsParameter is not { Count: > 0 } || f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) return;
-        var matched = MatchedFrame(f, context);
-        if (matched == null || matched.MaxRows < 1 || MatchedRows(matched) is not int[] requiredRows) return;
+        if (matched.MaxRows < 1 || MatchedRows(matched) is not int[] requiredRows) return;
         foreach (var variable in frame.Variables)
             if (variable.Origin is WorksheetOrigin origin && variable.Length == matched.MaxRows && WorksheetDataRows(origin, variable.Length) is int[] rows && !rows.AsSpan().SequenceEqual(requiredRows))
                 throw new ArgumentException(Formatting.SelectedRowsMessage(origin.Column, HeadingRow(origin, rows), rows[0], rows[^1], requiredRows[0], requiredRows[^1]));
     }
-    static void CheckPredictorRows(FrameParameter f, JsonElement input, ParameterBag context) {
-        var matched = MatchedFrame(f, context);
+    static void CheckPredictorRows(FrameParameter f, JsonElement input, ParameterBag context, WorksheetOrigin[] sliceOrigins) {
+        var matched = f.HasLength ? null : MatchedFrame(f, context);
         int required = matched?.MaxRows ?? 0;
         if (required < 1) return;
         int[] requiredRows = MatchedRows(matched);
         var columns = input.GetProperty("columns");
-        var origins = WorksheetOrigins(input, DataAcquisitionMode.NumericPreserveRows, columns.GetArrayLength());
+        var origins = sliceOrigins ?? WorksheetOrigins(input, DataAcquisitionMode.NumericPreserveRows, columns.GetArrayLength());
         int i = 0;
         foreach (var column in columns.EnumerateArray()) {
             var origin = origins?[i++];
@@ -269,8 +293,8 @@ internal static class HostParameters {
     }
     // reread: the columns a record points to are read again for an R script, without a host: the dummy-coding prompts are not
     // asked (a pointer frame was recorded 1:1 only when the coding was declined, so the declined result is the recorded one).
-    internal static DataFrame ReadFrame(JsonElement input, DataAcquisitionMode mode, OperationHost host = null, bool sequenceDates = false, bool reread = false, bool[] codingRows = null) {
-        if (!input.TryGetProperty("columns", out var cols) || cols.ValueKind != JsonValueKind.Array || cols.GetArrayLength() == 0) throw new ArgumentException("Choose worksheet columns or enter data in the table.");
+    internal static DataFrame ReadFrame(JsonElement input, DataAcquisitionMode mode, OperationHost host = null, bool sequenceDates = false, bool reread = false, bool[] codingRows = null, WorksheetOrigin[] sliceOrigins = null) {
+        if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty("columns", out var cols) || cols.ValueKind != JsonValueKind.Array || cols.GetArrayLength() == 0) throw new ArgumentException("Choose worksheet columns or enter data in the table.");
         var originMode = mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows ? DataAcquisitionMode.NumericPreserveRows : mode;
         bool alignedMixed = mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows;
         // Numeric mixed selections record mode 108 after their coding decision; rereads must retain its missing markers.
@@ -280,7 +304,7 @@ internal static class HostParameters {
         if (alignedMixed) mode = DataAcquisitionMode.NumericCodingTextToDummies;
         bool directOrigins = true;
         bool CanCode(int row) => codingRows == null || row < codingRows.Length && codingRows[row];
-        var frame = new DataFrame(); frame.Name = input.TryGetProperty("source", out var source) ? source.GetString() : "Entered data";
+        var frame = new DataFrame { Name = OriginText(input, "source") ?? "Entered data" };
         if(mode==DataAcquisitionMode.CategoryCombineAllColumns) {
             // Matched categorical rows keep their positions; missing patterns never create a category.
             var parts=cols.EnumerateArray().Select(c=>c.GetProperty("values").EnumerateArray().Select(v=>v.ValueKind==JsonValueKind.Null?"":v.ToString().Trim()).ToArray()).ToArray();
@@ -298,13 +322,25 @@ internal static class HostParameters {
             if(frame.MaxRows==0)throw new ArgumentException("Enter at least one observation.");
             return frame;
         }
-        int categoryLength=cols.EnumerateArray().Select(c=>c.GetProperty("values").EnumerateArray().Select((v,r)=> new {v=v.ToString().Trim(),r}).Where(x=>x.v!=""&&x.v!="*").Select(x=>x.r+1).DefaultIfEmpty(0).Max()).Max();
+        // A legacy rectangle has a common categorical data end. A separately selected slice has its own end.
+        int categoryLength = mode == DataAcquisitionMode.CategoryReplaceMissing && sliceOrigins == null
+            ? cols.EnumerateArray().Max(c => c.GetProperty("values").EnumerateArray()
+                .Select((v, r) => new { text = v.ToString().Trim(), row = r + 1 })
+                .Where(cell => cell.text != "" && cell.text != "*").Select(cell => cell.row).DefaultIfEmpty(0).Max())
+            : 0;
+        int sourceIndex = 0;
         foreach (var col in cols.EnumerateArray()) {
+            WorksheetOrigin slice = sliceOrigins?[sourceIndex++];
+            bool sourceEquivalent = true;
+            void AddVariable(IVariable variable) {
+                if (sourceEquivalent && slice != null) variable.Origin = slice;
+                frame.Variables.Add(variable);
+            }
             string title = col.TryGetProperty("title", out var label) ? label.GetString() : "Column " + (frame.VariableCount + 1);
             var texts = col.GetProperty("values").EnumerateArray().Select(v => v.ValueKind == JsonValueKind.Null ? "" : v.ToString().Trim()).ToArray();
             // Trim only genuinely empty tail cells; '*' deliberately retains a missing final observation.
             int length = texts.Length;
-            bool preserveRows = preserveAlignment || input.TryGetProperty("preserveRows", out var preserve) && preserve.ValueKind == JsonValueKind.True;
+            bool preserveRows = preserveAlignment || sliceOrigins != null || input.TryGetProperty("preserveRows", out var preserve) && preserve.ValueKind == JsonValueKind.True;
             if (!preserveRows) while (length > 0 && texts[length - 1] == "") length--;
             texts = texts.Take(length).ToArray();
             bool missing(string s) => s == "" || s == "*" || acceptMissingMarkers && (s == "."
@@ -316,12 +352,16 @@ internal static class HostParameters {
                 || s.Equals("NULL", StringComparison.OrdinalIgnoreCase));
             bool numeric(string s) => missing(s) || double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double n) && double.IsFinite(n);
             bool coded = mode == DataAcquisitionMode.NumericCodingTextToCategories || mode == DataAcquisitionMode.NumericCodingTextToDummies;
-            if (mode == DataAcquisitionMode.DateReplaceMissing) {frame.Variables.Add(new DateVariable(texts.Select(s=>missing(s)?DateTime.MinValue:ParseDate(s)).ToArray(),title));continue;}
-            if (mode == DataAcquisitionMode.Text || mode == DataAcquisitionMode.TextWithFormulae || mode == DataAcquisitionMode.TextNoTitles) { frame.Variables.Add(new StringVariable(texts, title)); continue; }
+            if (mode == DataAcquisitionMode.DateReplaceMissing) { AddVariable(new DateVariable(texts.Select(s=>missing(s)?DateTime.MinValue:ParseDate(s)).ToArray(),title)); continue; }
+            if (mode == DataAcquisitionMode.Text || mode == DataAcquisitionMode.TextWithFormulae || mode == DataAcquisitionMode.TextNoTitles) { AddVariable(new StringVariable(texts, title)); continue; }
             if (mode == DataAcquisitionMode.CategoryReplaceMissing || mode == DataAcquisitionMode.CategoryCombineAllColumns || mode == DataAcquisitionMode.GroupIdentifiers || coded && texts.Where((_, row) => CanCode(row)).Any(s => !numeric(s))) {
                 // Windows's mixed acquisition mode is internal: transformed categorical inputs are snapshots, never numeric pointers.
-                if (alignedMixed) directOrigins = false;
-                if(mode==DataAcquisitionMode.CategoryReplaceMissing) {texts=Enumerable.Range(0,categoryLength).Select(r=>r>=texts.Length||missing(texts[r])?Formatting.MISSINGLABEL:texts[r]).ToArray();length=texts.Length;}
+                if (alignedMixed) sourceEquivalent = directOrigins = false;
+                if (mode == DataAcquisitionMode.CategoryReplaceMissing) {
+                    int count = sliceOrigins == null ? categoryLength : length;
+                    texts = Enumerable.Range(0, count).Select(r => r >= texts.Length || missing(texts[r]) ? Formatting.MISSINGLABEL : texts[r]).ToArray();
+                    length = texts.Length;
+                }
                 if(mode==DataAcquisitionMode.GroupIdentifiers) {texts=texts.Where(s=>!missing(s)).ToArray();length=texts.Length;}
                 var groups = new Dictionary<string, Group>();
                 var cv = new ClassifierVariable { Title = title, Data = Enumerable.Repeat(Constant.MISSING, length).ToArray() };
@@ -334,8 +374,8 @@ internal static class HostParameters {
                 cv.Groups = groups.Values.ToList();
                 if (mode == DataAcquisitionMode.NumericCodingTextToDummies) {
                     var dummy = reread ? null : StatsDirect.Builtins.Sheet.ToDummyVariables(host, cv, true);
-                    if (dummy == null) frame.Variables.Add(cv); else { directOrigins = false; foreach (var v in dummy.Variables) frame.Variables.Add(v); }
-                } else frame.Variables.Add(cv);
+                    if (dummy == null) AddVariable(cv); else { directOrigins = false; foreach (var v in dummy.Variables) frame.Variables.Add(v); }
+                } else AddVariable(cv);
                 continue;
             }
             // Excel imports dates as ISO text. A control chart's sequence axis accepts
@@ -348,7 +388,7 @@ internal static class HostParameters {
                     return date.ToOADate();
                 if (!CanCode(row)) {
                     // Keep a snapshot when text in an excluded row has no numeric worksheet equivalent.
-                    directOrigins = false;
+                    sourceEquivalent = directOrigins = false;
                     return Constant.MISSING;
                 }
                 throw new ArgumentException($"{title}, row {row + 1}: ‘{s}’ is not numeric. Correct it or use * for a missing value.");
@@ -364,10 +404,12 @@ internal static class HostParameters {
                     if(dummy!=null){directOrigins=false;foreach(var v in dummy.Variables)frame.Variables.Add(v);continue;}
                 }
             }
-            frame.Variables.Add(new DoubleVariable(data, title));
+            AddVariable(new DoubleVariable(data, title));
         }
-        if (directOrigins) AttachOrigins(input, frame, originMode);
-        if (frame.MaxRows == 0) throw new ArgumentException("Enter at least one observation.");
+        if (directOrigins && sliceOrigins == null) AttachOrigins(input, frame, originMode);
+        // A saved category slice can legitimately have only missing values. Replay checks its exact hash before retaining it.
+        if (frame.MaxRows == 0 && !(reread && mode == DataAcquisitionMode.CategoryReplaceMissing))
+            throw new ArgumentException("Enter at least one observation.");
         return frame;
     }
     // Where a frame's columns came from, for the engine's record of the run (RunRecord, shared with Windows): the form's
@@ -386,6 +428,41 @@ internal static class HostParameters {
     internal static void AttachOrigins(JsonElement input, DataFrame frame, DataAcquisitionMode mode) {
         var origins = WorksheetOrigins(input, mode, frame.VariableCount);
         if (origins != null) for (int i = 0; i < frame.VariableCount; i++) frame.Variables[i].Origin = origins[i];
+    }
+    // A slice's bounds include its heading, when consumed. The separately supplied values begin at its first data row.
+    static WorksheetOrigin[] SelectedSliceOrigins(JsonElement input, DataAcquisitionMode mode, JsonElement columns, JsonElement slices) {
+        if (input.TryGetProperty("range", out _) || slices.ValueKind != JsonValueKind.Array || slices.GetArrayLength() != columns.GetArrayLength())
+            throw new ArgumentException("Choose one worksheet slice for each selected column.");
+        if (!input.TryGetProperty("worksheet", out var worksheet) || worksheet.ValueKind != JsonValueKind.Object ||
+            !OriginInteger(worksheet, "sheet", out int sheet) || sheet < 0)
+            throw new ArgumentException("Choose the worksheet containing the selected rows.");
+        string sheetName = OriginText(worksheet, "sheetName");
+        string workbook = OriginText(worksheet, "workbookPath");
+        if (string.IsNullOrEmpty(workbook)) workbook = OriginText(worksheet, "workbook");
+        if (string.IsNullOrEmpty(sheetName) || string.IsNullOrEmpty(workbook))
+            throw new ArgumentException("Choose the worksheet containing the selected rows.");
+        if (mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) mode = DataAcquisitionMode.NumericPreserveRows;
+        var origins = new WorksheetOrigin[slices.GetArrayLength()];
+        for (int i = 0; i < origins.Length; i++) {
+            var slice = slices[i];
+            if (slice.ValueKind != JsonValueKind.Object || !OriginInteger(slice, "column", out int column) || column < 0 || column > 16383 ||
+                !OriginInteger(slice, "firstRow", out int firstRow) || !OriginInteger(slice, "lastRow", out int lastRow) ||
+                firstRow < 1 || lastRow < firstRow || lastRow > 1048576 || !slice.TryGetProperty("hasTitle", out var titled) ||
+                titled.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new ArgumentException("Choose a valid range of worksheet rows for each selected column.");
+            bool hasTitle = titled.GetBoolean();
+            int rows = lastRow - firstRow + 1;
+            int valuesCount = rows - (hasTitle ? 1 : 0);
+            var data = columns[i];
+            if (valuesCount < 1 || data.ValueKind != JsonValueKind.Object || OriginText(data, "title") == null ||
+                !data.TryGetProperty("values", out var values) || values.ValueKind != JsonValueKind.Array || values.GetArrayLength() != valuesCount)
+                throw new ArgumentException("The values must match the selected worksheet rows after any heading is removed.");
+            int top = firstRow - 1;
+            origins[i] = new WorksheetOrigin(workbook, sheetName, column, top, rows, mode, hasTitle, false, 0) {
+                FirstDataRow = mode == DataAcquisitionMode.NumericReplaceMissing ? top + (hasTitle ? 1 : 0) : -1
+            };
+        }
+        return origins;
     }
     // The origin of each column of a worksheet answer whose columns map one to one onto that many variables, as above, or null.
     static WorksheetOrigin[] WorksheetOrigins(JsonElement input, DataAcquisitionMode mode, int variables) {

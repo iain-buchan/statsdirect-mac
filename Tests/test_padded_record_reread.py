@@ -416,12 +416,85 @@ def kappa(session, engine):
     attempt('the kappa notebook export accepts the reread values', lambda: notebook_code(engine.notebook(record, 'Kappa', pointer, frames[0])))
 
 
+def disjoint_relocation(_session, engine):
+    """Two saved spans on one physical column stay distinct when the column moves."""
+    before = list(range(100, 2700))
+    after = [value - (1 if i % 2 == 0 else 3) for i, value in enumerate(before)]
+    ranges = [(1, 2600), (9001, 11600)]
+    titles = ['Before span', 'After span']
+    pointer = {'name': 'data', 'kind': 'frame', 'mode': 'NumericPreserveRows', 'file': 'disjoint.xlsx', 'sheet': 'Worksheet',
+               'columns': [{'title': title, 'column': 1, 'rows': list(rows), 'hasTitle': False, 'hash': record_hash(values)}
+                           for title, rows, values in zip(titles, ranges, [before, after])]}
+    record = {'version': 1, 'operation': 'TPaired', 'title': 'Paired t test', 'run': '2026-12-07T00:00:00Z',
+              'inputs': [pointer], 'parameters': {'gamma': 0.95, 'doAgreement': False}, 'values': {}}
+    at_old_place = supplied('data', [(title, [''] * 2600) for title in titles])
+    request = engine.script(record, 'Paired t test', [at_old_place])
+    check([(p['column'], p['firstRow'], p['lastRow']) for p in request['relocate']] == [(i, *rows) for i, rows in enumerate(ranges)],
+          'relocation asks separately for both row spans of one worksheet column', request['relocate'])
+    sets = [{'sheet': 'Worksheet', 'firstRow': first, 'lastRow': last, 'hasTitle': False,
+             'columns': [{'column': 2, 'title': '', 'values': list(map(str, values))}]}
+            for (first, last), values in zip(ranges, [before, after])]
+    found = engine.script(record, 'Paired t test', [dict(at_old_place, candidateSets=sets)])
+    read = vectors(found['text'])
+    check(not found['relocate'] and found['text'].count('has moved along the sheet') == 2
+          and numbers(read.get(titles[0], [])) == before and numbers(read.get(titles[1], [])) == after,
+          'both exact spans are found in the same new column with their original values', brief(found))
+    wrong_sheet = [sets[0], dict(sets[1], sheet='Unrelated')]
+    refused = engine.script(record, 'Paired t test', [dict(at_old_place, candidateSets=wrong_sheet)])
+    check(not refused['relocate'] and refused['text'].count('has moved along the sheet') == 1 and refused['text'].count(CHANGE_NOTE) == 1,
+          'a matching hash on a different sheet is not substituted', brief(refused))
+
+
+def category_slice_tails(session, engine):
+    values = RESPONSE_ONE + RESPONSE_TWO + ['', '*']
+    titles = ['Long categories', 'Missing cell']
+    last = len(values) + 1
+    spans = [{'column': 0, 'firstRow': 1, 'lastRow': last, 'hasTitle': True},
+             {'column': 0, 'firstRow': 9001, 'lastRow': 9001, 'hasTitle': False}]
+    columns = supplied('data', list(zip(titles, [values, ['*']])))['columns']
+    answer = {'source': 'categories.xlsx / Data', 'preserveRows': True, 'columns': columns, 'slices': spans,
+              'worksheet': {'workbook': 'categories.xlsx', 'sheet': 0, 'sheetName': 'Data'}}
+    native = session.run('Frequency', {'data': answer, 'sortBy': 'value', 'sortOrder': 'asc'}, PREFS)
+    record = json.loads(native['record'])
+    pointer = acquisition(record)
+    expected = values[:-2] + [None, None]
+    check('data' not in record and [c['rows'] for c in pointer['columns']] == [[1, last], [9001, 9001]] and
+          [c['hash'] for c in pointer['columns']] == [record_hash(expected), record_hash([None])],
+          'each categorical slice keeps its exact missing tail in its acquired hash', pointer['columns'])
+
+    def verify_samples(result):
+        # Assert the R bindings before Frequency's analysis of the supplied samples.
+        bindings, recipe, _ = result['text'].partition('\nfor (sample_number in seq_along(samples))')
+        assert recipe, 'missing frequency sample loop'
+        assertions = ('\nstopifnot(identical(names(samples), ' + r_strings(titles) + '), '
+                      'identical(samples[[1L]], c(' + r_strings(values[:-2]) + ', NA_character_, NA_character_)), '
+                      'identical(samples[[2L]], NA))\n')
+        run_r(bindings + assertions, 'CATEGORY_SLICES_OK')
+
+    read = engine.script(record, 'Frequency', [supplied('data', list(zip(titles, [values, ['*']])))])
+    check(quiet(read), 'pointer-only categorical slice reread matches both recorded hashes', brief(read))
+    attempt('R receives both exact categorical slices including a single missing cell', lambda: verify_samples(read))
+
+    candidate = {'sheet': 'Data', 'firstRow': 1, 'lastRow': last, 'hasTitle': True,
+                 'columns': [{'column': 2, 'title': titles[0], 'values': values}]}
+    moved = supplied('data', list(zip(titles, [[''] * len(values), ['*']])))
+    found = engine.script(record, 'Frequency', [dict(moved, candidateSets=[candidate])])
+    check(found['text'].count('has moved along the sheet') == 1 and CHANGE_NOTE not in found['text'],
+          'categorical relocation matches the whole candidate’s recorded hash', brief(found))
+    attempt('R receives the relocated categorical values including their missing tail', lambda: verify_samples(found))
+    changed = {**candidate, 'columns': [{**candidate['columns'][0], 'values': values[:-1] + ['new']}]}
+    not_found = engine.script(record, 'Frequency', [dict(moved, candidateSets=[changed])])
+    check('has moved along the sheet' not in not_found['text'] and CHANGE_NOTE in not_found['text'],
+          'a changed categorical tail cannot satisfy the relocation hash', brief(not_found))
+
+
 if __name__ == '__main__':
     session, engine = Session(), Engine()
     try:
         for label, group in [('Saved paired t, padded by 5.3.6', padded_pairs), ('Saved one way, two columns padded by 5.3.6', atomic_padding),
                              ('Saved frequency, longer range first', frequency),
-                             ('Saved kappa, unequal ranges', kappa)]:
+                             ('Saved kappa, unequal ranges', kappa), ('Disjoint spans relocate independently', disjoint_relocation),
+                             ('Saved categorical slice tails', category_slice_tails)]:
             try:
                 group(session, engine)
             except Exception as error:   # a group that could not be run through is a failure of its own

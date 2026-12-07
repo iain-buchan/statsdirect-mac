@@ -21,7 +21,7 @@ extension Viewer: WKScriptMessageHandler {
         if message.name == "statsDirectReport" { handleReport(message); return }
         if message.name == "statsDirectOperation" { handleOperation(message); return }
         if message.name == "statsDirectAnalysis" { handleAnalysis(message); return }
-        guard message.name == "statsDirectGrid", message.frameInfo.isMainFrame, let web = message.webView, let doc = document(for: web), doc.kind == "grid",
+        guard message.name == "statsDirectGrid", message.frameInfo.isMainFrame, let web = message.webView, let doc = document(for: web), doc.kind == "grid", !doc.gridUnavailable,
               web.url?.standardizedFileURL == root.appendingPathComponent("Grid/index.html").standardizedFileURL,
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
         switch action {
@@ -73,6 +73,7 @@ extension Viewer: WKScriptMessageHandler {
             worksheetAI?.worksheetStateChanged(doc)
         case "saveDocument": saveWorksheet(doc)
         case "save": saveGrid(doc)
+        case "gridContextMenu": showGridContextMenu(for: doc, body: body)
         case "cut":
             if let text = body["text"] as? String, let token = body["token"] as? String {
                 NSPasteboard.general.clearContents()
@@ -92,10 +93,18 @@ extension Viewer: WKScriptMessageHandler {
         }
     }
     func saveWorksheet(_ doc: Document) {
-        guard !doc.fileBusy, window.attachedSheet == nil else { return }
+        guard !doc.gridUnavailable, !doc.fileBusy, window.attachedSheet == nil else { return }
         if let format = doc.rDataFormat { saveRData(doc, format: format) }
         else if doc.csvSaveName != nil { saveGrid(doc) }
         else { saveExcel(doc) }
+    }
+    // A renderer can stop while an export is collecting its data. Do not write
+    // a snapshot returned after that notification, and release any staged file.
+    func discardUnavailableWorksheetSave(_ doc: Document, snapshot: Any? = nil) -> Bool {
+        guard doc.gridUnavailable else { return false }
+        if let id = (snapshot as? [String: Any])?["id"] as? String { SnapshotStore.shared.forget(id) }
+        doc.fileBusy = false
+        return true
     }
     func jsString(_ text: String) -> String {
         let data = try! JSONSerialization.data(withJSONObject: [text], options: [.fragmentsAllowed])
@@ -134,6 +143,7 @@ extension Viewer: WKScriptMessageHandler {
         doc.web.evaluateJavaScript("window.statsDirectGrid.loadCSV(\(jsString(text)),\(jsString(doc.workbookName)))") { _, error in
             guard self.documents.contains(where: { $0 === doc }) else { return }
             doc.pendingCSV = nil
+            guard !doc.gridUnavailable else { return }
             if let error {
                 self.remove(doc)
                 self.showError("CSV import failed: " + error.localizedDescription)
@@ -141,14 +151,15 @@ extension Viewer: WKScriptMessageHandler {
         }
     }
     func saveGrid(_ doc: Document) {
-        guard !doc.fileBusy else { return }
+        guard !doc.gridUnavailable, !doc.fileBusy else { return }
         let panel = NSSavePanel(); panel.allowedContentTypes = [.commaSeparatedText, UTType(filenameExtension: "tsv") ?? .tabSeparatedText]
         panel.nameFieldStringValue = doc.csvSaveName ?? (doc.workbookName as NSString).deletingPathExtension + ".csv"
         panel.beginSheetModal(for: window) { response in
-            guard response == .OK, let url = panel.url else { return }
+            guard response == .OK, let url = panel.url, !doc.gridUnavailable, !doc.fileBusy else { return }
             let version = doc.gridVersion; doc.fileBusy = true
             // Read after the dialog closes so the snapshot includes the latest edits.
             doc.web.evaluateJavaScript("window.statsDirectGrid.csvSnapshot(\(self.jsString(url.pathExtension.lowercased() == "tsv" ? "\t" : ",")))") { value, error in
+                guard !self.discardUnavailableWorksheetSave(doc) else { return }
                 guard error == nil, let snapshot = value as? [String: Any], let csv = snapshot["text"] as? String else {
                     doc.fileBusy = false; self.showError("The grid could not be saved as CSV. " + (error?.localizedDescription ?? "The worksheet is still loading.")); return
                 }

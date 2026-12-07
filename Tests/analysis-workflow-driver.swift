@@ -40,7 +40,8 @@ private final class WorksheetMenuProbe: NSObject {
             Task { @MainActor in
                 do {
                     if CommandLine.arguments.contains("--worksheet-context-only") { try await worksheetContext(viewer) }
-                    else { try await run(viewer); try await worksheetContext(viewer) }
+                    else if CommandLine.arguments.contains("--worksheet-repeat-only") { try await worksheetRepeat(viewer) }
+                    else { try await run(viewer); try await worksheetContext(viewer); try await worksheetRepeat(viewer) }
                     print("PASS: selection and combined analysis workflows"); fflush(stdout)
                 }
                 catch {
@@ -166,6 +167,99 @@ private final class WorksheetMenuProbe: NSObject {
     @MainActor static func checkWorksheetMenu(_ menu: NSMenu?) throws -> NSMenu {
         try check(menu?.items.filter { !$0.isSeparatorItem }.map { $0.title } == ["Cut", "Copy", "Paste", "Clear Contents", "Select All"],"the actual worksheet context menu offers editing actions and no Reload")
         return menu!
+    }
+
+    @MainActor static func worksheetRepeat(_ viewer: Viewer) async throws {
+        let grid = viewer.newDocument(kind: "grid", title: "Repeat fixture", url: viewer.root.appendingPathComponent("Grid/index.html"))
+        defer { viewer.remove(grid) }
+        try await wait { try await yes(grid, "!!window.statsDirectGrid") }
+        _ = try await grid.web.callAsyncJavaScript("""
+        await statsDirectGrid.loadWorkbook({name:'Repeat fixture',sheets:[{name:'Data',rows:100,columns:3,headerRow:true,cells:[
+          {col:0,row:0,text:'Before',kind:'text'},{col:1,row:0,text:'After',kind:'text'},
+          ...[10,14,19,24].map((n,i)=>({col:0,row:i+1,text:String(n),kind:'number'})),
+          ...[9,'invalid',7,10,13,15].map((n,i)=>({col:1,row:i+7,text:String(n),kind:typeof n==='number'?'number':'text'}))
+        ]}]});
+        return true;
+        """, arguments: [:], in: nil, contentWorld: .page)
+        try await wait { try await yes(grid, "statsDirectGrid.analysisSource().name==='Repeat fixture / Data'") }
+        func select(_ first: [String: Int], then second: [String: Int]) async throws {
+            _ = try await grid.web.callAsyncJavaScript("""
+            statsDirectGrid.selectCells({...second, stack: [first]});
+            return true;
+            """, arguments: ["first": first, "second": second], in: nil, contentWorld: .page)
+        }
+        let before = ["x": 0, "y": 1, "width": 1, "height": 4]
+        let after = ["x": 1, "y": 9, "width": 1, "height": 4]
+        try await select(before, then: ["x": 1, "y": 7, "width": 1, "height": 4])
+        let report = viewer.makeReport()
+        defer { viewer.remove(report) }
+        viewer.openAnalysisOperation("TPaired", label: "Paired Student t test", sourceID: grid.id)
+        guard let form = viewer.active, form.kind == "operation" else {
+            try check(false, "the repeat fixture opens the paired t form"); return
+        }
+        defer { viewer.remove(form) }
+
+        func ranges(_ expected: [String]) async throws -> Bool {
+            try await form.web.callAsyncJavaScript("""
+            return [...document.querySelectorAll('.worksheet-slice legend')].map(item => item.textContent.trim()).join('|') === expected.join('|')
+                && !document.body.innerText.includes('Reading these rows…');
+            """, arguments: ["expected": expected], in: nil, contentWorld: .page) as? Bool == true
+        }
+        func run() async throws {
+            let button = "document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')"
+            try await wait { try await yes(form, "!!" + button) }
+            _ = try await js(form, button + ".click();true")
+        }
+        func pointers(_ entry: ReportEntry) throws -> [[Int]] {
+            guard let record = entry.record,
+                  let object = try JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any],
+                  let inputs = object["inputs"] as? [[String: Any]],
+                  let columns = inputs.first(where: { $0["name"] as? String == "data" })?["columns"] as? [[String: Any]] else { return [] }
+            return columns.compactMap { pointer in
+                guard let column = pointer["column"] as? Int, let rows = pointer["rows"] as? [Int] else { return nil }
+                return [column] + rows
+            }
+        }
+
+        try await wait { try await ranges(["1. A2:A5", "2. B8:B11"]) }
+        let originalJob = form.analysisJobID
+        _ = try await js(form, "document.querySelector('button[aria-label=\"Move range 2 up\"]').click();true")
+        try await wait { try await ranges(["1. B8:B11", "2. A2:A5"]) }
+        try await run()
+        try await wait { try await yes(form, "document.querySelector('.paired-inputs [role=alert]')?.textContent.includes('is not numeric') === true") }
+        try await wait { try await ranges(["1. B8:B11", "2. A2:A5"]) }
+        try check(form.analysisJobID == originalJob && report.reportEntries?.isEmpty != false,
+                  "a refused numeric slice restores the chosen bounds and order in the same run")
+
+        _ = try await js(form, """
+        const inputs = document.querySelectorAll('.worksheet-slice:first-of-type input[type=number]');
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        for (const [field, value] of [[inputs[1], '13'], [inputs[0], '10']]) {
+          set.call(field, value); field.dispatchEvent(new Event('input', {bubbles:true}));
+        }
+        document.querySelector('#analysis-repeat').click();true
+        """)
+        try await wait { try await ranges(["1. B10:B13", "2. A2:A5"]) }
+        try await wait { form.repeatAnalysis }
+        try await run()
+        try await wait {
+            guard let job = form.analysisJobID, job != originalJob, report.reportEntries?.count == 1 else { return false }
+            return try await yes(form, "!!document.querySelector('.paired-inputs') && !document.querySelector('.worksheet-slice')")
+        }
+        try check(try pointers(report.reportEntries![0]) == [[2,10,13], [1,2,5]],
+                  "the corrected first result records both worksheet slices in the restored order")
+        try check(try await yes(grid, "(()=>{const s=statsDirectGrid.analysisSource();return !s.slices && !s.selection.length;})()"),
+                  "Start another run clears the worksheet selection before a fresh data prompt")
+
+        try await select(before, then: after)
+        _ = try await js(form, "[...document.querySelectorAll('button')].find(button=>button.textContent==='Refresh worksheet').click();true")
+        try await wait { try await ranges(["1. A2:A5", "2. B10:B13"]) }
+        _ = try await js(form, "document.querySelector('#analysis-repeat').click();true")
+        try await wait { !form.repeatAnalysis }
+        try await run()
+        try await wait { form.completedJobID != nil && report.reportEntries?.count == 2 }
+        try check(try pointers(report.reportEntries![1]) == [[1,2,5], [2,10,13]],
+                  "the repeat uses the newly acquired slices in the new order")
     }
 
     @MainActor static func run(_ v: Viewer) async throws {

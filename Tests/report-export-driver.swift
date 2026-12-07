@@ -944,9 +944,9 @@ extension ReportExportTests {
             return object
         }
         func definedHash(_ texts:[String]) -> String { SHA256.hash(data:Data(texts.joined(separator:"\n").utf8)).map{String(format:"%02x",$0)}.joined().prefix(16).description }
-        // A form run on the grid's current worksheet: the chosen columns and rows through the form's own controls, every other prompt by
-        // its default (No to a yes/no question), as a user would answer it; the result is kept in the report.
-        func runForm(_ grid:Document, operation:String, columns:[Int], rows:(Int,Int)) async throws -> Document {
+        // A form run on the grid's current worksheet: use the preselected separate ranges, or choose columns and rows
+        // through the form's own controls. Every other prompt uses its default (No to a yes/no question).
+        func runForm(_ grid:Document, operation:String, columns:[Int]=[], rows:(Int,Int)?=nil) async throws -> Document {
             let d=v.newDocument(kind:"operation",title:operation+" record fixture",url:v.root.appendingPathComponent("Grid/operation.html"))
             d.operationSourceID=grid.id
             try await wait("the \(operation) form") { d.operationReady && d.operationSourceSnapshot != nil }
@@ -964,11 +964,15 @@ extension ReportExportTests {
                     let ready=try await js(d,"({ok:!!document.querySelector('main[data-operation-token=\"\(token)\"][data-operation-state=\"input\"] form')})")
                     guard ready["ok"] as? Bool == true else { try await Task.sleep(nanoseconds:50_000_000);continue }
                     let kind=state["kind"] as? String ?? ""
-                    if kind=="grid" {
+                    if kind=="grid", let rows {
                         try await wait("the column chooser") { (try? await js(d,"({ok:document.querySelectorAll('.column-chooser input').length>0})"))?["ok"] as? Bool == true }
                         _=try await js(d,"(()=>{const inputs=document.querySelectorAll('.column-chooser input');for(const i of \(columns)){if(!inputs[i].checked)inputs[i].click();}return {ok:true};})()")
                         _=try await js(d,"(()=>{const inputs=document.querySelectorAll('.row-range input'),set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;[\(rows.0),\(rows.1)].forEach((value,i)=>{set.call(inputs[i],String(value));inputs[i].dispatchEvent(new Event('input',{bubbles:true}));});return {ok:true};})()")
                         try await wait("the row range") { (try? await js(d,"({ok:document.querySelectorAll('.row-range input')[0].value==='\(rows.0)'&&document.querySelectorAll('.row-range input')[1].value==='\(rows.1)'})"))?["ok"] as? Bool == true }
+                    } else if kind=="grid" {
+                        try await wait("the selected ranges") {
+                            (try? await js(d,"(()=>{const summaries=[...document.querySelectorAll('.slice-summary')];return {ok:summaries.length===2&&summaries.every(s=>s.textContent.includes('2600 rows of data'))};})()"))?["ok"] as? Bool == true
+                        }
                     } else if kind=="boolean" { _=try await js(d,"({ok:(document.querySelectorAll('.yesno input')[1].click(),true)})") }
                     _=try await js(d,"({ok:(document.querySelector('form').requestSubmit(),true)})")
                     answered.insert(token)
@@ -1286,5 +1290,53 @@ extension ReportExportTests {
         // 12. The same rule over every follow-on the shared manifest routes by its parent, and through both ways a saved result comes
         //     back, the saved report and the notebook: Codex's routing fixtures (Tests/report-recipe-routing-checks.swift).
         try await recipeRouting(v, output: output); v.activeReportID=report.id
+
+        // A result too large to embed its values must keep both physical row spans when saved and reopened.
+        let sliceReport=v.makeReport()
+        v.newWorksheet()
+        let sliceGrid=v.documents.last{$0.kind=="grid"}!
+        try await wait("the separate-range worksheet") { (try? await js(sliceGrid,"({ok:!!window.statsDirectGrid})"))?["ok"] as? Bool == true }
+        _=try await asyncJS(sliceGrid,"""
+            await statsDirectGrid.loadWorkbook({name:'Separate ranges',sheets:[{name:'Sheet1',columns:1,rows:11600,headerRow:false,cells:[
+              ...Array.from({length:2600},(_,i)=>({col:0,row:i,text:String(100+i),kind:'number'})),
+              {col:0,row:5000,text:'999999',kind:'number'},
+              ...Array.from({length:2600},(_,i)=>({col:0,row:9000+i,text:String(100+i-(i%2===0?1:3)),kind:'number'}))
+            ]}]});return true;
+            """)
+        try await wait("both spans in the worksheet") { (try? await js(sliceGrid,"({ok:statsDirectGrid.tutorInfo().sheets[0].lastDataRow===11600})"))?["ok"] as? Bool == true }
+        let sliceWorkbook=output.appendingPathComponent("separate-ranges.xlsx")
+        v.saveExcel(sliceGrid,to:sliceWorkbook)
+        try await wait("the saved separate-range workbook", timeout:60) { !sliceGrid.fileBusy && sliceGrid.workbookSourceURL==sliceWorkbook.resolvingSymlinksInPath() }
+        // Select the bottom span first to catch accidental sorting by row and grouping by column.
+        _=try await js(sliceGrid,"({ok:(statsDirectGrid.selectCells({x:0,y:0,width:1,height:2600,stack:[{x:0,y:9000,width:1,height:2600}]}),true)})")
+        try await wait("both selected spans") { (try? await js(sliceGrid,"({ok:statsDirectGrid.analysisSource().slices?.length===2})"))?["ok"] as? Bool == true }
+        let sliceForm=try await runForm(sliceGrid,operation:"TPaired")
+        v.remove(sliceForm)
+        try await wait("the separate-range result") { sliceReport.reportEntries?.count==1 }
+        let sliceEntry=sliceReport.reportEntries!.first!, sliceRecord=try record(sliceEntry)
+        let sliceInput=(sliceRecord["inputs"] as? [[String:Any]])?.first
+        let slicePointers=sliceInput?["columns"] as? [[String:Any]] ?? []
+        try check(sliceRecord["data"]==nil && sliceInput?["path"] as? String==sliceWorkbook.resolvingSymlinksInPath().path
+                  && slicePointers.compactMap{$0["column"] as? Int}==[1,1]
+                  && slicePointers.compactMap{$0["rows"] as? [Int]}==[[9001,11600],[1,2600]],
+                  "the large separate-range result must store ordered pointers and no embedded values: \(slicePointers)")
+        let sliceFile=output.appendingPathComponent("separate-ranges.html")
+        try await settled(sliceReport)
+        try await v.reportExportData(sliceReport,format:.html).write(to:sliceFile)
+        v.remove(sliceReport);v.remove(sliceGrid)
+        let sliceReopened=try await v.importReport(sliceFile)
+        try check(sliceReopened.reportEntries?.first?.record==sliceEntry.record && sliceReopened.reportEntries?.first?.recipe==true,
+                  "the reopened report retains the large result's ordered record and R recipe")
+        let snapshotFiles = { Set((try? FileManager.default.contentsOfDirectory(atPath:store.path))?.filter{$0.hasSuffix(".sdcol")} ?? []) }
+        let sliceSnapshots=snapshotFiles()
+        let sliceScript=try await continueInR(sliceReopened,id:sliceReopened.reportEntries!.first!.id)
+        let upper=(0..<2600).map{String(100+$0)}.joined(separator:", ")
+        let lower=(0..<2600).map{String(100+$0-($0.isMultiple(of:2) ? 1 : 3))}.joined(separator:", ")
+        try check(sliceScript.text.contains("before <- c(\(lower))") && sliceScript.text.contains("after <- c(\(upper))")
+                  && !sliceScript.text.contains("# NOTE:") && !sliceScript.text.contains("could not be read")
+                  && sliceScript.status=="R script of the analysis opened" && snapshotFiles()==sliceSnapshots,
+                  "the reopened result must read only the exact spans from the closed workbook in saved order: \(headLines(sliceScript.text)) · \(sliceScript.status)")
+        print("PASS: a saved and reopened result re-reads both 2,600-row spans of one closed worksheet column, in selection order, and removes its snapshots");fflush(stdout)
+        v.remove(sliceReopened); v.activeReportID=report.id
     }
 }

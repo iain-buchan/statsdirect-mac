@@ -1,5 +1,5 @@
 import {worksheetPrintHTML} from './printing.mjs';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import DataEditor, { CompactSelection, GridCellKind, type GridCell, type GridSelection, type Item, type DataEditorRef } from '@glideapps/glide-data-grid';
 import '@glideapps/glide-data-grid/dist/index.css';
@@ -14,13 +14,13 @@ import { columnName, MAX_ROWS, MAX_COLS } from './store.mjs';
 import { rDataTables } from './r-data.mjs';
 import { csvWorkbook } from './csv.mjs';
 import { tutorInfo, tutorData } from './tutor-data.mjs';
-import { aiWorksheetState, selectionFingerprint, headingCells, worksheetAISelection } from './ai-selection.mjs';
+import { aiWorksheetState, selectionAddress, selectionFingerprint, headingCells, worksheetAISelection } from './ai-selection.mjs';
 import { measurementColumns, measurementTransfer } from './measurement-columns.mjs';
 import { decodeSnapshot, encodeSnapshot } from './snapshot.mjs';
 import {analysisMetadata, pickedGroupRanges, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision} from './analysis-source.mjs';
 import {planWriteBack} from './write-back.mjs';
 import { WorkbookStore, cellKind } from './workbook.mjs';
-import { selectAdjacentCell, cellMovement, arrowKeyEditor } from './navigation';
+import { selectAdjacentCell, cellMovement, makeArrowKeyEditor } from './navigation';
 import { useColumnDragSelection } from './column-selection';
 import { activeAreaAlone, analysisWorksheetSelection, hasMultipleWorksheetAreas, requireOneWorksheetArea, singleWorksheetSelection, worksheetAreas } from './worksheet-selection-policy.mjs';
 declare global {
@@ -78,6 +78,14 @@ type WorksheetContextEvent = {
 function editingText(element: EventTarget | null) {
   return element instanceof HTMLElement && (element.matches('input,textarea,select') || element.isContentEditable);
 }
+// WebKit sends a primary click as well as contextmenu for a Mac Control-click.
+// Let contextmenu through, but keep Glide from entering its cell editor when the menu closes.
+function stopControlClick(event: React.MouseEvent) {
+  if (event.button !== 0 || !event.ctrlKey || editingText(event.target)) return false;
+  event.stopPropagation();
+  return true;
+}
+function hasSelection(s: GridSelection) { return !!s.current || s.columns.length > 0 || s.rows.length > 0; }
 function App() {
   const [sheetIndex, setSheetIndex] = useState(0);
   const store = workbook.sheets[sheetIndex].store;
@@ -90,7 +98,21 @@ function App() {
     selectionRef = useRef(selection),
     selectedAll = useRef<GridSelection | null>(null),
     extending = useRef<{event: Event; selection: GridSelection}>();
+  const pickOrigin = useRef<{token:string, sheet:number, store:typeof store, version:number, selection:GridSelection}>();
   selectionRef.current = selection;
+  const selectionForAnalysis = () => analysisWorksheetSelection(selectionRef.current,
+    {workbook:workbook.revision, sheet:store.version, headerRow:!!store.headerRow});
+  const endRangePick = (token:string, restore:boolean) => {
+    const origin=pickOrigin.current;
+    if (!origin || origin.token !== token) return;
+    pickOrigin.current=undefined;
+    if (restore && workbook.sheets[origin.sheet]?.store === origin.store && origin.store.version === origin.version) {
+      setSheetIndex(origin.sheet);
+      selectionRef.current=origin.selection;
+      setSelection(origin.selection);
+    }
+    setRangePick(null);
+  };
   // Glide computes the new active rectangle but drops earlier areas on Shift.
   // Retain them through the native event, including Glide's window-level handler.
   const beginAreaExtension = (event: Event) => {
@@ -112,6 +134,13 @@ function App() {
   };
   const pendingCut = useRef<any>(null);
   const pendingContext = useRef<{token: string; selection: GridSelection; store: typeof store; version: number; revision: number} | null>(null);
+  const valueEdit = useRef<{store: typeof store; cell: Item; version: number; original: string; text: string}>();
+  const inlineEdit = useRef<() => void>();
+  const worksheetEditor = useMemo(() => makeArrowKeyEditor(finish => {
+    if (inlineEdit.current === finish) return;
+    inlineEdit.current = finish;
+    native('cellValueEditing', {pending: !!finish || !!valueEdit.current});
+  }), []);
   const [findOpen,setFindOpen]=useState(false), [findText,setFindText]=useState('');
   const [commandCatalogue, setCommandCatalogue] = useState<WorksheetCommand[]>([]);
   const findInput=useRef<HTMLInputElement>(null), lastFind=useRef('');
@@ -152,6 +181,35 @@ function App() {
     refresh(n => n + 1);
     native('changed');
   }, []);
+  // Keep the field bound to the cell in which typing began. Leaving the field,
+  // saving and analysing each commit the whole edit as a single Undo step.
+  const finishValueEdit = useCallback((commit = true) => {
+    if (commit) inlineEdit.current?.();
+    const edit = valueEdit.current;
+    if (!edit) return true;
+    valueEdit.current = undefined;
+    try {
+      if (commit && (edit.store.version !== edit.version || !workbook.sheets.some(sheet => sheet.store === edit.store)))
+        throw new Error('The worksheet changed while you were typing. Check the cell and enter the value again.');
+      if (commit && edit.text !== edit.original && edit.store.apply([[...edit.cell, edit.text]])) changed();
+      if (!commit) setValue(edit.original);
+      return true;
+    } catch (error) {
+      setMessage((error as Error).message);
+      setValue(edit.store.get(...edit.cell));
+      return false;
+    } finally {
+      native('cellValueEditing', {pending: !!inlineEdit.current});
+    }
+  }, [changed]);
+  const commitForRead = () => {
+    if (!finishValueEdit()) throw new Error('Check the edited worksheet cell before continuing.');
+  };
+  useEffect(() => {
+    const blur = () => { finishValueEdit(); };
+    window.addEventListener('blur', blur);
+    return () => window.removeEventListener('blur', blur);
+  }, [finishValueEdit]);
   const attempt = (fn: () => void) => {
     try {
       fn();
@@ -181,31 +239,37 @@ function App() {
   const range = () => {
     const s = selectionRef.current;
     if (s.current) return s.current.range;
-    const cols = s.columns.toArray();
     return {
-      x: cols[0] ?? 0,
+      x: s.columns.first() ?? 0,
       y: s.rows.first() ?? 0,
-      width: cols.length || 1,
+      width: s.columns.length || 1,
       height: Math.max(1, store.usedRows())
     };
   };
+  const editableCells = (action: 'copy' | 'clear') => {
+    const s = selectionRef.current;
+    requireOneWorksheetArea(s, action === 'copy' ? 'copy' : 'clear cells');
+    if (!hasSelection(s)) throw new Error('Select the cells to ' + action + '.');
+    const area = range();
+    const width = s.columns.length || (s.rows.length ? store.columns.length : area.width);
+    const height = s.rows.length || area.height;
+    if (height * width > 100000) throw new Error((action === 'copy' ? 'Copy' : 'Clear') + ' at most 100,000 cells at a time.');
+    return {
+      cols: s.columns.length ? s.columns.toArray() : Array.from({length: width}, (_, i) => area.x + i),
+      rows: s.rows.length ? s.rows.toArray() : Array.from({length: height}, (_, i) => area.y + i)
+    };
+  };
   const copy = () => {
-    requireOneWorksheetArea(selectionRef.current, 'copy');
-    const s = selectionRef.current,
-      area = range(),
-      cols = s.columns.length ? s.columns.toArray() : s.rows.length ? store.columns.map((_, i) => i) : Array.from({
-        length: area.width
-      }, (_, i) => area.x + i),
-      rows = s.rows.length ? s.rows.toArray() : Array.from({
-        length: area.height
-      }, (_, i) => area.y + i);
-    if (rows.length * cols.length > 100000) throw new Error('Copy at most 100,000 cells at a time.');
+    const {rows,cols} = editableCells('copy');
     const quote = (v: string) => /[\t\n\r"]/.test(v) ? '"' + v.replaceAll('"', '""') + '"' : v;
     return rows.map(r => cols.map(c => quote(store.get(c, r))).join('\t')).join('\n');
   };
   const paste = (text: string) => {
     attempt(() => {
-      requireOneWorksheetArea(selectionRef.current, 'paste');
+      const s = selectionRef.current;
+      requireOneWorksheetArea(s, 'paste');
+      if (!hasSelection(s) && store.count())
+        throw new Error('Select the cell where the paste should start.');
       const area = range();
       if (store.paste(area.x, area.y, text)) {
         changed();
@@ -249,7 +313,9 @@ function App() {
       const token = crypto.randomUUID(), editable = !hasMultipleWorksheetAreas(next);
       pendingContext.current = {token, selection: next, store, version: store.version, revision: workbook.revision};
       if (!editable) setMessage('Select one worksheet area to use Cut, Copy, Paste or Clear Contents.');
-      native('gridContextMenu', {token, editable, x: event.bounds.x + event.localEventX, y: event.bounds.y + event.localEventY});
+      const area = next.current?.range;
+      const readOnlyCell = editable && area?.width === 1 && area.height === 1 && store.readOnly(area.x, area.y);
+      native('gridContextMenu', {token, editable, readOnlyCell: !!readOnlyCell, x: event.bounds.x + event.localEventX, y: event.bounds.y + event.localEventY});
     });
   };
   useEffect(() => {
@@ -259,11 +325,13 @@ function App() {
       // The R import prompt's preview (no arguments), then the chosen data ({headings, list} in options).
       // Edit ▸ Select All, until the selection next changes, is the entire worksheet (rule 2.6).
       worksheetRImport: (scope?: 'entire'|'selected', options?: {headings?: boolean, list?: boolean}) => {
+        commitForRead();
         const selection = selectionRef.current;
         return worksheetRImport(workbook, sheetIndex, {columns:selection.columns.toArray(), rows:selection.rows.toArray(),
           range:selection.current?.range, ranges:selection.current?.rangeStack ?? [], all:selection === selectedAll.current}, scope, options);
       },
-      editCommand: (command: string, clipboard: string) => {
+      finishValueEdit,
+      editCommand: (command: string, clipboard?: string) => {
         if (editingText(document.activeElement)) return false;
         attempt(() => {
           switch (command) {
@@ -278,11 +346,15 @@ function App() {
         const context = pendingContext.current;
         if (!context || context.token !== token) return;
         pendingContext.current = null;
-        if (context.selection !== selectionRef.current || context.store !== store || context.version !== store.version || context.revision !== workbook.revision) return;
+        if (context.selection !== selectionRef.current || context.store !== store || context.version !== store.version || context.revision !== workbook.revision) {
+          setMessage('The worksheet or selection changed. Open the menu again on the cells you want.');
+          return;
+        }
         if (command === 'paste' && clipboard === undefined) return;
         worksheetEdit(command, clipboard);
       },
       showFind,
+      findAgain: (backwards: boolean) => { if (findText) findNext(backwards); else showFind(); },
       completeCut: (token:string, success:boolean) => {
         const pending=pendingCut.current;
         if(!pending||pending.token!==token)return;
@@ -305,15 +377,18 @@ function App() {
       // The distribution card's read of the two selected columns ('paired' or 'independent'), with the click fingerprint of
       // the same moment; the paired differences travel as a typed snapshot (measurement-columns.mjs). Returns a Promise.
       aiMeasurementColumns: (design: string) => measurementTransfer(measurementColumns(workbook, sheetIndex, selectionRef.current, design), postSnapshot),
-      startGroupRangePick: (request:RangePickRequest) => {setRangePick(request);grid.current?.focus();return true;},
-      endGroupRangePick: (token:string) => {setRangePick(p=>p?.token===token?null:p);},
-      analysisSource: () => analysisMetadata(workbook, sheetIndex, analysisWorksheetSelection(selectionRef.current, {
-        workbook: workbook.revision, sheet: store.version, headerRow: !!store.headerRow
-      })),
-      columnValues: (request: any) => columnValues(workbook, sheetIndex, request),
+      startWorksheetRangePick: (request:RangePickRequest) => {
+        commitForRead();
+        pickOrigin.current={token:request.token, sheet:sheetIndex, store, version:store.version, selection:selectionRef.current};
+        setRangePick(request);grid.current?.focus();return true;
+      },
+      endWorksheetRangePick: (token:string) => endRangePick(token,true),
+      analysisSource: () => { commitForRead(); return analysisMetadata(workbook, sheetIndex, selectionForAnalysis()); },
+      columnValues: (request: any) => { commitForRead(); return columnValues(workbook, sheetIndex, request); },
       snapshotColumns: (request: any) => postSnapshot([{name: workbook.sheets[Number.isInteger(request?.sheet) ? request.sheet : sheetIndex]?.name ?? '', columns: snapshotColumns(workbook, sheetIndex, request)}]),
       // The snapshot carries the cells; columns inserted before existing ones since the file was loaded travel beside it.
       excelSnapshot: async (allValues = false) => {
+        commitForRead();
         let sheets;
         // A data copy's refusal (stale or missing formula results) is shown here too: the XLS export reports only that the grid could not be read.
         try { sheets = workbook.exportColumns(allValues).sheets; } catch (error) { setMessage((error as Error).message); throw error; }
@@ -343,14 +418,19 @@ function App() {
       },
       clearSelection: () => { selectionRef.current = empty; setSelection(empty); },
       printHTML: () => {
+        commitForRead();
         const selected = selectionRef.current;
         requireOneWorksheetArea(selected, 'print');
         return worksheetPrintHTML(store, singleWorksheetSelection(selected), workbook.name + " · " + workbook.sheets[sheetIndex].name);
       },
       csvData: () => store.csv(),
-      csvSnapshot: (delimiter = ',') => ({text: store.csv(delimiter), canSaveDocument: !workbook.backed && workbook.sheets.length === 1 && !workbook.formulaCount && !workbook.sheets.some((s:any) => s.rColumns)}),
+      csvSnapshot: (delimiter = ',') => {
+        commitForRead();
+        return {text: store.csv(delimiter), canSaveDocument: !workbook.backed && workbook.sheets.length === 1 && !workbook.formulaCount && !workbook.sheets.some((s:any) => s.rColumns)};
+      },
       // R tables: the manifest travels as JSON, the cells as a typed snapshot stored with the application.
       rDataSnapshot: async (currentOnly: boolean) => {
+        commitForRead();
         const {tables, sheets} = rDataTables(workbook, currentOnly ? sheetIndex : undefined);
         const stored = await postSnapshot(sheets);
         return {id: stored.id, tables, canSaveDocument: !workbook.backed && !workbook.formulaCount && (!currentOnly || workbook.sheets.length === 1)};
@@ -370,6 +450,7 @@ function App() {
         return {sheets: data.sheets.length, cells: workbook.sheets.reduce((n: number, s: any) => n + s.store.count(), 0)};
       },
       applyWorkbook: (data: any) => {
+        finishValueEdit();
         setSheetIndex(workbook.load(data));
         setSelection(empty);
         setMessage(`Opened ${data.name} · ${data.sheets.length} worksheet${data.sheets.length === 1 ? '' : 's'}${data.warnings?.length ? '. Not imported: ' + data.warnings.join('; ') : ''}`);
@@ -435,12 +516,12 @@ function App() {
     const handler = (event: ClipboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.matches?.('input,textarea,select') || target?.isContentEditable) return;
-      const text = event.clipboardData?.getData('text/plain');
-      if (text !== undefined) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        paste(text);
-      }
+      const data = event.clipboardData;
+      if (!data) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (data.types.includes('text/plain')) paste(data.getData('text/plain'));
+      else setMessage('The clipboard does not contain text to paste.');
     };
     const guardCopyOrCut = (event: ClipboardEvent) => {
       if (!container.current?.contains(document.activeElement) || !hasMultipleWorksheetAreas(selectionRef.current)) return;
@@ -461,14 +542,13 @@ function App() {
   });
   const current = selection.current?.cell;
   useEffect(() => {
+    const edit = valueEdit.current;
+    if (edit && edit.store === store && edit.cell[0] === current?.[0] && edit.cell[1] === current?.[1]) return;
+    finishValueEdit();
     setValue(current ? store.get(current[0], current[1]) : '');
-  }, [current?.[0], current?.[1], revision, store]);
+  }, [current?.[0], current?.[1], revision, store, finishValueEdit]);
   const clearEdits = () => {
-    requireOneWorksheetArea(selectionRef.current, 'clear cells');
-    const s=selectionRef.current,a=range(),
-      cols=s.columns.length?s.columns.toArray():s.rows.length?store.columns.map((_:string,i:number)=>i):Array.from({length:a.width},(_,i)=>a.x+i),
-      rows=s.rows.length?s.rows.toArray():Array.from({length:a.height},(_,i)=>a.y+i);
-    if(cols.length*rows.length>100000)throw new Error('Clear at most 100,000 cells at a time.');
+    const {rows,cols}=editableCells('clear');
     return rows.flatMap(r=>cols.map(c=>[c,r,'']));
   };
   const clear=()=>{if(store.apply(clearEdits()))changed();};
@@ -480,10 +560,18 @@ function App() {
     pendingCut.current={token,edits,store,version:store.version,revision:workbook.revision};
     native('cut',{text,token});
   };
-  const selected=!!selection.current||selection.columns.length>0||selection.rows.length>0;
-  // Glide's own clipboard fallback copies only its active rectangle. Our commands supply the refusal instead.
-  const clipboardKeys = hasMultipleWorksheetAreas(selection) ? {copy:false, cut:false, paste:false} : undefined;
-  return <main>
+  const selected=hasSelection(selection);
+  const cellAddress = current ? columnName(current[0]) + (current[1] + 1) : 'Cell';
+  const formula = current && store.formula(...current);
+  const formulaDescription = formula ? 'Formula: ' + formula : current && store.formulaResult(...current)
+    ? 'Result of an Excel array, spill or data table formula' : '';
+  const cellHint = formulaDescription
+    ? (store.formulasStale ? 'Recalculate and save in Excel, then reopen in StatsDirect. ' : '') + formulaDescription
+    : current ? 'Return moves down' : '';
+  // The paste event already carries its data. Glide's fallback reads the
+  // system clipboard again, which can open a second macOS permission prompt.
+  const clipboardKeys = hasMultipleWorksheetAreas(selection) ? {copy:false, cut:false, paste:false} : {paste:false};
+  return <main onPointerDownCapture={event => { if (!(event.target as HTMLElement).closest('#portal, #cellValue')) finishValueEdit(); }}>
   <Toolbar actions={[
     {id:'save',label:'Save worksheet (⌘S)',icon:'save',priority:0,run:()=>native('saveDocument')},
     {id:'undo',label:'Undo (⌘Z)',icon:'undo',priority:10,group:true,disabled:!store.canUndo,run:()=>attempt(()=>{if(store.undo())changed();})},
@@ -505,34 +593,64 @@ function App() {
   ]} commands={commandCatalogue} runAnalysis={(id, fromAssistant)=>native(fromAssistant ? 'worksheetAIMethod' : 'worksheetCommand',{id})}
     searchHelp={query=>native('worksheetSearchHelp',{query})}/>
   {rangePick&&<WorksheetRangePicker key={rangePick.token} request={rangePick}
-    selectionLabel={selection.current?worksheetAreas(selection).map(a=>columnName(a.x)+(a.y+1)+':'+columnName(a.x+a.width-1)+(a.y+a.height)).join(', '):selection.columns.toArray().map(columnName).join(', ')}
-    read={()=>pickedGroupRanges(workbook,sheetIndex,analysisWorksheetSelection(selectionRef.current,{
-      workbook:workbook.revision,sheet:store.version,headerRow:!!store.headerRow
-    }))}
-    advance={()=>{setSelection(empty);grid.current?.focus();}}
-    finish={ranges=>{native('groupRangesPicked',{token:rangePick.token,...(ranges?{ranges}:{})});setRangePick(null);}}/>}
+    selectionLabel={selectionAddress(selection,{columns:store.columns.length,rows:store.rows}).label}
+    read={()=>pickedGroupRanges(workbook,sheetIndex,selectionForAnalysis())}
+    readSource={()=>analysisMetadata(workbook,sheetIndex,selectionForAnalysis(),true)}
+    advance={()=>{selectionRef.current=empty;setSelection(empty);grid.current?.focus();}}
+    finish={result=>{endRangePick(rangePick.token,!result);native('worksheetRangesPicked',{token:rangePick.token,...result});}}/>}
   {findOpen&&<div className="grid-find" role="search" aria-label="Find in worksheet">
     <label htmlFor="grid-find-text">Find</label><input ref={findInput} id="grid-find-text" value={findText} onChange={e=>setFindText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();findNext(e.shiftKey);}if(e.key==='Escape'){setFindOpen(false);grid.current?.focus();}}}/>
     <button onClick={()=>findNext(true)}>Previous</button><button onClick={()=>findNext()}>Next</button><button aria-label="Close Find" onClick={()=>{setFindOpen(false);grid.current?.focus();}}>Close</button>
   </div>}
   {workbook.sheets.length > 1 && <div className="sheetbar" role="tablist" aria-label="Worksheets">{workbook.sheets.map((sheet: any, i: number) => <button key={sheet.name} role="tab" aria-selected={i === sheetIndex} onClick={() => {
+        if (!finishValueEdit()) return;
         setSheetIndex(i);
         setSelection(empty);
         setMessage(sheet.name + (sheet.hidden ? " (hidden in Excel)" : ""));
       }}>{sheet.name}{sheet.hidden ? " (hidden)" : ""}</button>)}</div>}
-  <div className="formula"><label htmlFor="cellValue">{current ? columnName(current[0]) + (current[1] + 1) : 'Cell'}</label><input id="cellValue" aria-label="Selected cell value" placeholder="Select a cell, then edit its value here or double-click the cell" disabled={!current || store.readOnly(current[0], current[1])} value={value} onChange={e => setValue(e.target.value)} onKeyDown={e => {
+  <div className="formula"><label htmlFor="cellValue">{cellAddress}</label><input id="cellValue" aria-label={current ? 'Value of cell ' + cellAddress : 'Selected cell value'} aria-describedby="cell-hint" placeholder="Select a cell, then edit its value here or double-click the cell" disabled={!current || store.readOnly(current[0], current[1])} value={value} onChange={e => {
+        if (!current) return;
+        const text = e.currentTarget.value;
+        setValue(text);
+        if (!valueEdit.current) {
+          const original = store.get(...current);
+          if (text === original) return;
+          valueEdit.current = {store, cell: current, version: store.version, original, text};
+          native('cellValueEditing', {pending: true});
+        } else {
+          valueEdit.current.text = text;
+          if (text === valueEdit.current.original) finishValueEdit(false);
+        }
+      }} onBlur={() => finishValueEdit()} onKeyDown={e => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === 'Escape') {
+          e.preventDefault(); e.stopPropagation(); finishValueEdit(false); grid.current?.focus(); return;
+        }
         const movement = cellMovement(e);
         if (movement && current) {
           e.preventDefault();
           e.stopPropagation();
           attempt(() => {
-            if (store.apply([[current[0], current[1], value]])) changed();
-            selectAdjacentCell(current, movement, store.columns.length, store.rows, setSelection, grid.current);
+            if (finishValueEdit()) selectAdjacentCell(current, movement, store.columns.length, store.rows, setSelection, grid.current);
           });
         }
-      }} /><span>{current && store.formula(current[0], current[1]) ? (store.formulasStale ? "Original Excel formula (save and reopen to refresh): " : "Formula: ") + store.formula(current[0], current[1]) : current && store.formulaResult(current[0], current[1]) ? "Result of an Excel array, spill or data table formula" : "↵ to save and move down"}</span></div>
-  <div className="canvas" ref={container} onMouseDownCapture={event => {
+      }} /><span id="cell-hint" title={cellHint}>{cellHint}</span></div>
+  <div className="canvas" ref={container} onKeyDownCapture={event => {
+    if (editingText(event.target) || event.nativeEvent.isComposing || event.metaKey || event.altKey || event.ctrlKey ||
+        !(event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)) return;
+    const s = selectionRef.current;
+    if (!hasSelection(s)) return;
+    const [column,row] = s.current?.cell ?? [s.columns.first() ?? -1, s.rows.first() ?? -1];
+    const bounds = grid.current?.getBounds(Math.max(0,column),Math.max(0,row));
+    if (!bounds) return;
+    const viewport = container.current!.getBoundingClientRect();
+    const x = Math.max(viewport.left + 1, Math.min(bounds.x + 8, viewport.right - 1));
+    const y = Math.max(viewport.top + 1, Math.min(bounds.y + 8, viewport.bottom - 1));
+    event.preventDefault();event.stopPropagation();
+    showContextMenu(column,row,{bounds:{x,y}, localEventX:0,localEventY:0,preventDefault:()=>{}});
+  }} onMouseDownCapture={event => {
     columnDrag.onMouseDownCapture(event);
+    if (stopControlClick(event)) return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.shiftKey) { beginAreaExtension(event.nativeEvent); return; }
     // A plain press on the active cell drops the other areas first: see activeAreaAlone.
@@ -543,9 +661,9 @@ function App() {
     const next: GridSelection = {...empty, current};
     selectionRef.current = next;
     setSelection(next);
-  }} onContextMenu={event => {
+  }} onMouseUpCapture={stopControlClick} onClickCapture={stopControlClick} onContextMenu={event => {
     if (!editingText(event.target)) event.preventDefault();
-  }}><DataEditor ref={grid} provideEditor={arrowKeyEditor}
+  }}><DataEditor ref={grid} provideEditor={worksheetEditor}
     onCellContextMenu={([column,row],event) => showContextMenu(column,row,event)}
     onHeaderContextMenu={(column,event) => showContextMenu(column,-1,event)}
     onKeyDown={event => {
@@ -563,21 +681,14 @@ function App() {
       }))} rows={store.rows} getCellContent={getCell} getCellsForSelection={true} rowMarkers="both" rowMarkerWidth={48} headerHeight={36} rowHeight={29} freezeColumns={0} smoothScrollX smoothScrollY gridSelection={selection} onGridSelectionChange={selectFromGrid} onItemHovered={columnDrag.onItemHovered} onVisibleRegionChanged={columnDrag.onVisibleRegionChanged} onColumnResizeStart={columnDrag.onColumnResizeStart} onColumnResize={(_col, width, index) => {store.col(index).displayWidth = width; refresh(n => n+1);}} onCellsEdited={items => {
         attempt(() => {
           requireOneWorksheetArea(selectionRef.current, 'edit selected cells');
-          store.apply(items.map(({
+          const applied = store.apply(items.map(({
             location: [c, r],
             value
           }) => [c, r, 'data' in value ? String(value.data ?? '') : '']));
-          changed();
+          if (applied) changed();
           setMessage('Cell edits applied');
         });
         return true;
-      }} onPaste={(target, values) => {
-        attempt(() => {
-          requireOneWorksheetArea(selectionRef.current, 'paste');
-          store.apply(values.flatMap((row, y) => row.map((v, x) => [target[0] + x, target[1] + y, v])));
-          changed();
-        });
-        return false;
       }} onDelete={() => {
         attempt(clear);
         return false;

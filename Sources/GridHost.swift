@@ -26,11 +26,12 @@ extension Viewer: WKScriptMessageHandler {
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
         switch action {
         case "ready":
+            doc.gridPageReady = true
             if let commands = try? JSONEncoder().encode(worksheetCommands) {
                 web.evaluateJavaScript("window.statsDirectGrid.setWorksheetCommands(\(String(decoding: commands, as: UTF8.self)))")
             }
             if doc.pendingCSV != nil { loadPendingCSV(doc) } else { loadPendingWorkbook(doc) }
-        case "groupRangesPicked": finishGroupRangePick(doc, body)
+        case "worksheetRangesPicked": finishWorksheetRangePick(doc, body)
         case "worksheetCommand":
             if let id = body["id"] as? String { openWorksheetCommand(id, source: doc) }
         case "worksheetHelp":
@@ -62,6 +63,8 @@ extension Viewer: WKScriptMessageHandler {
         case "openExcel": openExcel()
         case "openExample": openExampleWorkbook()
         case "saveExcel": saveExcel(doc)
+        case "cellValueEditing":
+            doc.gridValuePending = body["pending"] as? Bool == true
         case "changed":
             doc.gridDirty = true; doc.gridVersion += 1
             // An edit retires AI Assist's clarifying card, as a selection change does (Windows retires it on both).
@@ -72,32 +75,55 @@ extension Viewer: WKScriptMessageHandler {
             guard let state = WorksheetAIState(body), doc.aiWorksheet != state else { return }
             doc.aiWorksheet = state
             worksheetAI?.worksheetStateChanged(doc)
-        case "saveDocument": saveWorksheet(doc)
+        case "saveDocument":
+            guard active === doc, window.attachedSheet == nil, NSApp.modalWindow == nil else { return }
+            saveWorksheet(doc)
         case "save": saveGrid(doc)
         case "gridContextMenu": showGridContextMenu(for: doc, body: body)
         case "cut":
             if let text = body["text"] as? String, let token = body["token"] as? String {
-                NSPasteboard.general.clearContents()
-                let success = NSPasteboard.general.setString(text, forType: .string)
+                worksheetPasteboard.clearContents()
+                let success = worksheetPasteboard.setString(text, forType: .string)
                 web.evaluateJavaScript("window.statsDirectGrid.completeCut(\(jsString(token)),\(success))")
             }
         case "copy":
             if let text = body["text"] as? String {
-                NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+                worksheetPasteboard.clearContents(); worksheetPasteboard.setString(text, forType: .string)
                 gridStatus(doc, "Selection copied to clipboard")
             }
         case "paste":
-            if let text = NSPasteboard.general.string(forType: .string) {
+            if let text = worksheetPasteboard.string(forType: .string) {
                 web.evaluateJavaScript("window.statsDirectGrid.pasteText(\(jsString(text)))")
             } else { gridStatus(doc, "The clipboard does not contain text to paste.") }
         default: break
         }
     }
-    func saveWorksheet(_ doc: Document) {
-        guard !doc.gridUnavailable, !doc.fileBusy, window.attachedSheet == nil else { return }
-        if let format = doc.rDataFormat { saveRData(doc, format: format) }
-        else if doc.csvSaveName != nil { saveGrid(doc) }
-        else { saveExcel(doc) }
+    func finishWorksheetValue(_ doc: Document, then completion: @escaping () -> Void) {
+        doc.web.evaluateJavaScript("window.statsDirectGrid?.finishValueEdit()") { finished, _ in
+            guard self.documents.contains(where: { $0 === doc }), !doc.gridUnavailable else { return }
+            guard finished as? Bool == true else {
+                self.status.stringValue = "Check the edited worksheet cell before continuing."
+                return
+            }
+            completion()
+        }
+    }
+    func saveWorksheet(_ doc: Document, onSaved: (() -> Void)? = nil) {
+        guard !doc.gridUnavailable, !doc.fileBusy else { return }
+        if let format = doc.rDataFormat { saveRData(doc, format: format, onSaved: onSaved) }
+        else if doc.csvSaveName != nil { saveGrid(doc, onSaved: onSaved) }
+        else { saveExcel(doc, onSaved: onSaved) }
+    }
+    /// Start beside the user's workbook. The bundled Example and new
+    /// worksheets use the system save location.
+    func worksheetSavePanel(for doc: Document) -> NSSavePanel {
+        let panel = NSSavePanel()
+        if let url = doc.openedFileURL, url.isFileURL,
+           !url.resolvingSymlinksInPath().path.hasPrefix(Bundle.main.bundleURL.resolvingSymlinksInPath().path + "/") {
+            let folder = url.deletingLastPathComponent()
+            if FileManager.default.isWritableFile(atPath:folder.path) { panel.directoryURL = folder }
+        }
+        return panel
     }
     // A renderer can stop while an export is collecting its data. Do not write
     // a snapshot returned after that notification, and release any staged file.
@@ -151,9 +177,10 @@ extension Viewer: WKScriptMessageHandler {
             } else { doc.aiWorksheet = nil; self.worksheetAI?.refreshWorksheetState(doc); self.didOpenDocument(doc); self.status.stringValue = "Opened " + doc.workbookName }
         }
     }
-    func saveGrid(_ doc: Document) {
+    func saveGrid(_ doc: Document, onSaved: (() -> Void)? = nil) {
         guard !doc.gridUnavailable, !doc.fileBusy else { return }
-        let panel = NSSavePanel(); panel.allowedContentTypes = [.commaSeparatedText, UTType(filenameExtension: "tsv") ?? .tabSeparatedText]
+        if doc.gridValuePending { finishWorksheetValue(doc) { self.saveGrid(doc, onSaved: onSaved) }; return }
+        let panel = worksheetSavePanel(for: doc); panel.allowedContentTypes = [.commaSeparatedText, UTType(filenameExtension: "tsv") ?? .tabSeparatedText]
         panel.nameFieldStringValue = doc.csvSaveName ?? (doc.workbookName as NSString).deletingPathExtension + ".csv"
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url, !doc.gridUnavailable, !doc.fileBusy else { return }
@@ -162,7 +189,7 @@ extension Viewer: WKScriptMessageHandler {
             doc.web.evaluateJavaScript("window.statsDirectGrid.csvSnapshot(\(self.jsString(url.pathExtension.lowercased() == "tsv" ? "\t" : ",")))") { value, error in
                 guard !self.discardUnavailableWorksheetSave(doc) else { return }
                 guard error == nil, let snapshot = value as? [String: Any], let csv = snapshot["text"] as? String else {
-                    doc.fileBusy = false; self.showError("The grid could not be saved as CSV. " + (error?.localizedDescription ?? "The worksheet is still loading.")); return
+                    doc.fileBusy = false; self.showError("The grid could not be saved as CSV. " + (error?.localizedDescription ?? "The worksheet is still loading."), worksheetReadFor: doc); return
                 }
                 let completeDocument = snapshot["canSaveDocument"] as? Bool == true && doc.workbookID == nil
                 DispatchQueue.global(qos: .userInitiated).async {
@@ -180,6 +207,7 @@ extension Viewer: WKScriptMessageHandler {
                             }
                             self.gridStatus(doc, "Saved current worksheet to " + url.lastPathComponent)
                             self.status.stringValue = "Saved " + url.lastPathComponent
+                            if completeDocument { onSaved?() }
                         }
                     }
                 }

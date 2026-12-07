@@ -56,6 +56,12 @@ import WebKit
                     throw NSError(domain: "GridSelectionTests", code: 4, userInfo: [NSLocalizedDescriptionKey: "Native Shift-click did not extend just the active rectangle: \(String(describing: state))"])
                 }
                 print("PASS: trusted AppKit Shift-click extends the active rectangle and retains earlier ranges"); fflush(stdout)
+                let editing = try String(contentsOf: root.appendingPathComponent("Tests/worksheet-edit-ui.js"), encoding: .utf8)
+                let editChecks = try await web.callAsyncJavaScript(editing, arguments: [:], in: nil, contentWorld: .page)
+                guard let editChecks = editChecks as? String else {
+                    throw NSError(domain: "GridSelectionTests", code: 5, userInfo: [NSLocalizedDescriptionKey: "No editing results from the worksheet"])
+                }
+                print(editChecks); fflush(stdout)
                 watchdog.cancel()
                 if !CommandLine.arguments.contains("--stay-open") { app.terminate(nil) }
             } catch { print("FAIL: \(error); keyWindow=\(window.isKeyWindow); appActive=\(app.isActive); frontmost=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown")"); fflush(stdout); exit(1) }

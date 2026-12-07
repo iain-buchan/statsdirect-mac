@@ -26,25 +26,51 @@ export function selectAdjacentCell(cell: Item, movement: Movement, columns: numb
   });
 }
 
-function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<T>): ProvideEditorCallback<T> {
+type TrackEdit = (finish?: () => void) => void;
+
+function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<T>, track?: TrackEdit): ProvideEditorCallback<T> {
   return cell => {
     const supplied = provide(cell);
     if (!supplied) return;
     const options = isObjectEditorCallbackResult(supplied) ? supplied : { editor: supplied };
     const Editor = options.editor;
-    const NavigationEditor: ProvideEditorComponent<T> = props => <div onKeyDownCapture={event => {
-      const movement = cellMovement(event, false);
-      if (!movement) return;
-      event.preventDefault();
-      event.stopPropagation();
-      props.onFinishedEditing(props.value, movement);
-    }}><Editor {...props}/></div>;
+    const NavigationEditor: ProvideEditorComponent<T> = props => {
+      const latest = React.useRef(props);
+      latest.current = props;
+      const draft = React.useRef<T>();
+      const finish = React.useCallback(() => {
+        const value = draft.current;
+        if (!value) return;
+        draft.current = undefined;
+        track?.();
+        latest.current.onFinishedEditing(value, [0, 0]);
+      }, []);
+      React.useLayoutEffect(() => {
+        if (track && props.initialValue !== undefined) {
+          draft.current = props.value;
+          track(finish);
+        }
+        return () => { if (draft.current) track?.(); };
+      }, []);
+      return <div onKeyDownCapture={event => {
+        const movement = cellMovement(event, false);
+        if (!movement) return;
+        event.preventDefault();
+        event.stopPropagation();
+        props.onFinishedEditing(props.value, movement);
+      }}><Editor {...props} onChange={value => {
+        if (track) { draft.current = value; track(finish); }
+        props.onChange(value);
+      }}/></div>;
+    };
     return { ...options, editor: NavigationEditor };
   };
 }
 
-const textEditor = withArrowNavigation(textCellRenderer.provideEditor!);
-const numberEditor = withArrowNavigation(numberCellRenderer.provideEditor!);
 // Retain Glide's parsing, formatting, validation, Tab and Escape behaviour.
-export const arrowKeyEditor: ProvideEditorCallback<GridCell> = cell =>
-  cell.kind === GridCellKind.Text ? textEditor(cell) : cell.kind === GridCellKind.Number ? numberEditor(cell) : undefined;
+export function makeArrowKeyEditor(track?: TrackEdit): ProvideEditorCallback<GridCell> {
+  const textEditor = withArrowNavigation(textCellRenderer.provideEditor!, track);
+  const numberEditor = withArrowNavigation(numberCellRenderer.provideEditor!, track);
+  return cell => cell.kind === GridCellKind.Text ? textEditor(cell) : cell.kind === GridCellKind.Number ? numberEditor(cell) : undefined;
+}
+export const arrowKeyEditor = makeArrowKeyEditor();

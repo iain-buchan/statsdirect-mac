@@ -92,7 +92,7 @@ extension Viewer {
             if let include = body["includeSource"] as? Bool { doc.includeSourceColumns = include }
             if let placement = body["placement"] as? String { doc.outputPlacement = placement }
         case "refresh": refreshOperationSource(doc)
-        case "pickGroupRanges": beginGroupRangePick(doc, body)
+        case "pickWorksheetRanges": beginWorksheetRangePick(doc, body)
         case "selectionHelp": openHelp(root.appendingPathComponent("Help/workbook/selecting_data.htm"), title: "Selecting data")
         case "columns": fetchOperationColumns(doc, body)
         case "keepResult": keepResult(doc, id: body["id"] as? String)
@@ -155,7 +155,7 @@ extension Viewer {
         }
     }
     func startOperation(_ doc: Document) {
-        dismissGroupRangePicker(for: doc)
+        dismissWorksheetRangePicker(for: doc)
         guard let operation = doc.operationName, analysisCatalog[operation]?["unavailable"] == nil else { return }
         guard doc.analysisJobID == nil else { return }
         // A completed run stays open in the engine for follow-ons; a rerun replaces it.
@@ -243,71 +243,105 @@ extension Viewer {
         }
         guard let source = documents.first(where: { $0.id == (doc.operationSourceID ?? analysisSourceID) }), source.kind == "grid" else { doc.operationSnapshotSourceID = nil; operationScript(doc, "setSource", NSNull()); completion?(); return }
         doc.operationSnapshotSourceID = source.id
+        guard !source.gridUnavailable else {
+            doc.operationSourceSnapshot = nil
+            operationScript(doc, "setSource", NSNull())
+            operationError(doc, "The source worksheet stopped. Reopen the workbook and start the analysis again to use its cells.")
+            completion?()
+            return
+        }
         let script = "window.statsDirectGrid?.analysisSource()"
         source.web.evaluateJavaScript(script) { snapshot, error in
             guard self.documents.contains(where: { $0 === doc }) else { return }
+            if source.gridUnavailable || !self.documents.contains(where: { $0 === source }) {
+                doc.operationSourceSnapshot = nil
+                self.operationScript(doc, "setSource", NSNull())
+                self.operationError(doc, "The source worksheet is no longer available.")
+                completion?()
+                return
+            }
             if let snapshot=snapshot as? [String:Any], error == nil { doc.operationSourceSnapshot=snapshot; self.operationScript(doc, "setSource", snapshot) }
             else { self.operationError(doc, "The worksheet is still loading. Use Refresh worksheet when it is ready.") }
             completion?()
         }
     }
-    func beginGroupRangePick(_ form: Document, _ body: [String: Any]) {
-        guard let token = body["token"] as? String, let job = form.analysisJobID,
+    func beginWorksheetRangePick(_ form: Document, _ body: [String: Any]) {
+        guard active === form, window.attachedSheet == nil, NSApp.modalWindow == nil,
+              let token = body["token"] as? String, let job = form.analysisJobID,
               let steps = body["steps"] as? [[String: Any]], (1...3).contains(steps.count) else { return }
         guard let grid = documents.first(where: { $0.id == form.operationSnapshotSourceID && $0.kind == "grid" }),
               !grid.gridUnavailable else {
-            operationScript(form, "groupRangesPicked", ["token": token, "error": "The worksheet is no longer available."])
+            operationScript(form, "worksheetRangesPicked", ["token": token, "error": "The worksheet is no longer available."])
             return
         }
-        if let previous = grid.groupRangePick, previous.formID != form.id {
-            operationScript(form, "groupRangesPicked", ["token": token, "error": "Finish selecting ranges for the other analysis first."])
+        if let previous = grid.worksheetRangePick, previous.formID != form.id {
+            operationScript(form, "worksheetRangesPicked", ["token": token, "error": "Finish selecting ranges for the other analysis first."])
             return
         }
-        grid.groupRangePick = (form.id, job, token)
-        grid.web.callAsyncJavaScript("return window.statsDirectGrid.startGroupRangePick(request)",
-                                    arguments: ["request": ["token": token, "steps": steps]], in: nil, in: .page) { result in
-            guard grid.groupRangePick?.token == token else { return }
+        let selectionOnly = body["selectionOnly"] as? Bool == true
+        let request: [String: Any] = ["token": token, "steps": steps, "selectionOnly": selectionOnly,
+                                      "allowsAreas": body["allowsAreas"] as? Bool == true, "minimum": body["minimum"] as? Int ?? 1]
+        grid.worksheetRangePick = (form.id, job, token, selectionOnly && body["fieldOnly"] as? Bool != true)
+        grid.web.callAsyncJavaScript("return window.statsDirectGrid.startWorksheetRangePick(request)",
+                                    arguments: ["request": request], in: nil, in: .page) { result in
+            guard grid.worksheetRangePick?.token == token else { return }
+            guard self.active === form, form.analysisJobID == job else { self.dismissWorksheetRangePicker(for: form); return }
             switch result {
             case .success:
                 self.tabs.selectTabViewItem(grid.item)
                 self.window.makeFirstResponder(grid.web)
             case .failure:
-                grid.groupRangePick = nil
-                self.operationScript(form, "groupRangesPicked", ["token": token, "error": "The worksheet could not open the range picker."])
+                grid.worksheetRangePick = nil
+                self.operationScript(form, "worksheetRangesPicked", ["token": token, "error": "The worksheet could not open the range picker."])
             }
         }
     }
-    func finishGroupRangePick(_ grid: Document, _ body: [String: Any]) {
-        guard let pick = grid.groupRangePick, (body["token"] as? String) == pick.token else { return }
-        grid.groupRangePick = nil
+    func finishWorksheetRangePick(_ grid: Document, _ body: [String: Any]) {
+        guard let pick = grid.worksheetRangePick, (body["token"] as? String) == pick.token else { return }
+        grid.worksheetRangePick = nil
         guard let form = documents.first(where: { $0.id == pick.formID && $0.analysisJobID == pick.jobID }),
               form.operationSnapshotSourceID == grid.id, !form.analysisCancelled else { return }
         var reply: [String: Any] = ["token": pick.token]
+        guard active === grid else { operationScript(form, "worksheetRangesPicked", reply); return }
         if let ranges = body["ranges"] as? [[String: Any]] { reply["ranges"] = ranges }
+        if let source = body["source"] as? [String: Any] {
+            if pick.updatesFormSource {
+                form.operationSourceSnapshot = source
+                operationScript(form, "setSource", source)
+            } else { reply["source"] = source }
+        }
+        form.returningFromRangePick = true
         tabs.selectTabViewItem(form.item)
+        form.returningFromRangePick = false
         window.makeFirstResponder(form.web)
-        operationScript(form, "groupRangesPicked", reply)
+        operationScript(form, "worksheetRangesPicked", reply)
     }
-    func dismissGroupRangePicker(for form: Document) {
-        for grid in documents where grid.groupRangePick?.formID == form.id {
-            guard let pick = grid.groupRangePick else { continue }
-            grid.groupRangePick = nil
-            grid.web.callAsyncJavaScript("window.statsDirectGrid?.endGroupRangePick(token)", arguments: ["token": pick.token],
+    func dismissWorksheetRangePicker(for form: Document) {
+        for grid in documents where grid.worksheetRangePick?.formID == form.id {
+            guard let pick = grid.worksheetRangePick else { continue }
+            grid.worksheetRangePick = nil
+            grid.web.callAsyncJavaScript("window.statsDirectGrid?.endWorksheetRangePick(token)", arguments: ["token": pick.token],
                                          in: nil, in: .page, completionHandler: nil)
+            operationScript(form, "worksheetRangesPicked", ["token": pick.token])
         }
     }
     // A form reads the worksheet columns it needs when a step is submitted (Grid/analysis-source.mjs).
     func fetchOperationColumns(_ doc: Document, _ body: [String: Any]) {
         guard let token = body["token"] else { return }
-        let sourceID = body["slices"] == nil && body["groupRanges"] == nil ? (doc.operationSourceID ?? analysisSourceID) : doc.operationSnapshotSourceID
+        let explicitRange = body["slices"] != nil || body["groupRanges"] != nil || body["revision"] != nil
+        let sourceID = explicitRange ? doc.operationSnapshotSourceID : (doc.operationSourceID ?? analysisSourceID)
         guard let source = documents.first(where: { $0.id == sourceID }), source.kind == "grid" else {
             operationScript(doc, "columnData", ["token": token, "error": "The worksheet is no longer open. Use Refresh worksheet to choose another."]); return
         }
+        let stopped = "The source worksheet stopped. Reopen the workbook and start the analysis again to use its cells."
+        guard !source.gridUnavailable else { operationScript(doc, "columnData", ["token": token, "error": stopped]); return }
         var request = body; request["action"] = nil; request["token"] = nil
         guard let data = try? JSONSerialization.data(withJSONObject: request) else { return }
         source.web.evaluateJavaScript("window.statsDirectGrid.columnValues(\(String(decoding: data, as: UTF8.self)))") { value, error in
             guard self.documents.contains(where: { $0 === doc }) else { return }
-            if let error { self.operationScript(doc, "columnData", ["token": token, "error": self.javaScriptMessage(error)]) }
+            if source.gridUnavailable { self.operationScript(doc, "columnData", ["token": token, "error": stopped]) }
+            else if !self.documents.contains(where: { $0 === source }) { self.operationScript(doc, "columnData", ["token": token, "error": "The source worksheet is no longer open."]) }
+            else if let error { self.operationScript(doc, "columnData", ["token": token, "error": self.javaScriptMessage(error)]) }
             else if var result = value as? [String: Any] { result["token"] = token; self.operationScript(doc, "columnData", result) }
             else { self.operationScript(doc, "columnData", ["token": token, "error": "The worksheet is still loading. Use Refresh worksheet when it is ready."]) }
         }

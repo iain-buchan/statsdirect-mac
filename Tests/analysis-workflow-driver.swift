@@ -5,10 +5,15 @@ import PDFKit
 @MainActor
 private final class WorksheetMenuProbe: NSObject {
     var menu: NSMenu?
+    private var tracking: NSMenu?
     @objc func opened(_ notification: Notification) {
         guard let menu = notification.object as? NSMenu, menu.title == "Worksheet" else { return }
-        self.menu = menu
+        tracking = menu
         DispatchQueue.main.async { menu.cancelTracking() }
+    }
+    @objc func closed(_ notification: Notification) {
+        guard let ended = notification.object as? NSMenu, ended === tracking else { return }
+        menu = ended; tracking = nil
     }
 }
 
@@ -17,10 +22,10 @@ private final class WorksheetMenuProbe: NSObject {
         guard ok else { throw NSError(domain: "AnalysisWorkflow", code: 1, userInfo: [NSLocalizedDescriptionKey: text]) }
         print("PASS: " + text); fflush(stdout)
     }
-    @MainActor static func wait(_ condition: () async throws -> Bool) async throws {
+    @MainActor static func wait(file: StaticString = #fileID, line: UInt = #line, _ condition: () async throws -> Bool) async throws {
         let end = Date().addingTimeInterval(30)
         while Date() < end { if try await condition() { return }; try await Task.sleep(nanoseconds: 100_000_000) }
-        throw NSError(domain: "AnalysisWorkflow", code: 2, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for analysis form"])
+        throw NSError(domain: "AnalysisWorkflow", code: 2, userInfo: [NSLocalizedDescriptionKey: "Timed out at \(file):\(line) waiting for the analysis workflow"])
     }
     @MainActor static func js(_ doc: Document, _ script: String) async throws -> Any? { try await doc.web.evaluateJavaScript(script) }
     @MainActor static func yes(_ doc: Document, _ script: String) async throws -> Bool { try await js(doc, script) as? Bool == true }
@@ -40,12 +45,19 @@ private final class WorksheetMenuProbe: NSObject {
             Task { @MainActor in
                 do {
                     if CommandLine.arguments.contains("--worksheet-context-only") { try await worksheetContext(viewer) }
+                    else if CommandLine.arguments.contains("--worksheet-save-only") { try await worksheetEditSafety(viewer) }
+                    else if CommandLine.arguments.contains("--worksheet-picker-only") { try await worksheetRangePicking(viewer) }
+                    else if CommandLine.arguments.contains("--worksheet-ux-only") {
+                        try await worksheetContext(viewer); try await worksheetEditSafety(viewer); try await worksheetRangePicking(viewer)
+                    }
                     else if CommandLine.arguments.contains("--worksheet-repeat-only") { try await worksheetRepeat(viewer) }
                     else if CommandLine.arguments.contains("--worksheet-writeback-only") { try await worksheetWriteback(viewer); try await worksheetApplyFunction(viewer) }
                     else if CommandLine.arguments.contains("--worksheet-transform-only") { try await worksheetApplyFunction(viewer) }
                     else {
                         try await run(viewer)
                         try await worksheetContext(viewer)
+                        try await worksheetEditSafety(viewer)
+                        try await worksheetRangePicking(viewer)
                         try await worksheetRepeat(viewer)
                         try await worksheetWriteback(viewer)
                         try await worksheetApplyFunction(viewer)
@@ -76,6 +88,10 @@ private final class WorksheetMenuProbe: NSObject {
             return try await yes(grid, "window.statsDirectGrid?.tutorInfo().sheets.some(s=>s.name==='Parametric')===true")
         }
         let grid = viewer.active!
+        let clipboard = NSPasteboard.withUniqueName()
+        let originalClipboard = viewer.worksheetPasteboard
+        viewer.worksheetPasteboard = clipboard
+        defer { viewer.worksheetPasteboard = originalClipboard; clipboard.releaseGlobally() }
         viewer.window.makeKeyAndOrderFront(nil)
         viewer.window.contentView?.layoutSubtreeIfNeeded()
         _ = try await js(grid, "document.querySelector('[role=tablist] [role=tab]').click();true")
@@ -83,6 +99,7 @@ private final class WorksheetMenuProbe: NSObject {
         let probe = WorksheetMenuProbe()
         let center = NotificationCenter.default
         center.addObserver(probe, selector: #selector(WorksheetMenuProbe.opened(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
+        center.addObserver(probe, selector: #selector(WorksheetMenuProbe.closed(_:)), name: NSMenu.didEndTrackingNotification, object: nil)
         defer { center.removeObserver(probe) }
 
         func selectForMenu(_ selection: [String: Any]) async throws {
@@ -103,20 +120,26 @@ private final class WorksheetMenuProbe: NSObject {
             """, arguments: ["selection": selection], in: nil, contentWorld: .page)
         }
 
-        func rightClick(selectImmediately selection: [String: Any]? = nil) async throws {
+        func rightClick(selectImmediately selection: [String: Any]? = nil, x: Int = 48 + 75, y: Int = 36 + 14) async throws {
             probe.menu = nil
             _ = try await grid.web.callAsyncJavaScript("""
             const canvas = document.querySelector('.canvas canvas');
             const box = canvas.getBoundingClientRect();
-            const x = box.left + 48 + 75, y = box.top + 36 + 14;
-            const target = document.elementFromPoint(x, y);
+            const clientX = box.left + x, clientY = box.top + y;
+            const target = document.elementFromPoint(clientX, clientY);
             if (!target) throw new Error('Worksheet cell is outside the view');
             if (selection) statsDirectGrid.selectCells(selection);
-            target.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true,button:2,clientX:x,clientY:y}));
+            target.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true,button:2,clientX,clientY}));
             return true;
-            """, arguments: ["selection": selection.map { $0 as Any } ?? NSNull()], in: nil, contentWorld: .page)
+            """, arguments: ["selection": selection.map { $0 as Any } ?? NSNull(), "x": x, "y": y], in: nil, contentWorld: .page)
             try await wait { probe.menu != nil }
         }
+        try await rightClick(y: 18)
+        _ = try checkWorksheetMenu(probe.menu)
+        try check(try await yes(grid,"statsDirectGrid.worksheetAISelection().columns.join(',')==='0'"), "a secondary click on the column heading targets the entire column")
+        try await rightClick(x: 20, y: 36 + 29 + 14)
+        _ = try checkWorksheetMenu(probe.menu)
+        try check(try await yes(grid,"(()=>{const s=statsDirectGrid.worksheetAISelection();return s.rowCount===1 && s.firstRow===1 && !s.range;})()"), "a secondary click on row number 2 targets just that row")
         let twoByTwo = ["x": 0, "y": 0, "width": 2, "height": 2]
         let hasTwoByTwo = """
         (() => {
@@ -134,17 +157,72 @@ private final class WorksheetMenuProbe: NSObject {
         let token = (menu.items.first?.representedObject as? [String: String])?["token"]
         try check(token != nil,"worksheet clipboard menu acts on the right-click selection")
         let originalSheets = try await js(grid,"JSON.stringify(statsDirectGrid.tutorInfo().sheets.map(s=>s.name))") as? String
-        _ = try await grid.web.callAsyncJavaScript("""
-        statsDirectGrid.gridContextCommand(token,'paste','context reload canary');
-        window.worksheetReloadProbe=true;
-        return true;
-        """,arguments:["token":token!],in:nil,contentWorld:.page)
+        func perform(_ title: String, from menu: NSMenu) throws {
+            guard let item = menu.item(withTitle: title), item.isEnabled, let action = item.action,
+                  NSApp.sendAction(action, to:item.target, from:item) else {
+                throw NSError(domain:"WorksheetMenu",code:1,userInfo:[NSLocalizedDescriptionKey:"Could not invoke "+title])
+            }
+        }
+        let expectedCopy = try await js(grid, "statsDirectGrid.copyText()") as! String
+        try perform("Copy", from:menu)
+        try await wait { clipboard.string(forType:.string) == expectedCopy }
+        try check(expectedCopy.contains("\t") && expectedCopy.contains("\n"), "the native Copy command puts the entire two-by-two selection on a private pasteboard")
+        probe.menu = nil
+        viewer.window.makeFirstResponder(grid.web)
+        _ = try await js(grid, "document.querySelector('.canvas canvas').focus();true")
+        let handled = try await yes(grid, "!document.querySelector('.canvas canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}))")
+        try check(handled,"the focused worksheet handles Shift-F10")
+        try await wait { probe.menu != nil }
+        let keyboardMenu = try checkWorksheetMenu(probe.menu)
+        try await selectForMenu(["x":2,"y":4,"width":1,"height":1])
+        try perform("Clear Contents", from:keyboardMenu)
+        try await wait { try await yes(grid, "document.querySelector('footer [role=status]').textContent.includes('selection changed')") }
+        try await selectForMenu(twoByTwo)
+        try check(try await js(grid,"statsDirectGrid.copyText()") as? String == expectedCopy, "an expired keyboard menu explains the changed selection and leaves the original cells intact")
+
+        // Route a native mouse event to this test window only. The recorded DOM event must be trusted.
+        func nativeClick(down: NSEvent.EventType, up: NSEvent.EventType, flags: NSEvent.ModifierFlags = []) async throws -> NSMenu {
+            probe.menu = nil
+            let point = try await js(grid,"window.trustedWorksheetMenu=false; document.addEventListener('contextmenu',e=>{window.trustedWorksheetMenu=e.isTrusted},{once:true,capture:true}); (()=>{const r=document.querySelector('.canvas canvas').getBoundingClientRect();return [r.left+123,r.top+50]})()") as! [Double]
+            let web = grid.web
+            let location = web.convert(NSPoint(x:point[0],y:web.isFlipped ? point[1] : web.bounds.height-point[1]),to:nil)
+            for type in [down,up] {
+                guard let event = NSEvent.mouseEvent(with:type, location:location, modifierFlags:flags, timestamp:ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber:viewer.window.windowNumber, context:nil, eventNumber:0, clickCount:1,
+                                                     pressure:type == down ? 1 : 0) else {
+                    throw NSError(domain:"WorksheetMenu",code:2,userInfo:[NSLocalizedDescriptionKey:"Could not create a native mouse event"])
+                }
+                viewer.window.sendEvent(event)
+            }
+            try await wait { probe.menu != nil }
+            return try checkWorksheetMenu(probe.menu)
+        }
+        let nativeMenu = try await nativeClick(down:.rightMouseDown,up:.rightMouseUp)
+        try check(try await yes(grid,"window.trustedWorksheetMenu && "+hasTwoByTwo), "an AppKit secondary click opens the editing menu and preserves the highlighted cells")
+        try perform("Cut", from:nativeMenu)
+        try await wait { try await js(grid,"statsDirectGrid.copyText()") as? String == "\t\n\t" }
+        try check(clipboard.string(forType:.string)==expectedCopy, "native Cut copies every cell before clearing the selection")
+        _ = try await js(grid,"statsDirectGrid.undo();true")
+        try await wait { try await js(grid,"statsDirectGrid.copyText()") as? String == expectedCopy }
+        _ = clipboard.setString("context reload canary",forType:.string)
+        let controlMenu = try await nativeClick(down:.leftMouseDown,up:.leftMouseUp,flags:.control)
+        try check(try await yes(grid,"window.trustedWorksheetMenu && "+hasTwoByTwo), "Control-click opens the native editing menu on the highlighted cells")
+        try perform("Paste",from:controlMenu)
+        try await wait { try await yes(grid,"statsDirectGrid.columnValues({columns:[0],first:1,last:1}).columns[0].values[0]==='context reload canary'") }
+        _ = try await nativeClick(down:.leftMouseDown,up:.leftMouseUp,flags:.control)
+        try check(try await yes(grid,"window.trustedWorksheetMenu && !document.querySelector('#portal textarea, #portal input') && "+hasTwoByTwo),
+                  "repeated Control-click reopens the worksheet menu and keeps the cell editor closed")
+        _ = try await js(grid,"window.worksheetReloadProbe=true")
         try check(try await yes(grid,"statsDirectGrid.columnValues({columns:[0],first:1,last:1}).columns[0].values[0]==='context reload canary'"),"worksheet Paste changes the selected Example workbook cell before reload")
         grid.web.reload()
         try await Task.sleep(nanoseconds: 500_000_000)
         let afterSheets = try await js(grid,"JSON.stringify(statsDirectGrid.tutorInfo().sheets.map(s=>s.name))") as? String
         try check(afterSheets == originalSheets && originalSheets != nil,"worksheet reload retains the Example workbook sheets")
         try check(try await yes(grid,"window.worksheetReloadProbe===true&&statsDirectGrid.columnValues({columns:[0],first:1,last:1}).columns[0].values[0]==='context reload canary'"),"worksheet reload preserves the web view and the unsaved edit")
+        _ = try await js(grid,"location.assign('about:blank');setTimeout(()=>{window.afterWorksheetNavigation=true},150);true")
+        try await wait { try await yes(grid,"window.afterWorksheetNavigation===true && window.worksheetReloadProbe===true") }
+        try check(try await yes(grid,"statsDirectGrid.columnValues({columns:[0],first:1,last:1}).columns[0].values[0]==='context reload canary'"),
+                  "main-frame navigation also preserves unsaved cells")
 
         try await selectForMenu(["x": 0, "y": 0, "width": 1, "height": 1,
                                  "stack": [["x": 1, "y": 2, "width": 1, "height": 1]]])
@@ -160,16 +238,75 @@ private final class WorksheetMenuProbe: NSObject {
         let target = directory.appendingPathComponent("Existing.xlsx")
         let saved = Data("test output must be preserved".utf8)
         try saved.write(to: target)
-        viewer.webViewWebContentProcessDidTerminate(grid.web)
+        viewer.openAnalysisOperation("TPaired",label:"Paired Student t test",sourceID:grid.id)
+        let waitingForm = viewer.active!
+        defer { viewer.remove(waitingForm) }
+        try await wait { waitingForm.operationSnapshotSourceID == grid.id && waitingForm.operationSourceSnapshot != nil }
+        viewer.tabs.selectTabViewItem(grid.item)
+        _ = try await js(grid,"statsDirectGrid.excelSnapshot=()=>new Promise(resolve=>{window.finishInterruptedExport=resolve});true")
+        viewer.saveExcel(grid,to:target)
+        try await wait { try await yes(grid,"typeof window.finishInterruptedExport==='function'") }
+        // WebKit owns this PID and provides it directly on its test window. Never select a process by name.
+        let selector = NSSelectorFromString("_webProcessIdentifier")
+        if grid.web.responds(to: selector), let pid = grid.web.value(forKey:"_webProcessIdentifier") as? NSNumber, pid.int32Value > 1 {
+            try check(kill(pid.int32Value,SIGKILL)==0, "terminated this test worksheet's WebKit renderer using its own PID")
+            try await wait { grid.gridUnavailable }
+        } else {
+            print("SKIP: WebKit did not expose its renderer PID; exercising the termination delegate")
+            viewer.webViewWebContentProcessDidTerminate(grid.web)
+            _ = try await js(grid,"window.finishInterruptedExport({});true")
+        }
         try check(grid.gridUnavailable && grid.item.view !== grid.web, "terminated worksheet shows an unavailable notice instead of an empty grid")
+        try await wait { !grid.fileBusy }
+        try await wait { viewer.window.attachedSheet == nil }
+        try check((try? Data(contentsOf: target)) == saved, "a save already in progress leaves the previous file intact when the renderer stops")
+        let staged = directory.appendingPathComponent("Interrupted.sdcol")
+        try Data([1,2,3]).write(to:staged)
+        let id = SnapshotStore.shared.register(staged)
+        try check(viewer.discardUnavailableWorksheetSave(grid,snapshot:["id":id]) && SnapshotStore.shared.file(for:id) == nil && !FileManager.default.fileExists(atPath:staged.path),
+                  "a snapshot that arrives after termination is released without writing the destination")
+        try await wait { try await yes(waitingForm,"document.body.innerText.includes('The source worksheet stopped')") }
+        try check(waitingForm.operationSourceSnapshot == nil,"an analysis waiting for the stopped worksheet invalidates its input and tells the user")
         viewer.saveExcel(grid, to: target)
         try check(!grid.fileBusy && (try? Data(contentsOf: target)) == saved, "Save cannot overwrite an existing file after a worksheet termination")
-        viewer.openExampleWorkbook()
+        let recover = grid.item.view?.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Reopen Saved Workbook" }
+        try check(recover != nil, "the stopped worksheet offers its saved workbook in place")
+        recover?.performClick(nil)
         try await wait {
             guard let reopened = viewer.active, reopened !== grid, reopened.kind == "grid", reopened.pendingWorkbook == nil else { return false }
             return try await yes(reopened, "window.statsDirectGrid?.tutorInfo().sheets.some(s=>s.name==='Parametric')===true")
         }
-        try check(viewer.active?.gridUnavailable == false, "opening the Example workbook again loads its original sheets")
+        try check(viewer.active?.gridUnavailable == false && viewer.active?.distributedExampleSheetNames == nil, "reopening loads the original sheets without granting worksheet sharing")
+        let formulas = viewer.newDocument(kind:"grid",title:"Formula clipboard",url:viewer.root.appendingPathComponent("Grid/index.html"))
+        defer { viewer.remove(formulas) }
+        try await wait { try await yes(formulas,"!!window.statsDirectGrid") }
+        _ = try await js(formulas,"statsDirectGrid.applyWorkbook({name:'Formula',formulaCount:1,sheets:[{name:'Data',headerRow:false,rows:100,columns:3,cells:[{col:0,row:0,kind:'number',text:'2',formula:'1+1'}]}]});true")
+        try await wait { try await yes(formulas,"statsDirectGrid.analysisSource().name==='Formula / Data'") }
+        func keyboardMenuAt(_ col: Int) async throws -> NSMenu {
+            probe.menu=nil
+            _ = try await js(formulas,"statsDirectGrid.selectCells({x:\(col),y:0,width:1,height:1});true")
+            try await wait { try await yes(formulas,"document.querySelector('.formula label').textContent==='" + (col == 0 ? "A1" : "B1") + "'") }
+            _ = try await js(formulas,"document.querySelector('.canvas canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true,cancelable:true}));true")
+            try await wait { probe.menu != nil }
+            return try checkWorksheetMenu(probe.menu)
+        }
+        let locked = try await keyboardMenuAt(0)
+        try check(locked.item(withTitle:"Copy")?.isEnabled == true && ["Cut","Paste","Clear Contents"].allSatisfy { locked.item(withTitle:$0)?.isEnabled == false },
+                  "a formula cell can be copied, with actions that change it disabled")
+        clipboard.clearContents()
+        _ = clipboard.setData(Data([1]),forType:.png)
+        let imageOnly = try await keyboardMenuAt(1)
+        try check(imageOnly.item(withTitle:"Paste")?.isEnabled == false, "the worksheet menu disables Paste for an image-only clipboard")
+        // WebKit can return a read error just before notifying its delegate of a
+        // renderer exit. Exercise that order for the legacy XLS exporter too.
+        let legacy = directory.appendingPathComponent("Existing.xls")
+        try saved.write(to: legacy)
+        _ = try await js(formulas, "statsDirectGrid.excelSnapshot=async()=>{throw new Error('interrupted test read')};true")
+        viewer.exportLegacyExcel(formulas, to: legacy)
+        try await wait { formulas.gridReadErrorPanel?.sheetParent === viewer.window && !formulas.fileBusy }
+        viewer.webViewWebContentProcessDidTerminate(formulas.web)
+        try await wait { viewer.window.attachedSheet == nil && formulas.gridUnavailable }
+        try check(try Data(contentsOf:legacy) == saved, "an interrupted legacy Excel export keeps the previous file and leaves recovery available")
     }
 
     @MainActor static func checkWorksheetMenu(_ menu: NSMenu?) throws -> NSMenu {

@@ -3,14 +3,14 @@ import {groupHeadingMode, groupRangeRoles, rangeAddress} from './grouped-ranges.
 import {sliceData, sliceHeading, sliceHeadingChoices} from './operation-data.mjs';
 
 export function GroupRangeFields({prompt, ranges, change, pick}:{
-  prompt:any, ranges:any[], change:(values:any[])=>void, pick:(index?:number)=>void
+  prompt:any, ranges:any[], change:(values:any[])=>void, pick:(button:HTMLElement,index?:number)=>void
 }) {
   const roles=groupRangeRoles(prompt);
   function update(index:number, fields:object) {
     change(ranges.map((range,i)=>i===index?{...range,...fields}:range));
   }
   return <div className="worksheet-slices">
-    <button type="button" onClick={()=>pick()}>Select ranges in worksheet…</button>
+    <button type="button" onClick={e=>pick(e.currentTarget)}>Select ranges in worksheet…</button>
     {ranges.map((r,i)=>{
       const mode=groupHeadingMode(r.role), heading=sliceHeading(r,mode,r.heading);
       const labels:Record<string,string>={
@@ -29,7 +29,7 @@ export function GroupRangeFields({prompt, ranges, change, pick}:{
           {options.map(key=><option key={key} value={key}>{labels[key]}</option>)}
         </select></label>}
         <span>{sliceData(r,heading).count} data rows</span>
-        {r.role&&<button type="button" aria-label={'Change '+rangeAddress(r)} onClick={()=>pick(i)}>Change range…</button>}
+        {r.role&&<button type="button" aria-label={'Change '+rangeAddress(r)} onClick={e=>pick(e.currentTarget,i)}>Change range…</button>}
         <button type="button" aria-label={'Remove '+rangeAddress(r)} onClick={()=>change(ranges.filter((_,j)=>i!==j))}>Remove</button>
       </fieldset>;
     })}

@@ -27,7 +27,7 @@ export function columnEnd(store, c) {
   return end;
 }
 
-export function analysisMetadata(workbook, sheetIndex, selection) {
+export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker = false) {
   const sheet = workbook.sheets[sheetIndex], store = sheet.store;
   const firstRow = store.headerRow ? 2 : 1;
   const {areas, rowCount, selectionConflict, revision} = selection;
@@ -51,6 +51,7 @@ export function analysisMetadata(workbook, sheetIndex, selection) {
     rows: Math.max(firstRow, store.usedRows(), columnEnds.reduce((a, b) => Math.max(a, b), 0), chosen.range?.last ?? 0),
     formulasStale: store.formulasStale,
     columnEnds,
+    ...(forRangePicker ? {pickedRevision: revision} : {}),
     width: used.length ? used[used.length - 1] + 1 : 0,
     ...(incompatible ? {selectionError: 'Select worksheet cells or columns for this analysis. Use one kind of selection.'} : {}),
     ...(slices ? {
@@ -61,7 +62,7 @@ export function analysisMetadata(workbook, sheetIndex, selection) {
     ...chosen
   };
   // Only small highlighted rectangles travel with the metadata of every analysis form.
-  if (chosen.range && chosen.selection.length) {
+  if (!forRangePicker && chosen.range && chosen.selection.length) {
     const rows = chosen.range.last - chosen.range.first + 1;
     if (rows * chosen.selection.length > INLINE_SCREEN_CELLS) source.screenDeferred = true;
     else {
@@ -223,6 +224,7 @@ export function columnValues(workbook, sheetIndex, request) {
   if (request?.groupRanges) return readGroupedRanges(workbook,request);
   if (Array.isArray(request?.slices)) return readSlices(workbook, sheetIndex, request);
   const sheet = requestedSheet(workbook, sheetIndex, request), store = sheet.store;
+  if (request.revision) requireWorksheetRevision(workbook, store, request.revision);
   const columns = request?.columns, first = request?.first, last = request?.last;
   // blankBeyond: a column beyond the sheet's width is read as blank cells rather than refused (the reader looking for a column that
   // moved along the sheet reads a band either side of its recorded place, which may run past the sheet)

@@ -1,0 +1,293 @@
+import Cocoa
+import WebKit
+
+extension AnalysisWorkflowTests {
+    @MainActor static func worksheetEditSafety(_ viewer: Viewer) async throws {
+        let grid = viewer.newDocument(kind: "grid", title: "Edit fixture", url: viewer.root.appendingPathComponent("Grid/index.html"))
+        defer { if viewer.documents.contains(where: { $0 === grid }) { viewer.remove(grid) } }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await wait { try await yes(grid, "!!window.statsDirectGrid") }
+        _ = try await js(grid, "statsDirectGrid.selectCells({x:1,y:2,width:1,height:1});true")
+        try await wait { try await yes(grid, "document.querySelector('.formula label').textContent==='B3'") }
+        func type(_ value: String) async throws {
+            _ = try await grid.web.callAsyncJavaScript("""
+            const field=document.querySelector('#cellValue');
+            field.focus();
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,value);
+            field.dispatchEvent(new InputEvent('input',{bubbles:true,data:value}));return true;
+            """,arguments:["value":value],in:nil,contentWorld:.page)
+            try await wait { grid.gridValuePending }
+        }
+        func button(_ title: String, in view: NSView?) -> NSButton? {
+            if let b = view as? NSButton, b.title == title { return b }
+            for child in view?.subviews ?? [] { if let b = button(title,in:child) { return b } }
+            return nil
+        }
+        let hasChangeAlert = { button("Discard Changes",in:viewer.window.attachedSheet?.contentView) != nil }
+        try await type("first draft")
+        viewer.closeDocument(grid)
+        try await wait { hasChangeAlert() }
+        let sheet = viewer.window.attachedSheet!
+        try check(sheet.defaultButtonCell?.title == "Save…" && button("Discard Changes",in:sheet.contentView)?.hasDestructiveAction == true,
+                  "the default action on a dirty worksheet is Save and discard is marked destructive")
+        button("Cancel",in:sheet.contentView)?.performClick(nil)
+        try await wait { viewer.window.attachedSheet == nil && grid.gridDirty }
+        try check(try await yes(grid,"statsDirectGrid.csvData().includes('first draft')"), "cancelling Close retains the edit that was still in the value field")
+        viewer.closeDocument(grid)
+        try await wait { hasChangeAlert() }
+        button("Save…",in:viewer.window.attachedSheet?.contentView)?.performClick(nil)
+        try await wait { viewer.window.attachedSheet is NSSavePanel }
+        (viewer.window.attachedSheet as? NSSavePanel)?.cancel(nil)
+        try await wait { viewer.window.attachedSheet == nil }
+        try check(viewer.documents.contains(where: { $0 === grid }) && grid.gridDirty, "cancelling the Save panel keeps the dirty worksheet open")
+        try await type("B3 export café")
+        let target = folder.appendingPathComponent("Typed values.xlsx")
+        var saved = false
+        viewer.saveExcel(grid,to:target) { saved = true }
+        try await wait { saved && !grid.fileBusy && !grid.gridDirty }
+        try check(try Data(contentsOf:target).prefix(2) == Data([0x50,0x4b]), "Excel Save captures a pending cell edit and writes a real XLSX")
+        let delayed = folder.appendingPathComponent("Snapshot before next edit.xlsx")
+        _ = try await js(grid,"""
+        const snapshot=statsDirectGrid.excelSnapshot;
+        statsDirectGrid.excelSnapshot=async (...args)=>{
+          statsDirectGrid.excelSnapshot=snapshot;
+          const captured=await snapshot(...args);
+          await new Promise(resolve=>{window.releaseWorksheetSave=resolve;});
+          return captured;
+        };true
+        """)
+        saved = false
+        viewer.saveExcel(grid,to:delayed) { viewer.closeSavedWorksheet(grid); saved = true }
+        try await wait { try await yes(grid,"typeof window.releaseWorksheetSave==='function'") }
+        _ = try await js(grid,"statsDirectGrid.setCellText({col:1,row:2,text:'next edit'});true")
+        try await wait { grid.gridDirty }
+        _ = try await js(grid,"window.releaseWorksheetSave();true")
+        try await wait { saved && !grid.fileBusy }
+        try check(grid.gridDirty && viewer.documents.contains(where: { $0 === grid }),
+                  "a completed save cannot clear a later edit or close the worksheet containing it")
+        let throughClose = folder.appendingPathComponent("Snapshot before next edit-edited.xlsx")
+        viewer.closeDocument(grid)
+        try await wait { hasChangeAlert() }
+        button("Save…",in:viewer.window.attachedSheet?.contentView)?.performClick(nil)
+        try await wait { viewer.window.attachedSheet is NSSavePanel }
+        let panel = viewer.window.attachedSheet as! NSSavePanel
+        try await wait {
+            panel.directoryURL?.resolvingSymlinksInPath().standardizedFileURL.path == folder.resolvingSymlinksInPath().standardizedFileURL.path &&
+            [throughClose.lastPathComponent,throughClose.deletingPathExtension().lastPathComponent].contains(panel.nameFieldStringValue)
+        }
+        try check(true,"the system Save panel starts in the user's workbook folder with a fresh filename")
+        if CommandLine.arguments.contains("--exercise-save-panel") {
+            print("READY: confirm this test app's Save panel for \(throughClose.path)"); fflush(stdout)
+        } else {
+            // Only the desktop walkthrough presses the system-owned Save button.
+            panel.cancel(nil)
+            try await wait { viewer.window.attachedSheet == nil && grid.gridDirty }
+            viewer.saveExcel(grid,to:throughClose) { viewer.closeSavedWorksheet(grid) }
+        }
+        try await wait { !viewer.documents.contains(where: { $0 === grid }) }
+        try check(FileManager.default.fileExists(atPath:throughClose.path), "the successful save writes the chosen file before closing the worksheet")
+        viewer.openDocumentURLs([target])
+        try await wait {
+            guard let next = viewer.active, next.openedFileURL == target, next.pendingWorkbook == nil else { return false }
+            return try await yes(next, "window.statsDirectGrid?.columnValues({columns:[1],first:3,last:3}).columns[0].values[0]==='B3 export café'")
+        }
+        try check(viewer.active?.gridDirty == false, "reopening the saved file restores the exact typed value at B3")
+        if let reopened = viewer.active { viewer.remove(reopened) }
+        for (url, expected) in [(delayed,"B3 export café"),(throughClose,"next edit")] {
+            viewer.openDocumentURLs([url])
+            try await wait {
+                guard let doc = viewer.active, doc.openedFileURL == url, doc.pendingWorkbook == nil else { return false }
+                return try await js(doc,"window.statsDirectGrid?.columnValues({columns:[1],first:3,last:3}).columns[0].values[0]") as? String == expected
+            }
+            if let doc = viewer.active { viewer.remove(doc) }
+        }
+        try check(true, "both the delayed snapshot and the later Save from Close contain their respective cell values")
+    }
+
+    @MainActor static func worksheetRangePicking(_ viewer: Viewer) async throws {
+        let grid = viewer.newDocument(kind:"grid",title:"Picker fixture",url:viewer.root.appendingPathComponent("Grid/index.html"))
+        defer { viewer.remove(grid) }
+        try await wait { try await yes(grid,"!!window.statsDirectGrid") }
+        _ = try await js(grid,"""
+        statsDirectGrid.applyWorkbook({name:'Pick data',sheets:[
+          {name:'First',rows:100,columns:4,headerRow:true,cells:[{col:0,row:0,text:'Unused',kind:'text'}]},
+          {name:'Measurements',rows:100,columns:4,headerRow:true,cells:[
+            ...['Before','After','Weight'].map((text,col)=>({col,row:0,text,kind:'text'})),
+            ...[[10,8,1],[13,10,2],[15,14,3],[22,17,4]].flatMap((r,y)=>r.map((n,col)=>({col,row:y+1,text:String(n),kind:'number'})))
+          ]}]});true
+        """)
+        try await wait { try await yes(grid,"statsDirectGrid.analysisSource().name==='Pick data / First'") }
+        let report = viewer.makeReport()
+        defer { viewer.remove(report) }
+        viewer.openAnalysisOperation("TPaired",label:"Paired Student t test",sourceID:grid.id)
+        let form = viewer.active!
+        defer { viewer.remove(form) }
+        func begin(_ owner: Document, field: Int = 0) async throws {
+            let pickerButton = "[...document.querySelectorAll('button')].filter(b=>b.textContent==='Select cells in worksheet…')[\(field)]"
+            try await wait { try await yes(owner,"!!("+pickerButton+")") }
+            _ = try await js(owner,"("+pickerButton+").focus();("+pickerButton+").click();true")
+            try await wait {
+                guard viewer.active === grid else { return false }
+                return try await yes(grid,"!!document.querySelector('.range-picker')")
+            }
+        }
+        func select(_ x: Int, _ y: Int, _ width: Int, _ height: Int) async throws {
+            _ = try await grid.web.callAsyncJavaScript("""
+            statsDirectGrid.selectCells({x,y,width,height});
+            return true;
+            """,arguments:["x":x,"y":y,"width":width,"height":height],in:nil,contentWorld:.page)
+            try await wait { try await yes(grid,"!!document.querySelector('.range-picker button:not(:disabled)') && !document.querySelector('.range-picker button').disabled") }
+        }
+        func keyboard(_ key: String) async throws {
+            _ = try await grid.web.callAsyncJavaScript("""
+            document.querySelector('.canvas canvas').dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));return true;
+            """,arguments:["key":key],in:nil,contentWorld:.page)
+        }
+        func measurements() async throws {
+            _ = try await js(grid,"[...document.querySelectorAll('.sheetbar button')].find(b=>b.textContent==='Measurements').click();true")
+            try await wait { try await yes(grid,"statsDirectGrid.tutorInfo().sheets.length===2 && document.querySelector('.sheetbar [aria-selected=true]').textContent==='Measurements'") }
+        }
+        try await wait { form.analysisJobID != nil }
+        let originalJob = form.analysisJobID
+        try await begin(form)
+        let originalSize = viewer.window.contentRect(forFrameRect: viewer.window.frame).size
+        defer { viewer.window.setContentSize(originalSize) }
+        let minimum = viewer.window.contentRect(forFrameRect:NSRect(origin:.zero,size:viewer.window.minSize)).size
+        viewer.window.setContentSize(minimum)
+        viewer.window.contentView?.layoutSubtreeIfNeeded()
+        try await wait { try await yes(grid,"""
+        (()=>{const picker=document.querySelector('.range-picker'), a=picker?.getBoundingClientRect();
+          return a && innerWidth<=850 && a.width<=innerWidth && [...picker.querySelectorAll('button')].every(b=>{
+            const r=b.getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight && r.width>=b.scrollWidth;
+          }) && document.querySelector('.canvas')?.getBoundingClientRect().height>85;})()
+        """) }
+        try check(true,"the range prompt and both buttons fit in a narrow window with the worksheet still visible")
+        viewer.window.setContentSize(originalSize)
+        try await measurements()
+        try await select(0,1,2,4)
+        try await keyboard("Escape")
+        try await wait {
+            guard viewer.active === form else { return false }
+            return try await yes(grid,"document.querySelector('.sheetbar [aria-selected=true]').textContent==='First' && document.querySelector('#cellValue').disabled")
+        }
+        try await wait { try await yes(form,"document.activeElement?.textContent==='Select cells in worksheet…'") }
+        try check(originalJob == form.analysisJobID && form.operationSourceSnapshot?["sheetName"] as? String == "First", "Escape returns to the same paired form and restores its original worksheet and selection")
+        try await begin(form)
+        try await measurements()
+        try await select(0,0,2,1)
+        try await keyboard("Enter")
+        try await wait { try await yes(grid,"document.querySelector('.range-picker [role=alert]')?.textContent.includes('only column names')===true") }
+        try await select(0,1,3,4)
+        try await keyboard("Enter")
+        try await wait { try await yes(grid,"document.querySelector('.range-picker [role=alert]')?.textContent.includes('1 to 2 columns')===true") }
+        try check(viewer.active === grid, "headings alone and a wider-than-allowed range explain the error beside the selection")
+        try await select(0,1,2,4)
+        try await wait { try await yes(grid,"!document.querySelector('.range-picker [role=alert]')") }
+        if let path = ProcessInfo.processInfo.environment["STATSDIRECT_WORKSHEET_PICKER_SCREENSHOT"] {
+            let image = try await grid.web.takeSnapshot(configuration:nil)
+            if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data:tiff)?.representation(using:.png,properties:[:]) {
+                try png.write(to:URL(fileURLWithPath:path))
+            }
+        }
+        try await keyboard("Enter")
+        try await wait { viewer.active === form && form.operationSourceSnapshot?["sheetName"] as? String == "Measurements" }
+        try check(form.operationSourceSnapshot?["screen"] == nil && form.operationSourceSnapshot?["pickedRevision"] != nil,
+                  "the chooser sends the chosen sheet and revision without copying worksheet cells to the form")
+        let run = "document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')"
+        try await wait { try await yes(form,"!!"+run) }
+        _ = try await js(form,run+".click();true")
+        try await wait { form.completedJobID != nil && report.reportEntries?.count == 1 }
+        let completed: [String:Any] = try await withCheckedThrowingContinuation { continuation in
+            viewer.analysisRequest(["action":"poll","id":form.completedJobID!],entry:"statsdirect_operation") { continuation.resume(with:$0) }
+        }
+        let history = completed["history"] as? [[String:Any]]
+        let input = history?.first { $0["name"] as? String == "data" }?["value"] as? [String:Any]
+        let range = input?["range"] as? [String:Any], source = input?["worksheet"] as? [String:Any]
+        let columns = input?["columns"] as? [[String:Any]]
+        let actualValues = columns?.map { ($0["values"] as? [Any] ?? []).compactMap { Int(String(describing:$0)) } }
+        try check(range?["columns"] as? [Int] == [0,1] && range?["firstRow"] as? Int == 2 && range?["lastRow"] as? Int == 5 &&
+                  source?["sheetName"] as? String == "Measurements" && actualValues == [[10,13,15,22],[8,10,14,17]],
+                  "one Run uses both selected worksheet columns and the four actual rows in their original order")
+
+        // A later engine input (weights) owns its own selection.
+        viewer.tabs.selectTabViewItem(grid.item)
+        _ = try await js(grid, "statsDirectGrid.selectCells({x:0,y:1,width:1,height:4});true")
+        viewer.openAnalysisOperation("WeightedUnivariateSummary",label:"Weighted univariate summary",sourceID:grid.id)
+        let weights = viewer.active!
+        defer { viewer.remove(weights) }
+        try await wait { try await yes(weights,"document.body.innerText.includes('Select weights') && !!document.querySelector('.column-chooser')") }
+        try await begin(weights)
+        try await select(2,1,1,4)
+        try await keyboard("Enter")
+        try await wait {
+            guard viewer.active === weights else { return false }
+            return try await yes(weights,"[...document.querySelectorAll('.column-chooser label')].some(l=>l.textContent.includes('Weight') && l.querySelector('input:checked'))")
+        }
+        let submit = "document.querySelector('main[data-operation-state=input] form button[type=submit]:not(:disabled)')"
+        try await wait { try await yes(weights,"!!"+submit) }
+        _ = try await weights.web.callAsyncJavaScript("""
+        const operation=statsDirectOperation, original=operation.update;
+        let state, lastButton, lastToken;
+        operation.update=s=>{state=s;original(s);};
+        try {
+          const button=()=>document.querySelector('main[data-operation-state=input] form button[type=submit]:not(:disabled)');
+          lastButton=button();lastButton.click();
+          const until=Date.now()+20000;
+          while(Date.now()<until) {
+            if(state?.state==='complete') return true;
+            if(state?.state==='failed' || state?.prompt?.error) throw new Error(state.error || state.prompt.error);
+            if(state?.state==='input' && state.token!==lastToken) {
+              if(state.prompt.kind==='grid') throw new Error('Unexpected data prompt: '+state.prompt.prompt);
+              const next=button();
+              if(next && next!==lastButton && next.form.checkValidity()) {
+                lastToken=state.token;lastButton=next;next.click();
+              }
+            }
+            await new Promise(resolve=>setTimeout(resolve,50));
+          }
+          throw new Error('Weighted summary stopped at '+(state?.prompt?.name||state?.state)+' · '+document.body.innerText);
+        } finally { operation.update=original; }
+        """,arguments:[:],in:nil,contentWorld:.page)
+        try await wait { weights.completedJobID != nil }
+        let weightedRun: [String:Any] = try await withCheckedThrowingContinuation { continuation in
+            viewer.analysisRequest(["action":"poll","id":weights.completedJobID!],entry:"statsdirect_operation") { continuation.resume(with:$0) }
+        }
+        let weightAnswer = (weightedRun["history"] as? [[String:Any]])?.first { $0["name"] as? String == "weights" }?["value"] as? [String:Any]
+        let weightColumns = weightAnswer?["columns"] as? [[String: Any]]
+        try check(weightColumns?.first?["title"] as? String == "Weight" &&
+                  (weightColumns?.first?["values"] as? [Any])?.map { String(describing:$0) } == ["1","2","3","4"],
+                  "the completed weighted summary uses the four actual weights selected in column C")
+
+        // Feed a two-field descriptor to the same renderer the engine uses. Each picker
+        // still crosses the real native form/worksheet bridge. No synthetic answer is submitted.
+        viewer.tabs.selectTabViewItem(grid.item)
+        viewer.openAnalysisOperation("TPaired",label:"Combined input fixture",sourceID:grid.id)
+        let combined = viewer.active!
+        defer { viewer.remove(combined) }
+        try await wait { try await yes(combined,"!!document.querySelector('.paired-inputs')") }
+        _ = try await js(combined,"""
+        const field=(name,prompt)=>({name,prompt,kind:'grid',mode:'Numeric',minColumns:1,maxColumns:1,clearSelection:true});
+        statsDirectOperation.update({state:'input',prompt:{kind:'form',name:'combined-range-fixture',title:'Choose ranges',fields:[
+            field('first','First measurements'),field('second','Second measurements'),
+            {name:'retain',prompt:'Keep option',kind:'boolean',defaultValue:true}
+        ]}});true
+        """)
+        for (i, x, y, height) in [(0,0,1,2),(1,1,2,3)] {
+            try await begin(combined,field:i)
+            try await select(x,y,1,height)
+            try await keyboard("Enter")
+            try await wait {
+                guard viewer.active === combined else { return false }
+                return try await yes(combined,"statsDirectOperation.tutorSnapshot().inputs.find(i=>i.name==='" + (i == 0 ? "first" : "second") + "')?.value?.request?.first===\(y+1)")
+            }
+        }
+        try check(try await yes(combined,"""
+        (()=>{const inputs=statsDirectOperation.tutorSnapshot().inputs, value=name=>inputs.find(i=>i.name===name)?.value;
+            const a=value('first').request,b=value('second').request;
+            return a.sheetName==='Measurements' && b.sheetName===a.sheetName && a.columns.join()==='0' && a.first===2 && a.last===3 &&
+                b.columns.join()==='1' && b.first===3 && b.last===5 && value('retain')===true;})()
+        """),"combined-form fields keep independent row and column choices and the other options")
+    }
+}

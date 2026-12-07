@@ -11,13 +11,13 @@ button:focus-visible, input:focus-visible { outline: 2px solid #23695f; outline-
 .formula { display: flex; align-items: center; gap: 10px; background: white; border: 1px solid #ced5da; border-radius: 4px; min-height: 31px; padding: 0 8px; }
 .formula label { font: 12px ui-monospace, monospace; min-width: 45px; border-right: 1px solid #ddd; }
 .formula input { flex: 1; border: 0; min-width: 80px; font: 13px ui-monospace, monospace; background: transparent; }
-.formula span { font-size: 11px; color: #78868f; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.formula span { font-size: 11px; color: #52636d; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas { flex: 1; min-height: 180px; overflow: hidden; border: 1px solid #cdd5d9; border-radius: 4px; background: white; }
 .worksheet-options { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 11px; color: #5b6c77; }
 .worksheet-options label { display: flex; align-items: center; gap: 5px; color: #24353d; }
 .worksheet-options input { margin: 0; accent-color: #23695f; }
 footer { display: flex; justify-content: space-between; gap: 12px; color: #5b6c77; font-size: 11px; }
-footer [role="status"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+footer [role="status"] { min-width: 0; overflow-wrap: anywhere; }
 footer span:last-child { flex-shrink: 0; }
 .sheetbar { display: flex; gap: 4px; overflow-x: auto; flex-shrink: 0; padding-bottom: 3px; }
 .sheetbar button { font-size: 12px; padding: 5px 10px; }
@@ -75,3 +75,7 @@ footer span:last-child { flex-shrink: 0; }
 .range-picker div { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px; flex:1 1 160px; min-width:0; }
 .range-picker div span { overflow-wrap:anywhere; }
 .range-picker [role=alert] { flex-basis:100%; }
+.range-picker small { flex-basis:100%; overflow-wrap:anywhere; }
+@media (max-width: 540px) {
+  footer { flex-wrap:wrap; gap:2px 12px; }
+}

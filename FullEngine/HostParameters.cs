@@ -33,6 +33,12 @@ internal static class HostParameters {
                 if (!f.CanSelect) d["screen"] = true;
                 if (f.HasLength) d["length"] = f.Length(processor, context);
                 if (f.SameLengthAsParameter != null) foreach (string other in f.SameLengthAsParameter) if (context.ContainsKey(other)) d["length"] = context[other].AsDataFrame.MaxRows;
+                // The worksheet rows (numbered from 1) of the selection this one is matched to, when they are known and run without
+                // a gap: the form proposes them (Grid/operation-data.mjs worksheetRows), since CheckSelectedRows and
+                // CheckPredictorRows accept no others. Windows proposes nothing: each range is selected on its worksheet.
+                if (MatchedFrame(f, context) is DataFrame matchedFrame && matchedFrame.MaxRows >= 1 && MatchedRows(matchedFrame) is int[] matchedRows
+                    && matchedRows[^1] - matchedRows[0] == matchedRows.Length - 1 && d.TryGetValue("length", out var askedLength) && askedLength is int asked && asked == matchedRows.Length)
+                    d["matchedRows"] = new { first = matchedRows[0] + 1, last = matchedRows[^1] + 1 };
                 // Windows lets these frames come from long data: one data column plus group identifiers
                 // (or treatment and block identifiers), pivoted into one variable per group.
                 // Only numeric frames pivot (the Windows routine reads the data column as numbers); the layout last

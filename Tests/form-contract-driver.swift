@@ -144,5 +144,53 @@ struct FormContractTests {
         try await ProviderLearningTests.wait {regression.completedJobID != nil}
         try await check(regression,"formState.state==='complete'&&JSON.stringify(['outcome','predictors'].map(name=>{const r=formState.history.find(h=>h.name===name).value.range;return [r.columns,r.firstRow,r.lastRow];}))==='[[[0],1,7],[[1,2],1,7]]'","The corrected regression must record worksheet rows 1 to 7 for the outcome and both predictors")
         print("PASS: native multiple regression shows refused predictors again as their worksheet columns and rows; Continue unchanged is refused again; the entry table starts empty; corrected rows run")
+
+        // The rows offered for a matched selection are those of the selection it is matched to (operation-data.mjs worksheetRows,
+        // with the prompt's matchedRows): no others are accepted. Until 1.1.20 the form offered as many rows from the first data
+        // row, so rows 1 to 7 here for predictors matched to an outcome read from rows 2 to 8, which Continue then had refused.
+        let offered=try await open("MultipleLinearRegression")
+        defer {v.remove(offered)}
+        func offeredStep(after previous:String) async throws -> [String:Any] {
+            var asked:[String:Any]=[:]
+            try await ProviderLearningTests.wait {
+                asked=(try? await v.learningJavaScript(offered,"({ok:formState.state==='input'&&String(formState.token)!=='\(previous)'&&document.querySelector('main')?.dataset.operationToken===String(formState.token)&&!!document.querySelector('form fieldset:not([disabled])'),token:String(formState.token),name:formState.prompt?.name??'',error:formState.prompt?.error??''})")) ?? [:]
+                return asked["ok"] as? Bool == true
+            }
+            return asked
+        }
+        func tick(_ columns:[Int]) async throws {
+            _=try await v.learningJavaScript(offered,"(()=>{const boxes=document.querySelectorAll('.column-chooser input[type=checkbox]');\(columns).forEach(i=>boxes[i].click());return {ok:true};})()")
+            try await ProviderLearningTests.wait {(try? await v.learningJavaScript(offered,"({ok:JSON.stringify(Array.from(document.querySelectorAll('.column-chooser input[type=checkbox]')).flatMap((box,i)=>box.checked?[i]:[]))==='\(columns.sorted())'.replaceAll(' ','')})"))?["ok"] as? Bool == true}
+        }
+        var offer=try await offeredStep(after:"")
+        for _ in 0..<12 where offer["name"] as? String != "predictors" {
+            if offer["name"] as? String=="outcome" {
+                try await tick([0])
+                _=try await v.learningJavaScript(offered,"(()=>{const inputs=document.querySelectorAll('.row-range input'),set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;[2,8].forEach((value,i)=>{set.call(inputs[i],String(value));inputs[i].dispatchEvent(new Event('input',{bubbles:true}));});return {ok:true};})()")
+                try await ProviderLearningTests.wait {(try? await v.learningJavaScript(offered,"({ok:document.querySelectorAll('.row-range input')[0].value==='2'&&document.querySelectorAll('.row-range input')[1].value==='8'})"))?["ok"] as? Bool == true}
+            }
+            try await submit(offered)
+            offer=try await offeredStep(after:offer["token"] as! String)
+        }
+        try await check(offered,"formState.prompt.length===7&&formState.prompt.matchedRows?.first===2&&formState.prompt.matchedRows?.last===8&&document.querySelectorAll('.row-range input')[0]?.value==='2'&&document.querySelectorAll('.row-range input')[1]?.value==='8'&&[...document.querySelectorAll('.data-input p.hint')].some(p=>p.textContent.startsWith('The row range is that of the earlier selection, which this one is matched to row by row.'))","The predictors step after an outcome in rows 2 to 8 must offer rows 2 to 8 and say whose rows they are")
+        // The rows are left as offered: only the columns are chosen.
+        try await tick([1,2])
+        try await check(offered,"document.querySelectorAll('.row-range input')[0]?.value==='2'&&document.querySelectorAll('.row-range input')[1]?.value==='8'","Choosing the predictor columns must leave the offered rows 2 to 8")
+        try await submit(offered)
+        for _ in 0..<12 where offered.completedJobID==nil {
+            var next:[String:Any]=[:]
+            try await ProviderLearningTests.wait {
+                if offered.completedJobID != nil { return true }
+                next=(try? await v.learningJavaScript(offered,"({ok:formState.state==='input'&&String(formState.token)!=='\(offer["token"] as! String)'&&document.querySelector('main')?.dataset.operationToken===String(formState.token)&&!!document.querySelector('form fieldset:not([disabled])'),token:String(formState.token),name:formState.prompt?.name??'',error:formState.prompt?.error??''})")) ?? [:]
+                return next["ok"] as? Bool == true
+            }
+            if offered.completedJobID != nil { break }
+            guard (next["error"] as? String ?? "").isEmpty else {throw ChatGPTTutor.Failure(message:"The predictors in the rows offered were refused: \(next)")}
+            offer=next
+            try await submit(offered)
+        }
+        try await ProviderLearningTests.wait {offered.completedJobID != nil}
+        try await check(offered,"formState.state==='complete'&&JSON.stringify(['outcome','predictors'].map(name=>{const r=formState.history.find(h=>h.name===name).value.range;return [r.columns,r.firstRow,r.lastRow];}))==='[[[0],2,8],[[1,2],2,8]]'","The regression with the offered rows must record worksheet rows 2 to 8 for the outcome and both predictors")
+        print("PASS: native multiple regression offers the outcome's rows 2 to 8 for the predictors and runs with them unchanged")
     }
 }

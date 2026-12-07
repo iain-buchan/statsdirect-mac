@@ -49,7 +49,7 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
   const chosen=longLayout?[dataCol,...idCols,blockCol,...outcomeCols].filter((n):n is number=>Number.isInteger(n)):selected;
   const restoredRows=longInitial?{first:longInitial.range.firstRow,last:longInitial.range.lastRow}:columnsInitial;
   const [rowOverride,setRowOverride]=useState<{first:string,last:string}|null>(restoredRows?{first:String(restoredRows.first),last:String(restoredRows.last)}:null);
-  const suggestedRows=worksheetRows(source,chosen,p.length);
+  const suggestedRows=worksheetRows(source,chosen,p.length,p.matchedRows);
   // The column names alone: no row is suggested or read until the user selects data or enters the rows (worksheetRows).
   // Run or Continue then points to the explanation (submitError): drawn again, it is read out again, and it takes the focus.
   const noData=!rowOverride&&!!suggestedRows.none;
@@ -112,7 +112,7 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
       </>:<>
       <p>Choose columns in the order required by the question. {p.maxColumns<10000?`${p.minColumns}–${p.maxColumns} columns allowed.`:`At least ${p.minColumns} column(s).`}</p>
       <div className="column-chooser">{source.columns.map((label:string,i:number)=><label key={i}><input type="checkbox" checked={selected.includes(i)} onChange={e=>setSelected(a=>e.target.checked?[...a,i]:a.filter(n=>n!==i))}/><span>{columnName(i)} · {label}</span>{selected.includes(i)&&<b>{selected.indexOf(i)+1}</b>}</label>)}</div>
-      <p className="selection">Selected order: {selected.map(i=>source.columns[i]).join(' → ')||'None'}</p></>}<div className="row-range"><label>First worksheet row<input type="number" min={source.firstRow} value={first} onChange={e=>setRowOverride({first:e.target.value,last})}/></label><label>Last worksheet row<input type="number" max={source.rows} value={last} onChange={e=>setRowOverride({first,last:e.target.value})}/></label></div>{noData?<p key={noDataPointed} ref={noDataNote} tabIndex={-1} role="alert" className="error no-data">{HEADINGS_ONLY}</p>:<p className="hint">The row range follows the selected cells or columns. Missing cells inside this range retain their worksheet positions.</p>}
+      <p className="selection">Selected order: {selected.map(i=>source.columns[i]).join(' → ')||'None'}</p></>}<div className="row-range"><label>First worksheet row<input type="number" min={source.firstRow} value={first} onChange={e=>setRowOverride({first:e.target.value,last})}/></label><label>Last worksheet row<input type="number" max={source.rows} value={last} onChange={e=>setRowOverride({first,last:e.target.value})}/></label></div>{noData?<p key={noDataPointed} ref={noDataNote} tabIndex={-1} role="alert" className="error no-data">{HEADINGS_ONLY}</p>:<p className="hint">{suggestedRows.matched&&!rowOverride?'The row range is that of the earlier selection, which this one is matched to row by row.':'The row range follows the selected cells or columns.'} Missing cells inside this range retain their worksheet positions.</p>}
     </>:<fieldset disabled={loading} aria-busy={loading}>{loading&&<p role="status">Loading selected worksheet data…</p>}<div className="grid-tools"><button type="button" onClick={()=>{window.statsDirectOperation.pasteText=paste;native('paste');}}>Paste data</button>{!p.fixedRows&&<button type="button" disabled={rows===MAX_ROWS} onClick={()=>apply(()=>table.dimensions(Math.min(MAX_ROWS,rows+10),titles.length))}>+ 10 rows</button>}{titles.length<table.maxColumns&&<button type="button" onClick={()=>apply(()=>table.dimensions(rows,titles.length+1))}>+ Column</button>}{titles.length>p.minColumns&&<button type="button" onClick={()=>apply(()=>{table.dimensions(rows,titles.length-1);setSelection(empty);})}>Remove last column</button>}<span>{rows} rows × {titles.length} columns</span></div>
       {p.rowLabels&&<p>Rows: {p.rowLabels.join(' / ')}</p>}<label className="cell-editor">Row {r+1}, column {c+1}<input value={cell} aria-label="Selected data cell" onChange={e=>{setCell(e.target.value);edit(e.target.value);}} onKeyDown={e=>{const movement=cellMovement(e);if(movement){e.preventDefault();e.stopPropagation();selectAdjacentCell([c,r],movement,titles.length,rows,setSelection,grid.current);}}}/></label>
       <div ref={container} className="grid"><div className="grid-frame"><DataEditor ref={grid} provideEditor={arrowKeyEditor} trapFocus width={Math.min(width,40+170*titles.length)} height={Math.min(300,36+34*rows+(40+170*titles.length>width?16:0))} rowMarkerWidth={40} headerHeight={36} rowHeight={34} columns={titles.map(title=>({title,width:170}))} rows={rows} rowMarkers="number" getCellsForSelection={true} getCellContent={([x,y])=>({kind:GridCellKind.Text,data:store.get(x,y),displayData:store.get(x,y),allowOverlay:!loading,readonly:loading})} gridSelection={selection} onGridSelectionChange={setSelection} onCellsEdited={items=>{apply(()=>store.apply(items.filter(({value})=>value.kind===GridCellKind.Text).map(({location:[x,y],value})=>[x,y,value.data])));return true;}} onPaste={(target,values)=>{apply(()=>table.pasteValues(values,target[0],target[1]));return false;}} smoothScrollX smoothScrollY/></div></div>
@@ -160,7 +160,7 @@ function PairedPrompt({p,source,initial,initialAgreement,busy,onSubmit}:{p:any,s
   const [editing,setEditing]=useState(!!initial),[agreement,setAgreement]=useState(initialAgreement),[error,setError]=useState(''),[loading,setLoading]=useState(false),[columnCount,setColumnCount]=useState(0);
   const reader=useRef<()=>any>(()=>{throw new Error('Choose the paired measurements.');}),resolving=useRef(false),tutorKey=useRef(Symbol());
   const selected=source?.selection??[];
-  const rows=worksheetRows(source,selected,p.length);
+  const rows=worksheetRows(source,selected,p.length,p.matchedRows);
   // Never silently reduce a wider selection to two columns. Keep identifier layouts
   // in the normal chooser so their data/group roles remain explicit. The column names
   // alone go to the chooser too, which says why no rows are read (worksheetRows).
@@ -247,7 +247,7 @@ function App(){
       selected.some((c:number)=>!Number.isInteger(c)||c<0||c>=source.columns.length)||autoSelection.current.has(state.token))return;
     // The column names alone hold no data: nothing is read, and the data chooser says why (worksheetRows). A refreshed
     // selection of data runs this again.
-    const rows=worksheetRows(source,selected,p.length);
+    const rows=worksheetRows(source,selected,p.length,p.matchedRows);
     if(rows.none)return;
     autoSelection.current.add(state.token);setBusy(true);
     Promise.resolve().then(()=>resolveInput(worksheetInput(source,selected,rows.first,rows.last))).then(value=>{

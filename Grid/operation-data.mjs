@@ -10,11 +10,20 @@ export function worksheetSelection(columns, range) {
 // so beside its rows (operation.tsx DataInput) until the user selects data or enters the rows.
 export const HEADINGS_ONLY='The selection holds only the column names in row 1, so it contains no data. Select the data below them in the worksheet, then press Refresh worksheet.';
 export function headingsOnly(source){return !!source?.range&&source.range.last<(source.firstRow??1);}
-export function worksheetRows(source, selected, requiredLength) {
+// A selection matched row by row to an earlier one must come from that selection's rows (HostParameters.CheckSelectedRows and
+// CheckPredictorRows refuse any others), so `matched`, the earlier selection's rows as the host gives them ({first,last},
+// numbered from 1), is what is proposed when this worksheet has those rows. A rectangle the user selected with exactly the
+// rows asked for is their own choice of rows and is kept as it is: if it is misplaced the answer is refused, naming the rows.
+export function worksheetRows(source, selected, requiredLength, matched) {
   const first=Math.max(source?.firstRow??1,source?.range?.first??1);
   // No rows, whatever length the prompt asks for: `last` before `first`, which worksheetInput refuses, so nothing is read.
   if (headingsOnly(source)) return {first,last:first-1,none:true};
-  if (requiredLength) return {first,last:first+requiredLength-1};
+  if (requiredLength) {
+    const ownRows=!!source?.range&&Math.min(source.rows??source.range.last,source.range.last)-first+1===requiredLength;
+    if (!ownRows && Number.isInteger(matched?.first) && Number.isInteger(matched?.last) && matched.last-matched.first+1===requiredLength
+        && matched.first>=(source?.firstRow??1) && matched.last<=(source?.rows??matched.last)) return {first:matched.first,last:matched.last,matched:true};
+    return {first,last:first+requiredLength-1};
+  }
   if (source?.range) return {first,last:Math.max(first,Math.min(source.rows,source.range.last))};
   if (source?.columnEnds) return {first,last:selected.reduce((end,c)=>Math.max(end,source.columnEnds[c]??0),first)};
   const columns=new Set(selected);

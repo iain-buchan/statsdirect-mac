@@ -352,11 +352,76 @@ def shared_words():
         check(f'Formatting.{name}(' in host, f'HostParameters.cs calls Formatting.{name}')
 
 
+def asked(session, operation, answers, target, label):
+    """Start the analysis, answer its prompts from `answers` by name (the rest by default) and return the prompt for `target` as it
+    is first asked, unanswered."""
+    id, state = session.start(operation)
+    try:
+        for _ in range(60):
+            if state.get('state') != 'input':
+                raise AssertionError(f'{label}: {operation} ended before {target}: {state.get("state")} {state.get("error")}')
+            p = state['prompt']
+            name = p.get('name')
+            if name == target:
+                return p
+            if p.get('error'):
+                raise AssertionError(f'{label}: {name} refused before {target}: {p["error"]!r}')
+            if name in answers: value = answers[name]
+            elif p['kind'] == 'option': value = p.get('defaultValue') or p['options'][0]['value']
+            elif p['kind'] == 'boolean': value = False
+            elif p['kind'] == 'confidence': value = p['defaultValue']
+            elif p.get('defaultValue') is not None: value = p['defaultValue']
+            elif p.get('skip'): value = {'skip': True}
+            else: raise AssertionError(f'{label}: unanswered {p}')
+            session.request(action='answer', id=id, token=state['token'], value=value)
+            state = session.wait(id)
+        raise AssertionError(f'{label}: no {target} prompt')
+    finally:
+        session.close(id)
+
+
+def proposed_rows():
+    """The Mac form proposes rows for a selection (Windows proposes none: each range is selected on its worksheet). For one matched
+    to an earlier selection the prompt carries that selection's worksheet rows, numbered from 1, as `matchedRows`, with the count
+    as `length`, and the form proposes those (Grid/operation-data.mjs worksheetRows): no others are accepted. Until Mac 1.1.20 the
+    form proposed as many rows from the first data row, so rows 2 to 41 for deaths matched to times in rows 3 to 42."""
+    session = Session()
+    def offer(op, earlier, name, rows, label):
+        p = asked(session, op, earlier, name, label)
+        expected = None if rows is None else {'first': rows[0], 'last': rows[1]}
+        check(p.get('matchedRows') == expected and p.get('length') == 6,
+              f'{label}: the {name} prompt of {op} offers {expected} for 6 rows [got {p.get("matchedRows")} for {p.get("length")}]')
+    lower = worksheet([1], 3, 8)
+    offer('KaplanMeier', {'times': lower}, 'deaths', (3, 8), 'times a row lower than the first data row')
+    offer('KaplanMeier', {'times': OUTCOME}, 'deaths', (2, 7), 'times under the header row')
+    offer('KaplanMeier', {'times': OUTCOME, 'deaths': INDICATOR}, 'groups', (2, 7), 'groups after times and deaths')
+    offer('SimpleLinearRegression', {'y': lower}, 'x', (3, 8), 'y a row lower (row-aligned numbers)')
+    offer('MultipleLinearRegression', {'outcome': lower}, 'predictors', (3, 8), 'the predictors that may be coded')
+    offer('MultipleLinearRegression', {'useWeights': True, 'outcome': lower}, 'weights', (3, 8), 'weights')
+    offer('BarPlot', {'values': lower}, 'labels', (3, 8), 'labels of plotted values')
+    offer('Crosstabs', {'c1': worksheet([0], 3, 8)}, 'c2', (3, 8), 'categories matched to categories')
+    # Rows are compared by number, so those of another sheet or workbook are offered as they are.
+    offer('KaplanMeier', {'times': other_workbook(2)}, 'deaths', (11, 16), 'times in another workbook')
+    offer('KaplanMeier', {'times': worksheet([2], 2, 7, has_title=False)}, 'deaths', (2, 7), 'times without a header row')
+    # Rows that are not known are not offered: the count alone decides, and the form proposes as before.
+    offer('KaplanMeier', {'times': typed(('Outcome', FIXTURE[2][1:]))}, 'deaths', None, 'typed times')
+    offer('SimpleLinearRegression', {'y': typed(('Outcome', FIXTURE[2][1:]))}, 'x', None, 'a typed y')
+    # A selection matched to nothing carries neither.
+    first = asked(session, 'KaplanMeier', {}, 'times', 'the first selection')
+    check('matchedRows' not in first, f'the first selection of an analysis is offered no rows [got {first.get("matchedRows")}]')
+    # The rows offered are accepted, and the old proposal for them is not.
+    refused(session, 'SimpleLinearRegression', {'y': lower, 'x': worksheet([3], 2, 7)}, 'x', selected_message('D', 2, 7, 3, 8, heading=1),
+            'x in the rows the form proposed until 1.1.20')
+    accepted(session, 'BarPlot', {'values': lower, 'labels': worksheet([0], 3, 8)}, 'labels', 'labels in the rows offered')
+    session.finish()
+
+
 def main():
     predictors()
     paired_columns()
     matched_templates()
     matched_selections()
+    proposed_rows()
     shared_words()
     print(f'ROW-MATCHED COLUMNS: {checks} checks, {failures} failures')
     sys.exit(1 if failures else 0)

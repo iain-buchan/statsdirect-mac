@@ -466,5 +466,33 @@ import PDFKit
         let oneRowReads = try await columnReads()
         try check(oneRowReads == "columns [0, 1] rows 2–2", "a rectangle of the names and one data row (A1:B2) reads exactly row 2 of the selected columns (reads: \(oneRowReads))")
         v.remove(oneRow)
+
+        // A generic frame with independent lengths uses all active areas,
+        // including a one-cell area. The same selection exceeds Quick Summary's limit.
+        v.tabs.selectTabViewItem(grid.item)
+        _ = try await grid.web.callAsyncJavaScript("""
+        await statsDirectGrid.loadWorkbook({name:'Independent',sheets:[{name:'Offsets',rows:30,columns:4,headerRow:false,cells:[
+          {col:0,row:0,text:'12',kind:'number'},{col:0,row:1,text:'18',kind:'number'},
+          {col:1,row:4,text:'6',kind:'number'},{col:1,row:5,text:'9',kind:'number'},{col:1,row:6,text:'15',kind:'number'},
+          {col:3,row:2,text:'21',kind:'number'}]}]});
+        statsDirectGrid.selectCells({x:3,y:2,width:1,height:1,stack:[{x:0,y:0,width:1,height:2},{x:1,y:4,width:1,height:3}]});
+        return true;
+        """,arguments:[:],in:nil,contentWorld:.page)
+        try await recordColumnReads()
+        v.openAnalysisOperation("QuickSummary",label:"Quick Summary",sourceID:grid.id)
+        let quick = v.active!
+        try await wait { try await yes(quick,"document.querySelectorAll('.worksheet-slice').length===3") }
+        _ = try await js(quick,"document.querySelector('.actions button.primary[type=submit]').click();true")
+        try await wait { try await yes(quick,"document.querySelector('[role=alert]')?.textContent?.includes('Choose one worksheet column')===true") }
+        try check(try await columnReads() == "none","a single-column method refuses all three areas before any worksheet read")
+        v.remove(quick)
+        v.openAnalysisOperation("UnivariateSummary",label:"Univariate Summary",sourceID:grid.id)
+        let summary = v.active!
+        try await wait { try await yes(summary,"document.querySelectorAll('.worksheet-slice').length===3") }
+        _ = try await js(summary,"document.querySelector('.actions button.primary[type=submit]').click();true")
+        try await wait { try await yes(summary,"!document.querySelector('.worksheet-slices')") }
+        let exact = try await yes(grid,"JSON.stringify(window.statsDirectColumnReads.at(-1)?.slices?.map(s=>[s.column,s.firstRow,s.lastRow]))==='[[0,1,2],[1,5,7],[3,3,3]]'")
+        try check(exact,"the generic worksheet form reads each independent range, including the singleton, in acquisition order")
+        v.remove(summary)
     }
 }

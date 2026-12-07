@@ -184,9 +184,7 @@ extension Viewer {
                     let reason = RunRecordR.plain(request.unavailable ?? "the record does not say where its columns are")
                     throw ReportNotebook.Failure(message: "The data for \(entry.title) cannot be exported: \(reason). Reopen the original workbook and rerun the analysis, or export fewer analyses.")
                 }
-                let first = frame.columns.map(\.firstRow).min() ?? 1
-                let last = frame.columns.map(\.rows.upperBound).max() ?? 0
-                let asked = Set(frame.columns.map(\.column)).count * max(0, last - first + 1)
+                let asked = frame.readCellCount
                 guard asked <= RunRecordR.maxRecordCells - cells else {
                     throw ReportNotebook.Failure(message: "This report requires more than five million worksheet cells for notebook export. Export fewer analyses in one notebook.")
                 }

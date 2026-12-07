@@ -9,7 +9,7 @@ import {readFileSync} from 'node:fs';
 test('form readers are registered in layout effects', () => {
   const source = readFileSync(new URL('./operation.tsx', import.meta.url), 'utf8');
   const handovers = [
-    /use(Layout)?Effect\(\(\)=>\{\s*onChange\(\(\)=> longOnly&&!longLayout/,
+    /use(Layout)?Effect\(\(\)=>\{\s*onChange\(\(\)=>\{\s*if\(!useSheet\)return table\.input/,
     /use(Layout)?Effect\(\(\)=>\{register\?\.\(\(\)=>p\.kind==='grid'\?gridValue\.current\(\):value\);\}/,
     /use(Layout)?Effect\(\(\)=>\{register\?\.\(\(\)=>read\(\)\);\}\)/,
   ];

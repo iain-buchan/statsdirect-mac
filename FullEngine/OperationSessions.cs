@@ -129,7 +129,7 @@ internal sealed class OperationJob {
     // The Windows shell writes an operation's output frames into a worksheet at the first output
     // step's default placement (after the selected columns unless the definition says otherwise);
     // the form offers the same placements, so the start snapshot carries them.
-    readonly bool writesWorksheet; readonly string placement;
+    readonly bool writesWorksheet, optionalWorksheetOutput; readonly string placement;
     static OutputFrameStep FirstOutputFrame(IEnumerable<Step> steps) {
         foreach (var step in steps) {
             switch (step) {
@@ -146,8 +146,10 @@ internal sealed class OperationJob {
         if (inherited != null) history.AddRange(inherited);
         recipe = StatsDirect.R.RRecipes.Has(operation.Name);
         var output = FirstOutputFrame(operation.Steps); writesWorksheet = output != null; placement = output?.DefaultPlacement.ToString();
+        optionalWorksheetOutput = writesWorksheet && operation.Steps.OfType<ParametersStep>()
+            .SelectMany(step => step.Parameters).OfType<BooleanParameter>().Any(parameter => parameter.Name == "output-to-frame");
     }
-    public object Snapshot() { lock (sync) return new { id = Id, state, token, prompt, progress, fraction, error, html, console = consoleOutput, frames, analysisOptions, values = outputs, suggestions, parent = parentId, writesWorksheet, placement, history = state == "complete" ? (object)history.ToArray() : history.Select(h => new { title = h.Title }).ToArray(), record, recipe }; }
+    public object Snapshot() { lock (sync) return new { id = Id, state, token, prompt, progress, fraction, error, html, console = consoleOutput, frames, analysisOptions, values = outputs, suggestions, parent = parentId, writesWorksheet, optionalWorksheetOutput, placement, history = state == "complete" ? (object)history.ToArray() : history.Select(h => new { title = h.Title }).ToArray(), record, recipe }; }
     static void NoteOperation(ParameterBag bag, string name) {
         if (!bag.ContainsKey(MemoryName)) bag.AddInput(MemoryName, new List<string>());
         var list = bag[MemoryName].AsStringList;

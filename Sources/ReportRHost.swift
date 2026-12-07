@@ -102,6 +102,11 @@ extension Viewer {
         private struct ReadBudgetFailure: LocalizedError {
             var errorDescription: String? { "Notebook data recovery would read too many worksheet cells. Export fewer analyses in one notebook." }
         }
+        private struct CandidateSpan: Hashable {
+            let sheet: String
+            let rows: ClosedRange<Int>
+            let hasTitle: Bool
+        }
         static let reach = 64
         init(viewer: Viewer, cacheReads: Bool = false, maxReadCells: Int? = nil) {
             self.viewer = viewer; self.cacheReads = cacheReads
@@ -124,17 +129,23 @@ extension Viewer {
             guard let object = try? JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any] else { return frames }
             let requests = RunRecordR.requests(in: object)
             var result = frames
-            var bands: [Int: [Int: [String: Any]]] = [:]   // by frame index, the candidates by column
+            var bands: [Int: [CandidateSpan: [Int: [String: Any]]]] = [:]
+            var visited: [Int: [CandidateSpan: Set<Int>]] = [:]
             for item in relocate {
                 guard let index = RunRecordR.integer(item["frame"]), index >= 0, index < requests.count, index < result.count, let frame = requests[index].frame,
-                      let place = RunRecordR.integer(item["place"]), let firstRow = RunRecordR.integer(item["firstRow"]), let lastRow = RunRecordR.integer(item["lastRow"]), firstRow >= 1, lastRow >= firstRow else { continue }
-                let hasTitle = item["hasTitle"] as? Bool ?? false
-                let rows = lastRow - firstRow + 1
-                let reach = max(1, min(Self.reach, RunRecordR.maxFrameCells / (2 * max(rows, 1))))
-                let columns = ((place - reach)...(place + reach)).filter { $0 != place && (1...RunRecordR.maxColumn).contains($0) && bands[index]?[$0] == nil }
+                      let position = RunRecordR.integer(item["column"]), frame.columns.indices.contains(position) else { continue }
+                let pointer = frame.columns[position]
+                let span = CandidateSpan(sheet: pointer.sheet ?? frame.sheet, rows: pointer.rows, hasTitle: pointer.hasTitle)
+                let place = pointer.column
+                let reach = max(1, min(Self.reach, RunRecordR.maxFrameCells / (2 * span.rows.count)))
+                let columns = ((place - reach)...(place + reach)).filter {
+                    $0 != place && (1...RunRecordR.maxColumn).contains($0) && !(visited[index]?[span]?.contains($0) ?? false)
+                }
+                if bands[index] == nil { bands[index] = [:] }
                 guard !columns.isEmpty else { continue }
-                let band = RunRecordR.Frame(name: frame.name, file: frame.file, path: frame.path, sheet: item["sheet"] as? String ?? frame.sheet,
-                                            columns: columns.map { RunRecordR.Pointer(title: "", column: $0, rows: firstRow...lastRow, hasTitle: false) }, blankBeyond: true)
+                visited[index, default: [:]][span, default: []].formUnion(columns)
+                let band = RunRecordR.Frame(name: frame.name, file: frame.file, path: frame.path, sheet: span.sheet,
+                                            columns: columns.map { RunRecordR.Pointer(title: "", column: $0, rows: span.rows, hasTitle: false) }, blankBeyond: true)
                 let texts: [[String: Any]]
                 do { texts = try await read(band) }
                 catch let error as ReadBudgetFailure { throw error }
@@ -142,12 +153,17 @@ extension Viewer {
                 for (column, read) in zip(columns, texts) {
                     let values = read["values"] as? [String] ?? [], kinds = read["kinds"] as? [String] ?? []
                     let title: String = values.first ?? ""
-                    bands[index, default: [:]][column] = hasTitle
+                    bands[index, default: [:]][span, default: [:]][column] = span.hasTitle
                         ? ["column": column, "title": title, "values": Array(values.dropFirst()), "kinds": Array(kinds.dropFirst())]
                         : ["column": column, "title": "", "values": values, "kinds": kinds]
                 }
             }
-            for (index, band) in bands { result[index]["candidates"] = band.keys.sorted().map { band[$0]! } }
+            for (index, spans) in bands {
+                result[index]["candidateSets"] = spans.map { span, band -> [String: Any] in
+                    ["sheet": span.sheet, "firstRow": span.rows.lowerBound, "lastRow": span.rows.upperBound, "hasTitle": span.hasTitle,
+                     "columns": band.keys.sorted().compactMap { band[$0] }]
+                }
+            }
             return result
         }
         func read(_ frame: RunRecordR.Frame) async throws -> [[String: Any]] {
@@ -156,20 +172,17 @@ extension Viewer {
             // which references it. Ordinary Continue in R keeps its live reads.
             let pointer: [String: Any] = ["file": frame.file, "path": frame.path, "sheet": frame.sheet,
                                           "blankBeyond": frame.blankBeyond,
-                                          "columns": frame.columns.map { ["title": $0.title, "column": $0.column,
+                                          "columns": frame.columns.map { ["title": $0.title, "column": $0.column, "sheet": $0.sheet ?? frame.sheet,
                                                                           "rows": [$0.rows.lowerBound, $0.rows.upperBound],
                                                                           "hasTitle": $0.hasTitle] }]
             let key = try JSONSerialization.data(withJSONObject: pointer, options: [.sortedKeys])
             if let cached = readCache[key] { return cached }
             if let limit = maxReadCells {
-                let first = frame.columns.map(\.firstRow).min() ?? 1
-                let last = frame.columns.map(\.rows.upperBound).max() ?? 0
-                let span = max(0, last - first + 1)
-                let asked = Set(frame.columns.map(\.column)).count.multipliedReportingOverflow(by: span)
-                guard !asked.overflow, asked.partialValue <= limit - readCells else { throw ReadBudgetFailure() }
+                let asked = frame.readCellCount
+                guard asked <= limit - readCells else { throw ReadBudgetFailure() }
                 // Reserve before suspending; a failed read is not retried into
                 // an unbounded allocation. Cache hits consume no extra budget.
-                readCells += asked.partialValue
+                readCells += asked
             }
             let value = try await readUncached(frame)
             readCache[key] = value

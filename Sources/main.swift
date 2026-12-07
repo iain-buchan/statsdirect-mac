@@ -75,6 +75,7 @@ final class Document {
     var operationReportDestination: WorksheetAIReportDestination?
     var operationSourceSnapshot: [String: Any]?
     var operationInputRange: [String: Any]?
+    var operationHasSliceInput = false
     var includeSourceColumns = true
     // Where an analysis writes its output frames: a Windows placement name, or "new" for a new document.
     var outputPlacement: String?

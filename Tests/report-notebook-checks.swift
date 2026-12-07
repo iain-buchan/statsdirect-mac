@@ -206,5 +206,88 @@ extension ReportExportTests {
         _ = try await js(worksheet, "await statsDirectGrid.loadWorkbook({name:'Notebook original',sheets:[{name:'Sheet1',columns:2,rows:4,headerRow:true,cells:[{col:0,row:0,text:'Inserted',kind:'text'},{col:1,row:0,text:'Original values',kind:'text'},...[1,2,99].map((x,i)=>({col:1,row:i+1,text:String(x),kind:'number'}))]}]});return true;")
         try await refuse(withPointer, "changed input omitted by the recipe")
         print("PASS: missing/changed/omitted inputs and report changes preserve existing files; multi-result relocation, read deduplication and report-wide budgets are enforced"); fflush(stdout)
+
+        // No values are held in a run of 5,200 cells. Both variables originally belonged to the same physical column.
+        // An Excel error between the two recorded spans must never be read, either in place or during relocation.
+        let before = (0..<2600).map { 100 + $0 }
+        let after = before.enumerated().map { $0.element - ($0.offset.isMultiple(of: 2) ? 1 : 3) }
+        func digest(_ values: [Int]) -> String {
+            SHA256.hash(data: Data(values.map { String($0) }.joined(separator: "\n").utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        }
+        let slices: [[String: Any]] = [
+            ["title": "A", "column": 1, "rows": [1, 2600], "hasTitle": false, "hash": digest(before)],
+            ["title": "A", "column": 1, "rows": [9001, 11600], "hasTitle": false, "hash": digest(after)]]
+        let disjoint = try record([["name": "data", "kind": "frame", "mode": "NumericPreserveRows", "file": worksheet.workbookName, "sheet": "Sheet1", "columns": slices]])
+        func loadSpans(inColumn col: Int, errorRow: Int) async throws {
+            _ = try await js(worksheet, """
+                await statsDirectGrid.loadWorkbook({name:'Notebook original',sheets:[{
+                  name:'Sheet1',columns:3,rows:11600,headerRow:false,cells:[
+                    ...Array.from({length:2600},(_,i)=>({col:\(col),row:i,text:String(100+i),kind:'number'})),
+                    ...Array.from({length:2600},(_,i)=>({col:\(col),row:9000+i,text:String(100+i-(i%2===0?1:3)),kind:'number'})),
+                    {col:\(col),row:\(errorRow),text:'#N/A',kind:'error'}]
+                }]}); return true;
+                """)
+            try await settled(worksheet)
+        }
+        try await loadSpans(inColumn: 0, errorRow: 5000)
+        let exactBudget = Viewer.RecordFrameReader(viewer: v, cacheReads: true, maxReadCells: 5200)
+        let exact = try await exactBudget.frames(of: disjoint)
+        await exactBudget.close()
+        let readSlices: [[String: Any]] = try typed(exact.first?["columns"], "both spans within the exact cell budget")
+        try require(readSlices.count == 2 && readSlices[0]["values"] as? [String] == before.map { String($0) } && readSlices[1]["values"] as? [String] == after.map { String($0) },
+                    "the same physical column is read at both exact spans, with no gap error or budget charge")
+        try await loadSpans(inColumn: 1, errorRow: 5000)
+        report.reportEntries = [ReportEntry(id: "disjoint", title: "Paired t with two spans of A", operation: "TPaired", body: "<p>Original native results</p>", record: disjoint, recipe: true)]
+        v.renderReport(report); try await settled(report)
+        let disjointBook = try await v.notebookExportData(report)
+        let disjointJSON = String(decoding: disjointBook, as: UTF8.self)
+        let disjointMetadata: [String: Any] = try typed(try object(disjointBook)["metadata"], "disjoint notebook metadata")
+        let disjointStats: [String: Any] = try typed(disjointMetadata["statsdirect"], "disjoint provenance")
+        let disjointEntries: [[String: Any]] = try typed(disjointStats["entries"], "disjoint entries")
+        let datasets: [[String: Any]] = try typed(disjointEntries.first?["datasets"], "disjoint datasets")
+        let relocated: [String: Any] = try typed(datasets.first?["resolvedPointer"], "disjoint moved provenance")
+        let relocatedPointers: [[String: Any]] = try typed(relocated["Columns"], "disjoint moved pointers")
+        let verifiedColumns: [[String: Any]] = try typed(datasets.first?["columns"], "disjoint verified values")
+        // The shared writer deduplicates the note text because both spans carry the same label.
+        try require(relocatedPointers.compactMap { $0["Column"] as? Int } == [2, 2]
+                    && relocatedPointers.compactMap { $0["FirstRow"] as? Int } == [1, 9001]
+                    && relocatedPointers.compactMap { $0["LastRow"] as? Int } == [2600, 11600]
+                    && verifiedColumns.count == 2 && verifiedColumns.allSatisfy { $0["moved"] as? Bool == true && $0["verifiedAgainstRun"] as? Bool == true }
+                    && disjointJSON.contains("has moved along the sheet") && !disjointJSON.contains("has changed in the workbook"),
+                    "both spans relocate and retain their own verified rows: \(relocatedPointers)")
+        try disjointBook.write(to: output.appendingPathComponent("disjoint-notebook.ipynb"))
+        try await loadSpans(inColumn: 0, errorRow: 9000)
+        let refusedFrame = try await v.recordFrames(disjoint)
+        try require(refusedFrame.first?["unavailable"] as? String == "the selection contains Excel errors", "an error inside a recorded span still refuses the frame")
+        try await refuse(disjoint, "selected error in disjoint result")
+        print("PASS: exact replay read budget, same-column relocation and gap versus selected Excel errors"); fflush(stdout)
+
+        // The closed-workbook reader takes the same exact rows from its sparse snapshot. Missing formula-result children
+        // may not have their own stored cell. A saved empty result, by contrast, is genuine data for replay.
+        let snapshot = output.appendingPathComponent("closed-replay-spans.sdcol")
+        let column = SnapshotColumn(col: 0, rows: [0, 5, 9, 10], kinds: [1, 6, 1, 0], nums: [10, .nan, 8, .nan],
+                                    texts: [1: "#N/A"], extras: [3: "{\"savedEmpty\":true}"])
+        try Snapshot.encode([SnapshotSheet(name: "Sheet1", columns: [column])]).write(to: snapshot)
+        let closed = EngineWorkbookReader(path: "/closed-replay.xlsx", snapshotDirectory: output) { request in
+            if request["action"] as? String == "close" { return [:] }
+            return ["id": "closed-replay-fixture", "sheets": [["name": "Sheet1", "snapshot": snapshot.path,
+                "formulaRegions": [["firstColumn": 0, "lastColumn": 0, "firstRow": 10, "lastRow": 11]]]]]
+        }
+        func closedFrame(_ ranges: [ClosedRange<Int>]) -> RunRecordR.Frame {
+            RunRecordR.Frame(name: "data", file: closed.file, path: closed.path, sheet: "Sheet1",
+                             columns: ranges.map { RunRecordR.Pointer(title: "A", column: 1, rows: $0, hasTitle: false) })
+        }
+        do {
+            try await closed.open()
+            let kept = try await closed.read(closedFrame([1...1, 10...11]))
+            try require(kept.compactMap { $0["values"] as? [String] } == [["10"], ["8", ""]], "closed replay excludes the gap error and accepts saved empty formula results")
+            for (row, expectedMessage) in [(6, "the selection contains Excel errors"), (12, "the workbook holds formula cells whose results are not saved")] {
+                var actual: String?
+                do { _ = try await closed.read(closedFrame([row...row])) } catch { actual = error.localizedDescription }
+                try require(actual == expectedMessage, "closed replay refuses the selected cell at row \(row): \(actual ?? "accepted")")
+            }
+        } catch { _ = await closed.close(); throw error }
+        _ = await closed.close()
+        print("PASS: closed workbook replay distinguishes a selected error, an uncached dependent and a saved empty result"); fflush(stdout)
     }
 }

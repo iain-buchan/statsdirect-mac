@@ -109,7 +109,10 @@ extension Viewer {
         case "answer":
             guard let id = doc.analysisJobID, let token = body["token"], var value = body["value"] else { return }
             if var input=value as? [String:Any], input["columns"] != nil {
-                doc.operationInputRange=input["range"] as? [String:Any]; doc.operationInputEntered = input["range"] == nil
+                let slices = input["slices"] is [[String: Any]]
+                doc.operationHasSliceInput = doc.operationHasSliceInput || slices
+                doc.operationInputRange = input["range"] as? [String: Any]
+                doc.operationInputEntered = input["range"] == nil && !slices
                 // The workbook a worksheet frame came from, as the Document names it (the grid's own name differs for a new
                 // worksheet), and its path when saved: the engine attaches them to the frame's variables, so the record of the
                 // run points at the file as a Windows run's does (HostParameters.AttachOrigins).
@@ -119,6 +122,20 @@ extension Viewer {
                     if let path = source.workbookSourceURL?.path { worksheet["workbookPath"] = path } else { worksheet["workbookPath"] = nil }
                     input["worksheet"] = worksheet; value = input
                 }
+            }
+            if var answer = value as? [String: Any], var fields = answer["values"] as? [String: Any] {
+                for (name, candidate) in fields {
+                    guard var input = candidate as? [String: Any], input["slices"] is [[String: Any]],
+                          var worksheet = input["worksheet"] as? [String: Any],
+                          let source = documents.first(where: { $0.id == doc.operationSnapshotSourceID }), source.kind == "grid" else { continue }
+                    doc.operationHasSliceInput = true
+                    worksheet["workbook"] = source.workbookName
+                    worksheet["workbookPath"] = source.workbookSourceURL?.path
+                    input["worksheet"] = worksheet
+                    fields[name] = input
+                }
+                answer["values"] = fields
+                value = answer
             }
             operationRequest(["action": "answer", "id": id, "token": token, "value": value], doc: doc, id: id)
         case "cancel":
@@ -133,7 +150,7 @@ extension Viewer {
         guard doc.analysisJobID == nil else { return }
         // A completed run stays open in the engine for follow-ons; a rerun replaces it.
         if let previous = doc.completedJobID { doc.completedJobID = nil; analysisRequest(["action": "release", "id": previous], entry: "statsdirect_operation") { _ in } }
-        doc.operationInputRange = nil; doc.operationInputEntered = false
+        doc.operationInputRange = nil; doc.operationInputEntered = false; doc.operationHasSliceInput = false
         let id = UUID().uuidString; doc.analysisJobID = id; doc.analysisCancelled = false; doc.operationStarting = true
         operationScript(doc, "update", ["state": "running", "progress": "Opening input form…"])
         var request: [String: Any] = ["action": "start", "id": id, "operation": operation, "interactiveForms": true]
@@ -146,6 +163,7 @@ extension Viewer {
                 // whichever sheet or selection happens to be active now. Entered
                 // data must continue to produce a new worksheet by default.
                 doc.operationInputRange = parent.operationInputRange
+                doc.operationHasSliceInput = parent.operationHasSliceInput
                 doc.operationInputEntered = parent.operationInputEntered
                 doc.operationSourceSnapshot = parent.operationSourceSnapshot
                 doc.operationSnapshotSourceID = parent.operationSnapshotSourceID
@@ -225,7 +243,8 @@ extension Viewer {
     // A form reads the worksheet columns it needs when a step is submitted (Grid/analysis-source.mjs).
     func fetchOperationColumns(_ doc: Document, _ body: [String: Any]) {
         guard let token = body["token"] else { return }
-        guard let source = documents.first(where: { $0.id == (doc.operationSourceID ?? analysisSourceID) }), source.kind == "grid" else {
+        let sourceID = body["slices"] == nil ? (doc.operationSourceID ?? analysisSourceID) : doc.operationSnapshotSourceID
+        guard let source = documents.first(where: { $0.id == sourceID }), source.kind == "grid" else {
             operationScript(doc, "columnData", ["token": token, "error": "The worksheet is no longer open. Use Refresh worksheet to choose another."]); return
         }
         var request = body; request["action"] = nil; request["token"] = nil
@@ -256,7 +275,9 @@ extension Viewer {
                 }
             case .success(let output):
                 if starting && doc.operationClosing { self.operationRequest(["action": "cancel", "id": id], doc: doc, id: id); return }
-                self.operationScript(doc, "update", output)
+                var formState = output
+                if doc.operationHasSliceInput { formState["usesSliceInput"] = true }
+                self.operationScript(doc, "update", formState)
                 switch output["state"] as? String {
                 case "complete", "cancelled", "failed":
                     doc.analysisJobID = nil
@@ -301,7 +322,7 @@ extension Viewer {
         // user chose otherwise; an instant form, which recalculates on every edit, never writes back.
         let live = doc.operationSourceSnapshot?["lazy"] as? Bool == true && !doc.operationInputEntered
         let instant = doc.operationName.flatMap({ analysisCatalog[$0]?["instant"] as? Bool }) == true
-        let placement = instant || doc.operationReportDestination != nil ? "new"
+        let placement = instant || doc.operationReportDestination != nil || doc.operationHasSliceInput ? "new"
             : (doc.outputPlacement ?? (live ? (output["placement"] as? String ?? "new") : "new"))
         if placement != "new", !frames.isEmpty, let sourceID = doc.operationSourceID ?? doc.operationSnapshotSourceID, let source = documents.first(where: { $0.id == sourceID }), source.kind == "grid" {
             var request: [String: Any] = ["frames": frames, "placement": placement]
@@ -343,7 +364,7 @@ extension Viewer {
         // The source columns go beside the results only when every frame has one value per selected row (frames of unequal
         // length would otherwise be aligned by the longest); the operations that derive columns write one frame.
         let aligned = frames.filter { ($0["columns"] as? Int ?? 0) > 0 }.allSatisfy { ($0["rows"] as? Int) == (frame["rows"] as? Int) }
-        let plan = aligned && doc.includeSourceColumns && supportsDerivedWorksheet(doc.operationName ?? "") ? derivedWorksheet(source:doc.operationSourceSnapshot,range:doc.operationInputRange,frame:frame) : nil
+        let plan = aligned && !doc.operationHasSliceInput && doc.includeSourceColumns && supportsDerivedWorksheet(doc.operationName ?? "") ? derivedWorksheet(source:doc.operationSourceSnapshot,range:doc.operationInputRange,frame:frame) : nil
         func open(_ sheet: [String: Any], snapshotID: String?) {
             let dataDoc = self.newDocument(kind: "grid", title: title, url: self.root.appendingPathComponent("Grid/index.html"))
             var sheet = sheet

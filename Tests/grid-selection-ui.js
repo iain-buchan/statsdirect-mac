@@ -65,4 +65,64 @@ check((selected()??[]).length===0,'loading another worksheet cancels an old drag
 statsDirectGrid.applyWorkbook({...fixture(16384),sheets:[{...fixture(16384).sheets[0],rows:1048576}]});await settle();
 scroller().scrollLeft=0;await settle();await drag(0,2);exact([0,1,2],'whole-column drag works at Excel row and column limits');
 check(statsDirectGrid.copyText()==='1\t2\t3','whole-column Copy reads used rows only on an Excel-sized sheet');
+
+// Opt in only in this standalone host. Test Glide's mouse handlers rather than injecting a rangeStack.
+statsDirectGrid.applyWorkbook({name:'Area fixture',sheets:[{name:'Data',rows:100,columns:8,headerRow:false,cells:[
+  {col:0,row:1,text:'11',kind:'number'}, {col:0,row:3,text:'13',kind:'number'},
+  {col:1,row:5,text:'21',kind:'number'}, {col:1,row:7,text:'23',kind:'number'},
+  {col:0,row:4,text:'999',kind:'number'}
+]}]});
+await settle();scroller().scrollLeft=0;scroller().scrollTop=0;await settle();
+async function dragCells(col,from,to,mods={}){
+  const a=point(col,from),b=point(col,to);
+  mouse('mousemove',a,0,mods);mouse('mousedown',a,1,mods);await settle();
+  for(let i=1;i<=3;i++){mouse('mousemove',[a[0],a[1]+(b[1]-a[1])*i/3],1,mods);await settle();}
+  mouse('mouseup',b,0,mods);await settle();
+}
+const areaA={x:0,y:1,width:1,height:3},areaB={x:1,y:5,width:1,height:3};
+const rawAreas=()=>{
+  const {ranges,range}=statsDirectGrid.worksheetAISelection();
+  return [...ranges,...(range?[range]:[])].map(({x,y,width,height})=>({x,y,width,height}));
+};
+const areasEqual=(a,b)=>JSON.stringify(rawAreas())===JSON.stringify([a,b]);
+await dragCells(0,1,3);await dragCells(1,5,7,{metaKey:true});
+check(areasEqual(areaA,areaB),'Command-drag adds B6:B8 after A2:A4 using the real grid handlers');
+check(statsDirectGrid.aiWorksheetState().label==='A2:A4,B6:B8','the selection label shows both areas in gesture order');
+await dragCells(1,7,5);await dragCells(0,3,1,{metaKey:true});
+check(areasEqual(areaB,areaA),'reverse gestures retain selection order independently of drag direction');
+const slices=()=>statsDirectGrid.analysisSource().slices?.map(({column,firstRow,lastRow})=>[column,firstRow,lastRow]);
+check(JSON.stringify(slices())==='[[1,6,8],[0,2,4]]','ordered areas reach the analysis bridge as distinct column slices');
+
+function throwsLike(read,pattern){
+  try{read();return false;}catch(error){return pattern.test(error.message);}
+}
+const before=statsDirectGrid.csvData();
+check(throwsLike(()=>statsDirectGrid.copyText(),/Select one worksheet area to copy/),'clipboard Copy refuses a compound selection');
+check(throwsLike(()=>statsDirectGrid.printHTML(),/Select one worksheet area to print/),'Print refuses before rendering a partial selection');
+check(throwsLike(()=>statsDirectGrid.tutorData(),/specify columns and their first and last worksheet rows/),'Tutor refuses an implicit compound selection read');
+check(statsDirectGrid.tutorInfo().sheets[0].multipleAreas===true,'Tutor retains sheet metadata without a partial selected range');
+check(statsDirectGrid.tutorData({sheetIndex:0,columns:[1],firstRow:6,lastRow:8}).columns[0].values.join(',')==='21,,23',
+  'an explicitly bounded Tutor read is still available');
+check(statsDirectGrid.worksheetRImport().selectedReason==='shape'&&statsDirectGrid.worksheetRImport('entire',{headings:false}).columnCount===2,
+  'R and R+ refuse compound selected data and keep the entire worksheet option');
+statsDirectGrid.pasteText('777');await settle();
+check(statsDirectGrid.csvData()===before&&document.querySelector('footer [role=status]').textContent.includes('Select one worksheet area to paste'),
+  'Paste reports the compound selection and leaves every cell unchanged');
+statsDirectGrid.editCommand('cut','');await settle();
+check(statsDirectGrid.csvData()===before&&document.querySelector('footer [role=status]').textContent.includes('Select one worksheet area to cut'),
+  'Cut refuses before copying or clearing');
+document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Delete',bubbles:true,cancelable:true}));
+await settle();
+check(statsDirectGrid.csvData()===before&&document.querySelector('footer [role=status]').textContent.includes('Select one worksheet area to clear cells'),
+  'Delete refuses before clearing either selected area');
+
+await dragCells(0,1,3);await dragCells(0,3,4,{metaKey:true});
+check(JSON.stringify(slices())==='[[0,2,4],[0,4,5]]','an overlapping second area in the same column is a distinct slice');
+await click(0);await dragCells(1,5,7,{metaKey:true});
+const mixed=statsDirectGrid.worksheetAISelection();
+check(mixed.columns.length===1&&mixed.columns[0]===0&&mixed.range?.x===1&&mixed.range?.y===5,
+  'a Command-drag beside a whole column retains both kinds, for an explicit incompatibility response');
+check(!!statsDirectGrid.analysisSource().selectionError&&!statsDirectGrid.analysisSource().selection.length,
+  'analysis refuses a mixed worksheet selection without choosing one kind for the user');
+check(throwsLike(()=>statsDirectGrid.copyText(),/Select one worksheet area to copy/),'mixed worksheet axes cannot silently take precedence in Copy');
 return passed.join('\n');

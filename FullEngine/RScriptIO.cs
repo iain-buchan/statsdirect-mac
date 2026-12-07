@@ -21,8 +21,8 @@ using StatsDirect.Utilities;
 //            "relocate": [{"frame", "name", "column", "place", "firstRow", "lastRow", "hasTitle", "sheet"}, …]}
 // A column whose hash no longer matches may have moved along the sheet (output columns written to its left, a column inserted or
 // removed by hand): as the Windows FrameReader does with ColumnLocator, the entry looks for it by hash and title one column at a time to
-// the right and the left, within 64 columns, among the "candidates" the host supplies with the frame ({"column", "title", "values",
-// "kinds"} each, over the same rows); when the frame carries no candidates, "relocate" lists the columns to look for, by the frame's
+// the right and the left, within 64 columns, among the "candidateSets" the host supplies with the frame, scoped to the worksheet,
+// exact rows and heading rule. When the frame carries no candidates, "relocate" lists the columns to look for by the frame's
 // "index" and the column's place within it, and the host supplies them in a second call. A column found elsewhere takes its new place
 // (the script's comment gives it) and is marked moved; one found nowhere is marked changed.
 // or {"error"}. The values go through HostParameters.ReadFrame under the frame's recorded acquisition mode, as the original
@@ -91,6 +91,8 @@ public static partial class RScriptIO {
             return RecordHasRecipe(parsed.RootElement);
         } catch (Exception) { return false; }
     }
+    readonly record struct CandidateSpan(string Sheet, int FirstRow, int LastRow, bool HasTitle);
+
     // The values of a pointer frame from what the host supplied, with the Windows FrameReader's wording when they cannot be read.
     static FrameValues Read(FramePointer pointer, Dictionary<string, Queue<JsonElement>> frames, List<string> asked, List<object> relocate, Dictionary<string, int> taken) {
         asked.Add(pointer.Name ?? "");
@@ -112,51 +114,83 @@ public static partial class RScriptIO {
         try { read = HostParameters.ReadFrame(JsonSerializer.SerializeToElement(input), mode, null, true, true); }
         catch (Exception ex) { return new FrameValues { Unavailable = ex.Message }; }
         if (read == null || read.VariableCount != pointer.Columns.Count) return new FrameValues { Unavailable = mismatch };
-        // the candidate columns the host supplied for a column that has moved, by their place on the sheet, read under the mode once each
-        var candidates = new Dictionary<int, JsonElement>();
-        if (frame.TryGetProperty("candidates", out var supplied) && supplied.ValueKind == JsonValueKind.Array)
-            foreach (var candidate in supplied.EnumerateArray())
-                if (candidate.TryGetProperty("column", out var place) && place.ValueKind == JsonValueKind.Number) candidates[place.GetInt32()] = candidate;
-        var readAt = new Dictionary<int, IVariable>();
-        IVariable ReadAt(int index) {
-            if (readAt.TryGetValue(index, out var known)) return known;
+        // A worksheet column can hold two inputs at different row spans. Looking it up by column alone
+        // would supply the wrong values to at least one input after an insertion moved both.
+        static Dictionary<int, JsonElement> Candidates(JsonElement list) {
+            var result = new Dictionary<int, JsonElement>();
+            if (list.ValueKind == JsonValueKind.Array)
+                foreach (var candidate in list.EnumerateArray())
+                    if (candidate.TryGetProperty("column", out var place) && place.ValueKind == JsonValueKind.Number && place.TryGetInt32(out int index))
+                        result[index] = candidate;
+            return result;
+        }
+        var scoped = new Dictionary<CandidateSpan, Dictionary<int, JsonElement>>();
+        bool searched = frame.TryGetProperty("candidateSets", out var sets) && sets.ValueKind == JsonValueKind.Array;
+        if (searched)
+            foreach (var set in sets.EnumerateArray()) {
+                if (RScriptWriter.Text(set, "sheet") is string sheet && set.GetProperty("firstRow").TryGetInt32(out int first)
+                    && set.GetProperty("lastRow").TryGetInt32(out int last))
+                    scoped[new CandidateSpan(sheet, first, last, set.GetProperty("hasTitle").ValueKind == JsonValueKind.True)] = Candidates(set.GetProperty("columns"));
+            }
+        // Keep accepting frames supplied by older callers of the engine bridge.
+        var legacy = !searched && frame.TryGetProperty("candidates", out var supplied) ? Candidates(supplied) : new Dictionary<int, JsonElement>();
+        var readAt = new Dictionary<(CandidateSpan Span, int Column), (IVariable Variable, int Rows)>();
+        (IVariable Variable, int Rows) ReadAt(CandidateSpan span, int index) {
+            if (readAt.TryGetValue((span, index), out var known)) return known;
             IVariable variable = null;
-            if (candidates.TryGetValue(index, out var candidate)) {
+            int rows = 0;
+            var candidates = searched ? scoped.GetValueOrDefault(span) : legacy;
+            if (candidates != null && candidates.TryGetValue(index, out var candidate)) {
                 var one = new { preserveRows = true, source = pointer.File + " / " + pointer.Sheet, columns = new[] { new {
                     title = RScriptWriter.Text(candidate, "title") ?? "",
                     values = candidate.TryGetProperty("values", out var values) && values.ValueKind == JsonValueKind.Array ? values.EnumerateArray().Select(Cell).ToArray() : Array.Empty<string>() } } };
+                rows = one.columns[0].values.Length;
                 try { var frameAt = HostParameters.ReadFrame(JsonSerializer.SerializeToElement(one), mode, null, true, true); variable = frameAt != null && frameAt.VariableCount > 0 ? frameAt.Variables[0] : null; }
                 catch (Exception) { variable = null; }
             }
-            readAt[index] = variable;
-            return variable;
+            return readAt[(span, index)] = (variable, rows);
         }
         var result = new FrameValues();
-        // ReadFrame lengthens every column of a CategoryReplaceMissing frame to the frame's last row of data with the missing label, where
-        // Windows reads each column over its own recorded rows (StatsDirectUI/UI/CellArrayProcessor.cs, ProcessCellArrayCategoriesPerColumn):
-        // a column recorded over a shorter range ends with the cells the host supplied for it, as its hash was taken.
         int[] own = columns.EnumerateArray().Select(c => c.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Array ? v.GetArrayLength() : 0).ToArray();
+        (object[] Values, string Hash) ValuesAtSpan(IVariable variable, int count, string expectedHash) {
+            object[] values = RunRecord.Values(variable);
+            // Legacy acquisitions can extend to the frame's last data row. A narrower pointer ends at its supplied cells.
+            if (mode == DataAcquisitionMode.CategoryReplaceMissing && values.Length > count) values = values.Take(count).ToArray();
+            string hash = RunRecord.Hash(values);
+            // An explicit slice can keep a trailing missing row. Only a matching hash proves the full span was acquired.
+            // The record hashes an empty vector and a single missing cell identically. Its one-cell span resolves that case.
+            if (mode == DataAcquisitionMode.CategoryReplaceMissing && values.Length < count && expectedHash != null &&
+                (hash != expectedHash || count == 1)) {
+                string fullHash = RunRecord.Hash(values.Concat(Enumerable.Repeat<object>(null, count - values.Length)));
+                if (fullHash == expectedHash) {
+                    Array.Resize(ref values, count);
+                    return (values, fullHash);
+                }
+            }
+            return (values, hash);
+        }
         var pending = new List<(int Column, object Request)>();   // this frame's columns to look for, held until the padding rule below has been tried
         for (int i = 0; i < read.VariableCount; i++) {
             var variable = read.Variables[i];
             var column = pointer.Columns[i];
             bool moved = false;
-            object[] values = RunRecord.Values(variable);
-            if (mode == DataAcquisitionMode.CategoryReplaceMissing && values.Length > own[i]) values = values.Take(own[i]).ToArray();
-            string hash = RunRecord.Hash(values);
+            var (values, hash) = ValuesAtSpan(variable, own[i], column.Hash);
             if (column.Hash != null && hash != column.Hash) {
-                if (candidates.Count > 0) {
+                if (searched || legacy.Count > 0) {
+                    var span = new CandidateSpan(column.Sheet ?? pointer.Sheet, column.FirstRow, column.LastRow, column.HasTitle);
                     int? found = ColumnLocator.Find(column, index => {
                         if (index == column.Column) return (variable.Title, hash);
-                        var v = ReadAt(index);
-                        return v == null ? null : (v.Title, RunRecord.Hash(v));
+                        var candidate = ReadAt(span, index);
+                        return candidate.Variable == null ? null : (candidate.Variable.Title, ValuesAtSpan(candidate.Variable, candidate.Rows, column.Hash).Hash);
                     });
-                    if (found != null && found != column.Column && ReadAt(found.Value) is IVariable elsewhere) {
-                        variable = elsewhere;
-                        values = RunRecord.Values(variable);
-                        hash = RunRecord.Hash(values);
-                        column.Column = found.Value;   // the pointer now names the column's new place, which the script's comment gives
-                        moved = true;
+                    if (found != null && found != column.Column) {
+                        var candidate = ReadAt(span, found.Value);
+                        if (candidate.Variable != null) {
+                            variable = candidate.Variable;
+                            (values, hash) = ValuesAtSpan(variable, candidate.Rows, column.Hash);
+                            column.Column = found.Value;   // the pointer now names the column's new place, which the script's comment gives
+                            moved = true;
+                        }
                     }
                 } else
                     pending.Add((i, new { frame = frameIndex, name = pointer.Name, column = i, place = column.Column, firstRow = column.FirstRow, lastRow = column.LastRow, hasTitle = column.HasTitle, sheet = column.Sheet ?? pointer.Sheet }));
@@ -183,6 +217,8 @@ public static partial class RScriptIO {
             pending.RemoveAll(p => shorter.Contains(p.Column));
         }
         relocate.AddRange(pending.Select(p => p.Request));
+        if (mode == DataAcquisitionMode.CategoryReplaceMissing && result.Columns.All(column => column.Values.Length == 0))
+            return new FrameValues { Unavailable = "Enter at least one observation." };
         return result;
     }
     // A cell as the grid's text: a string as it is; a number, a flag or nothing given typed is written as the grid would show it.

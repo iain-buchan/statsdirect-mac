@@ -152,5 +152,44 @@ import WebKit
         _=try await js(explicit,"document.querySelector('form').requestSubmit();true")
         try await wait { explicit.completedJobID != nil }
         try check(try await isTrue(explicit,"pairedState.history.find(h=>h.name==='doAgreement').value===true"),"deliberately requesting confidence each time keeps the agreement choice across that prompt")
+
+        UserDefaults.standard.set(["use-default-ci":true,"default-ci":"95","selectGroupsByIdentifier":false],forKey:"analysisDefaults")
+        let before = [12.1,9.4,15.8,7.3,11.6,14.2,8.9,13.5,10.7,16.4]
+        let after = [10.3,9.9,12.4,8.1,9.2,13.6,7.5,11.8,10.1,13.0]
+        v.tabs.selectTabViewItem(grid.item)
+        _ = try await grid.web.callAsyncJavaScript("""
+        await statsDirectGrid.loadWorkbook({name:'Offset',sheets:[{name:'NoTitles',rows:30,columns:2,headerRow:false,cells:[
+          ...before.map((n,i)=>({col:0,row:i,text:String(n),kind:'number'})),
+          ...after.map((n,i)=>({col:1,row:11+i,text:String(n),kind:'number'})),
+          {col:0,row:10,text:'9001',kind:'number'},{col:1,row:10,text:'#REF!',kind:'error'}]}]});
+        return true;
+        """, arguments:["before":before,"after":after], in:nil, contentWorld:.page)
+        func chooseOffset(_ reversed: Bool) async throws {
+            let a = "{x:0,y:0,width:1,height:10}"
+            let b = "{x:1,y:11,width:1,height:10}"
+            let first = reversed ? b : a
+            let last = reversed ? a : b
+            _ = try await js(grid,"statsDirectGrid.selectCells({...\(last), stack:[\(first)]});true")
+        }
+        try await chooseOffset(false)
+        let offset = try await open()
+        try await wait {
+            try await isTrue(offset,"Array.from(document.querySelectorAll('.worksheet-slice legend'), e=>e.textContent).join('|')==='1. A1:A10|2. B12:B21'")
+        }
+        let offsetReport = try await run(offset,agreement:true)
+        let offsetBody = offsetReport.reportEntries!.last!.body
+        try check(offsetBody.contains("1.4") && offsetBody.contains("0.361158") && offsetBody.contains("4.246262"),"offset pairs give the Windows estimate, confidence and agreement limits")
+        try check(try await isTrue(offset,"JSON.stringify(pairedState.history.find(h=>h.name==='data').value.slices.map(x=>[x.column,x.firstRow,x.lastRow]))==='[[0,1,10],[1,12,21]]'"),"the real engine history retains both ordered spans and excludes the gap")
+
+        let refreshed = try await open()
+        v.tabs.selectTabViewItem(grid.item)
+        try await chooseOffset(true)
+        v.tabs.selectTabViewItem(refreshed.item)
+        _ = try await js(refreshed,"Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Refresh worksheet').click();true")
+        try await wait {
+            try await isTrue(refreshed,"Array.from(document.querySelectorAll('.worksheet-slice legend'), e=>e.textContent).join('|')==='1. B12:B21|2. A1:A10'")
+        }
+        let reversedReport = try await run(refreshed,agreement:false)
+        try check(reversedReport.reportEntries!.last!.body.contains("−1.4") || reversedReport.reportEntries!.last!.body.contains("-1.4"),"Refreshing an open form preserves the reverse order and changes the sign")
     }
 }

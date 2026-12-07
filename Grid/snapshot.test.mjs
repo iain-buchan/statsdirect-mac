@@ -5,7 +5,7 @@ import { encodeSnapshot, decodeSnapshot } from './snapshot.mjs';
 import { GridStore, MAX_ROWS, MAX_COLS } from './store.mjs';
 import { WorkbookStore } from './workbook.mjs';
 import { analysisMetadata, columnValues, snapshotColumns } from './analysis-source.mjs';
-import { worksheetInput, worksheetInputFrom, worksheetRows, screenSelection } from './operation-data.mjs';
+import { worksheetInput, worksheetInputFrom, worksheetRows, screenSelection, worksheetSliceInput, suggestedSliceHeading, refusedWorksheetAnswer } from './operation-data.mjs';
 
 const column = (col, rows, kinds, nums, texts = [], formulas = []) => ({col, rows, kinds, nums, texts: new Map(texts), formulas: new Map(formulas)});
 
@@ -154,4 +154,49 @@ test('R factor metadata moves with columns and follows undo', () => {
   const out=rDataTables(book).tables[0].columns;
   assert.equal(out[0].type,'double'); assert.equal(out[1].type,'factor'); assert.deepEqual(out[1].levels,['a','b']);
   s.undo(); assert.equal(rDataTables(book).tables[0].columns[0].type,'factor');
+});
+
+test('ordered worksheet slices keep duplicate columns, exact bounds and separate headings', () => {
+  const book = new WorkbookStore();
+  book.load({name: 'Slices.xlsx', sheets: [{name:'Ranges', rows:20, columns:2, cells:[
+    {col:0,row:0,text:'Sheet heading',kind:'text'},
+    {col:0,row:1,text:'Before',kind:'text'},
+    {col:0,row:2,text:'1',kind:'number'}, {col:0,row:3,text:'2',kind:'number'},
+    {col:0,row:5,text:'#REF!',kind:'error'},
+    {col:0,row:9,text:'After',kind:'text'},
+    {col:0,row:10,text:'*',kind:'text'},
+    {col:0,row:11,text:'4',kind:'number'}, {col:0,row:12,text:'6',kind:'number'}
+  ]}]});
+  const store = book.sheets[0].store;
+  const revision = {workbook:book.revision, sheet:store.version, headerRow:store.headerRow};
+  const source = analysisMetadata(book, 0, {areas:[{x:0,y:11,width:1,height:2},{x:0,y:1,width:1,height:3}], revision});
+  const slices = source.slices.map(s => ({...s, heading:suggestedSliceHeading(s,'NumericPreserveRows')}));
+  assert.deepEqual(slices.map(s=>[s.column,s.firstRow,s.lastRow,s.heading]), [[0,12,13,'nearby'],[0,2,4,'first']]);
+  assert.deepEqual(slices[0].nearby, {label:'After',row:10});
+  const pending = worksheetSliceInput(source,slices,{supportsSlices:true,minColumns:1,maxColumns:2});
+  const data = columnValues(book,0,pending.request);
+  const frame = worksheetInputFrom(pending,data);
+  assert.deepEqual(frame.columns,[{title:'After',values:['4','6']},{title:'Before',values:['1','2']}]);
+  assert.deepEqual(frame.slices.map(s=>[s.column,s.firstRow,s.lastRow,s.hasTitle]),[[0,12,13,false],[0,2,4,true]]);
+  assert.deepEqual(refusedWorksheetAnswer(source,frame), {slices:frame.slices});
+  assert.throws(()=>worksheetSliceInput(source,slices,{supportsSlices:false,minColumns:1,maxColumns:2}),/one worksheet range/);
+  assert.throws(()=>screenSelection(source,{screen:true}),/one rectangular/);
+  const gapIncluded = columnValues(book,0,{...pending.request,slices:[{...pending.request.slices[0],firstRow:6,heading:'sheet'}]});
+  assert.equal(gapIncluded.errors,1);
+  store.paste(0,11,'5');
+  assert.throws(()=>columnValues(book,0,pending.request),/worksheet has changed/);
+});
+
+test('the heading suggestions retain dates and unique categories as observations', () => {
+  const book = new WorkbookStore();
+  book.load({name:'Types.xlsx', sheets:[{name:'Types', rows:8, columns:2, cells:[
+    {col:0,row:1,text:'Jan 2024',kind:'text'},
+    {col:0,row:2,text:'2026-01-05',kind:'text'}, {col:0,row:3,text:'1',kind:'number'},
+    {col:1,row:2,text:'a',kind:'text'}, {col:1,row:3,text:'b',kind:'text'}
+  ]}]});
+  const source = analysisMetadata(book,0,{areas:[{x:0,y:2,width:1,height:2},{x:1,y:2,width:1,height:2}]});
+  assert.equal(source.slices[0].first,undefined);
+  assert.equal(source.slices[0].nearby,undefined);
+  assert.equal(source.slices[1].first,'a');
+  assert.equal(suggestedSliceHeading(source.slices[1],'CategoryReplaceMissing'),'sheet');
 });

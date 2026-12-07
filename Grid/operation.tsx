@@ -8,7 +8,7 @@ import {ResultPreview} from './ResultPreview';
 import {InstantAnswers} from './instant-answers.mjs';
 import {columnName,MAX_ROWS} from './store.mjs';
 import {EntryTable} from './entry-table.mjs';
-import {worksheetInput,worksheetInputFrom,worksheetRows,refusedWorksheetAnswer,HEADINGS_ONLY} from './operation-data.mjs';
+import {worksheetInput,worksheetInputFrom,worksheetRows,refusedWorksheetAnswer,worksheetSliceInput,suggestedSliceHeading,sliceRequest,HEADINGS_ONLY} from './operation-data.mjs';
 import {selectAdjacentCell, cellMovement, arrowKeyEditor} from './navigation';
 declare global { interface Window { statsDirectOperation:any; webkit?:any; } }
 const native=(action:string,extra:object={})=>window.webkit?.messageHandlers?.statsDirectOperation?.postMessage({action,...extra});
@@ -24,6 +24,33 @@ const fetchColumns=(request:any)=>new Promise<any>((resolve,reject)=>{const toke
 const noRows=(point:()=>void):never=>{throw Object.assign(new Error(HEADINGS_ONLY),{shown:true,point});};
 const submitError=(e:unknown)=>{const shown=e as {shown?:boolean,point?:()=>void};if(!shown?.shown)return (e as Error).message;shown.point?.();return '';};
 const resolveInput=(v:any):Promise<any>=>v?.values&&typeof v.values==='object'&&!Array.isArray(v)&&!Array.isArray(v.values)?Promise.all(Object.entries(v.values).map(async([k,value])=>[k,await resolveInput(value)])).then(entries=>({...v,values:Object.fromEntries(entries)})):v?.lazy?fetchColumns(v.request).then((data:any)=>worksheetInputFrom(v,data)):Promise.resolve(v);
+type SliceDraft = {column:number, firstRow:number|string, lastRow:number|string, heading?:string};
+function sliceRows(slice:SliceDraft) {
+  return {column:slice.column, firstRow:Number(slice.firstRow), lastRow:Number(slice.lastRow)};
+}
+function SliceChooser({source,drafts,choices,mode,onChange}:{source:any,drafts:SliceDraft[],choices:any[],mode:string,onChange:(i:number,part:Partial<SliceDraft>)=>void}) {
+  return <div className="worksheet-slices">
+    {drafts.map((slice,i)=>{
+      const candidate=choices[i], heading=slice.heading??(candidate?suggestedSliceHeading(candidate,mode):'sheet');
+      const label=candidate?.sheet||source.columns[slice.column]||columnName(slice.column);
+      const selectedTitle=heading==='first'||heading==='sheet'&&candidate?.sheet&&Number(slice.firstRow)===1;
+      return <fieldset key={i} className="worksheet-slice">
+        <legend>{i+1}. {columnName(slice.column)}{slice.firstRow}:{columnName(slice.column)}{slice.lastRow}</legend>
+        <div className="row-range">
+          <label>First worksheet row<input type="number" min="1" max={MAX_ROWS} value={slice.firstRow} onChange={e=>onChange(i,{firstRow:e.target.value,heading:undefined})}/></label>
+          <label>Last worksheet row<input type="number" min="1" max={MAX_ROWS} value={slice.lastRow} onChange={e=>onChange(i,{lastRow:e.target.value,heading:undefined})}/></label>
+        </div>
+        <label>Column title <select value={heading} disabled={!candidate} onChange={e=>onChange(i,{heading:e.target.value})}>
+          <option value="sheet">{candidate?.sheet?label+' (worksheet heading)':label}</option>
+          {candidate?.nearby&&<option value="nearby">{candidate.nearby.label} ({columnName(slice.column)}{candidate.nearby.row})</option>}
+          {candidate?.first&&<option value="first">{candidate.first} ({columnName(slice.column)}{slice.firstRow}, exclude this cell)</option>}
+          {candidate?.sheet&&Number(slice.firstRow)===1&&<option value="data">{label} (keep the selected first cell as data)</option>}
+        </select></label>
+        {selectedTitle&&<p className="hint">Data begins at worksheet row {Number(slice.firstRow)+1}.</p>}
+      </fieldset>;
+    })}
+  </div>;
+}
 function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any,onChange:(v:any)=>void,initial:any,onChooseColumns:()=>void}) {
   // A rejected answer comes back as `initial`. One read from the worksheet is shown again as the same choice of worksheet
   // columns, rows and (for long data) roles, to be corrected there. It is never turned into entered values: those carry no
@@ -31,7 +58,26 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
   // (refusedWorksheetAnswer). Screen forms and the instant editor (no source) show an answer in the entry table, as before.
   const sheetAnswer=p.screen?null:refusedWorksheetAnswer(source,initial);
   const longInitial=initial?.layout==='long'&&source?.lazy&&sheetAnswer&&!sheetAnswer.gone?initial:undefined;
-  const columnsInitial=sheetAnswer&&!sheetAnswer.gone&&initial?.layout!=='long'?sheetAnswer:undefined;
+  const columnsInitial=sheetAnswer&&!sheetAnswer.gone&&!sheetAnswer.slices&&initial?.layout!=='long'?sheetAnswer:undefined;
+  const [drafts,setDrafts]=useState<SliceDraft[]>(()=>sheetAnswer?.slices??(p.clearSelection?[]:source?.slices??[]));
+  const [described,setDescribed]=useState<{source:any,key:string,columns:any[]}|null>(null);
+  const [headingError,setHeadingError]=useState('');
+  const draftBounds=drafts.map(sliceRows);
+  const boundsKey=JSON.stringify(draftBounds);
+  const initialChoices=draftBounds.map(s=>source?.slices?.find((c:any)=>c.column===s.column&&c.firstRow===s.firstRow&&c.lastRow===s.lastRow));
+  const sliceChoices=described?.source===source&&described?.key===boundsKey?described.columns:initialChoices;
+  useEffect(()=>{
+    setHeadingError('');
+    if(!drafts.length||!source?.revision||!p.supportsSlices||source.selectionError||
+        initialChoices.every(Boolean)||!draftBounds.every(s=>Number.isInteger(s.firstRow)&&Number.isInteger(s.lastRow)&&s.firstRow>=1&&s.lastRow>=s.firstRow&&s.lastRow<=MAX_ROWS))return;
+    let active=true;
+    const timer=setTimeout(()=>{
+      fetchColumns(sliceRequest(source,draftBounds,true))
+        .then(result=>{if(active)setDescribed({source,key:boundsKey,columns:result.columns});})
+        .catch((e:Error)=>{if(active)setHeadingError(e.message);});
+    },150);
+    return()=>{active=false;clearTimeout(timer);};
+  },[boundsKey,source,p.supportsSlices]);
   const [useSheet,setUseSheet]=useState(!!source && !p.screen && (!initial||!!sheetAnswer)),[selected,setSelected]=useState<number[]>(()=>columnsInitial?columnsInitial.columns:p.clearSelection||source?.selection?.length>p.maxColumns?[]:source?.selection??[]);
   // Long data: one data column with group identifiers (or treatment and block identifiers), as the Windows "groups by identifier" setting.
   // Only a live worksheet can serve it; lesson sources carry their cells and stay in separate columns.
@@ -57,12 +103,12 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
   useEffect(()=>{if(noDataPointed)noDataNote.current?.focus();},[noDataPointed]);
   const first=rowOverride?.first??(noData?'':String(suggestedRows.first)),last=rowOverride?.last??(noData?'':String(suggestedRows.last));
   const previousSource=useRef(source);
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     // A rejected answer remounts this form with the same source. Keep its restored row
     // range; reset the selection only when the worksheet actually changes or is refreshed.
     if(previousSource.current===source)return;
     previousSource.current=source;
-    setRowOverride(null);if(source?.selection)setSelected(p.clearSelection||source.selection.length>p.maxColumns?[]:source.selection);
+    setRowOverride(null);setDrafts(source?.slices??[]);setDescribed(null);if(source?.selection)setSelected(p.clearSelection||source.selection.length>p.maxColumns?[]:source.selection);
     // Columns the refreshed worksheet no longer has are dropped from the long-data choices.
     const count=source?.columns?.length??0;setDataCol(d=>Number.isInteger(d)&&d!<count?d:undefined);setIdCols(a=>a.filter(n=>n<count));setBlockCol(b=>Number.isInteger(b)&&b!<count?b:undefined);setOutcomeCols(a=>a.filter(n=>n<count));},[source]);
   const [table,setTable]=useState(()=>new EntryTable(p,null,sheetAnswer?undefined:initial));
@@ -87,18 +133,32 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
   // The reader is handed over as the form is drawn (a layout effect), not after it has been painted: a Run or Continue
   // pressed in the instant between the two would otherwise find the owner's placeholder reader and show its message
   // ("Choose the paired measurements.", "Enter or select data.") beside a form that already shows the data.
+  const sliceError=source?.selectionError||(drafts.length&&(!p.supportsSlices||longLayout||longOnly)?
+    'Choose one worksheet range for this input, then refresh the worksheet.':'');
   useLayoutEffect(()=>{
-    onChange(()=> longOnly&&!longLayout ? {layout:"columns"} : useSheet ? (noData ? noRows(()=>setNoDataPointed(n=>n+1)) : worksheetInput(source,selected,Number(first),Number(last),longLayout)) : table.input());
-  },[useSheet,source,selected,first,last,noData,table,revision,byIdentifier,dataCol,idCols,blockCol,outcomeCols]);
+    onChange(()=>{
+      if(!useSheet)return table.input();
+      if(sliceError)throw new Error(sliceError);
+      if(drafts.length){
+        if(headingError)throw new Error(headingError);
+        if(sliceChoices.some(c=>!c))throw new Error('Check the first and last worksheet rows for each selected range.');
+        return worksheetSliceInput(source,draftBounds.map((s,i)=>({...s,heading:drafts[i].heading??suggestedSliceHeading(sliceChoices[i],p.mode)})),p);
+      }
+      if(longOnly&&!longLayout)return {layout:'columns'};
+      if(noData)return noRows(()=>setNoDataPointed(n=>n+1));
+      return worksheetInput(source,selected,Number(first),Number(last),longLayout);
+    });
+  },[useSheet,source,selected,first,last,noData,table,revision,byIdentifier,dataCol,idCols,blockCol,outcomeCols,drafts,described,headingError,sliceError,p]);
   const apply=(change:()=>void)=>{try{if(loading)return;change();table.error='';setError('');refresh(n=>n+1);}catch(e){setError((e as Error).message);}};
   const paste=(text:string)=>apply(()=>table.paste(text,c,r));
   useEffect(()=>{window.statsDirectOperation.pasteText=paste;return()=>{delete window.statsDirectOperation.pasteText;};});
   function edit(value:string){apply(()=>store.apply([[c,r,value]]));}
-  if(longOnly&&!longLayout)return <div className="data-input"><p>This layout needs a live worksheet with a data column and group identifiers. Entered data and lesson examples use separate columns.</p><button type="button" onClick={onChooseColumns}>Use separate columns</button><button type="button" onClick={()=>{setUseSheet(true);native('refresh');}}>Refresh worksheet</button></div>;
+  if(longOnly&&!longLayout&&!sliceError)return <div className="data-input"><p>This layout needs a live worksheet with a data column and group identifiers. Entered data and lesson examples use separate columns.</p><button type="button" onClick={onChooseColumns}>Use separate columns</button><button type="button" onClick={()=>{setUseSheet(true);native('refresh');}}>Refresh worksheet</button></div>;
   return <div className="data-input"><p className="hint">{p.mode?.startsWith('Text')?'Select labels or text for this step.':'Select measurements or counts for this step.'}</p>
     <div className="switch"><button type="button" className={useSheet?'chosen':''} disabled={!source} onClick={()=>setUseSheet(true)}>Worksheet columns</button><button type="button" className={!useSheet?'chosen':''} onClick={()=>setUseSheet(false)}>Enter / paste data</button><button type="button" onClick={()=>native('refresh')}>Refresh worksheet</button></div>
     {useSheet&&source?<><p className="source">{source.name} · snapshot of the last selected worksheet</p>
       {canPivot&&!longOnly&&<div className="switch layout-switch"><span>Groups are</span><button type="button" className={!byIdentifier?'chosen':''} onClick={()=>{setByIdentifier(false);native('groupsByIdentifier',{value:false});}}>in separate columns</button><button type="button" className={byIdentifier?'chosen':''} onClick={()=>{setByIdentifier(true);native('groupsByIdentifier',{value:true});}}>{twoWay?'identified by treatment and block columns':'identified by a column of group labels'}</button></div>}
+      {sliceError?<><p role="alert" className="error">{sliceError}</p>{longOnly&&<button type="button" onClick={onChooseColumns}>Use separate columns</button>}</>:drafts.length?<SliceChooser source={source} drafts={drafts} choices={sliceChoices} mode={p.mode} onChange={(i,part)=>setDrafts(previous=>previous.map((s,j)=>i===j?{...s,...part}:s))}/>:<>
       {longOnly&&!canPivot&&<p className="hint">This layout reads a live worksheet. With entered or lesson data, continue with separate columns and choose that layout when asked again, or open a worksheet and press Refresh worksheet.</p>}
       {longLayout?<>
         <p>{covariance?'Choose the predictor (X) column, the outcome (Y) column(s), one per replicate, and the column(s) whose values label each observation\u2019s group (series).':`Choose the data column, then the ${twoWay?`${idLabel.toLowerCase()} and the ${blockLabel.toLowerCase()} columns`:'column(s) whose values label each observation\u2019s group'}.`} {p.maxColumns<10000?`${p.minColumns}–${p.maxColumns} groups allowed.`:`At least ${p.minColumns} group(s).`}</p>
@@ -112,7 +172,7 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
       </>:<>
       <p>Choose columns in the order required by the question. {p.maxColumns<10000?`${p.minColumns}–${p.maxColumns} columns allowed.`:`At least ${p.minColumns} column(s).`}</p>
       <div className="column-chooser">{source.columns.map((label:string,i:number)=><label key={i}><input type="checkbox" checked={selected.includes(i)} onChange={e=>setSelected(a=>e.target.checked?[...a,i]:a.filter(n=>n!==i))}/><span>{columnName(i)} · {label}</span>{selected.includes(i)&&<b>{selected.indexOf(i)+1}</b>}</label>)}</div>
-      <p className="selection">Selected order: {selected.map(i=>source.columns[i]).join(' → ')||'None'}</p></>}<div className="row-range"><label>First worksheet row<input type="number" min={source.firstRow} value={first} onChange={e=>setRowOverride({first:e.target.value,last})}/></label><label>Last worksheet row<input type="number" max={source.rows} value={last} onChange={e=>setRowOverride({first,last:e.target.value})}/></label></div>{noData?<p key={noDataPointed} ref={noDataNote} tabIndex={-1} role="alert" className="error no-data">{HEADINGS_ONLY}</p>:<p className="hint">{suggestedRows.matched&&!rowOverride?'The row range is that of the earlier selection, which this one is matched to row by row.':'The row range follows the selected cells or columns.'} Missing cells inside this range retain their worksheet positions.</p>}
+      <p className="selection">Selected order: {selected.map(i=>source.columns[i]).join(' → ')||'None'}</p></>}<div className="row-range"><label>First worksheet row<input type="number" min={source.firstRow} value={first} onChange={e=>setRowOverride({first:e.target.value,last})}/></label><label>Last worksheet row<input type="number" max={source.rows} value={last} onChange={e=>setRowOverride({first,last:e.target.value})}/></label></div>{noData?<p key={noDataPointed} ref={noDataNote} tabIndex={-1} role="alert" className="error no-data">{HEADINGS_ONLY}</p>:<p className="hint">{suggestedRows.matched&&!rowOverride?'The row range is that of the earlier selection, which this one is matched to row by row.':'The row range follows the selected cells or columns.'} Missing cells inside this range retain their worksheet positions.</p>}</>}
     </>:<fieldset disabled={loading} aria-busy={loading}>{loading&&<p role="status">Loading selected worksheet data…</p>}<div className="grid-tools"><button type="button" onClick={()=>{window.statsDirectOperation.pasteText=paste;native('paste');}}>Paste data</button>{!p.fixedRows&&<button type="button" disabled={rows===MAX_ROWS} onClick={()=>apply(()=>table.dimensions(Math.min(MAX_ROWS,rows+10),titles.length))}>+ 10 rows</button>}{titles.length<table.maxColumns&&<button type="button" onClick={()=>apply(()=>table.dimensions(rows,titles.length+1))}>+ Column</button>}{titles.length>p.minColumns&&<button type="button" onClick={()=>apply(()=>{table.dimensions(rows,titles.length-1);setSelection(empty);})}>Remove last column</button>}<span>{rows} rows × {titles.length} columns</span></div>
       {p.rowLabels&&<p>Rows: {p.rowLabels.join(' / ')}</p>}<label className="cell-editor">Row {r+1}, column {c+1}<input value={cell} aria-label="Selected data cell" onChange={e=>{setCell(e.target.value);edit(e.target.value);}} onKeyDown={e=>{const movement=cellMovement(e);if(movement){e.preventDefault();e.stopPropagation();selectAdjacentCell([c,r],movement,titles.length,rows,setSelection,grid.current);}}}/></label>
       <div ref={container} className="grid"><div className="grid-frame"><DataEditor ref={grid} provideEditor={arrowKeyEditor} trapFocus width={Math.min(width,40+170*titles.length)} height={Math.min(300,36+34*rows+(40+170*titles.length>width?16:0))} rowMarkerWidth={40} headerHeight={36} rowHeight={34} columns={titles.map(title=>({title,width:170}))} rows={rows} rowMarkers="number" getCellsForSelection={true} getCellContent={([x,y])=>({kind:GridCellKind.Text,data:store.get(x,y),displayData:store.get(x,y),allowOverlay:!loading,readonly:loading})} gridSelection={selection} onGridSelectionChange={setSelection} onCellsEdited={items=>{apply(()=>store.apply(items.filter(({value})=>value.kind===GridCellKind.Text).map(({location:[x,y],value})=>[x,y,value.data])));return true;}} onPaste={(target,values)=>{apply(()=>table.pasteValues(values,target[0],target[1]));return false;}} smoothScrollX smoothScrollY/></div></div>
@@ -181,7 +241,7 @@ function PairedPrompt({p,source,initial,initialAgreement,busy,onSubmit}:{p:any,s
     <h2>Paired measurements</h2>
     {p.error&&<p className="error" role="alert">{p.error}</p>}
     {compact?<><p className="source">{source.name}</p><p className="selection">{selected.map((c:number)=>source.columns[c]).join(' → ')}<br/>Worksheet rows {rows.first}–{rows.last}</p><button type="button" onClick={()=>setEditing(true)}>Change data…</button></>:
-      <DataInput p={p} source={chooserSource} initial={initial??p.initial} onChooseColumns={()=>onSubmit({layout:'columns'},agreement)} onChange={f=>{reader.current=f;try{const input=f();setColumnCount(input.layout?0:input.lazy?input.request.columns.length:input.columns.length);}catch{setColumnCount(0);}}}/>}
+      <DataInput p={p} source={chooserSource} initial={initial??p.initial} onChooseColumns={()=>onSubmit({layout:'columns'},agreement)} onChange={f=>{reader.current=f;try{const input=f();setColumnCount(input.layout?0:input.lazy?(input.request.slices??input.request.columns).length:input.columns.length);}catch{setColumnCount(0);}}}/>}
     <p><label><input type="checkbox" name="paired-agreement" disabled={count===1} checked={agreement&&count!==1} onChange={e=>setAgreement(e.target.checked)}/>Agreement analysis</label></p>
     {count===1&&<p className="hint">One column is treated as differences. Agreement analysis needs the two original measurement columns.</p>}
     {error&&<p className="error" role="alert">{error}</p>}
@@ -226,7 +286,9 @@ function InstantEditor({steps,onRun,busy}:{steps:any[],onRun:(steps:any[])=>void
   </form>;
 }
 function App(){
-  const [config,setConfig]=useState<any>({title:'Analysis'}),[source,setSource]=useState<any>(null),[state,setState]=useState<any>({state:'ready'}),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [config,setConfig]=useState<any>({title:'Analysis'}),[worksheetSource,setSource]=useState<any>(null),[state,setState]=useState<any>({state:'ready'}),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const source=React.useMemo(()=>state.writesWorksheet&&!state.optionalWorksheetOutput&&worksheetSource?.slices?
+    {...worksheetSource,selectionError:'Choose one worksheet range for an analysis that writes results to the worksheet.'}:worksheetSource,[worksheetSource,state.writesWorksheet,state.optionalWorksheetOutput]);
   const [repeat,setRepeat]=useState(false);
   const autoSelection=useRef(new Set<number>());
   const answers=useRef(new InstantAnswers()),pairedAgreement=useRef(false),pendingAgreement=useRef<boolean|undefined>(undefined);
@@ -242,7 +304,7 @@ function App(){
       const next=answers.current.next(s.prompt);if(next.found){setBusy(true);native('answer',{token:s.token,value:next.value});}}if(['complete','cancelled','failed'].includes(s.state))pendingAgreement.current=undefined;if(s.state==='complete')setSteps(answers.current.finish());},showResult:(r:any)=>{setResult(r);window.scrollTo(0,0);},resultKept:(name:string)=>setResult((r:any)=>r?{...r,kept:name}:r),error:(s:string)=>{setError(s);setBusy(false);}};native('ready');return()=>{delete window.statsDirectOperation;};},[]);
   useEffect(()=>{
     const p=state.prompt,selected=source?.selection??[];
-    if(state.state!=='input'||busy||config.id==='TPaired'||!p?.autoSelect||p.screen||p.initial||p.error||!source||
+    if(state.state!=='input'||busy||config.id==='TPaired'||!p?.autoSelect||p.screen||p.initial||p.error||!source||source.slices||source.selectionError||
       (p.groupIdentifiers&&p.groupsByIdentifier)||selected.length<p.minColumns||selected.length>p.maxColumns||
       selected.some((c:number)=>!Number.isInteger(c)||c<0||c>=source.columns.length)||autoSelection.current.has(state.token))return;
     // The column names alone hold no data: nothing is read, and the data chooser says why (worksheetRows). A refreshed
@@ -255,8 +317,9 @@ function App(){
     }).catch((e:Error)=>{setError(e.message);setBusy(false);});
   },[state,source,busy,config.id]);
   const isActive=['input','running'].includes(state.state),isSettings=['AnalysisOptions','MetaCalculationOptions','MetaPlotOptions'].includes(config.id);
-  const canWriteBack = source?.lazy && !config.reportDestination;
-  const outputPlacement = config.reportDestination ? 'new' : placement ?? (source?.lazy ? state.placement ?? 'new' : 'new');
+  const usesSlices = !!source?.slices || !!state.usesSliceInput;
+  const canWriteBack = source?.lazy && !usesSlices && !config.reportDestination;
+  const outputPlacement = config.reportDestination || usesSlices ? 'new' : placement ?? (source?.lazy ? state.placement ?? 'new' : 'new');
   const instructions = isSettings ? 'Review all defaults below, then save them together.'
     : config.reportDestination ? `Report destination: ${config.reportDestination}`
     : 'Results collect in the active report. Use File → New Report to start another.';
@@ -268,8 +331,9 @@ function App(){
     {error&&<p className="error" role="alert">{error}</p>}
     {state.writesWorksheet&&!config.instant&&source&&isActive&&(config.reportDestination
       ? <p className="source">Output columns open in a new worksheet.</p>
+      : usesSlices ? (state.optionalWorksheetOutput ? <p className="source">If you save output columns, they open in a new worksheet.</p> : null)
       : <label className="source">Write the results <select name="output-placement" value={outputPlacement} onChange={e=>{setPlacement(e.target.value);native('outputMode',{placement:e.target.value});}}><option value="new">into a new worksheet document</option>{canWriteBack&&<><option value="AfterSelection">after the selected worksheet columns (inserted)</option><option value="BeforeSelection">before the selected worksheet columns (inserted)</option><option value="ReplaceSelection">in place of the selected worksheet columns</option><option value="LastColumn">after the last used worksheet column</option><option value="FirstColumn">as the first worksheet columns (inserted)</option></>}</select></label>)}
-    {config.derivedOutput&&source&&isActive&&outputPlacement==='new'&&<label className="source"><input type="checkbox" checked={includeSource} onChange={e=>{setIncludeSource(e.target.checked);native('outputMode',{includeSource:e.target.checked});}}/> Keep original worksheet columns alongside the derived columns in a new worksheet. Uncheck for derived columns only.</label>}
+    {config.derivedOutput&&source&&!usesSlices&&isActive&&outputPlacement==='new'&&<label className="source"><input type="checkbox" checked={includeSource} onChange={e=>{setIncludeSource(e.target.checked);native('outputMode',{includeSource:e.target.checked});}}/> Keep original worksheet columns alongside the derived columns in a new worksheet. Uncheck for derived columns only.</label>}
     <ResultPreview result={result} busy={busy} onKeep={()=>native('keepResult',{id:result.id})}/>
     {state.state==='complete'&&state.suggestions?.length>0&&<section className="follow-on"><h2>Follow-on analyses</h2><p>These methods continue from the inputs and results of this analysis, as StatsDirect for Windows offers after a result.</p>
       <div className="choices">{state.suggestions.map((s:any)=><button key={s.operation} type="button" onClick={()=>native('followOn',{operation:s.operation,title:s.title,help:s.help??null})}>{s.title}</button>)}</div></section>}

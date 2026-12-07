@@ -42,6 +42,22 @@ test('heading-only selections are refused but row 1 is literal with headings off
 });
 
 test('the dataset says whether row 1 holds the titles, for the run record of a tutor-run analysis',()=>{const w=book();assert.equal(tutorData(w,0,{columns:[0,1]}).headerRow,true);w.sheets[0].store.headerRow=false;assert.equal(tutorData(w,0,{columns:[0,1]},{firstRow:2,lastRow:10}).headerRow,false);});
+test('multiple areas never become an implicit tutor read; bounded requests and metadata remain available', () => {
+  const w = book(), selected = {multipleAreas: true};
+  const info = tutorInfo(w, 0, selected);
+  assert.deepEqual(info.sheets.map(sheet => sheet.name), ['PEFR', 'Hidden']);
+  assert.equal(info.sheets[0].multipleAreas, true);
+  assert.equal(info.sheets[0].range, undefined);
+  assert.equal(info.sheets[0].selection, undefined);
+  assert.equal(info.sheets[1].multipleAreas, undefined);
+  for (const options of [{}, {columns:[1]}, {firstRow:2,lastRow:3}, {columns:[1],firstRow:2}, {columns:null,firstRow:2,lastRow:3}])
+    assert.throws(() => tutorData(w, 0, selected, options), /specify columns and their first and last worksheet rows/);
+  const explicit = {sheetIndex:0,columns:[1],firstRow:2,lastRow:3};
+  assert.deepEqual(tutorData(w, 0, selected, explicit).columns[0].values, ['300','201']);
+  assert.throws(() => tutorData(w, 0, selected, {...explicit,sheetIndex:1}), /Show this worksheet/);
+  w.sheets[0].store.apply([[1,0,'Patient ID']]);
+  assert.throws(() => tutorData(w, 0, selected, explicit), /cannot be shared/);
+});
 test('rectangular selection and column order are exact; internal blanks never shift a pair',()=>{const w=book();w.sheets[0].store.apply([[0,3,'']]);const d=tutorData(w,0,{columns:[1,0]},{firstRow:3,lastRow:5});assert.deepEqual(d.columns.map(c=>c.values),[['201','232','312'],['242',null,'388']]);assert.equal(d.rowCount,3);const rectangle=tutorData(w,0,{range:{x:0,y:1,width:2,height:2}});assert.deepEqual(rectangle.columns.map(c=>c.values),[['312','242'],['300','201']]);});
 test('metadata has headings and selection but no cell values',()=>{const info=tutorInfo(book(),0,{columns:[0,1]});assert.equal(info.sheets[0].columns[0].title,'Before');assert.deepEqual(info.sheets[0].selection,[0,1]);assert.equal(JSON.stringify(info).includes('312'),false);});
 test('hidden sheets, malformed arguments and oversized reads are rejected, never sampled',()=>{const w=book();for(const options of [{sheetIndex:1},{columns:'0'},{columns:[0,0]},{columns:[32]},{columns:[0,1,2],firstRow:0},{columns:[0,1],firstRow:'1',lastRow:11},{columns:[0,1],firstRow:1,lastRow:11.5},{columns:[0,1,2],firstRow:1,lastRow:1048577},{columns:[0,1],firstRow:5,lastRow:4}])assert.throws(()=>tutorData(w,0,{},options));const s=w.sheets[0].store;s.rows=10000;s.apply(Array.from({length:2990},(_,i)=>[0,10+i,String(i)]));assert.throws(()=>tutorData(w,0,{}, {columns:[0,1],lastRow:3000}),/not been sampled/);assert.throws(()=>tutorData(w,0,{rows:[1,3]}),/continuous/);});

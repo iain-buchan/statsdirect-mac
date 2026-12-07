@@ -27,6 +27,8 @@ The Mac differs from Windows where its worksheet does:
 - Typed predictors have no worksheet column to name, so their count keeps the Mac's own words, now also before any coding question.
 The fixture is Windows's (A = Group, text; B = Dose; C = Outcome), under titles in row 1, with D = totals and E = a 0/1 indicator.
 """
+import hashlib
+import json
 import re
 import sys
 
@@ -88,6 +90,16 @@ def worksheet(columns, first, last, has_title=True, sheet='Data', workbook='Fixt
 def typed(*columns):
     return {'source': 'Entered data', 'preserveRows': True,
             'columns': [{'title': title, 'values': list(values)} for title, values in columns]}
+
+
+def worksheet_slices(*parts):
+    slices = [{'column': column, 'firstRow': first, 'lastRow': last, 'hasTitle': title}
+              for column, first, last, title in parts]
+    columns = [{'title': FIXTURE[column][first - 1] if title else FIXTURE[column][0],
+                'values': (FIXTURE[column] + [''] * last)[first - 1 + int(title):last]}
+               for column, first, last, title in parts]
+    return {'source': 'Fixture.xlsx / Data · 2 areas', 'preserveRows': True, 'slices': slices, 'columns': columns,
+            'worksheet': {'workbook': 'Fixture.xlsx', 'workbookPath': '/tmp/Fixture.xlsx', 'sheet': 0, 'sheetName': 'Data'}}
 
 
 OUTCOME = worksheet([2], 2, 7)
@@ -416,12 +428,82 @@ def proposed_rows():
     session.finish()
 
 
+def sliced_selections():
+    session = Session()
+    mlr = 'MultipleLinearRegression'
+    base = {'outcome': OUTCOME}
+    first = (0, 1, 7, True)
+    shifted = worksheet_slices(first, (1, 3, 8, False))
+    refused(session, mlr, {**base, 'predictors': shifted}, 'predictors', rows_message('B', 3, 8),
+            'an in-range text predictor cannot open coding before validation finds the shifted second slice')
+    short = worksheet_slices(first, (1, 2, 6, False))
+    refused(session, mlr, {**base, 'predictors': short}, 'predictors', count_message('B', 5, 6),
+            'predictor count is checked for each slice before coding, after subtracting its own heading')
+    aligned = worksheet_slices(first, (1, 2, 7, False))
+    accepted(session, mlr, {**base, 'predictors': aligned}, 'predictors',
+             'mixed headed and unheaded predictors contribute the same actual data rows', coded='Group')
+
+    weighted = 'WeightedUnivariateSummary'
+    earlier = {'data': worksheet_slices((1, 2, 5, False), (2, 1, 7, True), (1, 3, 8, False))}
+    prompt = asked(session, weighted, earlier, 'weights', 'a previous frame with three different slices')
+    check(prompt.get('supportsSlices') is True and prompt.get('length') == 6 and prompt.get('matchedRows') == {'first': 2, 'last': 7},
+          f'a matched prompt uses the first complete source column of its earlier frame [got {prompt}]')
+    refused(session, weighted, {**earlier, 'weights': worksheet_slices((1, 3, 8, False))}, 'weights',
+            selected_message('B', 3, 8), 'a later weight slice is checked against the same earlier reference')
+    accepted(session, weighted, {**earlier, 'weights': worksheet_slices((1, 2, 7, False))}, 'weights',
+             'a later weight slice in the reference data rows proceeds')
+
+    unpaired = 'TUnpaired'
+    answer = worksheet_slices((1, 1, 4, True), (1, 5, 8, False))
+    unsupported = 'Choose a single worksheet area for this input.'
+    refused(session, unpaired, {'data': {**answer, 'layout': 'long'}}, 'data', unsupported,
+            'a grouped layout cannot consume discontiguous spans')
+    refused(session, unpaired, {'data': {**answer, 'range': {'firstRow': 1, 'lastRow': 8, 'columns': [1]}}}, 'data',
+            'Choose one worksheet slice for each selected column.', 'ambiguous legacy range plus slices')
+    bad_title_count = {**answer, 'slices': [{**answer['slices'][0], 'hasTitle': False}, answer['slices'][1]]}
+    refused(session, unpaired, {'data': bad_title_count}, 'data',
+            'The values must match the selected worksheet rows after any heading is removed.', 'inconsistent heading and value count')
+    refused(session, 'Chi2by2', {'scrap': answer}, 'scrap', unsupported, 'a fixed table cannot consume discontiguous spans')
+
+    # Reuse the same physical column in separate areas. Each slice owns its order, heading, rows, count and hash.
+    result = session.run(unpaired, {'data': answer})
+    acquired = next(value for value in result['history'] if value['name'] == 'data')['value']
+    record = json.loads(result['record'])
+    pointer = next(value for value in record['inputs'] if value.get('name') == 'data')
+    columns = pointer['columns']
+    check(acquired['slices'] == answer['slices'], 'completion history retains every ordered selected slice')
+    check([(c['title'], c['column'], c['rows'], c['hasTitle']) for c in columns] ==
+          [('Dose', 2, [1, 4], True), ('Dose', 2, [5, 8], False)],
+          f'each pointer gives the physical column and raw extent independently [got {columns}]')
+    expected_hashes = [hashlib.sha256('\n'.join(c['values']).encode()).hexdigest()[:16] for c in answer['columns']]
+    check([c['hash'] for c in columns] == expected_hashes and all(c['contiguousSource'] for c in columns),
+          'each hash uses precisely that slice’s data rows, excluding only its own heading')
+    check(record['data']['data'] == {'Dose': [1.5, 2.5, 3.5], 'Dose_2': [4.5, 5.5, 6.5, 7.5]},
+          'eligible independent slices retain unequal lengths and duplicate titles keep their distinct data')
+
+    compact = worksheet_slices((1, 1, 5, True), (1, 6, 8, False))
+    compact['columns'][0]['values'][1] = '*'
+    result = session.run('MannWhitney', {'data': compact})
+    record = json.loads(result['record'])
+    pointer = next(value for value in record['inputs'] if value.get('name') == 'data')
+    check(pointer['mode'] == 'NumericSkipMissing' and pointer['columns'][0]['rows'] == [1, 5] and
+          pointer['columns'][0]['contiguousSource'] is False and record['data']['data']['Dose'] == [1.5, 3.5, 4.5],
+          'a compacted sample keeps its reproducible read bounds without claiming positional row evidence')
+
+    category = asked(session, 'Frequency', {}, 'data', 'each categorical column is acquired separately')
+    combined = asked(session, 'ConditionalLogisticRegression', {}, 'stratum', 'combined matched-set identifiers')
+    check(category.get('supportsSlices') is True and not combined.get('supportsSlices'),
+          'one-category-per-column input supports slices while combined identifiers require a coherent area')
+    session.finish()
+
+
 def main():
     predictors()
     paired_columns()
     matched_templates()
     matched_selections()
     proposed_rows()
+    sliced_selections()
     shared_words()
     print(f'ROW-MATCHED COLUMNS: {checks} checks, {failures} failures')
     sys.exit(1 if failures else 0)

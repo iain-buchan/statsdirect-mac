@@ -32,9 +32,14 @@ enum RunRecordR {
         var column: Int
         var rows: ClosedRange<Int>
         var hasTitle: Bool
+        var sheet: String? = nil
         /// The first row of data.
         var firstRow: Int { hasTitle ? rows.lowerBound + 1 : rows.lowerBound }
         var count: Int { max(0, rows.upperBound - firstRow + 1) }
+    }
+    struct ReadSpan: Hashable {
+        let sheet: String
+        let rows: ClosedRange<Int>
     }
     /// A frame read from a worksheet whose values the record does not hold, so they are read again by its pointers.
     struct Frame {
@@ -46,6 +51,19 @@ enum RunRecordR {
         /// A column beyond the sheet's width read as blank cells rather than refused: for the band read either side of a column's
         /// recorded place when the column is looked for along the sheet.
         var blankBeyond = false
+
+        // Each bridge call reads a rectangular span. Only group columns whose data rows are identical.
+        var reads: [ReadSpan: Set<Int>] {
+            var reads: [ReadSpan: Set<Int>] = [:]
+            for pointer in columns where pointer.count > 0 {
+                let span = ReadSpan(sheet: pointer.sheet ?? sheet, rows: pointer.firstRow...pointer.rows.upperBound)
+                reads[span, default: []].insert(pointer.column)
+            }
+            return reads
+        }
+        var readCellCount: Int {
+            reads.reduce(0) { $0 + $1.key.rows.count * $1.value.count }
+        }
     }
     /// A frame to read, or why it cannot be, by input name.
     struct Request {
@@ -57,7 +75,7 @@ enum RunRecordR {
     /// for a frame asked once per pass of a loop, the key its `held` names), in prompt order; a name asked in several passes gives
     /// several requests of that name, in order, and the engine takes the frames supplied in that order. A pointer the
     /// record does not describe within the worksheet's bounds, or a frame pointing at more cells than can be read (its distinct
-    /// columns over the rows it spans, alone or with the frames before it), makes its frame unavailable with the reason, so nothing
+    /// columns over each range of data rows, alone or with the frames before it), makes its frame unavailable with the reason, so nothing
     /// is read by it; the script still opens, its Data line saying why.
     static func requests(in record: [String: Any]) -> [Request] {
         let held = record["data"] as? [String: Any] ?? [:]
@@ -75,17 +93,17 @@ enum RunRecordR {
                       let first = integer(rows[0]), let last = integer(rows[1]), first >= 1, first <= last, last <= maxRow else {
                     reason = "the record does not say where \(title.isEmpty ? "a column" : title) is"; break
                 }
-                columns.append(Pointer(title: title, column: index, rows: first...last, hasTitle: column["hasTitle"] as? Bool ?? false))
+                columns.append(Pointer(title: title, column: index, rows: first...last, hasTitle: column["hasTitle"] as? Bool ?? false,
+                                       sheet: column["sheet"] as? String))
             }
             if reason == nil, columns.isEmpty { reason = "the record names no columns" }
+            let frame = Frame(name: name, file: file, path: path, sheet: input["sheet"] as? String ?? "", columns: columns)
             if reason == nil {
-                let span = (columns.map(\.rows.upperBound).max() ?? 1) - (columns.map(\.firstRow).min() ?? 1) + 1
-                let asked = Set(columns.map(\.column)).count * max(span, 0)
+                let asked = frame.readCellCount
                 cells += asked
                 if asked > maxFrameCells || cells > maxRecordCells { reason = "the record points at more cells than can be read" }
             }
-            let frame = reason == nil ? Frame(name: name, file: file, path: path, sheet: input["sheet"] as? String ?? "", columns: columns) : nil
-            requests.append(Request(name: name, frame: frame, unavailable: reason))
+            requests.append(Request(name: name, frame: reason == nil ? frame : nil, unavailable: reason))
         }
         return requests
     }
@@ -112,22 +130,33 @@ enum RunRecordR {
             }
         }
         let info = try await call("return window.statsDirectGrid.tutorInfo()", [:])
-        guard let sheets = info["sheets"] as? [[String: Any]], let sheet = sheets.first(where: { $0["name"] as? String == frame.sheet }), let index = sheet["index"] as? Int else {
-            throw Failure(message: "the worksheet \(frame.sheet) is no longer in \(document.workbookName)")
+        let sheets = info["sheets"] as? [[String: Any]] ?? []
+        for name in Set(frame.columns.map { $0.sheet ?? frame.sheet }) {
+            guard sheets.contains(where: { ($0["name"] as? String) == name && $0["index"] is Int }) else {
+                throw Failure(message: "the worksheet \(name) is no longer in \(document.workbookName)")
+            }
         }
-        let distinct = Array(Set(frame.columns.map { $0.column - 1 })).sorted()
-        let last = frame.columns.map(\.rows.upperBound).max() ?? 1
-        let first = min(frame.columns.map(\.firstRow).min() ?? 1, last)
-        let result = try await call("return window.statsDirectGrid.columnValues(request)", ["request": ["sheet": index, "sheetName": frame.sheet, "columns": distinct, "first": first, "last": last, "blankBeyond": frame.blankBeyond]])
-        guard let read = result["columns"] as? [[String: Any]], read.count == distinct.count else { throw Failure(message: "the worksheet did not return the selected columns") }
-        if (result["errors"] as? Int ?? 0) > 0 { throw Failure(message: "the selection contains Excel errors") }
-        if (result["uncached"] as? Int ?? 0) > 0 { throw Failure(message: "the selection holds formula cells whose results are not saved") }
-        return frame.columns.map { pointer in
-            let column = read[distinct.firstIndex(of: pointer.column - 1) ?? 0]
-            let values = column["values"] as? [Any] ?? [], kinds = column["kinds"] as? [Any] ?? []
-            let start = pointer.firstRow - first
-            let span = start..<start + pointer.count
-            return ["title": pointer.title, "values": span.map { k in k < values.count ? text(values[k]) : "" }, "kinds": span.map { k in k < kinds.count ? (kinds[k] as? String ?? "blank") : "blank" }]
+        let plan = frame.reads.map { (span: $0.key, columns: $0.value.sorted()) }
+        let requests: [[String: Any]] = plan.map { span, columns in
+            let index = sheets.first(where: { ($0["name"] as? String) == span.sheet })?["index"] as? Int ?? -1
+            return ["sheet": index, "sheetName": span.sheet, "columns": columns.map { $0 - 1 }, "first": span.rows.lowerBound, "last": span.rows.upperBound, "blankBeyond": frame.blankBeyond]
+        }
+        // Read every span in one turn of the grid, so an edit cannot split the input across two worksheet revisions.
+        let response = try await call("return {results: requests.map(request => window.statsDirectGrid.columnValues(request))}", ["requests": requests])
+        guard let results = response["results"] as? [[String: Any]], results.count == plan.count else { throw Failure(message: "the worksheet did not return the selected rows") }
+        var obtained: [ReadSpan: [Int: [String: Any]]] = [:]
+        for ((span, columns), result) in zip(plan, results) {
+            guard let read = result["columns"] as? [[String: Any]], read.count == columns.count else { throw Failure(message: "the worksheet did not return the selected columns") }
+            if (result["errors"] as? Int ?? 0) > 0 { throw Failure(message: "the selection contains Excel errors") }
+            if (result["uncached"] as? Int ?? 0) > 0 { throw Failure(message: "the selection holds formula cells whose results are not saved") }
+            obtained[span] = Dictionary(uniqueKeysWithValues: zip(columns, read))
+        }
+        return try frame.columns.map { pointer in
+            guard pointer.count > 0 else { return ["title": pointer.title, "values": [String](), "kinds": [String]()] }
+            let span = ReadSpan(sheet: pointer.sheet ?? frame.sheet, rows: pointer.firstRow...pointer.rows.upperBound)
+            guard let column = obtained[span]?[pointer.column], let values = column["values"] as? [Any], let kinds = column["kinds"] as? [String],
+                  values.count == pointer.count, kinds.count == pointer.count else { throw Failure(message: "the worksheet did not return the selected rows") }
+            return ["title": pointer.title, "values": values.map(text), "kinds": kinds]
         }
     }
 
@@ -344,8 +373,17 @@ final class EngineWorkbookReader {
     let snapshotDirectory: URL
     private let invoke: Invoke
     private var id: String?
-    private var sheets: [(name: String, snapshot: String?)] = []
-    private var decoded: [String: [SnapshotSheet]] = [:]
+    private struct Sheet {
+        let name: String
+        let snapshot: String?
+        let formulaRegions: [(columns: ClosedRange<Int>, rows: ClosedRange<Int>)]
+    }
+    private struct ReadColumn: Hashable {
+        let span: RunRecordR.ReadSpan
+        let column: Int
+    }
+    private var sheets: [Sheet] = []
+    private var decoded: [String: [Int: SnapshotColumn]] = [:]
     var file: String { URL(fileURLWithPath: path).lastPathComponent }
 
     init(path: String, snapshotDirectory: URL, invoke: @escaping Invoke) {
@@ -355,7 +393,15 @@ final class EngineWorkbookReader {
         do {
             let result = try await invoke(["action": "open", "path": path, "snapshot": snapshotDirectory.path])
             id = result["id"] as? String
-            sheets = (result["sheets"] as? [[String: Any]] ?? []).map { ($0["name"] as? String ?? "", $0["snapshot"] as? String) }
+            sheets = (result["sheets"] as? [[String: Any]] ?? []).map { sheet in
+                let regions: [(columns: ClosedRange<Int>, rows: ClosedRange<Int>)] = (sheet["formulaRegions"] as? [[String: Any]] ?? []).compactMap { region in
+                    guard let c0 = RunRecordR.integer(region["firstColumn"]), let c1 = RunRecordR.integer(region["lastColumn"]),
+                          let r0 = RunRecordR.integer(region["firstRow"]), let r1 = RunRecordR.integer(region["lastRow"]),
+                          c0 >= 0, c1 >= c0, c1 < RunRecordR.maxColumn, r0 >= 0, r1 >= r0, r1 < RunRecordR.maxRow else { return nil }
+                    return (c0...c1, r0...r1)
+                }
+                return Sheet(name: sheet["name"] as? String ?? "", snapshot: sheet["snapshot"] as? String, formulaRegions: regions)
+            }
         } catch {
             if (error as NSError).userInfo["workbookErrorCode"] as? String == "workbookPassword" { throw RunRecordR.Failure(message: "\(file) needs its password to open") }
             throw error
@@ -366,35 +412,54 @@ final class EngineWorkbookReader {
     /// as this program's own streaming save leaves formulas) is refused as the grid refuses to analyse one (`checkColumnData`), rather
     /// than read as a blank that would hash differently and have the script say the column changed.
     func read(_ frame: RunRecordR.Frame) async throws -> [[String: Any]] {
-        guard let sheet = sheets.first(where: { $0.name == frame.sheet }) else { throw RunRecordR.Failure(message: "the worksheet \(frame.sheet) is no longer in \(file)") }
-        guard let snapshot = sheet.snapshot else { throw RunRecordR.Failure(message: "the worksheet \(frame.sheet) of \(file) has no cells") }
-        let decodedSheets: [SnapshotSheet]
-        if let cached = decoded[snapshot] { decodedSheets = cached }
-        else {
-            let file = URL(fileURLWithPath: snapshot)
-            decodedSheets = try await Task.detached { try Snapshot.decode(Data(contentsOf: file)) }.value
-            decoded[snapshot] = decodedSheets
-        }
-        guard let data = decodedSheets.first else { throw RunRecordR.Failure(message: "the worksheet \(frame.sheet) of \(file) could not be decoded") }
-        return try frame.columns.map { pointer in
+        var output: [[String: Any]] = []
+        var reads: [ReadColumn: (texts: [String], kinds: [String])] = [:]
+        var ordinals: [String: [Int: [UInt32: Int]]] = [:]
+        for pointer in frame.columns {
+            let name = pointer.sheet ?? frame.sheet
+            guard let sheet = sheets.first(where: { $0.name == name }) else { throw RunRecordR.Failure(message: "the worksheet \(name) is no longer in \(file)") }
+            guard let snapshot = sheet.snapshot else { throw RunRecordR.Failure(message: "the worksheet \(name) of \(file) has no cells") }
+            guard pointer.count > 0 else { output.append(["title": pointer.title, "values": [String](), "kinds": [String]()]); continue }
+            let key = ReadColumn(span: RunRecordR.ReadSpan(sheet: name, rows: pointer.firstRow...pointer.rows.upperBound), column: pointer.column)
+            if let read = reads[key] {
+                output.append(["title": pointer.title, "values": read.texts, "kinds": read.kinds]); continue
+            }
+            if decoded[snapshot] == nil {
+                let url = URL(fileURLWithPath: snapshot)
+                let contents = try await Task.detached { try Snapshot.decode(Data(contentsOf: url)) }.value
+                guard let decodedSheet = contents.first else { throw RunRecordR.Failure(message: "the worksheet \(name) of \(file) could not be decoded") }
+                decoded[snapshot] = decodedSheet.columns.reduce(into: [:]) { $0[$1.col] = $1 }
+            }
+            let c = pointer.column - 1, cells = decoded[snapshot]?[c]
+            if ordinals[snapshot]?[c] == nil {
+                var index: [UInt32: Int] = [:]
+                for (i, row) in (cells?.rows ?? []).enumerated() { index[row] = i }
+                ordinals[snapshot, default: [:]][c] = index
+            }
+            let index = ordinals[snapshot]?[c] ?? [:]
+            let formulaRows = sheet.formulaRegions.filter { $0.columns.contains(c) }.map(\.rows).sorted { $0.lowerBound < $1.lowerBound }
+            var region = 0
             var texts: [String] = [], kinds: [String] = []
             texts.reserveCapacity(pointer.count); kinds.reserveCapacity(pointer.count)
-            if let cells = data.columns.first(where: { $0.col == pointer.column - 1 }) {
-                var ordinal: [UInt32: Int] = [:]
-                for (i, row) in cells.rows.enumerated() { ordinal[row] = i }
-                for row in pointer.firstRow..<pointer.firstRow + pointer.count {
-                    guard let i = ordinal[UInt32(row - 1)] else { texts.append(""); kinds.append("blank"); continue }
-                    let kind = Int(cells.kinds[i])
-                    if kind == 0, cells.formulas[i] != nil { throw RunRecordR.Failure(message: "the workbook holds formula cells whose results are not saved") }
-                    kinds.append(kind < Self.kinds.count ? Self.kinds[kind] : "text")
-                    if kind == 1, cells.nums[i].isFinite { texts.append(Snapshot.jsNumber(cells.nums[i])) }
-                    else { texts.append(kind == 0 ? "" : cells.texts[i] ?? "") }
+            for row in (pointer.firstRow - 1)..<pointer.rows.upperBound {
+                let i = index[UInt32(row)]
+                let kind = i.map { Int(cells?.kinds[$0] ?? 0) } ?? 0
+                if kind == 6 { throw RunRecordR.Failure(message: "the selection contains Excel errors") }
+                let text: String
+                if let cells, let i, kind == 1, cells.nums[i].isFinite { text = Snapshot.jsNumber(cells.nums[i]) }
+                else { text = kind == 0 ? "" : i.flatMap { cells?.texts[$0] } ?? "" }
+                while region < formulaRows.count && formulaRows[region].upperBound < row { region += 1 }
+                if text.isEmpty && (i.flatMap { cells?.formulas[$0] } != nil || region < formulaRows.count && formulaRows[region].contains(row)),
+                   i.flatMap({ cells?.extras[$0] }) != "{\"savedEmpty\":true}" {
+                    throw RunRecordR.Failure(message: "the workbook holds formula cells whose results are not saved")
                 }
-            } else {
-                texts = Array(repeating: "", count: pointer.count); kinds = Array(repeating: "blank", count: pointer.count)
+                kinds.append(kind < Self.kinds.count ? Self.kinds[kind] : "text")
+                texts.append(text)
             }
-            return ["title": pointer.title, "values": texts, "kinds": kinds]
+            reads[key] = (texts, kinds)
+            output.append(["title": pointer.title, "values": texts, "kinds": kinds])
         }
+        return output
     }
     /// Closes the engine's copy and removes the snapshot files it wrote; returns a note for any file that was not removed.
     func close() async -> [String] {

@@ -49,6 +49,7 @@ final class Document {
     var repeatAnalysis = false
     var analysisJobID: String?
     var analysisCancelled = false
+    var groupRangePick: (formID: String, jobID: String, token: String)?
     var operationName: String?
     var parentJobID: String?
     var parentDocumentID: String?
@@ -743,6 +744,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         } else { remove(doc) }
     }
     func remove(_ doc: Document) {
+        if let pick = doc.groupRangePick, let form = documents.first(where: { $0.id == pick.formID }) {
+            operationScript(form, "groupRangesPicked", ["token": pick.token, "error": "The worksheet was closed."])
+        }
+        if doc.kind == "operation" { dismissGroupRangePicker(for: doc) }
         if doc.kind == "learn" { retainLearningReplyOnClose(doc) }
         if let id = doc.workbookID { workbookRequest(["action": "close", "id": id]) { _ in } }
         if let id = doc.completedJobID { doc.completedJobID = nil; analysisRequest(["action": "release", "id": id], entry: "statsdirect_operation") { _ in } }

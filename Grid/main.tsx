@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import DataEditor, { CompactSelection, GridCellKind, type GridCell, type GridSelection, type Item, type DataEditorRef } from '@glideapps/glide-data-grid';
 import '@glideapps/glide-data-grid/dist/index.css';
 import './style.css';
+import {WorksheetRangePicker, type RangePickRequest} from './WorksheetRangePicker';
 import {Toolbar} from './toolbar';
 import {worksheetCommands} from './worksheet-commands.mjs';
 import {worksheetRImport} from './worksheet-r.mjs';
@@ -16,7 +17,7 @@ import { tutorInfo, tutorData } from './tutor-data.mjs';
 import { aiWorksheetState, selectionFingerprint, headingCells, worksheetAISelection } from './ai-selection.mjs';
 import { measurementColumns, measurementTransfer } from './measurement-columns.mjs';
 import { decodeSnapshot, encodeSnapshot } from './snapshot.mjs';
-import {analysisMetadata, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision} from './analysis-source.mjs';
+import {analysisMetadata, pickedGroupRanges, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision} from './analysis-source.mjs';
 import {planWriteBack} from './write-back.mjs';
 import { WorkbookStore, cellKind } from './workbook.mjs';
 import { selectAdjacentCell, cellMovement, arrowKeyEditor } from './navigation';
@@ -80,6 +81,7 @@ function editingText(element: EventTarget | null) {
 function App() {
   const [sheetIndex, setSheetIndex] = useState(0);
   const store = workbook.sheets[sheetIndex].store;
+  const [rangePick,setRangePick]=useState<RangePickRequest|null>(null);
   const [revision, refresh] = useState(0),
     [selection, setSelection] = useState<GridSelection>(empty),
     [message, setMessage] = useState('Ready'),
@@ -303,6 +305,8 @@ function App() {
       // The distribution card's read of the two selected columns ('paired' or 'independent'), with the click fingerprint of
       // the same moment; the paired differences travel as a typed snapshot (measurement-columns.mjs). Returns a Promise.
       aiMeasurementColumns: (design: string) => measurementTransfer(measurementColumns(workbook, sheetIndex, selectionRef.current, design), postSnapshot),
+      startGroupRangePick: (request:RangePickRequest) => {setRangePick(request);grid.current?.focus();return true;},
+      endGroupRangePick: (token:string) => {setRangePick(p=>p?.token===token?null:p);},
       analysisSource: () => analysisMetadata(workbook, sheetIndex, analysisWorksheetSelection(selectionRef.current, {
         workbook: workbook.revision, sheet: store.version, headerRow: !!store.headerRow
       })),
@@ -500,6 +504,13 @@ function App() {
     {id:'addColumn',label:'Add column',icon:'addColumn',priority:60,disabled:store.columns.length>=MAX_COLS,run:()=>attempt(()=>{if(store.apply([],store.rows,store.columns.length+1))changed();})}
   ]} commands={commandCatalogue} runAnalysis={(id, fromAssistant)=>native(fromAssistant ? 'worksheetAIMethod' : 'worksheetCommand',{id})}
     searchHelp={query=>native('worksheetSearchHelp',{query})}/>
+  {rangePick&&<WorksheetRangePicker key={rangePick.token} request={rangePick}
+    selectionLabel={selection.current?worksheetAreas(selection).map(a=>columnName(a.x)+(a.y+1)+':'+columnName(a.x+a.width-1)+(a.y+a.height)).join(', '):selection.columns.toArray().map(columnName).join(', ')}
+    read={()=>pickedGroupRanges(workbook,sheetIndex,analysisWorksheetSelection(selectionRef.current,{
+      workbook:workbook.revision,sheet:store.version,headerRow:!!store.headerRow
+    }))}
+    advance={()=>{setSelection(empty);grid.current?.focus();}}
+    finish={ranges=>{native('groupRangesPicked',{token:rangePick.token,...(ranges?{ranges}:{})});setRangePick(null);}}/>}
   {findOpen&&<div className="grid-find" role="search" aria-label="Find in worksheet">
     <label htmlFor="grid-find-text">Find</label><input ref={findInput} id="grid-find-text" value={findText} onChange={e=>setFindText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();findNext(e.shiftKey);}if(e.key==='Escape'){setFindOpen(false);grid.current?.focus();}}}/>
     <button onClick={()=>findNext(true)}>Previous</button><button onClick={()=>findNext()}>Next</button><button aria-label="Close Find" onClick={()=>{setFindOpen(false);grid.current?.focus();}}>Close</button>

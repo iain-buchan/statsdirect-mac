@@ -6,6 +6,16 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 
+def separate_ranges(answer):
+    # Use a different extent for every role; even a single physical column can supply all roles.
+    extent, start = [], 3
+    for key, role in [('columns','data'),('groupIdentifiers','id'),('blockIdentifiers','block'),('outcomeColumns','outcome')]:
+        for c in answer.get(key, []):
+            last = start + len(c['values']) - 1
+            extent.append({'role':role,'column':0,'sheetIndex':0,'sheetName':'Data','firstRow':start,'lastRow':last,'hasTitle':False})
+            start = last + 3
+    return {**answer,'slices':extent,'worksheet':{'workbook':'Grouped.xlsx','sheet':0,'sheetName':'Data'}}
+
 # Wide layouts with digit-free titles, so the reports compare number for number.
 def columns(*cols): return {'columns': [{'title': 'group ' + 'abcdefgh'[i], 'values': list(v)} for i, v in enumerate(cols)], 'source': 'Test fixture'}
 def long_input(values, groups, block=None, titles=('value', 'group', 'block')):
@@ -235,6 +245,18 @@ try:
     assert st['prompt']['name'] == 'layoutCovariance' and 'cannot be read by identifier' in st['prompt']['error'] and st['prompt']['defaultValue'] == 'columns', st['prompt']
     s.close(id)
     print('PASS: analysis of covariance from long data matches separate columns, with and without Y replicates; missing X rows and Y replicates are left out; blank identifiers, too few groups, missing outcomes and columns-only sources are refused; the record holds X, Y and the identifiers')
+
+    for operation, name, layout, raw, expected in [
+        ('Friedman','data',{},long_input(values,treatments,blocks,titles=('score','treatment','block')),wide_fr),
+        ('TwoWayNested','data2d',{'layout2d':'identifiers'},long_input(nest_values,nest_groups,nest_subs),nested_wide),
+        ('GroupedCovariance','gcd',{'layoutCovariance':'identifiers'},cov_input(rep_x,[rep_y1,rep_y2],rep_g),wide_rep)
+    ]:
+        selection = separate_ranges(raw)
+        result = s.run(operation,{**layout,name:selection})
+        same_numbers(expected,result,operation+' from separate role ranges')
+        history = next(h for h in result['history'] if h.get('name')==name)['value']
+        assert history['slices']==selection['slices']
+    print('PASS: separate ranges for treatments, blocks, nested groups and multiple covariance outcomes reproduce wide-frame reports')
 
     # The Analysis options form offers the setting, and it changes the form's default layout.
     id, st = s.start('AnalysisOptions')

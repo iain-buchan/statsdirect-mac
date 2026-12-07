@@ -70,3 +70,8 @@ footer span:last-child { flex-shrink: 0; }
 .worksheet-analysis-footer { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:5px; }
 .worksheet-analysis-count { margin:0 0 0 6px; color:#5b6c77; font-size:11px; }
 .sd-toolbar #worksheet-analysis-search-help { color:#215f58; text-decoration:underline; cursor:pointer; }
+
+.range-picker { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; padding:6px 8px; border:1px solid currentColor; border-radius:6px; }
+.range-picker div { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px; flex:1 1 160px; min-width:0; }
+.range-picker div span { overflow-wrap:anywhere; }
+.range-picker [role=alert] { flex-basis:100%; }

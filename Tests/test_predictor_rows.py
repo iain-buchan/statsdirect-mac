@@ -456,8 +456,8 @@ def sliced_selections():
     unpaired = 'TUnpaired'
     answer = worksheet_slices((1, 1, 4, True), (1, 5, 8, False))
     unsupported = 'Choose a single worksheet area for this input.'
-    refused(session, unpaired, {'data': {**answer, 'layout': 'long'}}, 'data', unsupported,
-            'a grouped layout cannot consume discontiguous spans')
+    refused(session, unpaired, {'data': {**answer, 'layout': 'long'}}, 'data',
+            'Choose a worksheet range for each group identifier and data role.', 'grouped spans must identify their roles')
     refused(session, unpaired, {'data': {**answer, 'range': {'firstRow': 1, 'lastRow': 8, 'columns': [1]}}}, 'data',
             'Choose one worksheet slice for each selected column.', 'ambiguous legacy range plus slices')
     bad_title_count = {**answer, 'slices': [{**answer['slices'][0], 'hasTitle': False}, answer['slices'][1]]}

@@ -76,8 +76,27 @@ function App() {
     [value, setValue] = useState('');
   const grid = useRef<DataEditorRef>(null),
     selectionRef = useRef(selection),
-    selectedAll = useRef<GridSelection | null>(null);
+    selectedAll = useRef<GridSelection | null>(null),
+    extending = useRef<GridSelection>();
   selectionRef.current = selection;
+  // Glide computes the new active rectangle but clears its earlier areas when
+  // Shift extends it. Keep those areas for this event, leaving other gestures
+  // and Glide's hit testing, anchoring and scrolling in charge of the selection.
+  const beginAreaExtension = () => {
+    const current = selectionRef.current;
+    if (!current.current || !hasMultipleWorksheetAreas(current)) return;
+    extending.current = current;
+    queueMicrotask(() => { extending.current = undefined; });
+  };
+  const selectFromGrid = (next: GridSelection) => {
+    const previous = extending.current;
+    const prior = previous?.current;
+    const active = next.current;
+    if (previous && prior && active && active.cell[0] === prior.cell[0] && active.cell[1] === prior.cell[1]) {
+      setSelection({columns: previous.columns, rows: previous.rows,
+        current: {...active, rangeStack: prior.rangeStack}});
+    } else setSelection(next);
+  };
   const pendingCut = useRef<any>(null);
   const pendingContext = useRef<{token: string; selection: GridSelection; store: typeof store; version: number; revision: number} | null>(null);
   const [findOpen,setFindOpen]=useState(false), [findText,setFindText]=useState('');
@@ -492,8 +511,9 @@ function App() {
       }} /><span>{current && store.formula(current[0], current[1]) ? (store.formulasStale ? "Original Excel formula (save and reopen to refresh): " : "Formula: ") + store.formula(current[0], current[1]) : current && store.formulaResult(current[0], current[1]) ? "Result of an Excel array, spill or data table formula" : "↵ to save and move down"}</span></div>
   <div className="canvas" ref={container} onMouseDownCapture={event => {
     columnDrag.onMouseDownCapture(event);
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.shiftKey) { beginAreaExtension(); return; }
     // A plain press on the active cell drops the other areas first: see activeAreaAlone.
-    if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
     const current = activeAreaAlone(selectionRef.current);
     const bounds = current && grid.current?.getBounds(current.cell[0], current.cell[1]);
     if (!bounds || event.clientX < bounds.x || event.clientX >= bounds.x + bounds.width ||
@@ -506,6 +526,9 @@ function App() {
   }}><DataEditor ref={grid} provideEditor={arrowKeyEditor}
     onCellContextMenu={([column,row],event) => showContextMenu(column,row,event)}
     onHeaderContextMenu={(column,event) => showContextMenu(column,-1,event)}
+    onKeyDown={event => {
+      if (event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && event.key.startsWith('Arrow')) beginAreaExtension();
+    }}
     rangeSelect="multi-rect"
     rangeSelectionBlending="mixed"
     columnSelectionBlending="mixed"
@@ -515,7 +538,7 @@ function App() {
         id: String(c),
         title: store.headerRow ? columnName(c) + ' · ' + store.columnTitle(c) : columnName(c),
         width: store.cols[c]?.displayWidth ?? 178
-      }))} rows={store.rows} getCellContent={getCell} getCellsForSelection={true} rowMarkers="both" rowMarkerWidth={48} headerHeight={36} rowHeight={29} freezeColumns={0} smoothScrollX smoothScrollY gridSelection={selection} onGridSelectionChange={setSelection} onItemHovered={columnDrag.onItemHovered} onVisibleRegionChanged={columnDrag.onVisibleRegionChanged} onColumnResizeStart={columnDrag.onColumnResizeStart} onColumnResize={(_col, width, index) => {store.col(index).displayWidth = width; refresh(n => n+1);}} onCellsEdited={items => {
+      }))} rows={store.rows} getCellContent={getCell} getCellsForSelection={true} rowMarkers="both" rowMarkerWidth={48} headerHeight={36} rowHeight={29} freezeColumns={0} smoothScrollX smoothScrollY gridSelection={selection} onGridSelectionChange={selectFromGrid} onItemHovered={columnDrag.onItemHovered} onVisibleRegionChanged={columnDrag.onVisibleRegionChanged} onColumnResizeStart={columnDrag.onColumnResizeStart} onColumnResize={(_col, width, index) => {store.col(index).displayWidth = width; refresh(n => n+1);}} onCellsEdited={items => {
         attempt(() => {
           requireOneWorksheetArea(selectionRef.current, 'edit selected cells');
           store.apply(items.map(({

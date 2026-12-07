@@ -118,6 +118,17 @@ check(statsDirectGrid.csvData()===before&&document.querySelector('footer [role=s
 
 await dragCells(0,1,3);await dragCells(0,3,4,{metaKey:true});
 check(JSON.stringify(slices())==='[[0,2,4],[0,4,5]]','an overlapping second area in the same column is a distinct slice');
+await dragCells(0,1,3);await dragCells(1,5,7,{metaKey:true});
+document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',code:'ArrowDown',shiftKey:true,bubbles:true,cancelable:true}));
+await settle();
+check(JSON.stringify(slices())==='[[0,2,4],[1,6,9]]','Shift-arrow extends the active rectangle and retains the preceding range');
+const end=point(1,9);
+mouse('mousemove',end);mouse('mousedown',end,1,{shiftKey:true});await settle();mouse('mouseup',end,0,{shiftKey:true});await settle();
+check(JSON.stringify(slices())==='[[0,2,4],[1,6,10]]','Shift-click extends the active rectangle without dropping the preceding range');
+await dragCells(1,5,8);
+check(!slices()&&statsDirectGrid.analysisSource().selection.join(',')==='1'&&statsDirectGrid.analysisSource().range?.last===9,
+  'a plain drag from the active cell discards preceding ranges');
+
 await click(0);await dragCells(1,5,7,{metaKey:true});
 const mixed=statsDirectGrid.worksheetAISelection();
 check(mixed.columns.length===1&&mixed.columns[0]===0&&mixed.range?.x===1&&mixed.range?.y===5,

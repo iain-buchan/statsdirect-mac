@@ -80,12 +80,13 @@ export function suggestedSliceHeading(slice, mode) {
 
 // The title choices that differ for this range. On a range that starts at the worksheet heading in row 1, `sheet`
 // takes that heading out of the data, so `first` would only repeat it; counting the heading as a value (`data`) can
-// only fail where numbers are read.
+// only fail where numbers are read. A title found in row 1 just above the range is that same worksheet heading, so it
+// is not offered twice.
 export function sliceHeadingChoices(slice, mode) {
   const numeric = typeof mode === 'string' && mode.startsWith('Numeric');
   const headed = slice.firstRow === 1 && !!slice.sheet;
   const choices = ['sheet'];
-  if (slice.nearby) choices.push('nearby');
+  if (slice.nearby && !(slice.sheet && slice.nearby.row === 1)) choices.push('nearby');
   if (slice.first && !headed) choices.push('first');
   if (headed && !numeric) choices.push('data');
   return choices;
@@ -93,7 +94,10 @@ export function sliceHeadingChoices(slice, mode) {
 
 // A title chosen before the rows were changed is kept while it still applies to the new rows.
 export function sliceHeading(slice, mode, chosen) {
-  return chosen && sliceHeadingChoices(slice, mode).includes(chosen) ? chosen : suggestedSliceHeading(slice, mode);
+  const choices = sliceHeadingChoices(slice, mode);
+  if (chosen && choices.includes(chosen)) return chosen;
+  const suggested = suggestedSliceHeading(slice, mode);
+  return choices.includes(suggested) ? suggested : 'sheet';
 }
 
 // The rows of data a range supplies once any title cell is taken out, and the worksheet row they start at.

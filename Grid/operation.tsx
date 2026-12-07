@@ -163,7 +163,7 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
         if(sliceChoices.some(c=>!c))throw new Error('The worksheet is still being read for these rows. Press Continue again.');
         const chosen=draftBounds.map((s,i)=>({...s,heading:sliceHeading(sliceChoices[i],p.mode,drafts[i].heading)}));
         const counts=chosen.map((s,i)=>sliceData(sliceChoices[i],s.heading).count);
-        if(p.equalLength&&new Set(counts).size>1)throw new Error(unequalRows(counts));
+        if(p.equalLength&&new Set(counts).size>1)throw new Error('Change the first or last worksheet row of a range so that the numbers of rows match.');
         return worksheetSliceInput(source,chosen,p);
       }
       if(longOnly&&!longLayout)return {layout:'columns'};

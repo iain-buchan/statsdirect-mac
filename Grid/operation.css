@@ -22,3 +22,4 @@
 .slice-order{display:flex;gap:4px;align-self:flex-end}
 .slice-order button{min-width:34px}
 .worksheet-slice select{max-width:100%}
+.worksheet-slice label>select{margin-left:6px}

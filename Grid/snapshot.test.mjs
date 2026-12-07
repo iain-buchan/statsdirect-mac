@@ -212,8 +212,9 @@ test('a range offers only the title choices that differ, and says how many rows 
   ]}]});
   book.sheets[0].store.headerRow = true;
   const source = analysisMetadata(book,0,{areas:[
-    {x:0,y:0,width:1,height:4}, {x:0,y:9,width:1,height:3}, {x:0,y:10,width:1,height:2}, {x:1,y:0,width:1,height:3}]});
-  const [headed, titled, below, category] = source.slices;
+    {x:0,y:0,width:1,height:4}, {x:0,y:9,width:1,height:3}, {x:0,y:10,width:1,height:2}, {x:1,y:0,width:1,height:3},
+    {x:0,y:1,width:1,height:3}]});
+  const [headed, titled, below, category, under] = source.slices;
   // A1:A4 on a headed sheet: the heading is the title and the only choice where numbers are read.
   assert.deepEqual(sliceHeadingChoices(headed,'NumericPreserveRows'), ['sheet']);
   assert.deepEqual(sliceData(headed,'sheet'), {count:3, firstRow:2});
@@ -226,6 +227,10 @@ test('a range offers only the title choices that differ, and says how many rows 
   assert.deepEqual(sliceData(titled,'sheet'), {count:3, firstRow:10});
   assert.deepEqual(sliceHeadingChoices(below,'NumericPreserveRows'), ['sheet','nearby']);
   assert.deepEqual(sliceData(below,'nearby'), {count:2, firstRow:11});
+  // A2:A4 on a headed sheet: the title just above is the worksheet heading itself, so it is one choice, not two.
+  assert.deepEqual(sliceHeadingChoices(under,'NumericPreserveRows'), ['sheet']);
+  assert.equal(sliceHeading(under,'NumericPreserveRows',undefined), 'sheet');
+  assert.deepEqual(sliceData(under,'sheet'), {count:3, firstRow:2});
   // A choice made before the rows were changed is kept only while the new rows still offer it.
   assert.equal(sliceHeading(titled,'NumericPreserveRows','sheet'), 'sheet');
   assert.equal(sliceHeading(below,'NumericPreserveRows','first'), 'nearby');

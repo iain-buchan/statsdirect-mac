@@ -48,7 +48,7 @@ struct WorksheetAIClarification: Equatable {
         private var choices: [String: String] = [:]
 
         func value(for dimension: String) -> String? {
-            if let choice = choices[dimension] { return choice }
+            if let choice = choices[dimension], choice != "unsure" { return choice }
             guard dimension == "design" else { return nil }
             switch choices["goal"] {
             case "within": return "paired"
@@ -63,19 +63,21 @@ struct WorksheetAIClarification: Equatable {
         }
 
         mutating func record(_ choice: String, for dimension: String) {
-            if dimension == "goal", choices["goal"] != choice {
-                // An interval answer can precede the first goal question. A change
-                // of an established goal still starts a new investigation.
-                let keepInterval = choices["goal"] == nil && choices["scale"] == "interval"
+            // The first known goal can follow a scale answer or a request for help.
+            // Only replacing an established goal starts a different investigation.
+            if dimension == "goal", let previous = value(for: "goal"), previous != choice {
                 choices.removeAll()
-                if keepInterval { choices["scale"] = "interval" }
             }
-            choices[dimension] = choice == "unsure" ? nil : choice
+            choices[dimension] = choice
+        }
+
+        func needsDescription(for dimension: String) -> Bool {
+            choices[dimension] == "unsure" && value(for: dimension) == nil
         }
 
         mutating func useComparisonHint(_ goal: String) {
-            guard choices["goal"] == nil else { return }
-            switch (goal, choices["design"]) {
+            guard value(for: "goal") == nil else { return }
+            switch (goal, value(for: "design")) {
             case ("within", nil), ("within", "paired"), ("independent", nil), ("independent", "independent"):
                 choices["goal"] = goal
             default: break
@@ -91,9 +93,14 @@ struct WorksheetAIClarification: Equatable {
         }
 
         var reference: String {
-            let answers = ["goal", "scale", "design"].compactMap { answer(for: $0) }
-            guard !answers.isEmpty else { return "" }
-            return "Confirmed study details for this method selection:\n" + answers.joined(separator: "\n") + "\n\n"
+            let dimensions = ["goal", "scale", "design"]
+            let answers = dimensions.compactMap { answer(for: $0) }
+            var text = answers.isEmpty ? "" : "Confirmed study details for this method selection:\n" + answers.joined(separator: "\n") + "\n\n"
+            let unsure = dimensions.filter { needsDescription(for: $0) }
+            if !unsure.isEmpty {
+                text += "The user chose I’m not sure for " + unsure.joined(separator: ", ") + ". Use their description. If more detail is needed, ask a specific question in everyday language instead of repeating those choices.\n\n"
+            }
+            return text
         }
 
         var nextNominalQuestion: String? {
@@ -155,6 +162,8 @@ struct WorksheetAIClarification: Equatable {
     }
 
     static let tool = "statsdirect_clarify_worksheet_analysis"
+    static let studyDescriptionQuestion = "What did you measure, and what would you like to find out? For example, you could say, “I measured blood pressure before and after treatment and want to know whether it changed.”"
+
     static var definition: [String: Any] {
         TutorTools.tool(tool, "Show a fixed set of clickable answers for the next missing detail: goal, outcome scale or study design. Wait for the user's answer before suggesting a method. Does not inspect the worksheet or run an analysis.",
                         ["dimension": ["type": "string", "enum": ["goal", "scale", "design"]],
@@ -1479,6 +1488,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         } else {
             messages = history + [visibleRow]
         }
+        let answeringGuideCard = offer == nil && clarification.map { $0.workbookID == workbook.id && $0.card.reportRead == nil } == true
         // As on Windows, the focus does not follow a card across a reply.
         cardFocus = false
         cancelAnalysis()
@@ -1489,7 +1499,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         chat.showsMethodChoices = false
         // A text answer to a pending method question continues the guide. A regular typed
         // question starts a fresh guide. Recorded answers never travel in question-only mode.
-        let continuation = answers ?? (typed && chat.awaitsMethodDetail ? chat.clarificationAnswers : nil)
+        let continuation = answers ?? (typed && (chat.awaitsMethodDetail || answeringGuideCard) ? chat.clarificationAnswers : nil)
         let confirmedAnswers = currentQuestionOnly ? nil : continuation
         if let confirmedAnswers { chat.clarificationAnswers = confirmedAnswers }
         else if typed || question == Self.guidanceQuestion { chat.clarificationAnswers = .init() }
@@ -1581,6 +1591,10 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                         staged.declinedRedundantCard = true
                         return ["state": "already_answered", "answer": answer,
                                 "message": "No card was shown. Use this confirmed answer and continue with the next relevant detail or method."]
+                    }
+                    if confirmedAnswers?.needsDescription(for: dimension) == true {
+                        return ["state": "needs_description",
+                                "message": "The user already chose I’m not sure for this question. No card was shown. Use their description or ask about a concrete feature of their study in your own words."]
                     }
                     guard !staged.waiting else { throw ChatGPTTutor.Failure(message: "A worksheet action is already waiting.") }
                     staged.clarification = card
@@ -2329,7 +2343,21 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         if choseInterval, let hint = clarification?.card.comparisonHint {
             answers.useComparisonHint(hint)
         }
-        if choseInterval, answers.value(for: "goal") == nil, let goal = WorksheetAIClarification.make("goal") {
+        if dimension == "goal", option.id == "unsure" {
+            chat.clarificationAnswers = answers
+            chat.awaitsMethodDetail = true
+            chat.showsMethodChoices = false
+            clarification = nil
+            let needsConnection = viewer.chatGPTTutor.account == nil
+            let signIn = needsConnection ? " Connect to ChatGPT to send your reply." : ""
+            appendLocalExchange(option.answer, reply: WorksheetAIClarification.studyDescriptionQuestion + signIn, in: chat)
+            render()
+            viewer.window.makeFirstResponder(input)
+            if needsConnection { connect() }
+            return true
+        }
+        if choseInterval, answers.value(for: "goal") == nil, !answers.needsDescription(for: "goal"),
+           let goal = WorksheetAIClarification.make("goal") {
             chat.clarificationAnswers = answers
             appendLocalExchange(option.answer, reply: "The measurement scale is set. What sort of investigation are you tackling?", in: chat)
             clarification = (goal, document.id)
@@ -2337,7 +2365,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             render()
             return true
         }
-        if dimension == "goal", answers.comparisonKind != nil, answers.value(for: "scale") == nil,
+        if dimension == "goal", answers.comparisonKind != nil, answers.value(for: "scale") == nil, !answers.needsDescription(for: "scale"),
            let next = WorksheetAIClarification.make("scale") {
             chat.clarificationAnswers = answers
             appendLocalExchange(option.answer, reply: "Select a measurement scale for the outcome. Choose one of the answers below.", in: chat)
@@ -2385,7 +2413,6 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         }
         let helpTopic: MethodHelpTopic?
         switch (dimension, option.id, answers.value(for: "goal")) {
-        case ("goal", "unsure", _): helpTopic = .guide
         case ("scale", "nominal", "within"): helpTopic = .pairedNominal
         case ("scale", "unsure", "within"): helpTopic = .within
         case ("scale", "unsure", "association"): helpTopic = .association
@@ -2405,6 +2432,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
 
     @objc private func askForGuidance() {
         guard visible, !isBusy, !TutorPolicy.disabled, conversation?.showsMethodChoices == true,
+              clarification == nil, distribution == nil, offer == nil,
               let document = workbook, hasData(document) else { return }
         if viewer.active !== document { viewer.tabs.selectTabViewItem(document.item) }
         guard workbook === document, let chat = conversation else { return }

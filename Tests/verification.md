@@ -3274,3 +3274,18 @@ Branch `mac-1.1.20-engine-5.3.36`, from `ca80b7f2` (1.1.19), on Iain's word in t
 - `Scripts/test-grid-selection.sh` exercises the grid in WebKit. It covers committing a typed cell on blur or export, Escape and Undo, copying or clearing with no selection, keyboard paste from the event clipboard, read-only Excel formulas and keyboard Find.
 - `Scripts/test-analysis-workflow.sh` opens the Example workbook, uses the native worksheet context menu by right-click, Control-click and Shift-F10, checks that a second Control-click keeps the cell editor closed, interrupts a renderer during Save, reopens the saved workbook, and checks a dirty worksheet's Close and Save panels. Three actual Excel files distinguish the saved snapshot from a later edit. A desktop walkthrough can pass the app path and `--worksheet-save-only --exercise-save-panel` to confirm the system Save button.
 - The same suite picks worksheet cells from the paired t-test and weighted summary forms and checks the values the engine accepted. It exercises range errors, Escape and focus restoration, switching sheets, the minimum window size and two independent fields on a combined form. Existing preselection, grouped inputs and unequal-pair confirmation tests run alongside it.
+
+## Mac 1.1.21 (for Windows 5.3.39) — 8 December 2026
+
+Branch `mac-1.1.21-engine-5.3.39`, from `dd48a6f6` (main: pull requests 56 and 57, the worksheet selection and editing work above), on Iain's word typed in the Mac session: "release 1.1.21".
+
+- The engine is pinned to Windows `v5.3.39` (tag object `95c5fdd2`, commit `93b6fa9f`), read from GitHub here.
+  - Of the 881 recorded engine files one changes from `v5.3.38`: the project file's version. The recipes, the reference scripts and the shared report editor are unchanged; the notebook copies' provenance moves to the tag commit.
+  - Windows' other changes in the tag are in its own worksheet host: Undo and Redo after results are written into a worksheet, and after its Insert and Delete commands. The Mac worksheet writes results as one Undo step that moves the columns to the right along and back, and Redo writes them again (`Grid/write-back.test.mjs`).
+  - Since 1.1.20 (`v5.3.36`) one shared engine source has changed, in `v5.3.38`: `Builtins/Parametric.cs`, where the paired t test refuses when fewer than two rows have a number in both columns.
+- Version 1.1.21 (`Info.plist`).
+- Run on this tree: `./build.sh`; `./test.sh` (4,304 passes; the node tests 285 of 285).
+- Dependency check (read-only, 8 December about 09:40 UTC): nothing taken. The .NET runtime 10.0.15, pnpm, the Codex app-server 0.174.0 and the GitHub Actions are at their latest releases; no NuGet package and no npm lock file has an advisory.
+  - Left out: marked 18.4.1 and emf-converter 5.0.14, both published on 8 December 2026, inside the one-day age hold, and both shared with Windows, which carries marked 18.4.0 and emf-converter 5.0.9 in `v5.3.39`. They move with Windows.
+  - Left out for the reasons recorded for 1.1.19: SixLabors.Fonts 2.2 and later (a licence-key build step), the .NET 11 packages, and React 19 in the worksheet grid.
+- Not the same as Windows: Undo acts on the worksheet shown, so results written into another worksheet are undone from that worksheet; a column with no title is labelled "Column A" where Windows shows "A"; the worksheet's right-click menu has five commands where Windows has 14.

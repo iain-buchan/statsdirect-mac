@@ -2941,13 +2941,10 @@ extension WorksheetAIHarness {
                 guard !pane.isBusy else { return false }
                 return (await self.text(self.pane)).contains("Follow-up checked.")
             }
-            if fresh {
-                try check(pane.clarification?.card.dimension == "goal",
-                          "a new conversation can ask the investigation question again")
-            } else {
-                try check(pane.clarification == nil && pane.distribution == nil,
-                          "a later typed question after the distribution card cannot reopen the declined investigation list")
-            }
+            // The answers last no longer than the method selection, as on Windows (tests/Learning/WorksheetUnsure.cs).
+            try check(pane.clarification?.card.dimension == "goal" && pane.distribution == nil,
+                      fresh ? "a new conversation can ask the investigation question again"
+                          : "once a method has been offered, a new typed question starts a fresh method selection, and the assistant may offer the list again")
         }
     }
 

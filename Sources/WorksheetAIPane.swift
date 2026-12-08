@@ -96,12 +96,11 @@ struct WorksheetAIClarification: Equatable {
             let dimensions = ["goal", "scale", "design"]
             let answers = dimensions.compactMap { answer(for: $0) }
             var text = answers.isEmpty ? "" : "Confirmed study details for this method selection:\n" + answers.joined(separator: "\n") + "\n\n"
-            if needsDescription(for: "goal") {
-                text += "unsureStudyDetails: [\"goal\"]\n\n"
-            }
-            let unsure = ["scale", "design"].filter { needsDescription(for: $0) }
+            // The details answered with I'm not sure, named as Windows names them (ScriptAIPane.cs, unsureStudyDetails):
+            // the assistant works each out from what the user says, and that card is not shown again.
+            let unsure = dimensions.filter { needsDescription(for: $0) }
             if !unsure.isEmpty {
-                text += "The user chose I’m not sure for " + unsure.joined(separator: ", ") + ". Use their description. If more detail is needed, ask a specific question in everyday language instead of repeating those choices.\n\n"
+                text += "unsureStudyDetails: [" + unsure.map { "\"" + $0 + "\"" }.joined(separator: ", ") + "]\n\n"
             }
             return text
         }
@@ -449,6 +448,10 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         var hasSharedWorkbook = false
         var clarificationAnswers = WorksheetAIClarification.Answers()
         var awaitsMethodDetail = false
+        /// StatsDirect asked for the study in the user's own words after I'm not sure on the investigation card, and the
+        /// description has not been answered yet. What the user types next continues the method selection (Windows
+        /// ScriptAIPane.cs, AwaitsStudyDescription).
+        var awaitsStudyDescription = false
         var mayAutoShareExample = true
         /// The bundled example was approved by the app for this conversation.
         var exampleShared = false
@@ -1298,6 +1301,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         chat.hasSharedWorkbook = false
         chat.clarificationAnswers = .init()
         chat.awaitsMethodDetail = false
+        chat.awaitsStudyDescription = false
         chat.mayAutoShareExample = false
         // The scope control shows the reset. Report permissions are cleared with workbook sharing.
         expanded = false
@@ -1500,14 +1504,19 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let token = UUID()
         let replyID = token.uuidString
         chat.showsMethodChoices = false
-        // After “I’m not sure”, typed questions still belong to this investigation even when
-        // a distribution card has replaced the goal card. Question-only mode excludes its history.
-        let continuesGuide = chat.awaitsMethodDetail || answeringGuideCard || chat.clarificationAnswers.needsDescription(for: "goal")
+        // A typed answer continues the method selection in hand while a question about it is open: the assistant's about a
+        // remaining detail, a card of the guide, or StatsDirect's own for the study in the user's words after “I’m not
+        // sure”. The answers, and with them the cards that are not shown again, last no longer than that: a later typed
+        // question that answers nothing asked starts afresh, as on Windows (ScriptAIPane.cs, SendAsync). Question-only
+        // mode excludes its history.
+        let continuesGuide = chat.awaitsMethodDetail || answeringGuideCard || chat.awaitsStudyDescription
         let continuation = answers ?? (typed && continuesGuide ? chat.clarificationAnswers : nil)
         let confirmedAnswers = currentQuestionOnly ? nil : continuation
         if let confirmedAnswers { chat.clarificationAnswers = confirmedAnswers }
         else if typed || question == Self.guidanceQuestion { chat.clarificationAnswers = .init() }
         chat.awaitsMethodDetail = false
+        // The description that answers StatsDirect's own question. The question stays open until a reply to it arrives.
+        let describesStudy = typed && chat.awaitsStudyDescription && confirmedAnswers?.needsDescription(for: "goal") == true
         if shared { chat.hasSharedWorkbook = true }
         requestID = token
         stopRequested = false
@@ -1600,8 +1609,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                         if dimension == "goal" {
                             return ["state": "user_unsure", "message": "No card was shown. The user has seen these answers and chose I'm not sure, and StatsDirect asked them to describe the study in their own words. Do not show this list again and do not tell the user to select from it. Work this detail out from their description, say what you concluded, and continue with the next missing detail or the method. Ask one plain question only if the description leaves it open."]
                         }
-                        return ["state": "needs_description",
-                                "message": "The user already chose I’m not sure for this question. No card was shown. Use their description or ask about a concrete feature of their study in your own words."]
+                        return ["state": "user_unsure", "message": "No card was shown. The user has seen these answers and chose I'm not sure. Do not show this list again and do not tell the user to select from it. Use what they have described, or ask about a concrete feature of their study in everyday language. Then say what you concluded and continue with the next missing detail or the method."]
                     }
                     guard !staged.waiting else { throw ChatGPTTutor.Failure(message: "A worksheet action is already waiting.") }
                     staged.clarification = card
@@ -1661,6 +1669,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 chat.awaitsMethodDetail = !staged.waiting && confirmedAnswers != nil
                     && WorksheetAIMarkers.read(reply.text).ids.isEmpty
                     && row["text"]?.contains("?") == true
+                if describesStudy { chat.awaitsStudyDescription = false }
                 // A reply that tried to use worksheet inputs without receiving any can still explain the method.
                 if staged.requestedWorksheetData && context.rData.isEmpty { row["unavailableRInputs"] = "true" }
                 chat.messages.append(row)
@@ -1686,8 +1695,12 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 }
                 let reads = Self.encode(context.reads)
                 if !partial.isEmpty {
-                    chat.messages.append(["id": replyID, "role": "assistant", "text": partial + "\n[Reply stopped before completion.]",
-                                          "incomplete": "true", "reads": reads])
+                    // An incomplete reply: its completed code can still be copied, or opened in R for review, as on Windows
+                    // (ScriptAIPane.cs). It keeps the worksheet values read for it, which that code may use.
+                    var row = ["id": replyID, "role": "assistant", "text": partial + "\n[Reply stopped before completion.]",
+                               "incomplete": "true", "reads": reads, "rData": context.rData]
+                    if staged.requestedWorksheetData && context.rData.isEmpty { row["unavailableRInputs"] = "true" }
+                    chat.messages.append(row)
                 } else if !context.reads.isEmpty {
                     chat.messages.append(["id": replyID, "role": "assistant", "text": stopped ? Self.stoppedBeforeText : Self.noReply,
                                           "incomplete": "true", "reads": reads])
@@ -1903,7 +1916,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             let body = row["text"] ?? ""
             let stripped = row["role"] == "assistant" ? WorksheetAIMarkers.read(body).text : body
             var shown: [String: Any] = ["id": row["id"] ?? "", "role": row["role"] ?? "assistant", "text": stripped,
-                                        "context": row["context"] ?? "", "pending": row["incomplete"] == "true"]
+                                        "context": row["context"] ?? ""]
+            // A reply stopped before it was complete keeps Copy and Open in R on its completed code, as on Windows.
+            if row["incomplete"] == "true" { shown["incomplete"] = true }
             if row["local"] == "true" { shown["local"] = true }
             if row["unavailableRInputs"] == "true" { shown["unavailableRInputs"] = true }
             if row["role"] == "assistant", let reads = row["reads"].flatMap(Self.decode), !reads.isEmpty {
@@ -2352,7 +2367,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         }
         if dimension == "goal", option.id == "unsure" {
             chat.clarificationAnswers = answers
-            chat.awaitsMethodDetail = true
+            chat.awaitsMethodDetail = false
+            chat.awaitsStudyDescription = true
             chat.showsMethodChoices = false
             clarification = nil
             let needsConnection = viewer.chatGPTTutor.account == nil
@@ -2452,6 +2468,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         distribution = nil
         chat.clarificationAnswers = .init()
         chat.awaitsMethodDetail = false
+        chat.awaitsStudyDescription = false
         appendLocalExchange(Self.guidanceQuestion, reply: "What sort of investigation are you tackling? Choose one of the answers below.", in: chat)
         clarification = (goal, document.id)
         issueGuidanceToken()
@@ -2730,7 +2747,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
 
     private func openReply(_ generation: String, _ messageID: String, _ blockIndex: Int, _ shown: String?, _ before: [String]?) {
         guard !TutorPolicy.disabled, !isBusy, let chat = conversation, chat.generation == generation,
-              let index = chat.messages.firstIndex(where: { $0["id"] == messageID && $0["role"] == "assistant" && $0["incomplete"] != "true" }) else { return }
+              let index = chat.messages.firstIndex(where: { $0["id"] == messageID && $0["role"] == "assistant" }) else { return }
         guard chat.messages[index]["unavailableRInputs"] != "true" else { return }
         var block = blockIndex
         if let shown {
@@ -2746,7 +2763,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
 
     private func copyReply(_ generation: String, _ messageID: String, _ shown: String) -> Bool {
         guard let chat = conversation, chat.generation == generation, shown.utf8.count <= 200_000,
-              let row = chat.messages.first(where: { $0["id"] == messageID && $0["role"] == "assistant" && $0["incomplete"] != "true" }) else { return false }
+              let row = chat.messages.first(where: { $0["id"] == messageID && $0["role"] == "assistant" }) else { return false }
         let blocks = ConversationRScript.readBlocks(row["text"] ?? "")
         let index = ConversationRScript.findBlock(blocks, position: -1, shown: shown, rOnly: false)
         // Copies nothing and says so, as the Script AI pane does (HOST-CONTRACT.md, Code blocks).

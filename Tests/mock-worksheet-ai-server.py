@@ -612,7 +612,7 @@ abline(h = agreement, lty = 2)
             assert result["success"], result
             finish(thread, "Follow-up checked.")
         elif stage in ("unsure-agreement-scale", "unsure-independent-scale"):
-            method_progress(result, "needs_description")
+            method_progress(result, "user_unsure")
             finish(thread, "Agreement Help reached the provider." if stage == "unsure-agreement-scale"
                    else "Independent-groups Help reached the provider.")
         elif stage == "paired-progress-design":
@@ -813,8 +813,9 @@ abline(h = agreement, lty = 2)
         instructions = params["baseInstructions"]
         guidance = " ".join(instructions.split())
         assert all(rule in guidance for rule in (
-            "Do not show the goal card again and do not list its choices as a menu.",
-            "tell them in one sentence what you concluded so that they can correct it",
+            "The reference's unsureStudyDetails names each detail (goal, scale or design) for which the user chose I'm not sure on a StatsDirect card.",
+            "do not show that card again with statsdirect_clarify_worksheet_analysis and do not list its choices as a menu.",
+            "In each case tell the user in one sentence what you concluded so that they can correct it",
             "A user_unsure tool result means the same: no card was shown, so do not tell the user to select from it.",
             "Use familiar base R where it gives the requested result.",
             "CRAN package only when a short solution with the packages supplied with R cannot give the requested result.",
@@ -1134,8 +1135,9 @@ abline(h = agreement, lty = 2)
             assert payload["referenceContext"].count("Packaged Method Selection guide:") == 1, payload
             call(thread, "unsure-direct-paired", T_TEST, {"design": "paired"}, "Q")
         elif question == "What should I do next for these same patients?":
-            continued = any("What did you measure, and what would you like to find out?" in m["text"] for m in payload["conversation"])
-            assert ('unsureStudyDetails: ["goal"]' in payload["referenceContext"]) == continued, payload
+            # Once a method has been offered, a new typed question starts a fresh method selection without the earlier
+            # answers, as on Windows (tests/Learning/WorksheetUnsure.cs).
+            assert "unsureStudyDetails" not in payload["referenceContext"], payload
             call(thread, "unsure-follow-up", CLARIFY, {"dimension": "goal"}, "Q")
         elif question == "I measured pain before and after treatment in the same patients.":
             assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}, payload
@@ -1168,10 +1170,12 @@ abline(h = agreement, lty = 2)
                                         "Choose a measurement scale.", SCALE_UNSURE], payload
                 assert reference.count(AGREEMENT_HELP) == 1, payload
                 assert "intra-class correlation" in reference and "kappa etc." in reference, payload
+                assert 'unsureStudyDetails: ["scale"]' in reference, payload
                 call(thread, "unsure-agreement-scale", CLARIFY, {"dimension": "scale"}, "Q")
             else:
                 assert conversation == [SCALE_WITHOUT_GOAL, "Choose a measurement scale.", SCALE_UNSURE], payload
                 assert AGREEMENT_HELP not in reference and "methods/comparison_of_two_independent_groups.htm" in reference, payload
+                assert 'unsureStudyDetails: ["scale"]' in reference, payload
                 call(thread, "unsure-independent-scale", CLARIFY, {"dimension": "scale"}, "Q")
         elif question == "SCROLL_LONG":
             finish(thread, ("An older answer line.\n\n" * 75) + "End of the first long reply.")

@@ -168,8 +168,12 @@ import WebKit
         v.window.setContentSize(NSSize(width:980,height:620));v.window.contentView!.layoutSubtreeIfNeeded()
         ai.view.layoutSubtreeIfNeeded()
         try check(ai.view.bounds.width>=340 && ai.input.enclosingScrollView!.frame.height>=80 && ai.transcript.view.frame.height>=95,"composer, context and conversation fit the minimum docked window")
-        try check(ai.copyCodeButton.isHiddenOrHasHiddenAncestor && ai.openCodeButton.isHiddenOrHasHiddenAncestor,
-                  "the minimum Script AI dock reserves no row for duplicate code actions")
+        func buttonTitles(_ view: NSView) -> [String] {
+            view.subviews.flatMap { sub -> [String] in ((sub as? NSButton).map { [$0.title] } ?? []) + buttonTitles(sub) }
+        }
+        let nativeTitles = buttonTitles(ai.view)
+        try check(!nativeTitles.contains("Copy R code") && !nativeTitles.contains("Open R code") && !nativeTitles.contains("Run in this R session"),
+                  "the AI dock has no row of R buttons under the conversation, as on Windows: the R actions are in Suggested R code")
         let controls=ai.contextButton.superview!,controlsScroll=controls.enclosingScrollView!
         let composerBox=controls.convert(ai.input.enclosingScrollView!.bounds,from:ai.input.enclosingScrollView!)
         controls.scrollToVisible(composerBox)
@@ -300,7 +304,7 @@ import WebKit
         first.rPane!.editor.string="before <- c(312,242,340,388,296,254,391,402,290)\nafter <- c(300,201,232,312,220,256,328,330,231)"
         ai.shareScript.state = .on;ai.sharingChanged();if !v.aiSharing.accepted { ai.acknowledgement.performClick(nil) }
         ai.input.string="PEFR_CONTEXT";ai.sendButton.performClick(nil)
-        try check(ai.isBusy && !ai.copyCodeButton.isEnabled && !ai.openCodeButton.isEnabled,"while a reply is being written, Copy R code and Open R code are greyed, as on Windows")
+        try check(ai.isBusy,"the question is sent and its reply is being written")
         let latest="document.querySelector('article.assistant:last-of-type')"
         let section=latest+".querySelector('details[data-r-block]')"
         try await wait {
@@ -324,7 +328,7 @@ import WebKit
         try await wait { board.string(forType:.string)?.contains("wilcox.test") == true }
         let copiedReply=board.string(forType:.string) ?? "",replyBlocks=ConversationRScript.blocks(reply["text"]!).map(\.code)
         restoreBoard()
-        try check(ai.copyCodeButton.isEnabled && replyBlocks.count==2 && copiedReply==replyBlocks.joined(separator:"\n\n") && copiedReply.hasPrefix("d <- before - after\n\nt.test(")
+        try check(replyBlocks.count==2 && copiedReply==replyBlocks.joined(separator:"\n\n") && copiedReply.hasPrefix("d <- before - after\n\nt.test(")
                   && copiedReply.contains("wilcox.test") && !copiedReply.contains("Then analyse") && !copiedReply.contains("AI suggestion") && !copiedReply.contains("before <- c(312"),
                   "Copy all R code inside the section copies this reply's two blocks with their original whitespace")
         first.rPane!.editor.string="before <- 999\nafter <- 1"
@@ -358,12 +362,7 @@ import WebKit
         ai.open(first);ai.newConversation()
         let count=v.documents.count
         ai.openCode(generation:generation,messageID:reply["id"]!,blockIndex:1)
-        try check(v.documents.count==count && !ai.openCodeButton.isEnabled,"queued code click from an old conversation is rejected")
-        let noticeBefore=ai.notice.stringValue
-        board.clearContents();board.setString("unchanged",forType:.string);ai.copyCodeButton.performClick(nil);ai.copyLastCode()
-        let afterEmpty=board.string(forType:.string),emptyNotice=ai.notice.stringValue
-        restoreBoard();ai.showNotice(noticeBefore)
-        try check(!ai.copyCodeButton.isEnabled && afterEmpty=="unchanged" && emptyNotice=="The last reply contains no R code block.","with no R code in the last reply Copy R code is unavailable and leaves the clipboard alone")
+        try check(v.documents.count==count,"queued code click from an old conversation is rejected")
         let context=ScriptAIContext(viewer:v,script:nil,workbook:workbook,active:{true})
         let read=try await context.call("statsdirect_read_data",["documentId":workbook.id,"columns":[0,1],"firstRow":2,"lastRow":4])
         try check((read["rCode"] as? String)?.contains("column_1")==true && context.rData.contains("10, 20, 30"),"read_data supplies explicit R bindings from the exact bounded worksheet read")

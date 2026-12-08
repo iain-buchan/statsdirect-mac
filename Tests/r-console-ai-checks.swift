@@ -145,8 +145,7 @@ extension RConsoleIntegrationTests {
         let summaryHeight = foldState["summaryHeight"] as? Double ?? 0
         try check(foldState["open"] as? Bool == false && foldState["summary"] as? String == "Suggested R code"
                   && foldState["bulk"] as? String == "Run all blocks" && summaryHeight > 0
-                  && abs((foldState["sectionHeight"] as? Double ?? -10) - summaryHeight) < 2
-                  && ai.openCodeButton.isHiddenOrHasHiddenAncestor,
+                  && abs((foldState["sectionHeight"] as? Double ?? -10) - summaryHeight) < 2,
                   "the folded R section occupies exactly its summary line and has no duplicate footer (\(foldState))")
         _ = try await ai.transcript.web.evaluateJavaScript("\(disclosure).querySelector('summary').click();true")
         let sessionId = pane.session.sessionId
@@ -262,12 +261,15 @@ extension RConsoleIntegrationTests {
         try await wait("stopped reply's disabled inline action") {
             (try? await ai.transcript.web.evaluateJavaScript("!!document.querySelector('article.assistant:last-child [data-code=r]:disabled')")) as? Bool == true
         }
+        let stoppedCopy = try await ai.transcript.web.evaluateJavaScript("!!document.querySelector('article.assistant:last-child [data-code=copy]:not(:disabled)')") as? Bool
+        try check(stoppedCopy == true, "a stopped reply keeps Copy on its completed code, as on Windows")
         guard let conversation=ai.conversations[doc.id], let stopped=conversation.messages.last?["id"] else {
             throw ChatGPTTutor.Failure(message:"The stopped reply was not kept in its conversation")
         }
         ai.runCode(generation:conversation.generation,messageID:stopped)
-        try check(!ai.openCodeButton.isEnabled && !pane.isBusy && !pane.outputText.contains("INCOMPLETE_RAN\n"),
-                  "a stopped reply cannot execute its R code through either action")
+        try check(ai.notice.stringValue == "This reply was stopped before it was complete. Copy the code you need, or ask again."
+                  && !pane.isBusy && !pane.outputText.contains("INCOMPLETE_RAN\n"),
+                  "a stopped reply cannot execute its R code, and the pane says to copy it or ask again, as on Windows")
         do {
             let board = NSPasteboard.general
             let saved = board.pasteboardItems?.map { item in

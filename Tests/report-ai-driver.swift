@@ -231,6 +231,8 @@ import Darwin
         try check((learner.learningState?["sharingConsents"] as? [[String:Any]])?.last?["reusedAcceptance"] as? Bool==true,"Learning records reuse of the session acceptance before reading documents")
         learner.learningRequestID=nil;v.tabs.selectTabViewItem(report.item)
         try await wait("R button after conversation switch") { (try? await js(ai,"!!document.querySelector('[data-code=r]:not(:disabled)')")) as? Bool == true }
+        let reportFold=try await js(ai,"(()=>{const d=document.querySelector('[data-code=r]').closest('details[data-r-block]');return !!d&&!d.open&&d.firstElementChild.textContent==='Suggested R code'})()") as? Bool
+        try check(reportFold==true,"the report assistant shows a reply's R code in one closed Suggested R code section, as on Windows")
         _=try await js(ai,"document.querySelector('[data-code=r]').click();true")
         try await wait("R script from HTML button") { v.active?.rConsolePane?.sourceText.contains("x <- c(1, 2, 3)")==true && v.active?.rConsolePane?.session.state=="ready" }
         try check(v.active?.rConsolePane?.sourceText.contains("x <- c(1, 2, 3)")==true && v.active?.rConsolePane?.hasWorkspace==false && v.active?.rConsolePane?.isBusy==false,"R suggestions from report AI open in the console for review without running")

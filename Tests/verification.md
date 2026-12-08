@@ -3290,3 +3290,16 @@ Branch `mac-1.1.21-engine-5.3.39`, from `dd48a6f6` (main: pull requests 56 and 5
   - Left out for the reasons recorded for 1.1.19: SixLabors.Fonts 2.2 and later (a licence-key build step), the .NET 11 packages, and React 19 in the worksheet grid.
 - Not the same as Windows: Undo acts on the worksheet shown, so results written into another worksheet are undone from that worksheet; a column with no title is labelled "Column A" where Windows shows "A"; the worksheet's right-click menu has five commands where Windows has 14.
 - The first hosted run on this branch (48033533607, on `76a5ef36`) failed at one step of 44, "Analysis selection and forms": a wait in `Tests/worksheet-ux-driver.swift` for the range picker's "only column names" message timed out. The app is not at fault. The picker clears its message when the label of the selection changes, and the test sent Return before the label had caught up with the cells it had just selected, so the message could be shown and cleared at once. The test's `select` now waits for the picker to show the selected cells. Run locally with the corrected test: `Scripts/test-analysis-workflow.sh` (179 passes).
+
+## Mac 1.1.22 (on Windows 5.3.39) — 8 December 2026
+
+Branch `ai-assist-answer-needs-chatgpt`, from `683aaac1` (main, `v1.1.21`), on Iain's words typed in the Mac session: his report ("If I use the AI side bar and select "Help Me Choose" -> "I'm not sure", I just get asked the questions again"), then "do it" for the connection dialog, then "release".
+
+- The fault, reproduced in the released 1.1.21 with the Example workbook: with no ChatGPT account connected, a card answer that the assistant must take further ("I'm not sure", association, agreement, the non-interval scales) left the question card as it was and showed only the small notice under the conversation. "Help me choose a method" then began the same questions again. Nothing was sent.
+- The change (`Sources/WorksheetAIPane.swift`): the clicked answer appears in the conversation with a local reply beside the card, "Choose Use my ChatGPT to connect your account first. Then choose your answer again.", and the dialog that Use my ChatGPT opens then opens by itself. The card and its token are kept, no draft is filled, nothing is sent, and a repeated click does not repeat the reply. A typed message without an account behaves as before.
+- The engine pin is unchanged: Windows `v5.3.39`, the latest Windows tag when read from GitHub here.
+- Version 1.1.22 (`Info.plist`).
+- Run on this tree before the version line: `./build.sh`; `Scripts/test-worksheet-ai.sh` on the built app, 527 passes, the three new checks among them.
+- Dependency check (read-only, 8 December about 17:35 UTC): the same as for 1.1.21 that morning, nothing taken. marked 18.4.1 and emf-converter 5.0.14 still move with Windows.
+- Not the same as Windows: in this case Windows (read from its code at `90b75487` by the Windows session, not run) clears the card, leaves the answer as a draft and starts its connection set-up. The Mac keeps the card and asks for the answer to be chosen again once connected.
+- Not changed, on either platform: with an account connected, nothing in the host stops the assistant from showing the same card again after "I'm not sure". Not seen in use.

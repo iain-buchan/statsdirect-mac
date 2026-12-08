@@ -1075,18 +1075,48 @@ extension AnalysisWorkflowTests {
         let a = ["x": 0, "y": 0, "width": 1, "height": 4], d = ["x": 3, "y": 5, "width": 1, "height": 4]
 
         func submit(_ form: Document) async throws {
-            let button = "document.querySelector('main[data-operation-state=input] form button[type=submit]:not(:disabled)')"
-            try await wait { try await yes(form, "!!" + button) }
-            _ = try await js(form, button + ".click();true")
+            try await wait {
+                try await yes(form, """
+                (() => {
+                    const button = document.querySelector('main[data-operation-state=input] form button[type=submit]:enabled');
+                    if (!button) return false;
+                    button.click();
+                    return true;
+                })()
+                """)
+            }
         }
-        func text(_ form: Document, _ title: String, _ value: String) async throws {
-            try await wait { try await yes(form, "document.querySelector('main[data-operation-state=input] form h2')?.textContent.includes(" + viewer.jsString(title) + ") === true") }
-            _ = try await form.web.callAsyncJavaScript("""
-            const input = document.querySelector('form input[aria-label=Value]');
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value);
-            input.dispatchEvent(new Event('input',{bubbles:true}));
-            return true;
-            """, arguments: ["value": value], in: nil, contentWorld: .page)
+        func text(_ form: Document, _ name: String, _ title: String, _ value: String) async throws {
+            var editedToken = ""
+            do {
+                try await wait {
+                    editedToken = try await form.web.callAsyncJavaScript("""
+                    const main = document.querySelector('main[data-operation-state=input]');
+                    const body = main?.querySelector('form h2')?.closest('.prompt-body');
+                    const input = body?.querySelector('input[aria-label=Value]:enabled');
+                    if (!input || !body.querySelector('h2').textContent.includes(title)) return null;
+                    const token = main.dataset.operationToken;
+                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value);
+                    input.dispatchEvent(new Event('input',{bubbles:true}));
+                    return token;
+                    """, arguments: ["title": title, "value": value], in: nil, contentWorld: .page) as? String ?? ""
+                    return !editedToken.isEmpty
+                }
+                // Editing a field schedules an engine preview. Wait for its next prompt token and
+                // the accepted value before pressing Run, even on a busy WebKit process.
+                try await wait {
+                    try await form.web.callAsyncJavaScript("""
+                    const main = document.querySelector('main[data-operation-state=input]');
+                    const field = window.statsDirectOperation?.tutorSnapshot().inputs.find(i => i.name === name);
+                    return !!main?.querySelector('form button[type=submit]:enabled') &&
+                        main.dataset.operationToken !== editedToken && field?.value === value;
+                    """, arguments: ["name": name, "value": value, "editedToken": editedToken], in: nil, contentWorld: .page) as? Bool == true
+                }
+            } catch {
+                let shown = try? await js(form, "document.body.innerText")
+                print("Apply Function was waiting for \(title) (\(name)). Visible form:", shown ?? "unavailable")
+                throw error
+            }
         }
 
         for scenario in ["forward", "reverse", "new", "changed", "single"] {
@@ -1101,7 +1131,14 @@ extension AnalysisWorkflowTests {
             }
             defer { viewer.remove(form) }
             if !single {
-                try await wait { try await yes(form, "document.querySelectorAll('.worksheet-slice').length===2 && document.querySelector('select[name=output-placement]')?.value==='AfterSelection'") }
+                try await wait {
+                    try await form.web.callAsyncJavaScript("""
+                    const ranges = window.statsDirectOperation?.tutorSnapshot().inputs.find(i => i.name === 'data')?.value?.request?.slices;
+                    return ranges?.length === 2 && ranges[0].column === first.x && ranges[0].firstRow === first.y+1 && ranges[0].lastRow === first.y+first.height &&
+                        ranges[1].column === last.x && ranges[1].firstRow === last.y+1 && ranges[1].lastRow === last.y+last.height &&
+                        document.querySelector('select[name=output-placement]')?.value === 'AfterSelection';
+                    """, arguments: ["first": first, "last": last], in: nil, contentWorld: .page) as? Bool == true
+                }
                 try check(try await yes(form, "Array.from(document.querySelector('select[name=output-placement]').options,o=>o.value).join(',')==='AfterSelection,new'"),
                           "Apply Function offers insertion after the first selected area and a new worksheet (\(scenario))")
             }
@@ -1115,7 +1152,7 @@ extension AnalysisWorkflowTests {
             let docsBefore = Set(viewer.documents.filter { $0.kind == "grid" }.map(\.id))
             let reportsBefore = report.reportEntries?.count ?? 0
             if !single { try await submit(form) }
-            try await text(form, "Enter an expression", single ? "X1*2" : "X1-X2")
+            try await text(form, "expression", "Enter an expression", single ? "X1*2" : "X1-X2")
             if scenario == "forward" {
                 _ = try await js(grid, "statsDirectGrid.selectCells({x:4,y:0,width:1,height:4});true")
             }
@@ -1125,7 +1162,7 @@ extension AnalysisWorkflowTests {
             }
             let sourceBeforeOutput = try await js(grid, "statsDirectGrid.csvData()") as? String
             try await submit(form)
-            try await text(form, "New column name", "Paired difference")
+            try await text(form, "new_column_name", "New column name", "Paired difference")
             try await submit(form)
             try await wait { form.completedJobID != nil && report.reportEntries?.count == reportsBefore + 1 }
 

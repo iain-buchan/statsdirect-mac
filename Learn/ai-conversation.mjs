@@ -16,6 +16,50 @@ const post=value=>window.webkit?.messageHandlers.statsDirectAI.postMessage(value
 const copyInHost=value=>{const handler=window.webkit?.messageHandlers.statsDirectAICopy;return handler?handler.postMessage(value).then(copied=>copied===true,()=>false):false;};
 // A button that rich-text.mjs's renderer put in a code block's bar, above the block's code.
 const codeBlockButton=element=>element.matches('.code-block>.code-actions>button')&&!!element.parentElement.parentElement.querySelector(':scope>pre>code');
+function groupRCode(body, row, state, expanded) {
+ const buttons=Array.from(body.querySelectorAll('.code-block>.code-actions>button[data-code=r]'));
+ if(!buttons.length)return;
+ const blocks=buttons.map(button=>button.closest('.code-block'));
+ const disclosure=document.createElement('details'),summary=document.createElement('summary');
+ disclosure.dataset.rBlock=row.id;
+ disclosure.open=expanded.has(row.id);
+ summary.textContent='Suggested R code';
+ disclosure.append(summary);
+ let matches=true;
+ for(const [index,button] of buttons.entries()){
+  matches=matches&&Array.isArray(row.rBlockTexts)&&blocks[index].querySelector(':scope>pre>code').textContent===row.rBlockTexts[index];
+  const label=button.parentElement.querySelector('span');
+  if(label&&buttons.length>1)label.textContent='R block '+(index+1);
+  if(state.runRInSession){
+   button.textContent=buttons.length===1?'Run in this R session':'Run this block';
+   button.disabled=!!row.pending||!row.canRun||!matches;
+  }
+  if(row.unavailableRInputs)button.remove();
+  disclosure.append(blocks[index]);
+ }
+ if(state.scriptRCode&&blocks.length>1){
+  const actions=document.createElement('div');
+  actions.className='reply-code-actions';
+  const allMatch=matches&&blocks.length===row.rBlockTexts?.length&&!row.pending&&!state.busy;
+  for(const [action,title] of [['copyAllR','Copy all R code'],state.runRInSession?['runAllR','Run all blocks']:['openAllR','Open all in R']]){
+   const button=document.createElement('button');
+   button.type='button';
+   button.dataset.replyCode=action;
+   button.textContent=title;
+   button.disabled=!allMatch||(action==='runAllR'&&!row.canRun);
+   button.addEventListener('click',async()=>{
+    const shown=Array.from(disclosure.querySelectorAll(':scope>.code-block>pre>code'),code=>code.textContent);
+    const payload={action,generation:state.generation,messageID:row.id,blocks:shown};
+    if(action==='copyAllR'){
+     if(await copyInHost(payload)){button.textContent='Copied';setTimeout(()=>button.textContent=title,1500);}
+    }else post(payload);
+   });
+   actions.append(button);
+  }
+  disclosure.append(actions);
+ }
+ body.append(disclosure);
+}
 // AI Assist's local receipt under a reply: the ranges its bounded reads used. It is built
 // from text only (workbook and sheet names come from files) and stays outside the reply body, so the reading position
 // and the R block numbering are unaffected. The provider never receives it.
@@ -99,6 +143,9 @@ function render(state){
  const focused=!newConversation
   ?messages.ownerDocument.activeElement?.closest('button[data-worksheet-action]'):null;
  const focusedCard=focused?.closest('section[data-worksheet-action]')?.dataset.worksheetAction;
+ const active=messages.ownerDocument.activeElement;
+ const focusedCode=!newConversation&&active?.closest('details[data-r-block]');
+ const codeFocusIndex=focusedCode?Array.from(focusedCode.querySelectorAll('summary,button')).indexOf(active):-1;
  // A newly sent question resets the reading position; streaming then follows while at the foot.
  const latestUser=state.messages.findLast(row=>row.role==='user')?.id??null;
  const reading=state.generation===generation&&latestUser===lastUserID?conversationReading(messages):null;
@@ -131,25 +178,7 @@ function render(state){
   const used=receipt(row,opened);if(used)article.append(used);
   fragment.append(article);
   const approvedGeneration=state.generation;
-  const rButtons=Array.from(body.querySelectorAll('[data-code=r]'));
-  const shownR=rButtons.map(button=>button.closest('.code-block')?.querySelector('code')?.textContent??null);
-  for(const [index,button] of rButtons.entries()){
-   const block=button.closest('.code-block');
-   if(state.runRInSession){
-    button.textContent='Run in this R session';
-    // Runnable only when the host's R blocks up to this one show the code shown here, as the host checks (code-blocks.mjs findBlock).
-    button.disabled=row.pending||!Array.isArray(row.rBlockTexts)||shownR.slice(0,index+1).some((code,i)=>row.rBlockTexts[i]!==code);
-   }
-   if(state.collapseR){
-    const disclosure=document.createElement('details'),summary=document.createElement('summary');
-    disclosure.dataset.rBlock=row.id+':'+index;
-    disclosure.open=expanded.has(disclosure.dataset.rBlock);
-    summary.textContent='Suggested R code';
-    block.replaceWith(disclosure);
-    disclosure.append(summary,block);
-   }
-   if(row.unavailableRInputs)button.remove();
-  }
+  if(row.role==='assistant'&&state.collapseR)groupRCode(body,row,state,expanded);
   // Both buttons send the block's text as shown, and Open in R and Run the code of the R blocks before it; the host uses
   // only its own reading of the saved reply (code-blocks.mjs).
   bindRichText(body,{copy:code=>copyInHost({generation:approvedGeneration,messageID:row.id,code}),
@@ -162,6 +191,10 @@ function render(state){
  restoreConversationReading(messages,reading);
  // Focusing a card button can collapse the reader's selected reply text in WebKit.
  if(focusedCard!==undefined&&!hasSelection)focusWorksheetAction(focusedCard,focused.dataset.worksheetAction);
+ if(codeFocusIndex>=0&&!hasSelection){
+  const disclosure=Array.from(messages.querySelectorAll('details[data-r-block]')).find(item=>item.dataset.rBlock===focusedCode.dataset.rBlock);
+  disclosure?.querySelectorAll('summary,button')[codeFocusIndex]?.focus({preventScroll:true});
+ }
  // Show the workbook starters on arrival and when the host explicitly reopens them.
  if(state.worksheetStarters&&(!startersShown||state.revealWorksheetActions)){
   messages.querySelector('.worksheet-starters')?.scrollIntoView({block:'nearest'});

@@ -1495,7 +1495,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         clarification = nil
         distribution = nil
         let token = UUID()
-        let replyID = UUID().uuidString
+        let replyID = token.uuidString
         chat.showsMethodChoices = false
         // A text answer to a pending method question continues the guide. A regular typed
         // question starts a fresh guide. Recorded answers never travel in question-only mode.
@@ -1904,8 +1904,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             }
             return shown
         }
-        if !partial.isEmpty {
-            rows.append(["id": "pending", "role": "assistant", "text": WorksheetAIMarkers.read(partial).text, "pending": true])
+        if !partial.isEmpty, let requestID {
+            rows.append(["id": requestID.uuidString, "role": "assistant", "text": WorksheetAIMarkers.read(partial).text, "pending": true])
         }
         let showStarters = canShowWorkbookStarters
         if showStarters, !renderedStarters { reveal(transcript.view) }

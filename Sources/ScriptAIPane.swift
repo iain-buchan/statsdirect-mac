@@ -34,6 +34,7 @@ import WebKit
     let contextPanel=NSStackView()
     let copyCodeButton=NSButton(title:"Copy R code",target:nil,action:nil)
     let openCodeButton=NSButton(title:"Open R code",target:nil,action:nil)
+    private lazy var replyActions = NSStackView(views: [copyCodeButton, openCodeButton])
     private var activeContext: ScriptAIContext?
     private(set) var visible=false
     private(set) var scriptID: String?
@@ -63,6 +64,9 @@ import WebKit
             if let self, self.conversation?.generation==generation { self.showNotice(ConversationRScript.unmatchedNotice) }
         }
         transcript.copyCode = { [weak self] generation,id,code in self?.copyCode(generation:generation,messageID:id,code:code) ?? false }
+        transcript.replyCodeAction = { [weak self] action, generation, id, shown in
+            self?.performReplyCodeAction(action, generation: generation, messageID: id, shown: shown) ?? false
+        }
         heading.font = .systemFont(ofSize:13,weight:.semibold)
         heading.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         let close=NSButton(title:"×",target:self,action:#selector(hide));close.setAccessibilityLabel("Close AI assistance")
@@ -116,8 +120,7 @@ import WebKit
         openCodeButton.toolTip="Open the latest reply with its original data and preceding R code; review before running"
         copyCodeButton.target=self;copyCodeButton.action=#selector(copyLastCode);copyCodeButton.controlSize = .small
         copyCodeButton.toolTip="Copy the latest reply's R code for pasting elsewhere"
-        // Copy then Open under the conversation, as the Windows pane orders them.
-        let replyActions=NSStackView(views:[copyCodeButton,openCodeButton])
+        // Report AI retains its native last-reply actions. Script actions live with the code in the transcript.
         replyActions.orientation = .horizontal;replyActions.spacing=8;replyActions.setHuggingPriority(.required,for:.vertical)
         let stack=NSStackView(views:[header,sourceLabel,controlsScroll,conversationLabel,history,replyActions])
         stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=7;stack.detachesHiddenViews=true
@@ -299,7 +302,7 @@ import WebKit
         partial="";showNotice(sharing ? "Sending the approved context to ChatGPT…" : "Sending your question and conversation only…")
         task=Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { if requestID==token { task=nil;requestID=nil;activeContext=nil;updateConnection() } }
+            defer { if requestID==token { task=nil;requestID=nil;activeContext=nil;render();updateConnection() } }
             do {
                 let reference=try await context.context();try context.check()
                 // This conversation's history is bounded by the existing provider client.
@@ -310,12 +313,12 @@ import WebKit
                 try context.check()
                 var replyRow = ["id":replyID,"rData":context.rData,"role":"assistant","text":reply.text]
                 if let rSessionID, !rSessionID.isEmpty { replyRow["rSessionID"] = rSessionID }
-                chat.messages.append(replyRow);partial="";render()
+                chat.messages.append(replyRow);partial=""
                 showNotice(reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R.")
             } catch {
                 guard requestID==token else { return }
                 savePartialReply();partial=""
-                render();showNotice(error is CancellationError ? "Reply stopped." : error.localizedDescription)
+                showNotice(error is CancellationError ? "Reply stopped." : error.localizedDescription)
                 if input.string.isEmpty { input.string=question;chat.draft=question }
             }
         }
@@ -355,11 +358,39 @@ import WebKit
     /// Copy R code, as the Windows pane has it: the latest reply's completed R blocks alone, a blank line between them.
     @objc func copyLastCode() {
         let reply=conversation?.messages.last(where:{$0["role"]=="assistant"})?["text"] ?? ""
+        if !copyRBlocks(from: reply) { showNotice("The last reply contains no R code block.") }
+    }
+    private func copyRBlocks(from reply: String) -> Bool {
         let code=ConversationRScript.blocks(reply).map(\.code).joined(separator:"\n\n")
-        guard !code.isEmpty else { showNotice("The last reply contains no R code block.");return }
+        guard !code.isEmpty else { return false }
         // Windows' limit of 100,000 UTF-16 units, without leaving half a character at the cut.
         let limited=String(code.utf16.prefix(100000)) ?? String(code.utf16.prefix(99999)) ?? ""
-        NSPasteboard.general.clearContents();NSPasteboard.general.setString(limited,forType:.string)
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.setString(limited,forType:.string)
+    }
+    private func performReplyCodeAction(_ action: AIConversationView.ReplyCodeAction, generation: String,
+                                        messageID: String, shown: [String]) -> Bool {
+        guard visible, !isReport, !isBusy, !TutorPolicy.disabled, viewer.window.attachedSheet == nil,
+              let document = sourceDocument, viewer.active === document,
+              let chat = conversation, chat.generation == generation,
+              let row = chat.messages.first(where: { $0["id"] == messageID && $0["role"] == "assistant" }),
+              row["incomplete"] != "true", let text = row["text"] else { return false }
+        let blocks = ConversationRScript.readBlocks(text).filter(\.r)
+        guard blocks.count > 1, blocks.count == shown.count,
+              zip(blocks, shown).allSatisfy({ $0.0.shown.utf16.elementsEqual($0.1.utf16) }) else {
+            showNotice(ConversationRScript.unmatchedNotice)
+            return false
+        }
+        switch action {
+        case .copyAllR: return copyRBlocks(from: text)
+        case .openAllR:
+            guard document.rConsolePane == nil else { return false }
+            openCode(generation: generation, messageID: messageID)
+        case .runAllR:
+            guard document.rConsolePane != nil else { return false }
+            runCode(generation: generation, messageID: messageID)
+        }
+        return true
     }
     /// `shown` is the clicked block's code as the page shows it, and `before` the code the page shows in each R block
     /// before it. With them, the block opened is the one this pane reads at that place, when it shows that text and the
@@ -421,6 +452,7 @@ import WebKit
     /// UpdateCodeAction). Set when the conversation is drawn and again whenever a reply starts or ends: the conversation
     /// is drawn for the last time while its reply still counts as being written.
     private func updateCodeButtons() {
+        replyActions.isHidden = !isReport
         let console=sourceDocument?.rConsolePane
         let reply=conversation?.messages.last(where:{$0["role"]=="assistant"})
         let runs=reply.map { row in
@@ -444,13 +476,18 @@ import WebKit
         var rows: [[String:Any]]=messages.map { row in
             var display: [String:Any]=["id":row["id"] ?? "", "role":row["role"] ?? "assistant",
                                        "text":row["text"] ?? "", "context":row["context"] ?? ""]
-            if canRun(row) { display["rBlockTexts"]=ConversationRScript.readBlocks(row["text"] ?? "").filter(\.r).map(\.shown) }
+            if !isReport, row["role"] == "assistant" {
+                display["pending"] = row["incomplete"] == "true"
+                display["rBlockTexts"] = ConversationRScript.readBlocks(row["text"] ?? "").filter(\.r).map(\.shown)
+                display["canRun"] = canRun(row)
+            }
             return display
         }
         if !partial.isEmpty { rows.append(["id":replyID,"role":"assistant","text":partial,"pending":true]) }
         let intro=isReport ? "Ask what your results mean, how the method works, or which assumptions to check. Report sharing includes text and chart labels. Describe any visual details you want to discuss."
             : "Ask for help understanding, improving or debugging your R script."
         transcript.render(["generation":conversation?.generation ?? "", "messages":rows, "runRInSession":console != nil,
+            "collapseR": !isReport, "scriptRCode": !isReport, "busy": isBusy,
             "introduction":intro+"\n\nChoose whether to share documents or ask a question without them. Nothing is sent until you press Send."])
     }
 }

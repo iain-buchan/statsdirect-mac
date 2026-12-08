@@ -5,6 +5,12 @@
     gap: 6px;
     margin: 8px 0;
 }
+details[data-r-block] { margin: .6em 0; }
+details[data-r-block] > summary { cursor: pointer; font-weight: 600; }
+details[data-r-block] > summary:focus-visible { outline: 2px solid #3483df; outline-offset: 2px; }
+details[data-r-block][open] > summary { margin-bottom: .5em; }
+details[data-r-block] .code-actions, .reply-code-actions { flex-wrap: wrap; }
+.reply-code-actions { display: flex; gap: 6px; }
 .worksheet-starters button {
     max-width: 100%;
     white-space: normal;

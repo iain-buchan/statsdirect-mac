@@ -115,7 +115,9 @@ extension RConsoleIntegrationTests {
                   "one session confirmation enables console sharing and collapses its controls")
         ai.sendButton.performClick(nil)
         try await wait("approved console AI code reply") {
-            let text = await transcriptText(); return !ai.isBusy && text.contains("wilcox.test")
+            guard !ai.isBusy else { return false }
+            return (try? await ai.transcript.web.evaluateJavaScript(
+                "document.querySelector('article.assistant:last-child details code:last-of-type')!==null && document.querySelector('article.assistant:last-child details').textContent.includes('wilcox.test')")) as? Bool == true
         }
         let shared = try lastContext(), snapshot = shared["currentScript"] as? [String: Any] ?? [:]
         let documents = shared["documents"] as? [[String: Any]] ?? []
@@ -132,10 +134,21 @@ extension RConsoleIntegrationTests {
             let buttons = try? await ai.transcript.web.evaluateJavaScript("""
                 Array.from(document.querySelectorAll('article.assistant:last-child [data-code=r]:not(:disabled)'), b=>b.textContent)
                 """)
-            return !ai.isBusy && buttons as? [String] == ["Run in this R session","Run in this R session"]
+            return !ai.isBusy && buttons as? [String] == ["Run this block","Run this block"]
         }
-        try check(ai.openCodeButton.title == "Run in this R session" && ai.openCodeButton.isEnabled,
-                  "interactive Script AI labels both execution actions with their destination")
+        let disclosure = "document.querySelector('article.assistant:last-child details[data-r-block]')"
+        let foldState = try await ai.transcript.web.evaluateJavaScript("""
+            (()=>{const d=\(disclosure),s=d.querySelector('summary');return {
+                open:d.open,summary:s.textContent,bulk:d.querySelector('[data-reply-code=runAllR]:enabled')?.textContent||'',
+                summaryHeight:s.getBoundingClientRect().height,sectionHeight:d.getBoundingClientRect().height}})()
+            """) as? [String:Any] ?? [:]
+        let summaryHeight = foldState["summaryHeight"] as? Double ?? 0
+        try check(foldState["open"] as? Bool == false && foldState["summary"] as? String == "Suggested R code"
+                  && foldState["bulk"] as? String == "Run all blocks" && summaryHeight > 0
+                  && abs((foldState["sectionHeight"] as? Double ?? -10) - summaryHeight) < 2
+                  && ai.openCodeButton.isHiddenOrHasHiddenAncestor,
+                  "the folded R section occupies exactly its summary line and has no duplicate footer (\(foldState))")
+        _ = try await ai.transcript.web.evaluateJavaScript("\(disclosure).querySelector('summary').click();true")
         let sessionId = pane.session.sessionId
         let documentCount = viewer.documents.count
         _ = try await evaluate(doc, "window.StatsDirectRConsole.setMode('script'); true")
@@ -145,13 +158,13 @@ extension RConsoleIntegrationTests {
         try check(viewer.active === doc && viewer.documents.count == documentCount && pane.session.sessionId == sessionId
                   && pane.sourceText == edited && !pane.outputText.contains("LIVE_BLOCK_ONE\n"),
                   "the inline action runs only that block in the original R session and leaves the editor intact")
-        ai.openCodeButton.performClick(nil)
+        _ = try await ai.transcript.web.evaluateJavaScript("\(disclosure).querySelector('[data-reply-code=runAllR]').click();true")
         try await expectOutput(doc, "LIVE_BLOCK_ONE\n")
         try await expectOutput(doc, "LIVE_BLOCK_TWO:54:TRUE\n")
         try await ready(doc)
         try check(viewer.active === doc && viewer.documents.count == documentCount && pane.session.sessionId == sessionId
                   && pane.sourceText == edited && !pane.outputText.contains(approvedSource),
-                  "Run below the reply runs its two blocks in order, reusing variables without replaying the approved source")
+                  "Run all blocks in the disclosure runs this reply's two blocks in order in the existing workspace")
         // Review of learning-v1.1.13 (5 December 2026): the page offers Run only where this pane's R blocks up to the block
         // show the code the page shows there. Under a numbered step marked 18 cuts the first block of `cut` short at the
         // console line and swallows the first mean(x); none of its blocks may run. Every block of `plain` may. In `fenceTab`
@@ -180,6 +193,22 @@ extension RConsoleIntegrationTests {
             } catch { throw ChatGPTTutor.Failure(message: "Run in this R session is offered as \(offered.debugDescription), not \(expected.debugDescription)") }
             try check(true, "Run in this R session is offered on a block only where the pane's R blocks up to it show the page's code: \(expected)")
             let output = pane.outputText
+            let rejectedBulk: [String: Any] = ["action": "runAllR", "generation": chat.generation, "messageID": "same-code",
+                                              "blocks": ["x <- 1", "mean(x)"]]
+            let bulkPayload = String(decoding: try JSONSerialization.data(withJSONObject: rejectedBulk), as: UTF8.self)
+            ai.showNotice("")
+            _ = try await ai.transcript.web.evaluateJavaScript("window.webkit.messageHandlers.statsDirectAI.postMessage(" + bulkPayload + ");true")
+            try await wait("truncated whole-reply request was refused") { ai.notice.stringValue == ConversationRScript.unmatchedNotice }
+            try check(!pane.isBusy && pane.outputText == output, "a Run all request missing two displayed blocks executes nothing")
+            ai.showNotice("")
+            let group = "document.querySelector('[data-message-id=\"same-code\"] details')"
+            _ = try await ai.transcript.web.evaluateJavaScript("""
+                (()=>{const d=\(group);d.open=true;
+                    const blocks=d.querySelectorAll(':scope>.code-block');
+                    blocks[0].before(blocks[2]);d.querySelector('[data-reply-code=runAllR]').click();return true;})()
+                """)
+            try await wait("reordered whole-reply request being refused") { ai.notice.stringValue == ConversationRScript.unmatchedNotice }
+            try check(!pane.isBusy && pane.outputText == output, "Run all verifies the displayed order against the saved reply")
             ai.showNotice("")
             ai.runCode(generation: chat.generation, messageID: "cut-block", blockIndex: 2, shown: "mean(x)", before: ["x <- c(1, 2, 3)", "x <- c(4, 5, 6)"])
             try check(ai.notice.stringValue == ConversationRScript.unmatchedNotice && !pane.isBusy && pane.outputText == output,
@@ -197,6 +226,21 @@ extension RConsoleIntegrationTests {
             try await Task.sleep(nanoseconds: 300_000_000)
             try check(ai.notice.stringValue == ConversationRScript.unmatchedNotice && !pane.isBusy && pane.outputText == output,
                       "Run in this R session sent for a block whose earlier R block the pane reads differently runs nothing and says so")
+            let oneBlock = "One suggestion.\n\n```r\ncat(paste0('ONE_BLOCK_', live_keep, '\\n'))\n```"
+            chat.messages.append(["id": "single-action", "role": "assistant", "text": oneBlock, "rSessionID": sessionId])
+            ai.open(doc)
+            let single = "document.querySelector('[data-message-id=\"single-action\"] details')"
+            try await wait("one collapsed R block with its session action") {
+                (try? await ai.transcript.web.evaluateJavaScript("""
+                    (()=>{const d=\(single);return !!d && !d.open && !d.querySelector('[data-reply-code]')
+                      && d.querySelector('[data-code=r]:enabled')?.textContent==='Run in this R session'})()
+                    """)) as? Bool == true
+            }
+            _ = try await ai.transcript.web.evaluateJavaScript("""
+                (()=>{const d=\(single);d.querySelector('summary').click();d.querySelector('[data-code=r]').click();return true})()
+                """)
+            try await expectOutput(doc, "ONE_BLOCK_54\n"); try await ready(doc)
+            try check(pane.sourceText == edited && pane.session.sessionId == sessionId, "one-block Run uses this R session and preserves the script")
             chat.messages = saved; ai.showNotice(""); ai.open(doc)
         }
 

@@ -168,13 +168,8 @@ import WebKit
         v.window.setContentSize(NSSize(width:980,height:620));v.window.contentView!.layoutSubtreeIfNeeded()
         ai.view.layoutSubtreeIfNeeded()
         try check(ai.view.bounds.width>=340 && ai.input.enclosingScrollView!.frame.height>=80 && ai.transcript.view.frame.height>=95,"composer, context and conversation fit the minimum docked window")
-        let copyFrame=frame(ai.copyCodeButton),openFrame=frame(ai.openCodeButton),replyRow=frame(ai.copyCodeButton.superview!),conversationFrame=frame(ai.transcript.view)
-        // The row spaces the buttons' alignment rectangles; their frames may overlap by the bezel's margin, which differs between macOS versions.
-        func aligned(_ view:NSView) -> NSRect { ai.view.convert(view.alignmentRect(forFrame:view.frame),from:view.superview) }
-        try check(ai.copyCodeButton.title=="Copy R code" && ai.openCodeButton.title=="Open R code" && copyFrame.minX>=0 && aligned(ai.copyCodeButton).maxX<=aligned(ai.openCodeButton).minX
-                  && openFrame.maxX<=ai.view.bounds.width && abs(copyFrame.midY-openFrame.midY)<1 && replyRow.height<=max(copyFrame.height,openFrame.height)+1
-                  && (ai.view.isFlipped ? replyRow.minY>=conversationFrame.maxY : replyRow.maxY<=conversationFrame.minY),
-                  "Copy R code then Open R code share one row under the conversation in the minimum docked window, as on Windows")
+        try check(ai.copyCodeButton.isHiddenOrHasHiddenAncestor && ai.openCodeButton.isHiddenOrHasHiddenAncestor,
+                  "the minimum Script AI dock reserves no row for duplicate code actions")
         let controls=ai.contextButton.superview!,controlsScroll=controls.enclosingScrollView!
         let composerBox=controls.convert(ai.input.enclosingScrollView!.bounds,from:ai.input.enclosingScrollView!)
         controls.scrollToVisible(composerBox)
@@ -306,23 +301,32 @@ import WebKit
         ai.shareScript.state = .on;ai.sharingChanged();if !v.aiSharing.accepted { ai.acknowledgement.performClick(nil) }
         ai.input.string="PEFR_CONTEXT";ai.sendButton.performClick(nil)
         try check(ai.isBusy && !ai.copyCodeButton.isEnabled && !ai.openCodeButton.isEnabled,"while a reply is being written, Copy R code and Open R code are greyed, as on Windows")
-        try await wait { (await text(ai)).contains("wilcox.test") }
-        // The conversation is drawn for the last time while its reply still counts as being written: the buttons return when it ends.
-        try await wait { !ai.isBusy && ai.copyCodeButton.isEnabled && ai.openCodeButton.isEnabled }
+        let latest="document.querySelector('article.assistant:last-of-type')"
+        let section=latest+".querySelector('details[data-r-block]')"
+        try await wait {
+            guard !ai.isBusy else { return false }
+            return (try? await js(ai,"!!\(section)?.querySelector('[data-reply-code=copyAllR]:not(:disabled)')")) as? Bool == true
+        }
+        try check(try await js(ai,"(()=>{const a=\(latest),d=\(section);return a.querySelectorAll('details[data-r-block]').length===1 && !d.open && d.firstElementChild.textContent==='Suggested R code' && d.querySelectorAll('[data-code=r]').length===2 && a.innerText.includes('Then analyse') && !a.innerText.includes('wilcox.test')})()") as? Bool == true,
+                  "two R blocks share one closed section while the prose between them remains visible")
+        _=try await js(ai,"\(section).querySelector('summary').click();true")
         let chat=ai.conversations[first.id]!,reply=chat.messages.last!,generation=chat.generation
         let board=NSPasteboard.general
         let saved=board.pasteboardItems?.map { item in item.types.reduce(into:[NSPasteboard.PasteboardType:Data]()){$0[$1]=item.data(forType:$1)} } ?? []
         func restoreBoard() { board.clearContents();board.writeObjects(saved.map { data in let item=NSPasteboardItem();for(type,value) in data {item.setData(value,forType:type)};return item }) }
-        board.clearContents();ai.copyCodeButton.performClick(nil)
+        board.clearContents()
+        _=try await js(ai,"\(section).querySelector('[data-reply-code=copyAllR]').click();true")
+        try await wait { board.string(forType:.string)?.contains("wilcox.test") == true }
         let copiedReply=board.string(forType:.string) ?? "",replyBlocks=ConversationRScript.blocks(reply["text"]!).map(\.code)
         restoreBoard()
         try check(ai.copyCodeButton.isEnabled && replyBlocks.count==2 && copiedReply==replyBlocks.joined(separator:"\n\n") && copiedReply.hasPrefix("d <- before - after\n\nt.test(")
                   && copiedReply.contains("wilcox.test") && !copiedReply.contains("Then analyse") && !copiedReply.contains("AI suggestion") && !copiedReply.contains("before <- c(312"),
-                  "bottom Copy R code copies the last reply's R blocks alone, a blank line between them, as on Windows")
+                  "Copy all R code inside the section copies this reply's two blocks with their original whitespace")
         first.rPane!.editor.string="before <- 999\nafter <- 1"
-        ai.openCodeButton.performClick(nil)
+        _=try await js(ai,"\(section).querySelector('[data-reply-code=openAllR]').click();true")
+        try await wait { v.active !== first && v.active?.rPane != nil }
         let full=v.active!.rPane!.editor.string
-        try check(full.contains("before <- c(312") && !full.contains("before <- 999") && full.contains("d <- before - after") && full.contains("wilcox.test"),"bottom Open R code uses approved source and all earlier R blocks, not later editor changes")
+        try check(full.contains("before <- c(312") && !full.contains("before <- 999") && full.contains("d <- before - after") && full.contains("wilcox.test"),"Open all in R uses the approved source and both R blocks even after the editor changes")
         try check(v.active!.rPane!.isRunning == false,"opening the complete AI suggestion does not run it")
         ai.open(first)
 
@@ -330,12 +334,18 @@ import WebKit
         try check(v.active!.rPane!.editor.string==full && !v.active!.rPane!.isRunning,"per-block Open in R includes the earlier definition block and source")
         ai.open(first);ai.shareScript.state = .off;ai.shareWorkbook.state = .off;ai.sharingChanged()
         ai.input.string="PEFR_FOLLOWUP";ai.sendButton.performClick(nil)
-        try await wait { (await text(ai)).contains("length(d)==9") }
-        board.clearContents();ai.copyCodeButton.performClick(nil)
+        try await wait { (try? await js(ai,"!!\(section)?.querySelector('code')?.textContent.includes('length(d)==9')")) as? Bool == true }
+        let single=try await js(ai,"(()=>{const d=\(section);return !d.open && !d.querySelector('[data-reply-code]') && d.querySelectorAll('[data-code]').length===2;})()") as? Bool
+        try check(single == true,"a one-block follow-up has only Copy and Open in R inside its own closed section")
+        _=try await js(ai,"\(section).querySelector('summary').click();true")
+        board.clearContents()
+        _=try await js(ai,"\(section).querySelector('[data-code=copy]').click();true")
+        try await wait { board.string(forType:.string)?.contains("length(d)==9") == true }
         let copiedFollowUp=board.string(forType:.string)
         restoreBoard()
         try check(copiedFollowUp=="stopifnot(length(d)==9)\nmean(d)","Copy R code takes the latest reply only, without earlier replies' code")
-        ai.openCodeButton.performClick(nil)
+        _=try await js(ai,"\(section).querySelector('[data-code=r]').click();true")
+        try await wait { v.active !== first && v.active?.rPane != nil }
         try check(v.active!.rPane!.editor.string.contains("before <- c(312") && v.active!.rPane!.editor.string.contains("d <- before - after"),"question-only follow-up retains earlier approved R dependencies locally")
         ai.open(first)
         ai.openCode(generation:generation,messageID:reply["id"]!,blockIndex:1)
@@ -377,7 +387,7 @@ import WebKit
         ai.open(first)
         let row="document.querySelector('[data-message-id=\""+messageID+"\"]')"
         try await wait { (try? await js(ai,"(()=>{const row=\(row);return row?.querySelectorAll('.code-block').length===3&&row.querySelectorAll('[data-code=r]:not(:disabled)').length===2})()")) as? Bool == true }
-        try check(try await js(ai,"(()=>{const cards=[...\(row).querySelectorAll('.code-block')];return !!cards[0].querySelector('[data-code=r]')&&!cards[1].querySelector('[data-code=r]')&&!!cards[2].querySelector('[data-code=r]')})()") as? Bool == true,"A native-loaded r echo=FALSE, Python and plain r reply has exactly two Open in R controls on its R blocks")
+        try check(try await js(ai,"(()=>{const a=\(row),d=a.querySelector('details');return d.querySelectorAll('[data-code=r]').length===2 && a.querySelector(':scope .message-body>.code-block code')?.textContent.includes('PYTHON_FENCE_ONLY') && !d.querySelector('code').textContent.includes('PYTHON_FENCE_ONLY')})()") as? Bool == true,"the two R blocks are grouped in order while the Python block stays in the explanation")
         let count=v.documents.count
         _=try await js(ai,"\(row).querySelectorAll('[data-code=r]')[1].click();true")
         try await wait { v.documents.count==count+1 && v.active?.rPane != nil && v.active !== first }
@@ -401,7 +411,10 @@ import WebKit
         ai.open(first)
         let row="document.querySelector('[data-message-id=\""+messageID+"\"]')"
         func shownBlocks() async throws { try await wait { (try? await js(ai,"(()=>{const row=\(row);return row?.querySelectorAll('.code-block').length===4&&row.querySelectorAll('[data-code=r]:not(:disabled)').length===3})()")) as? Bool == true } }
-        func copyButton(_ index: Int) -> String { "\(row).querySelectorAll('.code-block')[\(index)].querySelector('[data-code=copy]')" }
+        func copyButton(_ index: Int) -> String {
+            let block = index == 2 ? "\(row).querySelector('.message-body>.code-block')" : "\(row).querySelectorAll('details .code-block')[\(index == 3 ? 2 : index)]"
+            return block + ".querySelector('[data-code=copy]')"
+        }
         try await shownBlocks()
         let board=NSPasteboard.general
         let saved=board.pasteboardItems?.map { item in item.types.reduce(into:[NSPasteboard.PasteboardType:Data]()){$0[$1]=item.data(forType:$1)} } ?? []

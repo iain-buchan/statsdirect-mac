@@ -19909,6 +19909,53 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     return handler2 ? handler2.postMessage(value).then((copied) => copied === true, () => false) : false;
   };
   var codeBlockButton = (element) => element.matches(".code-block>.code-actions>button") && !!element.parentElement.parentElement.querySelector(":scope>pre>code");
+  function groupRCode(body, row, state, expanded) {
+    const buttons = Array.from(body.querySelectorAll(".code-block>.code-actions>button[data-code=r]"));
+    if (!buttons.length) return;
+    const blocks = buttons.map((button) => button.closest(".code-block"));
+    const disclosure = document.createElement("details"), summary = document.createElement("summary");
+    disclosure.dataset.rBlock = row.id;
+    disclosure.open = expanded.has(row.id);
+    summary.textContent = "Suggested R code";
+    disclosure.append(summary);
+    let matches = true;
+    for (const [index, button] of buttons.entries()) {
+      matches = matches && Array.isArray(row.rBlockTexts) && blocks[index].querySelector(":scope>pre>code").textContent === row.rBlockTexts[index];
+      const label = button.parentElement.querySelector("span");
+      if (label && buttons.length > 1) label.textContent = "R block " + (index + 1);
+      if (state.runRInSession) {
+        button.textContent = buttons.length === 1 ? "Run in this R session" : "Run this block";
+        button.disabled = !!row.pending || !row.canRun || !matches;
+      }
+      if (row.unavailableRInputs) button.remove();
+      disclosure.append(blocks[index]);
+    }
+    if (state.scriptRCode && blocks.length > 1) {
+      const actions = document.createElement("div");
+      actions.className = "reply-code-actions";
+      const allMatch = matches && blocks.length === row.rBlockTexts?.length && !row.pending && !state.busy;
+      for (const [action, title] of [["copyAllR", "Copy all R code"], state.runRInSession ? ["runAllR", "Run all blocks"] : ["openAllR", "Open all in R"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.replyCode = action;
+        button.textContent = title;
+        button.disabled = !allMatch || action === "runAllR" && !row.canRun;
+        button.addEventListener("click", async () => {
+          const shown = Array.from(disclosure.querySelectorAll(":scope>.code-block>pre>code"), (code) => code.textContent);
+          const payload = { action, generation: state.generation, messageID: row.id, blocks: shown };
+          if (action === "copyAllR") {
+            if (await copyInHost(payload)) {
+              button.textContent = "Copied";
+              setTimeout(() => button.textContent = title, 1500);
+            }
+          } else post(payload);
+        });
+        actions.append(button);
+      }
+      disclosure.append(actions);
+    }
+    body.append(disclosure);
+  }
   function receipt(row, opened) {
     if (row.role !== "assistant") return null;
     if (Array.isArray(row.dataUsed) && row.dataUsed.length) {
@@ -19992,6 +20039,9 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     const newConversation = state.generation !== generation;
     const focused = !newConversation ? messages.ownerDocument.activeElement?.closest("button[data-worksheet-action]") : null;
     const focusedCard = focused?.closest("section[data-worksheet-action]")?.dataset.worksheetAction;
+    const active = messages.ownerDocument.activeElement;
+    const focusedCode = !newConversation && active?.closest("details[data-r-block]");
+    const codeFocusIndex = focusedCode ? Array.from(focusedCode.querySelectorAll("summary,button")).indexOf(active) : -1;
     const latestUser = state.messages.findLast((row) => row.role === "user")?.id ?? null;
     const reading = state.generation === generation && latestUser === lastUserID ? conversationReading(messages) : null;
     const selection = messages.ownerDocument.defaultView.getSelection();
@@ -20036,24 +20086,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       if (used) article.append(used);
       fragment.append(article);
       const approvedGeneration = state.generation;
-      const rButtons = Array.from(body.querySelectorAll("[data-code=r]"));
-      const shownR = rButtons.map((button) => button.closest(".code-block")?.querySelector("code")?.textContent ?? null);
-      for (const [index, button] of rButtons.entries()) {
-        const block = button.closest(".code-block");
-        if (state.runRInSession) {
-          button.textContent = "Run in this R session";
-          button.disabled = row.pending || !Array.isArray(row.rBlockTexts) || shownR.slice(0, index + 1).some((code, i2) => row.rBlockTexts[i2] !== code);
-        }
-        if (state.collapseR) {
-          const disclosure = document.createElement("details"), summary = document.createElement("summary");
-          disclosure.dataset.rBlock = row.id + ":" + index;
-          disclosure.open = expanded.has(disclosure.dataset.rBlock);
-          summary.textContent = "Suggested R code";
-          block.replaceWith(disclosure);
-          disclosure.append(summary, block);
-        }
-        if (row.unavailableRInputs) button.remove();
-      }
+      if (row.role === "assistant" && state.collapseR) groupRCode(body, row, state, expanded);
       bindRichText(body, {
         copy: (code) => copyInHost({ generation: approvedGeneration, messageID: row.id, code }),
         openR: (code, info) => post({ action: state.runRInSession ? "runR" : "openR", generation: approvedGeneration, messageID: info.messageID, blockIndex: info.blockIndex, before: info.before, code })
@@ -20065,6 +20098,10 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     messages.replaceChildren(fragment);
     restoreConversationReading(messages, reading);
     if (focusedCard !== void 0 && !hasSelection) focusWorksheetAction(focusedCard, focused.dataset.worksheetAction);
+    if (codeFocusIndex >= 0 && !hasSelection) {
+      const disclosure = Array.from(messages.querySelectorAll("details[data-r-block]")).find((item) => item.dataset.rBlock === focusedCode.dataset.rBlock);
+      disclosure?.querySelectorAll("summary,button")[codeFocusIndex]?.focus({ preventScroll: true });
+    }
     if (state.worksheetStarters && (!startersShown || state.revealWorksheetActions)) {
       messages.querySelector(".worksheet-starters")?.scrollIntoView({ block: "nearest" });
     } else if (state.worksheetActions?.length && (state.revealWorksheetActions || !state.messages.length && (newConversation || !actionsShown))) {

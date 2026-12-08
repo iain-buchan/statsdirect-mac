@@ -37,9 +37,7 @@ extension Viewer {
             }
             doc.worksheetRangePick = nil
             for form in documents where form.kind == "operation" && form.operationSnapshotSourceID == doc.id {
-                form.operationSourceSnapshot = nil
-                operationScript(form, "setSource", NSNull())
-                operationError(form, "The source worksheet stopped. Reopen the workbook and start the analysis again to use its cells.")
+                invalidateOperationSource(form, Self.stoppedWorksheetMessage)
             }
             status.stringValue = "The worksheet stopped."
             return

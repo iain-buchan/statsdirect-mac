@@ -40,6 +40,7 @@ function App() {
       resultKept: (name:string) => setResult((r:any)=>r?{...r,kept:name}:r),
       error: (text:string) => {setMessage(text);setFailed(true);},
       setSource: (source:any) => attempt(()=>{
+        if (source?.unavailableReason) throw new Error(source.unavailableReason);
         const counts=screenSelection(source,{screen:true,minColumns:2,maxColumns:200});
         if(!counts)return;
         table.change(s=>{s.counts=counts;s.columnLabels=source.selection.map((c:number)=>source.columns[c]);s.rowLabels=counts.map((_:any,i:number)=>`Row ${i+1}`);});

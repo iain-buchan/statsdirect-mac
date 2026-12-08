@@ -232,6 +232,11 @@ extension Viewer {
         doc.web.evaluateJavaScript("window.\(bridge)?.\(method)(\(String(decoding: data, as: UTF8.self)))")
     }
     func operationError(_ doc: Document, _ text: String) { operationScript(doc, "error", text) }
+    static let stoppedWorksheetMessage = "The source worksheet stopped. Reopen the workbook and start the analysis again to use its cells."
+    func invalidateOperationSource(_ doc: Document, _ reason: String) {
+        doc.operationSourceSnapshot = nil
+        operationScript(doc, "setSource", ["unavailableReason": reason])
+    }
     func refreshOperationSource(_ doc: Document, completion: (() -> Void)? = nil) {
         if let source = doc.initialOperationSource {
             doc.initialOperationSource = nil
@@ -244,9 +249,7 @@ extension Viewer {
         guard let source = documents.first(where: { $0.id == (doc.operationSourceID ?? analysisSourceID) }), source.kind == "grid" else { doc.operationSnapshotSourceID = nil; operationScript(doc, "setSource", NSNull()); completion?(); return }
         doc.operationSnapshotSourceID = source.id
         guard !source.gridUnavailable else {
-            doc.operationSourceSnapshot = nil
-            operationScript(doc, "setSource", NSNull())
-            operationError(doc, "The source worksheet stopped. Reopen the workbook and start the analysis again to use its cells.")
+            invalidateOperationSource(doc, Self.stoppedWorksheetMessage)
             completion?()
             return
         }
@@ -254,9 +257,7 @@ extension Viewer {
         source.web.evaluateJavaScript(script) { snapshot, error in
             guard self.documents.contains(where: { $0 === doc }) else { return }
             if source.gridUnavailable || !self.documents.contains(where: { $0 === source }) {
-                doc.operationSourceSnapshot = nil
-                self.operationScript(doc, "setSource", NSNull())
-                self.operationError(doc, "The source worksheet is no longer available.")
+                self.invalidateOperationSource(doc, source.gridUnavailable ? Self.stoppedWorksheetMessage : "The source worksheet is no longer available.")
                 completion?()
                 return
             }
@@ -333,7 +334,7 @@ extension Viewer {
         guard let source = documents.first(where: { $0.id == sourceID }), source.kind == "grid" else {
             operationScript(doc, "columnData", ["token": token, "error": "The worksheet is no longer open. Use Refresh worksheet to choose another."]); return
         }
-        let stopped = "The source worksheet stopped. Reopen the workbook and start the analysis again to use its cells."
+        let stopped = Self.stoppedWorksheetMessage
         guard !source.gridUnavailable else { operationScript(doc, "columnData", ["token": token, "error": stopped]); return }
         var request = body; request["action"] = nil; request["token"] = nil
         guard let data = try? JSONSerialization.data(withJSONObject: request) else { return }

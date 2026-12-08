@@ -267,6 +267,11 @@ private final class WorksheetMenuProbe: NSObject {
                   "a snapshot that arrives after termination is released without writing the destination")
         try await wait { try await yes(waitingForm,"document.body.innerText.includes('The source worksheet stopped')") }
         try check(waitingForm.operationSourceSnapshot == nil,"an analysis waiting for the stopped worksheet invalidates its input and tells the user")
+        // The engine may deliver progress after the worksheet's termination notification.
+        viewer.operationScript(waitingForm, "update", ["state": "running", "progress": "Checking the analysis inputs"])
+        try await wait { try await yes(waitingForm, "document.querySelector('main[data-operation-state=running] section h2')?.textContent === 'Checking the analysis inputs'") }
+        try check(try await yes(waitingForm, "Array.from(document.querySelectorAll('[role=alert]')).some(p=>p.textContent.includes('The source worksheet stopped'))"),
+                  "an engine update after worksheet termination preserves the warning about lost input")
         viewer.saveExcel(grid, to: target)
         try check(!grid.fileBusy && (try? Data(contentsOf: target)) == saved, "Save cannot overwrite an existing file after a worksheet termination")
         let recover = grid.item.view?.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Reopen Saved Workbook" }
@@ -276,7 +281,15 @@ private final class WorksheetMenuProbe: NSObject {
             guard let reopened = viewer.active, reopened !== grid, reopened.kind == "grid", reopened.pendingWorkbook == nil else { return false }
             return try await yes(reopened, "window.statsDirectGrid?.tutorInfo().sheets.some(s=>s.name==='Parametric')===true")
         }
-        try check(viewer.active?.gridUnavailable == false && viewer.active?.distributedExampleSheetNames == nil, "reopening loads the original sheets without granting worksheet sharing")
+        guard let reopened = viewer.active else { try check(false, "reopened the saved workbook"); return }
+        try check(!reopened.gridUnavailable && reopened.distributedExampleSheetNames == nil, "reopening loads the original sheets without granting worksheet sharing")
+        waitingForm.operationSourceID = reopened.id
+        viewer.refreshOperationSource(waitingForm)
+        try await wait {
+            guard waitingForm.operationSourceSnapshot != nil, waitingForm.operationSnapshotSourceID == reopened.id else { return false }
+            return try await yes(waitingForm, "!document.body.innerText.includes('The source worksheet stopped')")
+        }
+        try check(true, "refreshing the analysis from the reopened workbook clears the source warning")
         let formulas = viewer.newDocument(kind:"grid",title:"Formula clipboard",url:viewer.root.appendingPathComponent("Grid/index.html"))
         defer { viewer.remove(formulas) }
         try await wait { try await yes(formulas,"!!window.statsDirectGrid") }

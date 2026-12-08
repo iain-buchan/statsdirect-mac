@@ -387,6 +387,7 @@ function App(){
   const [config,setConfig]=useState<any>({title:'Analysis'}),[worksheetSource,setSource]=useState<any>(null),[state,setState]=useState<any>({state:'ready'}),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const isTransform = config.id === 'ApplyFunction';
   const source=React.useMemo(()=>{
+    if (worksheetSource?.unavailableReason) return null;
     if (!worksheetSource?.slices) return worksheetSource;
     if (isTransform) return {...worksheetSource, sliceWriteArea: worksheetSource.firstArea};
     return state.writesWorksheet && !state.optionalWorksheetOutput
@@ -435,7 +436,8 @@ function App(){
       <input type="checkbox" id="analysis-repeat" aria-describedby="analysis-repeat-hint" checked={repeat} onChange={e=>{setRepeat(e.target.checked);native('repeat',{enabled:e.target.checked});}}/>
       <div><label htmlFor="analysis-repeat">Start another run after this one</label><div id="analysis-repeat-hint" className="hint">StatsDirect will ask for new data.</div></div>
     </div>}
-    {error&&<p className="error" role="alert">{error}</p>}
+    {worksheetSource?.unavailableReason&&<p className="error" role="alert">{worksheetSource.unavailableReason}</p>}
+    {error&&error!==worksheetSource?.unavailableReason&&<p className="error" role="alert">{error}</p>}
     {state.writesWorksheet&&!config.instant&&source&&isActive&&(config.reportDestination
       ? <p className="source">Output columns open in a new worksheet.</p>
       : transformSlices ? <label className="source">Write the results <select name="output-placement" value={outputPlacement}

@@ -138,7 +138,11 @@ extension AnalysisWorkflowTests {
             statsDirectGrid.selectCells({x,y,width,height});
             return true;
             """,arguments:["x":x,"y":y,"width":width,"height":height],in:nil,contentWorld:.page)
-            try await wait { try await yes(grid,"!!document.querySelector('.range-picker button:not(:disabled)') && !document.querySelector('.range-picker button').disabled") }
+            // The picker clears its message when the label of the selection changes, so a key sent before the label
+            // has caught up with the selection can have its message cleared at once: wait for the label itself.
+            func cell(_ column: Int, _ row: Int) -> String { String(UnicodeScalar(UInt8(65 + column))) + String(row + 1) }
+            let label = width == 1 && height == 1 ? cell(x,y) : cell(x,y) + ":" + cell(x + width - 1,y + height - 1)
+            try await wait { try await yes(grid,"document.querySelector('.range-picker [aria-live] span')?.textContent==='\(label)' && !!document.querySelector('.range-picker button:not(:disabled)') && !document.querySelector('.range-picker button').disabled") }
         }
         func keyboard(_ key: String) async throws {
             _ = try await grid.web.callAsyncJavaScript("""

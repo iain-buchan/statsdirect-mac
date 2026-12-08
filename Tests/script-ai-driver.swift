@@ -307,9 +307,14 @@ import WebKit
             guard !ai.isBusy else { return false }
             return (try? await js(ai,"!!\(section)?.querySelector('[data-reply-code=copyAllR]:not(:disabled)')")) as? Bool == true
         }
-        try check(try await js(ai,"(()=>{const a=\(latest),d=\(section);return a.querySelectorAll('details[data-r-block]').length===1 && !d.open && d.firstElementChild.textContent==='Suggested R code' && d.querySelectorAll('[data-code=r]').length===2 && a.innerText.includes('Then analyse') && !a.innerText.includes('wilcox.test')})()") as? Bool == true,
+        try check(try await js(ai,"(()=>{const a=\(latest),d=\(section);return a.querySelectorAll('details[data-r-block]').length===1 && !d.open && d.firstElementChild.textContent==='Suggested R code' && Array.from(d.querySelectorAll('.code-block[role=group]'), g=>g.getAttribute('aria-label')).join(',')==='R block 1,R block 2' && d.querySelectorAll('[data-code=r]').length===2 && a.innerText.includes('Then analyse') && !a.innerText.includes('wilcox.test')})()") as? Bool == true,
                   "two R blocks share one closed section while the prose between them remains visible")
         _=try await js(ai,"\(section).querySelector('summary').click();true")
+        // Refresh the actual web view with the same reply, as happens when another turn streams.
+        _=try await js(ai,"window.preRedrawAction=\(section).querySelector('[data-reply-code=copyAllR]');window.preRedrawAction.focus();true")
+        ai.transcript.revealWorksheetActions()
+        try await wait { (try? await js(ai,"!window.preRedrawAction.isConnected && \(section).open && document.activeElement===\(section).querySelector('[data-reply-code=copyAllR]')")) as? Bool == true }
+        try check(true,"redrawing the conversation keeps the reader’s section open and keyboard focus on the same action")
         let chat=ai.conversations[first.id]!,reply=chat.messages.last!,generation=chat.generation
         let board=NSPasteboard.general
         let saved=board.pasteboardItems?.map { item in item.types.reduce(into:[NSPasteboard.PasteboardType:Data]()){$0[$1]=item.data(forType:$1)} } ?? []

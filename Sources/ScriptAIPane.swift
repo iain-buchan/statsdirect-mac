@@ -374,7 +374,7 @@ import WebKit
               let document = sourceDocument, viewer.active === document,
               let chat = conversation, chat.generation == generation,
               let row = chat.messages.first(where: { $0["id"] == messageID && $0["role"] == "assistant" }),
-              row["incomplete"] != "true", let text = row["text"] else { return false }
+              let text = row["text"] else { return false }
         let blocks = ConversationRScript.readBlocks(text).filter(\.r)
         guard blocks.count > 1, blocks.count == shown.count,
               zip(blocks, shown).allSatisfy({ $0.0.shown.utf16.elementsEqual($0.1.utf16) }) else {
@@ -477,7 +477,6 @@ import WebKit
             var display: [String:Any]=["id":row["id"] ?? "", "role":row["role"] ?? "assistant",
                                        "text":row["text"] ?? "", "context":row["context"] ?? ""]
             if !isReport, row["role"] == "assistant" {
-                display["pending"] = row["incomplete"] == "true"
                 display["rBlockTexts"] = ConversationRScript.readBlocks(row["text"] ?? "").filter(\.r).map(\.shown)
                 display["canRun"] = canRun(row)
             }

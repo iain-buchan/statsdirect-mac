@@ -268,6 +268,32 @@ extension RConsoleIntegrationTests {
         ai.runCode(generation:conversation.generation,messageID:stopped)
         try check(!ai.openCodeButton.isEnabled && !pane.isBusy && !pane.outputText.contains("INCOMPLETE_RAN\n"),
                   "a stopped reply cannot execute its R code through either action")
+        do {
+            let board = NSPasteboard.general
+            let saved = board.pasteboardItems?.map { item in
+                item.types.reduce(into: [NSPasteboard.PasteboardType:Data]()) { $0[$1] = item.data(forType: $1) }
+            } ?? []
+            defer {
+                board.clearContents()
+                board.writeObjects(saved.map { data in
+                    let item = NSPasteboardItem()
+                    for (type, value) in data { item.setData(value, forType: type) }
+                    return item
+                })
+            }
+            try await wait("the completed fence in the stopped answer being available for copying") {
+                (try? await ai.transcript.web.evaluateJavaScript(
+                    "!!\(disclosure)?.querySelector('[data-code=copy]:enabled')")) as? Bool == true
+            }
+            board.clearContents()
+            _ = try await ai.transcript.web.evaluateJavaScript("""
+                (()=>{const d=\(disclosure);d.open=true;d.querySelector('[data-code=copy]').click();return true})()
+                """)
+            try await wait("copying the completed fence after Stop") {
+                board.string(forType: .string) == "cat(paste0('INCOMPLETE_', 'RAN\\n'))"
+            }
+            try check(!pane.isBusy && !pane.outputText.contains("INCOMPLETE_RAN\n"), "a finished code block in a stopped reply remains available to copy without executing it")
+        }
 
         pane.session.restart()
         try await ready(doc)

@@ -28,8 +28,12 @@ function groupRCode(body, row, state, expanded) {
  let matches=true;
  for(const [index,button] of buttons.entries()){
   matches=matches&&Array.isArray(row.rBlockTexts)&&blocks[index].querySelector(':scope>pre>code').textContent===row.rBlockTexts[index];
-  const label=button.parentElement.querySelector('span');
-  if(label&&buttons.length>1)label.textContent='R block '+(index+1);
+  if(buttons.length>1){
+   const name='R block '+(index+1),label=button.parentElement.querySelector('span');
+   if(label)label.textContent=name;
+   blocks[index].setAttribute('role','group');
+   blocks[index].setAttribute('aria-label',name);
+  }
   if(state.runRInSession){
    button.textContent=buttons.length===1?'Run in this R session':'Run this block';
    button.disabled=!!row.pending||!row.canRun||!matches;

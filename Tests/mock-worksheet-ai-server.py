@@ -602,9 +602,15 @@ abline(h = agreement, lty = 2)
             assert not result["success"] and "already waiting" in result["contentItems"][0]["text"], result
             finish(thread, "Which comparison do you need?")
         elif stage == "unsure-repeat-goal":
-            method_progress(result, "needs_description")
+            method_progress(result, "user_unsure")
             (root / "unsure-goal-declined").touch()
             call(thread, "interval-hinted-scale", CLARIFY, {"dimension": "scale", "goal": "within"}, slot)
+        elif stage == "unsure-direct-paired":
+            staged(result, DISTRIBUTION)
+            finish(thread, "These are paired quantitative measurements. Review the decision card.")
+        elif stage == "unsure-follow-up":
+            assert result["success"], result
+            finish(thread, "Follow-up checked.")
         elif stage in ("unsure-agreement-scale", "unsure-independent-scale"):
             method_progress(result, "needs_description")
             finish(thread, "Agreement Help reached the provider." if stage == "unsure-agreement-scale"
@@ -807,6 +813,9 @@ abline(h = agreement, lty = 2)
         instructions = params["baseInstructions"]
         guidance = " ".join(instructions.split())
         assert all(rule in guidance for rule in (
+            "Do not show the goal card again and do not list its choices as a menu.",
+            "tell them in one sentence what you concluded so that they can correct it",
+            "A user_unsure tool result means the same: no card was shown, so do not tell the user to select from it.",
             "Use familiar base R where it gives the requested result.",
             "CRAN package only when a short solution with the packages supplied with R cannot give the requested result.",
             "read the approved range again in this turn",
@@ -1119,6 +1128,15 @@ abline(h = agreement, lty = 2)
                 history = [m["text"] for m in payload["conversation"]]
                 dimension = "design" if INTERVAL_PAIRED_PROSE in history else "goal"
                 call(thread, "interval-repeated-card", CLARIFY, {"dimension": dimension}, "Q")
+        elif question == "I measured blood pressure in the same patients before and after treatment and want to know whether it changed.":
+            assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}, payload
+            assert 'unsureStudyDetails: ["goal"]' in payload["referenceContext"], payload
+            assert payload["referenceContext"].count("Packaged Method Selection guide:") == 1, payload
+            call(thread, "unsure-direct-paired", T_TEST, {"design": "paired"}, "Q")
+        elif question == "What should I do next for these same patients?":
+            continued = any("What did you measure, and what would you like to find out?" in m["text"] for m in payload["conversation"])
+            assert ('unsureStudyDetails: ["goal"]' in payload["referenceContext"]) == continued, payload
+            call(thread, "unsure-follow-up", CLARIFY, {"dimension": "goal"}, "Q")
         elif question == "I measured pain before and after treatment in the same patients.":
             assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}, payload
             history = [m["text"] for m in payload["conversation"]]

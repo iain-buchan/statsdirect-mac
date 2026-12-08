@@ -2916,6 +2916,39 @@ extension WorksheetAIHarness {
             try check(pane.share.state == .off && exists("unsure-goal-declined"),
                       "the assistant cannot repeat the declined goal list and a description advances to the paired check")
         }
+
+        // A quantitative description can go straight to the paired distribution card, without
+        // another button answer recording the goal. Check a later typed turn as well.
+        try newConversation()
+        try await clickInlineClarification("worksheet-ai-help-choose")
+        try await clickInlineClarification("worksheet-ai-choice-unsure", dimension: "goal")
+        try await wait("The local study question did not retire its card and focus the reply") {
+            guard pane.clarification == nil, viewer.window.firstResponder === pane.input else { return false }
+            return (await self.text(self.pane)).contains(WorksheetAIClarification.studyDescriptionQuestion)
+        }
+        pane.input.string = "I measured blood pressure in the same patients before and after treatment and want to know whether it changed."
+        pane.send()
+        try await wait("The blood pressure description did not reach the paired distribution card") {
+            guard !pane.isBusy, pane.distribution?.card.kind == .paired else { return false }
+            return (await self.text(self.pane)).contains("Local check found 9 complete pairs.")
+        }
+        let followUp = "What should I do next for these same patients?"
+        for fresh in [false, true] {
+            if fresh { try newConversation() }
+            pane.input.string = followUp
+            pane.send()
+            try await wait("The assistant did not finish the follow-up about the same patients") {
+                guard !pane.isBusy else { return false }
+                return (await self.text(self.pane)).contains("Follow-up checked.")
+            }
+            if fresh {
+                try check(pane.clarification?.card.dimension == "goal",
+                          "a new conversation can ask the investigation question again")
+            } else {
+                try check(pane.clarification == nil && pane.distribution == nil,
+                          "a later typed question after the distribution card cannot reopen the declined investigation list")
+            }
+        }
     }
 
     private func intervalAnswerRouting(_ example: Document) async throws {

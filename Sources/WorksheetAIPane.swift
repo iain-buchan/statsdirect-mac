@@ -96,7 +96,10 @@ struct WorksheetAIClarification: Equatable {
             let dimensions = ["goal", "scale", "design"]
             let answers = dimensions.compactMap { answer(for: $0) }
             var text = answers.isEmpty ? "" : "Confirmed study details for this method selection:\n" + answers.joined(separator: "\n") + "\n\n"
-            let unsure = dimensions.filter { needsDescription(for: $0) }
+            if needsDescription(for: "goal") {
+                text += "unsureStudyDetails: [\"goal\"]\n\n"
+            }
+            let unsure = ["scale", "design"].filter { needsDescription(for: $0) }
             if !unsure.isEmpty {
                 text += "The user chose I’m not sure for " + unsure.joined(separator: ", ") + ". Use their description. If more detail is needed, ask a specific question in everyday language instead of repeating those choices.\n\n"
             }
@@ -162,7 +165,7 @@ struct WorksheetAIClarification: Equatable {
     }
 
     static let tool = "statsdirect_clarify_worksheet_analysis"
-    static let studyDescriptionQuestion = "What did you measure, and what would you like to find out? For example, you could say, “I measured blood pressure before and after treatment and want to know whether it changed.”"
+    static let studyDescriptionQuestion = "What did you measure, and what would you like to find out? For example, you could say, ‘I measured blood pressure before and after treatment and want to know whether it changed.’"
 
     static var definition: [String: Any] {
         TutorTools.tool(tool, "Show a fixed set of clickable answers for the next missing detail: goal, outcome scale or study design. Wait for the user's answer before suggesting a method. Does not inspect the worksheet or run an analysis.",
@@ -1497,9 +1500,10 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         let token = UUID()
         let replyID = token.uuidString
         chat.showsMethodChoices = false
-        // A text answer to a pending method question continues the guide. A regular typed
-        // question starts a fresh guide. Recorded answers never travel in question-only mode.
-        let continuation = answers ?? (typed && (chat.awaitsMethodDetail || answeringGuideCard) ? chat.clarificationAnswers : nil)
+        // After “I’m not sure”, typed questions still belong to this investigation even when
+        // a distribution card has replaced the goal card. Question-only mode excludes its history.
+        let continuesGuide = chat.awaitsMethodDetail || answeringGuideCard || chat.clarificationAnswers.needsDescription(for: "goal")
+        let continuation = answers ?? (typed && continuesGuide ? chat.clarificationAnswers : nil)
         let confirmedAnswers = currentQuestionOnly ? nil : continuation
         if let confirmedAnswers { chat.clarificationAnswers = confirmedAnswers }
         else if typed || question == Self.guidanceQuestion { chat.clarificationAnswers = .init() }
@@ -1593,6 +1597,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                                 "message": "No card was shown. Use this confirmed answer and continue with the next relevant detail or method."]
                     }
                     if confirmedAnswers?.needsDescription(for: dimension) == true {
+                        if dimension == "goal" {
+                            return ["state": "user_unsure", "message": "No card was shown. The user has seen these answers and chose I'm not sure, and StatsDirect asked them to describe the study in their own words. Do not show this list again and do not tell the user to select from it. Work this detail out from their description, say what you concluded, and continue with the next missing detail or the method. Ask one plain question only if the description leaves it open."]
+                        }
                         return ["state": "needs_description",
                                 "message": "The user already chose I’m not sure for this question. No card was shown. Use their description or ask about a concrete feature of their study in your own words."]
                     }

@@ -195,9 +195,9 @@ extension Viewer {
     }
     @objc func saveActiveExcel() { if let doc = active, doc.kind == "grid" { saveExcel(doc) } }
     @objc func exportActiveCSV() { if let doc = active, doc.kind == "grid" { saveGrid(doc) } }
-    func saveExcel(_ doc: Document) {
+    func saveExcel(_ doc: Document, onSaved: (() -> Void)? = nil) {
         guard !doc.gridUnavailable, !doc.fileBusy else { return }
-        let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "xlsx")!]
+        let panel = worksheetSavePanel(for: doc); panel.allowedContentTypes = [UTType(filenameExtension: "xlsx")!]
         let stem = (doc.workbookName as NSString).deletingPathExtension
         panel.nameFieldStringValue = stem + (doc.workbookDataCopy ? "-data.xlsx" : "-edited.xlsx")
         if doc.workbookDataCopy { panel.message = "Save the imported values as a new workbook. The original keeps its formulas, formatting, macros and any password protection." }
@@ -207,14 +207,15 @@ extension Viewer {
                 self.showError("Choose a new filename to keep the original workbook intact.")
                 return
             }
-            self.saveExcel(doc, to: url)
+            self.saveExcel(doc, to: url, onSaved: onSaved)
         }
     }
     /// Writes every worksheet to the file through the engine. The saved file is then the grid's own: the Document and the grid take
     /// its name and path, so a later analysis records that file (as a Windows run records the grid's saved path), and a record's
     /// pointers are read back from it when the grid is closed.
-    func saveExcel(_ doc: Document, to url: URL) {
+    func saveExcel(_ doc: Document, to url: URL, onSaved: (() -> Void)? = nil) {
         guard !doc.gridUnavailable, !doc.fileBusy else { return }
+        if doc.gridValuePending { finishWorksheetValue(doc) { self.saveExcel(doc, to: url, onSaved: onSaved) }; return }
         let version = doc.gridVersion
         doc.fileBusy = true
         // The grid stores a typed snapshot of the cells to write; the engine reads it by path.
@@ -222,8 +223,8 @@ extension Viewer {
             guard !self.discardUnavailableWorksheetSave(doc, snapshot: try? result.get()) else { return }
             guard case .success(let value) = result, let info = value as? [String: Any], let snapshotID = info["id"] as? String, let file = SnapshotStore.shared.file(for: snapshotID) else {
                 doc.fileBusy = false
-                if case .failure(let error) = result { self.showError("The workbook could not be read from the grid. " + self.javaScriptMessage(error)) }
-                else { self.showError("The workbook could not be read from the grid.") }
+                if case .failure(let error) = result { self.showError("The workbook could not be read from the grid. " + self.javaScriptMessage(error), worksheetReadFor: doc) }
+                else { self.showError("The workbook could not be read from the grid.", worksheetReadFor: doc) }
                 return
             }
             var request: [String: Any] = ["action": "save", "path": url.path, "snapshot": file.path]
@@ -243,6 +244,7 @@ extension Viewer {
                     doc.web.evaluateJavaScript("window.statsDirectGrid?.renameWorkbook?.(\(self.jsString(doc.workbookName)))")
                     let missing = saved["uncachedFormulas"] as? Int ?? 0
                     self.gridStatus(doc, "Saved all worksheets to " + url.lastPathComponent + (missing > 0 ? ". \(missing) formula results require recalculation in Excel." : ""))
+                    onSaved?()
                 }
             }
         }

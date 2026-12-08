@@ -18,6 +18,9 @@ final class Document {
     var rPane: RPane?
     var rConsolePane: RConsolePane?
     var gridDirty = false
+    var gridValuePending = false
+    var gridPageReady = false
+    weak var gridReadErrorPanel: NSWindow?
     var gridUnavailable = false
     var gridVersion = 0
     /// The workbook came through the bundled example action and its file was verified (DistributedExample).
@@ -49,6 +52,8 @@ final class Document {
     var repeatAnalysis = false
     var analysisJobID: String?
     var analysisCancelled = false
+    var worksheetRangePick: (formID: String, jobID: String, token: String, updatesFormSource: Bool)?
+    var returningFromRangePick = false
     var operationName: String?
     var parentJobID: String?
     var parentDocumentID: String?
@@ -164,6 +169,7 @@ final class ReportWebView: WKWebView {
 @MainActor
 final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, NSTabViewDelegate, NSMenuItemValidation, NSWindowDelegate {
     var window: NSWindow!
+    var worksheetPasteboard = NSPasteboard.general
     var closeApproved = false
     private var consoleQuitPending = false
     var tabs: NSTabView!
@@ -423,7 +429,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(searchWorksheetCommands) {
-            return active?.kind == "grid" && active?.web.isLoading == false && window.attachedSheet == nil && NSApp.modalWindow == nil
+            return active?.kind == "grid" && active?.gridUnavailable == false && active?.web.isLoading == false && window.attachedSheet == nil && NSApp.modalWindow == nil
         }
         if menuItem.action == #selector(saveDocument), NSApp.keyWindow?.windowController is RConsoleSVGWindow {
             menuItem.title = "Save SVG…"; return true
@@ -442,7 +448,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
         if menuItem.action == #selector(showReportFind) { return findableDocument != nil }
         if [#selector(findReportNext), #selector(findReportPrevious)].contains(menuItem.action) {
-            return findableReport != nil || findableDocument?.rConsolePane != nil
+            return findableReport != nil || findableDocument?.rConsolePane != nil || findableDocument?.kind == "grid"
         }
         if isReportFindItem(menuItem) { return findableReport != nil }
         if menuItem.action == #selector(editCommand(_:)) { return calculatorPane.isFocused || helpPane.isFocused || scriptAI.isFocused || active != nil }
@@ -552,7 +558,11 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             if doc.kind == "grid" { analysisSourceID=doc.id;selectAIDataDocument(doc.id) }
             worksheetAI?.activeDocumentChanged(doc)
             scriptAI.activeDocumentChanged(doc)
-            if doc.kind == "operation", doc.operationReady, doc.repeatAnalysis { refreshOperationSource(doc) }
+            if doc.kind == "operation", !doc.returningFromRangePick {
+                if documents.contains(where: { $0.worksheetRangePick?.formID == doc.id }) {
+                    dismissWorksheetRangePicker(for: doc)
+                } else if doc.operationReady && doc.repeatAnalysis { refreshOperationSource(doc) }
+            }
             if doc.kind == "learn" { recoverLearningRenderer(doc); refreshLearningWorkspace(doc) }
             else { learningLastDocumentID = doc.id }
         }
@@ -606,6 +616,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     @objc func editCommand(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? String else { return }
         let fallback = { NSApp.sendAction(NSSelectorFromString(command + ":"), to: nil, from: self) }
+        if window.attachedSheet != nil || NSApp.modalWindow != nil { _ = fallback(); return }
         // Floating tools keep Edit in their own responder chain. An unsupported command must not reach a worksheet,
         // script or AI composer whose main window retains its first responder behind the key tool window.
         if helpPane.isFocused || calculatorPane.isFocused, let key = NSApp.keyWindow, key !== window {
@@ -620,9 +631,11 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             }; return
         }
         guard let doc = active, doc.kind == "grid" else { _ = fallback(); return }
-        let clipboard = command == "paste" ? NSPasteboard.general.string(forType: .string) ?? "" : ""
-        doc.web.evaluateJavaScript("window.statsDirectGrid?.editCommand(\(jsString(command)),\(jsString(clipboard)))") { handled, error in
-            if error != nil || handled as? Bool != true { _ = fallback() }
+        guard !doc.gridUnavailable else { return }
+        let clipboard = command == "paste" ? worksheetPasteboard.string(forType: .string) : nil
+        doc.web.evaluateJavaScript("window.statsDirectGrid?.editCommand(\(jsString(command)),\(clipboard.map(jsString) ?? "undefined"))") { handled, error in
+            if self.active === doc, self.window.isKeyWindow, self.window.attachedSheet == nil, NSApp.modalWindow == nil,
+               error != nil || handled as? Bool != true { _ = fallback() }
         }
     }
     @objc func newRTab() {
@@ -703,6 +716,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
     func closeDocument(_ doc: Document) {
         if doc.fileBusy { showError("Please wait for the file save to finish."); return }
+        if doc.gridValuePending && !doc.gridUnavailable {
+            finishWorksheetValue(doc) { self.closeDocument(doc) }
+            return
+        }
         if let id = doc.analysisJobID {
             if doc.kind == "operation" {
                 doc.operationClosing = true; doc.analysisCancelled = true
@@ -737,12 +754,27 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         } else if doc.gridUnavailable {
             remove(doc)
         } else if doc.gridDirty {
-            let alert = NSAlert(); alert.messageText = "Close the data grid?"; alert.informativeText = doc.rDataFormat != nil ? "Unsaved R table edits will be discarded. Save RDS for one table or RData for all tables." : doc.csvSaveName != nil ? "Unsaved CSV/TSV edits will be discarded. Use Save CSV or TSV to keep them." : "Unsaved worksheet edits will be discarded. Use Save Excel to keep all worksheets, or Save CSV for a single data table."
-            alert.addButton(withTitle: "Close Grid"); alert.addButton(withTitle: "Cancel")
-            alert.beginSheetModal(for: window) { response in if response == .alertFirstButtonReturn { self.remove(doc) } }
+            let alert = NSAlert()
+            alert.messageText = "Save changes to \(doc.title)?"
+            alert.informativeText = "Save your worksheet edits before closing this document."
+            alert.addButton(withTitle: "Save…")
+            alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true
+            alert.addButton(withTitle: "Cancel")
+            alert.beginSheetModal(for: window) { response in
+                if response == .alertFirstButtonReturn {
+                    self.saveWorksheet(doc) { self.closeSavedWorksheet(doc) }
+                } else if response == .alertSecondButtonReturn { self.remove(doc) }
+            }
         } else { remove(doc) }
     }
+    func closeSavedWorksheet(_ doc: Document) {
+        if !doc.gridDirty && !doc.gridValuePending && documents.contains(where: { $0 === doc }) { remove(doc) }
+    }
     func remove(_ doc: Document) {
+        if let pick = doc.worksheetRangePick, let form = documents.first(where: { $0.id == pick.formID }) {
+            operationScript(form, "worksheetRangesPicked", ["token": pick.token, "error": "The worksheet was closed."])
+        }
+        if doc.kind == "operation" { dismissWorksheetRangePicker(for: doc) }
         if doc.kind == "learn" { retainLearningReplyOnClose(doc) }
         if let id = doc.workbookID { workbookRequest(["action": "close", "id": id]) { _ in } }
         if let id = doc.completedJobID { doc.completedJobID = nil; analysisRequest(["action": "release", "id": id], entry: "statsdirect_operation") { _ in } }
@@ -818,7 +850,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if let pane = active?.rPane { pane.saveScript(); return }
         guard let doc = active else { return }
         if doc.kind == "learn" { doc.web.evaluateJavaScript("window.statsDirectLearn?.exportRecord()"); return }
-        if doc.kind == "grid" { saveWorksheet(doc); return }
+        if doc.kind == "grid" {
+            if window.attachedSheet == nil && NSApp.modalWindow == nil { saveWorksheet(doc) }
+            return
+        }
         if doc.kind == "analysis" { saveAnalysisTable(doc); return }
         if doc.kind == "report" { saveReport(doc); return }
         let panel = NSSavePanel(); panel.allowedContentTypes = [.pdf]; panel.nameFieldStringValue = "\(doc.title).pdf"
@@ -831,9 +866,11 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             }
         }
     }
-    func showError(_ message: String) {
+    func showError(_ message: String, worksheetReadFor doc: Document? = nil) {
         status.stringValue = message
-        let alert = NSAlert(); alert.messageText = "StatsDirect"; alert.informativeText = message; alert.beginSheetModal(for: window)
+        let alert = NSAlert(); alert.messageText = "StatsDirect"; alert.informativeText = message
+        doc?.gridReadErrorPanel = alert.window
+        alert.beginSheetModal(for: window)
     }
     func document(for web: WKWebView) -> Document? { documents.first { $0.web === web } }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { if let doc = document(for:webView), !doc.learningNeedsRecovery, (error as NSError).code != NSURLErrorCancelled { showError(error.localizedDescription) } }
@@ -841,6 +878,16 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url, let doc = document(for: webView) else { decisionHandler(.cancel); return }
         guard !doc.gridUnavailable else { decisionHandler(.cancel); return }
+        // An open worksheet is a document, including when a link is dropped on
+        // its WebKit view. Loading another page here would discard its edits.
+        if doc.kind == "grid", doc.gridPageReady, action.targetFrame?.isMainFrame == true {
+            if action.navigationType == .linkActivated, url.isFileURL,
+               url.resolvingSymlinksInPath().path.hasPrefix(root.appendingPathComponent("Help").resolvingSymlinksInPath().path + "/") {
+                openHelp(url, title: url.deletingPathExtension().lastPathComponent)
+            }
+            decisionHandler(.cancel)
+            return
+        }
         // Live document state belongs to its renderer. App-controlled fresh loads
         // still work, but browser history and reload must not replace that state.
         if doc.kind != "help", action.targetFrame?.isMainFrame != false,
@@ -914,11 +961,12 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if documents.contains(where: { $0.fileBusy }) { showError("Please wait for the file save to finish."); return false }
         if running { showError("Please wait for the running analysis to finish, or cancel it from its form."); return false }
         if closeApproved { return true }
-        if documents.contains(where: { $0.rConsolePane?.hasUnsavedChanges == true || $0.rConsolePane?.hasWorkspace == true || $0.rConsolePane?.isBusy == true || $0.rPane?.hasUnsavedChanges == true || $0.rPane?.isRunning == true || $0.gridDirty || $0.reportDirty || $0.analysisJobID != nil }) {
+        if documents.contains(where: { $0.rConsolePane?.hasUnsavedChanges == true || $0.rConsolePane?.hasWorkspace == true || $0.rConsolePane?.isBusy == true || $0.rPane?.hasUnsavedChanges == true || $0.rPane?.isRunning == true || (!$0.gridUnavailable && ($0.gridDirty || $0.gridValuePending)) || $0.reportDirty || $0.analysisJobID != nil }) {
             let alert = NSAlert(); alert.messageText = "Quit with unsaved work?"
             alert.informativeText = "Unsaved report, worksheet and R script edits will be lost. Open analyses and R sessions will stop."
-            alert.addButton(withTitle: "Quit"); alert.addButton(withTitle: "Cancel")
-            if alert.runModal() != .alertFirstButtonReturn { return false }
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Quit and Discard").hasDestructiveAction = true
+            if alert.runModal() != .alertSecondButtonReturn { return false }
         }
         return true
     }

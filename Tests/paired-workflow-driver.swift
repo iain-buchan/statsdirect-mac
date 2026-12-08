@@ -191,5 +191,28 @@ import WebKit
         }
         let reversedReport = try await run(refreshed,agreement:false)
         try check(reversedReport.reportEntries!.last!.body.contains("−1.4") || reversedReport.reportEntries!.last!.body.contains("-1.4"),"Refreshing an open form preserves the reverse order and changes the sign")
+        // Same fixture and reference values as the signed Windows unequal-range walkthrough.
+        for reverse in [false, true] {
+            v.tabs.selectTabViewItem(grid.item)
+            let a = "{x:0,y:0,width:1,height:10}", b = "{x:1,y:11,width:1,height:9}"
+            _ = try await js(grid,"statsDirectGrid.selectCells({...\(reverse ? a : b),stack:[\(reverse ? b : a)]});true")
+            let form = try await open()
+            func offer() async throws {
+                _ = try await js(form,"document.querySelector('.paired-inputs button[type=submit]').click();true")
+                try await wait { try await isTrue(form,"document.querySelector('[role=alertdialog] #padding-warning')?.textContent === 'Warning: unequal length columns. If you select OK then the jagged ends of columns will be padded with missing data.'") }
+            }
+            try await offer()
+            let resultCount = report.reportEntries!.count
+            _ = try await js(form,"Array.from(document.querySelectorAll('[role=alertdialog] button')).find(b=>b.textContent==='Cancel').click();true")
+            try await wait { try await isTrue(form,"!!pairedState.prompt?.error && document.querySelectorAll('.worksheet-slice').length===2") }
+            try check(form.completedJobID == nil && report.reportEntries!.count == resultCount,"Cancel keeps both ranges editable and produces no result")
+            try await offer()
+            _ = try await js(form,"Array.from(document.querySelectorAll('[role=alertdialog] button')).find(b=>b.textContent==='OK').click();true")
+            try await wait { form.completedJobID != nil && v.active?.reportEntries?.count == resultCount+1 }
+            let output = report.reportEntries!.last!.body.replacingOccurrences(of:"−",with:"-")
+            let expected = reverse ? ["-1.177778","-2.213897","-0.141659"] : ["1.177778","0.141659","2.213897"]
+            try check(expected.allSatisfy(output.contains),"accepting missing padding gives the signed Windows mean and 95% interval in the selected order")
+            try check(try await isTrue(form,"JSON.parse(pairedState.record).inputs.find(i=>i.name==='data').kind==='entered'"),"the recorded sample uses held values for the padded frame")
+        }
     }
 }

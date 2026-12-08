@@ -18,7 +18,7 @@ struct GroupIdentifierTests {
         _=try await v.learningJavaScript(grid,"({ok:statsDirectGrid.editCommand('selectAll','')})")
         try await ProviderLearningTests.wait {(try? await v.learningJavaScript(grid,"({ok:statsDirectGrid.analysisSource().range?.last===12})"))?["ok"] as? Bool == true}
 
-        func open(_ operation:String) async throws -> Document {
+        func open(_ operation:String, preselected:Bool=false) async throws -> Document {
             let d=v.newDocument(kind:"operation",title:operation+" grouping fixture",url:v.root.appendingPathComponent("Grid/operation.html"))
             d.operationSourceID=grid.id
             try await ProviderLearningTests.wait {d.operationReady && d.operationSourceSnapshot != nil}
@@ -26,6 +26,10 @@ struct GroupIdentifierTests {
             d.operationName=operation;v.startOperation(d)
             try await ProviderLearningTests.wait {(try? await v.learningJavaScript(d,"({ok:window.groupState?.prompt?.kind==='grid'&&!!document.querySelector('.layout-switch')})"))?["ok"] as? Bool == true}
             _=try await v.learningJavaScript(d,"({ok:(Array.from(document.querySelectorAll('.layout-switch button')).find(b=>b.textContent.includes('identified')).click(),true)})")
+            if preselected {
+                try await ProviderLearningTests.wait {(try? await v.learningJavaScript(d,"({ok:document.querySelectorAll('.worksheet-slice legend').length===2})"))?["ok"] as? Bool == true}
+                return d
+            }
             try await ProviderLearningTests.wait {(try? await v.learningJavaScript(d,"({ok:document.querySelectorAll('.roles fieldset').length===2})"))?["ok"] as? Bool == true}
             _=try await v.learningJavaScript(d,"({ok:(document.querySelectorAll('input[name=long-data]')[0].click(),document.querySelectorAll('input[name=long-ids]')[1].click(),true)})")
             return d
@@ -68,15 +72,70 @@ struct GroupIdentifierTests {
 
         let paired=try await open("TPaired");defer {v.remove(paired)}
         try await rows(paired,2,6);try await submit(paired) // Unequal groups: decline padding.
-        try await ProviderLearningTests.wait {(try? await v.learningJavaScript(paired,"({ok:groupState.prompt?.kind==='boolean'&&groupState.prompt.prompt.includes('unequal length')&&document.querySelectorAll('.yesno input').length===2})"))?["ok"] as? Bool == true}
-        _=try await v.learningJavaScript(paired,"({ok:(document.querySelectorAll('.yesno input')[1].click(),true)})")
-        try await submit(paired)
+        try await ProviderLearningTests.wait {(try? await v.learningJavaScript(paired,"({ok:groupState.prompt?.kind==='boolean'&&groupState.prompt.prompt.includes('unequal length')&&!!document.querySelector('[role=alertdialog] button')})"))?["ok"] as? Bool == true}
+        _=try await v.learningJavaScript(paired,"({ok:(Array.from(document.querySelectorAll('[role=alertdialog] button')).find(b=>b.textContent==='Cancel').click(),true)})")
         do {try await retry(paired,6)} catch {
             print("Paired retry diagnostic",try await v.learningJavaScript(paired,"({state:groupState,text:document.body.innerText})"));fflush(stdout)
             throw error
         }
         print("PASS: declining the unequal-group warning preserves the original data roles and custom row range")
 
+        // Assign two separate parts of the same physical column, following the real worksheet/form bridge.
+        let split = try await open("TUnpaired"); defer {v.remove(split)}
+        func ui(_ doc:Document, _ test:String) async throws {
+            try await ProviderLearningTests.wait {(try? await v.learningJavaScript(doc,"({ok:("+test+")})"))?["ok"] as? Bool == true}
+        }
+        func click(_ doc:Document, _ label:String) async throws {
+            let selector="Array.from(document.querySelectorAll('button')).find(b=>b.textContent==="+v.jsString(label)+"&&!b.disabled)"
+            try await ui(doc,"!!"+selector)
+            _=try await v.learningJavaScript(doc,"({ok:("+selector+".click(),true)})")
+        }
+        _=try await BetaFeedbackTests.asyncJavaScript(grid,"await statsDirectGrid.loadWorkbook({name:'Split',sheets:[{name:'Input',columns:2,rows:20,headerRow:false,cells:[...['A','A','A','B','B','B'].map((text,i)=>({col:0,row:11+i,text,kind:'text'})),...[1,2,3,6,8,10].map((n,i)=>({col:0,row:1+i,text:String(n),kind:'number'}))]}]});return {ok:true};")
+        try await ui(grid,"statsDirectGrid.analysisSource().sheetName==='Input'")
+        try await click(split,"Refresh worksheet")
+        try await ui(split,"document.querySelector('.source')?.textContent.includes('Split')")
+        func pick(_ row:Int,_ count:Int,_ expected:String) async throws {
+            try await ui(grid,"document.querySelector('.range-picker strong')?.textContent.toLowerCase().includes("+v.jsString(expected)+")")
+            _=try await v.learningJavaScript(grid,"({ok:statsDirectGrid.selectCells({x:0,y:"+String(row)+",width:1,height:"+String(count)+"})})")
+            try await ui(grid,"document.querySelector('.range-picker div span')?.textContent==='A"+String(row+1)+":A"+String(row+count)+"'")
+            try await click(grid,"Use selection")
+        }
+        try await click(split,"Select ranges in worksheet…")
+        try await ui(grid,"!!document.querySelector('.range-picker')")
+        precondition(v.active === grid)
+        try await click(grid,"Cancel")
+        try await ProviderLearningTests.wait {v.active === split}
+        try await click(split,"Select ranges in worksheet…")
+        try await pick(11,6,"identifier")
+        try await pick(1,5,"values")
+        try await ui(split,"document.querySelectorAll('.worksheet-slice').length===2")
+        try await submit(split)
+        try await ui(split,"groupState.prompt?.error?.includes('6 data rows') && document.querySelectorAll('.worksheet-slice').length===2")
+        try await ui(split,"!!document.querySelector('button[aria-label=\"Change Input!A2:A6\"]')")
+        _=try await v.learningJavaScript(split,"({ok:(document.querySelector('button[aria-label=\"Change Input!A2:A6\"]').click(),true)})")
+        try await pick(1,6,"values")
+        try await ui(split,"Array.from(document.querySelectorAll('.worksheet-slice legend')).some(e=>e.textContent==='Input!A2:A7')")
+        try await submit(split)
+        try await ProviderLearningTests.wait {split.completedJobID != nil}
+        let splitRecord=try record(try await v.learningJavaScript(split,"window.groupState"))
+        let frame=(splitRecord["inputs"] as! [[String:Any]]).first{$0["name"] as? String=="data"}!
+        let samples=(frame["columns"] as! [[String:Any]]).map{$0["values"] as! [Int]}
+        precondition(samples==[[1,2,3],[6,8,10]])
+        print("PASS: worksheet picker Cancel returns to the form; offset group IDs and values in one column survive a refused shorter input and produce both expected samples")
+        v.tabs.selectTabViewItem(grid.item)
+        _=try await v.learningJavaScript(grid,"({ok:statsDirectGrid.selectCells({x:0,y:11,width:1,height:6,stack:[{x:0,y:1,width:1,height:6}]})})")
+        try await ui(grid,"statsDirectGrid.analysisSource().slices?.length===2")
+        let preselected=try await open("TUnpaired",preselected:true); defer {v.remove(preselected)}
+        try await submit(preselected)
+        try await ui(preselected,"document.body.innerText.includes('Choose a role for each selected range.')")
+        _=try await v.learningJavaScript(preselected,"(()=>{const fields=Array.from(document.querySelectorAll('.worksheet-slice')).map(f=>f.querySelector('select'));['data','id'].forEach((role,i)=>{fields[i].value=role;fields[i].dispatchEvent(new Event('change',{bubbles:true}));});return {ok:true};})()")
+        try await ui(preselected,"Array.from(document.querySelectorAll('.worksheet-slice')).map(f=>f.querySelector('select').value).join(',')==='data,id'")
+        try await submit(preselected)
+        try await ProviderLearningTests.wait {preselected.completedJobID != nil}
+        let pickedRecord=try record(try await v.learningJavaScript(preselected,"window.groupState"))
+        let pickedFrame=(pickedRecord["inputs"] as! [[String:Any]]).first{$0["name"] as? String=="data"}!
+        precondition((pickedFrame["columns"] as! [[String:Any]]).map{$0["values"] as! [Int]}==samples)
+        print("PASS: preselected disjoint ranges require explicit roles and match guided worksheet picking")
         _=try await BetaFeedbackTests.asyncJavaScript(grid,"await statsDirectGrid.loadWorkbook({name:'Nested long data',sheets:[{name:'Nested',columns:3,rows:12,headerRow:false,cells:[[1,2,3,2,3,5,4,5,7,6,7,9],['01','01','01','01','01','01','1','1','1','1','1','1'],['east','east','east','west','west','west','north','north','north','south','south','south']].flatMap((values,col)=>values.map((text,row)=>({col,row,text:String(text),kind:col?'text':'number'})))}]});return {ok:true};")
         let nested=v.newDocument(kind:"operation",title:"Nested identifiers fixture",url:v.root.appendingPathComponent("Grid/operation.html"))
         defer {v.remove(nested)}

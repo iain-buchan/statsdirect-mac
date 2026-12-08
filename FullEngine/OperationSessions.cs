@@ -379,6 +379,13 @@ internal sealed partial class OperationHost : ITemplateHost {
             } catch (ArgumentException ex) { error = ex.Message; }
         }
     }
+    internal bool ConfirmWorksheetPadding() {
+        const string prompt = "Warning: unequal length columns. If you select OK then the jagged ends of columns will be padded with missing data.";
+        const string title = "Worksheet Data Selection";
+        bool accept = job.Ask(new() { ["kind"] = "boolean", ["title"] = title, ["prompt"] = prompt, ["confirmPadding"] = true, ["defaultValue"] = false }).GetBoolean();
+        job.Record(title + ": " + prompt, accept);
+        return accept;
+    }
     public bool GetBoolean(string prompt, string title, bool initialValue, out bool cancelled) {
         cancelled = false;
         var response = job.Ask(new() { ["kind"] = "boolean", ["title"] = title, ["prompt"] = prompt, ["defaultValue"] = initialValue });

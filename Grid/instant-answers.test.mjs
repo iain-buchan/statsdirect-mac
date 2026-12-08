@@ -28,3 +28,10 @@ test('declining a nested warning retains the original data answer for correction
  assert.deepEqual(a.next(data).value,input);
  assert.deepEqual(a.previous({...data,error:'Rejected during replay'}),input);
 });
+test('padding consent must be requested on each run, including an instant replay of an older answer',()=>{
+ const a=new InstantAnswers(), data={kind:'grid',name:'data'}, warning={kind:'boolean',confirmPadding:true};
+ a.record(data,{slices:[1,2]});a.record(warning,true);
+ const steps=a.finish();assert.equal(steps.length,1);
+ a.restart([...steps,{p:warning,value:true}]);
+ assert.equal(a.next(data).found,true);assert.equal(a.next(warning).found,false);
+});

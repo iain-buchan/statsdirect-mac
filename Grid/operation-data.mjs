@@ -57,7 +57,7 @@ export function worksheetInput(source, selected, first, last, layout) {
   if (new Set(selected).size !== selected.length) throw new Error(layout?.mode==='covariance'?'Choose different columns for the predictor, the outcomes and the identifiers.':layout?'Choose different columns for the data and the identifiers.':'Choose each column once.');
   if (!Number.isInteger(first) || !Number.isInteger(last) || first < source.firstRow || last < first || last > source.rows) throw new Error('Enter a valid first and last worksheet row.');
   selected.forEach(col=>{ if (!source.columns[col]) throw new Error('That column is no longer available. Refresh the worksheet.'); });
-  if (source.lazy) return {lazy:true, request:{sheet:source.sheet, sheetName:source.sheetName, columns:selected, first, last}, workbook:source.workbook, hasTitle:!!source.hasTitle, source:source.name+` · rows ${first}–${last}`, titles:selected.map(col=>source.columns[col]), layout:layout?{mode:layout.mode, identifiers:layout.identifiers.length, block:Number.isInteger(layout.block), ...(layout.mode==='covariance'?{outcomes:layout.outcomes.length}:{})}:undefined};
+  if (source.lazy) return {lazy:true, request:{sheet:source.sheet, sheetName:source.sheetName, columns:selected, first, last, ...(source.pickedRevision ? {revision:source.pickedRevision} : {})}, workbook:source.workbook, hasTitle:!!source.hasTitle, source:source.name+` · rows ${first}–${last}`, titles:selected.map(col=>source.columns[col]), layout:layout?{mode:layout.mode, identifiers:layout.identifiers.length, block:Number.isInteger(layout.block), ...(layout.mode==='covariance'?{outcomes:layout.outcomes.length}:{})}:undefined};
   if (layout) throw new Error('Groups by identifier need an open worksheet.');
   const indices = new Set(selected), cells = source.cells.filter(c=>indices.has(c.col) && c.row >= first-1 && c.row < last);
   if (cells.some(c=>c.kind==='error')) throw new Error('The selection contains Excel errors. Correct them in Excel and reopen the workbook.');
@@ -124,7 +124,10 @@ export function worksheetSliceInput(source, slices, prompt) {
   if (!slices.every(({firstRow, lastRow, heading}) => Number.isInteger(firstRow) && Number.isInteger(lastRow) &&
       firstRow > 0 && lastRow >= firstRow && lastRow <= MAX_ROWS && heading))
     throw new Error('Enter valid first and last rows for each worksheet range.');
-  return {lazy: true, request: sliceRequest(source, slices), workbook: source.workbook, source: source.name,
+  const request = sliceRequest(source, slices);
+  if (prompt.equalLength && !prompt.length && ['NumericPreserveRows','NumericCodingTextToDummiesPreserveRows'].includes(prompt.mode))
+    request.alignPeerTitles = true;
+  return {lazy: true, request, workbook: source.workbook, source: source.name,
     ...(source.sliceWriteArea ? {sliceWriteArea: source.sliceWriteArea} : {})};
 }
 
@@ -145,8 +148,9 @@ export function refusedWorksheetAnswer(source, initial) {
   const sameSheet=from ? from.workbook===source.workbook && from.sheet===source.sheet && from.sheetName===source.sheetName
     : typeof initial.source==='string' && initial.source.startsWith(source.name+' · rows ');
   if (Array.isArray(slices)) {
-    const available = slices.length && slices.every(s => source.columns?.[s.column] !== undefined);
-    return sameSheet && available ? {slices: slices.map(s => ({...s}))} : {gone: true};
+    const grouped = initial.layout === 'long';
+    const available = slices.length && slices.every(s => grouped ? Number.isInteger(s.sheetIndex) : source.columns?.[s.column] !== undefined);
+    return (grouped ? from?.workbook === source.workbook : sameSheet) && available ? {slices: slices.map(s => ({...s}))} : {gone: true};
   }
   const held=range.columns.length>0 && range.columns.every(c=>Number.isInteger(c) && c>=0 && source.columns?.[c]!==undefined);
   if (!sameSheet || !held || !Number.isInteger(range.firstRow) || !Number.isInteger(range.lastRow)) return {gone:true};
@@ -185,6 +189,24 @@ export function worksheetInputFrom(pending, data) {
   if (data.errors > 0) throw new Error('The selection contains Excel errors. Correct them in Excel and reopen the workbook.');
   if (data.uncached > 0) throw new Error('Recalculate and save this workbook in Excel, then reopen it before analysing formula cells.');
   const {sheet, sheetName, columns, first, last, slices} = pending.request;
+  if (pending.request.groupRanges) {
+    const ranges = pending.request.groupRanges;
+    if (data.columns.length !== ranges.length) throw new Error('The worksheet did not return every selected range.');
+    const read = data.columns.map((c,i)=>{
+      const r=ranges[i], o=c.origin;
+      if (!o || ['role','column','firstRow','lastRow','sheetIndex','sheetName','heading'].some(k=>o[k]!==r[k]) ||
+          typeof o.hasTitle!=='boolean' || c.values.length!==o.lastRow-o.firstRow+(o.hasTitle?0:1))
+        throw new Error('The worksheet returned a different group range. Select the ranges again.');
+      return {title:c.title,values:c.values.map(v=>v??'')};
+    });
+    const ids=read.slice(1,1+pending.layout.identifiers);
+    const block=pending.layout.block ? read.slice(1+ids.length,2+ids.length) : [];
+    const outcomes=read.slice(1+ids.length+block.length);
+    return {source:pending.source+' · groups by identifier', layout:'long', roles:pending.layout, preserveRows:true,
+      slices:data.columns.map(c=>c.origin), columns:[read[0]], groupIdentifiers:ids,
+      ...(block.length?{blockIdentifiers:block}:{}), ...(outcomes.length?{outcomeColumns:outcomes}:{}),
+      worksheet:{workbook:pending.workbook,sheet:pending.sheet,sheetName:pending.sheetName,titles:read.map(c=>c.title),cells:read.map(c=>c.values)}};
+  }
   if (slices) {
     if (data.columns.length !== slices.length) throw new Error('The worksheet did not return every selected range.');
     const frame = data.columns.map(({title, values}) => ({title, values: values.map(v => v ?? '')}));

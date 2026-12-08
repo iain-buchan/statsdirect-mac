@@ -4,6 +4,8 @@ import DataEditor,{GridCellKind,CompactSelection,type GridSelection,type DataEdi
 import '@glideapps/glide-data-grid/dist/index.css';
 import './operation.css';
 import {MethodHelpButton} from './MethodHelpButton';
+import {GroupRangeFields} from './GroupRangeFields';
+import {groupRangeRoles, groupedRangeInput} from './grouped-ranges.mjs';
 import {ResultPreview} from './ResultPreview';
 import {InstantAnswers} from './instant-answers.mjs';
 import {columnName,MAX_ROWS} from './store.mjs';
@@ -29,7 +31,7 @@ function sliceRows(slice:SliceDraft) {
   return {column:slice.column, firstRow:Number(slice.firstRow), lastRow:Number(slice.lastRow)};
 }
 const validSliceRows=(s:{firstRow:number,lastRow:number})=>Number.isInteger(s.firstRow)&&Number.isInteger(s.lastRow)&&s.firstRow>=1&&s.lastRow>=s.firstRow&&s.lastRow<=MAX_ROWS;
-const unequalRows=(counts:number[])=>`The ranges hold different numbers of rows (${counts.join(', ')}). This analysis needs the same number in each.`;
+const unequalRows=(counts:number[])=>`The ranges hold different numbers of rows (${counts.join(', ')}).`;
 function SliceChooser({source,drafts,choices,mode,equalLength,onChange,onMove}:{source:any,drafts:SliceDraft[],choices:any[],mode:string,equalLength:boolean,onChange:(i:number,part:Partial<SliceDraft>)=>void,onMove:(i:number,by:number)=>void}) {
   // What each range will supply, once its rows have been looked up in the worksheet.
   const shown=drafts.map((slice,i)=>{
@@ -68,15 +70,24 @@ function SliceChooser({source,drafts,choices,mode,equalLength,onChange,onMove}:{
     {unequal&&<p role="status" className="error">{unequalRows(counts as number[])}</p>}
   </div>;
 }
-function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any,onChange:(v:any)=>void,initial:any,onChooseColumns:()=>void}) {
+// A combined form can have several worksheet inputs. Remember each field's
+// sheet independently if the engine returns its answer for correction.
+const pickedFieldSources=new WeakMap<object,Map<string,any>>();
+function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOnly=false}:{p:any,source:any,onChange:(v:any)=>void,initial:any,onChooseColumns:()=>void,fieldOnly?:boolean}) {
+  const [fieldSource,setFieldSource]=useState<{base:any,source:any}|undefined>(() => {
+    const previous=fieldOnly && initial && formSource && pickedFieldSources.get(formSource)?.get(p.name);
+    const choice=previous && refusedWorksheetAnswer(previous,initial);
+    return choice && !choice.gone ? {base:formSource,source:previous} : undefined;
+  });
+  const source=fieldSource && fieldSource.base===formSource ? fieldSource.source : formSource;
   // A rejected answer comes back as `initial`. One read from the worksheet is shown again as the same choice of worksheet
   // columns, rows and (for long data) roles, to be corrected there. It is never turned into entered values: those carry no
   // worksheet rows, so Continue would send the refused values past the engine's check of matching rows
   // (refusedWorksheetAnswer). Screen forms and the instant editor (no source) show an answer in the entry table, as before.
   const sheetAnswer=p.screen?null:refusedWorksheetAnswer(source,initial);
-  const longInitial=initial?.layout==='long'&&source?.lazy&&sheetAnswer&&!sheetAnswer.gone?initial:undefined;
+  const longInitial=initial?.layout==='long'&&initial.range&&source?.lazy&&sheetAnswer&&!sheetAnswer.gone?initial:undefined;
   const columnsInitial=sheetAnswer&&!sheetAnswer.gone&&!sheetAnswer.slices&&initial?.layout!=='long'?sheetAnswer:undefined;
-  const [drafts,setDrafts]=useState<SliceDraft[]>(()=>sheetAnswer?.slices??(p.clearSelection?[]:source?.slices??[]));
+  const [drafts,setDrafts]=useState<SliceDraft[]>(()=> (initial?.layout!=='long' ? sheetAnswer?.slices : undefined) ?? (p.clearSelection?[]:source?.slices??[]));
   const [described,setDescribed]=useState<{source:any,key:string,columns:any[]}|null>(null);
   const [headingError,setHeadingError]=useState('');
   const draftBounds=drafts.map(sliceRows);
@@ -103,7 +114,56 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
   const twoWay=p.groupIdentifiers==='treatmentAndBlock'||p.groupIdentifiers==='groupAndSubgroup',covariance=p.groupIdentifiers==='covariance',canPivot=!!p.groupIdentifiers&&!!source?.lazy,longOnly=p.layout==='long';
   const idLabel=p.identifierLabels?.first??(p.groupIdentifiers==='treatmentAndBlock'?'Treatment (column) identifier':'Group identifier column(s)'),blockLabel=p.identifierLabels?.second??'Block (row) identifier';
   const dataLabel=covariance?'Predictor (X) column':'Data column',outcomesLabel=p.identifierLabels?.outcomes??'Outcome (Y) column(s)';
-  const [byIdentifier,setByIdentifier]=useState(!!longInitial||longOnly||(canPivot&&!!p.groupsByIdentifier&&!columnsInitial));
+  const restoredGroups=initial?.layout==='long' ? sheetAnswer?.slices : undefined;
+  const selectedRanges=()=>p.clearSelection?[]:(source?.slices??[]).map((r:any)=>({...r,sheetIndex:source.sheet,sheetName:source.sheetName,revision:source.revision}));
+  const [groupRanges,setGroupRanges]=useState<any[]>(()=>restoredGroups??selectedRanges());
+  const [groupEditor,setGroupEditor]=useState(!!restoredGroups||(!p.clearSelection&&!!source?.slices?.length));
+  const pendingPick=useRef<{token:string,index?:number,button:HTMLElement|null,base:any,name:string}>();
+  function beginPick(button:HTMLElement){
+    const token=crypto.randomUUID();
+    pendingPick.current={token,button,base:formSource,name:p.name};
+    return token;
+  }
+  function pickWorksheetSelection(event:React.MouseEvent<HTMLButtonElement>){
+    const token=beginPick(event.currentTarget);
+    const label=p.prompt && p.prompt!=='Enter a value' ? p.prompt : 'Select worksheet data';
+    native('pickWorksheetRanges',{token,selectionOnly:true,fieldOnly,allowsAreas:!!p.supportsSlices,minimum:p.minColumns,
+      steps:[{key:p.name,label,max:p.maxColumns??16384}]});
+  }
+  function pickGroupRanges(button:HTMLElement,index?:number){
+    const roles=groupRangeRoles(p);
+    const step=typeof index==='number'?roles.find(r=>r.key===groupRanges[index]?.role):undefined;
+    if(typeof index==='number'&&!step)return;
+    const token=beginPick(button);
+    pendingPick.current!.index=index;
+    native('pickWorksheetRanges',{token,steps:step?[{...step,max:1}]:roles});
+  }
+  useEffect(()=>{
+    function picked(event:Event){
+      const result=(event as CustomEvent).detail;
+      const pick=pendingPick.current;
+      if(!pick||result.token!==pick.token)return;
+      pendingPick.current=undefined;
+      if (result.source) {
+        let fields=pickedFieldSources.get(pick.base);
+        if (!fields) { fields=new Map(); pickedFieldSources.set(pick.base,fields); }
+        fields.set(pick.name,result.source);
+        setFieldSource({base:pick.base,source:result.source});
+        setError('');
+      }
+      if(result.error)setError(result.error);
+      if(result.ranges){
+        setError('');
+        setGroupRanges(current=>pick.index===undefined?result.ranges:current.map((r,i)=>i===pick.index?result.ranges[0]:r));
+        setGroupEditor(true);
+      }
+      const button=pick.button;
+      if (button?.isConnected) button.focus();
+    }
+    window.addEventListener('worksheetRangesPicked',picked);
+    return ()=>{window.removeEventListener('worksheetRangesPicked',picked);};
+  },[]);
+  const [byIdentifier,setByIdentifier]=useState(!!restoredGroups||!!longInitial||longOnly||(canPivot&&!!p.groupsByIdentifier&&!columnsInitial));
   const [dataCol,setDataCol]=useState<number|undefined>(()=>longInitial?.range.columns[0]);
   const [idCols,setIdCols]=useState<number[]>(()=>longInitial?longInitial.range.columns.slice(1,1+(longInitial.roles?.identifiers??1)):[]);
   const [blockCol,setBlockCol]=useState<number|undefined>(()=>longInitial?.roles?.block?longInitial.range.columns[1+(longInitial.roles?.identifiers??1)]:undefined);
@@ -124,8 +184,10 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
     // A rejected answer remounts this form with the same source. Keep its restored row
     // range; reset the selection only when the worksheet actually changes or is refreshed.
     if(previousSource.current===source)return;
-    previousSource.current=source;
-    setRowOverride(null);setDrafts(source?.slices??[]);setDescribed(null);if(source?.selection)setSelected(p.clearSelection||source.selection.length>p.maxColumns?[]:source.selection);
+    previousSource.current=source;setGroupRanges(selectedRanges());setGroupEditor(!p.clearSelection&&!!source?.slices?.length);
+    const ignoreSelection=p.clearSelection&&!source?.pickedRevision;
+    setRowOverride(null);setDrafts(ignoreSelection?[]:source?.slices??[]);setDescribed(null);
+    if(source?.selection)setSelected(ignoreSelection||source.selection.length>p.maxColumns?[]:source.selection);
     // Columns the refreshed worksheet no longer has are dropped from the long-data choices.
     const count=source?.columns?.length??0;setDataCol(d=>Number.isInteger(d)&&d!<count?d:undefined);setIdCols(a=>a.filter(n=>n<count));setBlockCol(b=>Number.isInteger(b)&&b!<count?b:undefined);setOutcomeCols(a=>a.filter(n=>n<count));},[source]);
   const [table,setTable]=useState(()=>new EntryTable(p,null,sheetAnswer?undefined:initial));
@@ -150,12 +212,13 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
   // The reader is handed over as the form is drawn (a layout effect), not after it has been painted: a Run or Continue
   // pressed in the instant between the two would otherwise find the owner's placeholder reader and show its message
   // ("Choose the paired measurements.", "Enter or select data.") beside a form that already shows the data.
-  const sliceError=source?.selectionError||(drafts.length&&(!p.supportsSlices||longLayout||longOnly)?
+  const sliceError=source?.selectionError||(drafts.length&&!longLayout&&(!p.supportsSlices||longOnly)?
     'Choose one worksheet range for this input, then refresh the worksheet.':'');
   useLayoutEffect(()=>{
     onChange(()=>{
       if(!useSheet)return table.input();
       if(sliceError)throw new Error(sliceError);
+      if(longLayout&&groupEditor)return groupedRangeInput(source,groupRanges,p);
       if(drafts.length){
         if(headingError)throw new Error(headingError);
         if(!draftBounds.every(validSliceRows))throw new Error('Check the first and last worksheet rows for each selected range.');
@@ -163,14 +226,14 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
         if(sliceChoices.some(c=>!c))throw new Error('The worksheet is still being read for these rows. Press Continue again.');
         const chosen=draftBounds.map((s,i)=>({...s,heading:sliceHeading(sliceChoices[i],p.mode,drafts[i].heading)}));
         const counts=chosen.map((s,i)=>sliceData(sliceChoices[i],s.heading).count);
-        if(p.equalLength&&new Set(counts).size>1)throw new Error('Change the first or last worksheet row of a range so that the numbers of rows match.');
+        if(p.length&&counts.some(count=>count!==p.length))throw new Error(`Each selected range must provide ${p.length} data rows.`);
         return worksheetSliceInput(source,chosen,p);
       }
       if(longOnly&&!longLayout)return {layout:'columns'};
       if(noData)return noRows(()=>setNoDataPointed(n=>n+1));
       return worksheetInput(source,selected,Number(first),Number(last),longLayout);
     });
-  },[useSheet,source,selected,first,last,noData,table,revision,byIdentifier,dataCol,idCols,blockCol,outcomeCols,drafts,described,headingError,sliceError,p]);
+  },[useSheet,source,selected,first,last,noData,table,revision,byIdentifier,dataCol,idCols,blockCol,outcomeCols,drafts,described,headingError,sliceError,groupEditor,groupRanges,p]);
   const apply=(change:()=>void)=>{try{if(loading)return;change();table.error='';setError('');refresh(n=>n+1);}catch(e){setError((e as Error).message);}};
   const paste=(text:string)=>apply(()=>table.paste(text,c,r));
   useEffect(()=>{window.statsDirectOperation.pasteText=paste;return()=>{delete window.statsDirectOperation.pasteText;};});
@@ -178,11 +241,14 @@ function DataInput({p,source,onChange,initial,onChooseColumns}:{p:any,source:any
   if(longOnly&&!longLayout&&!sliceError)return <div className="data-input"><p>This layout needs a live worksheet with a data column and group identifiers. Entered data and lesson examples use separate columns.</p><button type="button" onClick={onChooseColumns}>Use separate columns</button><button type="button" onClick={()=>{setUseSheet(true);native('refresh');}}>Refresh worksheet</button></div>;
   return <div className="data-input"><p className="hint">{p.mode?.startsWith('Text')?'Select labels or text for this step.':'Select measurements or counts for this step.'}</p>
     <div className="switch"><button type="button" className={useSheet?'chosen':''} disabled={!source} onClick={()=>setUseSheet(true)}>Worksheet columns</button><button type="button" className={!useSheet?'chosen':''} onClick={()=>setUseSheet(false)}>Enter / paste data</button><button type="button" onClick={()=>native('refresh')}>Refresh worksheet</button></div>
-    {useSheet&&source?<><p className="source">{source.name} · snapshot of the last selected worksheet</p>
+    {useSheet&&source?<><p className="source">{source.name}</p>
+      {source.lazy&&!p.screen&&!longLayout&&<button type="button" onClick={pickWorksheetSelection}>Select cells in worksheet…</button>}
+      {sliceError&&longLayout&&<button type="button" onClick={e=>pickGroupRanges(e.currentTarget)}>Select ranges in worksheet…</button>}
       {canPivot&&!longOnly&&<div className="switch layout-switch"><span>Groups are</span><button type="button" className={!byIdentifier?'chosen':''} onClick={()=>{setByIdentifier(false);native('groupsByIdentifier',{value:false});}}>in separate columns</button><button type="button" className={byIdentifier?'chosen':''} onClick={()=>{setByIdentifier(true);native('groupsByIdentifier',{value:true});}}>{twoWay?'identified by treatment and block columns':'identified by a column of group labels'}</button></div>}
-      {sliceError?<><p role="alert" className="error">{sliceError}</p>{longOnly&&<button type="button" onClick={onChooseColumns}>Use separate columns</button>}</>:drafts.length?<SliceChooser source={source} drafts={drafts} choices={sliceChoices} mode={p.mode} equalLength={!!p.equalLength} onChange={(i,part)=>setDrafts(previous=>previous.map((s,j)=>i===j?{...s,...part}:s))} onMove={(i,by)=>setDrafts(previous=>{const j=i+by;if(j<0||j>=previous.length)return previous;const next=[...previous];[next[i],next[j]]=[next[j],next[i]];return next;})}/>:<>
+      {sliceError?<><p role="alert" className="error">{sliceError}</p>{longOnly&&<button type="button" onClick={onChooseColumns}>Use separate columns</button>}</>:longLayout&&groupEditor?<GroupRangeFields prompt={p} ranges={groupRanges} change={setGroupRanges} pick={pickGroupRanges}/>:drafts.length?<SliceChooser source={source} drafts={drafts} choices={sliceChoices} mode={p.mode} equalLength={!!p.equalLength} onChange={(i,part)=>setDrafts(previous=>previous.map((s,j)=>i===j?{...s,...part}:s))} onMove={(i,by)=>setDrafts(previous=>{const j=i+by;if(j<0||j>=previous.length)return previous;const next=[...previous];[next[i],next[j]]=[next[j],next[i]];return next;})}/>:<>
       {longOnly&&!canPivot&&<p className="hint">This layout reads a live worksheet. With entered or lesson data, continue with separate columns and choose that layout when asked again, or open a worksheet and press Refresh worksheet.</p>}
       {longLayout?<>
+        <button type="button" onClick={e=>pickGroupRanges(e.currentTarget)}>Select ranges in worksheet…</button>
         <p>{covariance?'Choose the predictor (X) column, the outcome (Y) column(s), one per replicate, and the column(s) whose values label each observation\u2019s group (series).':`Choose the data column, then the ${twoWay?`${idLabel.toLowerCase()} and the ${blockLabel.toLowerCase()} columns`:'column(s) whose values label each observation\u2019s group'}.`} {p.maxColumns<10000?`${p.minColumns}–${p.maxColumns} groups allowed.`:`At least ${p.minColumns} group(s).`}</p>
         <div className="roles">
           <fieldset><legend>{dataLabel}</legend><div className="column-chooser">{source.columns.map((label:string,i:number)=><label key={i}><input type="radio" name="long-data" checked={dataCol===i} onChange={()=>setDataCol(i)}/><span>{columnName(i)} · {label}</span></label>)}</div></fieldset>
@@ -224,6 +290,15 @@ function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register
   const tutorKey=useRef(Symbol());
   useEffect(()=>{tutorInputs.set(tutorKey.current,()=>({prompt:p.prompt,name:p.name,kind:p.kind,value:p.kind==='grid'?gridValue.current():value}));return()=>{tutorInputs.delete(tutorKey.current);};},[p,value]);
   const Container=embedded?'div':'form';
+  if(p.confirmPadding)return <section role="alertdialog" aria-labelledby="padding-title" aria-describedby="padding-warning"
+    onKeyDown={e=>{if(e.key==='Escape'&&!busy){e.preventDefault();onSubmit(false);}}}>
+    <h2 id="padding-title">{p.title}</h2><p id="padding-warning">{p.prompt}</p>
+    <div className="actions">
+      <button type="button" onClick={()=>native('selectionHelp')}>Help</button>
+      <button type="button" disabled={busy} onClick={()=>onSubmit(false)}>Cancel</button>
+      <button type="button" autoFocus className="primary" disabled={busy} onClick={()=>onSubmit(true)}>OK</button>
+    </div>
+  </section>;
   function submit(e:React.FormEvent){e.preventDefault();if(resolving.current)return;try{const v=p.kind==='grid'?gridValue.current():value;setError('');resolving.current=true;resolveInput(v).then(resolved=>{resolving.current=false;onSubmit(resolved);}).catch((err:Error)=>{resolving.current=false;setError(err.message);});}catch(e){setError(submitError(e));}}
   return <Container className={embedded?'embedded-prompt':p.kind==='settings'?'settings-form':undefined} onSubmit={embedded?undefined:submit}><fieldset disabled={busy}><div className="prompt-body">{!(embedded&&p.kind==='boolean')&&<h2>{p.kind==='settings'?'Current defaults':p.prompt==='Enter a value'&&p.kind==='confidence'?'Confidence level':p.prompt==='Enter a value'&&p.kind==='grid'?'Enter the data table':p.prompt||p.title}</h2>}{p.rubric&&<p className="rubric">{p.rubric}</p>}{p.error&&<p className="error" role="alert">{p.error}</p>}
     {p.kind==='settings'?<><p>These defaults are saved for new analyses. Analyses already open keep their current settings.</p><div className="settings">{p.fields.map((f:any)=><div key={f.name} className="field">{f.kind==='boolean'?<label><input type="checkbox" disabled={f.disabled} checked={!!value[f.name]} onChange={e=>setValue({...value,[f.name]:e.target.checked})}/>{f.prompt}</label>:<label>{f.prompt}<select aria-label={f.prompt} value={value[f.name]} onChange={e=>setValue({...value,[f.name]:e.target.value})}>{f.options.map((o:any)=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>}{f.note&&<span className="hint">{f.note}</span>}</div>)}</div><p className="hint" hidden={!p.fields.some((f:any)=>f.name==='use-default-ci')}>Turn off “Use a default confidence interval” to choose confidence separately for each analysis. Methods that require an explicit confidence or probability still ask for it.</p></>:
@@ -231,7 +306,7 @@ function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register
     p.kind==='options'?<div className="choices">{p.options.map((o:any)=><label key={o.value}><input type="checkbox" checked={!!value[o.value]} onChange={e=>setValue({...value,[o.value]:e.target.checked})}/>{o.label}</label>)}</div>:
     p.kind==='option'?<div className="choices">{p.options.map((o:any)=><label key={o.value}><input type="radio" name={`choice-${p.name}`} checked={value===o.value} onChange={()=>setValue(o.value)}/>{o.label}</label>)}</div>:
     p.kind==='selectList'?<div className="choices">{p.allowNone&&!p.multiple&&<label><input type="radio" name={`list-${p.name}`} checked={value.length===0} onChange={()=>setValue([])}/>None</label>}{p.options.map((o:any)=><label key={o.value}><input type={p.multiple?'checkbox':'radio'} name={`list-${p.name}`} checked={value.includes(Number(o.value))} onChange={e=>setValue(p.multiple?(e.target.checked?[...value,Number(o.value)]:value.filter((x:number)=>x!==Number(o.value))):[Number(o.value)])}/>{o.label}</label>)}</div>:
-    p.kind==='grid'?<DataInput onChooseColumns={()=>onSubmit({layout:"columns"})} p={p} source={source} initial={initial??p.initial} onChange={f=>gridValue.current=f}/>:
+    p.kind==='grid'?<DataInput onChooseColumns={()=>onSubmit({layout:"columns"})} p={p} source={source} initial={initial??p.initial} fieldOnly={embedded} onChange={f=>gridValue.current=f}/>:
     p.kind==='fields'?<OptionFields fields={p.fields} value={value} setValue={setValue}/>:
     <label className="field">{p.kind==='confidence'?(p.prompt==='Enter a value'?'Confidence level (%)':'Percentage (%)'):'Value'}<input autoFocus={!embedded} aria-label={p.kind==='confidence'?(p.prompt==='Enter a value'?'Confidence level (%)':'Percentage (%)'):'Value'} required={p.kind!=='text'} type={p.kind==='text'?'text':'number'} maxLength={p.kind==='text'&&p.maxLength>0?p.maxLength:undefined} step={p.kind==='integer'?1:'any'} min={p.min??undefined} max={p.max??undefined} value={value} onChange={e=>setValue(e.target.value)}/></label>}
     {error&&<p className="error" role="alert">{error}</p>}</div>{!embedded&&<div className="actions"><button className="primary" type="submit">{p.submitLabel??(p.kind==='settings'?'Save defaults':'Continue →')}</button>{p.kind==='settings'&&<button type="button" onClick={onCancel}>Cancel</button>}{p.skip&&<button type="button" onClick={()=>onSubmit({skip:true})}>{p.skip}</button>}{p.kind==='settings'&&busy&&<span role="status">Saving defaults…</span>}</div>}</fieldset></Container>;
@@ -246,7 +321,7 @@ function PairedPrompt({p,source,initial,initialAgreement,busy,onSubmit}:{p:any,s
   // Never silently reduce a wider selection to two columns. Keep identifier layouts
   // in the normal chooser so their data/group roles remain explicit. The column names
   // alone go to the chooser too, which says why no rows are read (worksheetRows).
-  const compact=!editing&&!p.error&&source&&selected.length>=1&&selected.length<=2&&!rows.none&&
+  const compact=!editing&&!p.error&&source&&!source.slices&&selected.length>=1&&selected.length<=2&&!rows.none&&
     selected.every((c:number)=>Number.isInteger(c)&&c>=0&&c<source.columns.length)&&!(p.groupIdentifiers&&p.groupsByIdentifier);
   const chooserSource=React.useMemo(()=>source?.selection?.length>2?{...source,selection:[]}:source,[source]);
   const read=()=>compact?worksheetInput(source,selected,rows.first,rows.last):reader.current();
@@ -312,6 +387,7 @@ function App(){
   const [config,setConfig]=useState<any>({title:'Analysis'}),[worksheetSource,setSource]=useState<any>(null),[state,setState]=useState<any>({state:'ready'}),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const isTransform = config.id === 'ApplyFunction';
   const source=React.useMemo(()=>{
+    if (worksheetSource?.unavailableReason) return null;
     if (!worksheetSource?.slices) return worksheetSource;
     if (isTransform) return {...worksheetSource, sliceWriteArea: worksheetSource.firstArea};
     return state.writesWorksheet && !state.optionalWorksheetOutput
@@ -324,7 +400,7 @@ function App(){
   const [result,setResult]=useState<any>(null),[steps,setSteps]=useState<any[]>([]);
   // Where output frames go: the definition's placement in a live worksheet, as on Windows, else a new document.
   const [placement,setPlacement]=useState<string|undefined>(undefined),[includeSource,setIncludeSource]=useState(true);
-  useEffect(()=>{window.statsDirectOperation={prepareRepeat:()=>{answers.current=new InstantAnswers();autoSelection.current.clear();setResult(null);setBusy(true);},tutorSnapshot:()=>({inputs:Array.from(tutorInputs.values()).map(read=>{try{const input=read();return JSON.stringify(input).length<=50000?input:{error:'Input too large for the tutor; choose a smaller worksheet range.'};}catch(e){return {error:(e as Error).message};}})}),configure:(c:any)=>setConfig(c),setSource:(s:any)=>setSource(s),columnData:(r:any)=>{const p=pendingColumns.get(r?.token);if(!p)return;pendingColumns.delete(r.token);if(r.error)p.reject(new Error(r.error));else p.resolve(r);},update:(s:any)=>{setState(previous=>s.state==='running'&&previous.prompt?.kind==='form'?{...s,state:'input',prompt:previous.prompt}:s);setBusy(s.state==='running');setError('');if(s.state==='input'){
+  useEffect(()=>{window.statsDirectOperation={prepareRepeat:()=>{answers.current=new InstantAnswers();autoSelection.current.clear();setResult(null);setBusy(true);},tutorSnapshot:()=>({inputs:Array.from(tutorInputs.values()).map(read=>{try{const input=read();return JSON.stringify(input).length<=50000?input:{error:'Input too large for the tutor; choose a smaller worksheet range.'};}catch(e){return {error:(e as Error).message};}})}),configure:(c:any)=>setConfig(c),setSource:(s:any)=>setSource(s),worksheetRangesPicked:(result:any)=>window.dispatchEvent(new CustomEvent('worksheetRangesPicked',{detail:result})),columnData:(r:any)=>{const p=pendingColumns.get(r?.token);if(!p)return;pendingColumns.delete(r.token);if(r.error)p.reject(new Error(r.error));else p.resolve(r);},update:(s:any)=>{setState(previous=>s.state==='running'&&previous.prompt?.kind==='form'?{...s,state:'input',prompt:previous.prompt}:s);setBusy(s.state==='running');setError('');if(s.state==='input'){
       if(s.prompt.kind==='boolean'&&s.prompt.name==='doAgreement'&&pendingAgreement.current!==undefined&&!s.prompt.error){
         const value=pendingAgreement.current;pendingAgreement.current=undefined;answers.current.record(s.prompt,value);
         setState({...s,state:'running',progress:'Calculating…'});setBusy(true);native('answer',{token:s.token,value});return;
@@ -360,7 +436,8 @@ function App(){
       <input type="checkbox" id="analysis-repeat" aria-describedby="analysis-repeat-hint" checked={repeat} onChange={e=>{setRepeat(e.target.checked);native('repeat',{enabled:e.target.checked});}}/>
       <div><label htmlFor="analysis-repeat">Start another run after this one</label><div id="analysis-repeat-hint" className="hint">StatsDirect will ask for new data.</div></div>
     </div>}
-    {error&&<p className="error" role="alert">{error}</p>}
+    {worksheetSource?.unavailableReason&&<p className="error" role="alert">{worksheetSource.unavailableReason}</p>}
+    {error&&error!==worksheetSource?.unavailableReason&&<p className="error" role="alert">{error}</p>}
     {state.writesWorksheet&&!config.instant&&source&&isActive&&(config.reportDestination
       ? <p className="source">Output columns open in a new worksheet.</p>
       : transformSlices ? <label className="source">Write the results <select name="output-placement" value={outputPlacement}

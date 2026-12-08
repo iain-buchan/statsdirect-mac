@@ -146,7 +146,7 @@ object WorksheetContract(string id, FrameParameter frame, JsonElement descriptor
     string refusal = !supportsSlices ? singleArea : minimum > 1 || maximum < 1
         ? $"Choose {minimum} to {maximum} columns." : "Choose one worksheet slice for each selected column.";
     Refuses(frame, new { columns, slices }, context, refusal);
-    if (canPivot) Refuses(frame, new { columns, slices, layout = "long" }, context, singleArea);
+    if (canPivot) Refuses(frame, new { columns, slices, layout = "long" }, context, "Choose a worksheet range for each group identifier and data role.");
 
     int rows = resolvedRows ?? 4;
     int width = Math.Max(2, minimum);
@@ -174,7 +174,7 @@ object WorksheetContract(string id, FrameParameter frame, JsonElement descriptor
         route, authoredMode = frame.DataAcquisitionMode.ToString(), effectiveMode = frame.SelectionMode.ToString(),
         minimum, maximum, equalLength = frame.ColumnsAreSameLength, fixedRows, predecessors, firstPresent, resolvedRows,
         conditional = frame.HasAcquireIfTrue, clearSelection = frame.ShouldClearSelectionFirst,
-        groupsByIdentifier = canPivot ? "single-worksheet-shape" : null
+        groupsByIdentifier = canPivot ? "ordered-role-ranges" : null
     };
 }
 DataFrame Frame(int width=3, int rows=6) {
@@ -283,8 +283,8 @@ void WorksheetBoundaryFixtures() {
     boundaryCases.Add("consumed title must agree with the number of supplied values");
 
     var unequal = new[] { groups[0], groups[1] with { Values = groups[1].Values[..^1] } };
-    Refuses(paired, SliceAnswer(unequal), new ParameterBag(), "Columns must have the same number of rows. Use * for missing observations.");
-    boundaryCases.Add("unequal paired slices are refused before calculation");
+    Refuses(paired, SliceAnswer(unequal), new ParameterBag(), "The groups have different numbers of observations. Choose groups of equal size, or accept padding with missing data.");
+    boundaryCases.Add("unequal paired slices require affirmative padding consent");
 }
 
 void PredecessorFixture(string operation, string name, string option, string optionValue, string[] predecessorOrder, string available) {

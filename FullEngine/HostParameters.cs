@@ -139,7 +139,7 @@ internal static class HostParameters {
             case FrameParameter f:
                 bool longLayout = IsLongLayout(input);
                 WorksheetOrigin[] sliceOrigins = null;
-                if (hasSlices && (longLayout || !SupportsWorksheetSlices(f)))
+                if (hasSlices && !longLayout && !SupportsWorksheetSlices(f))
                     throw new ArgumentException("Choose a single worksheet area for this input.");
                 // As on Windows, the number of columns and, for regression predictors, their rows are checked before any column
                 // is read, so a selection is asked for again before any question about dummy coding (ReadFrame asks as it reads).
@@ -147,20 +147,25 @@ internal static class HostParameters {
                     && chosen.ValueKind == JsonValueKind.Array && chosen.GetArrayLength() > 0) {
                     if (chosen.GetArrayLength() < f.MinimumColumns(processor, context) || chosen.GetArrayLength() > f.MaximumColumns(processor, context))
                         throw new ArgumentException($"Choose {f.MinimumColumns(processor, context)} to {f.MaximumColumns(processor, context)} columns.");
-                    if (hasSlices) sliceOrigins = SelectedSliceOrigins(input, f.SelectionMode, chosen, slices);
+                    if (hasSlices) sliceOrigins = SelectedSliceOrigins(input, f.SelectionMode, chosen.EnumerateArray().ToArray(), slices);
                     if (f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) CheckPredictorRows(f, input, context, sliceOrigins);
                 }
                 var frame = longLayout ? PivotLongFrame(input, f, processor, context, host) : ReadFrame(input, f.SelectionMode, host,
                     f.Operation?.Name == "ControlPlot" && f.Name == "X", codingRows: CoxCodingRows(f, context), sliceOrigins: sliceOrigins);
                 var count = longLayout ? frame.VariableCount : input.GetProperty("columns").GetArrayLength();
-                // Windows pads pivoted groups of unequal size with missing values once the user accepts.
-                if (longLayout && f.ColumnsAreSameLength && frame.MinRows != frame.MaxRows) {
-                    if (host != null && host.GetBoolean("Warning: unequal length columns. If you select OK then the jagged ends of columns will be padded with missing data.", "StatsDirect Data Selection", true, out _))
-                        foreach (var v in frame.Variables) v.EnsureLengthAndPadWithMissing(frame.MaxRows);
-                    else throw new ArgumentException("The groups have different numbers of observations. Choose groups of equal size, or accept padding with missing data.");
-                }
                 if (count < f.MinimumColumns(processor, context) || count > f.MaximumColumns(processor, context)) throw new ArgumentException($"Choose {f.MinimumColumns(processor, context)} to {f.MaximumColumns(processor, context)} columns.");
-                if (f.ColumnsAreSameLength && frame.MinRows != frame.MaxRows) throw new ArgumentException("Columns must have the same number of rows. Use * for missing observations.");
+                if (f.ColumnsAreSameLength && frame.MinRows != frame.MaxRows) {
+                    // Windows GetCellEqual offers padding only when no earlier input fixes the required length.
+                    if (!(hasSlices || longLayout) || f.HasLength || MatchedFrame(f, context) != null)
+                        throw new ArgumentException("Columns must have the same number of rows. Use * for missing observations.");
+                    if (host?.ConfirmWorksheetPadding() != true)
+                        throw new ArgumentException("The groups have different numbers of observations. Choose groups of equal size, or accept padding with missing data.");
+                    int longest = frame.MaxRows;
+                    foreach (var variable in frame.Variables.Where(v => v.Length < longest)) {
+                        if (variable.Origin is WorksheetOrigin origin) origin.WasPadded = true;
+                        variable.EnsureLengthAndPadWithMissing(longest);
+                    }
+                }
                 if (f.HasLength) {
                     int requiredLength = f.Length(processor, context);
                     if (frame.MaxRows != requiredLength || hasSlices && frame.MinRows != requiredLength)
@@ -430,8 +435,8 @@ internal static class HostParameters {
         if (origins != null) for (int i = 0; i < frame.VariableCount; i++) frame.Variables[i].Origin = origins[i];
     }
     // A slice's bounds include its heading, when consumed. The separately supplied values begin at its first data row.
-    static WorksheetOrigin[] SelectedSliceOrigins(JsonElement input, DataAcquisitionMode mode, JsonElement columns, JsonElement slices) {
-        if (input.TryGetProperty("range", out _) || slices.ValueKind != JsonValueKind.Array || slices.GetArrayLength() != columns.GetArrayLength())
+    static WorksheetOrigin[] SelectedSliceOrigins(JsonElement input, DataAcquisitionMode mode, IReadOnlyList<JsonElement> columns, JsonElement slices) {
+        if (input.TryGetProperty("range", out _) || slices.ValueKind != JsonValueKind.Array || slices.GetArrayLength() != columns.Count)
             throw new ArgumentException("Choose one worksheet slice for each selected column.");
         if (!input.TryGetProperty("worksheet", out var worksheet) || worksheet.ValueKind != JsonValueKind.Object ||
             !OriginInteger(worksheet, "sheet", out int sheet) || sheet < 0)
@@ -484,12 +489,48 @@ internal static class HostParameters {
     static string OriginText(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     static bool OriginInteger(JsonElement element, string name, out int value) { value = 0; return element.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out value); }
     internal static bool IsLongLayout(JsonElement input) => input.ValueKind == JsonValueKind.Object && input.TryGetProperty("layout", out var layout) && layout.ValueKind == JsonValueKind.String && layout.GetString() == "long";
+    // Raw ranges for a pivot are positional. ID columns form a composite key; missing key
+    // components are handled by Classify. Each data, block or outcome selection must supply
+    // exactly that many observations, regardless of its physical starting row.
+    internal static void ValidateGroupedRanges(JsonElement input, bool block, bool outcomes) {
+        if (!input.TryGetProperty("slices", out var slices)) return;
+        const string invalid = "Choose a worksheet range for each group identifier and data role.";
+        if (slices.ValueKind != JsonValueKind.Array || !input.TryGetProperty("columns", out var data) ||
+            data.ValueKind != JsonValueKind.Array || data.GetArrayLength() != 1 ||
+            !input.TryGetProperty("groupIdentifiers", out var ids) || ids.ValueKind != JsonValueKind.Array || ids.GetArrayLength() == 0)
+            throw new ArgumentException(invalid);
+        var raw = new List<JsonElement> { data[0] };
+        var roles = new List<string> { "data" };
+        void Append(JsonElement columns, string role) {
+            foreach (var column in columns.EnumerateArray()) { raw.Add(column); roles.Add(role); }
+        }
+        Append(ids, "id");
+        void Optional(string key, string role, bool required) {
+            if (!input.TryGetProperty(key, out var columns)) { if (required) throw new ArgumentException(invalid); return; }
+            if (!required || columns.ValueKind != JsonValueKind.Array || columns.GetArrayLength() == 0) throw new ArgumentException(invalid);
+            Append(columns, role);
+        }
+        Optional("blockIdentifiers","block",block);
+        Optional("outcomeColumns","outcome",outcomes);
+        if (slices.GetArrayLength() != raw.Count) throw new ArgumentException(invalid);
+        SelectedSliceOrigins(input, DataAcquisitionMode.NumericPreserveRows, raw, slices);
+        int requiredRows = ids.EnumerateArray().Max(c => c.GetProperty("values").GetArrayLength());
+        for (int i = 0; i < raw.Count; i++) {
+            var s = slices[i];
+            if (OriginText(s,"role") != roles[i] || !OriginInteger(s,"sheetIndex",out int sheet) || sheet < 0 ||
+                string.IsNullOrEmpty(OriginText(s,"sheetName")))
+                throw new ArgumentException(invalid);
+            int actual = raw[i].GetProperty("values").GetArrayLength();
+            if (roles[i] != "id" && actual != requiredRows)
+                throw new ArgumentException($"Each selected column must provide {requiredRows} data rows. This selection provides {actual} rows. Select matching ranges or check the column titles.");
+        }
+    }
     // The answer's provenance kept with a record the host builds itself (a pivoted long layout, a two-dimensional or a
     // covariance frame): where the columns came from (source, range and the worksheet pointers the form sends), how they
     // were laid out (layout, roles) and that trailing blank cells were kept (preserveRows). The engine reads none of these.
     internal static void CopyProvenance(JsonElement input, Dictionary<string, object> record) {
         if (input.ValueKind != JsonValueKind.Object) return;
-        foreach (var property in input.EnumerateObject()) if (property.Name is "source" or "range" or "preserveRows" or "layout" or "roles" or "worksheet") record[property.Name] = property.Value.Clone();
+        foreach (var property in input.EnumerateObject()) if (property.Name is "source" or "range" or "slices" or "preserveRows" or "layout" or "roles" or "worksheet") record[property.Name] = property.Value.Clone();
     }
     // The kind the run record names for an input the form described by its control: a 2 by 2 table is asked as a grid,
     // a date as text and picks as select lists (the Windows RunRecord.KindOf names).
@@ -522,6 +563,7 @@ internal static class HostParameters {
     // data_identifiers_label, missing data kept unless the frame skips missing values.
     internal static DataFrame PivotLongFrame(JsonElement input, FrameParameter f, ITemplateProcessor processor, ParameterBag context, OperationHost host) {
         if (!f.ShouldAskForGroupId || !(f.DataAcquisitionMode is DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.NumericSkipMissing)) throw new ArgumentException("This step takes each group in its own column.");
+        ValidateGroupedRanges(input, f.GroupIdentifierMode == GroupIdentifierMode.TreatmentAndBlock, false);
         int min = f.MinimumColumns(processor, context), max = f.MaximumColumns(processor, context);
         if (!input.TryGetProperty("columns", out var columns) || columns.ValueKind != JsonValueKind.Array || columns.GetArrayLength() != 1) throw new ArgumentException("Choose one data column for groups by identifier.");
         string source = input.TryGetProperty("source", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : "Worksheet";

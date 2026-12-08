@@ -7,24 +7,39 @@ extension Viewer {
         if let pane = doc.rConsolePane { pane.load(); return }
         if doc.kind == "grid" {
             guard !doc.gridUnavailable else { return }
+            let unsaved = doc.gridDirty || doc.gridValuePending
             doc.gridUnavailable = true
+            // WebKit may complete an outstanding read with an unsupported-result
+            // error before it tells the host that this renderer has terminated.
+            if let panel = doc.gridReadErrorPanel, panel.sheetParent === window {
+                window.endSheet(panel)
+            }
+            doc.gridReadErrorPanel = nil
+            doc.gridValuePending = false
             doc.gridVersion += 1
             doc.distributedExampleSheetNames = nil
             doc.aiWorksheet = nil
             worksheetAI?.worksheetStateChanged(doc)
             // The source file can be reopened. The terminated renderer's edits and undo history are gone.
-            let example = doc.openedFileURL?.standardizedFileURL == root.appendingPathComponent("Examples/test.xlsx").standardizedFileURL
-            let reopen = example ? "Open the Example workbook again from Help."
-                : doc.openedFileURL != nil ? "Reopen the saved workbook from File."
-                : "Open a new worksheet from File."
-            let loss = doc.gridDirty ? " Unsaved worksheet edits could not be recovered." : ""
-            let label = NSTextField(wrappingLabelWithString: "The worksheet stopped. " + reopen + loss)
-            let panel = NSStackView(views: [label])
+            let loss = unsaved ? " Unsaved worksheet edits could not be recovered." : ""
+            let label = NSTextField(wrappingLabelWithString: "The worksheet stopped." + loss)
+            let button = NSButton(title: doc.openedFileURL == nil ? "New Worksheet" : "Reopen Saved Workbook",
+                                  target: self, action: #selector(reopenStoppedWorksheet(_:)))
+            button.identifier = NSUserInterfaceItemIdentifier(doc.id)
+            let panel = NSStackView(views: [label, button])
             panel.orientation = .vertical
             panel.alignment = .leading
+            panel.spacing = 10
             panel.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
             doc.item.view = panel
-            status.stringValue = "The worksheet stopped. " + reopen
+            if let pick = doc.worksheetRangePick, let form = documents.first(where: { $0.id == pick.formID }) {
+                operationScript(form, "worksheetRangesPicked", ["token": pick.token, "error": "The source worksheet stopped."])
+            }
+            doc.worksheetRangePick = nil
+            for form in documents where form.kind == "operation" && form.operationSnapshotSourceID == doc.id {
+                invalidateOperationSource(form, Self.stoppedWorksheetMessage)
+            }
+            status.stringValue = "The worksheet stopped."
             return
         }
         guard doc.kind == "learn" else { return }
@@ -37,6 +52,13 @@ extension Viewer {
         let panel = NSStackView(views:[label,reopen]); panel.orientation = .vertical; panel.spacing = 12
         doc.item.view = panel
         status.stringValue = "Learning stopped. Choose Reopen Learning to continue."
+    }
+
+    @objc func reopenStoppedWorksheet(_ sender: NSButton) {
+        guard let doc = documents.first(where: { $0.id == sender.identifier?.rawValue }), doc.gridUnavailable,
+              active === doc else { return }
+        if let url = doc.openedFileURL { openDocumentURLs([url]) }
+        else { newWorksheet() }
     }
 
     func recoverLearningRenderer(_ doc: Document) {

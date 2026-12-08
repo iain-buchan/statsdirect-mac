@@ -88,6 +88,7 @@ internal static class HostComplexData {
                 ["identifierLabels"]=new { first=groupPrompt, second=subPrompt }, ["error"]=error });
             try {
                 if (!HostParameters.IsLongLayout(input)) return null;   // the form had only separate columns to offer
+                HostParameters.ValidateGroupedRanges(input, true, false);
                 if (!input.TryGetProperty("columns", out var columns) || columns.ValueKind != JsonValueKind.Array || columns.GetArrayLength() != 1) throw new ArgumentException("Choose one data column.");
                 string source = input.TryGetProperty("source", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : "Worksheet";
                 var dataFrame = HostParameters.ReadFrame(JsonSerializer.SerializeToElement(new { source, preserveRows = true, columns = new[] { columns[0] } }), DataAcquisitionMode.NumericReplaceMissing);
@@ -218,6 +219,7 @@ internal static class HostComplexData {
                 ["identifierLabels"]=new { first="Group (series) identifier column(s)", outcomes="Outcome (Y) column(s)" }, ["error"]=error });
             try {
                 if (!HostParameters.IsLongLayout(input)) return null;   // the form had only separate columns to offer
+                HostParameters.ValidateGroupedRanges(input, false, true);
                 if (!input.TryGetProperty("columns", out var columns) || columns.ValueKind != JsonValueKind.Array || columns.GetArrayLength() != 1) throw new ArgumentException("Choose one predictor (X) column.");
                 if (!input.TryGetProperty("outcomeColumns", out var outcomes) || outcomes.ValueKind != JsonValueKind.Array || outcomes.GetArrayLength() < 1) throw new ArgumentException("Choose at least one outcome (Y) column.");
                 if (outcomes.GetArrayLength() > 200) throw new ArgumentException("Choose up to 200 outcome (Y) columns.");

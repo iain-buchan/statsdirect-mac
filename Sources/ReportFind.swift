@@ -139,7 +139,7 @@ extension Viewer {
     }
     var findableDocument: Document? {
         guard !calculatorPane.isFocused, !helpPane.isFocused, !scriptAI.isFocused,
-              let doc = active, ["report", "grid", "r"].contains(doc.kind), window.attachedSheet == nil,
+              let doc = active, ["report", "grid", "r"].contains(doc.kind), !doc.gridUnavailable, window.attachedSheet == nil,
               doc.kind == "r" || !doc.web.isLoading else { return nil }
         return doc
     }
@@ -164,6 +164,10 @@ extension Viewer {
     func showFindBar(_ doc: Document, replace: Bool) { doc.findBar?.open(replace: replace) }
     func hideFindBar(_ doc: Document) { doc.findBar?.close() }
     private func findReportAgain(backwards: Bool) {
+        if let doc = findableDocument, doc.kind == "grid" {
+            doc.web.evaluateJavaScript("window.statsDirectGrid?.findAgain(\(backwards))")
+            return
+        }
         guard let doc = findableDocument, doc.kind == "report" || doc.rConsolePane != nil,
               let bar = doc.findBar else { return }
         if bar.term.stringValue.isEmpty { bar.open(replace: false) } else { bar.find(backwards: backwards) }

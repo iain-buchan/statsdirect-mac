@@ -27,7 +27,7 @@ export function columnEnd(store, c) {
   return end;
 }
 
-export function analysisMetadata(workbook, sheetIndex, selection) {
+export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker = false) {
   const sheet = workbook.sheets[sheetIndex], store = sheet.store;
   const firstRow = store.headerRow ? 2 : 1;
   const {areas, rowCount, selectionConflict, revision} = selection;
@@ -51,6 +51,7 @@ export function analysisMetadata(workbook, sheetIndex, selection) {
     rows: Math.max(firstRow, store.usedRows(), columnEnds.reduce((a, b) => Math.max(a, b), 0), chosen.range?.last ?? 0),
     formulasStale: store.formulasStale,
     columnEnds,
+    ...(forRangePicker ? {pickedRevision: revision} : {}),
     width: used.length ? used[used.length - 1] + 1 : 0,
     ...(incompatible ? {selectionError: 'Select worksheet cells or columns for this analysis. Use one kind of selection.'} : {}),
     ...(slices ? {
@@ -61,7 +62,7 @@ export function analysisMetadata(workbook, sheetIndex, selection) {
     ...chosen
   };
   // Only small highlighted rectangles travel with the metadata of every analysis form.
-  if (chosen.range && chosen.selection.length) {
+  if (!forRangePicker && chosen.range && chosen.selection.length) {
     const rows = chosen.range.last - chosen.range.first + 1;
     if (rows * chosen.selection.length > INLINE_SCREEN_CELLS) source.screenDeferred = true;
     else {
@@ -112,6 +113,55 @@ function describeSlice(store, {column, firstRow, lastRow}) {
   return {column, firstRow, lastRow, first, nearby, sheet, numericBelow: !!next && numericText.test(next)};
 }
 
+// Called on Use selection. Only the addresses and candidate headings leave the worksheet.
+// The values are read together on Run, with the original worksheet and revision checked for every range.
+export function pickedGroupRanges(workbook, sheetIndex, selection) {
+  const sheet = workbook.sheets[sheetIndex], store = sheet.store;
+  if (selection.selectionConflict || selection.rowCount) throw new Error('Select cells or column headings for this input.');
+  const areas = selection.areas ?? (selection.range ? [selection.range] : []);
+  const ranges = areas.length ? worksheetSlices(areas, store.columns.length) :
+    selection.columns.map(column=>({column, firstRow:1, lastRow:columnEnd(store,column)}));
+  if (!ranges.length || ranges.some(r=>r.lastRow < r.firstRow)) throw new Error('Select a range containing data.');
+  return ranges.map(r=>({...describeSlice(store,r), sheetIndex, sheetName:sheet.name, revision:selection.revision}));
+}
+
+function readGroupedRanges(workbook, request) {
+  const ranges = request.groupRanges;
+  if (!Array.isArray(ranges) || !ranges.length || ranges.length > MAX_COLS) throw new Error('Choose the worksheet ranges for this analysis.');
+  let errors=0, uncached=0;
+  const columns = ranges.map(r=>{
+    if (!Number.isInteger(r.sheetIndex) || typeof r.sheetName !== 'string') throw new Error('Choose a valid worksheet for each range.');
+    const result = readSlices(workbook,r.sheetIndex,{sheet:r.sheetIndex,sheetName:r.sheetName,revision:r.revision,slices:[r]});
+    errors+=result.errors; uncached+=result.uncached;
+    const column=result.columns[0], store=workbook.sheets[r.sheetIndex].store;
+    const choices=describeSlice(store,r);
+    // A rejected choice can be restored without recording unused labels from outside the range.
+    const origin={...column.origin, role:r.role, heading:r.heading, sheetIndex:r.sheetIndex,
+      sheetName:r.sheetName, revision:r.revision, first:choices.first, numericBelow:choices.numericBelow};
+    if (r.heading==='sheet'||r.firstRow===1) origin.sheet=choices.sheet;
+    if (r.heading==='nearby') origin.nearby=choices.nearby;
+    return {...column,origin};
+  });
+  const ids=columns.filter(c=>c.origin.role==='id');
+  if (ids.length===1) {
+    for (const c of columns) {
+      if (c.origin.role==='data'||c.origin.role==='outcome') alignBlankTitle(c,ids[0]);
+    }
+  }
+  return {columns,errors,uncached};
+}
+
+// A leading missing measurement is a title only when the reference proves its physical row.
+function alignBlankTitle(column, reference) {
+  const r=column.origin, ref=reference.origin;
+  if (!r.hasTitle && r.sheetIndex===ref.sheetIndex && r.firstRow===ref.firstRow+(ref.hasTitle?1:0)-1 &&
+      r.lastRow===ref.lastRow && column.values.length===reference.values.length+1 &&
+      (column.values[0]===''||column.values[0]==null||column.values[0]==='*')) {
+    column.values=column.values.slice(1);
+    r.hasTitle=true;
+  }
+}
+
 export function requireWorksheetRevision(workbook, store, revision) {
   if (!revision || revision.workbook !== workbook.revision || revision.sheet !== store.version || revision.headerRow !== !!store.headerRow)
     throw new Error('The worksheet has changed. Refresh worksheet before continuing.');
@@ -142,6 +192,14 @@ function readSlices(workbook, sheetIndex, request) {
     const title = heading === 'first' ? choices.first : heading === 'nearby' ? choices.nearby.label : store.columnTitle(column);
     return {title, values: data.columns[0].values, origin: {column, firstRow, lastRow, hasTitle}};
   });
+  if (request.alignPeerTitles && !request.headingsOnly) {
+    const span = c => c.origin.firstRow+':'+c.origin.lastRow;
+    const references = new Map(columns.filter(c=>c.origin.hasTitle).map(c=>[span(c),c]));
+    for (const c of columns) {
+      const reference = references.get(span(c));
+      if (reference) alignBlankTitle(c,reference);
+    }
+  }
   return {columns, errors, uncached};
 }
 
@@ -163,8 +221,10 @@ export function requestedSheet(workbook, sheetIndex, request) {
   return sheet;
 }
 export function columnValues(workbook, sheetIndex, request) {
+  if (request?.groupRanges) return readGroupedRanges(workbook,request);
   if (Array.isArray(request?.slices)) return readSlices(workbook, sheetIndex, request);
   const sheet = requestedSheet(workbook, sheetIndex, request), store = sheet.store;
+  if (request.revision) requireWorksheetRevision(workbook, store, request.revision);
   const columns = request?.columns, first = request?.first, last = request?.last;
   // blankBeyond: a column beyond the sheet's width is read as blank cells rather than refused (the reader looking for a column that
   // moved along the sheet reads a band either side of its recorded place, which may run past the sheet)

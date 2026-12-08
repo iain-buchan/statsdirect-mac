@@ -9,6 +9,27 @@ import { worksheetInput, worksheetInputFrom, worksheetRows, screenSelection, wor
 
 const column = (col, rows, kinds, nums, texts = [], formulas = []) => ({col, rows, kinds, nums, texts: new Map(texts), formulas: new Map(formulas)});
 
+test('the range picker binds a rectangle to its worksheet revision and reads its values only at submission', () => {
+  const book = new WorkbookStore();
+  book.load({name:'Picker fixture',sheets:[{name:'Values',rows:10,columns:3,headerRow:false,
+    cells:[{col:1,row:2,text:'before',kind:'text'},{col:1,row:3,text:'after',kind:'text'}]}]});
+  const store = book.sheets[0].store;
+  const revision = {workbook:book.revision,sheet:store.version,headerRow:false};
+  const selection = {columns:[],range:{x:1,y:2,width:1,height:2},revision};
+  const source = analysisMetadata(book,0,selection,true);
+  assert.equal(source.screen,undefined);
+  assert.deepEqual(source.selection,[1]);
+  const {request} = worksheetInput(source,source.selection,3,4);
+  assert.deepEqual(request.revision,revision);
+  assert.deepEqual(columnValues(book,0,request).columns[0].values,['before','after']);
+  store.apply([[1,2,'updated']]);
+  assert.throws(() => columnValues(book,0,request),/changed/i);
+  const updated = {...request,revision:{workbook:book.revision,sheet:store.version,headerRow:store.headerRow}};
+  assert.equal(columnValues(book,0,updated).columns[0].values[0],'updated');
+  store.headerRow = true;
+  assert.throws(() => columnValues(book,0,updated),/changed/i);
+});
+
 test('snapshot round trip keeps every kind, text and formula, and tolerates odd buffer offsets', () => {
   const sheets = [{name: 'Données ✓', columns: [
     column(0, [0, 1, 5, MAX_ROWS - 1], [2, 1, 3, 6], [NaN, 1.5, NaN, NaN], [[0, 'id'], [2, '2024-02-29 12:34:56'], [3, '#DIV/0!']]),

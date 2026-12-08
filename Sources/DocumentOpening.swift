@@ -72,7 +72,7 @@ extension Viewer: NSMenuDelegate {
         // Discard only the untouched startup sheet after an import succeeds.
         // A failed import or a sheet edited while the file loads keeps it intact.
         if let id = startupWorksheetID, let initial = documents.first(where: { $0.id == id }), initial !== doc,
-           !initial.gridDirty, initial.gridVersion == 0, initial.workbookID == nil, initial.openedFileURL == nil {
+           !initial.gridDirty, !initial.gridValuePending, initial.gridVersion == 0, initial.workbookID == nil, initial.openedFileURL == nil {
             remove(initial)
         }
         startupWorksheetID = nil

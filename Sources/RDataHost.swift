@@ -38,16 +38,17 @@ extension Viewer {
     }
     @objc func saveActiveRDS() { if let doc = active, doc.kind == "grid" { saveRData(doc, format: "rds") } }
     @objc func saveActiveRData() { if let doc = active, doc.kind == "grid" { saveRData(doc, format: "RData") } }
-    func saveRData(_ doc: Document, format: String) {
+    func saveRData(_ doc: Document, format: String, onSaved: (() -> Void)? = nil) {
         guard !doc.gridUnavailable, !doc.fileBusy else { return }
+        if doc.gridValuePending { finishWorksheetValue(doc) { self.saveRData(doc, format: format, onSaved: onSaved) }; return }
         guard RRuntime.executable() != nil else {
             RInstaller.shared.ensureInstalled { [weak self, weak doc] installed in
                 guard installed, let self, let doc, self.documents.contains(where: { $0 === doc }) else { return }
-                self.saveRData(doc, format: format)
+                self.saveRData(doc, format: format, onSaved: onSaved)
             }
             return
         }
-        let panel = NSSavePanel(); panel.allowedContentTypes = (format == "rds" ? ["rds"] : ["rdata", "rda"]).compactMap { UTType(filenameExtension: $0) }
+        let panel = worksheetSavePanel(for: doc); panel.allowedContentTypes = (format == "rds" ? ["rds"] : ["rdata", "rda"]).compactMap { UTType(filenameExtension: $0) }
         panel.nameFieldStringValue = (doc.workbookName as NSString).deletingPathExtension + "-edited." + format
         panel.message = format == "rds" ? "Save the current worksheet as one R table." : "Save all worksheets as named R tables."
         panel.beginSheetModal(for: window) { response in
@@ -59,8 +60,8 @@ extension Viewer {
                 guard case .success(let value) = result, let snapshot = value as? [String: Any], let tables = snapshot["tables"] as? [[String: Any]],
                       let snapshotID = snapshot["id"] as? String, let file = SnapshotStore.shared.file(for: snapshotID) else {
                     doc.fileBusy = false
-                    if case .failure(let error) = result { self.showError("The R tables could not be read. " + self.javaScriptMessage(error)) }
-                    else { self.showError("The R tables could not be read.") }
+                    if case .failure(let error) = result { self.showError("The R tables could not be read. " + self.javaScriptMessage(error), worksheetReadFor: doc) }
+                    else { self.showError("The R tables could not be read.", worksheetReadFor: doc) }
                     return
                 }
                 let script = self.root.appendingPathComponent("R/data-files.R")
@@ -80,6 +81,7 @@ extension Viewer {
                             }
                             self.gridStatus(doc, "Saved " + String(tables.count) + " R table(s) to " + url.lastPathComponent)
                             self.status.stringValue = "Saved " + url.lastPathComponent
+                            if snapshot["canSaveDocument"] as? Bool == true && doc.workbookID == nil { onSaved?() }
                         }
                     }
                 }

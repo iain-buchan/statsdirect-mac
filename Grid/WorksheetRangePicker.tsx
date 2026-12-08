@@ -1,0 +1,61 @@
+import React,{useEffect,useState} from 'react';
+import {rangeAddress} from './grouped-ranges.mjs';
+import {headingsOnly} from './operation-data.mjs';
+
+export type RangePickStep={key:string,label:string,max:number};
+export type RangePickRequest={token:string,steps:RangePickStep[],selectionOnly?:boolean,minimum?:number,allowsAreas?:boolean};
+export type RangePickResult={ranges:any[]}|{source:any};
+
+export function WorksheetRangePicker({request,selectionLabel,read,readSource,advance,finish}:{
+  request:RangePickRequest, selectionLabel:string, read:()=>any[], readSource:()=>any, advance:()=>void, finish:(result?:RangePickResult)=>void
+}) {
+  const [step,setStep]=useState(0),[accepted,setAccepted]=useState<any[]>([]),[error,setError]=useState('');
+  const role=request.steps[step];
+  useEffect(() => setError(''), [selectionLabel]);
+  function accept() {
+    try {
+      if (request.selectionOnly) {
+        const source = readSource();
+        if (source.selectionError) throw new Error(source.selectionError);
+        if (source.slices?.length && !request.allowsAreas) throw new Error('Select one worksheet area for this input.');
+        if (headingsOnly(source)) throw new Error('This selection contains only column names. Select the data rows.');
+        const count = source.slices?.length ?? source.selection.length;
+        const min = request.minimum ?? 1;
+        if (count < min || count > role.max) throw new Error(min === role.max
+          ? 'Select ' + min + (min === 1 ? ' column.' : ' columns.') : 'Select ' + min + ' to ' + role.max + ' columns.');
+        finish({source});
+        return;
+      }
+      const ranges=read();
+      if(ranges.length>role.max)throw new Error(role.max===1?'Select one column for this input.':'Select up to '+role.max+' columns for this input.');
+      const combined=[...accepted,...ranges.map(r=>({...r,role:role.key}))];
+      if(step+1===request.steps.length){finish({ranges:combined});return;}
+      setAccepted(combined);setStep(step+1);setError('');advance();
+    }catch(e){setError((e as Error).message);}
+  }
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], #portal')) return;
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation(); finish();
+      } else if (event.key === 'Enter' && selectionLabel && !target?.closest('button, a')) {
+        event.preventDefault(); event.stopPropagation(); accept();
+      }
+    };
+    document.addEventListener('keydown', shortcut, true);
+    return () => document.removeEventListener('keydown', shortcut, true);
+  });
+  return <section className="range-picker" aria-label="Select analysis ranges">
+    <div aria-live="polite"><strong>{request.selectionOnly ? role.label : 'Select '+role.label}</strong><span>{selectionLabel||'Select cells or column headings'}</span></div>
+    <button type="button" onClick={accept} disabled={!selectionLabel}>Use selection</button>
+    <button type="button" onClick={()=>finish()}>Cancel</button>
+    {accepted.length>0&&<small>{request.steps.slice(0,step).map(s=>{
+      const ranges=accepted.filter(r=>r.role===s.key);
+      const shown=ranges.slice(0,2).map(rangeAddress).join(', ');
+      return s.label+' · '+shown+(ranges.length>2?' (+'+(ranges.length-2)+')':'');
+    }).join('  /  ')}</small>}
+    {error&&<span role="alert">{error}</span>}
+  </section>;
+}

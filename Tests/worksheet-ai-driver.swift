@@ -896,9 +896,9 @@ import WebKit
             guard let doc = viewer.active, doc.openedFileURL?.resolvingSymlinksInPath() == path,
                   doc.pendingWorkbook == nil, !doc.web.isLoading else { return false }
             // The file-open callback can finish before React replaces the bridge's initial sheet bindings.
-            // copyText reads the sheet bound to the edit hook, so wait until it reads the imported heading.
+            // The CSV snapshot and the edit hook are bound to the same sheet; keep the selection empty.
             return (try? await doc.web.evaluateJavaScript(
-                "window.statsDirectGrid?.copyText().split('\\n', 1)[0] === 'PEFR Before'")) as? Bool == true
+                "window.statsDirectGrid?.csvSnapshot().text.startsWith('PEFR Before,')")) as? Bool == true
         }
         let doc = viewer.active!
         _ = try await doc.web.callAsyncJavaScript("""

@@ -3393,28 +3393,28 @@ extension WorksheetAIHarness {
             !pane.isBusy && pane.clarification?.card.dimension == "goal" && pane.guidanceFingerprint != nil
         }
         // An answer that the assistant must take further, with no account connected: the conversation says what is needed,
-        // beside the card, which stays. Until 1.1.21 the only sign was the small notice under the conversation, so
-        // "I'm not sure" and then "Help me choose a method" seemed only to ask the questions again (Iain, 8 December 2026).
+        // beside the card, which stays, and the connection dialog opens as Use my ChatGPT opens it. Until 1.1.21 the only
+        // sign was the small notice under the conversation, so "I'm not sure" and then "Help me choose a method" seemed
+        // only to ask the questions again (Iain, 8 December 2026).
         let goalToken = pane.guidanceToken, unsureAnswer = "I am not sure what sort of investigation this is. Help me work it out."
         func connectReplies() async -> Int { await text(pane).components(separatedBy: WorksheetAIPane.connectFirstReply).count - 1 }
-        viewer.chatGPTTutor.shutdown()
         let beforeUnsure = dataTraffic()
-        let sentUnsure = await pane.answerClarification("unsure", token: goalToken)
-        try await wait("I'm not sure without an account did not say what is needed in the conversation") {
-            let replies = await connectReplies(), shown = await text(pane)
-            return viewer.chatGPTTutor.account == nil && !pane.isBusy && replies == 1 && shown.contains(unsureAnswer)
+        for attempt in ["I'm not sure without an account", "a second I'm not sure without an account"] {
+            // Stop the mock process to model a pane with no account. The dialog's own account check starts it again.
+            viewer.chatGPTTutor.shutdown()
+            let sent = await pane.answerClarification("unsure", token: goalToken)
+            try await wait("\(attempt) did not explain in the conversation and open the connection dialog") {
+                let replies = await connectReplies(), shown = await text(pane)
+                return !pane.isBusy && replies == 1 && shown.contains(unsureAnswer) && viewer.window.attachedSheet != nil
+            }
+            try check(!sent && pane.guidanceToken == goalToken && pane.clarification?.card.dimension == "goal"
+                      && pane.input.string.isEmpty && dataTraffic() == beforeUnsure,
+                      "\(attempt) keeps the card, explains once in the conversation, opens the connection dialog, fills no draft and sends nothing")
+            if let sheet = viewer.window.attachedSheet { viewer.window.endSheet(sheet) }
+            try await wait("The connection dialog did not close") { viewer.window.attachedSheet == nil && !viewer.openingTutorConnection }
         }
-        try check(!sentUnsure && pane.guidanceToken == goalToken && pane.clarification?.card.dimension == "goal"
-                  && pane.input.string.isEmpty && label("worksheet-ai-notice").isEmpty && dataTraffic() == beforeUnsure,
-                  "I'm not sure without an account keeps the card, explains in the conversation, fills no draft and sends nothing")
-        let sentAgain = await pane.answerClarification("unsure", token: goalToken)
-        try await Task.sleep(for: .milliseconds(300))
-        let repliesAfterSecond = await connectReplies()
-        try check(!sentAgain && repliesAfterSecond == 1 && pane.clarification?.card.dimension == "goal" && dataTraffic() == beforeUnsure,
-                  "a second I'm not sure without an account does not repeat the explanation")
-        try await viewer.chatGPTTutor.refreshAccount()
         try check(viewer.chatGPTTutor.account != nil && pane.guidanceToken == goalToken && pane.clarification?.card.dimension == "goal",
-                  "the mock account reconnects with the investigation card still ready")
+                  "the mock account is connected again with the investigation card still ready")
         let within: NSButton? = control("worksheet-ai-choice-within", in: pane.view)
         let hint: NSTextField? = control("worksheet-ai-hint-within", in: pane.view)
         try check(within?.title == "Comparison of response of a group under different conditions"

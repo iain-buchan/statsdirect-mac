@@ -1411,12 +1411,15 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             // The typed question stays in the composer and a clicked answer keeps its card.
             guard !waitingForChatGPT else { showNotice(Self.startingNotice); return nil }
             if !typed, explainInConversation {
-                // An answer on a question card: say what is needed in the conversation, beside the card, which stays.
-                // Until 1.1.21 the only sign was the small notice under the conversation, and the card looked unanswered.
+                // An answer on a question card: say what is needed in the conversation, beside the card, which stays,
+                // and open the connection dialog as Use my ChatGPT does (Windows ScriptAIPane.cs SendAsync starts its
+                // set-up here too). Until 1.1.21 the only sign was the small notice under the conversation, and the
+                // card looked unanswered.
                 if chat.messages.suffix(2).map({ $0["text"] ?? "" }) != [question, Self.connectFirstReply] {
                     appendLocalExchange(question, reply: Self.connectFirstReply, in: chat)
                     render()
                 }
+                connect()
                 return nil
             }
             if !typed, input.string.isEmpty { input.string = question; chat.draft = question }

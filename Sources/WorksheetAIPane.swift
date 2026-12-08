@@ -1396,7 +1396,11 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         submit(question, typed: true)
     }
 
-    private func submissionContext(_ question: String, typed: Bool) -> (Document, Conversation)? {
+    /// What a clicked answer is told in the conversation when the assistant must take it further and no account is
+    /// connected. The first sentence is Windows' (ChatGPTTutor.cs).
+    static let connectFirstReply = "Choose Use my ChatGPT to connect your account first. Then choose your answer again."
+
+    private func submissionContext(_ question: String, typed: Bool, explainInConversation: Bool = false) -> (Document, Conversation)? {
         guard visible, !isBusy, !TutorPolicy.disabled, let workbook, let chat = conversation else { return nil }
         // An example workbook that has changed is no longer shared: the question waits for the user to look again.
         if reviewExampleSharing() { return nil }
@@ -1406,6 +1410,18 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         guard viewer.chatGPTTutor.account != nil else {
             // The typed question stays in the composer and a clicked answer keeps its card.
             guard !waitingForChatGPT else { showNotice(Self.startingNotice); return nil }
+            if !typed, explainInConversation {
+                // An answer on a question card: say what is needed in the conversation, beside the card, which stays,
+                // and open the connection dialog as Use my ChatGPT does (Windows ScriptAIPane.cs SendAsync starts its
+                // set-up here too). Until 1.1.21 the only sign was the small notice under the conversation, and the
+                // card looked unanswered.
+                if chat.messages.suffix(2).map({ $0["text"] ?? "" }) != [question, Self.connectFirstReply] {
+                    appendLocalExchange(question, reply: Self.connectFirstReply, in: chat)
+                    render()
+                }
+                connect()
+                return nil
+            }
             if !typed, input.string.isEmpty { input.string = question; chat.draft = question }
             showNotice("Choose Use my ChatGPT first."); return nil
         }
@@ -1439,8 +1455,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     @discardableResult
     private func submit(_ question: String, typed: Bool, helpTopic: MethodHelpTopic? = nil,
                         answers: WorksheetAIClarification.Answers? = nil,
-                        resuming: (questionID: String, acknowledgement: String)? = nil) -> Bool {
-        guard let (workbook, chat) = submissionContext(question, typed: typed) else { return false }
+                        resuming: (questionID: String, acknowledgement: String)? = nil,
+                        explainInConversation: Bool = false) -> Bool {
+        guard let (workbook, chat) = submissionContext(question, typed: typed, explainInConversation: explainInConversation) else { return false }
         let scope = chat.scope
         let shared = scope == .workbook
         let currentQuestionOnly = scope == .questionOnly
@@ -2376,7 +2393,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         case ("scale", "unsure", _): helpTopic = .independent
         default: helpTopic = nil
         }
-        return submit(option.answer, typed: false, helpTopic: helpTopic, answers: answers)
+        return submit(option.answer, typed: false, helpTopic: helpTopic, answers: answers, explainInConversation: true)
     }
 
     private func appendLocalExchange(_ question: String, reply: String, in chat: Conversation) {

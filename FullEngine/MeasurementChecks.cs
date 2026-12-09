@@ -135,7 +135,7 @@ public static class MeasurementChecks {
     sealed record IntervalCard(string Kind, IntervalDecision Interval) {
         internal JsonObject Display() {
             var card = new JsonObject { ["kind"] = Kind };
-            // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:308-314
+            // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:323-329
             Interval?.AddDetails(card);
             if (Kind == "paired-interval" && Interval?.Pairs is { } pairs)
             {
@@ -150,7 +150,7 @@ public static class MeasurementChecks {
 
     // The decision behind an interval card, as the Windows pane keeps it, without ReadSelection (:159-166), which reads the Windows
     // grid; Execute builds the decision from the request instead.
-    // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:129-157
+    // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:144-172
     private sealed record IntervalDecision(bool Paired, PairedDifferenceDiagnostics Pairs = null,
         IndependentSampleDiagnostics Columns = null, bool SeparateSamples = false)
     {
@@ -182,7 +182,7 @@ public static class MeasurementChecks {
             : null;
         // windows-copy end
 
-        // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:168-283
+        // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:183-298
         internal string Method(string branch) => (Paired, branch) switch
         {
             (true, "non-normal") => "Wilcoxon",

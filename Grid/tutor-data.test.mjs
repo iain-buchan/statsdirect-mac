@@ -30,11 +30,64 @@ test('AI recognises the selected rows only for the exact selection, including he
   assert.equal(selected.selectedRows,true);
   assert.equal(worksheetAIData(w,0,rectangle,{firstRow:2,lastRow:6}).selectedRows, true);
   assert.equal(worksheetAIData(w,0,rectangle,{lastRow:5}).selectedRows, false);
-  assert.equal(worksheetAIData(w,0,rectangle,{columns:[2]}).selectedRows, false);
+  assert.match(worksheetAIData(w,0,rectangle,{columns:[2]}).selectionError, /selected cells/);
   assert.equal(worksheetAIData(w,0,{columns:[0,1]},{lastRow:6}).selectedRows, false);
   assert.equal(worksheetAIData(w,0,{rows:[1,2,3,4,5]},{columns:[0,1]}).selectedRows, true);
-  assert.equal(worksheetAIData(w,1,rectangle,{sheetIndex:0, columns:[0,1], firstRow:2,lastRow:6}).selectedRows, false);
+  assert.match(worksheetAIData(w,1,rectangle,{sheetIndex:0, columns:[0,1], firstRow:2,lastRow:6}).selectionError, /selection/);
   assert.equal(worksheetAIData(w,0,{multipleAreas:true},{columns:[0,1], firstRow:2,lastRow:6}).selectedRows, false);
+});
+test('a five-pair selection stays bounded on every AI read, including the first and a wider retry', () => {
+  const w = book(), rect = {range:{x:0,y:1,width:2,height:5}};
+  const read = (args, scope) => worksheetAIData(w,0,rect,args,scope);
+  const wide = {columns:[0,1],firstRow:2,lastRow:10};
+  const blocked = result => {
+    assert.deepEqual(Object.keys(result), ['selectionError']);
+    assert.match(result.selectionError,/rows 2 to 6.*documentId/);
+  };
+  blocked(read(wide));
+  const five = read({});
+  assert.equal(five.selectedRows, true);
+  assert.equal(five.rowCoverage.hasLaterRows, true);
+  assert.deepEqual(five.columns.map(c => c.values), [a,b].map(v=>v.slice(0,5).map(String)));
+  blocked(read(wide));
+  blocked(read({firstRow:7,lastRow:10,columns:[1]}));
+  blocked(read({lastRow:7,columns:[1,0],allRows:true}));
+  blocked(read({columns:[0,2]}, {selectedOnly:true}));
+  blocked(read({columns:[0,2]}));
+  blocked(read({...wide,columns:[0,2]}, {allRows:true}));
+  const header = read({firstRow:1,lastRow:6,columns:[0,1]});
+  assert.equal(header.selectedRows,true);
+  assert.deepEqual(header.columns,five.columns);
+  assert.equal(read({firstRow:3,lastRow:4,columns:[1]}).rowCount,2);
+  assert.equal(read(wide,{allRows:true}).rowCount,9);
+  assert.equal(tutorData(w,0,rect,wide).rowCount,9, 'other assistants keep their own range policy');
+});
+test('an approved source can override a different selection only for its exact ordered range', () => {
+  const w = book(), rect = {range:{x:0,y:3,width:2,height:3}};
+  const report = {sheet:'PEFR',first:2,last:10,columns:[0,1]};
+  const read = (args,scope={report}) => worksheetAIData(w,0,rect,{columns:[0,1],firstRow:2,lastRow:10,...args},scope);
+  assert.equal(read({firstRow:1}).rowCount,9);
+  assert.equal(read({}).rowCount,9);
+  for (const result of [read({},{report,selectedOnly:true}), read({},{report:{...report,sheet:'Other'}}),
+                         read({columns:[1,0]}), read({lastRow:9}),read({firstRow:3}),read({lastRow:11})]) {
+    assert.match(result.selectionError,/rows 4 to 6/);
+  }
+});
+test('row selections, data in row one, heading-only ranges and gaps never add observations', () => {
+  const w=book(), s=w.sheets[0].store;
+  s.apply([[0,3,''],[1,3,'']]);
+  const scoped = (sel,opts) => worksheetAIData(w,0,sel,opts,{selectedOnly:true});
+  const rows = {rows:[1,2,3,4,5]};
+  assert.deepEqual(scoped(rows,{columns:[0]}).columns[0].values,['312','242',null,'388','296']);
+  assert.match(scoped(rows,{columns:[0],lastRow:10}).selectionError,/rows 2 to 6/);
+  assert.match(scoped({rows:[1,2,5]},{columns:[0],firstRow:2,lastRow:6}).selectionError,/continuous/);
+  assert.match(scoped({multipleAreas:true},{columns:[0],firstRow:2,lastRow:6}).selectionError,/continuous/);
+  assert.match(scoped({range:{x:0,y:0,width:2,height:1}},{lastRow:10}).selectionError,/only headings/);
+  const mid = {range:{x:0,y:2,width:2,height:4}};
+  assert.match(scoped(mid,{firstRow:1}).selectionError,/rows 3 to 6/);
+  s.headerRow=false;
+  assert.match(scoped(rows,{columns:[0],firstRow:1}).selectionError,/rows 2 to 6/);
+  assert.equal(scoped({range:{x:0,y:14,width:1,height:1}},{columns:[0,1],firstRow:2,lastRow:10}).rowCount,9);
 });
 test('AI checks both ends against populated rows, preserves holes and never widens a bounded read', () => {
   const w = book(), s = w.sheets[0].store;

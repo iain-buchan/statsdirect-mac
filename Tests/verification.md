@@ -3352,3 +3352,16 @@ Branch `mac-next-worksheet-ai-complete-data`, from `3090a6e1` (main, `v1.1.23`),
 - Run on this tree on the release Mac: `./build.sh`; `./test.sh` (4304); the committed bundles rebuilt identical; the content import checks; and the suites `test-worksheet-ai` 553, `test-conversation-r` 47, `test-script-ai` 98, `test-report-ai` 82, `test-r-console-integration` 170, `test-help-pane` 239, `test-ai-sharing`, `test-learning-recovery` and `test-report-export` 102, all passing.
 - Not the same as Windows: the question before Open in R. Windows shows a message titled "Check the data rows" with Yes and No, No being the default. The Mac shows a sheet, "Open R code for only these rows?", with Cancel (the default) and Open subset in R. On both, nothing opens unless the user chooses to open the code with only the rows read.
 - Live ChatGPT replies are tried in the [signed-app walkthrough](signed-ai-walkthrough.md) before promotion: with nothing selected, and with A:B selected, the paired t test of PEFR Before and After must use all nine pairs (mean difference 56.111111, two-sided P 0.001156).
+
+## Worksheet AI Assist after 1.1.24 · 9 December 2026
+
+Base `d6538125`, Windows engine `v5.3.41`, Learning `learning-v1.1.15`. The signed 1.1.24 walkthrough found that a second read could replace the selected five PEFR pairs with all nine. The released grid returned five rows for the default read and nine for the explicit second request. The regression now forces that sequence even when a live assistant would stop after the first read.
+
+The grid checks the selected rows and columns before reading values, even when the question does not mention the selection. The native host captures the selection at Send and checks it again with each read. A refused read returns guidance to the provider and supplies no data, receipt entry or R input. Headings can still accompany the selected rows. A new question asking for all rows and an authorised report with its own exact source range are separate cases.
+
+| Example workbook, Parametric, Before minus After | Pairs | Mean | df | Two-sided P |
+| --- | ---: | ---: | ---: | ---: |
+| A2:B6 selected, then an unwanted A2:B10 request | 5 | 62.6 | 4 | 0.01921627 |
+| A2:B6 still selected, user explicitly asks for all nine | 9 | 56.111111 | 8 | 0.00115557 |
+
+Local Release build and bundle checks passed. The grid suite passed 194 tests, native grid selection 76, Worksheet AI 568, the focused worksheet and report run 61, Script AI 98 and Report AI 82. These suites overlap. The native fixture used a mock provider, the bundled public workbook, WebKit and real R 4.6.1. Both exported scripts ran unchanged. A separate calculation from paired differences agreed with R's paired t test. The live check for a future signed candidate is in [the signed-app walkthrough](signed-ai-walkthrough.md).

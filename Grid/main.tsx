@@ -368,7 +368,7 @@ function App() {
         names.length === workbook.sheets.length && names.every((name, index) => workbook.sheets[index].name === name),
       tutorInfo: () => tutorInfo(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current)),
       tutorData: (options: any = {}) => tutorData(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), options),
-      worksheetAIData: (options: any = {}) => worksheetAIData(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), options),
+      worksheetAIData: (options: any = {}, scope = {}) => worksheetAIData(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), options, scope),
       // The selection a method offer is made for, with the click fingerprint of the same moment (ai-selection.mjs).
       worksheetAISelection: () => worksheetAISelection(workbook, sheetIndex, selectionRef.current),
       // AI Assist's local view of the sheet: the selection as an A1 address and whether the workbook holds anything.

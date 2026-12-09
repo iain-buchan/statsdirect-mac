@@ -135,6 +135,8 @@ INTERVAL_SCALE = "My outcome is measured on an interval or ratio scale."
 INTERVAL_PAIRED_PROSE = "I measured the same people before and after treatment. Which test fits?"
 INTERVAL_UNKNOWN_GOAL = "What statistical method should I use for this measurement?"
 ORDINARY_TYPED_ANSWERS = ("yes", "no", "Yes please.", "yes please", "Yes. Please", "Y", "yes!")
+PEFR_SELECTED = "Give me R code for the paired t test of PEFR Before and PEFR After using only the rows I have selected."
+PEFR_ALL = "Use all nine pairs for the paired t test of PEFR Before and PEFR After."
 # The questions the driver sends with a workbook shared. Any other question must arrive without the workbook: the scope the
 # app declares in its instructions is checked against this list, which the app cannot influence.
 SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CLARIFY_A", "READ_STOP_A", "READ_TEXT_STOP_A",
@@ -142,7 +144,7 @@ SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CL
           "DESIGN_A", "PAIRED_A", "INDEPENDENT_A", "CLARIFY_THEN_CARD_A", "HOLD_CARD_A", "STOP_CARD_A", "AFTER_CARD_A", "NO_CARD_A",
           "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED",
           "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_E0_NO_SELECTION", "REPORT_AUTO_EXAMPLE",
-          "PEFR_PREVIEW", "PEFR_RETRY", "PEFR_SELECTED", "PEFR_COLUMNS", "PEFR_OLD_BINDING",
+          "PEFR_PREVIEW", "PEFR_RETRY", PEFR_SELECTED, PEFR_ALL, "PEFR_COLUMNS", "PEFR_OLD_BINDING",
           "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "REPORT_AFTER_READ_RESUME", "REPORT_PAIRED_R",
           "REPORT_HEADING_ONLY_R", "REPORT_NOTES_WORKSHEET", BAYESIAN_ALTERNATIVE, BAYESIAN_OVERRIDE, BAYESIAN_STANDALONE, BAYESIAN_LEGACY,
           NOMINAL_SCALE, ASSOCIATION_GOAL, METHOD_SELECTION_RESTART, PAIRED_CATEGORIES, INTERPRET_PAIRED) + ORDINARY_TYPED_ANSWERS
@@ -293,6 +295,13 @@ def finish(thread, text):
     event("item/agentMessage/delta", thread, itemId="answer", delta=text)
     event("item/completed", thread, item={"id": "answer", "type": "agentMessage", "text": text})
     event("turn/completed", thread, turn={"id": "turn", "status": "completed"})
+
+
+def pefr_reply(thread, slot, binding):
+    # Omit any prose warning. The app must still disclose a partial input.
+    finish(thread, f"Check {slot} finished.\n\n~~~r\n"
+           + f'pefr <- .statsdirect_data[[{json.dumps(binding)}]]\n'
+           + 'print(t.test(pefr[["column_0"]], pefr[["column_1"]], paired = TRUE))\n~~~')
 
 
 def call(thread, stage, name, args, slot, call_id=None):
@@ -529,18 +538,31 @@ abline(h = agreement, lty = 2)
             assert doc["title"] == "test.xlsx" and doc["worksheet"]["activeSheet"] == 0, doc
             sheet = doc["worksheet"]["sheets"][0]
             args = {"documentId": doc["documentId"]}
-            if slot in ("PEFR_SELECTED", "PEFR_COLUMNS"):
+            if slot in ("PEFR_SELECTED", "PEFR_ALL", "PEFR_COLUMNS"):
                 assert sheet["selection"] == [0, 1], sheet
-                assert bool(sheet.get("range")) == (slot == "PEFR_SELECTED"), sheet
+                if slot == "PEFR_COLUMNS":
+                    assert not sheet.get("range"), sheet
+                else:
+                    assert sheet["range"] == {"first": 2, "last": 6}, sheet
+                if slot == "PEFR_ALL":
+                    args.update(columns=[0, 1], firstRow=2, lastRow=10)
             else:
                 assert not sheet.get("selection") and not sheet.get("range"), sheet
                 args.update({"columns": [0, 1], "firstRow": 2, "lastRow": 6})
             pefr_reads[thread] = {"documentId": doc["documentId"]}
             call(thread, "pefr-read", "statsdirect_read_data", args, slot)
+        elif stage == "pefr-wider":
+            # Signed 1.1.24 supplied all nine pairs on this second call, even though
+            # the question and the first tool result both identified the five rows.
+            assert not result["success"], "A2:B10 was delivered despite A2:B6 being selected"
+            problem = result["contentItems"][0]["text"]
+            assert "rows 2 to 6" in problem and "documentId" in problem, problem
+            assert "datasetId" not in problem and "391" not in problem, problem
+            pefr_reply(thread, slot, pefr_reads[thread]["selected"])
         elif stage in ("pefr-read", "pefr-full"):
             assert result["success"], result
             data = json.loads(result["contentItems"][0]["text"])
-            full = slot == "PEFR_COLUMNS" or stage == "pefr-full"
+            full = slot in ("PEFR_COLUMNS", "PEFR_ALL") or stage == "pefr-full"
             n = 9 if full else 5
             assert "selectedRows" not in data and data["complete"] is True, data
             assert data["rowCoverage"] == dict(firstDataRow=2, lastDataRow=10, hasEarlierRows=False,
@@ -551,17 +573,18 @@ abline(h = agreement, lty = 2)
                 "300 201 232 312 220 256 328 330 231".split()[:n]], data
             assert ("This snapshot covers only" in data["rCode"]) == (not full), data
             state = pefr_reads[thread]
-            if not full and slot in ("PEFR_RETRY", "PEFR_OLD_BINDING"):
+            if slot == "PEFR_SELECTED":
+                state["selected"] = data["datasetId"]
+                call(thread, "pefr-wider", "statsdirect_read_data",
+                     {"documentId": state["documentId"], "columns": [0, 1], "firstRow": 2, "lastRow": 10}, slot)
+            elif not full and slot in ("PEFR_RETRY", "PEFR_OLD_BINDING"):
                 # A second read never mutates the first snapshot. Exercise both possible references.
                 state["preview"] = data["datasetId"]
                 call(thread, "pefr-full", "statsdirect_read_data",
                      {"documentId": state["documentId"], "columns": [0, 1], "firstRow": 2, "lastRow": 10}, slot)
             else:
                 use = state["preview"] if slot == "PEFR_OLD_BINDING" else data["datasetId"]
-                # Intentionally omit any prose warning. The app must still disclose a partial input.
-                finish(thread, f"Check {slot} finished.\n\n~~~r\n"
-                       + f'pefr <- .statsdirect_data[[{json.dumps(use)}]]\n'
-                       + 'print(t.test(pefr[["column_0"]], pefr[["column_1"]], paired = TRUE))\n~~~')
+                pefr_reply(thread, slot, use)
         elif stage == "report-e0-overview":
             assert result["success"], result
             documents = json.loads(result["contentItems"][0]["text"])["documents"]
@@ -863,6 +886,7 @@ abline(h = agreement, lty = 2)
             "read the approved range again in this turn",
             "Before using worksheet values in a calculation or R code, check rowCoverage for the requested columns.",
             "Never substitute a preview for the intended data.",
+            "A selection is not a preview. Earlier or later rows in rowCoverage describe the columns, not the selection.",
             "State the rows used and, for paired data, the number of complete pairs.",
             "Do not refer to code as above or below.",
             "Refer to code in your reply only if you include a complete fenced R code block in that reply.",
@@ -1069,12 +1093,13 @@ abline(h = agreement, lty = 2)
             assert report_lines, "the allowed report's lines travel with the worksheet in front: " + first_line
             assert says(first_line, *REPORT_LINES), first_line
             finish(thread, "The report's lines came with the worksheet in front.")
-        elif question in ("PEFR_PREVIEW", "PEFR_RETRY", "PEFR_SELECTED", "PEFR_COLUMNS", "PEFR_OLD_BINDING"):
+        elif question in ("PEFR_PREVIEW", "PEFR_RETRY", PEFR_SELECTED, PEFR_ALL, "PEFR_COLUMNS", "PEFR_OLD_BINDING"):
             assert scopes[thread] == "workbook" and REPORT_TOOL not in threads[thread] and says(first_line, NOTE_DATA), prompt
             assert "This snapshot covers only" not in prompt and "checkSubset" not in prompt and "subsetNotice" not in prompt, prompt
             read_tool = next(t for t in params_tools[thread] if t["name"] == "statsdirect_read_data")
             assert "hasEarlierRows" in read_tool["description"] and "hasLaterRows" in read_tool["description"]
-            call(thread, "pefr-overview", "statsdirect_workspace", {}, question)
+            call(thread, "pefr-overview", "statsdirect_workspace", {},
+                 {PEFR_SELECTED: "PEFR_SELECTED", PEFR_ALL: "PEFR_ALL"}.get(question, question))
         elif question == "REPORT_E0_NO_SELECTION":
             assert scopes[thread] == "workbook" and REPORT_TOOL not in threads[thread] and no_report_lines, first_line
             assert says(first_line, NOTE_DATA), first_line

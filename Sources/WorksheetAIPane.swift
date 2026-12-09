@@ -1640,6 +1640,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             defer { finishRequest(token) }
             do {
                 try context.check()
+                if shared { try await context.prepareWorksheetRead(for: question) }
                 // The program's own lines are made as the question is sent, where Windows makes them: the displayed level
                 // of the limits of agreement is read from the allowed report's own results.
                 let questionNotes = shared ? await Self.questionNotes(reportInFront:reportInFront,chat:chat,viewer:viewer,

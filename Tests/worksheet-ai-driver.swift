@@ -1604,14 +1604,18 @@ extension WorksheetAIHarness {
             action()?.performClick(nil)
             try await wait("Partial-data decision stayed open") { viewer.window.attachedSheet == nil }
         }
-        for name in ["PEFR_PREVIEW", "PEFR_OLD_BINDING", "PEFR_RETRY", "PEFR_COLUMNS", "PEFR_SELECTED"] {
+        for name in ["PEFR_PREVIEW", "PEFR_OLD_BINDING", "PEFR_RETRY", "PEFR_COLUMNS", "PEFR_SELECTED", "PEFR_ALL"] {
             let subset = name == "PEFR_PREVIEW" || name == "PEFR_OLD_BINDING" || name == "PEFR_SELECTED"
             if name == "PEFR_COLUMNS" {
                 try await select(workbook, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
             } else if name == "PEFR_SELECTED" {
                 try await select(workbook, "selectCells({x:0,y:1,width:2,height:5})", "Selection: Parametric!A2:B6")
             }
-            pane.input.string = name
+            switch name {
+            case "PEFR_SELECTED": pane.input.string = "Give me R code for the paired t test of PEFR Before and PEFR After using only the rows I have selected."
+            case "PEFR_ALL": pane.input.string = "Use all nine pairs for the paired t test of PEFR Before and PEFR After."
+            default: pane.input.string = name
+            }
             pane.send()
             try await wait("PEFR coverage reply did not finish for " + name) {
                 guard !pane.isBusy else { return false }
@@ -1664,8 +1668,54 @@ extension WorksheetAIHarness {
             viewer.tabs.selectTabViewItem(workbook.item)
             try await wait("AI Assist lost the original worksheet") { viewer.active === workbook && pane.workbookID == workbook.id }
         }
+        try await checkSelectionScope(workbook)
         try await grid(workbook, "statsDirectGrid.clearSelection()")
         try await wait("The coverage fixture left a selection") { pane.selectionLabel.isHidden }
+    }
+
+    // A2:B6 is selected. Simulate a provider bypassing the default read, before it
+    // has any values. Every refusal must leave both the R input and receipt empty.
+    func checkSelectionScope(_ workbook: Document) async throws {
+        let wide: [String:Any] = ["documentId":workbook.id, "columns":[0,1], "firstRow":1, "lastRow":10]
+        func make(_ question: String) async throws -> ScriptAIContext {
+            let context = ScriptAIContext(viewer: viewer, script: nil, workbook: workbook, usesSessionConsent: false,
+                                          worksheetAssist: true, automaticExample: true) { true }
+            try await context.prepareWorksheetRead(for: question)
+            return context
+        }
+        func refused(_ context: ScriptAIContext, _ name: String, _ args: [String:Any],
+                     _ reason: String, _ what: String) async throws {
+            do { _ = try await context.call(name, args) }
+            catch let error as ChatGPTTutor.Failure {
+                try check(error.message.contains(reason) && context.rData.isEmpty && context.reads.isEmpty, what)
+                return
+            }
+            throw ChatGPTTutor.Failure(message: "Unexpectedly allowed: " + what)
+        }
+        for question in ["Compare PEFR before and after.", "Use all five pairs.", "Use all 5 pairs.",
+                         "Use all the selected pairs.", "Only these rows, not all nine pairs."] {
+            let scoped = try await make(question)
+            try await refused(scoped, "statsdirect_read_data", wide, "rows 2 to 6", "wider first request refused for " + question)
+        }
+        let scoped = try await make("Use only my selection.")
+        let neutral = try await make("Compare PEFR before and after.")
+        try await refused(neutral, "statsdirect_read_data", ["documentId":workbook.id, "columns":[2]], "selected cells",
+                          "a bounded selection also protects its columns without a selection keyword")
+        var spoof = wide
+        spoof["allRows"] = true
+        try await refused(scoped, "statsdirect_read_data", spoof, "does not allow", "a tool cannot grant itself all rows")
+        var headed = wide
+        headed["lastRow"] = 6
+        let five = try await scoped.call("statsdirect_read_data", headed)
+        try check(five["rowCount"] as? Int == 5 && five["firstRow"] as? Int == 2 && five["headingsOmitted"] != nil,
+                  "requesting headings with the selected five rows sends exactly five observations")
+        let full = try await make("Please use all rows.")
+        let nine = try await full.call("statsdirect_read_data", wide)
+        try check(nine["rowCount"] as? Int == 9, "an explicit full-data question can still read all nine pairs")
+        try await select(workbook, "selectCells({x:0,y:1,width:2,height:9})", "Selection: Parametric!A2:B10")
+        try await refused(scoped, "statsdirect_workspace", [:], "selection changed", "the metadata cannot silently adopt a changed selection")
+        try await refused(scoped, "statsdirect_read_data", ["documentId":workbook.id], "selection changed",
+                          "a changed selection cannot retarget the pending read or populate a binding")
     }
 
     /// A user-approved report can legitimately analyse fewer than all rows. Exercise
@@ -1709,6 +1759,16 @@ extension WorksheetAIHarness {
         try check(dynamic["checkSubset"] == "true" && dynamic["rData"]?.contains(prior) == true &&
                   dynamic["rData"]?.contains(full) == true,
                   "a literal full read cannot hide another, ambiguous snapshot lookup")
+        // A smaller, unrelated selection underneath the report cannot defeat
+        // reproduction of the approved range, or authorise a larger one.
+        try await grid(workbook, "statsDirectGrid.selectCells({x:0,y:2,width:2,height:2})")
+        try await context.prepareWorksheetRead(for: "Reproduce the reported result.")
+        let allowed = try await read(6)
+        try check(reply(".statsdirect_data[['\(allowed)']]")["checkSubset"] == nil,
+                  "the exact approved report rows still work over an unrelated worksheet selection")
+        let beyond = try? await read(10)
+        try check(beyond == nil, "an approved five-row report cannot authorise a nine-row read")
+        try await grid(workbook, "statsDirectGrid.clearSelection()")
     }
 
     func reportResults(_ previous: Document, pairedROnly: Bool = false) async throws {
@@ -5506,8 +5566,9 @@ extension WorksheetAIHarness {
         button("Cancel")?.performClick(nil)
         try await wait("Cancel did not end the Wilcoxon offer") { pane.offer == nil }
 
-        // The question can be visible before the page replies with its first selection fingerprint.
-        let preparing = try await holdNext(cards, "aiSelectionFingerprint", milliseconds: 3000)
+        // Let the shared question freeze its selection at Send. Hold the next
+        // fingerprint, the one the clarification card is still waiting for.
+        let preparing = try await holdNext(cards, "aiSelectionFingerprint", milliseconds: 3000, skipping: 1)
         pane.input.string = "CLARIFY_THEN_CARD_A"
         pane.send()
         try await wait("The clarifying question did not appear while its selection was being checked") {
@@ -5544,12 +5605,12 @@ extension WorksheetAIHarness {
     /// delay, and records when it took it and when it answered by this Mac's clock (statsDirectHeld). It assigns statsDirectGrid
     /// again as it draws, so the delay is put on whatever it assigns until the call has been taken; releaseHold takes it off a page
     /// that was never asked.
-    func holdNext(_ doc: Document, _ method: String, milliseconds: Int = 1500) async throws -> WorksheetAIHeldCall {
+    func holdNext(_ doc: Document, _ method: String, milliseconds: Int = 1500, skipping: Int = 0) async throws -> WorksheetAIHeldCall {
         let held = WorksheetAIHeldCall(), controller = doc.web.configuration.userContentController
         controller.removeScriptMessageHandler(forName: "statsDirectHeldCall")
         controller.add(held, name: "statsDirectHeldCall")
         _ = try await doc.web.callAsyncJavaScript("""
-            let current = window.statsDirectGrid, pending = true;
+            let current = window.statsDirectGrid, pending = true, remaining = skip;
             window.statsDirectHeld = null;
             const release = () => {
               pending = false;
@@ -5560,7 +5621,7 @@ extension WorksheetAIHarness {
               if (!grid || !pending || typeof grid[method] !== 'function') return grid;
               const original = grid[method];
               grid[method] = function (...args) {
-                if (pending) {
+                if (pending && remaining-- === 0) {
                   const start = Date.now();
                   release();
                   window.webkit?.messageHandlers?.statsDirectHeldCall?.postMessage(method);
@@ -5575,7 +5636,7 @@ extension WorksheetAIHarness {
               get: () => current, set: grid => { current = hold(grid); }});
             current = hold(current);
             return true;
-            """, arguments: ["method": method, "delay": milliseconds], in: nil, contentWorld: .page)
+            """, arguments: ["method": method, "delay": milliseconds, "skip": skipping], in: nil, contentWorld: .page)
         return held
     }
 

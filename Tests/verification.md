@@ -3319,3 +3319,20 @@ Branch `mac-1.1.23-method-guide`, from `896a0de8` (main, `v1.1.22`), on Iain's w
 - Run on this tree on the release Mac: `./build.sh`; `./test.sh`; the committed bundles rebuilt identical; the content import checks; and the suites `test-help-pane` 239, `test-ai-sharing`, `test-script-ai` 98, `test-report-ai` 82, `test-worksheet-ai` 534, `test-conversation-r` 47, `test-learning-recovery`, `test-report-export` 102 and `test-r-console-integration` 170, all passing. The hosted run on `37c05b9a`, before the pin, passed (run 48187303952).
 - Not the same as Windows: the Mac's script instructions do not describe Run in this R session and Run all blocks as Windows' do. After the investigation is answered in a way that settles the design, the Mac stops listing design as unsure where Windows still lists it; both answer `already_answered` first, so nothing differs for the user.
 - Tried with live ChatGPT before the alignment (Codex's topic, 8 December); the aligned build is tried in the signed walkthrough.
+
+## Worksheet AI Assist after 1.1.23 — local candidate, 9 December 2026
+
+Based on `3090a6e1` with the same Windows v5.3.40 engine and Learning v1.1.15. The signed 1.1.23 walkthrough found that a reply could use the first five of the nine PEFR pairs without mentioning the other four. In the Example workbook the same paired t test gives different results.
+
+| Parametric rows, Before minus After | Complete pairs | Mean | Two-sided P |
+| --- | ---: | ---: | ---: |
+| A2:B6 | 5 | 62.6 | 0.019216 |
+| A2:B10 | 9 | 56.111111 | 0.001156 |
+
+The grid reports coverage for the requested columns without reading more values into the reply. AI Assist checks the worksheet snapshots used in the completed R blocks. It lists all delivered reads in Data used, including discovery reads. A subset is labelled above the folded code and in the exported script. An unverified partial binding requires confirmation before Open in R, with Cancel selected by default. An exact user selection or the recorded rows and ordered columns of the approved report in front need no second confirmation. A dynamic lookup retains all candidate snapshots and warnings. Independent code with no binding keeps the scope label without a dialog.
+
+- The Release build, packaged content checks and offline bundle comparison passed. The grid passed 191 tests and Learning passed 60. The worksheet R examples passed 102 cases with 326 checks and 105 R runs. The measurement check passed 123 checks.
+- The native Release Worksheet AI suite passed 553 checks, including consent, failed and stopped reads, and both new instructions. The focused run passed 45 checks. It used a local provider fixture with the bundled Example, the real grid and WebKit, and executed the exported code in R. It covered a preview used after a full read, a corrected full read, whole columns, selected rows, mismatched and matching report ranges, ambiguous access, comments and strings, and cancelling or accepting a subset.
+- The native Script AI (98), Report AI (82) and interactive console (170) checks passed. They verified folded controls, Run all blocks, preservation of the editor and current R workspace, and copying a completed block without running a stopped reply. The consent, tutor protocol and 46 conversation R checks also passed.
+- The Windows session independently passed 2,341 native checks on `4cbfc7e4` and four real R replays. The public Mac 1.1.23 release notes now describe the signed-out behaviour without the historical comparison with Windows. In Windows v5.3.40 the corresponding card retains the question and draft as well (`tests/Learning/WorksheetUnsure.cs`).
+- The fixture checked the instruction to mention R code only if a complete block is supplied. Live model wording and the next Developer ID signed package remain to be checked in the [signed-app walkthrough](signed-ai-walkthrough.md).

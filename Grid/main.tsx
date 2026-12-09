@@ -13,7 +13,7 @@ import {findCell} from './find.mjs';
 import { columnName, MAX_ROWS, MAX_COLS } from './store.mjs';
 import { rDataTables } from './r-data.mjs';
 import { csvWorkbook } from './csv.mjs';
-import { tutorInfo, tutorData } from './tutor-data.mjs';
+import { tutorInfo, tutorData, worksheetAIData } from './tutor-data.mjs';
 import { aiWorksheetState, selectionAddress, selectionFingerprint, headingCells, worksheetAISelection } from './ai-selection.mjs';
 import { measurementColumns, measurementTransfer } from './measurement-columns.mjs';
 import { decodeSnapshot, encodeSnapshot } from './snapshot.mjs';
@@ -368,6 +368,7 @@ function App() {
         names.length === workbook.sheets.length && names.every((name, index) => workbook.sheets[index].name === name),
       tutorInfo: () => tutorInfo(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current)),
       tutorData: (options: any = {}) => tutorData(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), options),
+      worksheetAIData: (options: any = {}) => worksheetAIData(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), options),
       // The selection a method offer is made for, with the click fingerprint of the same moment (ai-selection.mjs).
       worksheetAISelection: () => worksheetAISelection(workbook, sheetIndex, selectionRef.current),
       // AI Assist's local view of the sheet: the selection as an A1 address and whether the workbook holds anything.

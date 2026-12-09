@@ -20005,6 +20005,14 @@ Please report this to https://github.com/markedjs/marked.`;
       }
       disclosure.append(actions);
     }
+    if (row.subsetNotice) {
+      const note = document.createElement("p");
+      note.className = "worksheet-subset";
+      const label = document.createElement("strong");
+      label.textContent = row.subsetNotice;
+      note.append(label);
+      body.append(note);
+    }
     body.append(disclosure);
   }
   function receipt(row, opened) {

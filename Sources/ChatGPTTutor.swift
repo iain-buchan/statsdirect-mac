@@ -66,9 +66,18 @@ enum AIQuestionNotes {
         "For this result: the displayed confidence interval for the mean difference is at \(percent.stringValue)%. If you provide R code for a Bayesian alternative to this result, set bayesian_level <- \(percent.multiplying(byPowerOf10:-2).stringValue) unless the user asks for another level. This note does not ask for R code."
     }
 
+    /// Local evidence only. A subset copied from an approved analysis must match its
+    /// ordered columns and every row, after removing any heading in the run record.
+    struct RecordedRange: Equatable {
+        let sheet: String
+        let columns: [Int]   // zero-based, as in statsdirect_read_data
+        let first, last: Int
+    }
+
     /// Use only the pointer frames of a report's run record, and only when they all name one sheet of the approved
     /// workbook. The file path is checked locally and no file name, path, heading or value from the record is returned.
-    static func dataSource(record: String?, workbookPath: String, sheetNames: [String]) -> String? {
+    static func dataSource(record: String?, workbookPath: String, sheetNames: [String],
+                           recordedRange: ((RecordedRange) -> Void)? = nil) -> String? {
         guard workbookPath.hasPrefix("/"), let record,
               let object = try? JSONSerialization.jsonObject(with:Data(record.utf8)) as? [String:Any],
               let inputs = object["inputs"] as? [[String:Any]] else { return nil }
@@ -124,6 +133,10 @@ enum AIQuestionNotes {
         }
         guard let first = columns.first else { return nil }
         let sameRows = columns.allSatisfy { $0.first == first.first && $0.last == first.last }
+        if sameRows {
+            recordedRange?(RecordedRange(sheet: sheet, columns: columns.map { $0.column - 1 },
+                                         first: first.first, last: first.last))
+        }
         let place = sameRows
             ? (columns.count == 1 ? "column " : "columns ") + list(columns.map { letter($0.column) }) + ", " + rowLabel(first.first,first.last)
             : list(columns.map { "column \(letter($0.column)) (\(rowLabel($0.first,$0.last)))" })
@@ -219,6 +232,14 @@ enum AIQuestionNotes {
             if !notes.isEmpty || !result.operation.isEmpty { return (notes,index) }
         }
         return ([],nil)
+    }
+
+    /// Use the same R lexer when locating worksheet lookups. A commented-out
+    /// access or an example inside a string must not decide which inputs to export.
+    static func rTokens(_ source: String) -> [String] {
+        let text = source as NSString
+        return rToken.matches(in:source, range:NSRange(location:0, length:text.length))
+            .map { text.substring(with:$0.range) }.filter { !$0.hasPrefix("#") }
     }
 
     // R strings and backtick-quoted names are single tokens. Include raw strings so their embedded

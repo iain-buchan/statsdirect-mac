@@ -62,6 +62,15 @@ function groupRCode(body, row, state, expanded) {
   }
   disclosure.append(actions);
  }
+ // Host-generated row coverage stays visible even while code and Data used are folded.
+ if(row.subsetNotice){
+  const note=document.createElement('p');
+  note.className='worksheet-subset';
+  const label=document.createElement('strong');
+  label.textContent=row.subsetNotice;
+  note.append(label);
+  body.append(note);
+ }
  body.append(disclosure);
 }
 // AI Assist's local receipt under a reply: the ranges its bounded reads used. It is built

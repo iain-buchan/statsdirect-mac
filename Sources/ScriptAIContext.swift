@@ -60,6 +60,8 @@ struct WorksheetAIRead: Codable, Equatable {
     private let reportResultID: String?
     private let worksheetReport: Document?
     private let worksheetReportRevision: Int?
+    /// Supplied only by the source note of this question's approved foreground report.
+    var reportRange: AIQuestionNotes.RecordedRange?
     /// Whether the user has said in this conversation that AI Assist may read this report. When they have not, the pane
     /// is told to ask them (it ends the turn and shows StatsDirect's own question), and nothing of the report is read.
     private let worksheetReportAllowed: ((Document) -> Bool)?
@@ -71,8 +73,18 @@ struct WorksheetAIRead: Codable, Equatable {
     private let automaticExample: Bool
     /// The bounded reads whose results ChatGPTTutor sent for this question, in order and without repeats (worksheetAssist only).
     private(set) var reads: [WorksheetAIRead] = []
-    /// Reads made but not yet reported sent, by datasetId: their R data and receipt join the reply only in delivered(_:_:).
-    private var pendingReads: [String:(code: String, receipt: WorksheetAIRead?)] = [:]
+    /// Keep each binding with its own scope. A discovery read and the subsequent full read
+    /// can have the same column names and different values, even within a single turn.
+    private struct WorksheetInput {
+        let id: String
+        let code: String
+        let receipt: WorksheetAIRead?
+        let subset: String?
+        let selected: Bool
+        let matchesReport: Bool
+    }
+    private var pendingReads: [String:WorksheetInput] = [:]
+    private var deliveredInputs: [WorksheetInput] = []
     private let active: () -> Bool
     init(viewer: Viewer, script: Document?, workbook: Document?, report: Document? = nil, reportResultID: String? = nil,
          usesSessionConsent: Bool = true, worksheetAssist: Bool = false, automaticExample: Bool = false,
@@ -127,7 +139,7 @@ struct WorksheetAIRead: Codable, Equatable {
             case "statsdirect_workspace": tool["description"]="List only documents approved for this question, with worksheet headings and selections. No unapproved documents are exposed."
             case "statsdirect_read_document": tool["description"]="Read the approved, fixed report or script/output snapshot. Returns explicit bounds and truncation. Does not read other documents, run R or alter content."
             case "statsdirect_read_data" where worksheetAssist:
-                tool["description"]="Read cells from the approved workbook. For its current selection, pass only the documentId returned by statsdirect_workspace. To override the selection, use numeric sheetIndex and column indexes from that tool (0-based) and 1-based worksheet rows. Start with firstDataRow to read data below headings. If a request includes row 1 and it holds column names, that row supplies titles and is excluded from values. Values preserve missing cells and their original text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. At most 32 columns and 4,000 cells per read; never silently sampled. For R code, use the fixed .statsdirect_data bindings in the returned rCode. StatsDirect shows the user the ranges each reply read. No engine execution is available."
+                tool["description"]="Read cells from the approved workbook. For its current selection, pass only the documentId returned by statsdirect_workspace. To override the selection, use numeric sheetIndex and column indexes from that tool (0-based) and 1-based worksheet rows. Start with firstDataRow to read data below headings. If a request includes row 1 and it holds column names, that row supplies titles and is excluded from values. Values preserve missing cells and their original text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. At most 32 columns and 4,000 cells per read; never silently sampled. complete describes the requested range only. Check rowCoverage.firstDataRow, lastDataRow, hasEarlierRows and hasLaterRows for those columns. Read all intended rows before using them for analysis. For R code, use the fixed .statsdirect_data bindings in the returned rCode. StatsDirect shows the user the ranges each reply read. No engine execution is available."
             case "statsdirect_read_data": tool["description"]="Read cells from the approved workbook. Defaults to its selected or used range. Rows are 1-based worksheet numbers; columns and sheetIndex are 0-based. Values preserve missing cells and their original text. Rows at the end of the request that are blank in every requested column are left out and named in blankRowsOmitted. At most 32 columns and 4,000 cells per read; never silently sampled. No engine execution is available."
             default: break
             }
@@ -298,20 +310,28 @@ struct WorksheetAIRead: Codable, Equatable {
             // agrees with the cells read. Only `data` is returned to the provider; `used` stays here.
             let evaluated=try await viewer.learningJavaScript(workbook,"""
                 (() => { const grid = window.statsDirectGrid; \(exampleReadGuard)
-                  const data = grid.tutorData(\(json)), sheet = grid.tutorInfo().sheets[data.sheetIndex];
-                  return {data, used: {firstDataRow: sheet.firstDataRow, lastDataRow: sheet.lastDataRow, columnCount: sheet.columnCount, columns: sheet.columns.map(c => c.index)},
+                  const {selectedRows, ...data} = grid.worksheetAIData(\(json)), sheet = grid.tutorInfo().sheets[data.sheetIndex];
+                  return {data, selectedRows, used: {firstDataRow: sheet.firstDataRow, lastDataRow: sheet.lastDataRow, columnCount: sheet.columnCount, columns: sheet.columns.map(c => c.index)},
                           headings: data.headerRow ? grid.aiHeadingCells(data.sheetIndex, data.columns.map(c => c.index)) : []}; })()
                 """)
             try check()
             guard var result=evaluated["data"] as? [String:Any] else { throw ChatGPTTutor.Failure(message:"The worksheet could not be read. Try again.") }
             let id=UUID().uuidString
             result["datasetId"]=id
-            let code=try ConversationRScript.dataset(result)
+            let subset = Self.subsetDescription(result)
+            let code = (subset.map { "# " + $0 + "\n" } ?? "") + (try ConversationRScript.dataset(result))
             result["rCode"]=code
             // Held until ChatGPTTutor reports the result sent (as Windows does, pull request 44): a result it refuses as
             // larger than 200,000 bytes, or holds back because Stop came first, adds neither R data nor a receipt line.
-            pendingReads[id]=(code, Self.receipt(result, used: evaluated["used"] as? [String:Any], headings: evaluated["headings"] as? [Int] ?? [],
-                                                 workbook: workbook.openedFileURL?.lastPathComponent ?? workbook.title))
+            let receipt = Self.receipt(result, used: evaluated["used"] as? [String:Any], headings: evaluated["headings"] as? [Int] ?? [],
+                                       workbook: workbook.openedFileURL?.lastPathComponent ?? workbook.title)
+            let matchesReport = reportRange.map { range in
+                result["sheet"] as? String == range.sheet && result["firstRow"] as? Int == range.first &&
+                result["lastRow"] as? Int == range.last &&
+                (result["columns"] as? [[String:Any]])?.compactMap { $0["index"] as? Int } == range.columns
+            } ?? false
+            pendingReads[id] = WorksheetInput(id: id, code: code, receipt: receipt, subset: subset,
+                                              selected: evaluated["selectedRows"] as? Bool == true, matchesReport: matchesReport)
             return result
         case "statsdirect_method_help":
             guard let operation=arguments["operation"] as? String, let path=viewer.analysisCatalog[operation]?["help"] as? String else { throw ChatGPTTutor.Failure(message:"Choose a documented StatsDirect method.") }
@@ -324,8 +344,68 @@ struct WorksheetAIRead: Codable, Equatable {
     /// anything else, an unknown dataset or a repeat report, changes nothing.
     func delivered(_ name: String, _ result: [String:Any]) {
         guard name=="statsdirect_read_data", let id=result["datasetId"] as? String, let read=pendingReads.removeValue(forKey:id) else { return }
+        deliveredInputs.append(read)
         rData += read.code + "\n"
         if let receipt=read.receipt, !reads.contains(receipt) { reads.append(receipt) }
+    }
+
+    /// Use generated coordinates only. Worksheet titles and cell text must never become R comments.
+    private static func subsetDescription(_ result: [String:Any]) -> String? {
+        guard let coverage = result["rowCoverage"] as? [String:Any],
+              coverage["hasEarlierRows"] as? Bool == true || coverage["hasLaterRows"] as? Bool == true,
+              let first = coverage["firstDataRow"] as? Int, let last = coverage["lastDataRow"] as? Int,
+              let top = result["firstRow"] as? Int, let bottom = result["lastRow"] as? Int,
+              let columns = result["columns"] as? [[String:Any]] else { return nil }
+        let ranges = WorksheetAIRead.ranges(columns: columns.compactMap { $0["index"] as? Int }, headingColumns: [],
+                                            firstRow: top, lastRow: bottom)
+        let bounds = first == last ? "row \(first)" : "rows \(first) to \(last)"
+        return "This snapshot covers only \(ranges.joined(separator: ", ")). Data in these columns span \(bounds)."
+    }
+
+    /// Narrow the exported snapshots only when *every* access uses a known, literal
+    /// binding. A second, dynamic lookup may still use an earlier preview. Data used
+    /// always lists all delivered reads, whether or not a script refers to them.
+    /// nil means a lookup is ambiguous. An empty set means no lookup.
+    private func referencedInputs(_ code: String) -> Set<String>? {
+        guard code.contains(".statsdirect_data") else { return [] }
+        let tokens = AIQuestionNotes.rTokens(code)
+        let known = Set(deliveredInputs.map(\.id))
+        var ids = Set<String>()
+        for (i, token) in tokens.enumerated() {
+            if token == "`.statsdirect_data`" || token == "\".statsdirect_data\"" || token == "'.statsdirect_data'" { return nil }
+            guard token == ".statsdirect_data" else { continue }
+            guard i + 5 < tokens.count, tokens[i+1] == "[", tokens[i+2] == "[",
+                  tokens[i+4] == "]", tokens[i+5] == "]" else { return nil }
+            let key = tokens[i+3]
+            guard let quote = key.first, quote == "\"" || quote == "'", key.last == quote else { return nil }
+            let id = String(key.dropFirst().dropLast())
+            guard known.contains(id) else { return nil }
+            ids.insert(id)
+        }
+        return ids
+    }
+
+    func attachWorksheetInputs(to row: inout [String:String]) {
+        guard !deliveredInputs.isEmpty else { return }
+        let code = ConversationRScript.blocks(row["text"] ?? "").map(\.code).joined(separator: "\n")
+        guard !code.isEmpty else { return }
+        let references = referencedInputs(code)
+        let inputs: [WorksheetInput]
+        if let references, !references.isEmpty {
+            inputs = deliveredInputs.filter { references.contains($0.id) }
+        } else { inputs = deliveredInputs }
+        row["rData"] = inputs.map(\.code).joined(separator: "\n")
+        var notices: [String] = []
+        for input in inputs {
+            guard let subset = input.subset else { continue }
+            if !notices.contains(subset) { notices.append(subset) }
+            let matchesVisibleReport = input.matchesReport && worksheetReport != nil &&
+                viewer.active === worksheetReport && worksheetReport?.reportRevision == worksheetReportRevision
+            // Keep the snapshot notice for self-contained examples too, but don't
+            // interrupt an independent calculation that never uses the binding.
+            if references?.isEmpty != true && !input.selected && !matchesVisibleReport { row["checkSubset"] = "true" }
+        }
+        if !notices.isEmpty { row["subsetNotice"] = notices.joined(separator: "\n") }
     }
     /// What a read sent, from the read's own result. With the header row on, each column's row-1 heading travelled as
     /// its title; a blank heading sends only the stand-in "Column X", not a cell. `headings` are the read columns whose

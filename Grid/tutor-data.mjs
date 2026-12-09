@@ -2,6 +2,7 @@ import {identifierHeading,identifierWarning} from './tutor-privacy.mjs';
 import {columnName} from './store.mjs';
 import {cellKind} from './workbook.mjs';
 import {worksheetSelection} from './operation-data.mjs';
+import {populatedBounds} from './worksheet-r.mjs';
 
 function extent(store) {
   return {lastRow:Math.max(store.headerRow?1:0,store.usedRows()),columns:store.usedColumns()};
@@ -18,6 +19,28 @@ export function tutorInfo(workbook,sheetIndex,selection={}) {
     const bounds=extent(sheet.store),selected=index===sheetIndex?selectionFor(sheet.store,selection):{};
     return {index,name:sheet.name,hidden:!!sheet.hidden,firstDataRow:sheet.store.headerRow?2:1,lastDataRow:bounds.lastRow,columnCount:bounds.columns.length,columns:bounds.columns.slice(0,128).map(c=>({index:c,letter:columnName(c),title:identifierHeading(sheet.store.columnTitle(c))?'[Withheld: possible identifier]':sheet.store.columnTitle(c),withheld:identifierHeading(sheet.store.columnTitle(c))})),columnsTruncated:bounds.columns.length>128,...selected};
   })};
+}
+// A successful, bounded read need not cover all observations. Determine that separately,
+// from sparse metadata of the authorised columns only. Never enlarge a provider request.
+export function worksheetAIData(workbook, sheetIndex, selection = {}, options = {}) {
+  const data = tutorData(workbook, sheetIndex, selection, options);
+  const store = workbook.sheets[data.sheetIndex].store;
+  const columns = data.columns.map(column => column.index);
+  const start = data.headerRow ? 1 : 0;
+  const bounds = populatedBounds(store, columns, start);
+  const first = bounds ? bounds.first + 1 : null, last = bounds ? bounds.last + 1 : null;
+  const selected = data.sheetIndex === sheetIndex ? selectionFor(store, selection) : {};
+  // An explicit provider request for five rows is not a five-row user selection. Compare
+  // the requested end before omission of trailing blank rows, and normalise a header.
+  const selectedRows = !!selected.range && !selected.noncontiguousRows &&
+    (!selected.selection.length || columns.every(c => selected.selection.includes(c))) &&
+    data.firstRow === Math.max(start + 1, selected.range.first) &&
+    (options.lastRow ?? selected.range.last) === selected.range.last;
+  const rowCoverage = {firstDataRow:first, lastDataRow:last,
+    hasEarlierRows:first !== null && first < data.firstRow,
+    hasLaterRows:last !== null && last > data.lastRow};
+  // selectedRows is local evidence for Open in R, not a field in the provider result.
+  return {...data, rowCoverage, selectedRows};
 }
 export function tutorData(workbook,sheetIndex,selection={},options={}) {
   const index=options.sheetIndex??sheetIndex;

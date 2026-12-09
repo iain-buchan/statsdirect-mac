@@ -1,10 +1,63 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
-import {tutorData,tutorInfo} from './tutor-data.mjs';
+import {tutorData,tutorInfo,worksheetAIData} from './tutor-data.mjs';
 const a=[312,242,340,388,296,254,391,402,290],b=[300,201,232,312,220,256,328,330,231];
 function book(){const w=new WorkbookStore();w.load({name:'test.xlsx',sheets:[{name:'PEFR',rows:1000,columns:32,headerRow:true,cells:[...["Before","After","Other"].map((text,col)=>({col,row:0,text,kind:'text'})),...[a,b,[99]].flatMap((values,col)=>values.map((v,row)=>({col,row:row+1,text:String(v),kind:'number'})))]},{name:'Hidden',hidden:true,rows:1,columns:1,cells:[]}]});return w;}
 test('selected PEFR columns contain exactly nine paired rows, no padded sheet area',()=>{const d=tutorData(book(),0,{columns:[0,1]});assert.equal(d.rowCount,9);assert.equal(d.firstRow,2);assert.equal(d.lastRow,10);assert.deepEqual(d.columns.map(c=>c.values),[a,b].map(v=>v.map(String)));assert.equal(d.complete,true);});
+test('AI distinguishes a five-row discovery read from nine PEFR pairs without sharing the extra cells', () => {
+  const w = book();
+  w.sheets[0].store.apply([[2, 298, 'Private unrelated value']]);
+  const short = {columns:[0,1], firstRow:1, lastRow:6};
+  const preview = worksheetAIData(w, 0, {}, short);
+  assert.deepEqual(preview.rowCoverage, {firstDataRow:2, lastDataRow:10, hasEarlierRows:false, hasLaterRows:true});
+  assert.equal(preview.selectedRows,false);
+  assert.equal(preview.rowCount, 5);
+  assert.deepEqual(preview.columns[0].values, a.slice(0,5).map(String));
+  assert.doesNotMatch(JSON.stringify(preview), /Private unrelated value|391/);
+  for (const read of [worksheetAIData(w,0,{}, {columns:[0,1]}),
+                       worksheetAIData(w,0,{columns:[0,1]}),
+                       worksheetAIData(w,0,{}, {...short,lastRow:299})]) {
+    assert.equal(read.rowCount, 9);
+    assert.deepEqual(read.rowCoverage, {firstDataRow:2, lastDataRow:10, hasEarlierRows:false, hasLaterRows:false});
+  }
+  assert.ok(!('rowCoverage' in tutorData(w,0,{},short)), 'other tutor clients keep their existing contract');
+});
+test('AI recognises the selected rows only for the exact selection, including header, sheet and columns', () => {
+  const w = book(), rectangle = {range:{x:0,y:0,width:2,height:6}};
+  const selected = worksheetAIData(w,0,rectangle);
+  assert.deepEqual(selected.rowCoverage, {firstDataRow:2, lastDataRow:10, hasEarlierRows:false, hasLaterRows:true});
+  assert.equal(selected.selectedRows,true);
+  assert.equal(worksheetAIData(w,0,rectangle,{firstRow:2,lastRow:6}).selectedRows, true);
+  assert.equal(worksheetAIData(w,0,rectangle,{lastRow:5}).selectedRows, false);
+  assert.equal(worksheetAIData(w,0,rectangle,{columns:[2]}).selectedRows, false);
+  assert.equal(worksheetAIData(w,0,{columns:[0,1]},{lastRow:6}).selectedRows, false);
+  assert.equal(worksheetAIData(w,0,{rows:[1,2,3,4,5]},{columns:[0,1]}).selectedRows, true);
+  assert.equal(worksheetAIData(w,1,rectangle,{sheetIndex:0, columns:[0,1], firstRow:2,lastRow:6}).selectedRows, false);
+  assert.equal(worksheetAIData(w,0,{multipleAreas:true},{columns:[0,1], firstRow:2,lastRow:6}).selectedRows, false);
+});
+test('AI checks both ends against populated rows, preserves holes and never widens a bounded read', () => {
+  const w = book(), s = w.sheets[0].store;
+  s.apply([[0,1,''],[1,1,''],[0,5,''],[1,5,'']]);
+  const data = worksheetAIData(w,0,{}, {columns:[1,0], firstRow:3,lastRow:10});
+  assert.deepEqual(data.rowCoverage, {firstDataRow:3,lastDataRow:10,hasEarlierRows:false,hasLaterRows:false});
+  assert.equal(data.columns[0].values[3],null);
+  assert.equal(worksheetAIData(w,0,{}, {columns:[0,1],firstRow:4}).rowCoverage.hasEarlierRows,true);
+  assert.deepEqual(worksheetAIData(w,0,{}, {columns:[0,1],firstRow:4,lastRow:6}).rowCoverage,
+    {firstDataRow:3,lastDataRow:10,hasEarlierRows:true,hasLaterRows:true});
+  assert.deepEqual(worksheetAIData(w,0,{}, {columns:[3],firstRow:2,lastRow:5}).rowCoverage,
+    {firstDataRow:null,lastDataRow:null,hasEarlierRows:false,hasLaterRows:false});
+  s.headerRow=false;
+  assert.equal(worksheetAIData(w,0,{}, {columns:[0],firstRow:2}).rowCoverage.firstDataRow,1);
+  s.rows=1048576;
+  s.apply([[0,1048575,'42']]);
+  assert.equal(worksheetAIData(w,0,{}, {columns:[0],lastRow:6}).rowCoverage.lastDataRow,1048576);
+  assert.throws(()=>worksheetAIData(w,0,{}, {columns:[0]}), /not been sampled/);
+  s.headerRow=true;
+  s.apply([[0,0,'Patient ID']]);
+  assert.throws(()=>worksheetAIData(w,0,{}, {columns:[0],lastRow:6}), /cannot be shared/);
+  assert.throws(()=>worksheetAIData(w,0,{}, {sheetIndex:1,columns:[0]}), /Show this worksheet/);
+});
 test('worksheet reads spanning configured headings return titles and only the nine paired values', () => {
   const w = book();
   const selected = {columns: [0, 1]};

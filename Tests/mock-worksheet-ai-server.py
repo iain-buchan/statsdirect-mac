@@ -12,6 +12,7 @@ assert root.name == "chatgpt-mock"
 assert "OPENAI_API_KEY" not in os.environ
 threads = {}
 scopes = {}
+pefr_reads = {}
 params_tools = {}
 pending = {}
 # The agreement level of the newest result in the report last read, as displayed. It is kept in this storage because each
@@ -141,6 +142,7 @@ SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CL
           "DESIGN_A", "PAIRED_A", "INDEPENDENT_A", "CLARIFY_THEN_CARD_A", "HOLD_CARD_A", "STOP_CARD_A", "AFTER_CARD_A", "NO_CARD_A",
           "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED",
           "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_E0_NO_SELECTION", "REPORT_AUTO_EXAMPLE",
+          "PEFR_PREVIEW", "PEFR_RETRY", "PEFR_SELECTED", "PEFR_COLUMNS", "PEFR_OLD_BINDING",
           "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "REPORT_AFTER_READ_RESUME", "REPORT_PAIRED_R",
           "REPORT_HEADING_ONLY_R", "REPORT_NOTES_WORKSHEET", BAYESIAN_ALTERNATIVE, BAYESIAN_OVERRIDE, BAYESIAN_STANDALONE, BAYESIAN_LEGACY,
           NOMINAL_SCALE, ASSOCIATION_GOAL, METHOD_SELECTION_RESTART, PAIRED_CATEGORIES, INTERPRET_PAIRED) + ORDINARY_TYPED_ANSWERS
@@ -521,6 +523,45 @@ abline(h = agreement, lty = 2)
             assert not result["success"], result
             assert "PRIVATE_" not in json.dumps(result), result
             finish(thread, "The report tool was not available.")
+        elif stage == "pefr-overview":
+            assert result["success"], result
+            doc, = json.loads(result["contentItems"][0]["text"])["documents"]
+            assert doc["title"] == "test.xlsx" and doc["worksheet"]["activeSheet"] == 0, doc
+            sheet = doc["worksheet"]["sheets"][0]
+            args = {"documentId": doc["documentId"]}
+            if slot in ("PEFR_SELECTED", "PEFR_COLUMNS"):
+                assert sheet["selection"] == [0, 1], sheet
+                assert bool(sheet.get("range")) == (slot == "PEFR_SELECTED"), sheet
+            else:
+                assert not sheet.get("selection") and not sheet.get("range"), sheet
+                args.update({"columns": [0, 1], "firstRow": 2, "lastRow": 6})
+            pefr_reads[thread] = {"documentId": doc["documentId"]}
+            call(thread, "pefr-read", "statsdirect_read_data", args, slot)
+        elif stage in ("pefr-read", "pefr-full"):
+            assert result["success"], result
+            data = json.loads(result["contentItems"][0]["text"])
+            full = slot == "PEFR_COLUMNS" or stage == "pefr-full"
+            n = 9 if full else 5
+            assert "selectedRows" not in data and data["complete"] is True, data
+            assert data["rowCoverage"] == dict(firstDataRow=2, lastDataRow=10, hasEarlierRows=False,
+                                               hasLaterRows=not full), data
+            assert data["firstRow"] == 2 and data["lastRow"] == n + 1, data
+            assert [c["values"] for c in data["columns"]] == [
+                "312 242 340 388 296 254 391 402 290".split()[:n],
+                "300 201 232 312 220 256 328 330 231".split()[:n]], data
+            assert ("This snapshot covers only" in data["rCode"]) == (not full), data
+            state = pefr_reads[thread]
+            if not full and slot in ("PEFR_RETRY", "PEFR_OLD_BINDING"):
+                # A second read never mutates the first snapshot. Exercise both possible references.
+                state["preview"] = data["datasetId"]
+                call(thread, "pefr-full", "statsdirect_read_data",
+                     {"documentId": state["documentId"], "columns": [0, 1], "firstRow": 2, "lastRow": 10}, slot)
+            else:
+                use = state["preview"] if slot == "PEFR_OLD_BINDING" else data["datasetId"]
+                # Intentionally omit any prose warning. The app must still disclose a partial input.
+                finish(thread, f"Check {slot} finished.\n\n~~~r\n"
+                       + f'pefr <- .statsdirect_data[[{json.dumps(use)}]]\n'
+                       + 'print(t.test(pefr[["column_0"]], pefr[["column_1"]], paired = TRUE))\n~~~')
         elif stage == "report-e0-overview":
             assert result["success"], result
             documents = json.loads(result["contentItems"][0]["text"])["documents"]
@@ -820,6 +861,11 @@ abline(h = agreement, lty = 2)
             "Use familiar base R where it gives the requested result.",
             "CRAN package only when a short solution with the packages supplied with R cannot give the requested result.",
             "read the approved range again in this turn",
+            "Before using worksheet values in a calculation or R code, check rowCoverage for the requested columns.",
+            "Never substitute a preview for the intended data.",
+            "State the rows used and, for paired data, the number of complete pairs.",
+            "Do not refer to code as above or below.",
+            "Refer to code in your reply only if you include a complete fenced R code block in that reply.",
             "The report can describe the method; reading it does not supply the raw data.",
             "worksheet sharing is already approved. Use the tools without asking for workbook confirmation again.",
             "Leave markers and method-selection prompts out of result interpretations and R alternatives.",
@@ -1023,6 +1069,12 @@ abline(h = agreement, lty = 2)
             assert report_lines, "the allowed report's lines travel with the worksheet in front: " + first_line
             assert says(first_line, *REPORT_LINES), first_line
             finish(thread, "The report's lines came with the worksheet in front.")
+        elif question in ("PEFR_PREVIEW", "PEFR_RETRY", "PEFR_SELECTED", "PEFR_COLUMNS", "PEFR_OLD_BINDING"):
+            assert scopes[thread] == "workbook" and REPORT_TOOL not in threads[thread] and says(first_line, NOTE_DATA), prompt
+            assert "This snapshot covers only" not in prompt and "checkSubset" not in prompt and "subsetNotice" not in prompt, prompt
+            read_tool = next(t for t in params_tools[thread] if t["name"] == "statsdirect_read_data")
+            assert "hasEarlierRows" in read_tool["description"] and "hasLaterRows" in read_tool["description"]
+            call(thread, "pefr-overview", "statsdirect_workspace", {}, question)
         elif question == "REPORT_E0_NO_SELECTION":
             assert scopes[thread] == "workbook" and REPORT_TOOL not in threads[thread] and no_report_lines, first_line
             assert says(first_line, NOTE_DATA), first_line

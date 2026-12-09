@@ -1604,6 +1604,32 @@ extension WorksheetAIHarness {
             action()?.performClick(nil)
             try await wait("Partial-data decision stayed open") { viewer.window.attachedSheet == nil }
         }
+        /// Return or Escape as a person presses it on the question: posted to the app's queue, so the app's own key handling
+        /// (the default button and the Escape monitor) meets it. Cancel must be the highlighted default and take both keys.
+        func declineByKey(_ code: UInt16, _ key: String, _ label: String) async throws {
+            try await wait("Missing partial-data decision before " + label) { viewer.window.attachedSheet != nil }
+            guard let sheet = viewer.window.attachedSheet, let content = sheet.contentView else { return }
+            let buttons = views(NSButton.self, in: content)
+            let cancel = buttons.first { $0.title == "Cancel" }
+            let open = buttons.first { $0.title == "Open subset in R" }
+            try check(cancel?.keyEquivalent == "\r" && open?.keyEquivalent == "",
+                      "Cancel is the highlighted default of the partial-data decision; Open subset in R has no key")
+            let documents = viewer.documents.count
+            viewer.window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            try await wait("The partial-data decision did not become key before " + label) { sheet.isKeyWindow }
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: sheet.windowNumber, context: nil, characters: key,
+                                                charactersIgnoringModifiers: key, isARepeat: false, keyCode: code) {
+                    NSApp.postEvent(event, atStart: false)
+                }
+            }
+            try await wait(label + " left the partial-data decision open") { viewer.window.attachedSheet == nil }
+            try await Task.sleep(for: .milliseconds(300))
+            try check(viewer.active === workbook && viewer.documents.count == documents,
+                      label + " cancels the partial-data decision: the workbook stays in front and nothing opens or runs")
+        }
         for name in ["PEFR_PREVIEW", "PEFR_OLD_BINDING", "PEFR_RETRY", "PEFR_COLUMNS", "PEFR_SELECTED", "PEFR_ALL"] {
             let subset = name == "PEFR_PREVIEW" || name == "PEFR_OLD_BINDING" || name == "PEFR_SELECTED"
             if name == "PEFR_COLUMNS" {
@@ -1636,6 +1662,12 @@ extension WorksheetAIHarness {
                       name + " exposes the bound rows with the code folded and retains all delivered reads")
             try await clickOpen()
             if name == "PEFR_OLD_BINDING" || name == "PEFR_PREVIEW" {
+                if name == "PEFR_OLD_BINDING" {
+                    try await declineByKey(36, "\r", "Return")
+                    try await clickOpen()
+                    try await declineByKey(53, "\u{1b}", "Escape")
+                    try await clickOpen()
+                }
                 try await choose("Cancel")
                 try check(viewer.active === workbook, name + " Cancel keeps the workbook in front")
                 if name == "PEFR_OLD_BINDING" { continue }

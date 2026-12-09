@@ -2774,13 +2774,32 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 let alert = NSAlert()
                 alert.messageText = "Open R code for only these rows?"
                 alert.informativeText = notice + "\n\nTo use all observations, cancel and ask for the full columns."
-                alert.addButton(withTitle: "Cancel")
-                alert.addButton(withTitle: "Open subset in R")
+                let escape = Self.cancelByDefault(alert)
                 alert.beginSheetModal(for: viewer.window) { response in
+                    if let escape { NSEvent.removeMonitor(escape) }
                     if response == .alertSecondButtonReturn { open() }
                 }
             } else { open() }
         } catch { showNotice(error.localizedDescription) }
+    }
+
+    /// Adds Cancel and Open subset in R to the rows question and makes Cancel the highlighted default, as Windows' No is.
+    /// NSAlert gives a button titled Cancel the Escape key in place of Return, so Cancel takes Return here and a key monitor
+    /// keeps Escape. It takes only Escape in this alert's own window while that window is a sheet. The caller removes the
+    /// returned monitor when the sheet ends.
+    static func cancelByDefault(_ alert: NSAlert) -> Any? {
+        let cancel = alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Open subset in R").keyEquivalent = ""
+        cancel.keyEquivalent = "\r"
+        let window = alert.window
+        return NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak window, weak cancel] event in
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard event.keyCode == 53, let window, event.window === window, window.sheetParent != nil, let cancel else { return false }
+                cancel.performClick(nil)
+                return true
+            }
+            return handled ? nil : event
+        }
     }
 
     private func copyReply(_ generation: String, _ messageID: String, _ shown: String) -> Bool {

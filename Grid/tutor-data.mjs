@@ -20,16 +20,51 @@ export function tutorInfo(workbook,sheetIndex,selection={}) {
     return {index,name:sheet.name,hidden:!!sheet.hidden,firstDataRow:sheet.store.headerRow?2:1,lastDataRow:bounds.lastRow,columnCount:bounds.columns.length,columns:bounds.columns.slice(0,128).map(c=>({index:c,letter:columnName(c),title:identifierHeading(sheet.store.columnTitle(c))?'[Withheld: possible identifier]':sheet.store.columnTitle(c),withheld:identifierHeading(sheet.store.columnTitle(c))})),columnsTruncated:bounds.columns.length>128,...selected};
   })};
 }
+// The host supplies the scope from the user's question, separately from the model's
+// arguments. Check the requested coordinates *before* collecting any values, including
+// on a second read. A literal request for a preview is never widened to the selection.
+function selectionProblem(workbook, sheetIndex, selected, options, scope) {
+  if (selected.multipleAreas || selected.noncontiguousRows)
+    return scope.selectedOnly ? 'Ask the user to select one continuous range. Do not fill gaps between selected areas.' : null;
+  const range = selected.range;
+  if (!range || (range.first === range.last && selected.selection.length === 1)) return null;
+  const sheet = workbook.sheets[sheetIndex];
+  const first = Math.max(range.first, sheet.store.headerRow ? 2 : 1);
+  const index = options.sheetIndex ?? sheetIndex;
+  const columns = options.columns ?? selected.selection;
+  const top = options.firstRow ?? range.first, bottom = options.lastRow ?? range.last;
+  const dataTop = top === 1 && workbook.sheets[index]?.store?.headerRow ? 2 : top;
+  const report = scope.report;
+  // The one independently authorised source is the exact ordered input of the
+  // report being reproduced. Its existence never overrides a selection request.
+  if (!scope.selectedOnly && report && workbook.sheets[index]?.name === report.sheet &&
+      options.firstRow != null && dataTop === report.first && options.lastRow === report.last &&
+      Array.isArray(options.columns) && columns.length === report.columns.length &&
+      columns.every((c, i) => c === report.columns[i])) return null;
+  const matchesCount = scope.requestedCount > range.last - first + 1 && bottom - dataTop + 1 === scope.requestedCount;
+  const allowMoreRows = !scope.selectedOnly && (scope.allRows || matchesCount);
+  if (!allowMoreRows && first > range.last) return 'The selection contains only headings. Ask the user to select data rows.';
+  const insideColumns = !selected.selection.length ||
+    (Array.isArray(columns) && columns.length <= 32 && columns.every(c => selected.selection.includes(c)));
+  if (index !== sheetIndex || !insideColumns || (!allowMoreRows && (dataTop < first || bottom > range.last))) {
+    return `The selection covers rows ${first} to ${range.last}. Use only the selected cells. Pass just documentId to read the selection, or request a smaller range inside it. Do not include other rows from rowCoverage.`;
+  }
+  return null;
+}
+
 // A successful, bounded read need not cover all observations. Determine that separately,
 // from sparse metadata of the authorised columns only. Never enlarge a provider request.
-export function worksheetAIData(workbook, sheetIndex, selection = {}, options = {}) {
+export function worksheetAIData(workbook, sheetIndex, selection = {}, options = {}, scope = {}) {
+  const current = selectionFor(workbook.sheets[sheetIndex].store, selection);
+  const problem = selectionProblem(workbook, sheetIndex, current, options, scope);
+  if (problem) return {selectionError:problem};
   const data = tutorData(workbook, sheetIndex, selection, options);
   const store = workbook.sheets[data.sheetIndex].store;
   const columns = data.columns.map(column => column.index);
   const start = data.headerRow ? 1 : 0;
   const bounds = populatedBounds(store, columns, start);
   const first = bounds ? bounds.first + 1 : null, last = bounds ? bounds.last + 1 : null;
-  const selected = data.sheetIndex === sheetIndex ? selectionFor(store, selection) : {};
+  const selected = data.sheetIndex === sheetIndex ? current : {};
   // An explicit provider request for five rows is not a five-row user selection. Compare
   // the requested end before omission of trailing blank rows, and normalise a header.
   const selectedRows = !!selected.range && !selected.noncontiguousRows &&

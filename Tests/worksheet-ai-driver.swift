@@ -2865,7 +2865,87 @@ extension WorksheetAIHarness {
         try await clickInlineClarification("worksheet-ai-choice-nominal", dimension: "scale")
         try await verify("How is the other variable measured?", marker: "association-progress-checked")
         try check(true, "a fresh conversation can set a new goal and ask specifically about the other variable")
+        try await unsureMethodGuide()
         try await intervalAnswerRouting(example)
+    }
+
+    private func unsureMethodGuide() async throws {
+        let description = "I measured pain before and after treatment in the same patients."
+        for signedIn in [false, true] {
+            try newConversation()
+            if !signedIn { viewer.chatGPTTutor.shutdown() }
+            let quiet = dataTraffic()
+            pane.input.string = description
+            try await clickInlineClarification("worksheet-ai-help-choose")
+            try await wait("The investigation card did not settle") {
+                pane.clarification?.card.dimension == "goal" && pane.guidanceFingerprint != nil
+            }
+            let originalToken = pane.guidanceToken
+            try await clickInlineClarification("worksheet-ai-choice-unsure", dimension: "goal")
+            try await wait("I’m not sure left the investigation list on screen instead of asking about the study") {
+                guard !pane.isBusy, pane.clarification == nil, pane.distribution == nil else { return false }
+                let noButtons = (try? await pane.transcript.web.evaluateJavaScript(
+                    "!document.querySelector('#worksheet-ai-help-choose, #worksheet-ai-choice-unsure')")) as? Bool == true
+                let reply = await text(pane)
+                return noButtons && reply.contains("What did you measure, and what would you like to find out?")
+            }
+            if !signedIn {
+                try await wait("Selecting I’m not sure while signed out did not open the connection dialog") {
+                    viewer.window.attachedSheet != nil
+                }
+                try check((await text(pane)).contains("Connect to ChatGPT to send your reply.") && pane.input.string == description,
+                          "the connection dialog keeps the study question visible and preserves the typed draft")
+                if let sheet = viewer.window.attachedSheet { viewer.window.endSheet(sheet) }
+                try await wait("The connection dialog did not close after I’m not sure") {
+                    viewer.window.attachedSheet == nil && !viewer.openingTutorConnection
+                }
+            }
+            let rows = await assistantRows()
+            pane.helpChoose.performClick(nil)
+            let late = await pane.answerClarification("unsure", token: originalToken)
+            let displayedRows = await assistantRows()
+            try check(!late && pane.clarification == nil && displayedRows == rows && dataTraffic() == quiet
+                      && pane.input.string == description && viewer.window.firstResponder === pane.input,
+                      "I’m not sure retires the card once, focuses the existing draft and sends nothing, signed in: \(signedIn)")
+            pane.send()
+            try await clickInlineClarification("worksheet-ai-choice-interval", dimension: "scale")
+            try await wait("The description of the paired study did not reach the local size and shape check") {
+                guard !pane.isBusy, pane.distribution?.card.kind == .paired else { return false }
+                return (await self.text(self.pane)).contains("Local check found 9 complete pairs.")
+            }
+            try check(pane.share.state == .off && exists("unsure-goal-declined"),
+                      "the assistant cannot repeat the declined goal list and a description advances to the paired check")
+        }
+
+        // A quantitative description can go straight to the paired distribution card, without
+        // another button answer recording the goal. Check a later typed turn as well.
+        try newConversation()
+        try await clickInlineClarification("worksheet-ai-help-choose")
+        try await clickInlineClarification("worksheet-ai-choice-unsure", dimension: "goal")
+        try await wait("The local study question did not retire its card and focus the reply") {
+            guard pane.clarification == nil, viewer.window.firstResponder === pane.input else { return false }
+            return (await self.text(self.pane)).contains(WorksheetAIClarification.studyDescriptionQuestion)
+        }
+        pane.input.string = "I measured blood pressure in the same patients before and after treatment and want to know whether it changed."
+        pane.send()
+        try await wait("The blood pressure description did not reach the paired distribution card") {
+            guard !pane.isBusy, pane.distribution?.card.kind == .paired else { return false }
+            return (await self.text(self.pane)).contains("Local check found 9 complete pairs.")
+        }
+        let followUp = "What should I do next for these same patients?"
+        for fresh in [false, true] {
+            if fresh { try newConversation() }
+            pane.input.string = followUp
+            pane.send()
+            try await wait("The assistant did not finish the follow-up about the same patients") {
+                guard !pane.isBusy else { return false }
+                return (await self.text(self.pane)).contains("Follow-up checked.")
+            }
+            // The answers last no longer than the method selection, as on Windows (tests/Learning/WorksheetUnsure.cs).
+            try check(pane.clarification?.card.dimension == "goal" && pane.distribution == nil,
+                      fresh ? "a new conversation can ask the investigation question again"
+                          : "once a method has been offered, a new typed question starts a fresh method selection, and the assistant may offer the list again")
+        }
     }
 
     private func intervalAnswerRouting(_ example: Document) async throws {
@@ -3392,23 +3472,20 @@ extension WorksheetAIHarness {
         try await wait("The worksheet did not show its local investigation card") {
             !pane.isBusy && pane.clarification?.card.dimension == "goal" && pane.guidanceFingerprint != nil
         }
-        // An answer that the assistant must take further, with no account connected: the conversation says what is needed,
-        // beside the card, which stays, and the connection dialog opens as Use my ChatGPT opens it. Until 1.1.21 the only
-        // sign was the small notice under the conversation, so "I'm not sure" and then "Help me choose a method" seemed
-        // only to ask the questions again (Iain, 8 December 2026).
-        let goalToken = pane.guidanceToken, unsureAnswer = "I am not sure what sort of investigation this is. Help me work it out."
+        // A provider-dependent answer still opens the connection dialog and keeps the card and any draft.
+        let goalToken = pane.guidanceToken, agreementAnswer = "I want to assess agreement between measurements."
         func connectReplies() async -> Int { await text(pane).components(separatedBy: WorksheetAIPane.connectFirstReply).count - 1 }
-        let beforeUnsure = dataTraffic()
-        for attempt in ["I'm not sure without an account", "a second I'm not sure without an account"] {
+        let beforeAgreement = dataTraffic()
+        for attempt in ["Assess agreement without an account", "a second Assess agreement without an account"] {
             // Stop the mock process to model a pane with no account. The dialog's own account check starts it again.
             viewer.chatGPTTutor.shutdown()
-            let sent = await pane.answerClarification("unsure", token: goalToken)
+            let sent = await pane.answerClarification("agreement", token: goalToken)
             try await wait("\(attempt) did not explain in the conversation and open the connection dialog") {
                 let replies = await connectReplies(), shown = await text(pane)
-                return !pane.isBusy && replies == 1 && shown.contains(unsureAnswer) && viewer.window.attachedSheet != nil
+                return !pane.isBusy && replies == 1 && shown.contains(agreementAnswer) && viewer.window.attachedSheet != nil
             }
             try check(!sent && pane.guidanceToken == goalToken && pane.clarification?.card.dimension == "goal"
-                      && pane.input.string.isEmpty && dataTraffic() == beforeUnsure,
+                      && pane.input.string.isEmpty && dataTraffic() == beforeAgreement,
                       "\(attempt) keeps the card, explains once in the conversation, opens the connection dialog, fills no draft and sends nothing")
             if let sheet = viewer.window.attachedSheet { viewer.window.endSheet(sheet) }
             try await wait("The connection dialog did not close") { viewer.window.attachedSheet == nil && !viewer.openingTutorConnection }

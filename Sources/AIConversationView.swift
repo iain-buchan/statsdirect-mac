@@ -27,6 +27,9 @@ import WebKit
     var unmatched: ((String)->Void)?
     /// Copy on a block: generation, message and the code as the page shows it. Answers whether anything was copied.
     var copyCode: ((String,String,String)->Bool)?
+    /// Whole-reply actions carry the displayed R blocks in order. The host checks them against its saved reply.
+    enum ReplyCodeAction: String { case copyAllR, openAllR, runAllR }
+    var replyCodeAction: ((ReplyCodeAction, String, String, [String]) -> Bool)?
     var worksheetStarter: ((String, WorksheetStarter) -> Void)?
     var worksheetAction: ((String, String, String) -> Void)?
     var worksheetDisplayFailed: ((Bool) -> Void)?
@@ -197,6 +200,11 @@ import WebKit
             return
         }
         guard let id=body["messageID"] as? String else { return }
+        if let command = ReplyCodeAction(rawValue: action), command != .copyAllR {
+            guard let blocks = body["blocks"] as? [String] else { return }
+            _ = replyCodeAction?(command, generation, id, blocks)
+            return
+        }
         // A click sends the block's text and the code of the R blocks before it (HOST-CONTRACT.md, Code blocks); a page
         // that sent no text could only go by a real position. For Open in R and Run, a `before` that is not a list of
         // strings, or a `code` that is not a string, matches no block, and the pane says so. Neither is read as a page
@@ -211,8 +219,14 @@ import WebKit
     }
     func userContentController(_ controller: WKUserContentController,didReceive message: WKScriptMessage,replyHandler: @escaping @MainActor @Sendable (Any?,String?)->Void) {
         guard message.name=="statsDirectAICopy",message.webView === web,message.frameInfo.isMainFrame,message.frameInfo.request.url?.standardizedFileURL == page,
-              let body=message.body as? [String:Any],let generation=body["generation"] as? String,let id=body["messageID"] as? String,
-              let code=body["code"] as? String else { replyHandler(false,nil);return }
+              let body=message.body as? [String:Any],let generation=body["generation"] as? String,let id=body["messageID"] as? String
+              else { replyHandler(false,nil);return }
+        if body["action"] as? String == ReplyCodeAction.copyAllR.rawValue {
+            guard let blocks = body["blocks"] as? [String] else { replyHandler(false,nil); return }
+            replyHandler(replyCodeAction?(.copyAllR, generation, id, blocks) == true,nil)
+            return
+        }
+        guard let code=body["code"] as? String else { replyHandler(false,nil); return }
         replyHandler(copyCode?(generation,id,code) ?? false,nil)
     }
     func webView(_ webView: WKWebView,decidePolicyFor action: WKNavigationAction,decisionHandler: @escaping (WKNavigationActionPolicy)->Void) {

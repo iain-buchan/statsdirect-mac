@@ -767,12 +767,29 @@ MIRRORS = {
                         break;
                     }
                 }
-                // "I'm not sure" takes the relevant page of the Help's Statistical Method Selection with it. So do paired
-                // unordered categories, whose page lists what still has to be established.
+                if (dimension == "goal" && answer.Id == "unsure")
+                {
+                    // StatsDirect asks for the study in the user's own words itself, as StatsDirect for Mac does. The list
+                    // is retired and is not shown again in this method selection. The question box keeps its draft and
+                    // takes the focus. Nothing is sent until the user sends their description, which then goes with the
+                    // Help's Statistical Method Selection page. With no account connected the question says that a
+                    // connection is needed to send the reply, and the usual connection dialog opens as well.
+                    chat.MethodAnswers = answers;
+                    chat.AwaitsMethodDetail = false;
+                    chat.AwaitsStudyDescription = true;
+                    AddLocalExchange(answer.Answer, service.Tutor.Email == null ? DescribeStudyQuestion + ConnectToSendReply : DescribeStudyQuestion);
+                    ClearWorksheetAnalysis();
+                    Render();
+                    Composer.Focus();
+                    _ = ConnectIfSignedOutAsync();
+                    return;
+                }
+                // "I'm not sure" on the scale card takes the relevant page of the Help's Statistical Method Selection with
+                // it. So do paired unordered categories, whose page lists what still has to be established. The scale and
+                // design cards answered with I'm not sure are not shown again while this method selection goes on.
                 string investigationSoFar = answers.Value("goal") ?? clarification.Investigation;
                 string[] helpTopics = (dimension, answer.Id) switch
                 {
-                    ("goal", "unsure") => ["methods/method_selection.htm"],
                     ("scale", "unsure") => [investigationSoFar switch
                     {
                         "within" => "methods/comparison_response_different_conditions.htm",
@@ -783,8 +800,8 @@ MIRRORS = {
                     ("scale", "nominal") when answers.Value("goal") == "within" => ["methods/methods_paired_nominal_without_order.htm"],
                     _ => null
                 };
-                ClearWorksheetAnalysis();
-                Render();
+                // The card stays until the question starts: with no account connected, or sharing still to confirm, the
+                // answer can then be chosen again.
                 _ = SendAsync(answer.Answer, isClarificationReply: true, helpTopics: helpTopics,
                     methodInvestigation: dimension == "goal" ? answer.Id : clarification.Investigation, methodAnswers: answers);
                 return;
@@ -962,7 +979,7 @@ MIRRORS = {
          "Sources/WorksheetAIPane.swift init (the scroll view, which never scrolls sideways) and reveal (what is drawn, "
          'and the control the focus passes to, scrolled into view)', r'''
             private readonly Panel viewport = new() { Dock = DockStyle.Fill, AutoScroll = true, TabIndex = 1 };
-            private readonly TableLayoutPanel layout = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 3, Padding = new Padding(8) };
+            private readonly TableLayoutPanel layout = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 2, Padding = new Padding(8) };
             '''),
         ('the layout in the viewport', "Sources/WorksheetAIPane.swift init (the stack in the scroll view's content)", r'''
             viewport.Controls.Add(layout);

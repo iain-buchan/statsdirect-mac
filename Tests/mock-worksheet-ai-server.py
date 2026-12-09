@@ -601,6 +601,20 @@ abline(h = agreement, lty = 2)
             # One card per reply.
             assert not result["success"] and "already waiting" in result["contentItems"][0]["text"], result
             finish(thread, "Which comparison do you need?")
+        elif stage == "unsure-repeat-goal":
+            method_progress(result, "user_unsure")
+            (root / "unsure-goal-declined").touch()
+            call(thread, "interval-hinted-scale", CLARIFY, {"dimension": "scale", "goal": "within"}, slot)
+        elif stage == "unsure-direct-paired":
+            staged(result, DISTRIBUTION)
+            finish(thread, "These are paired quantitative measurements. Review the decision card.")
+        elif stage == "unsure-follow-up":
+            assert result["success"], result
+            finish(thread, "Follow-up checked.")
+        elif stage in ("unsure-agreement-scale", "unsure-independent-scale"):
+            method_progress(result, "user_unsure")
+            finish(thread, "Agreement Help reached the provider." if stage == "unsure-agreement-scale"
+                   else "Independent-groups Help reached the provider.")
         elif stage == "paired-progress-design":
             method_progress(result, "already_answered", PAIRED_DESIGN)
             call(thread, "paired-progress-goal", CLARIFY, {"dimension": "goal"}, slot)
@@ -799,6 +813,10 @@ abline(h = agreement, lty = 2)
         instructions = params["baseInstructions"]
         guidance = " ".join(instructions.split())
         assert all(rule in guidance for rule in (
+            "The reference's unsureStudyDetails names each detail (goal, scale or design) for which the user chose I'm not sure on a StatsDirect card.",
+            "do not show that card again with statsdirect_clarify_worksheet_analysis and do not list its choices as a menu.",
+            "In each case tell the user in one sentence what you concluded so that they can correct it",
+            "A user_unsure tool result means the same: no card was shown, so do not tell the user to select from it.",
             "Use familiar base R where it gives the requested result.",
             "CRAN package only when a short solution with the packages supplied with R cannot give the requested result.",
             "read the approved range again in this turn",
@@ -1111,6 +1129,22 @@ abline(h = agreement, lty = 2)
                 history = [m["text"] for m in payload["conversation"]]
                 dimension = "design" if INTERVAL_PAIRED_PROSE in history else "goal"
                 call(thread, "interval-repeated-card", CLARIFY, {"dimension": dimension}, "Q")
+        elif question == "I measured blood pressure in the same patients before and after treatment and want to know whether it changed.":
+            assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}, payload
+            assert 'unsureStudyDetails: ["goal"]' in payload["referenceContext"], payload
+            assert payload["referenceContext"].count("Packaged Method Selection guide:") == 1, payload
+            call(thread, "unsure-direct-paired", T_TEST, {"design": "paired"}, "Q")
+        elif question == "What should I do next for these same patients?":
+            # Once a method has been offered, a new typed question starts a fresh method selection without the earlier
+            # answers, as on Windows (tests/Learning/WorksheetUnsure.cs).
+            assert "unsureStudyDetails" not in payload["referenceContext"], payload
+            call(thread, "unsure-follow-up", CLARIFY, {"dimension": "goal"}, "Q")
+        elif question == "I measured pain before and after treatment in the same patients.":
+            assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}, payload
+            history = [m["text"] for m in payload["conversation"]]
+            assert history.count("Help me choose a statistical method.") == 1 and history[-1] == question, history
+            assert any("What did you measure, and what would you like to find out?" in m for m in history), history
+            call(thread, "unsure-repeat-goal", CLARIFY, {"dimension": "goal"}, "Q")
         elif question == METHOD_SELECTION_QUESTION:
             assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}
             call(thread, "unshared-method-goal", CLARIFY, {"dimension": "goal"}, "Q")
@@ -1136,11 +1170,13 @@ abline(h = agreement, lty = 2)
                                         "Choose a measurement scale.", SCALE_UNSURE], payload
                 assert reference.count(AGREEMENT_HELP) == 1, payload
                 assert "intra-class correlation" in reference and "kappa etc." in reference, payload
-                finish(thread, "Agreement Help reached the provider.")
+                assert 'unsureStudyDetails: ["scale"]' in reference, payload
+                call(thread, "unsure-agreement-scale", CLARIFY, {"dimension": "scale"}, "Q")
             else:
                 assert conversation == [SCALE_WITHOUT_GOAL, "Choose a measurement scale.", SCALE_UNSURE], payload
                 assert AGREEMENT_HELP not in reference and "methods/comparison_of_two_independent_groups.htm" in reference, payload
-                finish(thread, "Independent-groups Help reached the provider.")
+                assert 'unsureStudyDetails: ["scale"]' in reference, payload
+                call(thread, "unsure-independent-scale", CLARIFY, {"dimension": "scale"}, "Q")
         elif question == "SCROLL_LONG":
             finish(thread, ("An older answer line.\n\n" * 75) + "End of the first long reply.")
         elif question == "SCROLL_LATEST":

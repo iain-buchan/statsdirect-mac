@@ -147,7 +147,8 @@ extension AIQuestionNotes {
     /// the tool say the same. A report that is being drawn again is waited for briefly. One that still cannot be read, or
     /// that changes or leaves the front while it is read, leaves those lines out; the other lines come from the results'
     /// own HTML, as before.
-    @MainActor static func forReport(_ report: Document, viewer: Viewer, workbook: Document) async -> [String] {
+    @MainActor static func forReport(_ report: Document, viewer: Viewer, workbook: Document,
+                                     recordedRange: ((RecordedRange) -> Void)? = nil) async -> [String] {
         let revision = report.reportRevision, front = viewer.active
         let analyses = Array((report.reportEntries ?? []).reversed().filter {
             !$0.operation.isEmpty || $0.record != nil || $0.title.hasPrefix("R output · ")
@@ -173,12 +174,14 @@ extension AIQuestionNotes {
                 }
             }
         }
-        if let source = dataSource(record:analyses[index].record,in:workbook) { notes.append(source) }
+        if report.reportRevision == revision, viewer.active === front, viewer.documents.contains(where: { $0 === report }),
+           let source = dataSource(record:analyses[index].record, in:workbook, recordedRange:recordedRange) { notes.append(source) }
         return notes
     }
 
-    @MainActor static func dataSource(record: String?, in workbook: Document) -> String? {
+    @MainActor static func dataSource(record: String?, in workbook: Document,
+                                      recordedRange: ((RecordedRange) -> Void)? = nil) -> String? {
         guard let path = workbook.workbookSourceURL?.path, let sheets = workbook.aiWorksheet?.sheetNames else { return nil }
-        return dataSource(record:record,workbookPath:path,sheetNames:sheets)
+        return dataSource(record:record,workbookPath:path,sheetNames:sheets,recordedRange:recordedRange)
     }
 }

@@ -1580,6 +1580,137 @@ extension WorksheetAIHarness {
                   "the worksheet question names the 99% level of the mean's interval and then the 99% agreement level (\(both99.count) lines)")
     }
 
+    /// The live 1.1.23 failure, replayed through the real grid, mock provider, WebKit and R handoff.
+    /// The model deliberately gives no warning of a subset, even after it has read both snapshots.
+    func worksheetCoverage(_ workbook: Document, runR: Bool) async throws {
+        let notice = "This snapshot covers only A2:B6. Data in these columns span rows 2 to 10."
+        func clickOpen() async throws {
+            _ = try await pane.transcript.web.evaluateJavaScript("""
+                (() => {
+                    const code = document.querySelector('article.assistant:last-of-type details[data-r-block]');
+                    code.open = true;
+                    code.querySelector('[data-code=r]').click();
+                    return true;
+                })()
+                """)
+        }
+        func choose(_ title: String) async throws {
+            func action() -> NSButton? {
+                guard let view = viewer.window.attachedSheet?.contentView else { return nil }
+                return views(NSButton.self, in: view).first { $0.title == title && $0.isEnabled }
+            }
+            try await wait("Missing partial-data decision: " + title) { action() != nil }
+            try check(viewer.active === workbook, "a partial read cannot open a script before the decision")
+            action()?.performClick(nil)
+            try await wait("Partial-data decision stayed open") { viewer.window.attachedSheet == nil }
+        }
+        for name in ["PEFR_PREVIEW", "PEFR_OLD_BINDING", "PEFR_RETRY", "PEFR_COLUMNS", "PEFR_SELECTED"] {
+            let subset = name == "PEFR_PREVIEW" || name == "PEFR_OLD_BINDING" || name == "PEFR_SELECTED"
+            if name == "PEFR_COLUMNS" {
+                try await select(workbook, "selectColumns([[0,2]])", "Selection: Parametric!A:B")
+            } else if name == "PEFR_SELECTED" {
+                try await select(workbook, "selectCells({x:0,y:1,width:2,height:5})", "Selection: Parametric!A2:B6")
+            }
+            pane.input.string = name
+            pane.send()
+            try await wait("PEFR coverage reply did not finish for " + name) {
+                guard !pane.isBusy else { return false }
+                return (try? await pane.transcript.web.evaluateJavaScript("""
+                    (() => { const row = document.querySelector('article.assistant:last-of-type');
+                      return !!row?.innerText.includes('Check \(name) finished.') &&
+                        !!row.querySelector('details[data-r-block]:not([open]) [data-code=r]:enabled');
+                    })()
+                    """)) as? Bool == true
+            }
+            let visible = try await pane.transcript.web.evaluateJavaScript("""
+                document.querySelector('article.assistant:last-of-type .worksheet-subset')?.innerText ?? ''
+                """) as? String
+            let receipt = await lastReceipt()
+            try check(visible == (subset ? notice : "") &&
+                      receipt.lines.count == (["PEFR_RETRY", "PEFR_OLD_BINDING"].contains(name) ? 2 : 1)
+                      && receipt.lines.contains { $0.contains(subset ? "A2:B6" : "A2:B10") },
+                      name + " exposes the bound rows with the code folded and retains all delivered reads")
+            try await clickOpen()
+            if name == "PEFR_OLD_BINDING" || name == "PEFR_PREVIEW" {
+                try await choose("Cancel")
+                try check(viewer.active === workbook, name + " Cancel keeps the workbook in front")
+                if name == "PEFR_OLD_BINDING" { continue }
+                try await clickOpen()
+                try await choose("Open subset in R")
+            }
+            try await wait("No reviewable R code for " + name) {
+                guard let doc = viewer.active, let console = doc.rConsolePane, !doc.web.isLoading else { return false }
+                return console.session.state == "ready" && console.sourceText.contains("t.test(")
+            }
+            let review = viewer.active!, console = review.rConsolePane!
+            let code = console.sourceText
+            try check(code.contains("# " + notice) == subset && !console.hasWorkspace &&
+                      code.contains(subset ? "c(312, 242, 340, 388, 296)" : "c(312, 242, 340, 388, 296, 254, 391, 402, 290)") &&
+                      code.components(separatedBy: " <- setNames(list(").count == 2,
+                      name + " exports only the correct frozen data, with the scope in R for a subset")
+            if runR {
+                _ = try await review.web.evaluateJavaScript("""
+                    window.StatsDirectRConsole.setMode('script'); document.getElementById('run').click(); true
+                    """)
+                try await wait("R did not reproduce PEFR for " + name) {
+                    console.session.state == "ready" && console.hasWorkspace &&
+                    console.outputText.contains(subset ? "62.6" : "56.111") &&
+                    console.outputText.contains(subset ? "df = 4" : "df = 8") &&
+                    console.outputText.contains(subset ? "0.01922" : "0.001156")
+                }
+                try check(!console.outputText.contains("Error"), name + " runs unchanged in R with the expected n, difference and P")
+            }
+            viewer.remove(review)
+            viewer.tabs.selectTabViewItem(workbook.item)
+            try await wait("AI Assist lost the original worksheet") { viewer.active === workbook && pane.workbookID == workbook.id }
+        }
+        try await grid(workbook, "statsDirectGrid.clearSelection()")
+        try await wait("The coverage fixture left a selection") { pane.selectionLabel.isHidden }
+    }
+
+    /// A user-approved report can legitimately analyse fewer than all rows. Exercise
+    /// the range validation with the real open workbook and a synthetic run record.
+    func reportSubsetCoverage(_ workbook: Document, report: Document) async throws {
+        let context = ScriptAIContext(viewer: viewer, script: nil, workbook: workbook, usesSessionConsent: false,
+                                      worksheetAssist: true, worksheetReport: report, worksheetReportAllowed: { _ in true }) { true }
+        let pointers: [[String:Any]] = [1, 2].map { ["column": $0, "rows": [1, 6], "hasTitle": true] }
+        let frame: [String:Any] = ["kind": "frame", "path": workbook.workbookSourceURL?.path ?? "",
+                                    "sheet": "Parametric", "columns": pointers]
+        let record = String(decoding: try JSONSerialization.data(withJSONObject: ["inputs": [frame]]), as: UTF8.self)
+        func read(_ last: Int, _ columns: [Int] = [0,1]) async throws -> String {
+            let data = try await context.call("statsdirect_read_data", ["documentId": workbook.id, "sheetIndex": 0,
+                                                                        "columns": columns, "firstRow": 2, "lastRow": last])
+            context.delivered("statsdirect_read_data", data)
+            return data["datasetId"] as? String ?? "missing"
+        }
+        func reply(_ code: String) -> [String:String] {
+            var row = ["text": "~~~r\n\(code)\n~~~"]
+            context.attachWorksheetInputs(to: &row)
+            return row
+        }
+        let prior = try await read(6)
+        try check(reply(".statsdirect_data[['\(prior)']]")["checkSubset"] == "true",
+                  "a report in front without a verified range cannot exempt a partial read")
+        let note = AIQuestionNotes.dataSource(record: record, in: workbook) { context.reportRange = $0 }
+        let selected = try await read(6)
+        let matched = reply("d <- .statsdirect_data [[ '\(selected)' ]]")
+        try check(note?.contains("columns A and B, rows 2 to 6") == true && viewer.active === report &&
+                  matched["subsetNotice"] != nil && matched["checkSubset"] == nil && matched["rData"]?.contains(prior) == false,
+                  "the approved report's exact rows excluding headings stay visible without a second permission")
+        let reversed = try await read(6, [1,0]), shorter = try await read(5)
+        try check([reversed, shorter].allSatisfy { reply(".statsdirect_data[[\"\($0)\"]]")["checkSubset"] == "true" },
+                  "a different column order or shorter read cannot reuse the report range")
+        let full = try await read(10)
+        let literal = reply("# .statsdirect_data[['\(prior)']]\nprint(\".statsdirect_data[['\(prior)']]\")\nd <- .statsdirect_data[['\(full)']]")
+        try check(literal["subsetNotice"] == nil && literal["rData"]?.contains(prior) == false &&
+                  literal["rData"]?.contains(full) == true,
+                  "comments and strings mentioning a preview do not override a full executable binding")
+        let dynamic = reply("a <- .statsdirect_data[[key]]\nb <- .statsdirect_data[['\(full)']]")
+        try check(dynamic["checkSubset"] == "true" && dynamic["rData"]?.contains(prior) == true &&
+                  dynamic["rData"]?.contains(full) == true,
+                  "a literal full read cannot hide another, ambiguous snapshot lookup")
+    }
+
     func reportResults(_ previous: Document, pairedROnly: Bool = false) async throws {
         let workbook = try await openSharedExample()
         var fixtures = [workbook]
@@ -1667,6 +1798,7 @@ extension WorksheetAIHarness {
         try check(initialReceipt.lines.count == 1 && initialReceipt.lines[0].contains("A1:B1 (headings), A2:B10")
                   && sentNothingOfReports(),
                   "without selection or report permission, workbook metadata and a bounded read still find the requested nine pairs")
+        try await worksheetCoverage(workbook, runR: pairedROnly)
 
         viewer.tabs.selectTabViewItem(decoy.item)
         try await waitForReport(decoy, entries: 1)
@@ -1739,6 +1871,7 @@ extension WorksheetAIHarness {
                             pairedROnly ? "under the Example's automatic sharing" : "under the user's own confirmation")
         try answerReport("yes")
         try await awaitReply("Read the front report results only. The mean difference was 56.111111.")
+        try await reportSubsetCoverage(workbook, report: report)
         try check((await text(pane)).contains("Yes, read the report.") && pane.clarification == nil
                   && !requestLines().joined(separator: "\n").contains("QZREPORTTITLE"),
                   "Yes stays visible locally and sends the original question, then worksheet AI reads the permitted results with bounded pages without sending the report title")
@@ -2126,8 +2259,8 @@ extension WorksheetAIHarness {
         try await wait("Open in R did not create a review tab") { viewer.active?.rConsolePane != nil }
         let review = viewer.active!
         try check(review.rConsolePane?.sourceText.contains("mean(2:4)") == true && review.rConsolePane?.hasWorkspace == false
-                  && pane.workbookID == second.id,
-                  "Open in R creates an unexecuted review tab without retargeting the worksheet dock")
+                  && pane.workbookID == second.id && viewer.window.attachedSheet == nil,
+                  "Open in R creates an unexecuted review tab for independent code without a subset prompt or retargeting the worksheet dock")
         viewer.remove(review)
         viewer.tabs.selectTabViewItem(second.item)
         try check(!shown("worksheet-ai-help-choose") && !shown("worksheet-ai-choose-method"),

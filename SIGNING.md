@@ -124,6 +124,9 @@ workflows holds a certificate or a password.
    .build/update-installer-test <the previous release's ZIP> StatsDirect-<version>-macOS-arm64.zip
    ```
 
+   Walk through the [AI checks](Tests/signed-ai-walkthrough.md) using the signed app unpacked from that ZIP.
+   Record the build, observations and any checks that could not be completed.
+
 6. Publish a **pre-release** (`prerelease: true`, `make_latest: false`) on the tag `v<version>` at the release commit,
    with `StatsDirect-<version>-macOS-arm64.zip`, the same file again as `StatsDirect-macOS-arm64.zip` (the name the
    website links), the symbols ZIP of the tested build (the signed app's code is the same build, so its symbols still

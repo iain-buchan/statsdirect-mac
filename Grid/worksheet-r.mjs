@@ -192,26 +192,28 @@ function suggestHeadings(store, plan) {
 
 // Plan bounds from the sparse column store. Formatting-only cells may allocate chunks, but only
 // values and formulas (rule 2.1: white-space text too) define the data.
-function columnBounds(store, c) {
+function columnBounds(store, c, start) {
   const column = store.cols[c];
   let first = Infinity, last = (column?.used() ?? 0) - 1;
   if (column?.count) {
     outer: for (const chunk of [...column.chunks.keys()].sort((a, b) => a - b)) {
       const kinds = column.chunks.get(chunk).kind;
-      for (let i = 0; i < kinds.length; i++) {
+      for (let i = Math.max(0, start - chunk * kinds.length); i < kinds.length; i++) {
         if (kinds[i] !== 0) { first = chunk * kinds.length + i; break outer; }
       }
     }
   }
-  if (column) for (const row of column.formula.keys()) { first = Math.min(first, row); last = Math.max(last, row); }
+  if (column) for (const row of column.formula.keys()) if (row >= start) { first = Math.min(first, row); last = Math.max(last, row); }
   const spans = store.formulaResultSpans(c);   // sorted by row
-  if (spans.length) { first = Math.min(first, spans[0].firstRow); last = Math.max(last, spans.at(-1).lastRow); }
+  const next = firstIndex(spans.length, i => spans[i].lastRow >= start);
+  if (next < spans.length) { first = Math.min(first, Math.max(start, spans[next].firstRow)); last = Math.max(last, spans.at(-1).lastRow); }
   return Number.isFinite(first) ? {first, last} : null;
 }
-function populatedBounds(store, columns = null) {
+// AI Assist uses the same sparse bounds as worksheet export, starting below any heading.
+export function populatedBounds(store, columns = null, start = 0) {
   let first = Infinity, last = -1, left = Infinity, right = -1;
   const visit = c => {
-    const bounds = columnBounds(store, c);
+    const bounds = columnBounds(store, c, start);
     if (!bounds) return;
     first = Math.min(first, bounds.first); last = Math.max(last, bounds.last);
     left = Math.min(left, c); right = Math.max(right, c);

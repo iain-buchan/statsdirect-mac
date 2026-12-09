@@ -10,6 +10,7 @@ details[data-r-block] > summary { cursor: pointer; font-weight: 600; }
 details[data-r-block] > summary:focus-visible { outline: 2px solid #3483df; outline-offset: 2px; }
 details[data-r-block][open] > summary { margin-bottom: .5em; }
 details[data-r-block] .code-actions, .reply-code-actions { flex-wrap: wrap; }
+.worksheet-subset { margin: .6em 0 0; border-left: .25em solid light-dark(#ad6300,#e8a33d); padding-left: .6em; white-space: pre-line; overflow-wrap: anywhere; }
 .reply-code-actions { display: flex; gap: 6px; }
 .worksheet-starters button {
     max-width: 100%;

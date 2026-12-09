@@ -1452,11 +1452,12 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     /// about that one, and StatsDirect has still to ask. With the worksheet in front it is the allowed report the
     /// assistant last read in this conversation, while it is still open, without the line about the report in front.
     /// Nothing at all travels without sharing (the caller's condition). The rules are those of Windows 5.3.35.
-    private static func questionNotes(reportInFront: Document?, chat: Conversation, viewer: Viewer, workbook: Document) async -> [String] {
+    private static func questionNotes(reportInFront: Document?, chat: Conversation, viewer: Viewer, workbook: Document,
+                                      context: ScriptAIContext) async -> [String] {
         var notes: [String] = []
         if let report = reportInFront {
             if chat.reportsAllowed.contains(report.id) {
-                notes += await AIQuestionNotes.forReport(report,viewer:viewer,workbook:workbook)
+                notes += await AIQuestionNotes.forReport(report,viewer:viewer,workbook:workbook) { context.reportRange = $0 }
                 notes.append(AIQuestionNotes.reportReadable)
             }
         } else if let id = chat.reportForNotes {
@@ -1641,7 +1642,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 try context.check()
                 // The program's own lines are made as the question is sent, where Windows makes them: the displayed level
                 // of the limits of agreement is read from the allowed report's own results.
-                let questionNotes = shared ? await Self.questionNotes(reportInFront:reportInFront,chat:chat,viewer:viewer,workbook:workbook) : []
+                let questionNotes = shared ? await Self.questionNotes(reportInFront:reportInFront,chat:chat,viewer:viewer,
+                                                                      workbook:workbook,context:context) : []
                 try context.check()
                 // Without sharing, tool failures must not reveal private workbook details.
                 let reply = try await viewer.chatGPTTutor.converse(context: reference,
@@ -1656,7 +1658,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                                     in: chat, context: context, replyID: replyID, workbook: workbook)
                     return
                 }
-                var row = ["id": replyID, "role": "assistant", "text": reply.text, "rData": context.rData,
+                var row = ["id": replyID, "role": "assistant", "text": reply.text,
                            "reads": Self.encode(context.reads), "fromReport": fromReport ? "true" : "false"]
                 // A fixed nominal answer can lead to a local follow-up when the assistant tries to
                 // repeat a card. Do not repeat that follow-up after the user answers it in text.
@@ -1671,6 +1673,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                     && row["text"]?.contains("?") == true
                 if describesStudy { chat.awaitsStudyDescription = false }
                 // A reply that tried to use worksheet inputs without receiving any can still explain the method.
+                context.attachWorksheetInputs(to: &row)
                 if staged.requestedWorksheetData && context.rData.isEmpty { row["unavailableRInputs"] = "true" }
                 chat.messages.append(row)
                 if let card = staged.clarification, workbookID == workbook.id {
@@ -1698,7 +1701,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                     // An incomplete reply: its completed code can still be copied, or opened in R for review, as on Windows
                     // (ScriptAIPane.cs). It keeps the worksheet values read for it, which that code may use.
                     var row = ["id": replyID, "role": "assistant", "text": partial + "\n[Reply stopped before completion.]",
-                               "incomplete": "true", "reads": reads, "rData": context.rData]
+                               "incomplete": "true", "reads": reads]
+                    context.attachWorksheetInputs(to: &row)
                     if staged.requestedWorksheetData && context.rData.isEmpty { row["unavailableRInputs"] = "true" }
                     chat.messages.append(row)
                 } else if !context.reads.isEmpty {
@@ -1921,6 +1925,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             if row["incomplete"] == "true" { shown["incomplete"] = true }
             if row["local"] == "true" { shown["local"] = true }
             if row["unavailableRInputs"] == "true" { shown["unavailableRInputs"] = true }
+            if let notice = row["subsetNotice"] { shown["subsetNotice"] = notice }
             if row["role"] == "assistant", let reads = row["reads"].flatMap(Self.decode), !reads.isEmpty {
                 shown["dataUsed"] = reads.map(\.line)
             }
@@ -2756,8 +2761,24 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         }
         do {
             let script = try ConversationRScript.build(chat.messages, messageIndex: index, blockIndex: block, currentReplyOnly: true)
-            viewer.makeRScript(script: script, title: "AI suggestion", allowReportOutput: true, prepareAIScriptPackages: true)
-            viewer.status.stringValue = "Review the suggested R code before choosing Run."
+            let open = { [weak self] in
+                guard let self, !TutorPolicy.disabled, !isBusy, conversation?.generation == generation else { return }
+                viewer.makeRScript(script: script, title: "AI suggestion", allowReportOutput: true, prepareAIScriptPackages: true)
+                viewer.status.stringValue = "Review the suggested R code before choosing Run."
+            }
+            // An exact selection already records the user's choice. For any other
+            // subset, let them decide without silently widening or changing the read.
+            if chat.messages[index]["checkSubset"] == "true", let notice = chat.messages[index]["subsetNotice"] {
+                guard viewer.window.attachedSheet == nil else { return }
+                let alert = NSAlert()
+                alert.messageText = "Open R code for only these rows?"
+                alert.informativeText = notice + "\n\nTo use all observations, cancel and ask for the full columns."
+                alert.addButton(withTitle: "Cancel")
+                alert.addButton(withTitle: "Open subset in R")
+                alert.beginSheetModal(for: viewer.window) { response in
+                    if response == .alertSecondButtonReturn { open() }
+                }
+            } else { open() }
         } catch { showNotice(error.localizedDescription) }
     }
 

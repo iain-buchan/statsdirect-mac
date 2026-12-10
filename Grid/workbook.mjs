@@ -3,6 +3,24 @@ import { GridStore, columnName, kindIndex } from './store.mjs';
 export function cellKind(store, c, r) {
   return store.kind(c, r);
 }
+// Text that the date selections read as a date (FullEngine HostParameters.ParseDate).
+const DATE_TEXT = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,7})?)?$/;
+export function isDateText(text) {
+  const match = DATE_TEXT.exec(text);
+  if (!match) return false;
+  const [y, mo, d, h = 0, mi = 0, s = 0] = match.slice(1).map(v => Number(v ?? 0));
+  const date = new Date(0);
+  date.setUTCFullYear(y, mo - 1, d);
+  return date.getUTCMonth() === mo - 1 && date.getUTCDate() === d && h <= 23 && mi <= 59 && s <= 59;
+}
+// A date typed as text above another such date is the first date, not the column's name, as in
+// Windows 5.3.38: ten dates opened without a name used to be read as nine, named by the first.
+function dateAboveAnother(store, c) {
+  if (!isDateText(store.get(c, 0))) return false;
+  for (let r = 1, rows = store.rows; r < rows; r++)
+    if (store.kind(c, r) === 'text' && isDateText(store.get(c, r))) return true;
+  return false;
+}
 export class WorkbookStore {
   constructor(example) {
     this.revision = 0;
@@ -41,7 +59,7 @@ export class WorkbookStore {
         for (let c = 0; c < store.columns.length; c++) {
           if (store.get(c, 0) === '') continue;
           any = true;
-          if (store.kind(c, 0) !== 'text' || store.formula(c, 0)) all = false;
+          if (store.kind(c, 0) !== 'text' || store.formula(c, 0) || dateAboveAnother(store, c)) all = false;
         }
         headerRow = any && all;
       }

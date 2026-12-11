@@ -85,7 +85,8 @@ local({
         size <- grDevices::dev.size("in")
         candidate <- serial + 1L
         path <- file.path(directory, sprintf("console-plot-%06d.svg", candidate))
-        copied <- grDevices::dev.copy(svglite::svglite, file = path, width = size[1L], height = size[2L])
+        copied <- grDevices::dev.copy(svglite::svglite, file = path, width = size[1L], height = size[2L],
+                                      system_fonts = list(sans = "Arial"))
         grDevices::dev.off(copied)
         copied <- NULL
         # A graphics-parameter call can change the recording without drawing on the page.

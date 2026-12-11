@@ -206,6 +206,15 @@ import WebKit
             _ = try await js(form,"Array.from(document.querySelectorAll('[role=alertdialog] button')).find(b=>b.textContent==='Cancel').click();true")
             try await wait { try await isTrue(form,"!!pairedState.prompt?.error && document.querySelectorAll('.worksheet-slice').length===2") }
             try check(form.completedJobID == nil && report.reportEntries!.count == resultCount,"Cancel keeps both ranges editable and produces no result")
+            try check(try await isTrue(form,"!!document.querySelector('.paired-inputs h2 + p.error')?.textContent"),"after Cancel the form says why it asks again")
+            func lastRow(_ row: Int) async throws {
+                _ = try await js(form,"{const i=document.querySelectorAll('.worksheet-slice')[\(reverse ? 0 : 1)].querySelectorAll('input[type=number]')[1];Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'\(row)');i.dispatchEvent(new Event('input',{bubbles:true}));}true")
+            }
+            try await lastRow(19)
+            try await wait { try await isTrue(form,"!document.querySelector('.paired-inputs h2 + p.error')") }
+            try await lastRow(20)
+            try await wait { try await isTrue(form,"Array.from(document.querySelectorAll('.worksheet-slice')).some(s=>s.querySelectorAll('input[type=number]')[1]?.value==='20')") }
+            try check(try await isTrue(form,"!document.querySelector('.paired-inputs h2 + p.error')"),"a changed range hides the earlier reason, which stays hidden until the engine gives another")
             try await offer()
             _ = try await js(form,"Array.from(document.querySelectorAll('[role=alertdialog] button')).find(b=>b.textContent==='OK').click();true")
             try await wait { form.completedJobID != nil && v.active?.reportEntries?.count == resultCount+1 }

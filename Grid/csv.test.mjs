@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parseCSV,csvWorkbook} from './csv.mjs';
-import {WorkbookStore,cellKind} from './workbook.mjs';
+import {WorkbookStore,cellKind,isDateText} from './workbook.mjs';
 
 test('CSV preserves quoted delimiters, doubled quotes, line breaks and Unicode',()=>{
   const input='\uFEFFid,note,score\r\n0012,"café, \"\"quoted\"\"",0\r\n0045,"two\nlines",-1.2e-3\r\n';
@@ -36,4 +36,16 @@ test('Invalid CSV fails without replacing a loaded workbook',()=>{
   assert.equal(book.name,'PEFR data');assert.equal(book.sheets[0].store.get(0,0),'1');
   assert.throws(()=>parseCSV('1,2,3',2),/at most/);
   assert.throws(()=>csvWorkbook('a,'.repeat(16384),'wide.csv'),/column limit/);
+});
+test('A date typed as text above another is the first date, not the column name (Windows 5.3.38)',()=>{
+  for(const input of ['2026-01-05\n2026-01-06\n2026-01-07\n','2026-01-05 08:30:00,4\n2026-01-06 09:00:00,5\n','2026-01-05,Treated\n2026-01-06,Control\n']) {
+    const book=new WorkbookStore();book.load(csvWorkbook(input,'dates.csv'));
+    assert.equal(book.sheets[0].store.headerRow,false,input);
+  }
+  for(const input of ['Date\n2026-01-05\n2026-01-06\n','2026-01-05,2026-01-06\n4,5\n6,7\n','2026-02-30\n2026-03-01\n','2026-01-05\nlater\n']) {
+    const book=new WorkbookStore();book.load(csvWorkbook(input,'named.csv'));
+    assert.equal(book.sheets[0].store.headerRow,true,input);
+  }
+  assert.equal(isDateText('2026-12-10T23:59:59.1234567'),true);
+  for(const text of ['2026-1-5','05/01/2026',' 2026-01-05','2026-01-05 24:00:00'])assert.equal(isDateText(text),false,text);
 });

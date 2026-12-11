@@ -17,7 +17,7 @@ import Darwin
         let manager=FileManager.default, repo=URL(fileURLWithPath:manager.currentDirectoryPath)
         let resources=repo.appendingPathComponent("Content/Tutor")
         let pinned=try TutorRuntimePackage.load(resources)
-        try check(pinned.files.count == 5 && pinned.version == "0.175.0","trusted metadata loads the exact pinned Apple Silicon package")
+        try check(pinned.files.count == 5 && pinned.version == "0.177.1","trusted metadata loads the exact pinned Apple Silicon package")
         for url in ["http://github.com/openai/codex", "https://github.com.evil.invalid/", "https://user:secret@release-assets.githubusercontent.com/file", "https://release-assets.githubusercontent.com:444/file", "file:///tmp/runtime"] {
             try check(!pinned.permits(URL(string:url)),"download refuses untrusted destination "+url.replacingOccurrences(of:"user:secret@",with:"credentials@"))
         }

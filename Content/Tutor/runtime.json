@@ -1,30 +1,30 @@
 {
-  "version": "0.175.0",
-  "url": "https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-app-server-package-aarch64-apple-darwin.tar.gz",
-  "sha256": "99455054ddeb011726433d1b8c09f697017f3cd8325002e704e25f984eb8e41a",
+  "version": "0.177.1",
+  "url": "https://github.com/openai/codex/releases/download/rust-v0.177.1/codex-app-server-package-aarch64-apple-darwin.tar.gz",
+  "sha256": "8cbf761f395ef8cff5eb1a553770b9d506fab1a983e9eecf29a300e712124df9",
   "maximumBytes": 167772160,
   "teamIdentifier": "2DC432GLL2",
   "signingIdentifier": "codex-app-server",
   "files": {
     "bin/codex-app-server": {
-      "size": 218284064,
-      "sha256": "6a0f4501e662908423ae80864fad65a886099bf9636f2e0979cdc8757d05d1cb"
+      "size": 222028144,
+      "sha256": "bbe47f55d6ce9ecb66dc5b4e4513648abeaaccb2b51114ccf297708de363ecc2"
     },
     "bin/codex-code-mode-host": {
-      "size": 59658864,
-      "sha256": "76173b334e86d178a6122adf8decb4a0836def590eab99448d7a215cd9b60714"
+      "size": 59679408,
+      "sha256": "1c2c79f1ce01ed6bdb0f9284d1b7d4afc1e2233cbfb66c7b9b5b7a608e4c3ac8"
     },
     "bin/codex-exec-server": {
-      "size": 66616960,
-      "sha256": "f2d74ff0cba9dcde790bbfaab663f89d01ca70cb944d1f1f94b111b1858b3c3b"
+      "size": 66917232,
+      "sha256": "fab09023bb1dffb2cd162cbed227498eb67f2116014953d96292b6d38f0c7fcd"
     },
     "codex-package.json": {
       "size": 263,
-      "sha256": "3bd6c774d135ea26b56aa4f94188f1af25364f8cc47caffdc348d59a173fac3a"
+      "sha256": "4e3fcbe170930280d0caa97766dc08669c70483563a193ee909e205a65ac8bb0"
     },
     "codex-path/rg": {
       "size": 3849760,
-      "sha256": "749b03bbae23dafb5a30f367d7bdc21051203139b910e8359262112550e31972"
+      "sha256": "3dfa6d5f21014529a88ce574b423ddeb96d9bfa3710d252213d9e9aae939af80"
     }
   }
 }

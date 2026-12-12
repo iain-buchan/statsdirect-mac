@@ -1387,6 +1387,14 @@ abline(h = agreement, lty = 2)
         identities = json.loads((root / "workbooks.json").read_text())
         call(thread, "closed", "statsdirect_read_data",
              {"documentId": identities["A"], "columns": [0], "firstRow": 2, "lastRow": 2}, "A")
+    elif method == "model/list":
+        # AI Options reads the model list and the allowance when it is open with a connected account. Neither carries
+        # anything from a workbook. This fixture offers no models, so only the provider's default is listed.
+        assert signed and set(params) <= {"cursor"}, params
+        result = {"data": [], "nextCursor": None}
+    elif method == "account/rateLimits/read":
+        assert signed and not params, params
+        result = {"rateLimits": {"limitId": "codex", "primary": None, "secondary": None}}
     elif method not in ("initialize", "account/login/cancel", "turn/interrupt", "thread/unsubscribe"):
         raise AssertionError(method)
     send({"id": request["id"], "result": result})

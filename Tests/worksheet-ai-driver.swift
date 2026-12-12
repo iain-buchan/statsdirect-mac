@@ -957,6 +957,12 @@ import WebKit
         ((try? String(contentsOf: storage.appendingPathComponent("requests.jsonl"), encoding: .utf8)) ?? "")
             .split(separator: "\n").map(String.init)
     }
+    /// How many requests of one kind have reached the provider.
+    func requested(_ method: String) -> Int {
+        requestLines().filter { line in
+            ((try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any])?["method"] as? String == method
+        }.count
+    }
     func dataTraffic() -> [String] {
         requestLines().filter { line in
             guard let request = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { return false }
@@ -3104,7 +3110,7 @@ extension WorksheetAIHarness {
         for signedIn in [false, true] {
             try newConversation()
             if !signedIn { viewer.chatGPTTutor.shutdown() }
-            let quiet = dataTraffic()
+            let quiet = dataTraffic(), lists = requested("model/list"), limits = requested("account/rateLimits/read")
             pane.input.string = description
             try await clickInlineClarification("worksheet-ai-help-choose")
             try await wait("The investigation card did not settle") {
@@ -3125,8 +3131,17 @@ extension WorksheetAIHarness {
                 }
                 try check((await text(pane)).contains("Connect to ChatGPT to send your reply.") && pane.input.string == description,
                           "AI Options keeps the study question visible and preserves the typed draft")
-                viewer.aiOptions.window.performClose(nil)
                 // AI Options looks at the saved account when it opens (no browser, no download); the mock account returns.
+                // While its window is open it then reads the model list and the allowance for that account. A slow machine
+                // reaches that point before the window is closed and a fast one need not, so wait for it here: the question
+                // that follows must be answered after those two reads as well.
+                try await wait("AI Options did not read the model list and the allowance once the saved account was back") {
+                    viewer.chatGPTTutor.account != nil && requested("model/list") > lists
+                        && requested("account/rateLimits/read") > limits
+                }
+                try check(viewer.aiOptions.window.isVisible && dataTraffic() == quiet && pane.input.string == description,
+                          "open AI Options reads the model list and the allowance for the saved account, and sends nothing else")
+                viewer.aiOptions.window.performClose(nil)
                 try await wait("AI Options did not close after I’m not sure, or the saved account was not checked") {
                     !viewer.aiOptions.window.isVisible && !viewer.openingTutorConnection
                         && viewer.chatGPTTutor.account != nil && !viewer.chatGPTTutor.isCheckingAccount

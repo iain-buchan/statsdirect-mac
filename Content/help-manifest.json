@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "repository": "https://github.com/iain-buchan/statisticalhelp",
-  "commit": "f8efa63254b2375f75617ad291851f24423feb2d",
+  "commit": "af4879d48e3517b979f0c552c767a7ecb79c35cd",
   "source": "Published/DesktopHelp",
   "sourceKind": "git-tree",
   "target": "DesktopHelp (offline HTML5)",

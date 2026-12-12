@@ -26853,7 +26853,7 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     schemaVersion: 1,
     format: "statsdirect-builtin-tutor-import",
     repository: "https://github.com/iain-buchan/statisticalhelp",
-    commit: "f8efa63254b2375f75617ad291851f24423feb2d",
+    commit: "af4879d48e3517b979f0c552c767a7ecb79c35cd",
     source: "Published/Tutor",
     publisher: "StatsDirectHelpEditor",
     producerSchemaVersion: 1,

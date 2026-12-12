@@ -107,6 +107,21 @@ import Foundation
         check(other.kind == nil && other.message == ChatGPTTutor.couldNotComplete
               && ChatGPTTutor.providerError(["message": "stream closed", "codexErrorInfo": ["responseStreamDisconnected": ["httpStatusCode": 500]]]).message == ChatGPTTutor.couldNotComplete,
               "any other failure keeps the sentences it had")
+        let unauthorized = ChatGPTTutor.providerError(["message": text, "codexErrorInfo": "unauthorized"])
+        let nested = ChatGPTTutor.providerError(["code": -32603, "message": "refused", "data": ["codexErrorInfo": "unauthorized"]])
+        check(unauthorized.message == ChatGPTTutor.signInNeedsChecking && unauthorized.kind == nil && !unauthorized.refusedSignIn,
+              "the typed kind unauthorized gives the sign-in sentence, without ending the sign-in")
+        check(nested.message == ChatGPTTutor.signInNeedsChecking, "the typed kind unauthorized is read from a request's error as well")
+        let worded = ["workspace routing discovery unauthorized (401)", "401 Unauthorized", "login required", "authentication failed",
+                      "403 Forbidden", "no access under this plan"]
+        for words in worded {
+            let untyped = ChatGPTTutor.providerError(["message": words])
+            let typedOther = ChatGPTTutor.providerError(["message": words, "codexErrorInfo": "internalServerError"])
+            check(untyped.message == ChatGPTTutor.couldNotComplete && typedOther.message == ChatGPTTutor.couldNotComplete && !untyped.refusedSignIn,
+                  "words select no sentence of their own: \(words)")
+        }
+        check(ChatGPTTutor.couldNotComplete == "ChatGPT could not complete the reply. Check your connection and account access, then try again.",
+              "the general sentence is the one Windows shows")
     }
 
     @MainActor static func main() async throws {

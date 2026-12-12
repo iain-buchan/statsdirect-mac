@@ -305,14 +305,28 @@ import Cocoa
 
     /// Every surface that shows the connection follows it: Learning, the docked panes and AI Options.
     func connectionChanged() {
+        // The rule of Windows' LearningConnection.ReviewRecipient (12 December 2026). Sign-in grants no sharing, and an
+        // approval given for one account is not one for another. What was confirmed before anyone was connected was meant for
+        // the account then connecting. A lost connection usually comes back as the same person, but signing out is final.
         if let current = chatGPTTutor.recipient {
-            // Sign-in grants no sharing, and an approval given for one account is not one for another.
-            if let last = lastAIRecipient, last != current { aiSharing.revoke(); scriptAI.sharingWithdrawn() }
-            lastAIRecipient = current
+            if current != connectedAIRecipient {
+                let another = lastAIRecipient.map { $0 != current } ?? false
+                connectedAIRecipient = current; lastAIRecipient = current
+                if another { aiRecipientEnded() }
+            }
+        } else if connectedAIRecipient != nil, chatGPTTutor.snapshot().state == .signedOut {
+            connectedAIRecipient = nil
+            aiRecipientEnded()
         }
         for doc in documents where doc.kind == "learn" { learningSettings(doc) }
         scriptAI.updateConnection()
         worksheetAI?.updateControls()
         if aiOptions.window.isVisible { aiOptions.refresh() }
+    }
+
+    /// The account that questions went to signed out, or another took its place: what was allowed for it ends in every
+    /// assistant (the session's document approval, and in AI Assist each conversation's sharing and report permissions).
+    private func aiRecipientEnded() {
+        aiSharing.revoke(); scriptAI.sharingWithdrawn(); worksheetAI?.recipientEnded()
     }
 }

@@ -200,6 +200,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     lazy var aiOptions = AIOptionsWindow(viewer: self)
     /// The account that last received questions, so that another account gets fresh approval for documents.
     var lastAIRecipient: String?
+    /// The account connected now, until it signs out. A lost connection leaves it: that usually comes back as the same person.
+    var connectedAIRecipient: String?
     /// Which of Learning's saved messages went to which account (until host contract 2 moves this into the page).
     lazy var learningHistory = AILearningHistory(file: learningFolder.appendingPathComponent("ai-recipients.json"))
     var learningLastDocumentID: String?

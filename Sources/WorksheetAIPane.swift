@@ -1249,8 +1249,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     @objc private func openAIOptions() { viewer.openAIOptions() }
 
     /// Another account is connected: each conversation whose history went to the earlier one starts afresh below a line that
-    /// says so. Messages above it stay on this computer, a private workbook needs its sharing confirmed again (the public
-    /// example keeps its own scope), report permissions are withdrawn, and a card the earlier account's reply left is withdrawn.
+    /// says so. Messages above it stay on this computer, sharing needs confirming again (recipientEnded has ended it), report
+    /// permissions are withdrawn, and a card the earlier account's reply left is withdrawn.
     /// While a reply is still settling (the tutor has stopped it) nothing moves: what it leaves belongs above the line, so the
     /// line is drawn when the request finishes.
     private func noteRecipient(_ snapshot: AIConnectionSnapshot) {
@@ -1259,7 +1259,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         for (id, chat) in conversations where chat.binding.isStale(for: current) {
             chat.messages.append(["id": UUID().uuidString, "role": "assistant", "text": "", "local": "true", "aiBoundary": "true"])
             chat.binding.startFresh(at: chat.messages.count)
-            if !chat.exampleShared { chat.confirmed = false }
+            chat.confirmed = false
             chat.forgetReports()
             chat.hasSharedWorkbook = false
             chat.clarificationAnswers = .init()
@@ -1274,6 +1274,24 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             changed = true
         }
         if changed, visible { render() }
+    }
+
+    /// The account that questions went to signed out, or another took its place (Viewer.connectionChanged). As on Windows
+    /// (ScriptAIPane.RecipientChanged, 12 December 2026), nothing allowed for it counts in any conversation: a workbook's
+    /// sharing needs confirming again, permission to read reports is withdrawn, and the public Example's automatic sharing ends
+    /// as after New conversation, so it does not start again there by itself. An unchanged Example opened later is shared as
+    /// usual. The messages stay; noteRecipient draws the line where another account takes over.
+    func recipientEnded() {
+        for chat in conversations.values {
+            if chat.exampleShared {
+                chat.mayAutoShareExample = false
+                chat.exampleShared = false
+                chat.share = false
+            }
+            chat.confirmed = false
+            chat.forgetReports()
+        }
+        if visible { updateControls() }
     }
 
     /// A saved account is being looked up and none is known yet. A later check of a known account (each send makes one)

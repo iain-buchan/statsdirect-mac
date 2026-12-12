@@ -394,8 +394,36 @@ import WebKit
         try await wait("the line did not appear in the Example's conversation") {
             (await transcript(pane.transcript.web)).contains("Messages above stay on this computer. They are not sent to ChatGPT as \(a).")
         }
-        try check(pane.share.state == .on && pane.confirm.state == .on && v.active?.isDistributedExample == true,
-                  "the public Example keeps its sharing for the next account")
+        try check(pane.share.state == .off && pane.confirm.state == .off && v.active?.isDistributedExample == true
+                  && pane.sharingButton.title != WorksheetAIPane.publicExampleSharingTitle,
+                  "another account ends the public Example's automatic sharing, as New conversation does")
+        // As on Windows (12 December 2026): it does not start again there by itself, and the user confirms it like any workbook.
+        openSharing()
+        if pane.share.state == .off { pane.share.performClick(nil) }
+        if pane.confirm.state == .off { pane.confirm.performClick(nil) }
+        try check(pane.share.state == .on && pane.confirm.state == .on, "the Example is shared again once the user confirms it")
+        // An unchanged Example opened later is shared automatically, with the account connected now.
+        let idsBeforeSecondExample = Set(v.documents.map(\.id))
+        v.openExampleWorkbook()
+        try await wait("AI Assist did not share an Example opened after the change of account") {
+            guard let doc = v.active, doc.workbookName == "test.xlsx", !idsBeforeSecondExample.contains(doc.id), doc.pendingWorkbook == nil,
+                  doc.aiWorksheet?.hasData == true else { return false }
+            return pane.workbookID == doc.id && pane.share.state == .on && pane.confirm.state == .on
+                && pane.sharingButton.title == WorksheetAIPane.publicExampleSharingTitle
+        }
+        // Signing out ends its automatic sharing too, and the same account signing in again does not bring it back.
+        v.openAIOptions()
+        try await wait("AI Options did not offer Sign Out") { v.aiOptions.window.isVisible && v.aiOptions.secondary.title == "Sign Out" }
+        v.aiOptions.secondary.performClick(nil)
+        try await wait("Sign Out did not finish") { v.chatGPTTutor.snapshot().state == .signedOut }
+        v.aiOptions.window.performClose(nil)
+        try check(pane.share.state == .off && pane.confirm.state == .off && pane.sharingButton.title != WorksheetAIPane.publicExampleSharingTitle,
+                  "signing out ends the Example's automatic sharing")
+        try await signedInElsewhere("a")
+        try await wait("the same account did not connect again") { v.chatGPTTutor.snapshot().state == .connected }
+        try check(pane.share.state == .off && pane.confirm.state == .off && v.active?.isDistributedExample == true
+                  && pane.sharingButton.title != WorksheetAIPane.publicExampleSharingTitle,
+                  "the same account signing in again does not bring back the Example's sharing")
 
         // 8. A brief outage after a known account (Codex QA, 12 December 2026): both panes offer Retry, the draft stays and
         // nothing is sent until a check succeeds; Retry then restores the same account, or shows the one the provider has now.

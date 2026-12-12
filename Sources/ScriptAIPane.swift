@@ -247,8 +247,8 @@ import WebKit
         }
         if visible { render() }
     }
-    /// Another account connected: the session's document approval was withdrawn. The reply in progress, if any, was stopped
-    /// by the tutor, whose error says why, so this neither stops it again nor replaces its notice.
+    /// The account signed out or another connected: the session's document approval was withdrawn. The reply in progress, if
+    /// any, was stopped by the tutor, whose error says why, so this neither stops it again nor replaces its notice.
     func sharingWithdrawn() {
         refreshWorkbooks();setContextExpanded(!viewer.aiSharing.accepted);updateControls()
     }

@@ -374,17 +374,21 @@ import WebKit
                     guard let self,self.requestID==token else { return };self.partial=text;self.render()
                 },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes,recipient:recipient)
                 try context.check()
-                var replyRow = ["id":replyID,"rData":context.rData,"role":"assistant","text":reply.text]
+                // The reply names the model that answered, as Learning's does; it stays with the reply and is not sent on.
+                var replyRow = ["id":replyID,"rData":context.rData,"role":"assistant","text":reply.text,"model":reply.model]
                 if let rSessionID, !rSessionID.isEmpty { replyRow["rSessionID"] = rSessionID }
                 chat.messages.append(replyRow);partial=""
-                showNotice(reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R.")
+                // The early line about the allowance, once for each window, takes the status line when it is due.
+                showNotice(viewer.chatGPTTutor.takeAllowanceWarning() ?? (reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R."))
             } catch {
                 guard requestID==token else { return }
                 // A question that never left (the account changed before it was sent) is not kept as sent.
                 if let changed=error as? AIRecipientChanged, !changed.sent { chat.messages.removeAll { $0["id"]==questionRow["id"] } }
                 savePartialReply();partial=""
-                showNotice(error is CancellationError ? "Reply stopped." : error.localizedDescription)
-                if input.string.isEmpty { input.string=question;chat.draft=question }
+                // The allowance and busy sentences say that the question is back only when it has been put back.
+                let back=input.string.isEmpty
+                if back { input.string=question;chat.draft=question }
+                showNotice(error is CancellationError ? "Reply stopped." : AIConnectionText.failure(error,questionBack:back))
             }
         }
         updateControls()
@@ -520,6 +524,7 @@ import WebKit
                                        "text":row["aiBoundary"]=="true" ? AIConnectionText.earlierMessagesStay(snapshot) : row["text"] ?? "",
                                        "context":row["context"] ?? ""]
             if row["local"]=="true" { display["local"]=true }
+            if let model=row["model"], !model.isEmpty { display["model"]=model }
             if row["role"] == "assistant" {
                 display["rBlockTexts"] = ConversationRScript.readBlocks(row["text"] ?? "").filter(\.r).map(\.shown)
                 display["canRun"] = canRun(row)

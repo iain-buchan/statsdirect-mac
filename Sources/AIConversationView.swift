@@ -145,7 +145,7 @@ import WebKit
                     }
                     for (const row of payload.messages) {
                         const heading = document.createElement('strong');
-                        heading.textContent = row.role === 'user' ? 'You' : row.local ? 'StatsDirect' : 'ChatGPT';
+                        heading.textContent = row.role === 'user' ? 'You' : 'StatsDirect AI' + (row.model && !row.local ? ' · ' + row.model : '');
                         fragment.append(heading);
                         if (row.context) {
                             const scope = document.createElement('p');

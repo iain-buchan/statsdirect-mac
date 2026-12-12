@@ -1741,6 +1741,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 // A reply that tried to use worksheet inputs without receiving any can still explain the method.
                 context.attachWorksheetInputs(to: &row)
                 if staged.requestedWorksheetData && context.rData.isEmpty { row["unavailableRInputs"] = "true" }
+                // The reply names the model that answered, as Learning's does. A message StatsDirect wrote keeps its plain label.
+                if row["local"] == nil { row["model"] = reply.model }
                 chat.messages.append(row)
                 if let card = staged.clarification, workbookID == workbook.id {
                     clarification = (card, workbook.id)
@@ -1751,7 +1753,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                     distribution = (WorksheetAIDistribution(kind: kind), workbook.id)
                     issueGuidanceToken()
                 }
-                showNotice("")
+                // The early line about the allowance, once for each window, shows under the conversation when it is due.
+                showNotice(viewer.chatGPTTutor.takeAllowanceWarning() ?? "")
             } catch {
                 // The receipt survives a reply that stops or fails once cells have been read, as on Windows. Its fields
                 // stay in the app: ChatGPTTutor sends only each row's role and text.
@@ -1787,8 +1790,10 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                         if !explainsSharing { showNotice("Reply stopped. Your question is kept here.") }
                     } else if !explainsSharing { showNotice("Reply stopped.") }
                 } else {
-                    showNotice(error.localizedDescription)
-                    if input.string.isEmpty { input.string = question; chat.draft = question }
+                    // The allowance and busy sentences say that the question is back only when it has been put back.
+                    let back = input.string.isEmpty
+                    if back { input.string = question; chat.draft = question }
+                    showNotice(AIConnectionText.failure(error, questionBack: back))
                 }
             }
         }
@@ -1995,6 +2000,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             // A reply stopped before it was complete keeps Copy and Open in R on its completed code, as on Windows.
             if row["incomplete"] == "true" { shown["incomplete"] = true }
             if row["local"] == "true" { shown["local"] = true }
+            if let model = row["model"], !model.isEmpty { shown["model"] = model }
             if row["unavailableRInputs"] == "true" { shown["unavailableRInputs"] = true }
             if let notice = row["subsetNotice"] { shown["subsetNotice"] = notice }
             if row["role"] == "assistant", let reads = row["reads"].flatMap(Self.decode), !reads.isEmpty {

@@ -13,6 +13,15 @@ import Cocoa
     let primary = NSButton(title: "", target: nil, action: nil)
     let secondary = NSButton(title: "", target: nil, action: nil)
     let done = NSButton(title: "Done", target: nil, action: nil)
+    /// The model that answers, and the account's allowance: both rows show only while connected (Windows' specification of
+    /// 12 December 2026 for the version after 5.3.44; the words are in AIConnectionText).
+    let modelPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let modelNote = NSTextField(wrappingLabelWithString: "")
+    let allowance = NSTextField(wrappingLabelWithString: "")
+    private var modelRow = NSStackView(), allowanceRow = NSStackView()
+    /// The account the model list and the allowance were last read for while this window was open.
+    private var readFor: String?
+    private var reading = false
     /// The paragraphs on account use, sharing and switching. As on Windows, they are hidden when the organisation turns online AI off.
     private(set) var paragraphs: [NSTextField] = []
 
@@ -66,6 +75,22 @@ import Cocoa
         let actions = NSStackView(views: [primary, secondary])
         actions.spacing = 8
 
+        let modelLabel = NSTextField(labelWithString: "Model:")
+        modelLabel.identifier = NSUserInterfaceItemIdentifier("ai-options-model-label")
+        modelPopup.identifier = NSUserInterfaceItemIdentifier("ai-options-model")
+        modelPopup.target = self; modelPopup.action = #selector(modelChanged)
+        modelPopup.setAccessibilityLabel("Model")
+        modelRow = NSStackView(views: [modelLabel, modelPopup])
+        modelRow.spacing = 8
+        modelNote.identifier = NSUserInterfaceItemIdentifier("ai-options-model-note")
+        modelNote.textColor = .secondaryLabelColor
+        let allowanceLabel = NSTextField(labelWithString: "Allowance:")
+        allowanceLabel.identifier = NSUserInterfaceItemIdentifier("ai-options-allowance-label")
+        allowance.identifier = NSUserInterfaceItemIdentifier("ai-options-allowance")
+        allowance.setAccessibilityLabel("Allowance")
+        allowanceRow = NSStackView(views: [allowanceLabel, allowance])
+        allowanceRow.spacing = 8; allowanceRow.alignment = .firstBaseline
+
         var notes: [NSTextField] = []
         for text in [Self.accountUse, Self.sharing, Self.switching] {
             let note = NSTextField(wrappingLabelWithString: text)
@@ -77,7 +102,7 @@ import Cocoa
         let bottom = NSStackView(views: [NSView(), done])
         bottom.distribution = .fill
 
-        let stack = NSStackView(views: [heading, providerRow, status, detail, actions, message] + notes + [bottom])
+        let stack = NSStackView(views: [heading, providerRow, status, detail, modelRow, modelNote, allowanceRow, actions, message] + notes + [bottom])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -93,10 +118,13 @@ import Cocoa
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -16),
         ])
-        for view in [status, detail, message, bottom] + notes {
+        for view in [status, detail, modelNote, message, bottom] + notes {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
-        for field in [status, detail, message] + notes { field.setContentCompressionResistancePriority(.required, for: .vertical) }
+        allowanceRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+        modelRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+        modelPopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for field in [status, detail, modelNote, allowance, message] + notes { field.setContentCompressionResistancePriority(.required, for: .vertical) }
     }
 
     private var tutor: ChatGPTTutor { viewer.chatGPTTutor }
@@ -104,10 +132,13 @@ import Cocoa
     var openBrowser: (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
     func show() {
+        // Each opening reads the model list and the allowance afresh for the connected account (refresh starts the read).
+        if !window.isVisible { readFor = nil }
         refresh()
         if !window.isVisible { window.center() }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        readModelAndAllowance(tutor.snapshot())
         // A look at the saved account opens no browser and downloads nothing (refreshAccount returns at once without the
         // component); it only brings the shown account up to date.
         guard !TutorPolicy.disabled, !viewer.openingTutorConnection, tutor.loginID == nil else { return }
@@ -179,6 +210,7 @@ import Cocoa
             secondary.title = "Sign Out"
             secondary.toolTip = "Signs out of \(provider.name) on this computer. Conversations and learning records stay here."
         }
+        refreshModelAndAllowance(snapshot)
         detail.isHidden = detail.stringValue.isEmpty
         message.isHidden = message.stringValue.isEmpty
         for paragraph in paragraphs { paragraph.isHidden = snapshot.state == .disabled }
@@ -193,6 +225,62 @@ import Cocoa
             let fitting = content.fittingSize
             if fitting.height > content.frame.height { window.setContentSize(NSSize(width: content.frame.width, height: fitting.height)) }
         }
+    }
+
+    /// The Model and Allowance rows. While this window is open and connected, the list and the allowance are read once for
+    /// the account (again when another account connects, and at each opening); nothing is polled.
+    private func refreshModelAndAllowance(_ snapshot: AIConnectionSnapshot) {
+        let connected = snapshot.state == .connected
+        modelRow.isHidden = !connected
+        let lines = connected ? (tutor.allowance?.windows ?? []).map { AIConnectionText.allowanceLine($0.window) } : []
+        allowance.stringValue = lines.joined(separator: "\n")
+        allowanceRow.isHidden = lines.isEmpty
+        allowance.setAccessibilityValue(allowance.stringValue)
+        modelNote.stringValue = connected ? tutor.modelNotice ?? "" : ""
+        modelNote.isHidden = modelNote.stringValue.isEmpty
+        guard connected else { return }
+        let provider = snapshot.provider, chosen = AIModelPreference.chosen, listed = tutor.models
+        // Items go into the menu themselves: NSPopUpButton's addItem(withTitle:) drops an earlier item of the same title,
+        // and two models may share a display name.
+        func entry(_ title: String, id: String?, help: String?) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.representedObject = id
+            item.toolTip = help
+            modelPopup.menu?.addItem(item)
+        }
+        modelPopup.removeAllItems()
+        entry(AIConnectionText.defaultModel(provider, name: listed?.first { $0.isDefault }?.name), id: nil,
+              help: "The model \(provider.name) uses for this account unless you choose another.")
+        for model in listed ?? [] { entry(model.name, id: model.id, help: model.help.isEmpty ? nil : model.help) }
+        // The list could not be read: a saved choice stays by its saved name, still selected and still sent.
+        if listed == nil, let chosen { entry(chosen.name, id: chosen.id, help: nil) }
+        let selected = chosen.flatMap { choice in modelPopup.itemArray.firstIndex { $0.representedObject as? String == choice.id } } ?? 0
+        modelPopup.selectItem(at: selected)
+        let help = modelPopup.selectedItem?.toolTip
+        modelPopup.toolTip = help
+        modelPopup.setAccessibilityHelp(help)
+        readModelAndAllowance(snapshot)
+    }
+
+    private func readModelAndAllowance(_ snapshot: AIConnectionSnapshot) {
+        guard window.isVisible, !reading, snapshot.state == .connected, let recipient = snapshot.recipient, recipient != readFor else { return }
+        readFor = recipient; reading = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await tutor.refreshModels()
+            await tutor.refreshAllowance()
+            reading = false
+            refresh()
+        }
+    }
+
+    /// A change applies from the next question, with no confirmation. The first entry is the provider's default: nothing saved.
+    @objc private func modelChanged() {
+        if let id = modelPopup.selectedItem?.representedObject as? String, let title = modelPopup.selectedItem?.title {
+            AIModelPreference.chosen = (id, title)
+        } else { AIModelPreference.chosen = nil }
+        tutor.modelNotice = nil
+        refresh()
     }
 
     @objc private func providerChanged() {
@@ -287,7 +375,7 @@ import Cocoa
         }
     }
 
-    func windowWillClose(_ notification: Notification) { message.stringValue = "" }
+    func windowWillClose(_ notification: Notification) { message.stringValue = ""; tutor.modelNotice = nil }
 }
 
 @MainActor extension Viewer {

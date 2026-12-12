@@ -20123,7 +20123,7 @@ Please report this to https://github.com/markedjs/marked.`;
       article.dataset.messageId = row.id;
       const label = document.createElement("div");
       label.className = "message-label";
-      label.textContent = row.role === "user" ? "You" : row.local ? "StatsDirect" : "ChatGPT";
+      label.textContent = row.role === "user" ? "You" : "StatsDirect AI" + (row.model && !row.local ? " \xB7 " + row.model : "");
       article.append(label);
       if (row.context) {
         const scope = document.createElement("p");

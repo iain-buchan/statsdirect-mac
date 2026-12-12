@@ -127,6 +127,70 @@ enum AIConnectionText {
         "You signed in to \(provider.name) again, so the reply was stopped. Your question is back in the question box."
     }
     static func signInAgain(_ provider: AIProvider) -> String { "Sign in again…" }
+
+    // The model choice and the allowance (the version after Windows 5.3.44; the words and rules are Windows' specification of
+    // 12 December 2026, 20:55 UTC, and both apps must match: change them there first).
+
+    /// AI Options, first entry of the Model row: the model the provider marks as its default, by its display name.
+    static func defaultModel(_ provider: AIProvider, name: String?) -> String {
+        guard let name, !name.isEmpty else { return "\(provider.name)'s default" }
+        return "\(provider.name)'s default (\(name))"
+    }
+    /// The saved model is no longer offered. `sendAgain`: said after a question failed for it; AI Options leaves that out.
+    static func modelWithdrawn(_ provider: AIProvider, model: String, sendAgain: Bool) -> String {
+        "\(provider.name) no longer offers \(model). StatsDirect has gone back to \(provider.name)'s default." + (sendAgain ? " Choose Send again." : "")
+    }
+    /// The allowance is used up. `resets`: the reset time of the window that is full, when the provider reports one.
+    static func allowanceUsedUp(_ provider: AIProvider, resets: Date?) -> String {
+        "You have used up your \(provider.name) allowance." + (resets.map { " " + resetSentence(provider, $0) } ?? "")
+    }
+    static func busy(_ provider: AIProvider) -> String { "\(provider.name) is busy. Try again in a moment." }
+    /// The early line, shown once for each allowance window when 90% or more of it is used.
+    static func allowanceNearlyUsed(_ provider: AIProvider, percent: Int, resets: Date?) -> String {
+        "You have used \(percent)% of your \(provider.name) allowance." + (resets.map { " " + resetSentence(provider, $0) } ?? "")
+            + " A smaller model may use less of it: choose one in AI Options."
+    }
+    private static func resetSentence(_ provider: AIProvider, _ date: Date) -> String {
+        "\(provider.name) reports that it resets on \(day(date)) at \(time(date))."
+    }
+    /// Added to the allowance and busy sentences only by a surface that has really put the question back.
+    static let questionBack = "Your question is back in the question box."
+    /// A failed reply's words in an AI pane. `questionBack`: the pane has just put the question back in its box.
+    static func failure(_ error: Error, questionBack back: Bool) -> String {
+        let text = error.localizedDescription
+        guard back, let kind = (error as? ChatGPTTutor.Failure)?.kind, kind != .modelWithdrawn else { return text }
+        return text + " " + questionBack
+    }
+    /// Weekday, day and month in this Mac's format, with no year; local time.
+    static func day(_ date: Date, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale; formatter.timeZone = timeZone
+        formatter.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
+        return formatter.string(from: date)
+    }
+    /// This Mac's short time; local time.
+    static func time(_ date: Date, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale; formatter.timeZone = timeZone
+        formatter.dateStyle = .none; formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+    /// A window's name from its length in minutes: "5-hour", "Daily", "Weekly", "Monthly" or "3-day"; nil with no length.
+    static func windowName(minutes: Int?) -> String? {
+        guard let minutes, minutes > 0 else { return nil }
+        if minutes < 1440 { return "\(max(1, minutes / 60))-hour" }
+        if minutes == 1440 { return "Daily" }
+        if minutes == 10080 { return "Weekly" }
+        if (40320...44640).contains(minutes) { return "Monthly" }
+        return "\(max(1, Int((Double(minutes) / 1440).rounded())))-day"
+    }
+    /// AI Options, one line of the Allowance row: "{Window}: {n}% used, resets on {day} at {time}".
+    static func allowanceLine(_ window: AIAllowanceWindow) -> String {
+        var line = "\(window.percent)% used"
+        if let name = windowName(minutes: window.minutes) { line = name + ": " + line }
+        if let resets = window.resets { line += ", resets on \(day(resets)) at \(time(resets))" }
+        return line
+    }
     /// The line in a conversation where its recipient changes.
     static func earlierMessagesStay(_ snapshot: AIConnectionSnapshot) -> String {
         guard let who = identity(snapshot) else { return "Messages above stay on this computer. They are not sent to \(snapshot.provider.name)." }
@@ -231,5 +295,63 @@ enum AIProviderPreference {
     static var defaultProvider: AIProvider {
         get { AIProvider.named(UserDefaults.standard.string(forKey: key)) ?? .chatGPT }
         set { UserDefaults.standard.set(newValue.id, forKey: key) }
+    }
+}
+
+/// A model the provider offers, as model/list describes it. `id` is what is saved, `name` its display name, `help` its description.
+struct AIModel: Equatable {
+    let id: String
+    /// The model's own name (model/list's `model`), which thread/start takes. Usually the same as `id`.
+    let slug: String
+    let name: String
+    let help: String
+    let isDefault: Bool
+}
+
+/// One window of the allowance, as the provider reports it. `usedPercent` is shown rounded down, from 0 to 100.
+struct AIAllowanceWindow: Equatable {
+    var usedPercent: Double
+    var minutes: Int?
+    var resets: Date?
+    var percent: Int { min(100, max(0, Int(usedPercent.rounded(.down)))) }
+}
+
+/// The allowance of the connected account: the `rateLimits` of account/rateLimits/read, with later updates merged.
+struct AIAllowance: Equatable {
+    var primary: AIAllowanceWindow?
+    var secondary: AIAllowanceWindow?
+    /// The provider's name for this limit, so that an update for another limit is not merged into it.
+    var limitID: String?
+    /// The windows that report a percentage, the shorter first; a window with no length keeps its place after those with one.
+    var windows: [(slot: String, window: AIAllowanceWindow)] {
+        let both = [("primary", primary), ("secondary", secondary)].compactMap { slot, window in window.map { (slot: slot, window: $0) } }
+        return both.enumerated().sorted { a, b in
+            switch (a.element.window.minutes, b.element.window.minutes) {
+            case let (x?, y?) where x != y: return x < y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.offset < b.offset
+            }
+        }.map(\.element)
+    }
+}
+
+/// The model the user chose in AI Options, for this Mac's user and not for one account: its id, and the display name it had
+/// then. Nothing saved means the provider's default.
+enum AIModelPreference {
+    static let idKey = "aiModelID", nameKey = "aiModelName"
+    static var chosen: (id: String, name: String)? {
+        get {
+            guard let id = UserDefaults.standard.string(forKey: idKey), !id.isEmpty else { return nil }
+            let name = UserDefaults.standard.string(forKey: nameKey) ?? ""
+            return (id, name.isEmpty ? id : name)
+        }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue.id, forKey: idKey); UserDefaults.standard.set(newValue.name, forKey: nameKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: idKey); UserDefaults.standard.removeObject(forKey: nameKey)
+            }
+        }
     }
 }

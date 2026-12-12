@@ -5,6 +5,12 @@ The saved sign-in is CODEX_HOME/auth.json, as the real component keeps it, so it
 second launch, or an updated component started from another path with the same CODEX_HOME). It names one of the synthetic
 accounts below. CODEX_HOME/control.json, written by the driver, sets how account/read answers and which account a browser
 sign-in completes as. Every request is logged to CODEX_HOME/requests.jsonl so that a driver can read what was sent.
+
+The model choice and the allowance (interface of 0.177.1): model/list answers in two pages from MODELS, or from control's
+"models"; control's "modelList": "error" makes it fail. account/rateLimits/read answers control's "rateLimits" (or "rateLimitsRead":
+"error"). A question with FAIL_USAGE, FAIL_RATE, FAIL_OVERLOAD or FAIL_MODEL ends its turn as failed with that codexErrorInfo, as does
+one sent to a model named in control's "withdrawn". A question with LIMITS_UPDATE gets control's "rateLimitsUpdate" as an
+account/rateLimits/updated notification before its reply.
 """
 import json, os, re, sys, threading, time
 from pathlib import Path
@@ -34,6 +40,15 @@ ACCOUNTS = {
 REFUSED = {'code': -32603, 'message': 'Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.'}
 RELOGIN = {'code': -32600, 'message': 'Sign in again.', 'data': {'action': 'relogin'}}
 OFFLINE = {'code': -32603, 'message': 'workspace routing discovery unauthorized (401)'}
+# One page is two models: the list is read by following nextCursor. The hidden one must never be offered.
+MODELS = [
+    {'id': 'fixture-model', 'model': 'fixture-model', 'displayName': 'Fixture Large', 'description': 'The largest synthetic model.', 'hidden': False, 'isDefault': True},
+    {'id': 'fixture-small-id', 'model': 'fixture-small', 'displayName': 'Fixture Small', 'description': 'A smaller synthetic model.', 'hidden': False, 'isDefault': False},
+    {'id': 'fixture-hidden', 'model': 'fixture-hidden', 'displayName': 'Fixture Hidden', 'description': '', 'hidden': True, 'isDefault': False},
+    {'id': 'fixture-mini', 'model': 'fixture-mini', 'displayName': 'Fixture Mini', 'description': '', 'hidden': False, 'isDefault': False},
+]
+FAILURES = {'FAIL_USAGE': 'usageLimitExceeded', 'FAIL_RATE': 'rateLimitExceeded', 'FAIL_OVERLOAD': 'serverOverloaded', 'FAIL_MODEL': 'modelNotFound'}
+thread_models = {}
 lock = threading.Lock()
 pending_tools = {}
 
@@ -135,8 +150,23 @@ for line in sys.stdin:
     elif method == 'account/login/cancel': result = {}
     elif method == 'account/logout':
         (home / 'auth.json').unlink(missing_ok=True); result = {}
+    elif method == 'model/list':
+        assert signed_in() is not None
+        assert set(params) <= {'cursor'}, params
+        if control().get('modelList') == 'error':
+            send({'id': request['id'], 'error': {'code': -32603, 'message': 'model catalog unavailable'}}); continue
+        models = control().get('models', MODELS); first = int(params.get('cursor', '0'))
+        result = {'data': models[first:first + 2], 'nextCursor': str(first + 2) if first + 2 < len(models) else None}
+    elif method == 'account/rateLimits/read':
+        assert signed_in() is not None
+        if control().get('rateLimitsRead') == 'error':
+            send({'id': request['id'], 'error': {'code': -32603, 'message': 'usage service unavailable'}}); continue
+        limits = control().get('rateLimits', {'limitId': 'codex', 'primary': None, 'secondary': None})
+        result = {'ordinaryUsageAllowed': None, 'rateLimits': limits,
+                  'rateLimitsByLimitId': {'codex': limits, 'codex_other': {'limitId': 'codex_other', 'primary': {'usedPercent': 77, 'windowDurationMins': 60, 'resetsAt': None}, 'secondary': None}}}
     elif method == 'thread/start':
-        sequence += 1; result = {'thread': {'id': 'thread-%d' % sequence}, 'model': 'fixture-model'}
+        sequence += 1; result = {'thread': {'id': 'thread-%d' % sequence}, 'model': params.get('model') or 'fixture-model'}
+        thread_models[result['thread']['id']] = params.get('model')
         switch = control().get('threadStartSwitchTo')
         if switch:
             # The account changes while the conversation is being opened: StatsDirect hears of it (account/read answers at
@@ -151,7 +181,14 @@ for line in sys.stdin:
         send({'id': request['id'], 'result': {'turn': {'id': turn, 'status': 'inProgress'}}})
         question = latest_question(params)
         switch = re.search(r'SWITCH_DURING_REPLY (\S+)', question)
-        if 'HOLD_REPLY' in question:
+        failure = next((info for word, info in FAILURES.items() if word in question), None)
+        if thread_models.get(thread) in control().get('withdrawn', []): failure = 'modelNotFound'
+        if 'LIMITS_UPDATE' in question:
+            notify('account/rateLimits/updated', {'rateLimits': control()['rateLimitsUpdate']})
+        if failure:
+            notify('turn/completed', {'threadId': thread, 'turn': {'id': turn, 'status': 'failed', 'error': {
+                'message': 'You have hit a limit (429). Upgrade your plan or try again later.', 'codexErrorInfo': failure, 'additionalDetails': None}}})
+        elif 'HOLD_REPLY' in question:
             threading.Thread(target=hold_reply, args=(thread, turn)).start()
         elif switch:
             threading.Thread(target=switch_during_reply, args=(thread, turn, switch.group(1), 'WITH_LATE_TOOL' in question)).start()

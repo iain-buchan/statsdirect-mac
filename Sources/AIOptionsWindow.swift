@@ -33,9 +33,10 @@ import Cocoa
 
         let heading = NSTextField(labelWithString: "Use my AI")
         heading.font = .boldSystemFont(ofSize: 15)
-        let providerLabel = NSTextField(labelWithString: "Provider:")
+        let providerLabel = NSTextField(labelWithString: "AI provider:")
+        providerLabel.identifier = NSUserInterfaceItemIdentifier("ai-options-provider-label")
         for provider in AIProvider.available {
-            providerPopup.addItem(withTitle: provider.name)
+            providerPopup.addItem(withTitle: provider.optionTitle)
             providerPopup.lastItem?.representedObject = provider.id
         }
         providerPopup.identifier = NSUserInterfaceItemIdentifier("ai-options-provider")

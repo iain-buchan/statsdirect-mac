@@ -109,6 +109,9 @@ import WebKit
                       item.title + " opens AI Options without a document: signed out, Sign in to ChatGPT…, and no browser")
             v.aiOptions.window.performClose(nil)
         }
+        let providerLabel: NSTextField? = control("ai-options-provider-label", in: v.aiOptions.window.contentView ?? NSView())
+        try check(providerLabel?.stringValue == "AI provider:" && v.aiOptions.providerPopup.titleOfSelectedItem == "ChatGPT, from OpenAI",
+                  "AI Options names the provider and its company as Windows does: AI provider: ChatGPT, from OpenAI")
 
         // 2. Sign in from AI Options: the sign-in page opens once, and finishing sign-in sends nothing.
         NSApp.sendAction(optionsAction, to: options.target, from: options)

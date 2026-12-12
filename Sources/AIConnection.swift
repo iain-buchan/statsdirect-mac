@@ -9,7 +9,11 @@ import Foundation
 struct AIProvider: Equatable, Hashable {
     let id: String
     let name: String
-    static let chatGPT = AIProvider(id: "chatgpt", name: "ChatGPT")
+    /// The company that receives the questions. AI Options names it beside the provider, as on Windows (12 December 2026).
+    var company: String = ""
+    static let chatGPT = AIProvider(id: "chatgpt", name: "ChatGPT", company: "OpenAI")
+    /// The provider as AI Options lists it: "ChatGPT, from OpenAI".
+    var optionTitle: String { company.isEmpty ? name : name + ", from " + company }
     /// The providers the chooser offers, in order.
     static let available: [AIProvider] = [.chatGPT]
     static func named(_ id: String?) -> AIProvider? { available.first { $0.id == id } }

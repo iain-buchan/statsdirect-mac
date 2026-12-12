@@ -35,15 +35,16 @@ body.study-mode{height:100vh;height:100dvh;display:flex;flex-direction:column;ov
 .study-mode .suggestions{margin:0;padding:0 14px 9px}
 .study-mode .suggestions button{padding:4px 9px}
 
-.workspace-context{flex:1;display:flex;align-items:center;gap:10px;min-width:0}
+.workspace-context{flex:1;display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px;min-width:0}
 .workspace-context[hidden]{display:none}
 .workspace-context label{margin:0;font-size:11px;white-space:nowrap}
 .workspace-controls{display:flex;align-items:center;gap:10px;flex:none}
 .workspace-controls select{width:210px;margin:0;padding:4px 7px;font-size:11px}
 .workspace-controls button{font-size:11px;padding:2px 0}
-.workspace-context small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#476974;font-size:10px}
+/* The last line may be the only visible warning about confidential data. */
+.workspace-context small{min-width:0;overflow-wrap:anywhere;color:#476974;font-size:10px}
 @media(max-width:900px){.study-mode main{padding:12px 16px 8px}.workspace-controls select{width:180px}}
-@media(max-width:640px){.study-mode .workspace{display:grid;grid-template-columns:150px minmax(0,1fr)}.study-mode aside{padding:12px 8px}.study-mode nav{display:block}.study-mode nav button{width:100%}.study-mode .nav-bottom{display:block}.workspace-context{flex-wrap:wrap;gap:5px 10px}.workspace-context small{flex-basis:100%}.study-mode h1{font-size:21px}}
+@media(max-width:640px){.study-mode .workspace{display:grid;grid-template-columns:150px minmax(0,1fr)}.study-mode aside{padding:12px 8px}.study-mode nav{display:block}.study-mode nav button{width:100%}.study-mode .nav-bottom{display:block}.workspace-context small{flex-basis:100%}.study-mode h1{font-size:21px}}
 .course-work{flex:none;max-height:40vh;overflow:auto}.course-work textarea{width:100%;min-height:85px}.context-used a{color:#175e79}main details pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}
 .option-details{margin-top:16px}.option-details>summary{font-size:13px;color:#00787e;cursor:pointer}.option-details[open]>summary{margin-bottom:14px}.course-pack{border-top:1px solid var(--border);margin-top:16px;padding-top:14px}.course-pack h3{margin:0 0 6px}.course-pack .actions{margin:8px 0}.course-pack p{margin-bottom:8px}#assessmentNote{margin:6px 0 0}
 /* Native select text needs an explicit height on WebKit/macOS. */

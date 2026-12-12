@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/iain-buchan/statisticalhelp",
-  "commit": "6a320384692440aa188748e0392cd980b2f1ff47",
+  "commit": "f8efa63254b2375f75617ad291851f24423feb2d",
   "tag": null,
   "hostContract": 2,
   "files": {
@@ -21,7 +21,7 @@
     "host.mjs": "cf045b77f2d3439bd8bbae21862f09d5d22d24a5424d8efe1942abd14a8ac9df",
     "host.test.mjs": "708ca745f2ca164e6719340d98c49967de410327fbd9a3eb815c7397194c19cf",
     "index.html": "d133f85a4565fa9dd66d9a306fb1a502597fefe91c58b32a1237eb57e85f7e04",
-    "learn.css": "a501a05c66cd6a8d309f3aed81106cf95067b3411c1d3eb21767914eae7997e4",
+    "learn.css": "4b10d7056a343ad393ef7670526d9e407b3df84433b0029dfcd223b5ac71ffac",
     "learning.test.mjs": "12fbb1c85b4694ffb662adb53733a5fed1848bfa760a6b870d262f6ef98f24a9",
     "lesson-checks.mjs": "26c2954435ff0973a3031599633fab10772f916fb8f7a6d4215f8ced89388d48",
     "lesson-context.mjs": "72847fd68416482721c8effd07fa3d081c82a4fcde272fd991ed247f99ae7dc6",

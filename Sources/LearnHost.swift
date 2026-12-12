@@ -284,8 +284,11 @@ extension Viewer {
                     var stopped: [String:Any] = ["id":id,"diagnostics":diagnostics]
                     if let changed = error as? AIRecipientChanged {
                         // Host contract 2: the page has the new settings first, then the reason, and puts the question back in its box.
-                        let again = changed.sent && self.chatGPTTutor.recipient == recipient
+                        // Signing out stops the reply while the account is still set, so its own words are used: compared then, the
+                        // recipient read as the same account signing in again (Claude's retest, 12 December 2026).
+                        let again = changed.sent && !changed.signedOut && self.chatGPTTutor.recipient == recipient
                         stopped["message"] = again ? AIConnectionText.signedInAgain(self.chatGPTTutor.provider)
+                            : changed.signedOut ? changed.message
                             : AIConnectionText.destinationChanged(self.chatGPTTutor.snapshot(),sent:changed.sent)
                         stopped["reason"] = "recipientChanged"; stopped["sent"] = changed.sent
                         self.learningSettings(doc)

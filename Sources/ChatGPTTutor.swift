@@ -948,7 +948,7 @@ final class ChatGPTTutor {
         // (host contract 2), so the panes and Learning say why and put the question back in its box.
         if let reply = activeReply {
             let signedOut = AIConnectionSnapshot(provider:provider,state:.signedOut,account:nil,workspace:nil,recipient:nil)
-            cancelReply(error:AIRecipientChanged(message:AIConnectionText.destinationChanged(signedOut,sent:reply.dispatched),sent:reply.dispatched))
+            cancelReply(error:AIRecipientChanged(message:AIConnectionText.destinationChanged(signedOut,sent:reply.dispatched),sent:reply.dispatched,signedOut:true))
         }
         _ = try await request("account/logout")
         let before = recipient

@@ -156,6 +156,9 @@ enum AIRecipient {
 struct AIRecipientChanged: LocalizedError {
     let message: String
     let sent: Bool
+    /// The user signed out. The reply stops before the account is cleared, so the words come with it: read from the connection at that
+    /// moment, it still looks connected to the same account (Claude's retest, 12 December 2026).
+    var signedOut = false
     var errorDescription: String? { message }
 }
 

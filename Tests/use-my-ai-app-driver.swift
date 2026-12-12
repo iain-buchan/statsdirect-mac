@@ -6,6 +6,29 @@ import WebKit
 /// hover, focus and VoiceOver in Script AI and AI Assist, in a narrow window and in two panes at once; Switch Account… with a
 /// draft and a sharing approval; another account during a reply; Learning's saved conversation across accounts and a restart;
 /// a private workbook and the public Example after a change; and the policy.
+/// Keyboard navigation (System Settings ▸ Keyboard) for this process only, as Tests/worksheet-ai-driver.swift simulates it: while it is
+/// on, every enabled, shown button takes part in Tab, as with the setting on. The system setting is neither read nor changed.
+enum SimulatedKeyboardNavigation {
+    nonisolated(unsafe) static var on = false
+    nonisolated(unsafe) static var hooked = false
+    static func set(_ value: Bool) {
+        if !hooked {
+            hooked = true
+            let selector = #selector(getter: NSView.needsPanelToBecomeKey)
+            typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
+            let appKit = unsafeBitCast(class_getMethodImplementation(NSButton.self, selector), to: Getter.self)
+            let answer: @convention(block) (AnyObject) -> Bool = { button in SimulatedKeyboardNavigation.on || appKit(button, selector) }
+            let implementation = imp_implementationWithBlock(answer)
+            if let own = class_getInstanceMethod(NSButton.self, selector), own != class_getInstanceMethod(NSControl.self, selector) {
+                method_setImplementation(own, implementation)
+            } else {
+                class_addMethod(NSButton.self, selector, implementation, "B@:")
+            }
+        }
+        on = value
+    }
+}
+
 @main struct UseMyAIAppTests {
     @MainActor static func check(_ ok: Bool, _ message: String) throws {
         guard ok else { throw NSError(domain: "UseMyAI", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
@@ -204,6 +227,30 @@ import WebKit
                   && !has(toAAgain, "account b.") && !has(toAAgain, "EARLY_PART") && !has(toAAgain, "SWITCH_DURING_REPLY"),
                   "the account now connected receives nothing said before the change, the stopped reply included")
 
+        // Signing out during Learning's reply (Claude's retest, 12 December 2026): the reply stops in the words for an account no longer
+        // connected, not those for the same account signing in again; the question goes back in its box and the partial reply stays.
+        func pageText() async -> String { (try? await learning.web.evaluateJavaScript("document.body.innerText")) as? String ?? "" }
+        let signOutCount = sent().count
+        try await askOnPage("HOLD_REPLY learning")
+        try await wait("Learning's held reply did not begin") {
+            guard sent().count == signOutCount + 1 else { return false }; return (await pageText()).contains("EARLY_PART")
+        }
+        v.openAIOptions()
+        try await wait("AI Options did not offer Sign Out during Learning's reply") { v.aiOptions.window.isVisible && v.aiOptions.secondary.title == "Sign Out" }
+        v.aiOptions.secondary.performClick(nil)
+        try await wait("Sign Out during Learning's reply did not finish") { v.chatGPTTutor.snapshot().state == .signedOut && learning.learningTask == nil }
+        v.aiOptions.window.performClose(nil)
+        try await Task.sleep(nanoseconds: 900_000_000)   // the late part, were it shown, has arrived by now
+        let signOutNotice = await onPage("notice"), signOutBox = await onPage("question", "value")
+        try check(signOutNotice == "ChatGPT is no longer connected, so the reply was stopped. Your question is back in the question box."
+                  && signOutBox.contains("HOLD_REPLY learning")
+                  && (learned("EARLY_PART")?["text"] as? String)?.contains("Reply stopped before completion") == true && learned("LATE_PART") == nil,
+                  "signing out during Learning's reply stops it in the words for an account no longer connected, keeps the partial reply and "
+                  + "puts the question back in its box" + (signOutNotice.isEmpty ? "" : " (the page says: " + signOutNotice + ")"))
+        try await signedInElsewhere("a")
+        try await wait("the same account did not connect again after Learning's Sign Out") { v.chatGPTTutor.snapshot().state == .connected }
+        _ = try await v.learningJavaScript(learning, "({ok:(document.getElementById('question').value='',true)})")
+
         // 4. Script AI: the account on hover, focus and VoiceOver, also in a narrow window.
         let script = v.makeRScript(script: "x <- c(1, 2, 3)", saved: true)
         let ai = v.scriptAI
@@ -231,10 +278,54 @@ import WebKit
         }
         func focusNoteShown(_ button: AIFocusNoteButton) -> Bool {
             guard let note = button.shownFocusNote, let content = v.window.contentView, let label = note.subviews.first as? NSTextField else { return false }
+            // The button itself is in view, whole, and the note sits beside it, not over it (Claude's retest, 12 December 2026:
+            // at 850 × 520 Script AI's Send was scrolled out of sight while its note showed).
+            let shown = button.visibleRect, place = button.convert(button.bounds, to: content)
             return label.stringValue == button.toolTip && content.bounds.insetBy(dx: -0.5, dy: -0.5).contains(note.frame)
                 && !note.isAccessibilityElement() && !label.isAccessibilityElement() && !note.acceptsFirstResponder && !note.canBecomeKeyView
+                && shown.height >= button.bounds.height - 0.5 && shown.width >= button.bounds.width - 0.5
+                && !note.frame.insetBy(dx: 0.5, dy: 0.5).intersects(place)
+        }
+        /// A Tab key press as it reaches the app from the keyboard: through the window and its first responder.
+        func pressTab(_ modifiers: NSEvent.ModifierFlags = []) async {
+            let characters = modifiers.contains(.shift) ? "\u{19}" : "\t"
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
+                                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.window.windowNumber,
+                                                context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                                isARepeat: false, keyCode: 48) { NSApp.postEvent(event, atStart: false) }
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
         }
         func focusNotes(_ what: String, _ buttons: [(AIFocusNoteButton, String)], input: NSView) async throws {
+            // Tab and Shift-Tab leave the question box instead of typing into it, as in Learning and on Windows; with Full Keyboard
+            // Access on, Tab goes on to a control. Option-Tab still types a tab.
+            if let box = input as? NSTextView {
+                v.window.makeKeyAndOrderFront(nil)
+                try await wait("the main window did not take the keyboard") { v.window.isKeyWindow }
+                for (name, modifiers) in [("Tab", NSEvent.ModifierFlags()), ("Shift-Tab", .shift)] {
+                    v.window.makeFirstResponder(box); box.string = "TAB_CHECK"
+                    await pressTab(modifiers)
+                    try check(box.string == "TAB_CHECK" && (!NSApp.isFullKeyboardAccessEnabled || v.window.firstResponder !== box),
+                              "\(what): \(name) in the question box moves the keyboard on instead of typing into it")
+                }
+                v.window.makeFirstResponder(box); box.string = "TAB_CHECK"
+                await pressTab(.option)
+                try check(box.string == "TAB_CHECK\t" && v.window.firstResponder === box, "\(what): Option-Tab still types a tab in the question box")
+                box.string = ""
+                // With Keyboard navigation on, Tab or Shift-Tab from the question box reaches each control whose note names the account
+                // (Claude's retest, 12 December 2026: in Script AI nothing linked the pane's controls into the window's Tab order).
+                SimulatedKeyboardNavigation.set(true)
+                defer { SimulatedKeyboardNavigation.set(false); v.window.makeFirstResponder(box) }
+                for (button, name) in buttons {
+                    for back in [false, true] where v.window.firstResponder !== button {
+                        v.window.makeFirstResponder(box)
+                        for _ in 0..<12 where v.window.firstResponder !== button { await pressTab(back ? .shift : []) }
+                    }
+                    try check(v.window.firstResponder === button && box.string.isEmpty && focusNoteShown(button),
+                              "\(what): with Keyboard navigation on, Tab or Shift-Tab from the question box reaches \(name), and its note shows")
+                }
+            }
             for size in [v.window.minSize, NSSize(width: 1200, height: 850)] {
                 v.window.setFrame(NSRect(origin: v.window.frame.origin, size: size), display: true)
                 v.window.contentView?.layoutSubtreeIfNeeded()
@@ -244,7 +335,16 @@ import WebKit
                 try check(buttons.allSatisfy { $0.0.shownFocusNote == nil }, what + ": no note while the keyboard is in the question box")
                 for (button, name) in buttons {
                     keyboardFocus(button)
-                    try check(focusNoteShown(button), "\(what) at \(Int(size.width)) × \(Int(size.height)): keyboard focus on \(name) shows its hover words in a note inside the window, not read twice by VoiceOver")
+                    try check(focusNoteShown(button), "\(what) at \(Int(size.width)) × \(Int(size.height)): keyboard focus on \(name) brings it into view and shows its hover words in a note beside it, inside the window, not read twice by VoiceOver")
+                    // Where the controls scroll, the note goes while the button is out of sight and comes back with it.
+                    if let scroll = button.enclosingScrollView {
+                        scroll.contentView.scroll(to: .zero); scroll.reflectScrolledClipView(scroll.contentView)
+                        if button.visibleRect.isEmpty {
+                            try check(button.shownFocusNote == nil, "\(what) at \(Int(size.width)) × \(Int(size.height)): the note goes while \(name) is scrolled out of sight")
+                            button.scrollToVisible(button.bounds)
+                            try check(focusNoteShown(button), "\(what) at \(Int(size.width)) × \(Int(size.height)): the note comes back with \(name)")
+                        }
+                    }
                     keyboardLeaves(button, to: input)
                     try check(button.shownFocusNote == nil, "\(what): the note goes when the keyboard leaves \(name)")
                 }

@@ -4834,9 +4834,9 @@ extension WorksheetAIHarness {
         return groups.filter { !$0.buttons.isEmpty }
     }
 
-    /// Where Tab, or Shift-Tab with `back`, takes the focus from `start`, press by press, until it stays or comes round again. From the
-    /// composer, whose Tab types a tab, Control-Tab (Control-Shift-Tab) is pressed instead, as a keyboard user leaves a text view;
-    /// anything typed is taken out again.
+    /// Where Tab, or Shift-Tab with `back`, takes the focus from `start`, press by press, until it stays or comes round again. Tab leaves
+    /// the composer as it leaves Learning's question box and Windows' (Claude's retest, 12 December 2026); were anything typed there, it
+    /// is taken out again.
     func route(from start: NSView, back: Bool = false, presses: Int = 40) async -> (steps: [String], visited: [NSResponder]) {
         _ = viewer.window.makeFirstResponder(start)
         var current: NSResponder? = viewer.window.firstResponder
@@ -4844,10 +4844,10 @@ extension WorksheetAIHarness {
         var steps: [String] = [], inPage = 0
         for _ in 0..<presses {
             let inComposer = current === pane.input, draft = pane.input.string
-            await tab(back: back, control: inComposer)
+            await tab(back: back)
             if inComposer { pane.input.string = draft }
             let now = viewer.window.firstResponder
-            let key = (inComposer ? "Control-" : "") + (back ? "Shift-Tab" : "Tab")
+            let key = back ? "Shift-Tab" : "Tab"
             if now === current, now is WKWebView, inPage < 3 { inPage += 1; continue }
             if inPage > 0 { steps.append(key + " pressed \(inPage + 1) times in the page" + (now === current ? "" : " then")) }
             inPage = 0
@@ -4943,9 +4943,10 @@ extension WorksheetAIHarness {
     }
 
     /// The routes in the pane as it stands. With Keyboard navigation off, as on this Mac, Tab passes over buttons as it does on every
-    /// Mac: Tab types a tab in the composer, and from More Tab reaches the transcript and then the composer.
-    /// With it on, Tab from More meets every enabled control of the pane in visual order (Control-Tab out of
-    /// the composer), the buttons of the card, the general choices, the offer or the clarifying question among them; from each
+    /// Mac: Tab in the composer types no tab but moves on, as from Learning's question box and Windows' (Option-Tab types one; Claude's
+    /// retest, 12 December 2026), and from More Tab reaches the transcript and then the composer.
+    /// With it on, Tab from More meets every enabled control of the pane in visual order (Tab leaves
+    /// the composer too), the buttons of the card, the general choices, the offer or the clarifying question among them; from each
     /// control before the choices it meets every one that follows; and Shift-Tab from the last retraces the route to the first.
     func checkRoutes(_ state: String, _ group: String) async throws {
         if keyboardReport { for on in [false, true] { keyboardNavigation(on); await measureKeyboard(state) } }
@@ -4956,12 +4957,21 @@ extension WorksheetAIHarness {
         pane.input.string = ""
         viewer.window.makeFirstResponder(pane.input)
         await tab()
+        // With nothing in the conversation to take the keyboard, WebKit can pass it straight back to the composer.
+        let after = viewer.window.firstResponder
+        let movedOn = pane.input.string.isEmpty && (after === pane.transcript.web || after === pane.input)
+        viewer.window.makeFirstResponder(pane.input)
+        await press(48, "\t", [.option])
         let typed = pane.input.string == "\t" && viewer.window.firstResponder === pane.input
         pane.input.string = draft
         let plain = await route(from: first)
         let passed = plain.visited.count == 3 && plain.visited[1] === pane.transcript.web && plain.visited[2] === pane.input
-        try check(typed && passed, "\(state), Keyboard navigation off as on this Mac: Tab types a tab in the composer, and from More Tab passes over "
-                  + "the buttons to the transcript and then the composer" + (typed && passed ? "" : ": " + plain.steps.joined(separator: ", ")))
+        // In steps, for Swift 6.1 on GitHub's runner (as below).
+        let offMet: Bool = movedOn && typed && passed
+        var offMessage: String = "\(state), Keyboard navigation off as on this Mac: Tab in the composer types no tab, Option-Tab types one, "
+        offMessage += "and from More Tab passes over the buttons to the transcript and then the composer"
+        if !offMet { offMessage += ": after Tab in the composer the focus is on " + focusName(after) + "; " + plain.steps.joined(separator: ", ") }
+        try check(offMet, offMessage)
         keyboardNavigation(true)
         let controls = paneControls().filter { ($0 as? NSControl)?.isEnabled != false }
         let buttons = keyboardTargets().first(where: { $0.group == group })?.buttons ?? []
@@ -4982,7 +4992,7 @@ extension WorksheetAIHarness {
         let met: Bool = reached && inOrder && stopped.isEmpty && retraced
         let others: Int = end - 1
         var message: String = "\(state), Keyboard navigation on: Tab from More meets the pane's \(controls.count) controls in visual order, "
-        message += "every one of the \(buttons.count) buttons of the \(group) among them (Control-Tab out of the composer); "
+        message += "every one of the \(buttons.count) buttons of the \(group) among them (Tab out of the composer too); "
         message += "from each of the \(others) other controls before the choices Tab meets every one that follows; Shift-Tab retraces the route"
         if !met {
             message += ": Tab " + forward.steps.joined(separator: ", ") + "; Shift-Tab " + back.steps.joined(separator: ", ")

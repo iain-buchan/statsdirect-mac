@@ -77,7 +77,9 @@ import WebKit
         let close=NSButton(title:"×",target:self,action:#selector(hide));close.setAccessibilityLabel("Close AI assistance")
         let fresh=NSButton(image:NSImage(systemSymbolName:"square.and.pencil",accessibilityDescription:"New AI conversation")!,target:self,action:#selector(newConversation))
         fresh.toolTip="Start a new conversation for this document";fresh.setAccessibilityLabel("New AI conversation")
-        for button in [close,fresh,connection,contextButton] { button.controlSize = .small;button.refusesFirstResponder=true }
+        // These take the keyboard, as AI Assist's do and as on Windows: refusing it kept the account control, its note and the sharing
+        // options out of a keyboard user's reach (Claude's retest, 12 December 2026).
+        for button in [close,fresh,connection,contextButton] { button.controlSize = .small }
         let header=NSStackView(views:[heading,fresh,close]);header.spacing=6
         sourceLabel.font = .systemFont(ofSize:11);sourceLabel.textColor = .secondaryLabelColor;sourceLabel.lineBreakMode = .byTruncatingMiddle
         connection.target=self;connection.action=#selector(connect)
@@ -154,6 +156,7 @@ import WebKit
             composer.heightAnchor.constraint(equalToConstant:82),history.heightAnchor.constraint(greaterThanOrEqualToConstant:100)
         ])
         history.setContentHuggingPriority(.defaultLow,for:.vertical)
+        linkKeyViews()
     }
     func open(_ doc: Document, reportResultID: String? = nil) {
         guard ["r","report"].contains(doc.kind) else { return }
@@ -169,7 +172,7 @@ import WebKit
         shareScript.state=viewer.aiSharing.shareDocument ? .on:.off
         shareWorkbook.state=viewer.aiSharing.shareWorkbook ? .on:.off
         sourceLabel.stringValue=doc.title
-        refreshWorkbooks();offerResultWorkbook(doc,resultID:reportResultID);setContextExpanded(!viewer.aiSharing.accepted);render();updateConnection()
+        refreshWorkbooks();offerResultWorkbook(doc,resultID:reportResultID);setContextExpanded(!viewer.aiSharing.accepted);render();updateConnection();linkKeyViews()
         if !visible {
             if viewer.helpPane.visible && viewer.helpPane.view.superview === viewer.workspaceSplit { viewer.helpPane.hide() }
             visible=true;view.autoresizingMask=[.width,.height];view.translatesAutoresizingMaskIntoConstraints=true
@@ -182,6 +185,22 @@ import WebKit
             do { if !TutorPolicy.disabled { try await viewer.chatGPTTutor.refreshAccount() };updateConnection() }
             catch { showNotice(error.localizedDescription) }
         }
+    }
+    /// Tab and Shift-Tab take the keyboard through the pane in its visual order, as through AI Assist (WorksheetAIPane linkKeyViews):
+    /// from the header through the connection and sharing controls to the question box, Send, Stop and the conversation. The pane joins
+    /// the window after the window has made its key view loop, so without this Tab reached nothing in it, not even Send or the control
+    /// that names the account (Claude's retest, 12 December 2026). Hidden and disabled controls keep their place, and AppKit's Tab
+    /// passes over them. The rest of the window's key view loop is left as it is.
+    private func linkKeyViews() {
+        var controls: [NSView] = []
+        func collect(_ part: NSView) {
+            if part is NSButton || part === input || part === transcript.web { controls.append(part); return }
+            if let stack = part as? NSStackView { stack.arrangedSubviews.forEach(collect) }
+            else if let scroll = part as? NSScrollView { if let document = scroll.documentView { collect(document) } }
+            else { part.subviews.forEach(collect) }
+        }
+        view.subviews.forEach(collect)
+        for (previous, next) in zip(controls, controls.dropFirst()) { previous.nextKeyView = next }
     }
     @discardableResult func focusComposer() -> Bool {
         guard visible, viewer.window.attachedSheet == nil, input.window === viewer.window else { return false }
@@ -526,12 +545,15 @@ import WebKit
 final class AIFocusNoteButton: NSButton {
     private let note = AIFocusNote()
     private var hasFocus = false
+    private weak var observedClip: NSClipView?
     /// The note while it is shown, for tests.
     var shownFocusNote: NSView? { note.superview == nil ? nil : note }
     override var toolTip: String? { didSet { refreshNote() } }
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
-        if became { hasFocus = true; refreshNote() }
+        // Where the pane scrolls, as Script AI's controls do in a short window, the button comes into view first (Claude's
+        // retest, 12 December 2026: at 850 × 520 Send's note showed while Send itself was scrolled out of sight).
+        if became { hasFocus = true; scrollToVisible(bounds); refreshNote() }
         return became
     }
     override func resignFirstResponder() -> Bool {
@@ -541,6 +563,8 @@ final class AIFocusNoteButton: NSButton {
     }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if let window { NotificationCenter.default.removeObserver(self, name: nil, object: window) }
+        if let clip = observedClip { NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clip) }
+        observedClip = nil
         if newWindow == nil { hasFocus = false; note.removeFromSuperview() }
         super.viewWillMove(toWindow: newWindow)
     }
@@ -549,6 +573,12 @@ final class AIFocusNoteButton: NSButton {
         if let window {
             for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didResizeNotification] {
                 NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: name, object: window)
+            }
+            // The note follows the button when its pane scrolls, and goes while the button is scrolled out of sight.
+            if let clip = enclosingScrollView?.contentView {
+                clip.postsBoundsChangedNotifications = true
+                NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: NSView.boundsDidChangeNotification, object: clip)
+                observedClip = clip
             }
         }
         refreshNote()
@@ -559,7 +589,7 @@ final class AIFocusNoteButton: NSButton {
 
     private func refreshNote() {
         guard hasFocus, let window, window.isKeyWindow, let content = window.contentView, !isHiddenOrHasHiddenAncestor,
-              let words = toolTip, !words.isEmpty else { note.removeFromSuperview(); return }
+              !visibleRect.isEmpty, let words = toolTip, !words.isEmpty else { note.removeFromSuperview(); return }
         note.label.stringValue = words
         if note.superview !== content { note.removeFromSuperview(); content.addSubview(note, positioned: .above, relativeTo: nil) }
         let margin: CGFloat = 8, gap: CGFloat = 4, padding = NSSize(width: 6, height: 3)
@@ -609,5 +639,15 @@ final class AIComposerInput: NSTextView {
             if event.modifierFlags.contains(.shift) { insertNewlineIgnoringFieldEditor(nil) }
             else { send?() }
         } else { super.keyDown(with:event) }
+    }
+    /// Tab and Shift-Tab move the keyboard on to the next or previous control, as they do from Learning's question box and from
+    /// Windows' question box, so the keyboard reaches Send and the note that names the account (Claude's retest, 12 December 2026:
+    /// Tab typed a tab character here instead). Option-Tab still types a tab. With Full Keyboard Access off, macOS lets only text
+    /// and lists take the keyboard, so the keyboard then stays here.
+    override func insertTab(_ sender: Any?) {
+        if let window { window.selectNextKeyView(self) } else { super.insertTab(sender) }
+    }
+    override func insertBacktab(_ sender: Any?) {
+        if let window { window.selectPreviousKeyView(self) } else { super.insertBacktab(sender) }
     }
 }

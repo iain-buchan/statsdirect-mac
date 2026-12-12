@@ -11,6 +11,8 @@ import Darwin
         throw TutorRuntimePackage.failure("FAIL: "+message)
     }
     static func main() async {
+        // A copy of this program, started from inside a test component, stands for a component still in use.
+        if CommandLine.arguments.contains("--stay") { sleep(120); exit(0) }
         do { try await run() } catch { print(error.localizedDescription); fflush(stdout); exit(1) }
     }
     static func run() async throws {
@@ -101,6 +103,73 @@ import Darwin
         let metadata=work.appendingPathComponent("metadata"); try manager.createDirectory(at:metadata,withIntermediateDirectories:true)
         try JSONEncoder().encode(testPackage).write(to:metadata.appendingPathComponent("runtime.json"))
         try await rejects("production metadata loader rejects loopback/insecure package URLs") {_ = try TutorRuntimePackage.load(metadata)}
+        // Earlier versions of the component are removed once the pinned one has passed its check.
+        let store=work.appendingPathComponent("store"), absent=work.appendingPathComponent("no-store")
+        func exists(_ url: URL) -> Bool { manager.fileExists(atPath:url.path) }
+        func component(_ name: String, in place: URL, version: String? = nil, sha256: String? = nil) throws -> URL {
+            let folder=place.appendingPathComponent(name)
+            try manager.createDirectory(at:folder.appendingPathComponent("bin"),withIntermediateDirectories:true)
+            try Data("earlier".utf8).write(to:folder.appendingPathComponent("bin/codex-app-server"))
+            if let version, let sha256 {
+                try JSONSerialization.data(withJSONObject:["version":version,"sha256":sha256]).write(to:folder.appendingPathComponent("STATSDIRECT-RUNTIME.json"))
+            }
+            return folder
+        }
+        func clean(_ running: ((URL) -> Bool)? = nil) -> [String] {
+            (running.map { TutorRuntimeInstallation.removeEarlierVersions(keeping:testPackage,root:store,running:$0) }
+                ?? TutorRuntimeInstallation.removeEarlierVersions(keeping:testPackage,root:store)).sorted()
+        }
+        try check(TutorRuntimeInstallation.removeEarlierVersions(keeping:testPackage,root:absent).isEmpty && !exists(absent),"clean-up of a store that does not exist removes nothing and creates nothing")
+        let a=String(repeating:"a",count:64), b=String(repeating:"b",count:64)
+        let current=try component(testPackage.folderName,in:store,version:testPackage.version,sha256:testPackage.sha256)
+        let earlier=try component("0.0.0-aaaaaaaaaaaa",in:store,version:"0.0.0",sha256:a)
+        let inUse=try component("0.0.2-bbbbbbbbbbbb",in:store,version:"0.0.2",sha256:b)
+        let unmarked=try component("0.0.3-aaaaaaaaaaaa",in:store)
+        let mismatched=try component("0.0.4-aaaaaaaaaaaa",in:store,version:"0.0.4",sha256:b)
+        let otherName=try component("other-version",in:store,version:"0.0.0",sha256:a)
+        let elsewhere=try component("0.0.5-aaaaaaaaaaaa",in:work.appendingPathComponent("elsewhere"),version:"0.0.5",sha256:a)
+        let link=store.appendingPathComponent("0.0.5-aaaaaaaaaaaa")
+        try manager.createSymbolicLink(at:link,withDestinationURL:elsewhere)
+        let linkedMarker=try component("0.0.6-aaaaaaaaaaaa",in:store)
+        let markerElsewhere=work.appendingPathComponent("elsewhere/marker-0.0.6.json")
+        try JSONSerialization.data(withJSONObject:["version":"0.0.6","sha256":a]).write(to:markerElsewhere)
+        try manager.createSymbolicLink(at:linkedMarker.appendingPathComponent("STATSDIRECT-RUNTIME.json"),withDestinationURL:markerElsewhere)
+        let staging=store.appendingPathComponent(".staging-"+UUID().uuidString), cutShort=store.appendingPathComponent(".removing-"+UUID().uuidString)
+        let notes=store.appendingPathComponent(".staging-notes"), file=store.appendingPathComponent("0.0.7-aaaaaaaaaaaa")
+        for folder in [staging,cutShort,notes] {
+            try manager.createDirectory(at:folder,withIntermediateDirectories:false)
+            try Data("left".utf8).write(to:folder.appendingPathComponent("part"))
+        }
+        try Data("a file with a version's name".utf8).write(to:file)
+        let held=open(store.appendingPathComponent(".install.lock").path,O_CREAT|O_RDWR,0o600)
+        try check(held >= 0 && flock(held,LOCK_EX|LOCK_NB) == 0,"test holds the installation lock as another copy would")
+        let before=try manager.contentsOfDirectory(atPath:store.path).sorted()
+        try check(clean({ _ in false }).isEmpty && (try manager.contentsOfDirectory(atPath:store.path).sorted()) == before,"nothing is removed while another copy holds the installation lock")
+        flock(held,LOCK_UN); close(held)
+        let removed=clean({ $0.lastPathComponent == inUse.lastPathComponent })
+        try check(removed == [cutShort.lastPathComponent,staging.lastPathComponent,earlier.lastPathComponent].sorted(),"clean-up names the earlier version and the two leftovers, and nothing else")
+        try check(!exists(earlier) && !exists(staging) && !exists(cutShort),"an earlier version this app installed is removed, with the folders a cut-short setup or removal left")
+        try check(exists(current.appendingPathComponent("bin/codex-app-server")) && exists(current.appendingPathComponent("STATSDIRECT-RUNTIME.json")),"the current version stays")
+        try check(exists(inUse.appendingPathComponent("bin/codex-app-server")) && exists(inUse.appendingPathComponent("STATSDIRECT-RUNTIME.json")),"a version with a program still running stays whole")
+        try check(exists(unmarked.appendingPathComponent("bin/codex-app-server")),"a folder without the app's marker stays")
+        try check(exists(mismatched.appendingPathComponent("bin/codex-app-server")),"a folder whose marker names another package stays")
+        try check(exists(otherName.appendingPathComponent("bin/codex-app-server")) && exists(notes.appendingPathComponent("part")),"a folder with another kind of name stays, marker or not")
+        try check(exists(linkedMarker.appendingPathComponent("bin/codex-app-server")) && exists(markerElsewhere),"a folder whose marker is a link stays")
+        try check((try? link.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink) == true && exists(elsewhere.appendingPathComponent("bin/codex-app-server")),"a link is neither removed nor followed")
+        try check(exists(file) && exists(store.appendingPathComponent(".install.lock")),"files in the store stay")
+        try check(!(try manager.contentsOfDirectory(atPath:store.path)).contains { $0.hasPrefix(".removing-") },"no renamed folder is left behind")
+        let helper=inUse.appendingPathComponent("bin/helper")
+        try manager.copyItem(at:URL(fileURLWithPath:CommandLine.arguments[0]).standardizedFileURL,to:helper)
+        let staying=Process(); staying.executableURL=helper; staying.arguments=["--stay"]
+        staying.standardOutput=FileHandle.nullDevice; staying.standardError=FileHandle.nullDevice
+        try staying.run()
+        var ended=false
+        defer { if !ended { staying.terminate(); staying.waitUntilExit() } }
+        try check(TutorRuntimeInstallation.hasRunningProgram(inUse) && !TutorRuntimeInstallation.hasRunningProgram(unmarked),"a program running from inside a component is found, and only there")
+        try check(clean().isEmpty && exists(helper) && exists(inUse.appendingPathComponent("bin/codex-app-server")),"a component whose program is really running stays whole")
+        staying.terminate(); staying.waitUntilExit(); ended=true
+        try check(clean() == [inUse.lastPathComponent] && !exists(inUse),"once its program has ended, that version is removed at the next clean-up")
+        try check(clean().isEmpty && exists(current.appendingPathComponent("bin/codex-app-server")),"a second clean-up finds nothing more to remove")
         if let index=CommandLine.arguments.firstIndex(of:"--real-root") {
             let realRoot=URL(fileURLWithPath:CommandLine.arguments[index+1]).standardizedFileURL
             let real=try await TutorRuntimeInstallation.install(pinned,root:realRoot,resources:resources,progress:{_ in})

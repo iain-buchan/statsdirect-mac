@@ -27,6 +27,15 @@ import Cocoa
         guard let package else { throw TutorRuntimePackage.failure("The AI setup information is missing. Install the latest StatsDirect build.") }
         try await TutorRuntimeInstallation.verify(package,at:executable.deletingLastPathComponent().deletingLastPathComponent())
     }
+    private static var removedEarlierVersions=false
+    /// Call when the pinned version has just passed its check. Once for each start of the app, in the background,
+    /// earlier versions of the component are removed; nothing waits for it and it shows no error.
+    func removeEarlierVersions() {
+        guard let package, !Self.removedEarlierVersions else { return }
+        Self.removedEarlierVersions=true
+        let root=root
+        Task.detached(priority:.utility) { _=TutorRuntimeInstallation.removeEarlierVersions(keeping:package,root:root) }
+    }
     func ensureAvailable() async -> Bool {
         if TutorPolicy.disabled { return false }
         return await withCheckedContinuation { continuation in

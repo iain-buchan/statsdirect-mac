@@ -160,3 +160,71 @@ enum TutorRuntimeInstallation {
         TutorRuntimePackage.failure("The AI component could not be installed. Check the available disk space and folder permissions, then retry.")
     }
 }
+
+/// Earlier versions of the component stay on disk after an update until this removes them. It runs after the pinned
+/// version has passed its check. Nothing here throws or waits for the user: what cannot be removed now is tried again
+/// at a later start of the app.
+extension TutorRuntimeInstallation {
+    private static let removing=".removing-"
+    private static func leftover(_ name: String, _ prefix: String) -> Bool {
+        name.hasPrefix(prefix) && UUID(uuidString:String(name.dropFirst(prefix.count))) != nil
+    }
+    /// A folder this app installed: named version-hash, holding the app's own marker for that same version and package.
+    static func isInstalledVersion(_ folder: URL) -> Bool {
+        let name=folder.lastPathComponent, marker=folder.appendingPathComponent("STATSDIRECT-RUNTIME.json")
+        guard name.range(of:"^[0-9.]+-[a-f0-9]{12}$",options:.regularExpression) != nil,
+              let info=try? marker.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) <= 1024 * 1024,
+              let data=try? Data(contentsOf:marker), let value=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+              let version=value["version"] as? String, let sha256=value["sha256"] as? String else { return false }
+        return version + "-" + sha256.prefix(12) == name
+    }
+    /// True when a program is running from inside the folder, and when that cannot be told.
+    static func hasRunningProgram(_ folder: URL) -> Bool {
+        guard let resolved=realpath(folder.path,nil) else { return true }
+        let inside=String(cString:resolved) + "/"; free(resolved)
+        var pids=[pid_t](repeating:0,count:Int(proc_listallpids(nil,0)) + 256)
+        let count=Int(proc_listallpids(&pids,Int32(pids.count * MemoryLayout<pid_t>.size)))
+        guard count > 0, count < pids.count else { return true }
+        var path=[CChar](repeating:0,count:4 * Int(MAXPATHLEN))
+        for pid in pids.prefix(count) where pid > 0 {
+            if proc_pidpath(pid,&path,UInt32(path.count)) > 0, String(cString:path).hasPrefix(inside) { return true }
+        }
+        return false
+    }
+    /// Removes, from the store only, the other versions this app installed and the folders a cut-short setup or removal left.
+    /// The current version stays. So does any folder without the marker or with another kind of name, any link (neither
+    /// removed nor followed), a version with a program still running, and everything while another copy of StatsDirect
+    /// holds the installation lock. Returns the names removed.
+    @discardableResult
+    static func removeEarlierVersions(keeping package: TutorRuntimePackage, root: URL,
+                                      running: (URL) -> Bool = TutorRuntimeInstallation.hasRunningProgram) -> [String] {
+        let manager=FileManager.default
+        guard let place=try? root.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]), place.isDirectory == true, place.isSymbolicLink != true,
+              root.standardizedFileURL == root.resolvingSymlinksInPath().standardizedFileURL else { return [] }
+        let lock=open(root.appendingPathComponent(".install.lock").path,O_CREAT|O_RDWR|O_NOFOLLOW,0o600)
+        guard lock >= 0 else { return [] }
+        defer { close(lock) }
+        guard flock(lock,LOCK_EX|LOCK_NB) == 0 else { return [] }
+        defer { flock(lock,LOCK_UN) }
+        guard let items=try? manager.contentsOfDirectory(at:root,includingPropertiesForKeys:[.isDirectoryKey,.isSymbolicLinkKey]) else { return [] }
+        var removed: [String]=[]
+        for item in items.sorted(by:{ $0.lastPathComponent < $1.lastPathComponent }) {
+            let name=item.lastPathComponent
+            guard name != package.folderName, let kind=try? item.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]),
+                  kind.isSymbolicLink != true, kind.isDirectory == true else { continue }
+            // With the lock held, no live setup or removal owns these.
+            if leftover(name,".staging-") || leftover(name,removing) {
+                if (try? manager.removeItem(at:item)) != nil { removed.append(name) }
+                continue
+            }
+            guard isInstalledVersion(item), !running(item) else { continue }
+            // Renamed first, so a removal that is cut short never leaves half a component under its own name.
+            let doomed=root.appendingPathComponent(removing + UUID().uuidString)
+            guard rename(item.path,doomed.path) == 0 else { continue }
+            removed.append(name)
+            try? manager.removeItem(at:doomed)
+        }
+        return removed
+    }
+}

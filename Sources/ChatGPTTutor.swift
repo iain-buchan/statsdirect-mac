@@ -675,7 +675,7 @@ final class ChatGPTTutor {
     }
     private func launch() async throws {
         try TutorPolicy.check()
-        if let runtime { try await runtime.verifyInstalled() }
+        if let runtime { try await runtime.verifyInstalled(); runtime.removeEarlierVersions() }
         try TutorPolicy.check()
         guard FileManager.default.isExecutableFile(atPath:executable.path) else { throw Failure(message:"Choose Use my AI… to set up the AI connection.") }
         let workspace = storage.appendingPathComponent("Workspace")

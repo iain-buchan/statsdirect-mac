@@ -122,19 +122,9 @@ enum AIConnectionText {
         return sent ? "\(name) is now connected as \(who), so the reply was stopped. Your question is back in the question box." + earlier
                     : "\(name) is now connected as \(who). Your question was not sent and is back in the question box." + earlier
     }
-    /// Learning until host contract 2: the page keeps a question that was not answered in its conversation, not in the
-    /// question box, so these words do not say that it is back there.
-    static func destinationChangedInLearning(_ snapshot: AIConnectionSnapshot, sent: Bool) -> String {
-        let name = snapshot.provider.name
-        let earlier = " Earlier messages stay on this computer and are not sent. Check the account, then ask again."
-        guard snapshot.state == .connected else {
-            return sent ? "\(name) is no longer connected, so the reply was stopped." : "\(name) is no longer connected. Your question was not sent."
-        }
-        guard let who = identity(snapshot) else {
-            return "\(name) is now connected. Account details unavailable. " + (sent ? "The reply was stopped." : "Your question was not sent.") + earlier
-        }
-        return sent ? "\(name) is now connected as \(who), so the reply was stopped." + earlier
-                    : "\(name) is now connected as \(who). Your question was not sent." + earlier
+    /// A reply stopped because the same account signed in again (host contract 2, the last row of its table).
+    static func signedInAgain(_ provider: AIProvider) -> String {
+        "You signed in to \(provider.name) again, so the reply was stopped. Your question is back in the question box."
     }
     static func signInAgain(_ provider: AIProvider) -> String { "Sign in again…" }
     /// The line in a conversation where its recipient changes.
@@ -182,51 +172,6 @@ struct AIRecipientBinding {
     mutating func startFresh(at count: Int) { recipient = nil; localUpTo = count }
     mutating func reset() { recipient = nil; localUpTo = 0 }
     func shareable(_ messages: [[String: String]]) -> [[String: String]] { Array(messages.dropFirst(min(localUpTo, messages.count))) }
-}
-
-/// Learning's saved conversation and the accounts it went to, kept by the host until the shared Learning page records each
-/// message's recipient itself (host contract 2). The page sends its history as role and text only, so the host remembers a
-/// digest of each question and reply a recipient received: SHA-256 of the recipient key with the message, which the
-/// file never holds, so the file names no account and holds no text. Only earlier messages recorded for the current
-/// recipient travel with a question, with the bundled lesson text the page shows; everything else, older history included,
-/// stays on this computer, after a restart too.
-@MainActor final class AILearningHistory {
-    private let file: URL
-    private var digests: [String]
-    private var known: Set<String>
-    private static let limit = 20_000
-    init(file: URL) {
-        self.file = file
-        digests = ((try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [String]) ?? []
-        known = Set(digests)
-    }
-    /// The page puts "[Lesson context: <title>]" on a line before a message's text; the digest is of the text after it.
-    static func text(_ message: [String: String]) -> String {
-        let text = message["text"] ?? ""
-        guard text.hasPrefix("[Lesson context: "), let end = text.range(of: "]\n") else { return text }
-        return String(text[end.upperBound...])
-    }
-    private static func digest(_ message: [String: String], _ recipient: String) -> String {
-        let value = [recipient, message["role"] ?? "", text(message)].joined(separator: "\u{1F}")
-        return SHA256.hash(data: Data(value.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
-    }
-    /// What travels with the question (the last message) to `recipient`.
-    func shareable(_ messages: [[String: String]], with recipient: String, lessonTexts: Set<String>) -> [[String: String]] {
-        guard let question = messages.last else { return [] }
-        return messages.dropLast().filter { message in
-            known.contains(Self.digest(message, recipient)) || (message["role"] == "assistant" && lessonTexts.contains(Self.text(message)))
-        } + [question]
-    }
-    func record(_ messages: [[String: String]], for recipient: String) {
-        for message in messages {
-            let value = Self.digest(message, recipient)
-            if known.insert(value).inserted { digests.append(value) }
-        }
-        if digests.count > Self.limit { digests.removeFirst(digests.count - Self.limit); known = Set(digests) }
-        guard let data = try? JSONSerialization.data(withJSONObject: digests) else { return }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
-    }
 }
 
 /// StatsDirect's own small records about the connection, beside the provider's folder (never inside a workbook, a record or a

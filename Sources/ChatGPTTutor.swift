@@ -943,7 +943,13 @@ final class ChatGPTTutor {
         status = account == nil ? "Not connected" : "Connected to ChatGPT"; changed?()
     }
     func signOut() async throws {
-        try await ensureStarted(); await cancelSignIn(); cancelReply()
+        try await ensureStarted(); await cancelSignIn()
+        // A reply going to this account stops as for any change of recipient, in the words for an account no longer connected
+        // (host contract 2), so the panes and Learning say why and put the question back in its box.
+        if let reply = activeReply {
+            let signedOut = AIConnectionSnapshot(provider:provider,state:.signedOut,account:nil,workspace:nil,recipient:nil)
+            cancelReply(error:AIRecipientChanged(message:AIConnectionText.destinationChanged(signedOut,sent:reply.dispatched),sent:reply.dispatched))
+        }
         _ = try await request("account/logout")
         let before = recipient
         account = nil; retireUnidentifiedRecipient(); connectionFailed = false; signInEnded = false

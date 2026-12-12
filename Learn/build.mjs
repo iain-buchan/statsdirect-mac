@@ -1,7 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import {execFileSync} from 'node:child_process';
 execFileSync(process.env.PYTHON || 'python3', [fileURLToPath(new URL('../Scripts/import-authored-tutor.py', import.meta.url)), '--verify'], {stdio:'inherit'});
-execFileSync(process.env.PYTHON || 'python3', [fileURLToPath(new URL('./import_upstream.py', import.meta.url)), '--verify'], {stdio:'inherit'});
+// The package is checked before it is built, and the bundle once it is made (it must carry the package's host contract).
+execFileSync(process.env.PYTHON || 'python3', [fileURLToPath(new URL('./import_upstream.py', import.meta.url)), '--verify', '--before-build'], {stdio:'inherit'});
 import {build} from '../Grid/node_modules/esbuild/lib/main.js';
 // The shared Learning code is the pinned package in Learn/Upstream/Learning (statisticalhelp); host-imports.mjs remaps its two host imports.
 import {hostImports} from './host-imports.mjs';
@@ -21,3 +22,4 @@ for(const [name,folder] of [['dompurify','./node_modules/dompurify/'],['katex','
 await writeFile(new URL('../Content/Learn/THIRD-PARTY-LICENSES.txt',import.meta.url),licenses.join('\n\n'));
 
 await build({entryPoints:[fileURLToPath(new URL("./ai-conversation.mjs",import.meta.url))],bundle:true,format:"iife",target:"safari17",absWorkingDir:repo,outfile:fileURLToPath(new URL("../Content/AI/conversation.js",import.meta.url))});
+execFileSync(process.env.PYTHON || 'python3', [fileURLToPath(new URL('./import_upstream.py', import.meta.url)), '--verify'], {stdio:'inherit'});

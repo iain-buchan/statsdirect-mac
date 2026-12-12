@@ -41,8 +41,24 @@ extension Viewer {
               let data = try? JSONSerialization.data(withJSONObject:value,options:[.fragmentsAllowed]) else { return }
         doc.web.evaluateJavaScript("window.statsDirectLearn?.\(action)(\(String(decoding:data,as:UTF8.self)))")
     }
+    /// The connection as the Learning page shows it (host contract 2, HOST-CONTRACT.md "Connection"), as Windows sends it
+    /// (LearningConnection.Settings): the account and the recipient only while questions can be sent. The Mac has no
+    /// restricted sharing, so sharingRestriction is never sent and the page gives its ordinary description.
     func learningSettings(_ doc: Document) {
-        learningScript(doc,"settings",["configured":!TutorPolicy.disabled && chatGPTTutor.account != nil,"disabled":TutorPolicy.disabled,"service":"ChatGPT","label":TutorPolicy.disabled ? "Online tutor disabled" : chatGPTTutor.status,"signingIn":!TutorPolicy.disabled && chatGPTTutor.loginID != nil])
+        let snapshot = chatGPTTutor.snapshot(), provider = snapshot.provider.name, connected = snapshot.state == .connected
+        func json(_ text: String?) -> Any { if let text { return text }; return NSNull() }
+        let label: String = switch snapshot.state {
+            case .connected: "Connected to \(provider)"
+            case .restoring: "Connecting to \(provider)…"
+            case .signingIn: "Finish signing in to \(provider) in your browser"
+            case .setup: "\(provider) needs setting up"
+            case .disabled: AIConnectionText.disabled
+            case .signedOut, .offline: chatGPTTutor.status
+        }
+        let account: Any = connected ? ["display": json(snapshot.account), "workspace": json(snapshot.workspace)] as [String: Any] : NSNull()
+        let settings: [String: Any] = ["state": snapshot.state.rawValue, "provider": ["id": snapshot.provider.id, "name": provider],
+                                       "account": account, "recipient": connected ? json(snapshot.recipient) : NSNull(), "label": label]
+        learningScript(doc,"settings",settings)
     }
     func handleLearning(_ message: WKScriptMessage) {
         guard message.name == "statsDirectLearn", message.frameInfo.isMainFrame,
@@ -104,7 +120,7 @@ extension Viewer {
             if let choice = body["choice"] as? String, choice.isEmpty || choice == "__none__" || documents.contains(where:{$0.id == choice && $0.kind != "learn"}) { doc.learningSourceID = TutorPolicy.disabled ? "__none__" : choice }
             if let data=documents.first(where:{$0.id==doc.learningSourceID && $0.kind=="grid"}) { selectAIDataDocument(data.id) }
             refreshLearningWorkspace(doc)
-        case "settings": configureLearningAI(doc)
+        case "aiOptions": configureLearningAI(doc,retry:body["retry"] as? Bool == true)
         case "ask": askLearningTutor(doc,body)
         case "cancel":
             guard body["id"] as? String == doc.learningRequestID else { return }
@@ -157,24 +173,25 @@ extension Viewer {
         }
         return try ConversationRScript.build(messages,messageIndex:index,blockIndex:block)
     }
-    func configureLearningAI(_ doc: Document) {
-        func notice(_ text: String) {
-            if doc.kind == "learn" { self.learningScript(doc,"notice",text) }
-            else if doc.kind == "grid" { self.worksheetAI?.showNotice(text) }
-            else { self.scriptAI.showNotice(text) }
-        }
-        guard !TutorPolicy.disabled else { learningSettings(doc); notice(TutorPolicy.message); return }
-        // Use my AI: every pane's connection command goes to the app-wide AI Options (or checks a saved sign-in at once).
-        useMyAI()
+    /// Host contract 2 (aiOptions), as on Windows (LearningService "aiOptions"): Retry checks the saved sign-in again at once
+    /// and opens AI Options only if that does not end connected; otherwise AI Options opens, under the organisation's policy
+    /// too, where it shows the restriction. Neither sends the question waiting in the page.
+    func configureLearningAI(_ doc: Document, retry: Bool = false) {
+        if retry, !TutorPolicy.disabled { aiOptions.connect(.check, showUnlessConnected: true) } else { learningSettings(doc); openAIOptions() }
     }
     func askLearningTutor(_ doc: Document, _ body: [String:Any]) {
         guard doc.learningTask == nil, let id = body["id"] as? String else { return }
         func failure(_ message: String) { learningScript(doc,"tutorError",["id":id,"message":message]) }
         if let quiz = doc.learningState?["quiz"] as? [String:Any], quiz["mode"] as? String == "test", quiz["completedAt"] is NSNull { failure("Finish or end the independent practice before asking the tutor."); return }
         guard !TutorPolicy.disabled else { failure(TutorPolicy.message); learningSettings(doc); return }
-        guard chatGPTTutor.account != nil else { failure("Choose Use my AI… to connect your account, then send your question."); return }
-        // The question goes only to the account connected when it was asked; the tutor checks it again before sending.
-        guard let recipient = chatGPTTutor.recipient else { failure("Choose Use my AI… to connect your account, then send your question."); return }
+        // Host contract 2: the question goes only to the account the page showed when it was asked, and the tutor checks that
+        // again just before sending. Otherwise nothing is sent and the page puts the question back in its box.
+        guard let recipient = body["recipient"] as? String, chatGPTTutor.snapshot().state == .connected, chatGPTTutor.recipient == recipient else {
+            learningSettings(doc)
+            learningScript(doc,"tutorError",["id":id,"message":AIConnectionText.destinationChanged(chatGPTTutor.snapshot(),sent:false),
+                                             "reason":"recipientChanged","sent":false])
+            return
+        }
         guard let lessonID = body["lesson"] as? String, let lesson = (learningLessons + providerLessons).first(where:{$0["id"] as? String == lessonID}),
               let messages = body["messages"] as? [[String:String]], let profile = body["profile"] as? String, let stage = body["stage"] as? String else { return }
         var context = "Learner pathway: \(profile.prefix(100)). R experience: \(stage.prefix(100)).\n"
@@ -232,9 +249,7 @@ extension Viewer {
                 courseSources.append(["id":excerpt.id,"title":excerpt.title,"url":excerpt.url ?? "","retrievedAt":excerpt.retrievedAt ?? ""])
             }
         }
-        // Only the part of the saved conversation that went to this account travels with the question (AILearningHistory).
-        let lessonTexts = Set((learningLessons + providerLessons).compactMap { $0["challenge"] as? String })
-        let shareable = learningHistory.shareable(messages,with:recipient,lessonTexts:lessonTexts)
+        // The page sends only what was said with this account since the last change of account (host contract 2).
         doc.learningRequestID = id
         doc.learningReplyEvent = ["action":"partial","value":["id":id,"text":""],"partial":""]
         doc.learningTask = Task { @MainActor [weak self, weak doc] in
@@ -254,7 +269,7 @@ extension Viewer {
                 let metadata = String(decoding:try JSONSerialization.data(withJSONObject:overview,options:[.sortedKeys]),as:UTF8.self)
                 let tools = TutorTools.definitions.filter { !workspace.allowed.isEmpty || ["statsdirect_method_help","statsdirect_workspace"].contains($0["name"] as? String ?? "") }
                 try workspace.check()
-                let result = try await self.chatGPTTutor.converse(context:"COURSE, LESSON AND LEARNING CONTEXT (separate from open data):\n" + context + "\nCURRENT STATSDIRECT WORKSPACE (metadata, not cell values):\n" + String(metadata.prefix(LearningLibrary.workspaceLimit)) + "\nMETHOD CATALOGUE:\n" + methods,messages:shareable,tools:tools,progress:{ [weak self,weak doc] text in
+                let result = try await self.chatGPTTutor.converse(context:"COURSE, LESSON AND LEARNING CONTEXT (separate from open data):\n" + context + "\nCURRENT STATSDIRECT WORKSPACE (metadata, not cell values):\n" + String(metadata.prefix(LearningLibrary.workspaceLimit)) + "\nMETHOD CATALOGUE:\n" + methods,messages:messages,tools:tools,progress:{ [weak self,weak doc] text in
                     guard let self,let doc,doc.learningRequestID==id else { return }
                     self.learningScript(doc,"partial",["id":id,"text":text])
                 },toolHandler:{ name, arguments in
@@ -263,13 +278,21 @@ extension Viewer {
                 },recipient:recipient)
                 try Task.checkCancellation()
                 guard doc.learningRequestID == id else { return }
-                if let question = messages.last { self.learningHistory.record([question,["role":"assistant","text":result.text]],for:recipient) }
-                self.learningScript(doc,"reply",["id":id,"text":result.text,"model":result.model,"responseID":result.responseID,"promptVersion":result.promptVersion,"courseSources":courseSources,"workspaceSources":workspace.sources,"diagnostics":diagnostics])
+                self.learningScript(doc,"reply",["id":id,"recipient":recipient,"text":result.text,"model":result.model,"responseID":result.responseID,"promptVersion":result.promptVersion,"courseSources":courseSources,"workspaceSources":workspace.sources,"diagnostics":diagnostics])
             } catch {
                 if !Task.isCancelled, doc.learningRequestID == id {
-                    let message = if let changed = error as? AIRecipientChanged { AIConnectionText.destinationChangedInLearning(self.chatGPTTutor.snapshot(),sent:changed.sent) }
-                        else if error is URLError { "ChatGPT could not be reached. Check your network and try again." } else { error.localizedDescription }
-                    self.learningScript(doc,"tutorError",["id":id,"message":message,"diagnostics":diagnostics])
+                    var stopped: [String:Any] = ["id":id,"diagnostics":diagnostics]
+                    if let changed = error as? AIRecipientChanged {
+                        // Host contract 2: the page has the new settings first, then the reason, and puts the question back in its box.
+                        let again = changed.sent && self.chatGPTTutor.recipient == recipient
+                        stopped["message"] = again ? AIConnectionText.signedInAgain(self.chatGPTTutor.provider)
+                            : AIConnectionText.destinationChanged(self.chatGPTTutor.snapshot(),sent:changed.sent)
+                        stopped["reason"] = "recipientChanged"; stopped["sent"] = changed.sent
+                        self.learningSettings(doc)
+                    } else {
+                        stopped["message"] = error is URLError ? "ChatGPT could not be reached. Check your network and try again." : error.localizedDescription
+                    }
+                    self.learningScript(doc,"tutorError",stopped)
                 }
             }
         }

@@ -56,7 +56,6 @@ import WebKit
         let storage = base.appendingPathComponent("chatgpt-mock")
         try manager.createDirectory(at: storage, withIntermediateDirectories: true)
         v.learningStorageOverride = base.appendingPathComponent("Learning")
-        v.learningHistory = AILearningHistory(file: v.learningFolder.appendingPathComponent("ai-recipients.json"))
         v.chatGPTTutor.shutdown()
         v.chatGPTTutor = ChatGPTTutor(executable: root.appendingPathComponent("Tests/mock-use-my-ai-server.py"), storage: storage,
                                       resources: v.root.appendingPathComponent("Tutor"))
@@ -131,43 +130,79 @@ import WebKit
                   "AI Options shows the account and its workspace, to VoiceOver too, with Switch Account… and Sign Out")
         v.aiOptions.window.performClose(nil)
 
-        // 3. Learning (host contract 1 page): only what went to the connected account travels, after a restart too.
+        // 3. Learning (host contract 2): the page names the account each question is for and keeps that account with each
+        //    message, and only what was said with the connected account since the last change goes with a question.
         v.openLearning()
-        guard let learning = v.documents.first(where: { $0.kind == "learn" }), let lesson = v.learningLessons.first,
-              let lessonID = lesson["id"] as? String, let title = lesson["title"] as? String else {
+        guard let learning = v.documents.first(where: { $0.kind == "learn" }) else {
             throw NSError(domain: "UseMyAI", code: 3, userInfo: [NSLocalizedDescriptionKey: "Learning did not open"])
         }
         try await wait("Learning did not load") { learning.learningRendererReady }
         learning.learningSourceID = "__none__"   // lessons only: the open documents are not part of this check
-        func entry(_ role: String, _ text: String) -> [String: String] { ["role": role, "text": "[Lesson context: \(title)]\n" + text] }
-        var page: [[String: String]] = []
-        if let challenge = lesson["challenge"] as? String, !challenge.isEmpty { page.append(entry("assistant", challenge)) }
-        page += [entry("user", "OLDER_LEARNING_QUESTION"), entry("assistant", "OLDER_LEARNING_REPLY")]
-        /// Asks as the page does (its saved lesson conversation, then the question) and keeps the reply as the page does.
-        func askLearning(_ question: String, reply: String) async throws -> [String] {
-            page.append(entry("user", question))
-            let before = sent().count
-            v.askLearningTutor(learning, ["id": UUID().uuidString, "userMessageID": UUID().uuidString, "lesson": lessonID,
-                                          "messages": page, "profile": "Synthetic learner", "stage": "Learn the concepts"])
-            try await wait("Learning's question was not answered: " + question) { learning.learningTask == nil && sent().count == before + 1 }
-            page.append(entry("assistant", reply))
+        func has(_ texts: [String], _ marker: String) -> Bool { texts.contains { $0.contains(marker) } }
+        func learnedEntries() -> [[String: Any]] { learning.learningState?["conversation"] as? [[String: Any]] ?? [] }
+        func learned(_ marker: String) -> [String: Any]? { learnedEntries().last { ($0["text"] as? String)?.contains(marker) == true } }
+        func onPage(_ id: String, _ property: String = "textContent") async -> String {
+            (try? await learning.web.evaluateJavaScript("document.getElementById('\(id)')?.\(property) ?? ''")) as? String ?? ""
+        }
+        func askOnPage(_ question: String) async throws {
+            _ = try await v.learningJavaScript(learning, "({ok:(document.getElementById('question').value='\(question)',document.getElementById('send').click(),true)})")
+        }
+        func answered(_ question: String, by account: String) async throws -> [String] {
+            let count = sent().count
+            try await askOnPage(question)
+            try await wait("Learning's question was not answered: " + question) {
+                learning.learningTask == nil && sent().count == count + 1
+                    && learnedEntries().last?["text"] as? String == "Reply from account \(account)." && learned(question) != nil
+            }
             return sent().last ?? []
         }
-        func has(_ texts: [String], _ marker: String) -> Bool { texts.contains { $0.contains(marker) } }
-        let toA = try await askLearning("LEARNING_QUESTION_TO_A", reply: "Reply from account a.")
-        try check(has(toA, "LEARNING_QUESTION_TO_A") && !has(toA, "OLDER_LEARNING"),
-                  "Learning keeps its saved conversation from before Use my AI on this computer")
+        let learningRecipientA = v.chatGPTTutor.recipient
+        let toA = try await answered("LEARNING_FIRST_TO_A", by: "a")
+        try check(has(toA, "LEARNING_FIRST_TO_A") && learningRecipientA != nil
+                  && learned("LEARNING_FIRST_TO_A")?["recipient"] as? String == learningRecipientA
+                  && learned("Reply from account a.")?["recipient"] as? String == learningRecipientA,
+                  "Learning sends a question to the account it shows, and keeps that account with the question and the reply")
         try await signedInElsewhere("b")
-        let toB = try await askLearning("LEARNING_QUESTION_TO_B", reply: "Reply from account b.")
-        try check(has(toB, "LEARNING_QUESTION_TO_B") && !has(toB, "_TO_A") && !has(toB, "account a.") && !has(toB, "OLDER_LEARNING"),
+        let learningLineB = "Messages above stay on this computer. They are not sent to ChatGPT as \(b)."
+        try await wait("Learning did not draw the line for account b") { await onPage("earlierMessages") == learningLineB }
+        let toB = try await answered("LEARNING_QUESTION_TO_B", by: "b")
+        try check(has(toB, "LEARNING_QUESTION_TO_B") && !has(toB, "LEARNING_FIRST_TO_A") && !has(toB, "account a."),
                   "after another account signs in, Learning sends it none of the earlier conversation")
-        // A restart: which account received what is read again from this computer.
-        v.learningHistory = AILearningHistory(file: v.learningFolder.appendingPathComponent("ai-recipients.json"))
-        try await signedInElsewhere("a")
-        let backToA = try await askLearning("LEARNING_AGAIN_TO_A", reply: "Reply from account a.")
-        try check(has(backToA, "LEARNING_QUESTION_TO_A") && has(backToA, "account a.") && has(backToA, "LEARNING_AGAIN_TO_A")
-                  && !has(backToA, "_TO_B") && !has(backToA, "account b.") && !has(backToA, "OLDER_LEARNING"),
-                  "after a restart Learning sends an account only its own earlier messages")
+
+        // The page still shows an account that is no longer connected: nothing is sent and the question goes back to its box.
+        v.learningScript(learning, "settings", ["state": "connected", "provider": ["id": "chatgpt", "name": "ChatGPT"],
+                                                "account": ["display": "researcher-stale@example.invalid", "workspace": NSNull()],
+                                                "recipient": "chatgpt:" + String(repeating: "0", count: 64), "label": "Connected to ChatGPT"])
+        let staleCount = sent().count
+        try await askOnPage("LEARNING_FOR_A_STALE_ACCOUNT")
+        let notSent = "ChatGPT is now connected as \(b). Your question was not sent and is back in the question box."
+            + " Earlier messages stay on this computer and are not sent. Check the account, then choose Send."
+        try await wait("Learning did not hold back a question for an account no longer connected") {
+            let notice = await onPage("notice"), box = await onPage("question", "value")
+            return notice == notSent && box.contains("LEARNING_FOR_A_STALE_ACCOUNT") && learned("LEARNING_FOR_A_STALE_ACCOUNT") == nil
+        }
+        let staleLine = await onPage("earlierMessages")
+        try check(sent().count == staleCount && staleLine == learningLineB,
+                  "a question for an account no longer connected is not sent, waits in its box, and the page shows the account connected now")
+
+        // Another account signs in during Learning's reply: the reply stops, the question and the partial reply stay, and the
+        // question waits in its box for the account now connected.
+        let switchCount = sent().count
+        try await askOnPage("SWITCH_DURING_REPLY a")
+        let stoppedForA = "ChatGPT is now connected as \(a), so the reply was stopped. Your question is back in the question box."
+            + " Earlier messages stay on this computer and are not sent. Check the account, then choose Send."
+        try await wait("Learning's reply did not stop when another account signed in") {
+            let notice = await onPage("notice"); return notice == stoppedForA && learning.learningTask == nil
+        }
+        try await Task.sleep(nanoseconds: 900_000_000)   // the late part, were it shown, has arrived by now
+        let switchBox = await onPage("question", "value")
+        try check(sent().count == switchCount + 1 && switchBox.contains("SWITCH_DURING_REPLY a") && learned("SWITCH_DURING_REPLY a") != nil
+                  && (learned("EARLY_PART")?["text"] as? String)?.contains("Reply stopped before completion") == true && learned("LATE_PART") == nil,
+                  "a change of account during a reply stops it, keeps the question and the partial reply, and puts the question back in its box")
+        let toAAgain = try await answered("LEARNING_AGAIN_TO_A", by: "a")
+        try check(has(toAAgain, "LEARNING_AGAIN_TO_A") && !has(toAAgain, "LEARNING_FIRST_TO_A") && !has(toAAgain, "_TO_B")
+                  && !has(toAAgain, "account b.") && !has(toAAgain, "EARLY_PART") && !has(toAAgain, "SWITCH_DURING_REPLY"),
+                  "the account now connected receives nothing said before the change, the stopped reply included")
 
         // 4. Script AI: the account on hover, focus and VoiceOver, also in a narrow window.
         let script = v.makeRScript(script: "x <- c(1, 2, 3)", saved: true)
@@ -469,11 +504,11 @@ import WebKit
         // 9. Partial identity (Codex QA with Windows, 12 December 2026): the same email throughout and only one of the ids.
         // A saved Learning turn and a document approval given to the first account do not go to the second.
         try await signedInElsewhere("w1")
-        let toW1 = try await askLearning("LEARNING_QUESTION_TO_W1", reply: "Reply from account w1.")
+        let toW1 = try await answered("LEARNING_QUESTION_TO_W1", by: "w1")
         try check(has(toW1, "LEARNING_QUESTION_TO_W1") && !has(toW1, "_TO_A") && !has(toW1, "_TO_B") && !has(toW1, "account b."),
                   "with partial identity Learning sends the account none of the conversation that went to others")
         try await signedInElsewhere("w2")
-        let toW2 = try await askLearning("LEARNING_QUESTION_TO_W2", reply: "Reply from account w2.")
+        let toW2 = try await answered("LEARNING_QUESTION_TO_W2", by: "w2")
         try check(has(toW2, "LEARNING_QUESTION_TO_W2") && !has(toW2, "_TO_W1") && !has(toW2, "account w1."),
                   "the workspace's id changes with the user's id absent and the same email: Learning sends none of the saved turn")
         v.tabs.selectTabViewItem(workbook.item)

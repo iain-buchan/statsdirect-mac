@@ -141,7 +141,12 @@ import Cocoa
         do {_=try await v.chatGPTTutor.signIn();fatalError("Disabled tutor started sign-in")}catch{precondition(error.localizedDescription.contains("disabled"))}
         do {_=try await v.chatGPTTutor.converse(context:"",messages:[["role":"user","text":"Synthetic policy test"]]);fatalError("Disabled tutor sent question")}catch{precondition(error.localizedDescription.contains("disabled"))}
         do {_=try await changed.overview();fatalError("Disabled policy exposed workspace")}catch{precondition(error.localizedDescription.contains("disabled"))}
-        try await wait {(try? await v.learningJavaScript(learn,"({ok:document.getElementById('send').disabled && document.getElementById('settings').disabled && document.getElementById('workspaceChoice').disabled})"))?["ok"] as? Bool == true}
+        // Host contract 2: Send and the tutor context are off. The header button says so and stays available, because it opens
+        // AI Options, which shows the restriction (as on Windows).
+        try await wait {(try? await v.learningJavaScript(learn,"({ok:document.getElementById('send').disabled && document.getElementById('workspaceChoice').disabled && !document.getElementById('settings').disabled && document.getElementById('settings').textContent==='AI restricted by policy'})"))?["ok"] as? Bool == true}
+        _=try await v.learningJavaScript(learn,"({ok:(document.getElementById('settings').click(),true)})")
+        try await wait {v.aiOptions.window.isVisible && v.aiOptions.status.stringValue == "Not connected" && v.aiOptions.primary.isHidden}
+        v.aiOptions.window.performClose(nil)
         _=try await v.learningJavaScript(learn,"({ok:(document.getElementById('practiceNav').click(),true)})")
         let local=try await v.learningJavaScript(learn,"({practice:!document.getElementById('supported').disabled,lessons:!document.querySelector('[data-lesson]').disabled})")
         precondition(local["practice"] as? Bool==true && local["lessons"] as? Bool==true)

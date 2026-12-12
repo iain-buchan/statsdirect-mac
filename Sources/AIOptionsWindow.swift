@@ -328,5 +328,8 @@ import Cocoa
     /// assistant (the session's document approval, and in AI Assist each conversation's sharing and report permissions).
     private func aiRecipientEnded() {
         aiSharing.revoke(); scriptAI.sharingWithdrawn(); worksheetAI?.recipientEnded()
+        // Learning's tutor context goes back to the lessons only (Windows: SourceId "__none__"): a document goes to the next
+        // account only when it is chosen and confirmed again.
+        for doc in documents where doc.kind == "learn" { doc.learningSourceID = "__none__"; refreshLearningWorkspace(doc) }
     }
 }

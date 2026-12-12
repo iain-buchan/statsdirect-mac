@@ -87,6 +87,17 @@ def reply(thread, turn, text):
     notify('item/completed', {'threadId': thread, 'turnId': turn, 'item': {'id': 'answer', 'type': 'agentMessage', 'text': text}})
     notify('turn/completed', {'threadId': thread, 'turn': {'id': turn, 'status': 'completed'}})
 
+def hold_reply(thread, turn):
+    """Part of a reply, then nothing until StatsDirect signs out (or 5 seconds pass); the rest arrives late and must be dropped."""
+    notify('item/agentMessage/delta', {'threadId': thread, 'turnId': turn, 'itemId': 'answer', 'delta': 'EARLY_PART '})
+    for _ in range(50):
+        if signed_in() is None: break
+        time.sleep(.1)
+    time.sleep(.3)
+    notify('item/agentMessage/delta', {'threadId': thread, 'turnId': turn, 'itemId': 'answer', 'delta': 'LATE_PART_FOR_THE_EARLIER_ACCOUNT'})
+    notify('item/completed', {'threadId': thread, 'turnId': turn, 'item': {'id': 'answer', 'type': 'agentMessage', 'text': 'EARLY_PART LATE_PART_FOR_THE_EARLIER_ACCOUNT'}})
+    notify('turn/completed', {'threadId': thread, 'turn': {'id': turn, 'status': 'completed'}})
+
 def switch_during_reply(thread, turn, to, then_tool=False):
     """Part of a reply, then another account signs in on this computer; the rest arrives late and must be dropped."""
     notify('item/agentMessage/delta', {'threadId': thread, 'turnId': turn, 'itemId': 'answer', 'delta': 'EARLY_PART '})
@@ -140,7 +151,9 @@ for line in sys.stdin:
         send({'id': request['id'], 'result': {'turn': {'id': turn, 'status': 'inProgress'}}})
         question = latest_question(params)
         switch = re.search(r'SWITCH_DURING_REPLY (\S+)', question)
-        if switch:
+        if 'HOLD_REPLY' in question:
+            threading.Thread(target=hold_reply, args=(thread, turn)).start()
+        elif switch:
             threading.Thread(target=switch_during_reply, args=(thread, turn, switch.group(1), 'WITH_LATE_TOOL' in question)).start()
         else:
             reply(thread, turn, 'Reply from account %s.' % signed_in())

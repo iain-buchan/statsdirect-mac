@@ -59,10 +59,8 @@ import Foundation
         check(T.destinationChanged(snapshot(.signedOut), sent: false) == "ChatGPT is no longer connected. Your question was not sent and is back in the question box."
               && T.destinationChanged(snapshot(.signedOut), sent: true) == "ChatGPT is no longer connected, so the reply was stopped. Your question is back in the question box.",
               "a connection that ended, before sending and during a reply")
-        check(T.destinationChangedInLearning(a, sent: false) == "ChatGPT is now connected as researcher-a@example.invalid (Example Lab). Your question was not sent. Earlier messages stay on this computer and are not sent. Check the account, then ask again."
-              && T.destinationChangedInLearning(none, sent: true) == "ChatGPT is now connected. Account details unavailable. The reply was stopped. Earlier messages stay on this computer and are not sent. Check the account, then ask again."
-              && T.destinationChangedInLearning(snapshot(.signedOut), sent: true) == "ChatGPT is no longer connected, so the reply was stopped.",
-              "Learning before contract 2 keeps the question in its conversation, and its words do not say the question box")
+        check(T.signedInAgain(.chatGPT) == "You signed in to ChatGPT again, so the reply was stopped. Your question is back in the question box.",
+              "the same account signing in again during a reply (host contract 2)")
         check(T.earlierMessagesStay(b) == "Messages above stay on this computer. They are not sent to ChatGPT as researcher-b@example.invalid."
               && T.earlierMessagesStay(none) == "Messages above stay on this computer. They are not sent to ChatGPT.",
               "the line where a conversation's account changes")
@@ -135,32 +133,6 @@ import Foundation
         check(replaced.count == 32 && (try? Data(contentsOf: damaged.appendingPathComponent("recipient-secret"))) == replaced,
               "a damaged secret is replaced whole")
     }
-    /// Learning's saved conversation under host contract 1: the page sends role and text only, with "[Lesson context: …]"
-    /// before each message of a lesson. Only what went to the current account travels, after a restart too.
-    @MainActor static func learningHistory(_ work: URL) throws {
-        let file = work.appendingPathComponent("Learning/ai-recipients.json")
-        let a = "chatgpt:" + String(repeating: "a", count: 32), b = "chatgpt:" + String(repeating: "b", count: 32)
-        func lesson(_ role: String, _ text: String) -> [String: String] { ["role": role, "text": "[Lesson context: Paired data]\n" + text] }
-        let older = lesson("user", "PRIVATE_OLDER_QUESTION_BEFORE_USE_MY_AI"), olderReply = lesson("assistant", "PRIVATE_OLDER_REPLY")
-        let prompt = lesson("assistant", "BUNDLED_LESSON_CHALLENGE")
-        let question = lesson("user", "PRIVATE_QUESTION_TO_A")
-        let history = AILearningHistory(file: file)
-        // The host records the question as the page sent it and the reply as the tutor returned it, without the prefix.
-        history.record([question, ["role": "assistant", "text": "PRIVATE_REPLY_FROM_A"]], for: a)
-        let reply = lesson("assistant", "PRIVATE_REPLY_FROM_A"), next = lesson("user", "NEXT_QUESTION")
-        let page = [older, olderReply, prompt, question, reply, next]
-        let lessons: Set<String> = ["BUNDLED_LESSON_CHALLENGE"]
-        check(history.shareable(page, with: a, lessonTexts: lessons) == [prompt, question, reply, next],
-              "Learning sends the same account its own earlier messages and the bundled lesson text; older history stays here")
-        check(history.shareable(page, with: b, lessonTexts: lessons) == [prompt, next],
-              "Learning sends another account none of the earlier conversation")
-        let restarted = AILearningHistory(file: file)
-        check(restarted.shareable(page, with: b, lessonTexts: lessons) == [prompt, next]
-              && restarted.shareable(page, with: a, lessonTexts: lessons) == [prompt, question, reply, next],
-              "after a restart the saved Learning conversation still goes only to the account it went to")
-        let saved = try String(contentsOf: file, encoding: .utf8)
-        check(!saved.contains("PRIVATE") && !saved.contains("aaaa") && !saved.contains("Paired"), "the record of recipients holds no text and names no account")
-    }
     static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
 
     @MainActor static func main() async throws {
@@ -180,7 +152,6 @@ import Foundation
 
         words()
         try keys(work)
-        try learningHistory(work)
 
         // Launch 1: no saved sign-in, then a browser sign-in (the fixture completes it as account a).
         let first = ChatGPTTutor(executable: mockServer, storage: home, resources: resources)
@@ -320,6 +291,24 @@ import Foundation
         } catch let changed as AIRecipientChanged {
             check(changed.sent && changed.message == "ChatGPT is no longer connected, so the reply was stopped. Your question is back in the question box."
                   && tutor.snapshot().state == .signedOut, "a sign-out elsewhere during a reply stops it")
+        }
+
+        // Sign Out in AI Options during a reply: stopped for the same reason and in the same words as a sign-out elsewhere.
+        try signedIn("a"); try await tutor.refreshAccount()
+        final class Started { var early = false }
+        let started = Started()
+        let held = Task { @MainActor in
+            try await tutor.converse(context: "", messages: [["role": "user", "text": "HOLD_REPLY"]],
+                                     progress: { if $0.contains("EARLY_PART") { started.early = true } }, recipient: recipientA)
+        }
+        check(try await waitFor { started.early }, "the held reply began")
+        try await tutor.signOut()
+        do {
+            _ = try await held.value
+            check(false, "a reply continued after Sign Out")
+        } catch let changed as AIRecipientChanged {
+            check(changed.sent && changed.message == "ChatGPT is no longer connected, so the reply was stopped. Your question is back in the question box."
+                  && tutor.snapshot().state == .signedOut, "Sign Out during a reply stops it and says so")
         }
 
         // No identity: a fresh key for each connection, so nothing older is sent to it.

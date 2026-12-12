@@ -53,6 +53,21 @@ select{appearance:none;min-height:38px;height:auto;line-height:1.4;padding:8px 2
 .quick-answers{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0 2px}
 .quick-answers button{font-size:12px;padding:4px 10px}
 
+/* What a button would do now and whom a question would go to: shown on hover and on keyboard focus. */
+.tipped{position:relative;flex:none}
+.tip{position:absolute;right:0;bottom:100%;z-index:5;width:max-content;max-width:min(340px,80vw);padding:6px 10px;border:solid transparent;border-width:6px 0;border-radius:12px;background:#173c52;background-clip:padding-box;color:white;font-size:12px;line-height:1.4;overflow-wrap:anywhere;visibility:hidden}
+.masthead .tip{top:100%;bottom:auto}
+.masthead .tipped{display:flex}
+.masthead .tipped>button{flex:1}
+/* The note beside Send stays inside the conversation, however narrow the page is. */
+.composer{container-type:inline-size}
+.composer .tip{max-width:min(340px,100cqw)}
+.tipped:hover>.tip{visibility:visible;transition:visibility 0s .3s}
+button:focus-visible+.tip{visibility:visible}
+.tips-away .tipped>.tip{visibility:hidden;transition:none}
+/* Where another account took over. */
+.earlier-messages{margin:0 0 20px;padding:8px 0 0;border-top:2px solid #728f9c;color:#4a5a62;font-size:12px;overflow-wrap:anywhere}
+
 .notice-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff2dc;color:#674c1c;padding:5px 16px;font-size:13px}
 .notice-banner[hidden]{display:none}
 .notice-banner p{margin:5px 0}
@@ -85,4 +100,24 @@ select:disabled{opacity:.58}
   .study-mode .workspace{overflow:visible}
   .study-mode aside{max-height:100vh}
   .study-mode main{height:auto;overflow:visible}
+}
+/* A docked assistant can leave less space than the navigator and a usable conversation need side by side. */
+@media (max-width:480px){
+  body.study-mode{display:block;height:auto;overflow:visible}
+  .study-mode .workspace{display:block;overflow:visible}
+  .study-mode aside{max-height:10rem;overflow:auto}
+  .study-mode main{display:block;height:auto;overflow:visible;padding:8px}
+  .masthead,.conversation-focus .masthead{flex-wrap:wrap;padding:8px;gap:8px}
+  .masthead>div:first-of-type{flex:1;min-width:0}
+  .header-actions{display:grid;width:100%;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .masthead .header-actions button{min-width:0;padding:6px;overflow-wrap:anywhere}
+  .masthead .tip{max-width:min(340px,90vw)}
+  .chat-heading,.composer-bottom,.workspace-controls{flex-wrap:wrap}
+  .chat-heading strong,.composer-bottom>div{flex-basis:100%}
+  .chat-heading,.composer-bottom,.suggestions,.lesson-material{overflow-wrap:anywhere}
+  .composer-bottom .tipped{margin-left:auto}
+  .study-mode .messages{contain:none;flex:none;min-height:130px;max-height:60vh}
+  .workspace-controls{min-width:0;max-width:100%}
+  .workspace-controls select{min-width:0;max-width:100%}
+  .workspace-context label{white-space:normal}
 }

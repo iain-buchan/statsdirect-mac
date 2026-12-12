@@ -7,10 +7,13 @@ accounts below. CODEX_HOME/control.json, written by the driver, sets how account
 sign-in completes as. Every request is logged to CODEX_HOME/requests.jsonl so that a driver can read what was sent.
 
 The model choice and the allowance (interface of 0.177.1): model/list answers in two pages from MODELS, or from control's
-"models"; control's "modelList": "error" makes it fail. account/rateLimits/read answers control's "rateLimits" (or "rateLimitsRead":
-"error"). A question with FAIL_USAGE, FAIL_RATE, FAIL_OVERLOAD or FAIL_MODEL ends its turn as failed with that codexErrorInfo, as does
-one sent to a model named in control's "withdrawn". A question with LIMITS_UPDATE gets control's "rateLimitsUpdate" as an
-account/rateLimits/updated notification before its reply.
+"models"; control's "modelList": "error" makes it fail, "repeatCursor" gives the same nextCursor again, "numberCursor" gives a
+number for it, and "endless" never ends. account/rateLimits/read answers control's "rateLimits" (or "rateLimitsRead": "error");
+with control's "rateLimitsAfterRead" that answer is followed at once, in the same write, by an account/rateLimits/updated
+notification. A question with FAIL_USAGE, FAIL_RATE, FAIL_OVERLOAD, FAIL_MODEL, FAIL_CAPACITY, FAIL_ATTEMPTS_429,
+FAIL_ATTEMPTS_500 or FAIL_WORDS (no codexErrorInfo, only words) ends its turn as failed, as does one sent to a model named in
+control's "withdrawn". A question with LIMITS_UPDATE gets control's "rateLimitsUpdate" as an account/rateLimits/updated
+notification before its reply. control's "threadModel" is the model thread/start answers (null: none).
 """
 import json, os, re, sys, threading, time
 from pathlib import Path
@@ -47,7 +50,9 @@ MODELS = [
     {'id': 'fixture-hidden', 'model': 'fixture-hidden', 'displayName': 'Fixture Hidden', 'description': '', 'hidden': True, 'isDefault': False},
     {'id': 'fixture-mini', 'model': 'fixture-mini', 'displayName': 'Fixture Mini', 'description': '', 'hidden': False, 'isDefault': False},
 ]
-FAILURES = {'FAIL_USAGE': 'usageLimitExceeded', 'FAIL_RATE': 'rateLimitExceeded', 'FAIL_OVERLOAD': 'serverOverloaded', 'FAIL_MODEL': 'modelNotFound'}
+FAILURES = {'FAIL_USAGE': 'usageLimitExceeded', 'FAIL_RATE': 'rateLimitExceeded', 'FAIL_OVERLOAD': 'serverOverloaded', 'FAIL_MODEL': 'modelNotFound',
+            'FAIL_CAPACITY': 'policyCapacityUnavailable', 'FAIL_ATTEMPTS_429': {'responseTooManyFailedAttempts': {'httpStatusCode': 429}},
+            'FAIL_ATTEMPTS_500': {'responseTooManyFailedAttempts': {'httpStatusCode': 500}}, 'FAIL_WORDS': 'none'}
 thread_models = {}
 lock = threading.Lock()
 pending_tools = {}
@@ -155,8 +160,11 @@ for line in sys.stdin:
         assert set(params) <= {'cursor'}, params
         if control().get('modelList') == 'error':
             send({'id': request['id'], 'error': {'code': -32603, 'message': 'model catalog unavailable'}}); continue
-        models = control().get('models', MODELS); first = int(params.get('cursor', '0'))
+        models = control().get('models', MODELS); first = int(params.get('cursor', '0')); kind = control().get('modelList')
         result = {'data': models[first:first + 2], 'nextCursor': str(first + 2) if first + 2 < len(models) else None}
+        if kind == 'repeatCursor': result['nextCursor'] = '2'
+        elif kind == 'numberCursor': result['nextCursor'] = 2
+        elif kind == 'endless': result = {'data': [{'id': 'endless-%d' % first, 'model': 'endless-%d' % first, 'hidden': False, 'isDefault': False}], 'nextCursor': str(first + 1)}
     elif method == 'account/rateLimits/read':
         assert signed_in() is not None
         if control().get('rateLimitsRead') == 'error':
@@ -164,8 +172,16 @@ for line in sys.stdin:
         limits = control().get('rateLimits', {'limitId': 'codex', 'primary': None, 'secondary': None})
         result = {'ordinaryUsageAllowed': None, 'rateLimits': limits,
                   'rateLimitsByLimitId': {'codex': limits, 'codex_other': {'limitId': 'codex_other', 'primary': {'usedPercent': 77, 'windowDurationMins': 60, 'resetsAt': None}, 'secondary': None}}}
+        after = control().get('rateLimitsAfterRead')
+        if after is not None:
+            # The answer and the update leave together, so StatsDirect reads them in one piece and in this order.
+            with lock:
+                sys.stdout.write(json.dumps({'id': request['id'], 'result': result}) + '\n'
+                                 + json.dumps({'method': 'account/rateLimits/updated', 'params': {'rateLimits': after}}) + '\n')
+                sys.stdout.flush()
+            continue
     elif method == 'thread/start':
-        sequence += 1; result = {'thread': {'id': 'thread-%d' % sequence}, 'model': params.get('model') or 'fixture-model'}
+        sequence += 1; result = {'thread': {'id': 'thread-%d' % sequence}, 'model': control().get('threadModel', params.get('model') or 'fixture-model')}
         thread_models[result['thread']['id']] = params.get('model')
         switch = control().get('threadStartSwitchTo')
         if switch:
@@ -187,7 +203,7 @@ for line in sys.stdin:
             notify('account/rateLimits/updated', {'rateLimits': control()['rateLimitsUpdate']})
         if failure:
             notify('turn/completed', {'threadId': thread, 'turn': {'id': turn, 'status': 'failed', 'error': {
-                'message': 'You have hit a limit (429). Upgrade your plan or try again later.', 'codexErrorInfo': failure, 'additionalDetails': None}}})
+                'message': 'You have hit a usage limit (429). Your quota resets later.', 'codexErrorInfo': None if failure == 'none' else failure, 'additionalDetails': None}}})
         elif 'HOLD_REPLY' in question:
             threading.Thread(target=hold_reply, args=(thread, turn)).start()
         elif switch:

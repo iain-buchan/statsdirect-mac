@@ -9,6 +9,8 @@ signed_in = False
 sequence = 0
 tool_pending = {}
 tool_modes = {}
+# The allowance may be read once after each failure for a used-up allowance, and at no other time.
+allowance_reads_due = 0
 # The tutor's refusals: its own texts, and the two a question-only worksheet reply gives every failed call, as Windows' guidance-only
 # replies do (ChatGPTTutor.cs:365-370): one for Windows' worksheet tools and one for any other tool; a stopped call is Request stopped.
 UNAVAILABLE = 'This request is not available in the current learning question.'
@@ -217,11 +219,18 @@ for line in sys.stdin:
             send({'id':thread + '-large','method':'item/tool/call','params':{'threadId':thread,'turnId':turn,'callId':'large-call','tool':'statsdirect_read_data','arguments':{'documentId':'worksheet'}}})
             continue
         if 'LIMIT_TEST' in text:
-            notify('turn/completed',{'threadId':thread,'turn':{'id':turn,'status':'failed','error':{'message':'Usage limit SECRET TOKEN'}}}); continue
+            # As the component reports a used-up allowance (0.177.1): its own value says so, whatever the text beside it.
+            allowance_reads_due += 1
+            notify('turn/completed',{'threadId':thread,'turn':{'id':turn,'status':'failed','error':{'message':'Usage limit SECRET TOKEN','codexErrorInfo':'usageLimitExceeded','additionalDetails':None}}}); continue
+        if 'LIMIT_WORDS_TEST' in text:
+            # Words alone, with no value from the component: not a used-up allowance, and no allowance read follows.
+            notify('turn/completed',{'threadId':thread,'turn':{'id':turn,'status':'failed','error':{'message':'Usage limit 429 quota SECRET TOKEN'}}}); continue
         notify('item/agentMessage/delta',{'threadId':thread,'turnId':turn,'itemId':'answer','delta':'Analyse within-person '})
         notify('item/agentMessage/delta',{'threadId':thread,'turnId':turn,'itemId':'answer','delta':'differences.' + checked})
         notify('item/completed',{'threadId':thread,'turnId':turn,'item':{'id':'answer','type':'agentMessage','text':'Analyse within-person differences.' + checked}})
         notify('turn/completed',{'threadId':thread,'turn':{'id':turn,'status':'completed'}}); continue
     elif method in ['turn/interrupt','thread/unsubscribe','account/login/cancel']: pass
+    elif method == 'account/rateLimits/read' and allowance_reads_due > 0:
+        allowance_reads_due -= 1; result = {'rateLimits':{'limitId':'codex','primary':None,'secondary':None}}
     else: raise AssertionError('Unexpected call: ' + str(method))
     send({'id':request['id'],'result':result})

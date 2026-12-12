@@ -211,6 +211,16 @@ import WebKit
         let afterWithdrawal = await labels(ai.transcript.web)
         try check(lastStart()["model"] == nil && afterWithdrawal.last == "StatsDirect AI · fixture-model",
                   "Send again goes to ChatGPT's default, with no model named, and the label names the model that answered")
+        // A reply stopped part-way keeps the label of the model that was writing it, as on Windows.
+        ai.input.string = "HOLD_REPLY script"; ai.send()
+        try await wait("the held reply did not begin") { (await transcript(ai.transcript.web)).contains("EARLY_PART") }
+        ai.stop()
+        try await wait("the stopped reply was not kept") { (await transcript(ai.transcript.web)).contains("Reply stopped before completion") }
+        let stoppedLabels = await labels(ai.transcript.web)
+        try check(stoppedLabels.last == "StatsDirect AI · fixture-model" && !ai.isBusy,
+                  "Script AI: a reply stopped before completion is still labelled with the model that was writing it")
+        try await Task.sleep(nanoseconds: 1_500_000_000)   // the fixture's late part for the stopped reply arrives and is dropped
+        ai.input.string = ""
 
         // 6. AI Options, when the list no longer has the saved model: the choice is cleared and the window says so.
         AIModelPreference.chosen = ("fixture-retired", "Fixture Retired")

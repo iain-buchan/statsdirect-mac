@@ -140,6 +140,27 @@ enum AIConnectionText {
     static func modelWithdrawn(_ provider: AIProvider, model: String, sendAgain: Bool) -> String {
         "\(provider.name) no longer offers \(model). StatsDirect has gone back to \(provider.name)'s default." + (sendAgain ? " Choose Send again." : "")
     }
+    /// A question failed for a model that is no longer the saved choice (the user chose another while the question was out):
+    /// nothing is cleared, so nothing is said about going back to the default.
+    static func modelNotOffered(_ provider: AIProvider, model: String) -> String {
+        "\(provider.name) no longer offers \(model). Choose Send again."
+    }
+    /// One line of the provider's text for the screen, as Windows cleans it (AIAccount.Line): control and invisible
+    /// formatting characters removed, trimmed, and cut to `maximum` characters with an ellipsis. Nil when nothing is left.
+    static func line(_ text: String?, maximum: Int = 120) -> String? {
+        let kept = (text ?? "").unicodeScalars.filter { $0.properties.generalCategory != .control && $0.properties.generalCategory != .format }
+        let line = String(String.UnicodeScalarView(kept)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if line.isEmpty { return nil }
+        return line.count <= maximum ? line : String(line.prefix(maximum - 1)) + "…"
+    }
+    /// A model id or name the app will send or save: at most 256 characters, with no control character and, unless
+    /// `allowBlank` (the model's own name, for which the id then stands), not blank.
+    static func usableModelName(_ text: String, allowBlank: Bool = false) -> Bool {
+        if !allowBlank, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
+        return text.utf16.count <= 256 && !text.unicodeScalars.contains { $0.properties.generalCategory == .control }
+    }
+    /// Neither app offers or sends this model, listed or not.
+    static let reservedModel = "gpt-reserve"
     /// The allowance is used up. `resets`: the reset time of the window that is full, when the provider reports one.
     static func allowanceUsedUp(_ provider: AIProvider, resets: Date?) -> String {
         "You have used up your \(provider.name) allowance." + (resets.map { " " + resetSentence(provider, $0) } ?? "")
@@ -186,7 +207,7 @@ enum AIConnectionText {
     }
     /// AI Options, one line of the Allowance row: "{Window}: {n}% used, resets on {day} at {time}".
     static func allowanceLine(_ window: AIAllowanceWindow) -> String {
-        var line = "\(window.percent)% used"
+        var line = "\(window.percent ?? 0)% used"
         if let name = windowName(minutes: window.minutes) { line = name + ": " + line }
         if let resets = window.resets { line += ", resets on \(day(resets)) at \(time(resets))" }
         return line
@@ -308,12 +329,16 @@ struct AIModel: Equatable {
     let isDefault: Bool
 }
 
-/// One window of the allowance, as the provider reports it. `usedPercent` is shown rounded down, from 0 to 100.
+/// One window of the allowance, as the provider reports it. `usedPercent` is kept from 0 to 100 and shown rounded down. A
+/// window with no percentage is not shown, and its other values are kept for a later update to complete.
 struct AIAllowanceWindow: Equatable {
-    var usedPercent: Double
+    var usedPercent: Double?
     var minutes: Int?
     var resets: Date?
-    var percent: Int { min(100, max(0, Int(usedPercent.rounded(.down)))) }
+    init(usedPercent: Double?, minutes: Int?, resets: Date?) {
+        self.usedPercent = usedPercent.map { min(100, max(0, $0)) }; self.minutes = minutes; self.resets = resets
+    }
+    var percent: Int? { usedPercent.map { Int($0.rounded(.down)) } }
 }
 
 /// The allowance of the connected account: the `rateLimits` of account/rateLimits/read, with later updates merged.
@@ -321,10 +346,12 @@ struct AIAllowance: Equatable {
     var primary: AIAllowanceWindow?
     var secondary: AIAllowanceWindow?
     /// The provider's name for this limit, so that an update for another limit is not merged into it.
-    var limitID: String?
+    var limitID: String = "codex"
     /// The windows that report a percentage, the shorter first; a window with no length keeps its place after those with one.
     var windows: [(slot: String, window: AIAllowanceWindow)] {
-        let both = [("primary", primary), ("secondary", secondary)].compactMap { slot, window in window.map { (slot: slot, window: $0) } }
+        let both = [("primary", primary), ("secondary", secondary)].compactMap { slot, window in
+            window.flatMap { $0.usedPercent == nil ? nil : (slot: slot, window: $0) }
+        }
         return both.enumerated().sorted { a, b in
             switch (a.element.window.minutes, b.element.window.minutes) {
             case let (x?, y?) where x != y: return x < y
@@ -342,9 +369,10 @@ enum AIModelPreference {
     static let idKey = "aiModelID", nameKey = "aiModelName"
     static var chosen: (id: String, name: String)? {
         get {
-            guard let id = UserDefaults.standard.string(forKey: idKey), !id.isEmpty else { return nil }
-            let name = UserDefaults.standard.string(forKey: nameKey) ?? ""
-            return (id, name.isEmpty ? id : name)
+            // A saved id the app would never send (unusable, or the reserved model) counts as no choice.
+            guard let id = UserDefaults.standard.string(forKey: idKey), AIConnectionText.usableModelName(id),
+                  id != AIConnectionText.reservedModel else { return nil }
+            return (id, AIConnectionText.line(UserDefaults.standard.string(forKey: nameKey)) ?? id)
         }
         set {
             if let newValue {

@@ -47,6 +47,8 @@ import WebKit
     private(set) var requestID: UUID?
     private var task: Task<Void,Never>?
     private var partial=""
+    /// The model writing the reply now in progress, as ChatGPT named it when the reply began: a stopped reply keeps it.
+    private var answeringModel=""
     private var replyID = UUID().uuidString
     private var dockWidth: CGFloat=460
     private var conversation: Conversation? { scriptID.flatMap{conversations[$0]} }
@@ -362,7 +364,7 @@ import WebKit
         // Only the part of the conversation that went to this account travels with the question.
         let messages=chat.binding.shareable(chat.messages)+[questionRow]
         chat.binding.bind(recipient)
-        partial="";showNotice(sharing ? "Sending the approved context to ChatGPT…" : "Sending your question and conversation only…")
+        partial="";answeringModel="";showNotice(sharing ? "Sending the approved context to ChatGPT…" : "Sending your question and conversation only…")
         task=Task { @MainActor [weak self] in
             guard let self else { return }
             defer { if requestID==token { task=nil;requestID=nil;activeContext=nil;render();updateConnection() } }
@@ -372,14 +374,15 @@ import WebKit
                 chat.messages.append(questionRow);input.string="";chat.draft="";render()
                 let reply=try await viewer.chatGPTTutor.converse(context:reference,messages:messages,tools:context.tools,purpose:reportMode ? .report:.script,progress:{[weak self] text in
                     guard let self,self.requestID==token else { return };self.partial=text;self.render()
-                },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes,recipient:recipient)
+                },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes,recipient:recipient,
+                modelReported:{[weak self] model in if let self,self.requestID==token { self.answeringModel=model } })
                 try context.check()
                 // The reply names the model that answered, as Learning's does; it stays with the reply and is not sent on.
                 var replyRow = ["id":replyID,"rData":context.rData,"role":"assistant","text":reply.text,"model":reply.model]
                 if let rSessionID, !rSessionID.isEmpty { replyRow["rSessionID"] = rSessionID }
                 chat.messages.append(replyRow);partial=""
                 // The early line about the allowance, once for each window, takes the status line when it is due.
-                showNotice(viewer.chatGPTTutor.takeAllowanceWarning() ?? (reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R."))
+                showNotice(viewer.chatGPTTutor.takeAllowanceWarning(for:recipient) ?? (reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R."))
             } catch {
                 guard requestID==token else { return }
                 // A question that never left (the account changed before it was sent) is not kept as sent.
@@ -399,8 +402,10 @@ import WebKit
     }
     private func savePartialReply() {
         guard let chat=conversation, !partial.isEmpty else { return }
-        chat.messages.append(["id":replyID,"rData":activeContext?.rData ?? "","role":"assistant",
-                              "text":partial+"\n[Reply stopped before completion.]","incomplete":"true"])
+        var row=["id":replyID,"rData":activeContext?.rData ?? "","role":"assistant",
+                 "text":partial+"\n[Reply stopped before completion.]","incomplete":"true"]
+        if !answeringModel.isEmpty { row["model"]=answeringModel }
+        chat.messages.append(row)
     }
     @objc func hide() {
         guard visible else { return };saveChoices();stop();dockWidth=view.frame.width;visible=false

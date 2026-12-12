@@ -537,7 +537,10 @@ import Foundation
         print("Question-only worksheet replies answer every failed call with Windows' guidance-only texts, the worksheet tools' or the help text, and a stopped call with Request stopped.; learning replies keep the tutor's own")
         let limited = Task { try await tutor.converse(context:"",messages:[["role":"user","text":"LIMIT_TEST"]]) }
         do { _ = try await limited.value; fatalError("Usage limit not detected") }
-        catch { precondition(error.localizedDescription.contains("allowance") && !error.localizedDescription.contains("SECRET")) }
+        catch { precondition(error.localizedDescription == "You have used up your ChatGPT allowance." && !error.localizedDescription.contains("SECRET")) }
+        // Words alone are not a used-up allowance: only the component's own value is. Its text is still never shown.
+        do { _ = try await tutor.converse(context:"",messages:[["role":"user","text":"LIMIT_WORDS_TEST"]]); fatalError("A failed turn was not reported") }
+        catch { precondition(error.localizedDescription == ChatGPTTutor.couldNotComplete && !error.localizedDescription.contains("SECRET")) }
         let cancelled = Task { try await tutor.converse(context:"",messages:[["role":"user","text":"CANCEL_TEST"]]) }
         try await Task.sleep(nanoseconds:250_000_000); cancelled.cancel()
         do { _ = try await cancelled.value; fatalError("Cancellation ignored") } catch is CancellationError {} catch { throw error }

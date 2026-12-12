@@ -501,6 +501,8 @@ final class ChatGPTTutor {
     private struct Pending {
         let continuation: CheckedContinuation<[String:Any], Error>
         let timeout: Task<Void,Never>
+        /// Run as the answer is read, before any message that follows it: the caller itself resumes later.
+        var received: (([String:Any]) -> Void)? = nil
     }
     private struct ActiveReply {
         let token: UUID
@@ -599,9 +601,11 @@ final class ChatGPTTutor {
     private var warnedWindows: Set<String> = []
     /// The model sent with one question, when one is chosen: a failure for it names it. Each question has its own, so
     /// that a second pane's question, refused while the first is still being answered, cannot change it.
-    private final class SentModel { var value: (id: String, name: String)? }
-    /// Sign Out has been chosen and has not finished: nothing more is read for the account that is leaving. (Sign Out
-    /// chosen while AI Options was still reading the model list sent the provider a request after the sign-out.)
+    private final class SentModel { var value: (id: String, name: String)?; var recipient: String? }
+    /// Counts allowance reads, so that the answer to an older read is not applied after a newer one was asked for.
+    private var allowanceReads = 0
+    /// Sign Out has been chosen and has not finished: nothing more is read or sent for the account that is leaving. (Sign
+    /// Out chosen while AI Options was still reading the model list sent the provider a request after the sign-out.)
     private var signingOut = false
     /// The recipient of a connection whose account the service does not identify by both of its ids: renewed for each
     /// connection, at each start, and whenever anything the service reports about the account changes (`unidentifiedEvidence`).
@@ -734,7 +738,8 @@ final class ChatGPTTutor {
             if let written { DispatchQueue.main.async { written(ok) } }
         }
     }
-    private func request(_ method: String, _ params: [String:Any] = [:], timeout: UInt64 = 30) async throws -> [String:Any] {
+    private func request(_ method: String, _ params: [String:Any] = [:], timeout: UInt64 = 30,
+                         received: (([String:Any]) -> Void)? = nil) async throws -> [String:Any] {
         diagnostic?("request: " + (Self.diagnosticMethods.contains(method) ? method : "other method"))
         sequence += 1; let id = sequence
         return try await withCheckedThrowingContinuation { continuation in
@@ -742,12 +747,13 @@ final class ChatGPTTutor {
                 do { try await Task.sleep(nanoseconds:timeout * 1_000_000_000) } catch { return }
                 self?.complete(id,.failure(Failure(message:"ChatGPT took too long to respond. Please try again.")))
             }
-            requests[id] = Pending(continuation:continuation,timeout:timer)
+            requests[id] = Pending(continuation:continuation,timeout:timer,received:received)
             do { try write(["id":id,"method":method,"params":params]) } catch { complete(id,.failure(error)) }
         }
     }
     private func complete(_ id: Int, _ result: Result<[String:Any],Error>) {
         guard let pending = requests.removeValue(forKey:id) else { return }
+        if case .success(let value) = result { pending.received?(value) }
         pending.timeout.cancel(); pending.continuation.resume(with:result)
     }
     private func receive(_ chunk: Data, generation current: UUID) {
@@ -852,18 +858,20 @@ final class ChatGPTTutor {
     static func providerError(_ value: [String:Any]) -> Failure {
         // Never show raw provider bodies, URLs or authentication material in the learner's record.
         if refusesSignIn(value) { return Failure(message:signInEnded,refusedSignIn:true) }
-        // The component says which failure this is (0.177.1: turn.error.codexErrorInfo). Read from its text alone, a short
-        // rate limit was told as a used-up allowance. Any other value keeps the sentences below.
+        // The component says which failure this is (0.177.1: turn.error.codexErrorInfo), and only that decides the allowance
+        // and busy sentences, as on Windows. Read from its text (usage, limit, 429, quota), a short rate limit was told as a
+        // used-up allowance. Busy also covers the two kinds OpenAI's own client treats so: no capacity under a policy, and a
+        // rate limit (429) that outlasted the component's retries. A spending cap keeps the general sentence.
         switch codexErrorInfo(value) {
         case "usageLimitExceeded": return Failure(message:AIConnectionText.allowanceUsedUp(.chatGPT,resets:nil),kind:.allowanceUsedUp)
-        case "rateLimitExceeded", "serverOverloaded": return Failure(message:AIConnectionText.busy(.chatGPT),kind:.busy)
+        case "rateLimitExceeded", "serverOverloaded", "policyCapacityUnavailable":
+            return Failure(message:AIConnectionText.busy(.chatGPT),kind:.busy)
+        case "responseTooManyFailedAttempts" where codexErrorStatus(value) == 429:
+            return Failure(message:AIConnectionText.busy(.chatGPT),kind:.busy)
         case "modelNotFound": return Failure(message:couldNotComplete,kind:.modelWithdrawn)
         default: break
         }
         let raw = String(describing:value).lowercased()
-        if raw.contains("usage") || raw.contains("limit") || raw.contains("429") || raw.contains("quota") {
-            return Failure(message:"Your ChatGPT usage allowance is currently exhausted. Check your ChatGPT account and try again after it resets.")
-        }
         if raw.contains("401") || raw.contains("unauthorized") || raw.contains("authentication") || raw.contains("login") {
             return Failure(message:"Your ChatGPT sign-in needs checking. Open Help › AI Options… to retry or sign in again.")
         }
@@ -879,6 +887,13 @@ final class ChatGPTTutor {
         if let name = value["codexErrorInfo"] as? String { return name }
         if let detailed = value["codexErrorInfo"] as? [String:Any], detailed.count == 1 { return detailed.keys.first }
         if let data = value["data"] as? [String:Any], data["data"] == nil { return codexErrorInfo(data) }
+        return nil
+    }
+    /// The HTTP status a detailed codexErrorInfo carries ({"responseTooManyFailedAttempts": {"httpStatusCode": 429}}).
+    static func codexErrorStatus(_ value: [String:Any]) -> Int? {
+        if let detailed = value["codexErrorInfo"] as? [String:Any], detailed.count == 1,
+           let details = detailed.values.first as? [String:Any] { return (details["httpStatusCode"] as? NSNumber)?.intValue }
+        if let data = value["data"] as? [String:Any], data["data"] == nil { return codexErrorStatus(data) }
         return nil
     }
     static let signInEnded = "Your ChatGPT sign-in has ended: it expired or was signed out elsewhere. Sign in again to continue."
@@ -1013,7 +1028,8 @@ final class ChatGPTTutor {
             Task { @MainActor in try? await self.refreshAccount() }; return
         }
         if method == "account/rateLimits/updated" {
-            if account != nil, let update = params["rateLimits"] as? [String:Any] { mergeAllowance(update,full:false) }
+            // Not while the account is being checked: it may be changing, and the update could be the next account's.
+            if account != nil, !isCheckingAccount, !signingOut, let update = params["rateLimits"] as? [String:Any] { mergeAllowance(update,full:false) }
             return
         }
         guard let reply = activeReply, params["threadId"] as? String == reply.thread else { return }
@@ -1074,39 +1090,61 @@ final class ChatGPTTutor {
     func converse(context: String, messages: [[String:String]], tools: [[String:Any]] = [], purpose: Purpose = .learning,
                   progress: ProgressHandler? = nil, toolHandler: ToolHandler? = nil, toolDelivered: ToolDelivery? = nil,
                   guidanceRefusal: String? = nil, worksheetScope: WorksheetScope? = nil, questionNotes: [String] = [],
-                  recipient expected: String? = nil) async throws -> Reply {
+                  recipient expected: String? = nil, modelReported: (@MainActor (String) -> Void)? = nil) async throws -> Reply {
         let sent = SentModel()
         do {
             return try await ask(context:context,messages:messages,tools:tools,purpose:purpose,progress:progress,toolHandler:toolHandler,
                                  toolDelivered:toolDelivered,guidanceRefusal:guidanceRefusal,worksheetScope:worksheetScope,
-                                 questionNotes:questionNotes,recipient:expected,sent:sent)
+                                 questionNotes:questionNotes,recipient:expected,sent:sent,modelReported:modelReported)
         } catch let failure as Failure where failure.kind != nil {
-            let model = sent.value
+            let model = sent.value, asked = sent.recipient
+            // The account the question went to is no longer connected: its allowance and models are not this account's.
+            // (A failure from before the question was bound to an account has none to compare.)
+            func stillConnected() throws {
+                if let asked, recipient != asked { throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:true),sent:true) }
+            }
             switch failure.kind {
             case .allowanceUsedUp:
                 // The reset time comes from a fresh read; if that read fails, the sentence has no time.
+                try stillConnected()
                 let read = await refreshAllowance()
+                try stillConnected()
                 throw Failure(message:AIConnectionText.allowanceUsedUp(provider,resets:read ? fullWindowReset() : nil),kind:.allowanceUsedUp)
             case .modelWithdrawn:
                 // Only a chosen model can be withdrawn; the provider's default failing so is told as any other failure.
                 guard let model else { throw Failure(message:Self.couldNotComplete) }
-                if AIModelPreference.chosen?.id == model.id { AIModelPreference.chosen = nil }
-                if let listed = models { models = listed.filter { $0.id != model.id } }
+                try stillConnected()
+                // The user chose another model while the question was out: nothing is cleared.
+                guard AIModelPreference.chosen?.id == model.id else {
+                    throw Failure(message:AIConnectionText.modelNotOffered(provider,model:model.name),kind:.modelWithdrawn)
+                }
+                // The choice goes back to the default, AI Options says so, and the list is read again when next needed.
+                AIModelPreference.chosen = nil
+                modelNotice = AIConnectionText.modelWithdrawn(provider,model:model.name,sendAgain:false)
+                models = nil; modelListTried = false
                 changed?()
                 throw Failure(message:AIConnectionText.modelWithdrawn(provider,model:model.name,sendAgain:true),kind:.modelWithdrawn)
-            default: throw failure
+            default:
+                try stillConnected()
+                throw failure
             }
         }
     }
     private func ask(context: String, messages: [[String:String]], tools: [[String:Any]], purpose: Purpose,
                      progress: ProgressHandler?, toolHandler: ToolHandler?, toolDelivered: ToolDelivery?,
                      guidanceRefusal: String?, worksheetScope: WorksheetScope?, questionNotes: [String],
-                     recipient expected: String?, sent: SentModel) async throws -> Reply {
+                     recipient expected: String?, sent: SentModel, modelReported: (@MainActor (String) -> Void)?) async throws -> Reply {
         guard !preparing, activeReply == nil else { throw Failure(message:"Please wait for the current reply or stop it first.") }
         preparing = true; defer { preparing = false }
         let prompt = try Self.prompt(context:context,messages:messages,purpose:purpose,notes:questionNotes)
         try await refreshAccount(); try Task.checkCancellation()
         guard account != nil else { throw Failure(message:"Choose Use my AI… and finish signing in before sending your question.") }
+        // Sign Out has begun: nothing more goes out as this account, whether or not the component has yet forgotten it.
+        func leaving() -> AIRecipientChanged {
+            let signedOut = AIConnectionSnapshot(provider:provider,state:.signedOut,account:nil,workspace:nil,recipient:nil)
+            return AIRecipientChanged(message:AIConnectionText.destinationChanged(signedOut,sent:false),sent:false,signedOut:true)
+        }
+        if signingOut { throw leaving() }
         // The question goes only to the account the user was shown, never silently to another.
         if let expected, expected != recipient { throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:false),sent:false) }
         let bound = recipient
@@ -1114,9 +1152,10 @@ final class ChatGPTTutor {
         // be read changes nothing: the choice is still sent.
         if AIModelPreference.chosen != nil, models == nil, !modelListTried {
             await refreshModels(); try Task.checkCancellation()
+            if signingOut { throw leaving() }
             guard recipient == bound else { throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:false),sent:false) }
         }
-        sent.value = AIModelPreference.chosen
+        sent.value = AIModelPreference.chosen; sent.recipient = bound
         var instructions = try String(contentsOf:resources.appendingPathComponent(purpose.instructionsFile),encoding:.utf8)
         if purpose == .worksheet { instructions += "\n\n" + (worksheetScope ?? .questionOnly).instructions }
         let workspace = storage.appendingPathComponent("Workspace").path
@@ -1140,7 +1179,11 @@ final class ChatGPTTutor {
                     do { try await Task.sleep(nanoseconds:180_000_000_000) } catch { return }
                     self?.cancelReply(token:token,error:Failure(message:"ChatGPT took too long to reply. Please try a shorter question."))
                 }
-                activeReply = ActiveReply(token:token,thread:thread,model:response["model"] as? String ?? "ChatGPT",continuation:continuation,timeout:timer)
+                // The model's name as ChatGPT gives it, cleaned to one line; with none given the reply's label names no model.
+                let answering = AIConnectionText.line(response["model"] as? String) ?? ""
+                activeReply = ActiveReply(token:token,thread:thread,model:answering,continuation:continuation,timeout:timer)
+                // Told at once, so that a reply stopped part-way is still labelled with the model that was writing it.
+                modelReported?(answering)
                 activeReply?.progress = progress
                 activeReply?.tools = Set(tools.compactMap{$0["name"] as? String}); activeReply?.handler = toolHandler; activeReply?.delivered = toolDelivered
                 activeReply?.guidanceRefusal = guidanceRefusal
@@ -1180,37 +1223,56 @@ final class ChatGPTTutor {
     private func forgetAccountFacts() {
         models = nil; modelListTried = false; allowance = nil; modelNotice = nil
     }
-    /// model/list, following nextCursor, without the models marked hidden. Called when AI Options opens or becomes connected
-    /// while open, and once for each connection before the first question when a choice is saved. A failed read leaves
-    /// `models` nil. When the list is read and lacks the saved model, the choice is cleared and AI Options says so.
+    /// model/list, following nextCursor. Called when AI Options opens or becomes connected while open, and once for each
+    /// connection before the first question when a choice is saved. A read that fails, or a list that cannot be trusted
+    /// whole, leaves `models` nil and proves nothing about the saved choice. When the list is read and lacks the saved model,
+    /// the choice is cleared and AI Options says so. The rules are those of Windows (ChatGPTTutor.Models.cs):
+    /// hidden models and the reserved model are left out; a repeated id is skipped; a row with no usable id, or an unusable
+    /// model name, makes the list unknown, as do a cursor that repeats or is not text and more than 100 pages.
     @discardableResult func refreshModels() async -> Bool {
         guard account != nil, !signingOut, !TutorPolicy.disabled else { return false }
         let bound = recipient
-        var listed: [AIModel] = [], cursor: String?
-        do {
-            try await ensureStarted()
-            modelListTried = true
-            for _ in 0..<50 {
-                guard !signingOut, recipient == bound, account != nil else { return false }
-                let response = try await request("model/list",cursor.map { ["cursor":$0] } ?? [:])
-                for case let value as [String:Any] in response["data"] as? [Any] ?? [] {
-                    guard value["hidden"] as? Bool != true, let id = value["id"] as? String, !id.isEmpty else { continue }
-                    let name = value["displayName"] as? String ?? "", slug = value["model"] as? String ?? ""
-                    listed.append(AIModel(id:id,slug:slug.isEmpty ? id : slug,name:name.isEmpty ? id : name,
-                                          help:value["description"] as? String ?? "",isDefault:value["isDefault"] as? Bool == true))
-                }
-                cursor = response["nextCursor"] as? String
-                if cursor?.isEmpty != false { break }
-            }
-        } catch {
+        var listed: [AIModel] = [], cursor = "", cursors: Set<String> = [], seen: Set<String> = []
+        func unknown() -> Bool {
             if recipient == bound, models != nil { models = nil; changed?() }
             return false
         }
+        do {
+            try await ensureStarted()
+            modelListTried = true
+            repeat {
+                guard !signingOut, recipient == bound, account != nil else { return false }
+                let response = try await request("model/list",cursor.isEmpty ? [:] : ["cursor":cursor],timeout:10)
+                guard !signingOut, recipient == bound, account != nil else { return false }
+                guard let rows = response["data"] as? [Any] else { return unknown() }
+                for row in rows {
+                    let value = row as? [String:Any] ?? [:]
+                    if value["hidden"] as? Bool == true { continue }
+                    let id = value["id"] as? String ?? "", slug = value["model"] as? String ?? ""
+                    if id == AIConnectionText.reservedModel || slug == AIConnectionText.reservedModel { continue }
+                    guard AIConnectionText.usableModelName(id), AIConnectionText.usableModelName(slug,allowBlank:true) else { return unknown() }
+                    guard seen.insert(id).inserted else { continue }
+                    listed.append(AIModel(id:id,slug:slug.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? id : slug,
+                                          name:AIConnectionText.line(value["displayName"] as? String) ?? id,
+                                          help:AIConnectionText.line(value["description"] as? String,maximum:2048) ?? "",
+                                          isDefault:value["isDefault"] as? Bool == true))
+                }
+                let next = response["nextCursor"]
+                guard next == nil || next is NSNull || next is String else { return unknown() }
+                cursor = next as? String ?? ""
+                guard cursors.insert(cursor).inserted, cursors.count <= 100 else { return unknown() }
+            } while !cursor.isEmpty
+        } catch { return unknown() }
         guard recipient == bound, account != nil else { return false }
         models = listed
-        if let chosen = AIModelPreference.chosen, !listed.contains(where:{ $0.id == chosen.id }) {
-            AIModelPreference.chosen = nil
-            modelNotice = AIConnectionText.modelWithdrawn(provider,model:chosen.name,sendAgain:false)
+        if let chosen = AIModelPreference.chosen {
+            if let match = listed.first(where:{ $0.id == chosen.id }) {
+                // The list's name for the saved model is the one kept, so a later sentence names it as ChatGPT now does.
+                if match.name != chosen.name { AIModelPreference.chosen = (match.id,match.name) }
+            } else {
+                AIModelPreference.chosen = nil
+                modelNotice = AIConnectionText.modelWithdrawn(provider,model:chosen.name,sendAgain:false)
+            }
         }
         changed?()
         return true
@@ -1220,34 +1282,45 @@ final class ChatGPTTutor {
     @discardableResult func refreshAllowance() async -> Bool {
         guard account != nil, !signingOut, !TutorPolicy.disabled else { return false }
         let bound = recipient
+        allowanceReads += 1
+        let read = allowanceReads, taken = Flag()
         do {
             try await ensureStarted()
             guard !signingOut, recipient == bound, account != nil else { return false }
-            let response = try await request("account/rateLimits/read")
-            guard recipient == bound, account != nil, let limits = response["rateLimits"] as? [String:Any] else { return false }
-            mergeAllowance(limits,full:true)
-            return true
+            // The answer is applied as it is read, in the order the component wrote it: an update that follows it at once is
+            // then merged onto this read. Applied when this function resumes, the read would overwrite that update.
+            _ = try await request("account/rateLimits/read",timeout:8,received:{ [weak self] response in
+                guard let self, !self.signingOut, self.recipient == bound, self.account != nil, read == self.allowanceReads,
+                      let limits = response["rateLimits"] as? [String:Any] else { return }
+                self.mergeAllowance(limits,full:true); taken.value = true
+            })
+            return taken.value && !signingOut && recipient == bound && account != nil && read == allowanceReads
         } catch { return false }
     }
+    private final class Flag { var value = false }
+    /// One window of a read or an update, as Windows reads it (AIAllowance.cs). A value the message leaves out keeps what was
+    /// known; one that is there and is not a number in range becomes unknown.
     private static func allowanceWindow(_ value: Any?, onto earlier: AIAllowanceWindow?) -> AIAllowanceWindow? {
         guard let value = value as? [String:Any] else { return earlier }
-        guard let used = (value["usedPercent"] as? NSNumber)?.doubleValue ?? earlier?.usedPercent else { return nil }
-        var window = AIAllowanceWindow(usedPercent:used,minutes:earlier?.minutes,resets:earlier?.resets)
-        if let minutes = (value["windowDurationMins"] as? NSNumber)?.intValue { window.minutes = minutes }
-        if let resets = (value["resetsAt"] as? NSNumber)?.doubleValue { window.resets = Date(timeIntervalSince1970:resets) }
-        return window
+        func number(_ field: String, _ known: Double?) -> Double? {
+            guard let given = value[field] else { return known }
+            guard let number = given as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue.isFinite else { return nil }
+            return number.doubleValue
+        }
+        let used = number("usedPercent",earlier?.usedPercent)
+        let minutes = number("windowDurationMins",earlier?.minutes.map(Double.init))
+        let resets = number("resetsAt",earlier?.resets?.timeIntervalSince1970)
+        return AIAllowanceWindow(usedPercent:used,
+                                 minutes:minutes.flatMap { $0 >= 1 && $0 <= Double(Int32.max) ? Int($0) : nil },
+                                 resets:resets.flatMap { $0 >= 1 && $0 <= 253_402_300_799 ? Date(timeIntervalSince1970:$0.rounded(.down)) : nil })
     }
     /// `full`: the answer to a read, which replaces what was known. Otherwise account/rateLimits/updated, which is sparse:
-    /// what it gives is merged into the last read, and one for another of the account's limits is left out.
+    /// what it gives is merged into what is known, and one that names another of the account's limits is left out. Until a
+    /// read says otherwise the limit is "codex"; an update never changes which limit this is.
     private func mergeAllowance(_ limits: [String:Any], full: Bool) {
-        let id = limits["limitId"] as? String
-        var next: AIAllowance
-        if full { next = AIAllowance(limitID:id) }
-        else {
-            if let known = allowance { guard id == nil || id == known.limitID else { return } }
-            else { guard id == nil || id == "codex" else { return } }
-            next = allowance ?? AIAllowance(limitID:id)
-        }
+        let id = limits["limitId"] as? String ?? ""
+        var next = full ? AIAllowance(limitID:id) : allowance ?? AIAllowance(limitID:"codex")
+        if !full, !id.isEmpty, id != next.limitID { return }
         next.primary = Self.allowanceWindow(limits["primary"],onto:full ? nil : next.primary)
         next.secondary = Self.allowanceWindow(limits["secondary"],onto:full ? nil : next.secondary)
         guard next != allowance else { return }
@@ -1255,22 +1328,25 @@ final class ChatGPTTutor {
     }
     /// The reset time of the window that is full; with both full, the later.
     private func fullWindowReset() -> Date? {
-        allowance?.windows.filter { $0.window.usedPercent >= 100 }.compactMap(\.window.resets).max()
+        allowance?.windows.filter { ($0.window.usedPercent ?? 0) >= 100 }.compactMap(\.window.resets).max()
     }
     /// The early line, for the surface whose reply has just completed: a window is from 90% to under 100% used and the line
     /// has not been shown for it in this run of the app. One showing covers every surface. With both windows so, the higher
     /// percentage is named; when equal, the one that resets later.
-    func takeAllowanceWarning() -> String? {
+    /// `asked`: the account the reply was asked as; with another account connected by now there is no line. The record of
+    /// what has been shown is kept for each account, so one account cannot use up another's line.
+    func takeAllowanceWarning(for asked: String? = nil) -> String? {
+        guard account != nil, !signingOut, let recipient, asked == nil || asked == recipient else { return nil }
         func key(_ entry: (slot: String, window: AIAllowanceWindow)) -> String {
-            entry.slot + ":" + (entry.window.resets.map { String(Int($0.timeIntervalSince1970)) } ?? "")
+            recipient + "\n" + entry.slot + ":" + (entry.window.resets.map { String(Int($0.timeIntervalSince1970)) } ?? "")
         }
-        let due = (allowance?.windows ?? []).filter { $0.window.usedPercent >= 90 && $0.window.usedPercent < 100 && !warnedWindows.contains(key($0)) }
+        func used(_ entry: (slot: String, window: AIAllowanceWindow)) -> Double { entry.window.usedPercent ?? 0 }
+        let due = (allowance?.windows ?? []).filter { used($0) >= 90 && used($0) < 100 && !warnedWindows.contains(key($0)) }
         guard let named = due.max(by: { a, b in
-            a.window.percent != b.window.percent ? a.window.percent < b.window.percent
-                : (a.window.resets ?? .distantPast) < (b.window.resets ?? .distantPast)
+            used(a) != used(b) ? used(a) < used(b) : (a.window.resets ?? .distantPast) < (b.window.resets ?? .distantPast)
         }) else { return nil }
         for entry in due { warnedWindows.insert(key(entry)) }
-        return AIConnectionText.allowanceNearlyUsed(provider,percent:named.window.percent,resets:named.window.resets)
+        return AIConnectionText.allowanceNearlyUsed(provider,percent:named.window.percent ?? 0,resets:named.window.resets)
     }
 
     /// `failed`: the connection broke (the runtime stopped, a write failed, a reply was unreadable), as opposed to quitting or

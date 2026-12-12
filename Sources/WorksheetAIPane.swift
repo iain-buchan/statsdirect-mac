@@ -553,6 +553,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private var task: Task<Void, Never>?
     private var stopRequested = false
     private var partial = ""
+    /// The model writing the reply now in progress, as ChatGPT named it when the reply began: a stopped reply keeps it.
+    private var answeringModel = ""
     private(set) var offer: WorksheetAIAnalysisOffer?
     private var offerTask: Task<Void, Never>?
     /// The offer whose Continue is waiting for the page: a second press meanwhile is dropped, as Windows' Continue retires the
@@ -1587,6 +1589,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         requestID = token
         stopRequested = false
         partial = ""
+        answeringModel = ""
         if typed { input.string = ""; chat.draft = "" }
         // The report in front is offered whenever the workbook is shared, by the user's own confirmation or by the automatic
         // sharing of the unchanged example workbook. The first call for a report the user has not allowed reads nothing:
@@ -1716,7 +1719,10 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                     messages: currentQuestionOnly ? [visibleRow] : messages, tools: tools, purpose: .worksheet,
                     progress: progress, toolHandler: handler, toolDelivered: delivered,
                     guidanceRefusal: shared ? nil : WorksheetAIDistribution.questionOnlyRefusal, worksheetScope: scope,
-                    questionNotes: questionNotes, recipient: recipient)
+                    questionNotes: questionNotes, recipient: recipient,
+                    modelReported: { [weak self] model in
+                        if let self, self.acceptsRequest(token) { self.answeringModel = model }
+                    })
                 try context.check()
                 // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
                 if let report = staged.reportToAsk {
@@ -1754,7 +1760,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                     issueGuidanceToken()
                 }
                 // The early line about the allowance, once for each window, shows under the conversation when it is due.
-                showNotice(viewer.chatGPTTutor.takeAllowanceWarning() ?? "")
+                showNotice(viewer.chatGPTTutor.takeAllowanceWarning(for: recipient) ?? "")
             } catch {
                 // The receipt survives a reply that stops or fails once cells have been read, as on Windows. Its fields
                 // stay in the app: ChatGPTTutor sends only each row's role and text.
@@ -1773,6 +1779,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                     // (ScriptAIPane.cs). It keeps the worksheet values read for it, which that code may use.
                     var row = ["id": replyID, "role": "assistant", "text": partial + "\n[Reply stopped before completion.]",
                                "incomplete": "true", "reads": reads]
+                    if !answeringModel.isEmpty { row["model"] = answeringModel }
                     context.attachWorksheetInputs(to: &row)
                     if staged.requestedWorksheetData && context.rData.isEmpty { row["unavailableRInputs"] = "true" }
                     chat.messages.append(row)

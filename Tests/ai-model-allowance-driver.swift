@@ -27,6 +27,17 @@ import Foundation
               && T.modelWithdrawn(.chatGPT, model: "Fixture Small", sendAgain: false)
                 == "ChatGPT no longer offers Fixture Small. StatsDirect has gone back to ChatGPT's default.",
               "a withdrawn model, after a question and in AI Options")
+        check(T.modelNotOffered(.chatGPT, model: "Fixture Small") == "ChatGPT no longer offers Fixture Small. Choose Send again.",
+              "a model that failed after the user had chosen another: nothing is said of going back to the default")
+        check(T.line("  Fixture\u{07} Large\n\u{200B} ") == "Fixture Large" && T.line("\n\t ") == nil && T.line(nil) == nil
+              && T.line(String(repeating: "a", count: 120)) == String(repeating: "a", count: 120)
+              && T.line(String(repeating: "a", count: 121)) == String(repeating: "a", count: 119) + "…"
+              && T.line(String(repeating: "b", count: 3000), maximum: 2048)?.count == 2048,
+              "ChatGPT's text is cleaned to one line: no control or invisible formatting characters, trimmed, and cut with an ellipsis")
+        check(T.usableModelName("fixture-model") && !T.usableModelName("") && !T.usableModelName("  ") && T.usableModelName("", allowBlank: true)
+              && T.usableModelName("  ", allowBlank: true) && !T.usableModelName("\t", allowBlank: true) && T.usableModelName(String(repeating: "m", count: 256))
+              && !T.usableModelName(String(repeating: "m", count: 257)) && !T.usableModelName("fixture\u{07}model"),
+              "a model id or name is usable when it is not blank, has at most 256 characters and no control character")
         let when = Date(timeIntervalSince1970: 1_797_085_800)   // Saturday 12 December 2026, 14:30 UTC
         let utc = TimeZone(identifier: "UTC")!, british = Locale(identifier: "en_GB"), american = Locale(identifier: "en_US")
         let day = T.day(when, locale: british, timeZone: utc), time = T.time(when, locale: british, timeZone: utc)
@@ -74,14 +85,26 @@ import Foundation
               && ChatGPTTutor.codexErrorInfo(["codexErrorInfo": ["httpConnectionFailed": ["httpStatusCode": 502]]]) == "httpConnectionFailed"
               && ChatGPTTutor.codexErrorInfo(["code": -32603, "message": "x", "data": ["codexErrorInfo": "serverOverloaded"]]) == "serverOverloaded"
               && ChatGPTTutor.codexErrorInfo(["message": "usage limit 429"]) == nil, "the component's error value is read as a name, with details or under data")
-        let text = "You have hit a limit (429). Upgrade your plan or try again later."
+        check(AIAllowanceWindow(usedPercent: nil, minutes: 300, resets: when).percent == nil
+              && AIAllowance(primary: AIAllowanceWindow(usedPercent: nil, minutes: 300, resets: when), secondary: AIAllowanceWindow(usedPercent: 5, minutes: 10080, resets: nil)).windows.map(\.slot) == ["secondary"],
+              "a window that reports no percentage is not shown")
+        let text = "You have hit a usage limit (429). Your quota resets later."
+        check(ChatGPTTutor.providerError(["message": text, "codexErrorInfo": "policyCapacityUnavailable"]).kind == .busy
+              && ChatGPTTutor.providerError(["message": text, "codexErrorInfo": ["responseTooManyFailedAttempts": ["httpStatusCode": 429]]]).message == T.busy(.chatGPT)
+              && ChatGPTTutor.providerError(["code": -32603, "message": text, "data": ["codexErrorInfo": ["responseTooManyFailedAttempts": ["httpStatusCode": 429]]]]).kind == .busy
+              && ChatGPTTutor.providerError(["message": "gave up", "codexErrorInfo": ["responseTooManyFailedAttempts": ["httpStatusCode": 500]]]).kind == nil
+              && ChatGPTTutor.providerError(["message": "gave up", "codexErrorInfo": ["responseTooManyFailedAttempts": ["httpStatusCode": NSNull()]]]).message == ChatGPTTutor.couldNotComplete,
+              "no capacity under a policy, and a rate limit (429) that outlasted the retries, are told as busy; other exhausted retries are not")
+        check(ChatGPTTutor.providerError(["message": text]).kind == nil && ChatGPTTutor.providerError(["message": text]).message == ChatGPTTutor.couldNotComplete
+              && ChatGPTTutor.providerError(["message": text, "codexErrorInfo": NSNull()]).message == ChatGPTTutor.couldNotComplete,
+              "the words usage, limit, 429 and quota no longer make a failure a used-up allowance: only the component's own value does")
         check(ChatGPTTutor.providerError(["message": text, "codexErrorInfo": "rateLimitExceeded"]).message == T.busy(.chatGPT)
               && ChatGPTTutor.providerError(["message": text, "codexErrorInfo": "serverOverloaded"]).kind == .busy
               && ChatGPTTutor.providerError(["message": text, "codexErrorInfo": "usageLimitExceeded"]).kind == .allowanceUsedUp
               && ChatGPTTutor.providerError(["message": text, "codexErrorInfo": "modelNotFound"]).kind == .modelWithdrawn,
               "a short rate limit is told as busy, not as a used-up allowance, whatever the error's text says")
         let other = ChatGPTTutor.providerError(["message": text, "codexErrorInfo": "internalServerError"])
-        check(other.kind == nil && other.message == "Your ChatGPT usage allowance is currently exhausted. Check your ChatGPT account and try again after it resets."
+        check(other.kind == nil && other.message == ChatGPTTutor.couldNotComplete
               && ChatGPTTutor.providerError(["message": "stream closed", "codexErrorInfo": ["responseStreamDisconnected": ["httpStatusCode": 500]]]).message == ChatGPTTutor.couldNotComplete,
               "any other failure keeps the sentences it had")
     }
@@ -132,6 +155,18 @@ import Foundation
         check(lastStart()["model"] == nil && reply.model == "fixture-model" && calls("model/list") == 0 && calls("account/rateLimits/read") == 0,
               "with no choice saved, thread/start carries no model, the account's default answers, and nothing else is read")
         check(tutor.takeAllowanceWarning() == nil, "with no allowance reported there is no early line")
+        // The model that answers is told as the reply begins, cleaned to one line; with none given the label names none.
+        var reported: [String] = []
+        try control(["threadModel": "  fixture\u{07}-large\n" + String(repeating: "x", count: 200)])
+        reply = try await tutor.converse(context: "", messages: [["role": "user", "text": "MODEL_NAME_QUESTION"]], recipient: tutor.recipient,
+                                         modelReported: { reported.append($0) })
+        check(reply.model == "fixture-large" + String(repeating: "x", count: 106) + "…" && reply.model.count == 120 && reported == [reply.model],
+              "the model's name from thread/start is cleaned to one line of at most 120 characters, and is told when the reply begins")
+        try control(["threadModel": NSNull()])
+        reply = try await tutor.converse(context: "", messages: [["role": "user", "text": "NO_MODEL_NAME_QUESTION"]], recipient: tutor.recipient,
+                                         modelReported: { reported.append($0) })
+        check(reply.model == "" && reported.last == "", "with no model named by ChatGPT the reply names none")
+        try control([:])
 
         // The list: both pages, in order, without the hidden model.
         let listRead = await tutor.refreshModels()
@@ -179,10 +214,15 @@ import Foundation
         _ = try await ask("LIMITS_UPDATE both")
         check(tutor.takeAllowanceWarning() == AIConnectionText.allowanceNearlyUsed(.chatGPT, percent: 97, resets: Date(timeIntervalSince1970: later + 604_800))
               && tutor.takeAllowanceWarning() == nil, "with both windows due the higher percentage is named, and one showing covers both")
-        try control(["rateLimitsUpdate": ["limitId": "codex", "primary": ["usedPercent": 92.5, "resetsAt": soon + 36_000], "secondary": ["usedPercent": 92.9, "resetsAt": later + 1_209_600]]])
+        try control(["rateLimitsUpdate": ["limitId": "codex", "primary": ["usedPercent": 92.5, "resetsAt": soon + 36_000], "secondary": ["usedPercent": 92.5, "resetsAt": later + 1_209_600]]])
         _ = try await ask("LIMITS_UPDATE equal")
-        check(tutor.takeAllowanceWarning() == AIConnectionText.allowanceNearlyUsed(.chatGPT, percent: 92, resets: Date(timeIntervalSince1970: later + 1_209_600)),
+        check(tutor.takeAllowanceWarning(for: "another-recipient") == nil, "the early line is only for the account the reply was asked as")
+        check(tutor.takeAllowanceWarning(for: tutor.recipient) == AIConnectionText.allowanceNearlyUsed(.chatGPT, percent: 92, resets: Date(timeIntervalSince1970: later + 1_209_600)),
               "with equal percentages the window that resets later is named")
+        try control(["rateLimitsUpdate": ["limitId": "codex", "primary": ["usedPercent": 93.9, "resetsAt": soon + 72_000], "secondary": ["usedPercent": 93.2, "resetsAt": later + 2_419_200]]])
+        _ = try await ask("LIMITS_UPDATE fractions")
+        check(tutor.takeAllowanceWarning() == AIConnectionText.allowanceNearlyUsed(.chatGPT, percent: 93, resets: Date(timeIntervalSince1970: soon + 72_000)),
+              "the higher percentage is judged before rounding down")
         try control(["rateLimitsUpdate": ["limitId": "codex", "primary": ["usedPercent": 100, "resetsAt": soon + 54_000], "secondary": ["usedPercent": 89.9, "resetsAt": later + 1_814_400]]])
         _ = try await ask("LIMITS_UPDATE outside")
         check(tutor.takeAllowanceWarning() == nil, "under 90%, and at 100%, there is no early line")
@@ -218,8 +258,9 @@ import Foundation
         try control(["withdrawn": ["fixture-small"]])
         failed = await failure("QUESTION_FOR_A_WITHDRAWN_MODEL")
         check(failed?.kind == .modelWithdrawn && failed?.message == "ChatGPT no longer offers Fixture Small. StatsDirect has gone back to ChatGPT's default. Choose Send again."
-              && AIModelPreference.chosen == nil && tutor.models?.map(\.id) == ["fixture-model", "fixture-mini"],
-              "a model the provider no longer offers clears the choice and is named by its saved display name")
+              && AIModelPreference.chosen == nil && tutor.models == nil
+              && tutor.modelNotice == "ChatGPT no longer offers Fixture Small. StatsDirect has gone back to ChatGPT's default.",
+              "a model the provider no longer offers clears the choice and is named by its saved display name; AI Options will say so, and the list is read afresh when next needed")
         reply = try await ask("QUESTION_AFTER_WITHDRAWAL")
         check(lastStart()["model"] == nil && reply.model == "fixture-model", "the next question goes to the provider's default")
         failed = await failure("FAIL_MODEL with no choice")
@@ -296,6 +337,123 @@ import Foundation
         try await fifth.refreshAccount()
         check(fifth.snapshot().state == .signedOut, "and the connection is still there, signed out")
         fifth.shutdown()
+
+        // The list's rules, as on Windows: what is left out, what is cleaned, and what makes the whole list unknown.
+        try write(["account": "a"], to: auth)
+        func row(_ id: Any, _ model: Any? = nil, name: String? = nil, standard: Bool = false, help: String = "") -> [String: Any] {
+            var value: [String: Any] = ["id": id, "hidden": false, "isDefault": standard, "description": help]
+            if let model { value["model"] = model }
+            if let name { value["displayName"] = name }
+            return value
+        }
+        try control(["models": [row("list-a", "list-a", name: " List\u{07} A\n", standard: true, help: String(repeating: "d", count: 3000)),
+                                row("gpt-reserve", "gpt-reserve", name: "Reserve"), row("list-b", "gpt-reserve", name: "Reserve by its model"),
+                                row("list-a", "list-a-again", name: "Repeated"), row("list-c", "  ", name: ""), row("list-d", name: "List D")]])
+        AIModelPreference.chosen = ("list-c", "An older name")
+        let sixth = ChatGPTTutor(executable: mockServer, storage: home, resources: resources)
+        try await sixth.refreshAccount()
+        let rulesRead = await sixth.refreshModels()
+        let cleaned = sixth.models ?? []
+        check(rulesRead && cleaned.map(\.id) == ["list-a", "list-c", "list-d"] && cleaned.map(\.name) == ["List A", "list-c", "List D"]
+              && cleaned.map(\.slug) == ["list-a", "list-c", "list-d"] && cleaned.first?.help.count == 2048 && cleaned.first?.help.hasSuffix("…") == true,
+              "the list leaves out the reserved model and a repeated id, and cleans names (one line, 120 characters) and descriptions (2,048)")
+        check(AIModelPreference.chosen?.id == "list-c" && AIModelPreference.chosen?.name == "list-c" && sixth.modelNotice == nil,
+              "the saved name follows the list's name for the saved model")
+        UserDefaults.standard.set("gpt-reserve", forKey: AIModelPreference.idKey)
+        let reserved = AIModelPreference.chosen
+        UserDefaults.standard.set(String(repeating: "i", count: 257), forKey: AIModelPreference.idKey)
+        let tooLong = AIModelPreference.chosen
+        check(reserved == nil && tooLong == nil, "a saved choice of the reserved model, or of an id the app would never send, counts as no choice")
+        AIModelPreference.chosen = ("list-zzz", "Not Listed")
+        let untrusted: [(String, [String: Any], Int)] = [
+            ("a row with no id", ["models": [row("list-a"), row("")]], 1),
+            ("an id that is not text", ["models": [row(7)]], 1),
+            ("a row that is not an object", ["models": [row("list-a"), "list-b"] as [Any]], 1),
+            ("an id over 256 characters", ["models": [row(String(repeating: "i", count: 257))]], 1),
+            ("a control character in a model's own name", ["models": [row("list-a", "list\u{07}a")]], 1),
+            ("no rows", ["models": "none"], 1),
+            ("a cursor that repeats", ["modelList": "repeatCursor"], 2),
+            ("a cursor that is not text", ["modelList": "numberCursor"], 1),
+            ("more than 100 pages", ["modelList": "endless"], 101),
+        ]
+        for (what, value, pages) in untrusted {
+            try control(value)
+            lists = calls("model/list")
+            let read = await sixth.refreshModels()
+            check(!read && sixth.models == nil && AIModelPreference.chosen?.id == "list-zzz" && sixth.modelNotice == nil && calls("model/list") == lists + pages,
+                  "the list is unknown with " + what + ": nothing is offered from it and the saved choice is kept")
+        }
+        AIModelPreference.chosen = nil
+
+        // The allowance read is applied as it arrives: an update that follows it at once is merged onto it, not overwritten.
+        try control(["rateLimits": ["limitId": "codex", "primary": ["usedPercent": 40, "windowDurationMins": 300, "resetsAt": soon],
+                                    "secondary": ["usedPercent": 10, "windowDurationMins": 10080, "resetsAt": later]],
+                     "rateLimitsAfterRead": ["limitId": "codex", "primary": ["usedPercent": 55]]])
+        let inOrder = await sixth.refreshAllowance()
+        check(inOrder && sixth.allowance?.primary == AIAllowanceWindow(usedPercent: 55, minutes: 300, resets: Date(timeIntervalSince1970: soon))
+              && sixth.allowance?.secondary?.usedPercent == 10, "an update that follows the read at once is merged onto that read")
+        // Values out of range, and values that are not numbers.
+        try control(["rateLimits": ["limitId": "codex", "primary": ["usedPercent": 130, "windowDurationMins": 0, "resetsAt": 0],
+                                    "secondary": ["usedPercent": "12", "windowDurationMins": 10080, "resetsAt": later]]])
+        _ = await sixth.refreshAllowance()
+        check(sixth.allowance?.primary == AIAllowanceWindow(usedPercent: 100, minutes: nil, resets: nil) && sixth.allowance?.secondary?.usedPercent == nil
+              && sixth.allowance?.windows.map(\.slot) == ["primary"],
+              "a percentage is kept from 0 to 100; a length or reset time out of range is unknown; a window whose percentage is not a number is not shown")
+        try control(["rateLimitsUpdate": ["limitId": "codex", "primary": NSNull(), "secondary": ["usedPercent": 20, "windowDurationMins": NSNull()]]])
+        _ = try await sixth.converse(context: "", messages: [["role": "user", "text": "LIMITS_UPDATE with nulls"]], recipient: sixth.recipient)
+        check(sixth.allowance?.secondary == AIAllowanceWindow(usedPercent: 20, minutes: nil, resets: Date(timeIntervalSince1970: later))
+              && sixth.allowance?.primary?.usedPercent == 100,
+              "in an update a value left out keeps what was known, a value given as null becomes unknown, and a window given as null is kept")
+        sixth.shutdown()
+
+        // Before any read the limit is ChatGPT's main one, and an update never changes which limit this is.
+        let seventh = ChatGPTTutor(executable: mockServer, storage: home, resources: resources)
+        try await seventh.refreshAccount()
+        func askSeventh(_ question: String, reported: (@MainActor (String) -> Void)? = nil) async -> Error? {
+            do { _ = try await seventh.converse(context: "", messages: [["role": "user", "text": question]], recipient: seventh.recipient, modelReported: reported); return nil }
+            catch { return error }
+        }
+        try control(["rateLimitsUpdate": ["primary": ["usedPercent": 30, "windowDurationMins": 300]]])
+        _ = await askSeventh("LIMITS_UPDATE before a read")
+        try control(["rateLimitsUpdate": ["limitId": "codex", "primary": ["usedPercent": 31]]])
+        _ = await askSeventh("LIMITS_UPDATE named")
+        try control(["rateLimitsUpdate": ["limitId": "codex_other", "primary": ["usedPercent": 99]]])
+        _ = await askSeventh("LIMITS_UPDATE another limit")
+        check(seventh.allowance?.primary == AIAllowanceWindow(usedPercent: 31, minutes: 300, resets: nil) && seventh.allowance?.limitID == "codex",
+              "before any read, updates with no limit named or for the main limit are merged, and one for another limit is not")
+
+        // The two further kinds told as busy, and words alone, through a question.
+        try control([:])
+        reads = calls("account/rateLimits/read")
+        let capacity = await askSeventh("FAIL_CAPACITY"), attempts = await askSeventh("FAIL_ATTEMPTS_429")
+        let serverAttempts = await askSeventh("FAIL_ATTEMPTS_500"), wordsOnly = await askSeventh("FAIL_WORDS")
+        check((capacity as? ChatGPTTutor.Failure)?.message == "ChatGPT is busy. Try again in a moment." && (attempts as? ChatGPTTutor.Failure)?.kind == .busy
+              && (serverAttempts as? ChatGPTTutor.Failure)?.message == ChatGPTTutor.couldNotComplete
+              && (wordsOnly as? ChatGPTTutor.Failure)?.message == ChatGPTTutor.couldNotComplete && (wordsOnly as? ChatGPTTutor.Failure)?.kind == nil
+              && calls("account/rateLimits/read") == reads,
+              "no capacity and an outlasted rate limit are told as busy; a failure that only mentions usage, a limit, 429 or a quota is told as any other; none reads the allowance")
+
+        // The user chose another model while the question was out: the sentence names the model that failed and clears nothing.
+        _ = await seventh.refreshModels()
+        AIModelPreference.chosen = ("fixture-small-id", "Fixture Small")
+        try control(["withdrawn": ["fixture-small"]])
+        let notOffered = await askSeventh("QUESTION_THEN_ANOTHER_CHOICE", reported: { _ in AIModelPreference.chosen = ("fixture-mini", "Fixture Mini") })
+        check((notOffered as? ChatGPTTutor.Failure)?.message == "ChatGPT no longer offers Fixture Small. Choose Send again."
+              && AIModelPreference.chosen?.id == "fixture-mini" && seventh.models?.count == 3 && seventh.modelNotice == nil
+              && notOffered.map { AIConnectionText.failure($0, questionBack: true) } == "ChatGPT no longer offers Fixture Small. Choose Send again.",
+              "a model withdrawn after the user chose another: the newer choice, the list and AI Options are left alone")
+        try control([:])
+        AIModelPreference.chosen = nil
+
+        // Sign Out has begun: a question asked now is not sent as the account that is leaving.
+        let starts = calls("thread/start")
+        let leaving = Task { @MainActor in try? await seventh.signOut() }
+        await Task.yield()
+        let refused = await askSeventh("QUESTION_WHILE_SIGNING_OUT")
+        _ = await leaving.value
+        check(refused != nil && calls("thread/start") == starts && seventh.snapshot().state == .signedOut,
+              "a question asked while Sign Out is under way is not sent")
+        seventh.shutdown()
         check(changes > 0, "the panes and AI Options are told when the list or the allowance changes")
         print("PASS: model choice and allowance protocol checks completed"); fflush(stdout)
     }

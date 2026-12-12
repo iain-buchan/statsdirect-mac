@@ -1441,7 +1441,7 @@ extension WorksheetAIHarness {
         try await wait("Typed Yes without an account did not keep its draft and permission card") {
             viewer.chatGPTTutor.account == nil && !pane.isBusy && pane.guidanceToken == permission
                 && pane.clarification?.card.reportID == a3.id && pane.input.string == " YES. "
-                && label("worksheet-ai-notice") == "Choose Use my ChatGPT first."
+                && label("worksheet-ai-notice") == "Choose Use my AI… first."
         }
         try check(dataTraffic() == whileDisconnected, "typed Yes without an account keeps the card and draft and sends nothing")
         try await viewer.chatGPTTutor.refreshAccount()
@@ -2191,8 +2191,8 @@ extension WorksheetAIHarness {
                   && pane.sendButton.isHidden && !pane.sendButton.isEnabled,
                   "AI Assist shows its disabled connection action in place of Send while a saved account is checked")
         button.performClick(nil)
-        try check(!viewer.openingTutorConnection && viewer.window.attachedSheet == nil,
-                  "the starting button cannot open the connection dialog")
+        try check(!viewer.openingTutorConnection && viewer.window.attachedSheet == nil && !viewer.aiOptions.window.isVisible,
+                  "the starting button cannot open AI Options")
         pane.input.string = "KEEP_WHILE_CONNECTING"
         let existingRequests = dataTraffic().count
         pane.send()
@@ -2203,13 +2203,18 @@ extension WorksheetAIHarness {
         }
         try FileManager.default.removeItem(at: hold)
         try await wait("The saved ChatGPT account did not become ready") {
-            button.isHidden && !pane.sendButton.isHidden && pane.sendButton.title == "Send" && pane.sendButton.isEnabled
+            !button.isHidden && button.title == "ChatGPT" && button.isEnabled
+                && !pane.sendButton.isHidden && pane.sendButton.title == "Send" && pane.sendButton.isEnabled
         }
+        // Use my AI: connected, the provider's name stays beside Send, and both say which account receives questions.
+        try check(button.toolTip?.hasPrefix("Connected to ChatGPT") == true && pane.sendButton.toolTip?.hasPrefix("Send to ChatGPT") == true
+                  && pane.sendButton.accessibilityHelp() == pane.sendButton.toolTip && button.accessibilityHelp() == button.toolTip,
+                  "connected, AI Assist keeps the provider beside Send, and hover, focus and VoiceOver name the account")
         if let header: NSStackView = control("worksheet-ai-header", in: pane.view),
            let more: NSPopUpButton = control("worksheet-ai-more", in: header),
            let workbookLabel: NSTextField = control("worksheet-ai-workbook", in: header) {
             try check(header.superview === pane.view && workbookLabel.window === viewer.window
-                      && more.menu?.item(withTitle: "ChatGPT connection…")?.isEnabled == true
+                      && more.menu?.item(withTitle: "AI Options…")?.isEnabled == true
                       && more.menu?.item(withTitle: "New conversation")?.isEnabled == true,
                       "the compact header holds the workbook and native More actions")
         } else {
@@ -3115,14 +3120,16 @@ extension WorksheetAIHarness {
                 return noButtons && reply.contains("What did you measure, and what would you like to find out?")
             }
             if !signedIn {
-                try await wait("Selecting I’m not sure while signed out did not open the connection dialog") {
-                    viewer.window.attachedSheet != nil
+                try await wait("Selecting I’m not sure while signed out did not open AI Options") {
+                    viewer.aiOptions.window.isVisible
                 }
                 try check((await text(pane)).contains("Connect to ChatGPT to send your reply.") && pane.input.string == description,
-                          "the connection dialog keeps the study question visible and preserves the typed draft")
-                if let sheet = viewer.window.attachedSheet { viewer.window.endSheet(sheet) }
-                try await wait("The connection dialog did not close after I’m not sure") {
-                    viewer.window.attachedSheet == nil && !viewer.openingTutorConnection
+                          "AI Options keeps the study question visible and preserves the typed draft")
+                viewer.aiOptions.window.performClose(nil)
+                // AI Options looks at the saved account when it opens (no browser, no download); the mock account returns.
+                try await wait("AI Options did not close after I’m not sure, or the saved account was not checked") {
+                    !viewer.aiOptions.window.isVisible && !viewer.openingTutorConnection
+                        && viewer.chatGPTTutor.account != nil && !viewer.chatGPTTutor.isCheckingAccount
                 }
             }
             let rows = await assistantRows()
@@ -3707,13 +3714,16 @@ extension WorksheetAIHarness {
             let sent = await pane.answerClarification("agreement", token: goalToken)
             try await wait("\(attempt) did not explain in the conversation and open the connection dialog") {
                 let replies = await connectReplies(), shown = await text(pane)
-                return !pane.isBusy && replies == 1 && shown.contains(agreementAnswer) && viewer.window.attachedSheet != nil
+                return !pane.isBusy && replies == 1 && shown.contains(agreementAnswer) && viewer.aiOptions.window.isVisible
             }
             try check(!sent && pane.guidanceToken == goalToken && pane.clarification?.card.dimension == "goal"
                       && pane.input.string.isEmpty && dataTraffic() == beforeAgreement,
-                      "\(attempt) keeps the card, explains once in the conversation, opens the connection dialog, fills no draft and sends nothing")
-            if let sheet = viewer.window.attachedSheet { viewer.window.endSheet(sheet) }
-            try await wait("The connection dialog did not close") { viewer.window.attachedSheet == nil && !viewer.openingTutorConnection }
+                      "\(attempt) keeps the card, explains once in the conversation, opens AI Options, fills no draft and sends nothing")
+            viewer.aiOptions.window.performClose(nil)
+            try await wait("AI Options did not close, or the saved account was not checked") {
+                !viewer.aiOptions.window.isVisible && !viewer.openingTutorConnection
+                    && viewer.chatGPTTutor.account != nil && !viewer.chatGPTTutor.isCheckingAccount
+            }
         }
         try check(viewer.chatGPTTutor.account != nil && pane.guidanceToken == goalToken && pane.clarification?.card.dimension == "goal",
                   "the mock account is connected again with the investigation card still ready")

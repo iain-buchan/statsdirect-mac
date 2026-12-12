@@ -1,0 +1,358 @@
+import Cocoa
+import WebKit
+
+/// Use my AI in the app, against Tests/mock-use-my-ai-server.py: synthetic accounts, and no real page opens (AI Options'
+/// browser opener is recorded). Help › AI Options… and Settings… with no document; sign-in from AI Options; the words on
+/// hover, focus and VoiceOver in Script AI and AI Assist, in a narrow window and in two panes at once; Switch Account… with a
+/// draft and a sharing approval; another account during a reply; Learning's saved conversation across accounts and a restart;
+/// a private workbook and the public Example after a change; and the policy.
+@main struct UseMyAIAppTests {
+    @MainActor static func check(_ ok: Bool, _ message: String) throws {
+        guard ok else { throw NSError(domain: "UseMyAI", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
+        print("PASS: " + message); fflush(stdout)
+    }
+    @MainActor static func wait(_ what: String, seconds: Double = 30, _ condition: () async throws -> Bool) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { if try await condition() { return }; try await Task.sleep(nanoseconds: 50_000_000) }
+        throw NSError(domain: "UseMyAI", code: 2, userInfo: [NSLocalizedDescriptionKey: "Timed out: " + what])
+    }
+    @MainActor static func control<T: NSView>(_ id: String, in view: NSView) -> T? {
+        if view.identifier?.rawValue == id, let match = view as? T { return match }
+        for child in view.subviews { if let match: T = control(id, in: child) { return match } }
+        return nil
+    }
+    @MainActor static func menuItem(_ title: String, in menu: NSMenu) -> NSMenuItem? {
+        for item in menu.items {
+            if item.title == title { return item }
+            if let submenu = item.submenu, let match = menuItem(title, in: submenu) { return match }
+        }
+        return nil
+    }
+    @MainActor static func transcript(_ web: WKWebView) async -> String {
+        (try? await web.evaluateJavaScript("document.body.innerText")) as? String ?? ""
+    }
+    @MainActor static func main() {
+        let app = NSApplication.shared; app.setActivationPolicy(.regular)
+        UserDefaults.standard.set(false, forKey: "automaticUpdateChecks"); UserDefaults.standard.set(false, forKey: "DisableOnlineTutor")
+        let v = Viewer(); app.delegate = v
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            Task { @MainActor in
+                do { try await run(v); print("PASS: Use my AI app checks completed"); fflush(stdout) }
+                catch {
+                    UserDefaults.standard.set(false, forKey: "DisableOnlineTutor")
+                    print("FAIL:", error.localizedDescription); fflush(stdout); exit(1)
+                }
+                v.closeApproved = true; app.terminate(nil)
+            }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 300) { print("FAIL: Use my AI app checks timed out"); fflush(stdout); exit(1) }
+        app.run()
+    }
+
+    @MainActor static func run(_ v: Viewer) async throws {
+        let manager = FileManager.default
+        let root = URL(fileURLWithPath: manager.currentDirectoryPath)
+        let base = root.appendingPathComponent(".build/use-my-ai-app-" + UUID().uuidString)
+        let storage = base.appendingPathComponent("chatgpt-mock")
+        try manager.createDirectory(at: storage, withIntermediateDirectories: true)
+        v.learningStorageOverride = base.appendingPathComponent("Learning")
+        v.learningHistory = AILearningHistory(file: v.learningFolder.appendingPathComponent("ai-recipients.json"))
+        v.chatGPTTutor.shutdown()
+        v.chatGPTTutor = ChatGPTTutor(executable: root.appendingPathComponent("Tests/mock-use-my-ai-server.py"), storage: storage,
+                                      resources: v.root.appendingPathComponent("Tutor"))
+        v.chatGPTTutor.changed = { [weak v] in v?.connectionChanged() }
+        var browser: [URL] = []
+        v.aiOptions.openBrowser = { url in browser.append(url); return true }
+
+        func requests() -> [[String: Any]] {
+            let text = (try? String(contentsOf: storage.appendingPathComponent("requests.jsonl"), encoding: .utf8)) ?? ""
+            return text.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        }
+        func calls(_ method: String) -> Int { requests().filter { $0["method"] as? String == method }.count }
+        /// The conversation each question carried, as the provider received it.
+        func sent() -> [[String]] {
+            requests().filter { $0["method"] as? String == "turn/start" }.compactMap { request -> [String]? in
+                guard let params = request["params"] as? [String: Any], let input = params["input"] as? [[String: Any]],
+                      let text = input.first?["text"] as? String, let json = text.split(separator: "\n", maxSplits: 1).last,
+                      let payload = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+                      let conversation = payload["conversation"] as? [[String: String]] else { return nil }
+                return conversation.map { $0["text"] ?? "" }
+            }
+        }
+        func write(_ value: [String: Any], _ name: String) throws {
+            try JSONSerialization.data(withJSONObject: value).write(to: storage.appendingPathComponent(name))
+        }
+        /// Another account signs in on this computer (the provider's own sign-in), and StatsDirect looks again.
+        func signedInElsewhere(_ name: String) async throws {
+            try write(["account": name], "auth.json")
+            try await v.chatGPTTutor.refreshAccount()
+        }
+        let a = "researcher-a@example.invalid (Example Lab)", a2 = "researcher-a@example.invalid (Example Personal)"
+        let b = "researcher-b@example.invalid"
+
+        // 1. The menus open AI Options with no document: signed out, nothing downloaded, no browser.
+        guard let menu = NSApp.mainMenu, let options = menuItem("AI Options…", in: menu), let settings = menuItem("Settings…", in: menu),
+              let appMenu = menu.items.first?.submenu, let optionsAction = options.action, let settingsAction = settings.action else {
+            throw NSError(domain: "UseMyAI", code: 3, userInfo: [NSLocalizedDescriptionKey: "AI Options… or Settings… is missing from the menus"])
+        }
+        try check(appMenu.items.contains(settings) && settings.keyEquivalent == "," && settings.keyEquivalentModifierMask == .command
+                  && options.menu?.items.contains { $0.title == "Learning Options…" } == true,
+                  "StatsDirect › Settings… (⌘,) and Help › AI Options…, beside Learning Options…, are in the menus")
+        try check(!v.documents.contains { $0.kind == "learn" }, "no Learning window is open")
+        for (index, (item, action)) in [(options, optionsAction), (settings, settingsAction)].enumerated() {
+            NSApp.sendAction(action, to: item.target, from: item)
+            try await wait("AI Options did not open from " + item.title) {
+                v.aiOptions.window.isVisible && calls("account/read") > index && !v.chatGPTTutor.isCheckingAccount
+            }
+            try check(v.aiOptions.status.stringValue == "Not signed in" && v.aiOptions.primary.title == "Sign in to ChatGPT…"
+                      && browser.isEmpty && calls("account/login/start") == 0,
+                      item.title + " opens AI Options without a document: signed out, Sign in to ChatGPT…, and no browser")
+            v.aiOptions.window.performClose(nil)
+        }
+
+        // 2. Sign in from AI Options: the sign-in page opens once, and finishing sign-in sends nothing.
+        NSApp.sendAction(optionsAction, to: options.target, from: options)
+        try await wait("AI Options did not reopen") { v.aiOptions.window.isVisible && !v.chatGPTTutor.isCheckingAccount }
+        v.aiOptions.primary.performClick(nil)
+        try await wait("sign-in did not finish") { v.chatGPTTutor.account != nil && !v.openingTutorConnection }
+        try check(browser.count == 1 && browser.first?.host == "auth.openai.com" && calls("turn/start") == 0 && calls("thread/start") == 0,
+                  "Sign in to ChatGPT… opens the sign-in page once, and finishing sign-in sends nothing")
+        try await wait("AI Options did not show the account") { v.aiOptions.status.stringValue == "Connected to ChatGPT as \(a)." }
+        try check(v.aiOptions.primary.title == "Switch Account…" && v.aiOptions.secondary.title == "Sign Out"
+                  && v.aiOptions.status.accessibilityValue() == v.aiOptions.status.stringValue,
+                  "AI Options shows the account and its workspace, to VoiceOver too, with Switch Account… and Sign Out")
+        v.aiOptions.window.performClose(nil)
+
+        // 3. Learning (host contract 1 page): only what went to the connected account travels, after a restart too.
+        v.openLearning()
+        guard let learning = v.documents.first(where: { $0.kind == "learn" }), let lesson = v.learningLessons.first,
+              let lessonID = lesson["id"] as? String, let title = lesson["title"] as? String else {
+            throw NSError(domain: "UseMyAI", code: 3, userInfo: [NSLocalizedDescriptionKey: "Learning did not open"])
+        }
+        try await wait("Learning did not load") { learning.learningRendererReady }
+        learning.learningSourceID = "__none__"   // lessons only: the open documents are not part of this check
+        func entry(_ role: String, _ text: String) -> [String: String] { ["role": role, "text": "[Lesson context: \(title)]\n" + text] }
+        var page: [[String: String]] = []
+        if let challenge = lesson["challenge"] as? String, !challenge.isEmpty { page.append(entry("assistant", challenge)) }
+        page += [entry("user", "OLDER_LEARNING_QUESTION"), entry("assistant", "OLDER_LEARNING_REPLY")]
+        /// Asks as the page does (its saved lesson conversation, then the question) and keeps the reply as the page does.
+        func askLearning(_ question: String, reply: String) async throws -> [String] {
+            page.append(entry("user", question))
+            let before = sent().count
+            v.askLearningTutor(learning, ["id": UUID().uuidString, "userMessageID": UUID().uuidString, "lesson": lessonID,
+                                          "messages": page, "profile": "Synthetic learner", "stage": "Learn the concepts"])
+            try await wait("Learning's question was not answered: " + question) { learning.learningTask == nil && sent().count == before + 1 }
+            page.append(entry("assistant", reply))
+            return sent().last ?? []
+        }
+        func has(_ texts: [String], _ marker: String) -> Bool { texts.contains { $0.contains(marker) } }
+        let toA = try await askLearning("LEARNING_QUESTION_TO_A", reply: "Reply from account a.")
+        try check(has(toA, "LEARNING_QUESTION_TO_A") && !has(toA, "OLDER_LEARNING"),
+                  "Learning keeps its saved conversation from before Use my AI on this computer")
+        try await signedInElsewhere("b")
+        let toB = try await askLearning("LEARNING_QUESTION_TO_B", reply: "Reply from account b.")
+        try check(has(toB, "LEARNING_QUESTION_TO_B") && !has(toB, "_TO_A") && !has(toB, "account a.") && !has(toB, "OLDER_LEARNING"),
+                  "after another account signs in, Learning sends it none of the earlier conversation")
+        // A restart: which account received what is read again from this computer.
+        v.learningHistory = AILearningHistory(file: v.learningFolder.appendingPathComponent("ai-recipients.json"))
+        try await signedInElsewhere("a")
+        let backToA = try await askLearning("LEARNING_AGAIN_TO_A", reply: "Reply from account a.")
+        try check(has(backToA, "LEARNING_QUESTION_TO_A") && has(backToA, "account a.") && has(backToA, "LEARNING_AGAIN_TO_A")
+                  && !has(backToA, "_TO_B") && !has(backToA, "account b.") && !has(backToA, "OLDER_LEARNING"),
+                  "after a restart Learning sends an account only its own earlier messages")
+
+        // 4. Script AI: the account on hover, focus and VoiceOver, also in a narrow window.
+        let script = v.makeRScript(script: "x <- c(1, 2, 3)", saved: true)
+        let ai = v.scriptAI
+        ai.open(script)
+        try await wait("Script AI did not open") { ai.visible && ai.view.window != nil && !v.chatGPTTutor.isCheckingAccount }
+        func scriptWords(_ who: String) -> Bool {
+            guard ai.connection.title == "ChatGPT", ai.connection.toolTip == "Connected to ChatGPT as \(who)." else { return false }
+            guard ai.connection.accessibilityHelp() == ai.connection.toolTip else { return false }
+            return ai.sendButton.toolTip == "Send to ChatGPT as \(who). (⌘Return)" && ai.sendButton.accessibilityHelp() == "Send to ChatGPT as \(who)."
+        }
+        func fits(_ button: NSButton) -> Bool {
+            !button.isHiddenOrHasHiddenAncestor && button.frame.width + 0.5 >= button.intrinsicContentSize.width
+        }
+        try check(scriptWords(a), "Script AI: the provider's name beside Send; hover, focus and VoiceOver name the account and workspace")
+        v.window.setContentSize(NSSize(width: 860, height: 640)); v.window.contentView?.layoutSubtreeIfNeeded()
+        try check(scriptWords(a) && fits(ai.connection), "in a narrow window Script AI keeps the provider's name whole and the same words")
+        v.window.setContentSize(NSSize(width: 1200, height: 850)); v.window.contentView?.layoutSubtreeIfNeeded()
+        ai.input.string = "SCRIPT_QUESTION_TO_A"; ai.send()
+        try await wait("Script AI's question was not answered") {
+            let shown = await transcript(ai.transcript.web); return !ai.isBusy && shown.contains("Reply from account a.")
+        }
+
+        // 5. Switch Account… with a draft and a sharing approval: a2 has the same email in another workspace.
+        ai.shareScript.performClick(nil); ai.acknowledgement.performClick(nil)
+        try check(v.aiSharing.accepted, "the script is approved for sharing with the first account")
+        ai.input.string = "DRAFT_KEPT_ACROSS_THE_SWITCH"
+        try write(["loginAs": "a2"], "control.json")
+        ai.connection.performClick(nil)
+        try await wait("the provider's name did not open AI Options") { v.aiOptions.window.isVisible && !v.chatGPTTutor.isCheckingAccount }
+        v.aiOptions.primary.performClick(nil)
+        try await wait("Switch Account… did not ask first") { v.aiOptions.window.attachedSheet != nil }
+        if let sheet = v.aiOptions.window.attachedSheet { v.aiOptions.window.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+        try await wait("the switch did not finish") {
+            v.chatGPTTutor.snapshot().workspace == "Example Personal" && !v.openingTutorConnection
+        }
+        v.aiOptions.window.performClose(nil)
+        let lineA2 = "Messages above stay on this computer. They are not sent to ChatGPT as \(a2)."
+        try await wait("the line did not appear in Script AI") { (await transcript(ai.transcript.web)).contains(lineA2) }
+        try check(ai.input.string == "DRAFT_KEPT_ACROSS_THE_SWITCH" && !v.aiSharing.accepted && scriptWords(a2) && browser.count == 2,
+                  "Switch Account… keeps the draft, withdraws the sharing approval, names the new workspace and opened sign-in once more")
+        if ai.shareScript.state == .on { ai.shareScript.performClick(nil) }
+        var before = sent().count
+        ai.send()
+        try await wait("the question to a2 was not answered") {
+            let shown = await transcript(ai.transcript.web); return !ai.isBusy && sent().count == before + 1 && shown.contains("Reply from account a2.")
+        }
+        try check(sent().last == ["DRAFT_KEPT_ACROSS_THE_SWITCH"], "the same email in another workspace receives only the new question")
+
+        // 6. Another account signs in during a reply.
+        ai.input.string = "SWITCH_DURING_REPLY b"; ai.send()
+        let stopped = "ChatGPT is now connected as \(b), so the reply was stopped. Your question is back in the question box."
+            + " Earlier messages stay on this computer and are not sent. Check the account, then choose Send."
+        try await wait("the reply did not stop when another account signed in") { !ai.isBusy && ai.notice.stringValue == stopped }
+        try await Task.sleep(nanoseconds: 900_000_000)
+        let shown = await transcript(ai.transcript.web)
+        let lineB = "Messages above stay on this computer. They are not sent to ChatGPT as \(b)."
+        // Every line is drawn from the account connected now, so the earlier line reads the same: the newest is last.
+        let early = shown.range(of: "EARLY_PART")?.lowerBound, line = shown.range(of: lineB, options: .backwards)?.lowerBound
+        try check(ai.input.string == "SWITCH_DURING_REPLY b", "a change of account during a reply stops it and puts the question back")
+        try check(!shown.contains("LATE_PART"), "nothing that arrives late for the earlier account is shown")
+        try check(early != nil && line != nil && early! < line! && shown.components(separatedBy: lineB).count == 3,
+                  "the partial reply stays above the new line, and both lines name the account connected now")
+        ai.input.string = "SCRIPT_QUESTION_TO_B"; before = sent().count; ai.send()
+        try await wait("the question to b was not answered") {
+            let shown = await transcript(ai.transcript.web); return !ai.isBusy && sent().count == before + 1 && shown.contains("Reply from account b.")
+        }
+        try check(sent().last == ["SCRIPT_QUESTION_TO_B"], "the next account receives none of the earlier conversation, the stopped reply included")
+
+        // 7. AI Assist on a private workbook, beside Script AI, and the public Example.
+        let workbook = v.newDocument(kind: "grid", title: "PRIVATE_WORKBOOK", url: v.root.appendingPathComponent("Grid/index.html"))
+        try await wait("the workbook did not load") { (try? await workbook.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool == true }
+        _ = try await workbook.web.callAsyncJavaScript("""
+        await statsDirectGrid.loadWorkbook({name:'PRIVATE_WORKBOOK',sheets:[{name:'Synthetic',rows:6,columns:2,headerRow:true,cells:[
+          {col:0,row:0,text:'Before',kind:'text'},{col:1,row:0,text:'After',kind:'text'},
+          ...[10,20,30].map((n,i)=>({col:0,row:i+1,text:String(n),kind:'number'})),
+          ...[8,17,25].map((n,i)=>({col:1,row:i+1,text:String(n),kind:'number'}))]}]});return true;
+        """, arguments: [:], in: nil, contentWorld: .page)
+        v.openWorksheetAI(workbook)
+        guard let pane = v.worksheetAI else { throw NSError(domain: "UseMyAI", code: 3, userInfo: [NSLocalizedDescriptionKey: "AI Assist did not open"]) }
+        try await wait("AI Assist did not open on the workbook") { pane.visible && pane.workbookID == workbook.id && !v.chatGPTTutor.isCheckingAccount }
+        guard let connection: NSButton = control("worksheet-ai-connection", in: pane.view) else {
+            throw NSError(domain: "UseMyAI", code: 3, userInfo: [NSLocalizedDescriptionKey: "AI Assist's provider control is missing"])
+        }
+        func assistWords(_ who: String?) -> Bool {
+            let connected = who.map { "Connected to ChatGPT as \($0)." } ?? "Connected to ChatGPT. Account details unavailable."
+            let send = who.map { "Send to ChatGPT as \($0)." } ?? "Send to ChatGPT. Account details unavailable."
+            guard connection.title == "ChatGPT", connection.toolTip == connected, connection.accessibilityHelp() == connected else { return false }
+            return pane.sendButton.toolTip == send && pane.sendButton.accessibilityHelp() == send && !pane.sendButton.isHidden
+        }
+        try check(assistWords(b) && scriptWords(b), "AI Assist and Script AI at once name the same account; without a workspace name there are no brackets")
+        v.window.setContentSize(NSSize(width: 860, height: 640)); v.window.contentView?.layoutSubtreeIfNeeded()
+        try check(assistWords(b) && fits(connection) && fits(pane.sendButton), "in a narrow window AI Assist keeps the provider's name and Send whole")
+        v.window.setContentSize(NSSize(width: 1200, height: 850)); v.window.contentView?.layoutSubtreeIfNeeded()
+        func openSharing() {
+            pane.view.layoutSubtreeIfNeeded()
+            if pane.share.window == nil || pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil); pane.view.layoutSubtreeIfNeeded() }
+        }
+        openSharing()
+        if pane.share.state == .off { pane.share.performClick(nil) }
+        if pane.confirm.state == .off { pane.confirm.performClick(nil) }
+        try check(pane.share.state == .on && pane.confirm.state == .on, "the private workbook is shared and approved for the current account")
+        pane.input.string = "WORKSHEET_QUESTION_TO_B"; before = sent().count; pane.send()
+        try await wait("AI Assist's question was not answered") {
+            let shown = await transcript(pane.transcript.web); return !pane.isBusy && sent().count == before + 1 && shown.contains("Reply from account b.")
+        }
+        let assistDraft = "ASSIST_DRAFT_KEPT"
+        pane.input.string = assistDraft
+        try await signedInElsewhere("anonymous")
+        let lineNone = "Messages above stay on this computer. They are not sent to ChatGPT."
+        try await wait("the line did not appear in AI Assist") { (await transcript(pane.transcript.web)).contains(lineNone) }
+        try check(pane.confirm.state == .off && pane.input.string == assistDraft && assistWords(nil)
+                  && ai.sendButton.accessibilityHelp() == "Send to ChatGPT. Account details unavailable.",
+                  "another account: the private workbook needs approval again, the draft stays, and both panes say account details are unavailable")
+        openSharing()
+        if pane.share.state == .on { pane.share.performClick(nil) }
+        pane.input.string = "WORKSHEET_QUESTION_UNIDENTIFIED"; before = sent().count; pane.send()
+        try await wait("AI Assist's question to the unidentified account was not answered") {
+            let shown = await transcript(pane.transcript.web); return !pane.isBusy && sent().count == before + 1 && shown.contains("Reply from account anonymous.")
+        }
+        let unidentified = sent().last ?? []
+        try check(has(unidentified, "WORKSHEET_QUESTION_UNIDENTIFIED") && !has(unidentified, "_TO_B") && !has(unidentified, "account b."),
+                  "AI Assist sends the next account none of the earlier conversation")
+
+        let oldIDs = Set(v.documents.map(\.id))
+        v.openExampleWorkbook()
+        try await wait("AI Assist did not follow the public Example") {
+            guard let doc = v.active, doc.workbookName == "test.xlsx", !oldIDs.contains(doc.id), doc.pendingWorkbook == nil,
+                  doc.aiWorksheet?.hasData == true else { return false }
+            return pane.workbookID == doc.id && pane.share.state == .on && pane.confirm.state == .on
+        }
+        pane.input.string = "EXAMPLE_QUESTION"; before = sent().count; pane.send()
+        try await wait("the Example question was not answered") { !pane.isBusy && sent().count == before + 1 }
+        try await signedInElsewhere("a")
+        try await wait("the line did not appear in the Example's conversation") {
+            (await transcript(pane.transcript.web)).contains("Messages above stay on this computer. They are not sent to ChatGPT as \(a).")
+        }
+        try check(pane.share.state == .on && pane.confirm.state == .on && v.active?.isDistributedExample == true,
+                  "the public Example keeps its sharing for the next account")
+
+        // 8. A brief outage after a known account (Codex QA, 12 December 2026): both panes offer Retry, the draft stays and
+        // nothing is sent until a check succeeds; Retry then restores the same account, or shows the one the provider has now.
+        func lineCount(_ text: String) -> Int { text.components(separatedBy: "Messages above stay on this computer.").count - 1 }
+        let outageHelp = "StatsDirect could not reach ChatGPT to check your sign-in. Your draft is kept. Choose Retry."
+        func outage(_ draft: String) async throws {
+            try write(["accountRead": "offline"], "control.json")
+            ai.input.string = draft
+            _ = try? await v.chatGPTTutor.refreshAccount()
+            try await wait("the outage did not show Retry") { ai.connection.title == "Retry" && connection.title == "Retry" }
+            before = sent().count
+            ai.send()
+            try check(!ai.sendButton.isEnabled && sent().count == before && ai.input.string == draft && ai.notice.stringValue == outageHelp
+                      && ai.connection.toolTip == outageHelp && connection.toolTip == outageHelp,
+                      "after a failed check of a known account both panes offer Retry, keep the draft and send nothing")
+            try write(["accountRead": "ok"], "control.json")
+        }
+        let linesBeforeOutage = lineCount(await transcript(ai.transcript.web))
+        try await outage("DRAFT_DURING_OUTAGE")
+        ai.connection.performClick(nil)
+        try await wait("Retry did not reconnect") { ai.connection.title == "ChatGPT" && !v.openingTutorConnection }
+        let linesAfterRetry = lineCount(await transcript(ai.transcript.web))
+        try check(scriptWords(a) && ai.input.string == "DRAFT_DURING_OUTAGE" && !v.aiOptions.window.isVisible
+                  && linesAfterRetry == linesBeforeOutage,
+                  "Retry reconnects the same account without opening AI Options; the draft and the conversation carry on")
+        before = sent().count; ai.send()
+        try await wait("the question after Retry was not answered") {
+            let shown = await transcript(ai.transcript.web); return !ai.isBusy && sent().count == before + 1 && shown.contains("Reply from account a.")
+        }
+        try await outage("AFTER_OUTAGE_TO_B")
+        try write(["account": "b"], "auth.json")
+        ai.connection.performClick(nil)
+        try await wait("Retry did not show the provider's account") { scriptWords(b) && !v.openingTutorConnection }
+        try await wait("the line did not appear after Retry with another account") {
+            lineCount(await transcript(ai.transcript.web)) == linesBeforeOutage + 1
+        }
+        before = sent().count; ai.send()
+        try await wait("the question after Retry with another account was not answered") {
+            let shown = await transcript(ai.transcript.web); return !ai.isBusy && sent().count == before + 1 && shown.contains("Reply from account b.")
+        }
+        try check(sent().last == ["AFTER_OUTAGE_TO_B"], "Retry with another account starts afresh: it receives none of the earlier conversation")
+
+        // 9. The policy: every surface says AI is restricted, and offers no connection or Send.
+        UserDefaults.standard.set(true, forKey: "DisableOnlineTutor"); v.connectionChanged()
+        try check(ai.connection.title == AIConnectionText.disabled && ai.connection.toolTip == AIConnectionText.disabledHelp
+                  && !ai.connection.isEnabled && !ai.sendButton.isEnabled && connection.title == AIConnectionText.disabled,
+                  "restricted by policy: Script AI and AI Assist say so and offer no connection or Send")
+        v.openAIOptions()
+        try check(v.aiOptions.status.stringValue == AIConnectionText.disabled && v.aiOptions.detail.stringValue == AIConnectionText.disabledHelp,
+                  "AI Options says that online AI is restricted")
+        v.aiOptions.window.performClose(nil)
+        UserDefaults.standard.set(false, forKey: "DisableOnlineTutor")
+        try check(browser.count == 2, "the sign-in page opened only when Sign in and Switch Account… were chosen")
+        v.chatGPTTutor.shutdown()
+        try? manager.removeItem(at: base)
+    }
+}

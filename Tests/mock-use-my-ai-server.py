@@ -1,0 +1,139 @@
+#!/usr/bin/python3
+"""Use my AI fixture: the app-server protocol with synthetic accounts and no OpenAI calls or credentials.
+
+The saved sign-in is CODEX_HOME/auth.json, as the real component keeps it, so it survives a restart of this process (a
+second launch, or an updated component started from another path with the same CODEX_HOME). It names one of the synthetic
+accounts below. CODEX_HOME/control.json, written by the driver, sets how account/read answers and which account a browser
+sign-in completes as. Every request is logged to CODEX_HOME/requests.jsonl so that a driver can read what was sent.
+"""
+import json, os, re, sys, threading, time
+from pathlib import Path
+
+home = Path(os.environ['CODEX_HOME'])
+assert 'OPENAI_API_KEY' not in os.environ
+# account/read paths of 0.177.1, as agreed with Windows: userId and workspaceRouting at the top level.
+ACCOUNTS = {
+    'a': {'email': 'researcher-a@example.invalid', 'userId': 'user-synthetic-a', 'workspace': 'workspace-synthetic-a', 'workspaceName': 'Example Lab'},
+    # The same person and email in another workspace: a different recipient.
+    'a2': {'email': 'researcher-a@example.invalid', 'userId': 'user-synthetic-a', 'workspace': 'workspace-synthetic-a2', 'workspaceName': 'Example Personal'},
+    'b': {'email': 'researcher-b@example.invalid', 'userId': 'user-synthetic-b', 'workspace': 'workspace-synthetic-b', 'workspaceName': None},
+    # An account the service does not identify: no email and no ids.
+    'anonymous': {'email': None, 'userId': None, 'workspace': None, 'workspaceName': None},
+}
+REFUSED = {'code': -32603, 'message': 'Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.'}
+RELOGIN = {'code': -32600, 'message': 'Sign in again.', 'data': {'action': 'relogin'}}
+OFFLINE = {'code': -32603, 'message': 'workspace routing discovery unauthorized (401)'}
+lock = threading.Lock()
+pending_tools = {}
+
+def log(value):
+    with (home / 'requests.jsonl').open('a') as f: f.write(json.dumps(value) + '\n')
+def send(value):
+    with lock:
+        sys.stdout.write(json.dumps(value) + '\n'); sys.stdout.flush()
+def notify(method, params): send({'method': method, 'params': params})
+def control():
+    try: return json.loads((home / 'control.json').read_text())
+    except FileNotFoundError: return {}
+def signed_in():
+    try: return json.loads((home / 'auth.json').read_text())['account']
+    except FileNotFoundError: return None
+def sign_in_as(name):
+    (home / 'auth.json').write_text(json.dumps({'account': name}))
+def change_account(to):
+    """Another account signs in on this computer, or the account is signed out, or account/read starts failing."""
+    if to == 'signed-out':
+        (home / 'auth.json').unlink(missing_ok=True)
+    elif to == 'offline':
+        (home / 'control.json').write_text(json.dumps({**control(), 'accountRead': 'offline'}))
+    else:
+        sign_in_as(to)
+    notify('account/updated', {'authMode': 'chatgpt'})
+
+def account_result():
+    name = signed_in()
+    if name is None: return {'account': None}
+    value = ACCOUNTS[name]
+    account = {'type': 'chatgpt', 'planType': 'plus'}
+    if value['email']: account['email'] = value['email']
+    if value['workspaceName']: account['workspaceName'] = value['workspaceName']
+    result = {'account': account}
+    if value['userId']: result['userId'] = value['userId']
+    if value['workspace']: result['workspaceRouting'] = {'chatgptAccountId': value['workspace']}
+    return result
+
+def login():
+    time.sleep(.1)
+    sign_in_as(control().get('loginAs', 'a'))
+    notify('account/login/completed', {'loginId': 'fixture-login', 'success': True, 'error': None})
+
+def latest_question(params):
+    text = params['input'][0]['text']
+    return json.loads(text.split('\n', 1)[1])['conversation'][-1]['text']
+
+def reply(thread, turn, text):
+    notify('item/agentMessage/delta', {'threadId': thread, 'turnId': turn, 'itemId': 'answer', 'delta': text})
+    notify('item/completed', {'threadId': thread, 'turnId': turn, 'item': {'id': 'answer', 'type': 'agentMessage', 'text': text}})
+    notify('turn/completed', {'threadId': thread, 'turn': {'id': turn, 'status': 'completed'}})
+
+def switch_during_reply(thread, turn, to, then_tool=False):
+    """Part of a reply, then another account signs in on this computer; the rest arrives late and must be dropped."""
+    notify('item/agentMessage/delta', {'threadId': thread, 'turnId': turn, 'itemId': 'answer', 'delta': 'EARLY_PART '})
+    time.sleep(.3)
+    change_account(to)
+    time.sleep(.5)
+    if then_tool:
+        send({'id': 'late-tool', 'method': 'item/tool/call', 'params': {'threadId': thread, 'turnId': turn, 'callId': 'late-call',
+              'tool': 'statsdirect_method_help', 'arguments': {'topic': 'paired'}, 'namespace': None}})
+    notify('item/agentMessage/delta', {'threadId': thread, 'turnId': turn, 'itemId': 'answer', 'delta': 'LATE_PART_FOR_THE_EARLIER_ACCOUNT'})
+    notify('item/completed', {'threadId': thread, 'turnId': turn, 'item': {'id': 'answer', 'type': 'agentMessage', 'text': 'EARLY_PART LATE_PART_FOR_THE_EARLIER_ACCOUNT'}})
+    notify('turn/completed', {'threadId': thread, 'turn': {'id': turn, 'status': 'completed'}})
+
+sequence = 0
+for line in sys.stdin:
+    request = json.loads(line)
+    log(request)
+    method = request.get('method'); params = request.get('params', {})
+    if method == 'initialized': continue
+    if method is None:
+        # A response to a tool call this fixture made.
+        continue
+    if 'id' not in request: continue
+    if method == 'initialize':
+        assert params['capabilities'] == {'experimentalApi': True}, params
+        result = {}
+    elif method == 'account/read':
+        mode = control().get('accountRead', 'ok')
+        if mode in ('refused', 'relogin', 'offline'):
+            send({'id': request['id'], 'error': {'refused': REFUSED, 'relogin': RELOGIN, 'offline': OFFLINE}[mode]}); continue
+        result = account_result()
+    elif method == 'account/login/start':
+        result = {'type': 'chatgpt', 'loginId': 'fixture-login', 'authUrl': 'https://auth.openai.com/authorize?state=fixture'}
+        threading.Thread(target=login).start()
+    elif method == 'account/login/cancel': result = {}
+    elif method == 'account/logout':
+        (home / 'auth.json').unlink(missing_ok=True); result = {}
+    elif method == 'thread/start':
+        sequence += 1; result = {'thread': {'id': 'thread-%d' % sequence}, 'model': 'fixture-model'}
+        switch = control().get('threadStartSwitchTo')
+        if switch:
+            # The account changes while the conversation is being opened: StatsDirect hears of it (account/read answers at
+            # once) before this answer, which comes later.
+            def late_thread(request_id, value, to):
+                change_account(to); time.sleep(.6); send({'id': request_id, 'result': value})
+            threading.Thread(target=late_thread, args=(request['id'], result, switch)).start()
+            continue
+    elif method == 'turn/start':
+        assert signed_in() is not None
+        thread = params['threadId']; turn = 'turn-' + thread
+        send({'id': request['id'], 'result': {'turn': {'id': turn, 'status': 'inProgress'}}})
+        question = latest_question(params)
+        switch = re.search(r'SWITCH_DURING_REPLY (\S+)', question)
+        if switch:
+            threading.Thread(target=switch_during_reply, args=(thread, turn, switch.group(1), 'WITH_LATE_TOOL' in question)).start()
+        else:
+            reply(thread, turn, 'Reply from account %s.' % signed_in())
+        continue
+    elif method in ('turn/interrupt', 'thread/unsubscribe'): result = {}
+    else: raise AssertionError('Unexpected call: ' + str(method))
+    send({'id': request['id'], 'result': result})

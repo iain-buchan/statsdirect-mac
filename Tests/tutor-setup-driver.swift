@@ -72,9 +72,14 @@ actor SetupFixture {
         try await Task.sleep(nanoseconds:300_000_000)
         try check(await fixture.count() == 0 && panel == nil,"opening Learning and the script AI dock performs no download")
         try check(!v.learningLessons.isEmpty,"offline learning remains available without AI setup")
+        // Use my AI… opens AI Options, which downloads nothing until Sign in is chosen there.
         v.scriptAI.connection.performClick(nil)
+        try await wait {v.aiOptions.window.isVisible}
+        try await Task.sleep(nanoseconds:300_000_000)
+        try check(await fixture.count() == 0 && panel == nil && v.aiOptions.primary.title == "Sign in to ChatGPT…","Use my AI… opens AI Options without a download")
+        v.aiOptions.primary.performClick(nil)
         try await wait {await fixture.count() == 1 && panel != nil}
-        try check(v.openingTutorConnection,"explicit Use my ChatGPT starts setup")
+        try check(v.openingTutorConnection,"explicit Sign in to ChatGPT… starts setup")
         v.configureLearningAI(learning)
         try await Task.sleep(nanoseconds:100_000_000)
         try check(await fixture.count() == 1,"the second entry point cannot start a duplicate download")
@@ -120,11 +125,11 @@ actor SetupFixture {
             let real=TutorRuntimeInstaller(resources:resources,root:URL(fileURLWithPath:root))
             v.chatGPTTutor.shutdown()
             v.chatGPTTutor=ChatGPTTutor(executable:real.executable,storage:work.appendingPathComponent("real-account-isolated"),resources:resources,runtime:real)
-            v.configureLearningAI(script)
-            try await wait {v.window.attachedSheet?.contentView.map{labels($0).contains("Use my ChatGPT")} == true}
-            try check(panel == nil && v.chatGPTTutor.account == nil,"verified runtime reuse continues to the existing signed-out ChatGPT connection dialog")
-            let sheet=v.window.attachedSheet!
-            buttons(sheet.contentView!).first{$0.title == "Not Now"}!.performClick(nil)
+            // The check alone: it verifies the installed component and reads the (isolated, signed-out) account, and opens no browser.
+            v.aiOptions.connect(.check)
+            try await wait {!v.openingTutorConnection}
+            try check(panel == nil && v.chatGPTTutor.account == nil && v.chatGPTTutor.snapshot().state == .signedOut,
+                      "verified runtime reuse continues to the signed-out state without a browser")
         }
         try check(!manager.fileExists(atPath:Bundle.main.resourceURL!.appendingPathComponent("TutorRuntime").path),"test application contains no bundled AI executables")
     }

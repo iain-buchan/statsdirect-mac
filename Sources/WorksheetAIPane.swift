@@ -455,6 +455,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         var mayAutoShareExample = true
         /// The bundled example was approved by the app for this conversation.
         var exampleShared = false
+        /// The account this conversation's history went to (Use my AI).
+        var binding = AIRecipientBinding()
 
         var scope: ChatGPTTutor.WorksheetScope {
             if confirmed { return .workbook }
@@ -522,10 +524,10 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     private let compareRow = NSStackView()
     private let clarifyBox = NSStackView()
     private let distributionBox = NSStackView()
-    private let connection = NSButton(title: "Use my ChatGPT", target: nil, action: nil)
+    private let connection = NSButton(title: AIConnectionText.useMyAI, target: nil, action: nil)
     private let workbookLabel = NSTextField(labelWithString: "")
     private let newConversationItem = NSMenuItem(title: "New conversation", action: nil, keyEquivalent: "")
-    private let accountItem = NSMenuItem(title: "ChatGPT connection…", action: nil, keyEquivalent: "")
+    private let accountItem = NSMenuItem(title: "AI Options…", action: nil, keyEquivalent: "")
     let sharingButton = WorksheetAIWrappingButton(title: "Workbook not shared", target: nil, action: nil)
     private let sharingPanel = NSStackView()
     private let sharingWarning = NSTextField(wrappingLabelWithString: "Remove names, IDs and anything else that could identify someone before sharing.")
@@ -623,7 +625,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         newConversationItem.target = self
         newConversationItem.action = #selector(newConversation)
         accountItem.target = self
-        accountItem.action = #selector(connect)
+        accountItem.action = #selector(openAIOptions)
         more.menu?.addItem(newConversationItem)
         more.menu?.addItem(accountItem)
         let headerBar = NSStackView(views: [label, workbookLabel, NSView(), more, close])
@@ -1223,8 +1225,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     }
 
     private func updateSharingButtonWidth() {
-        let action = connection.isHidden ? sendButton : connection
-        sharingButton.availableTitleWidth = max(0, availableChoiceWidth - action.intrinsicContentSize.width - 6)
+        let actions = [sendButton, connection].filter { !$0.isHidden }.reduce(CGFloat(0)) { $0 + $1.intrinsicContentSize.width + 6 }
+        sharingButton.availableTitleWidth = max(0, availableChoiceWidth - actions)
     }
 
     func shutdown() {
@@ -1241,8 +1243,37 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     }
 
     @objc private func connect() {
-        guard !waitingForChatGPT else { return }
-        if let workbook { viewer.configureLearningAI(workbook) }
+        guard !waitingForChatGPT, !TutorPolicy.disabled else { return }
+        viewer.useMyAI()
+    }
+    @objc private func openAIOptions() { viewer.openAIOptions() }
+
+    /// Another account is connected: each conversation whose history went to the earlier one starts afresh below a line that
+    /// says so. Messages above it stay on this computer, a private workbook needs its sharing confirmed again (the public
+    /// example keeps its own scope), report permissions are withdrawn, and a card the earlier account's reply left is withdrawn.
+    /// While a reply is still settling (the tutor has stopped it) nothing moves: what it leaves belongs above the line, so the
+    /// line is drawn when the request finishes.
+    private func noteRecipient(_ snapshot: AIConnectionSnapshot) {
+        guard let current = snapshot.recipient, !isBusy else { return }
+        var changed = false
+        for (id, chat) in conversations where chat.binding.isStale(for: current) {
+            chat.messages.append(["id": UUID().uuidString, "role": "assistant", "text": "", "local": "true", "aiBoundary": "true"])
+            chat.binding.startFresh(at: chat.messages.count)
+            if !chat.exampleShared { chat.confirmed = false }
+            chat.forgetReports()
+            chat.hasSharedWorkbook = false
+            chat.clarificationAnswers = .init()
+            chat.awaitsMethodDetail = false
+            chat.awaitsStudyDescription = false
+            if id == workbookID, clarification != nil || distribution != nil {
+                clarification = nil
+                distribution = nil
+                cardFocus = false
+                issueGuidanceToken(changed: true)
+            }
+            changed = true
+        }
+        if changed, visible { render() }
     }
 
     /// A saved account is being looked up and none is known yet. A later check of a known account (each send makes one)
@@ -1296,6 +1327,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         distribution = nil
         chat.generation = UUID().uuidString
         chat.messages.removeAll()
+        chat.binding.reset()
         chat.showsMethodChoices = true
         chat.usedMethodReply = nil
         chat.hasSharedWorkbook = false
@@ -1355,18 +1387,23 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         sharingButton.isEnabled = !disabled && chat != nil
         sharingButton.setAccessibilityLabel(sharingButton.title)
         sharingButton.setAccessibilityHelp("Shows or hides sharing options for this workbook.")
-        if disabled { connection.title = "AI disabled by policy" }
-        else if waitingForChatGPT { connection.title = "Connecting to ChatGPT…" }
-        else if tutor.loginURL != nil { connection.title = "Finish ChatGPT sign-in" }
-        else { connection.title = "Use my ChatGPT" }
-        connection.isEnabled = !disabled && !isBusy && !waitingForChatGPT
+        // Use my AI: the control names the provider and, connected, sits beside Send and opens AI Options. Hover, keyboard
+        // focus and VoiceOver say which account receives questions.
+        let snapshot = tutor.snapshot(checking: waitingForChatGPT)
+        connection.title = AIConnectionText.controlTitle(snapshot)
+        connection.toolTip = AIConnectionText.controlHelp(snapshot)
+        connection.setAccessibilityHelp(connection.toolTip)
+        connection.isEnabled = !disabled && !waitingForChatGPT
         let connected = tutor.account != nil
         newConversationItem.isEnabled = !isBusy && chat != nil
-        accountItem.isHidden = !connected || disabled
-        accountItem.isEnabled = connection.isEnabled
-        connection.isHidden = connected && !disabled
-        sendButton.isHidden = !connection.isHidden
+        accountItem.isHidden = disabled
+        accountItem.isEnabled = !disabled
+        connection.isHidden = false
+        sendButton.isHidden = !connected || disabled
         sendButton.isEnabled = !disabled && !isBusy && connected && chat != nil && !confirmationNeeded
+        sendButton.toolTip = connected ? AIConnectionText.send(snapshot) : AIConnectionText.controlHelp(snapshot)
+        sendButton.setAccessibilityHelp(sendButton.toolTip)
+        noteRecipient(snapshot)
         stopButton.isHidden = !isBusy
         stopButton.isEnabled = isBusy
         updateSharingButtonWidth()
@@ -1414,7 +1451,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
 
     /// What a clicked answer is told in the conversation when the assistant must take it further and no account is
     /// connected. The first sentence is Windows' (ChatGPTTutor.cs).
-    static let connectFirstReply = "Choose Use my ChatGPT to connect your account first. Then choose your answer again."
+    static let connectFirstReply = "Choose Use my AI… to connect your account first. Then choose your answer again."
 
     private func submissionContext(_ question: String, typed: Bool, explainInConversation: Bool = false) -> (Document, Conversation)? {
         guard visible, !isBusy, !TutorPolicy.disabled, let workbook, let chat = conversation else { return nil }
@@ -1439,7 +1476,14 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 return nil
             }
             if !typed, input.string.isEmpty { input.string = question; chat.draft = question }
-            showNotice("Choose Use my ChatGPT first."); return nil
+            let snapshot = viewer.chatGPTTutor.snapshot()
+            showNotice(snapshot.state == .signedOut ? "Choose Use my AI… first." : AIConnectionText.controlHelp(snapshot)); return nil
+        }
+        // A conversation whose history went to another account starts afresh before anything is sent.
+        if chat.binding.isStale(for: viewer.chatGPTTutor.recipient) {
+            noteRecipient(viewer.chatGPTTutor.snapshot())
+            if !typed, input.string.isEmpty { input.string = question; chat.draft = question }
+            showNotice(AIConnectionText.destinationChanged(viewer.chatGPTTutor.snapshot(), sent: false)); return nil
         }
         guard !chat.share || chat.confirmed else { showNotice("Check the workbook for person identifiers, then confirm before sending."); return nil }
         return (workbook, chat)
@@ -1484,7 +1528,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                               : currentQuestionOnly ? "Question only" : "Chat only · No workbook shared"]
         if resuming != nil { visibleRow["permissionAcknowledgment"] = "true" }
         let questionID = resuming?.questionID ?? visibleID
-        var history = chat.messages.filter { $0["permissionAcknowledgment"] != "true" }
+        // Only the part of the conversation that went to this account travels with the question.
+        var history = chat.binding.shareable(chat.messages).filter { $0["permissionAcknowledgment"] != "true" }
+        let recipient = viewer.chatGPTTutor.recipient
         let messages: [[String: String]]
         if let resuming {
             guard let index = history.firstIndex(where: {
@@ -1651,7 +1697,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                     messages: currentQuestionOnly ? [visibleRow] : messages, tools: tools, purpose: .worksheet,
                     progress: progress, toolHandler: handler, toolDelivered: delivered,
                     guidanceRefusal: shared ? nil : WorksheetAIDistribution.questionOnlyRefusal, worksheetScope: scope,
-                    questionNotes: questionNotes)
+                    questionNotes: questionNotes, recipient: recipient)
                 try context.check()
                 // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
                 if let report = staged.reportToAsk {
@@ -1691,6 +1737,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 // The receipt survives a reply that stops or fails once cells have been read, as on Windows. Its fields
                 // stay in the app: ChatGPTTutor sends only each row's role and text.
                 let stopped = Task.isCancelled || error is CancellationError
+                // A question that never left (the account changed before it was sent) is not kept as sent.
+                if let changed = error as? AIRecipientChanged, !changed.sent { chat.messages.removeAll { $0["id"] == visibleID } }
                 if stopped, let report = staged.reportToAsk {
                     // StatsDirect stopped the turn itself, to ask whether the report may be read.
                     askToReadReport(report.document, revision: report.revision, questionID: questionID,
@@ -1727,6 +1775,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         }
         // The visible Yes is an acknowledgement, not another copy of the user’s question.
         chat.messages.append(visibleRow)
+        chat.binding.bind(recipient)
         showNotice("")
         render()
         reveal(transcript.view)
@@ -1813,6 +1862,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         partial = ""
         let next = pendingWorkbookID
         pendingWorkbookID = nil
+        noteRecipient(viewer.chatGPTTutor.snapshot())
         if visible, let next, viewer.documents.contains(where: { $0.id == next }) { select(next) }
         render()
     }
@@ -1920,7 +1970,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         var rows: [[String: Any]] = (conversation?.messages ?? []).map { row in
             let body = row["text"] ?? ""
             let stripped = row["role"] == "assistant" ? WorksheetAIMarkers.read(body).text : body
-            var shown: [String: Any] = ["id": row["id"] ?? "", "role": row["role"] ?? "assistant", "text": stripped,
+            var shown: [String: Any] = ["id": row["id"] ?? "", "role": row["role"] ?? "assistant",
+                                        "text": row["aiBoundary"] == "true" ? AIConnectionText.earlierMessagesStay(viewer.chatGPTTutor.snapshot()) : stripped,
                                         "context": row["context"] ?? ""]
             // A reply stopped before it was complete keeps Copy and Open in R on its completed code, as on Windows.
             if row["incomplete"] == "true" { shown["incomplete"] = true }

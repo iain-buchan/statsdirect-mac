@@ -163,67 +163,17 @@ extension Viewer {
             else { self.scriptAI.showNotice(text) }
         }
         guard !TutorPolicy.disabled else { learningSettings(doc); notice(TutorPolicy.message); return }
-        guard !openingTutorConnection else { return }
-        openingTutorConnection = true
-        Task { @MainActor in
-            defer { self.openingTutorConnection = false }
-            if let runtime=self.chatGPTTutor.runtime {
-                guard await runtime.ensureAvailable() else { notice(TutorPolicy.disabled ? TutorPolicy.message : "AI setup cancelled. Choose Use my ChatGPT when you are ready; your draft is kept."); return }
-            }
-            guard self.documents.contains(where:{$0 === doc}), !TutorPolicy.disabled else { return }
-            do { if !TutorPolicy.disabled { try await self.chatGPTTutor.refreshAccount() } }
-            catch { notice(error.localizedDescription); return }
-            guard self.documents.contains(where:{$0 === doc}), !TutorPolicy.disabled else { return }
-            let tutor = self.chatGPTTutor
-            let alert = NSAlert()
-            let accountUse = "StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons and practice are available without signing in."
-            if let account = tutor.account {
-                alert.messageText = "Connected to ChatGPT"
-                let identity = account.email.isEmpty ? "Your ChatGPT account" : account.email
-                let sharing = doc.kind == "grid"
-                    ? "When Workbook not shared is shown, Send shares your question, recent chat and packaged method guidance with OpenAI. Open the sharing control and select Send only the current question to keep earlier messages local. Each workbook needs separate confirmation. When you confirm workbook sharing yourself, AI Assist can also read analysis results in the report in front. The example workbook’s automatic approval covers only its own data. After a question has been sent with the workbook shared, turning sharing off sends only the current question until you start a new conversation or share the workbook again."
-                    : "Each Send shares your question and recent conversation with OpenAI. Learning also includes relevant learning options and course excerpts. Share documents only by selecting their context and confirming. This confirmation applies across Report, Script and Learning until you restart StatsDirect or select another data document. The Learning tutor can request StatsDirect calculations. Report and Script assistance can read selected context."
-                alert.informativeText = "\(identity)\(account.plan.isEmpty ? "" : " · " + account.plan.capitalized)\n\n\(accountUse)\n\n\(sharing)\n\nYour learning record stays on this Mac when you sign out."
-                alert.addButton(withTitle:"Done"); alert.addButton(withTitle:"Sign Out")
-                alert.beginSheetModal(for:self.window) { response in
-                    if response == .alertSecondButtonReturn {
-                        Task { @MainActor in
-                            do { try await tutor.signOut() }
-                            catch { notice(error.localizedDescription) }
-                        }
-                    }
-                }
-            } else if let url = tutor.loginURL {
-                alert.messageText = "Finish signing in to ChatGPT"
-                alert.informativeText = "Complete sign-in in your browser, then return to StatsDirect. Your draft question is kept here. The connection will update automatically."
-                alert.addButton(withTitle:"Open Browser"); alert.addButton(withTitle:"Cancel Sign-in"); alert.addButton(withTitle:"Done")
-                alert.beginSheetModal(for:self.window) { response in
-                    if response == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
-                    if response == .alertSecondButtonReturn { Task { await tutor.cancelSignIn() } }
-                }
-            } else {
-                alert.messageText = "Use my ChatGPT"
-                alert.informativeText = "Sign in with your ChatGPT account in your browser. No API key is needed.\n\n\(accountUse)\n\nSend shares your question and recent conversation with OpenAI. Learning also includes relevant learning options and course excerpts. Share documents only by selecting their context and confirming. This confirmation applies across Report, Script and Learning until you restart StatsDirect or select another data document. Keep person-identifiable data out of questions, documents and course packs."
-                alert.addButton(withTitle:"Use my ChatGPT"); alert.addButton(withTitle:"Not Now")
-                alert.beginSheetModal(for:self.window) { response in
-                    guard response == .alertFirstButtonReturn else { return }
-                    Task { @MainActor in
-                        do {
-                            let url = try await tutor.signIn()
-                            if !NSWorkspace.shared.open(url) { throw ChatGPTTutor.Failure(message:"The browser could not open. Choose Tutor connection to reopen the sign-in page.") }
-                            notice("Finish signing in in your browser, then return here and send your question.")
-                        } catch { notice(error.localizedDescription) }
-                    }
-                }
-            }
-        }
+        // Use my AI: every pane's connection command goes to the app-wide AI Options (or checks a saved sign-in at once).
+        useMyAI()
     }
     func askLearningTutor(_ doc: Document, _ body: [String:Any]) {
         guard doc.learningTask == nil, let id = body["id"] as? String else { return }
         func failure(_ message: String) { learningScript(doc,"tutorError",["id":id,"message":message]) }
         if let quiz = doc.learningState?["quiz"] as? [String:Any], quiz["mode"] as? String == "test", quiz["completedAt"] is NSNull { failure("Finish or end the independent practice before asking the tutor."); return }
         guard !TutorPolicy.disabled else { failure(TutorPolicy.message); learningSettings(doc); return }
-        guard chatGPTTutor.account != nil else { failure("Choose Use my ChatGPT to connect your account, then send your question."); return }
+        guard chatGPTTutor.account != nil else { failure("Choose Use my AI… to connect your account, then send your question."); return }
+        // The question goes only to the account connected when it was asked; the tutor checks it again before sending.
+        guard let recipient = chatGPTTutor.recipient else { failure("Choose Use my AI… to connect your account, then send your question."); return }
         guard let lessonID = body["lesson"] as? String, let lesson = (learningLessons + providerLessons).first(where:{$0["id"] as? String == lessonID}),
               let messages = body["messages"] as? [[String:String]], let profile = body["profile"] as? String, let stage = body["stage"] as? String else { return }
         var context = "Learner pathway: \(profile.prefix(100)). R experience: \(stage.prefix(100)).\n"
@@ -281,6 +231,9 @@ extension Viewer {
                 courseSources.append(["id":excerpt.id,"title":excerpt.title,"url":excerpt.url ?? "","retrievedAt":excerpt.retrievedAt ?? ""])
             }
         }
+        // Only the part of the saved conversation that went to this account travels with the question (AILearningHistory).
+        let lessonTexts = Set((learningLessons + providerLessons).compactMap { $0["challenge"] as? String })
+        let shareable = learningHistory.shareable(messages,with:recipient,lessonTexts:lessonTexts)
         doc.learningRequestID = id
         doc.learningReplyEvent = ["action":"partial","value":["id":id,"text":""],"partial":""]
         doc.learningTask = Task { @MainActor [weak self, weak doc] in
@@ -300,19 +253,22 @@ extension Viewer {
                 let metadata = String(decoding:try JSONSerialization.data(withJSONObject:overview,options:[.sortedKeys]),as:UTF8.self)
                 let tools = TutorTools.definitions.filter { !workspace.allowed.isEmpty || ["statsdirect_method_help","statsdirect_workspace"].contains($0["name"] as? String ?? "") }
                 try workspace.check()
-                let result = try await self.chatGPTTutor.converse(context:"COURSE, LESSON AND LEARNING CONTEXT (separate from open data):\n" + context + "\nCURRENT STATSDIRECT WORKSPACE (metadata, not cell values):\n" + String(metadata.prefix(LearningLibrary.workspaceLimit)) + "\nMETHOD CATALOGUE:\n" + methods,messages:messages,tools:tools,progress:{ [weak self,weak doc] text in
+                let result = try await self.chatGPTTutor.converse(context:"COURSE, LESSON AND LEARNING CONTEXT (separate from open data):\n" + context + "\nCURRENT STATSDIRECT WORKSPACE (metadata, not cell values):\n" + String(metadata.prefix(LearningLibrary.workspaceLimit)) + "\nMETHOD CATALOGUE:\n" + methods,messages:shareable,tools:tools,progress:{ [weak self,weak doc] text in
                     guard let self,let doc,doc.learningRequestID==id else { return }
                     self.learningScript(doc,"partial",["id":id,"text":text])
                 },toolHandler:{ name, arguments in
                     let value = try await workspace.call(name,arguments)
                     keepRContext(); return value
-                })
+                },recipient:recipient)
                 try Task.checkCancellation()
                 guard doc.learningRequestID == id else { return }
+                if let question = messages.last { self.learningHistory.record([question,["role":"assistant","text":result.text]],for:recipient) }
                 self.learningScript(doc,"reply",["id":id,"text":result.text,"model":result.model,"responseID":result.responseID,"promptVersion":result.promptVersion,"courseSources":courseSources,"workspaceSources":workspace.sources,"diagnostics":diagnostics])
             } catch {
                 if !Task.isCancelled, doc.learningRequestID == id {
-                    self.learningScript(doc,"tutorError",["id":id,"message":error is URLError ? "ChatGPT could not be reached. Check your network and try again." : error.localizedDescription,"diagnostics":diagnostics])
+                    let message = if let changed = error as? AIRecipientChanged { AIConnectionText.destinationChangedInLearning(self.chatGPTTutor.snapshot(),sent:changed.sent) }
+                        else if error is URLError { "ChatGPT could not be reached. Check your network and try again." } else { error.localizedDescription }
+                    self.learningScript(doc,"tutorError",["id":id,"message":message,"diagnostics":diagnostics])
                 }
             }
         }

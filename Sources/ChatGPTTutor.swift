@@ -477,6 +477,8 @@ final class ChatGPTTutor {
     }
     struct Failure: LocalizedError {
         let message: String
+        /// The sign-in server refused the saved sign-in (expired, revoked, already used or invalid): signed out, not offline.
+        var refusedSignIn = false
         var errorDescription: String? { message }
     }
     struct Reply { let text: String; let model: String; let responseID: String; let promptVersion = "statsdirect-chatgpt-tutor-v4" }
@@ -487,7 +489,12 @@ final class ChatGPTTutor {
     /// process. A result refused as too large, failed, or held back because the reply ended first is never reported, so a
     /// caller can keep a local record of what was actually shared (AI Assist's Data used and the reply's R data).
     typealias ToolDelivery = @MainActor (String, [String:Any]) -> Void
-    struct Account { let email: String; let plan: String }
+    /// The signed-in account as the provider describes it. `email`, `plan` and `workspace` are for display only. The service's
+    /// own ids (`userID` and the workspace's `accountID`) make the recipient key (AIRecipient) and are never shown or saved.
+    struct Account: Equatable {
+        let email: String; let plan: String
+        var userID = ""; var accountID = ""; var workspace = ""
+    }
     private struct Pending {
         let continuation: CheckedContinuation<[String:Any], Error>
         let timeout: Task<Void,Never>
@@ -510,7 +517,12 @@ final class ChatGPTTutor {
         /// For a worksheet reply without workbook data, the text any failed call of one of Windows' worksheet tools
         /// gets, from this gate or after it; any other tool's failure gets guidanceHelpRefusal (guidanceOnlyText).
         var guidanceRefusal: String?
+        /// The account this reply goes to: anything arriving for it after the account changes is dropped.
+        var recipient: String?
+        /// Whether turn/start, which carries the question, has been written. Until then a change of account sends nothing.
+        var dispatched = false
     }
+    let provider = AIProvider.chatGPT
     let executable: URL
     let storage: URL
     let resources: URL
@@ -565,7 +577,43 @@ final class ChatGPTTutor {
     private(set) var loginID: String?
     private(set) var loginURL: URL?
     private(set) var status = "Not connected"
+    /// The last attempt to reach the runtime failed (it could not start, disconnected or did not answer). Cleared by a
+    /// successful check or an explicit sign-out.
+    private(set) var connectionFailed = false
+    /// The last check found the saved sign-in refused (expired or revoked). Cleared by a sign-in or a sign-out.
+    private(set) var signInEnded = false
+    /// The recipient of a connection whose account the service does not identify: renewed for each connection.
+    private var unidentifiedRecipient = AIRecipient.unidentified(provider:"chatgpt")
+    private lazy var connectionStore = AIConnectionStore(folder:storage.deletingLastPathComponent().appendingPathComponent("AI Connection"))
+    private lazy var recipientSecret = connectionStore.secret()
+    /// Counts the changes of recipient seen while running, so a pane can tell that the destination moved.
+    private(set) var recipientRevision = 0
     var isCheckingAccount: Bool { accountChecksInProgress > 0 }
+    /// A sign-in that the component for this version must check: StatsDirect's own record of a checked sign-in, or, on the
+    /// first start after Use my AI arrived, the component's saved sign-in file (its existence only; it is never read).
+    var hasSavedSignIn: Bool {
+        connectionStore.hadCheckedSignIn(provider.id) || FileManager.default.fileExists(atPath:storage.appendingPathComponent("auth.json").path)
+    }
+    /// The key of the account that would receive a question now (AIRecipient), or nil when none is connected.
+    var recipient: String? {
+        guard let account else { return nil }
+        return AIRecipient.key(provider:provider.id,userID:account.userID,accountID:account.accountID,secret:recipientSecret)
+            ?? unidentifiedRecipient
+    }
+    /// The connection as the panes, AI Options and Learning show it. `checking`: a pane is looking up the saved account.
+    func snapshot(checking: Bool = false) -> AIConnectionSnapshot {
+        let state: AIConnectionState
+        if TutorPolicy.disabled { state = .disabled }
+        else if account != nil { state = .connected }
+        else if loginID != nil { state = .signingIn }
+        else if checking || isCheckingAccount { state = .restoring }
+        else if let runtime, !runtime.isInstalled, hasSavedSignIn { state = .setup }
+        else if connectionFailed { state = .offline }
+        else { state = .signedOut }
+        return AIConnectionSnapshot(provider:provider,state:state,account:account.flatMap { $0.email.isEmpty ? nil : $0.email },
+                                    workspace:account.flatMap { $0.workspace.isEmpty ? nil : $0.workspace },
+                                    recipient:state == .connected ? recipient : nil)
+    }
     var changed: (() -> Void)?
 
     init(executable: URL, storage: URL, resources: URL, extraArguments: [String] = [], runtime: TutorRuntimeInstaller? = nil) {
@@ -599,7 +647,7 @@ final class ChatGPTTutor {
         try TutorPolicy.check()
         if let runtime { try await runtime.verifyInstalled() }
         try TutorPolicy.check()
-        guard FileManager.default.isExecutableFile(atPath:executable.path) else { throw Failure(message:"Choose Use my ChatGPT to download and set up the AI connection.") }
+        guard FileManager.default.isExecutableFile(atPath:executable.path) else { throw Failure(message:"Choose Use my AI… to set up the AI connection.") }
         let workspace = storage.appendingPathComponent("Workspace")
         try FileManager.default.createDirectory(at:workspace,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:storage.path)
@@ -623,7 +671,7 @@ final class ChatGPTTutor {
         task.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self, self.generation == current else { return }
-                self.shutdown(message:"ChatGPT disconnected. Choose Use my ChatGPT to reconnect.")
+                self.shutdown(message:"ChatGPT disconnected. Choose Retry to reconnect.",failed:true)
             }
         }
         do {
@@ -640,13 +688,13 @@ final class ChatGPTTutor {
             }
             _ = try await request("initialize",["capabilities":["experimentalApi":true],"clientInfo":["name":"statsdirect_tutor","title":"StatsDirect Learning","version":Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "test"]],timeout:120)
             try write(["method":"initialized"])
-        } catch { shutdown(message:"The ChatGPT connection could not start. Reopen Tutor connection to try again."); throw error }
+        } catch { shutdown(message:"The ChatGPT connection could not start. Choose Retry to try again.",failed:true); throw error }
     }
     /// Queues a message for the runtime. `written`, when given, is told on the main actor whether the writer queue
     /// actually wrote it to the pipe (after its own policy check), which happens after this returns.
     private func write(_ message: [String:Any], written: (@MainActor (Bool) -> Void)? = nil) throws {
         try TutorPolicy.check()
-        guard let input, process?.isRunning == true else { throw Failure(message:"ChatGPT is disconnected. Choose Use my ChatGPT to reconnect.") }
+        guard let input, process?.isRunning == true else { throw Failure(message:"ChatGPT is disconnected. Choose Retry to reconnect.") }
         var data = try JSONSerialization.data(withJSONObject:message); data.append(10)
         let bytes = data, current = generation
         writer.async { [weak self] in
@@ -654,7 +702,7 @@ final class ChatGPTTutor {
             do { try TutorPolicy.check(); try input.write(contentsOf:bytes) }
             catch {
                 ok = false
-                DispatchQueue.main.async { guard let self, self.generation == current else { return }; self.shutdown(message:"ChatGPT disconnected while sending the question. Reconnect and try again.") }
+                DispatchQueue.main.async { guard let self, self.generation == current else { return }; self.shutdown(message:"ChatGPT disconnected while sending the question. Reconnect and try again.",failed:true) }
             }
             if let written { DispatchQueue.main.async { written(ok) } }
         }
@@ -679,12 +727,12 @@ final class ChatGPTTutor {
         guard current == generation else { return }
         if TutorPolicy.disabled { shutdown(message:TutorPolicy.message); return }
         buffer.append(chunk)
-        guard buffer.count <= 8_000_000 else { shutdown(message:"The ChatGPT connection returned too much data. Reconnect to try again."); return }
+        guard buffer.count <= 8_000_000 else { shutdown(message:"The ChatGPT connection returned too much data. Reconnect to try again.",failed:true); return }
         while let end = buffer.firstIndex(of:10) {
             let line = buffer.prefix(upTo:end); buffer.removeSubrange(...end)
             guard !line.isEmpty else { continue }
             guard let message = (try? JSONSerialization.jsonObject(with:line)) as? [String:Any] else {
-                shutdown(message:"The ChatGPT connection returned an unreadable message. Reconnect to try again."); return
+                shutdown(message:"The ChatGPT connection returned an unreadable message. Reconnect to try again.",failed:true); return
             }
             if let method = message["method"] as? String {
                 if method != "item/agentMessage/delta" { diagnostic?("event: " + (Self.diagnosticMethods.contains(method) ? method : "other notification")) }
@@ -707,8 +755,11 @@ final class ChatGPTTutor {
             let masked = Self.guidanceOnlyText(params["tool"] as? String, in: activeReply)
             try? write(["id":id,"result":["success":false,"contentItems":[["type":"inputText","text":masked ?? text]]]])
         }
+        if let reply = activeReply, params["threadId"] as? String == reply.thread, reply.recipient != recipient {
+            reject("This request is not available in the current learning question."); stopReplyForAnotherRecipient(); return
+        }
         guard let reply = activeReply, let handler = reply.handler,
-              params["threadId"] as? String == reply.thread,
+              params["threadId"] as? String == reply.thread, reply.recipient == recipient,
               let turn = params["turnId"] as? String, reply.turn == nil || reply.turn == turn,
               let name = params["tool"] as? String, reply.tools.contains(name),
               params["namespace"] == nil || params["namespace"] is NSNull,
@@ -732,6 +783,8 @@ final class ChatGPTTutor {
                 sent = value
             } catch { result = ["success":false,"contentItems":[["type":"inputText","text":error is CancellationError ? "Request stopped." : Self.guidanceOnlyText(name,in:reply) ?? error.localizedDescription]]] }
             guard self.activeReply?.token == reply.token, !Task.isCancelled else { return }
+            // What a tool read for one account is never written to another.
+            guard self.recipient == reply.recipient else { self.stopReplyForAnotherRecipient(); return }
             self.activeReply?.toolTasks.removeValue(forKey:call)
             guard let sent else { try? self.write(["id":id,"result":result]); return }
             // A result carrying data is reported sent only after the writer queue has written it to the pipe; until
@@ -757,25 +810,34 @@ final class ChatGPTTutor {
         guard toolWrites[token] != nil else { return }
         let timer = Task { @MainActor [weak self] in
             do { try await Task.sleep(nanoseconds:5_000_000_000) } catch { return }
-            self?.shutdown(message:"ChatGPT disconnected while receiving worksheet data. Choose Use my ChatGPT to reconnect.")
+            self?.shutdown(message:"ChatGPT disconnected while receiving worksheet data. Choose Retry to reconnect.",failed:true)
         }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void,Never>) in toolWriteWaiters[token, default: []].append(continuation) }
         timer.cancel()
     }
+    /// Whether an error reply says that the sign-in server refused the saved sign-in (0.177.1, agreed with Windows): its
+    /// message begins "Your access token could not be refreshed" (code -32603), or its data's action is relogin (code -32600).
+    /// Every other error, the workspace lookup's 401 included, leaves the saved sign-in to be tried again.
+    static func refusesSignIn(_ value: [String:Any]) -> Bool {
+        if (value["message"] as? String)?.hasPrefix("Your access token could not be refreshed") == true { return true }
+        return (value["data"] as? [String:Any])?["action"] as? String == "relogin"
+    }
     static func providerError(_ value: [String:Any]) -> Failure {
         // Never show raw provider bodies, URLs or authentication material in the learner's record.
+        if refusesSignIn(value) { return Failure(message:signInEnded,refusedSignIn:true) }
         let raw = String(describing:value).lowercased()
         if raw.contains("usage") || raw.contains("limit") || raw.contains("429") || raw.contains("quota") {
             return Failure(message:"Your ChatGPT usage allowance is currently exhausted. Check your ChatGPT account and try again after it resets.")
         }
         if raw.contains("401") || raw.contains("unauthorized") || raw.contains("authentication") || raw.contains("login") {
-            return Failure(message:"Your ChatGPT sign-in needs refreshing. Open Tutor connection and sign in again.")
+            return Failure(message:"Your ChatGPT sign-in needs checking. Open Help › AI Options… to retry or sign in again.")
         }
         if raw.contains("403") || raw.contains("access") || raw.contains("plan") {
             return Failure(message:"This ChatGPT account or workspace does not currently allow tutor access. Check your plan and workspace permissions.")
         }
         return Failure(message:"ChatGPT could not complete the reply. Check your connection and try again.")
     }
+    static let signInEnded = "Your ChatGPT sign-in has ended: it expired or was signed out elsewhere. Sign in again to continue."
     func refreshAccount() async throws {
         try TutorPolicy.check()
         // Passive pane/status refresh must never download or prompt for installation.
@@ -787,12 +849,56 @@ final class ChatGPTTutor {
             accountChecksInProgress -= 1
             changed?()
         }
-        try await ensureStarted()
-        let response = try await request("account/read",["refreshToken":false])
+        let before = recipient
+        let response: [String:Any]
+        do {
+            try await ensureStarted()
+            response = try await request("account/read",["refreshToken":false])
+        } catch let failure as Failure where failure.refusedSignIn {
+            // Signed out: the saved sign-in can no longer be used, so the panes offer sign-in, not Retry.
+            connectionFailed = false; signInEnded = true
+            account = nil; status = Self.signInEnded
+            connectionStore.setCheckedSignIn(provider.id,false)
+            if before != nil { recipientChanged() }
+            return
+        } catch {
+            // The account could not be confirmed: offline, not signed out. What was shown is cleared, so the panes offer Retry
+            // and keep drafts until a check succeeds; the saved sign-in is kept for that check. A reply to the account stops.
+            if !TutorPolicy.disabled { connectionFailed = true }
+            account = nil
+            if before != nil { recipientChanged() }
+            throw error
+        }
+        connectionFailed = false
         if let value = response["account"] as? [String:Any], value["type"] as? String == "chatgpt" {
-            account = Account(email:value["email"] as? String ?? "",plan:value["planType"] as? String ?? "")
-            status = "Connected to ChatGPT"
-        } else { account = nil; if loginID == nil { status = "Not connected" } }
+            // account/read gives the user's and the workspace's ids with the experimental API (initialize asks for it). An
+            // error is offline, never signed out: only an account of null means that there is no usable sign-in.
+            let routing = response["workspaceRouting"] as? [String:Any]
+            func text(_ value: Any?) -> String { value as? String ?? "" }
+            // The paths of 0.177.1 (agreed with Windows): result.userId and result.workspaceRouting.chatgptAccountId at the
+            // top level; the email, plan and workspace name under result.account.
+            account = Account(email:text(value["email"]),plan:text(value["planType"]),userID:text(response["userId"]),
+                              accountID:text(routing?["chatgptAccountId"]),workspace:text(value["workspaceName"]))
+            status = "Connected to ChatGPT"; signInEnded = false
+            connectionStore.setCheckedSignIn(provider.id,true)
+        } else {
+            account = nil; if loginID == nil { status = "Not connected" }
+            connectionStore.setCheckedSignIn(provider.id,false)
+        }
+        if let before, before != recipient { recipientChanged() }
+    }
+    /// The account or workspace that would receive questions is not the one before: a reply still going to the old one is
+    /// stopped, and its late events are dropped (its recipient no longer matches).
+    private func recipientChanged() {
+        recipientRevision += 1
+        stopReplyForAnotherRecipient()
+    }
+    /// Stops the reply in progress because the account it was bound to is no longer the one connected, so that no caller
+    /// waits on events that are dropped. Whether its question had left decides the words, and whether the panes keep it.
+    private func stopReplyForAnotherRecipient() {
+        guard let reply = activeReply else { return }
+        let sent = reply.dispatched
+        cancelReply(error:AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:sent),sent:sent))
     }
     static func authenticationURL(_ text: String) -> URL? {
         guard let url = URL(string:text), url.scheme == "https", url.user == nil, url.password == nil,
@@ -812,7 +918,7 @@ final class ChatGPTTutor {
         loginTimeout = Task { @MainActor [weak self] in
             do { try await Task.sleep(nanoseconds:600_000_000_000) } catch { return }
             await self?.cancelSignIn()
-            self?.status = "Sign-in timed out. Choose Use my ChatGPT to try again."; self?.changed?()
+            self?.status = "Sign-in timed out. Choose Use my AI… to try again."; self?.changed?()
         }
         return url
     }
@@ -824,13 +930,18 @@ final class ChatGPTTutor {
     func signOut() async throws {
         try await ensureStarted(); await cancelSignIn(); cancelReply()
         _ = try await request("account/logout")
-        account = nil; status = "Signed out of ChatGPT"; changed?()
+        let before = recipient
+        account = nil; unidentifiedRecipient = AIRecipient.unidentified(provider:provider.id); connectionFailed = false; signInEnded = false
+        connectionStore.setCheckedSignIn(provider.id,false); status = "Signed out of ChatGPT"
+        if before != nil { recipientRevision += 1 }
+        changed?()
     }
     private func notification(_ method: String, _ params: [String:Any]) {
         if method == "account/login/completed" {
             guard params["loginId"] as? String == loginID, loginID != nil else { return }
             loginID = nil; loginURL = nil; loginTimeout?.cancel(); loginTimeout = nil
             if params["success"] as? Bool == true {
+                unidentifiedRecipient = AIRecipient.unidentified(provider:provider.id)
                 Task { @MainActor in do { try await self.refreshAccount() } catch { self.status = error.localizedDescription; self.changed?() } }
             } else { status = "ChatGPT sign-in was not completed. Please try again."; changed?() }
             return
@@ -839,6 +950,8 @@ final class ChatGPTTutor {
             Task { @MainActor in try? await self.refreshAccount() }; return
         }
         guard let reply = activeReply, params["threadId"] as? String == reply.thread else { return }
+        // An event for a reply whose account is no longer connected is dropped, and the reply stops: no caller waits on it.
+        guard reply.recipient == recipient else { stopReplyForAnotherRecipient(); return }
         if let turn = params["turnId"] as? String, let expected = reply.turn, turn != expected { return }
         if method == "item/agentMessage/delta", let id = params["itemId"] as? String, let delta = params["delta"] as? String {
             if activeReply?.texts[id] == nil { activeReply?.order.append(id) }
@@ -893,12 +1006,16 @@ final class ChatGPTTutor {
     /// it fails after (its handler, the result's size); a failed call of any other tool then gets Windows' help text.
     func converse(context: String, messages: [[String:String]], tools: [[String:Any]] = [], purpose: Purpose = .learning,
                   progress: ProgressHandler? = nil, toolHandler: ToolHandler? = nil, toolDelivered: ToolDelivery? = nil,
-                  guidanceRefusal: String? = nil, worksheetScope: WorksheetScope? = nil, questionNotes: [String] = []) async throws -> Reply {
+                  guidanceRefusal: String? = nil, worksheetScope: WorksheetScope? = nil, questionNotes: [String] = [],
+                  recipient expected: String? = nil) async throws -> Reply {
         guard !preparing, activeReply == nil else { throw Failure(message:"Please wait for the current reply or stop it first.") }
         preparing = true; defer { preparing = false }
         let prompt = try Self.prompt(context:context,messages:messages,purpose:purpose,notes:questionNotes)
         try await refreshAccount(); try Task.checkCancellation()
-        guard account != nil else { throw Failure(message:"Choose Use my ChatGPT and finish signing in before sending your question.") }
+        guard account != nil else { throw Failure(message:"Choose Use my AI… and finish signing in before sending your question.") }
+        // The question goes only to the account the user was shown, never silently to another.
+        if let expected, expected != recipient { throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:false),sent:false) }
+        let bound = recipient
         var instructions = try String(contentsOf:resources.appendingPathComponent(purpose.instructionsFile),encoding:.utf8)
         if purpose == .worksheet { instructions += "\n\n" + (worksheetScope ?? .questionOnly).instructions }
         let workspace = storage.appendingPathComponent("Workspace").path
@@ -906,6 +1023,9 @@ final class ChatGPTTutor {
         guard let thread = (response["thread"] as? [String:Any])?["id"] as? String else { throw Failure(message:"ChatGPT could not start the tutor conversation.") }
         defer { Task { @MainActor in _ = try? await self.request("thread/unsubscribe",["threadId":thread]) } }
         try Task.checkCancellation()
+        // The account is checked again after each wait: a question prepared for one account never goes to another, and no
+        // reply exists yet that a change could stop (Codex QA, 12 December 2026).
+        guard recipient == bound else { throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:false),sent:false) }
         let token = UUID()
         let outcome: Result<Reply,Error>
         do { outcome = .success(try await withTaskCancellationHandler {
@@ -919,7 +1039,12 @@ final class ChatGPTTutor {
                 activeReply?.progress = progress
                 activeReply?.tools = Set(tools.compactMap{$0["name"] as? String}); activeReply?.handler = toolHandler; activeReply?.delivered = toolDelivered
                 activeReply?.guidanceRefusal = guidanceRefusal
+                activeReply?.recipient = bound
                 Task { @MainActor in
+                    // The last look before the question leaves, in the same step as writing it (request writes at once).
+                    guard self.activeReply?.token == token else { return }
+                    guard self.recipient == bound else { self.stopReplyForAnotherRecipient(); return }
+                    self.activeReply?.dispatched = true
                     do {
                         let result = try await self.request("turn/start",["threadId":thread,"input":[["type":"text","text":prompt]],"environments":[],"sandboxPolicy":["type":"readOnly","networkAccess":false]])
                         let turn = (result["turn"] as? [String:Any])?["id"] as? String
@@ -945,7 +1070,9 @@ final class ChatGPTTutor {
         for task in reply.toolTasks.values { task.cancel() }
         activeReply = nil; reply.timeout.cancel(); reply.continuation.resume(with:result)
     }
-    func shutdown(message: String = "Not connected") {
+    /// `failed`: the connection broke (the runtime stopped, a write failed, a reply was unreadable), as opposed to quitting or
+    /// a policy: the panes then offer Retry, and the saved sign-in is used again.
+    func shutdown(message: String = "Not connected", failed: Bool = false) {
         generation = UUID(); startup = nil; loginTimeout?.cancel(); loginTimeout = nil
         let task = process; process = nil
         try? input?.close(); input = nil; output = nil
@@ -955,6 +1082,7 @@ final class ChatGPTTutor {
         toolWrites = [:]
         for waiter in toolWriteWaiters.values.flatMap({ $0 }) { waiter.resume() }
         toolWriteWaiters = [:]
+        connectionFailed = failed
         loginID = nil; loginURL = nil; account = nil; status = message; changed?()
     }
 }

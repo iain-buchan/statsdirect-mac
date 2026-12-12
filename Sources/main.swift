@@ -193,14 +193,15 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     var recentDocumentsMenu: NSMenu?
     lazy var chatGPTTutor: ChatGPTTutor = {
         let tutor = ChatGPTTutor.bundled()
-        tutor.changed = { [weak self] in
-            guard let self else { return }
-            for doc in self.documents where doc.kind == "learn" { self.learningSettings(doc) }
-            self.scriptAI.updateConnection()
-            self.worksheetAI?.updateControls()
-        }
+        tutor.changed = { [weak self] in self?.connectionChanged() }
         return tutor
     }()
+    /// Help › AI Options… and StatsDirect › Settings…: app-wide, with no document needed.
+    lazy var aiOptions = AIOptionsWindow(viewer: self)
+    /// The account that last received questions, so that another account gets fresh approval for documents.
+    var lastAIRecipient: String?
+    /// Which of Learning's saved messages went to which account (until host contract 2 moves this into the page).
+    lazy var learningHistory = AILearningHistory(file: learningFolder.appendingPathComponent("ai-recipients.json"))
     var learningLastDocumentID: String?
     // Native test hosts inject an isolated writable portfolio directory.
     var learningStorageOverride: URL?
@@ -336,6 +337,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         let app = menu("StatsDirect")
         add(app, "About StatsDirect", #selector(showAbout))
         app.addItem(.separator())
+        // The Mac's settings are Use my AI's for now: Settings… opens AI Options, as Help › AI Options… does.
+        add(app, "Settings…", #selector(openAIOptions), ",")
         add(app, "Automatically Check for Updates", #selector(toggleAutomaticUpdates))
         app.addItem(.separator())
         add(app, "Hide StatsDirect", #selector(NSApplication.hide(_:)), "h", target: NSApp)
@@ -414,6 +417,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         let help = menu("Help")
         add(help, "Learning", #selector(openLearning))
         add(help, "Learning Options…", #selector(openLearningOptions))
+        add(help, "AI Options…", #selector(openAIOptions))
         help.addItem(.separator())
         add(help, "Contents and Index…", #selector(helpLibrary), "?")
         add(help, "Method Selection…", #selector(methodSelectionHelp))

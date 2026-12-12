@@ -16,9 +16,11 @@ import Cocoa
     /// The paragraphs on account use, sharing and switching. As on Windows, they are hidden when the organisation turns online AI off.
     private(set) var paragraphs: [NSTextField] = []
 
-    static let accountUse = "StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons, practice, local analysis, R and help are available without signing in."
-    static let sharing = "Signing in shares nothing. Each Send shares your question and recent conversation in that pane with the provider and account shown on Send. Workbooks, scripts, reports and course material are shared only when you choose them and confirm. In Worksheet AI Assist each workbook needs its own confirmation, and the example workbook’s automatic approval covers only its own data. Learning also includes relevant learning options and course excerpts. Keep person-identifiable data out of questions and shared documents."
-    static let switching = "Conversations and learning records stay on this computer. When the account changes, earlier messages are not sent to the new account, and documents need your confirmation again."
+    /// The three paragraphs agreed with Windows on 12 December 2026, word for word and in Windows' order. Keyboard focus on Send shows
+    /// its words in a note (AIFocusNoteButton), so the sentence on hover and keyboard focus holds on the Mac too.
+    static let accountUse = "Sign in with your own account in your browser. No API key is needed. StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons, practice, local analysis, R and help are available without signing in."
+    static let sharing = "Signing in shares none of your work. To see which provider and account will receive your question, hover over Send or move keyboard focus to it. Send shares your question and usually recent messages from the same conversation. Learning also includes relevant learning options and course excerpts. You choose and confirm which documents to share. Worksheet AI automatically shares the unchanged public Example workbook, but asks before it first reads a report. After you switch accounts, confirm sharing again. Leave out information that could identify anyone."
+    static let switching = "Your conversations and learning record stay on this computer when you switch account or sign out. They are not sent to another account."
 
     init(viewer: Viewer) {
         self.viewer = viewer

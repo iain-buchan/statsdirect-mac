@@ -28,7 +28,7 @@ import WebKit
     let heading=NSTextField(labelWithString:"AI assistance · ChatGPT")
     let sourceLabel=NSTextField(labelWithString:"")
     let notice=NSTextField(wrappingLabelWithString:"")
-    let connection=NSButton(title:AIConnectionText.useMyAI,target:nil,action:nil)
+    let connection=AIFocusNoteButton(title:AIConnectionText.useMyAI,target:nil,action:nil)
     // The sharing labels are Windows' words (ScriptAIPane.cs), which name ChatGPT; they wrap to the pane's width.
     let shareScript=WorksheetAIWrappingCheckbox(checkboxWithTitle:ScriptAIPane.shareScriptTitle,target:nil,action:nil)
     let shareWorkbook=WorksheetAIWrappingCheckbox(checkboxWithTitle:"Share open workbook data with ChatGPT",target:nil,action:nil)
@@ -36,7 +36,7 @@ import WebKit
     let acknowledgement=WorksheetAIWrappingCheckbox(checkboxWithTitle:"I have checked the documents selected above contain no person identifiers. Remember this confirmation for those documents during this session.",target:nil,action:nil)
     static let shareScriptTitle="Share this script and its output with ChatGPT"
     static let shareReportTitle="Share this report and its displayed results with ChatGPT"
-    let sendButton=NSButton(title:"Send question only",target:nil,action:nil)
+    let sendButton=AIFocusNoteButton(title:"Send question only",target:nil,action:nil)
     let stopButton=NSButton(title:"Stop",target:nil,action:nil)
     let contextButton=NSButton(title:"Sharing for this session ▾",target:nil,action:nil)
     let contextPanel=NSStackView()
@@ -519,6 +519,89 @@ import WebKit
 /// The question box: Enter sends the question, as the ChatGPT prompt does and as the Windows pane has it (914d325b), and Shift+Enter
 /// adds a line, the convention the calculator's input already follows; Command-Return still sends through the window's key monitor.
 /// A send with the connection or sharing not ready does what pressing Send would: the pane's own notice.
+/// Use my AI: a Send button, or the control that opens AI Options, that shows its tooltip's words in a small note while it has
+/// keyboard focus, as Windows does (Windows Claude, 12 December 2026). macOS shows tooltips on hover only, and someone who works
+/// by keyboard and sees the screen should still know who receives the question. The note sits above everything in the window and
+/// inside it, takes no clicks and no focus, and is hidden from VoiceOver, which reads the same words from the button's help.
+final class AIFocusNoteButton: NSButton {
+    private let note = AIFocusNote()
+    private var hasFocus = false
+    /// The note while it is shown, for tests.
+    var shownFocusNote: NSView? { note.superview == nil ? nil : note }
+    override var toolTip: String? { didSet { refreshNote() } }
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { hasFocus = true; refreshNote() }
+        return became
+    }
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { hasFocus = false; refreshNote() }
+        return resigned
+    }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let window { NotificationCenter.default.removeObserver(self, name: nil, object: window) }
+        if newWindow == nil { hasFocus = false; note.removeFromSuperview() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didResizeNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: name, object: window)
+            }
+        }
+        refreshNote()
+    }
+    override func viewDidHide() { super.viewDidHide(); refreshNote() }
+    override func viewDidUnhide() { super.viewDidUnhide(); refreshNote() }
+    @objc private func windowChanged() { refreshNote() }
+
+    private func refreshNote() {
+        guard hasFocus, let window, window.isKeyWindow, let content = window.contentView, !isHiddenOrHasHiddenAncestor,
+              let words = toolTip, !words.isEmpty else { note.removeFromSuperview(); return }
+        note.label.stringValue = words
+        if note.superview !== content { note.removeFromSuperview(); content.addSubview(note, positioned: .above, relativeTo: nil) }
+        let margin: CGFloat = 8, gap: CGFloat = 4, padding = NSSize(width: 6, height: 3)
+        let widest = max(80, min(320, content.bounds.width - 2 * margin) - 2 * padding.width)
+        let text = note.label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: widest, height: 10_000)) ?? .zero
+        let size = NSSize(width: ceil(min(text.width, widest)) + 2 * padding.width, height: ceil(text.height) + 2 * padding.height)
+        note.label.frame = NSRect(x: padding.width, y: padding.height, width: size.width - 2 * padding.width, height: size.height - 2 * padding.height)
+        let anchor = convert(bounds, to: content)
+        let x = min(max(anchor.midX - size.width / 2, margin), max(margin, content.bounds.width - margin - size.width))
+        // Below the button where there is room, otherwise above it, and always inside the window.
+        let below = content.isFlipped ? anchor.maxY + gap : anchor.minY - gap - size.height
+        let above = content.isFlipped ? anchor.minY - gap - size.height : anchor.maxY + gap
+        let roomBelow = content.isFlipped ? below + size.height <= content.bounds.height - margin : below >= margin
+        let y = min(max(roomBelow ? below : above, margin), max(margin, content.bounds.height - margin - size.height))
+        note.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
+    }
+}
+
+/// The note itself: a tooltip-like box that follows light and dark appearance.
+private final class AIFocusNote: NSView {
+    let label = NSTextField(wrappingLabelWithString: "")
+    init() {
+        super.init(frame: .zero)
+        identifier = NSUserInterfaceItemIdentifier("ai-focus-note")
+        wantsLayer = true
+        layer?.cornerRadius = 4
+        layer?.borderWidth = 1
+        label.font = .toolTipsFont(ofSize: 0)
+        label.textColor = .labelColor
+        label.setAccessibilityElement(false)
+        setAccessibilityElement(false)
+        addSubview(label)
+    }
+    required init?(coder: NSCoder) { nil }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.borderColor = NSColor.separatorColor.cgColor
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 final class AIComposerInput: NSTextView {
     var send: (() -> Void)?
     override func keyDown(with event: NSEvent) {

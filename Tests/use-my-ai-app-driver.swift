@@ -109,6 +109,11 @@ import WebKit
                       item.title + " opens AI Options without a document: signed out, Sign in to ChatGPT…, and no browser")
             v.aiOptions.window.performClose(nil)
         }
+        try check(v.aiOptions.paragraphs.map(\.stringValue) == [
+            "Sign in with your own account in your browser. No API key is needed. StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons, practice, local analysis, R and help are available without signing in.",
+            "Signing in shares none of your work. To see which provider and account will receive your question, hover over Send or move keyboard focus to it. Send shares your question and usually recent messages from the same conversation. Learning also includes relevant learning options and course excerpts. You choose and confirm which documents to share. Worksheet AI automatically shares the unchanged public Example workbook, but asks before it first reads a report. After you switch accounts, confirm sharing again. Leave out information that could identify anyone.",
+            "Your conversations and learning record stay on this computer when you switch account or sign out. They are not sent to another account."],
+                  "AI Options gives the three paragraphs agreed with Windows, word for word and in Windows' order")
         let providerLabel: NSTextField? = control("ai-options-provider-label", in: v.aiOptions.window.contentView ?? NSView())
         try check(providerLabel?.stringValue == "AI provider:" && v.aiOptions.providerPopup.titleOfSelectedItem == "ChatGPT, from OpenAI",
                   "AI Options names the provider and its company as Windows does: AI provider: ChatGPT, from OpenAI")
@@ -180,6 +185,37 @@ import WebKit
         try check(scriptWords(a), "Script AI: the provider's name beside Send; hover, focus and VoiceOver name the account and workspace")
         v.window.setContentSize(NSSize(width: 860, height: 640)); v.window.contentView?.layoutSubtreeIfNeeded()
         try check(scriptWords(a) && fits(ai.connection), "in a narrow window Script AI keeps the provider's name whole and the same words")
+        // Keyboard focus on Send, or on the control that opens AI Options, shows the hover words in a note, as on Windows: inside
+        // the window at its smallest, never taking focus, and hidden from VoiceOver, which reads the button's help. None shows while
+        // the keyboard is in the question box. With Full Keyboard Access off for this account AppKit will not move focus to a button,
+        // so the button's own focus change is then driven directly.
+        func keyboardFocus(_ button: AIFocusNoteButton) { if !v.window.makeFirstResponder(button) { _ = button.becomeFirstResponder() } }
+        func keyboardLeaves(_ button: AIFocusNoteButton, to view: NSView) {
+            if v.window.firstResponder !== button { _ = button.resignFirstResponder() }
+            v.window.makeFirstResponder(view)
+        }
+        func focusNoteShown(_ button: AIFocusNoteButton) -> Bool {
+            guard let note = button.shownFocusNote, let content = v.window.contentView, let label = note.subviews.first as? NSTextField else { return false }
+            return label.stringValue == button.toolTip && content.bounds.insetBy(dx: -0.5, dy: -0.5).contains(note.frame)
+                && !note.isAccessibilityElement() && !label.isAccessibilityElement() && !note.acceptsFirstResponder && !note.canBecomeKeyView
+        }
+        func focusNotes(_ what: String, _ buttons: [(AIFocusNoteButton, String)], input: NSView) async throws {
+            for size in [v.window.minSize, NSSize(width: 1200, height: 850)] {
+                v.window.setFrame(NSRect(origin: v.window.frame.origin, size: size), display: true)
+                v.window.contentView?.layoutSubtreeIfNeeded()
+                v.window.makeKeyAndOrderFront(nil)
+                try await wait("the main window did not take the keyboard") { v.window.isKeyWindow }
+                v.window.makeFirstResponder(input)
+                try check(buttons.allSatisfy { $0.0.shownFocusNote == nil }, what + ": no note while the keyboard is in the question box")
+                for (button, name) in buttons {
+                    keyboardFocus(button)
+                    try check(focusNoteShown(button), "\(what) at \(Int(size.width)) × \(Int(size.height)): keyboard focus on \(name) shows its hover words in a note inside the window, not read twice by VoiceOver")
+                    keyboardLeaves(button, to: input)
+                    try check(button.shownFocusNote == nil, "\(what): the note goes when the keyboard leaves \(name)")
+                }
+            }
+        }
+        try await focusNotes("Script AI", [(ai.sendButton, "Send"), (ai.connection, "the control that opens AI Options")], input: ai.input)
         v.window.setContentSize(NSSize(width: 1200, height: 850)); v.window.contentView?.layoutSubtreeIfNeeded()
         ai.input.string = "SCRIPT_QUESTION_TO_A"; ai.send()
         try await wait("Script AI's question was not answered") {
@@ -301,6 +337,10 @@ import WebKit
         v.window.makeFirstResponder(pane.input)
         try check(pane.isFocused, "AI Assist has the keyboard in the main window before AI Options opens")
         try await commandWClosesOnlyAIOptions("with AI Assist open and focused")
+        guard let assistConnection = connection as? AIFocusNoteButton else {
+            throw NSError(domain: "UseMyAI", code: 3, userInfo: [NSLocalizedDescriptionKey: "AI Assist's connection control shows no focus note"])
+        }
+        try await focusNotes("AI Assist", [(pane.sendButton, "Send"), (assistConnection, "the control that opens AI Options")], input: pane.input)
         func assistWords(_ who: String?) -> Bool {
             let connected = who.map { "Connected to ChatGPT as \($0)." } ?? "Connected to ChatGPT. Account details unavailable."
             let send = who.map { "Send to ChatGPT as \($0)." } ?? "Send to ChatGPT. Account details unavailable."

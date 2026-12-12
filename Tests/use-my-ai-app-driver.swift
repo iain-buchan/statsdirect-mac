@@ -268,12 +268,36 @@ import WebKit
           ...[10,20,30].map((n,i)=>({col:0,row:i+1,text:String(n),kind:'number'})),
           ...[8,17,25].map((n,i)=>({col:1,row:i+1,text:String(n),kind:'number'}))]}]});return true;
         """, arguments: [:], in: nil, contentWorld: .page)
+        // ⌘W while AI Options has the keyboard closes AI Options and nothing behind it (Codex QA, 12 December 2026: it closed
+        // the workbook, or AI Assist, instead). Checked here beside the workbook, and below with AI Assist open and focused.
+        func commandWClosesOnlyAIOptions(_ setting: String) async throws {
+            let documents = v.documents.map { ObjectIdentifier($0) }
+            let scriptShown = ai.visible, assistShown = v.worksheetAI?.visible == true
+            v.openAIOptions()
+            try await wait("AI Options did not take the keyboard " + setting) {
+                NSApp.keyWindow === v.aiOptions.window && !v.chatGPTTutor.isCheckingAccount
+            }
+            guard let commandW = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.aiOptions.window.windowNumber,
+                                                  context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13) else {
+                throw NSError(domain: "UseMyAI", code: 3, userInfo: [NSLocalizedDescriptionKey: "⌘W could not be made"])
+            }
+            _ = NSApp.mainMenu?.performKeyEquivalent(with: commandW)
+            try await wait("⌘W did not close AI Options " + setting) { !v.aiOptions.window.isVisible }
+            try check(v.documents.map { ObjectIdentifier($0) } == documents && ai.visible == scriptShown
+                      && (v.worksheetAI?.visible == true) == assistShown,
+                      "⌘W in AI Options closes only AI Options " + setting + ": the documents and panes behind it stay")
+        }
+        try await commandWClosesOnlyAIOptions("beside the workbook")
         v.openWorksheetAI(workbook)
         guard let pane = v.worksheetAI else { throw NSError(domain: "UseMyAI", code: 3, userInfo: [NSLocalizedDescriptionKey: "AI Assist did not open"]) }
         try await wait("AI Assist did not open on the workbook") { pane.visible && pane.workbookID == workbook.id && !v.chatGPTTutor.isCheckingAccount }
         guard let connection: NSButton = control("worksheet-ai-connection", in: pane.view) else {
             throw NSError(domain: "UseMyAI", code: 3, userInfo: [NSLocalizedDescriptionKey: "AI Assist's provider control is missing"])
         }
+        v.window.makeFirstResponder(pane.input)
+        try check(pane.isFocused, "AI Assist has the keyboard in the main window before AI Options opens")
+        try await commandWClosesOnlyAIOptions("with AI Assist open and focused")
         func assistWords(_ who: String?) -> Bool {
             let connected = who.map { "Connected to ChatGPT as \($0)." } ?? "Connected to ChatGPT. Account details unavailable."
             let send = who.map { "Send to ChatGPT as \($0)." } ?? "Send to ChatGPT. Account details unavailable."
@@ -432,10 +456,22 @@ import WebKit
                   && !ai.connection.isEnabled && !ai.sendButton.isEnabled && connection.title == AIConnectionText.disabled,
                   "restricted by policy: Script AI and AI Assist say so and offer no connection or Send")
         v.openAIOptions()
-        try check(v.aiOptions.status.stringValue == AIConnectionText.disabled && v.aiOptions.detail.stringValue == AIConnectionText.disabledHelp,
-                  "AI Options says that online AI is restricted")
-        v.aiOptions.window.performClose(nil)
+        let policyOptions = v.aiOptions
+        try check(policyOptions.status.stringValue == "Not connected" && policyOptions.detail.stringValue == AIConnectionText.disabledHelp
+                  && policyOptions.paragraphs.count == 3 && policyOptions.paragraphs.allSatisfy { $0.isHidden } && policyOptions.primary.isHidden
+                  && policyOptions.secondary.isHidden && policyOptions.message.isHidden && policyOptions.done.title == "Close" && !policyOptions.providerPopup.isEnabled,
+                  "AI Options, as on Windows: the provider, Not connected, the restriction and Close, with no paragraphs on sharing")
+        policyOptions.window.performClose(nil)
         UserDefaults.standard.set(false, forKey: "DisableOnlineTutor")
+        v.openAIOptions()
+        policyOptions.window.contentView?.layoutSubtreeIfNeeded()
+        let column = policyOptions.paragraphs.first?.superview?.frame.width ?? 0
+        try check(policyOptions.done.title == "Done" && column > 0 && policyOptions.paragraphs.allSatisfy { paragraph in
+                      guard !paragraph.isHiddenOrHasHiddenAncestor, let cell = paragraph.cell else { return false }
+                      let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: paragraph.frame.width, height: 10_000)).height
+                      return abs(paragraph.frame.width - column) <= 5 && paragraph.frame.height + 1 >= needed
+                  }, "with online AI allowed again, AI Options shows its three paragraphs again, each whole at the window's width")
+        policyOptions.window.performClose(nil)
         try check(browser.count == 2, "the sign-in page opened only when Sign in and Switch Account… were chosen")
         v.chatGPTTutor.shutdown()
         try? manager.removeItem(at: base)

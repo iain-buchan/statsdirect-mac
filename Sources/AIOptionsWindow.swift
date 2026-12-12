@@ -13,6 +13,8 @@ import Cocoa
     let primary = NSButton(title: "", target: nil, action: nil)
     let secondary = NSButton(title: "", target: nil, action: nil)
     let done = NSButton(title: "Done", target: nil, action: nil)
+    /// The paragraphs on account use, sharing and switching. As on Windows, they are hidden when the organisation turns online AI off.
+    private(set) var paragraphs: [NSTextField] = []
 
     static let accountUse = "StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons, practice, local analysis, R and help are available without signing in."
     static let sharing = "Signing in shares nothing. Each Send shares your question and recent conversation in that pane with the provider and account shown on Send. Workbooks, scripts, reports and course material are shared only when you choose them and confirm. In Worksheet AI Assist each workbook needs its own confirmation, and the example workbook’s automatic approval covers only its own data. Learning also includes relevant learning options and course excerpts. Keep person-identifiable data out of questions and shared documents."
@@ -68,6 +70,7 @@ import Cocoa
             note.textColor = .secondaryLabelColor
             notes.append(note)
         }
+        paragraphs = notes
         let bottom = NSStackView(views: [NSView(), done])
         bottom.distribution = .fill
 
@@ -124,8 +127,11 @@ import Cocoa
         primary.isEnabled = true; secondary.isEnabled = true
         switch snapshot.state {
         case .disabled:
-            status.stringValue = AIConnectionText.disabled
+            // As on Windows: the provider, the account and the restriction, with one Close button. "AI restricted by policy" is
+            // what the panes' buttons say.
+            status.stringValue = "Not connected"
             detail.stringValue = AIConnectionText.disabledHelp
+            message.stringValue = ""
             primary.isHidden = true
         case .signedOut:
             status.stringValue = "Not signed in"
@@ -172,6 +178,8 @@ import Cocoa
         }
         detail.isHidden = detail.stringValue.isEmpty
         message.isHidden = message.stringValue.isEmpty
+        for paragraph in paragraphs { paragraph.isHidden = snapshot.state == .disabled }
+        done.title = snapshot.state == .disabled ? "Close" : "Done"
         status.setAccessibilityValue(status.stringValue)
         for button in [primary, secondary] {
             button.setAccessibilityHelp(button.toolTip)

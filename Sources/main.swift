@@ -456,7 +456,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
         if isReportFindItem(menuItem) { return findableReport != nil }
         if menuItem.action == #selector(editCommand(_:)) { return calculatorPane.isFocused || helpPane.isFocused || scriptAI.isFocused || active != nil }
-        if menuItem.action == #selector(closeTab), calculatorPane.isFocused || helpPane.isFocused || scriptAI.isFocused { return true }
+        if menuItem.action == #selector(closeTab), calculatorPane.isFocused || helpPane.isFocused || scriptAI.isFocused
+            || (NSApp.keyWindow != nil && NSApp.keyWindow !== window) { return true }
         if menuItem.action == #selector(back) { return helpPane.web.canGoBack }
         if menuItem.action == #selector(forward) { return helpPane.web.canGoForward }
         if [#selector(exportReportHTML), #selector(exportReportPDF), #selector(exportReportDOCX)].contains(menuItem.action) { return active?.kind == "report" && active?.fileBusy == false && active?.web.isLoading == false }
@@ -711,6 +712,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         // closes before a pane that keeps focus in the main window behind it.
         if helpPane.isFocused, NSApp.keyWindow !== window { helpPane.closeFocused(); return }
         if calculatorPane.isFocused, NSApp.keyWindow !== window { calculatorPane.hide(); return }
+        // Any other window that has the keyboard, AI Options for one, closes as its close button would. Script AI and AI Assist
+        // count as focused by the main window's focus alone, so this comes before them: ⌘W in AI Options closed the workbook or
+        // AI Assist behind it (Codex QA, 12 December 2026). A sheet has no close button, so ⌘W there only beeps.
+        if let key = NSApp.keyWindow, key !== window { key.performClose(nil); return }
         if scriptAI.isFocused { scriptAI.hide(); return }
         if worksheetAI?.isFocused == true { worksheetAI?.hide(); return }
         if calculatorPane.isFocused { calculatorPane.hide(); return }

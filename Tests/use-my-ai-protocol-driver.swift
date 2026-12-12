@@ -228,6 +228,60 @@ import Foundation
                   "the account is checked again just before sending: another recipient sends nothing (recipientChanged, not sent)")
         }
 
+        // Partial identity (Codex QA with Windows, 12 December 2026). With one of the two ids absent, the recipient stands only
+        // while everything the service reports stays the same: the same email does not show that it is the same recipient.
+        func partial(_ from: String, _ to: String, _ what: String, sameEmail: Bool = true) async throws {
+            try signedIn(from); try await tutor.refreshAccount()
+            let first = tutor.recipient
+            try await tutor.refreshAccount()
+            check(first != nil && tutor.recipient == first, "\(what): checking the unchanged account again keeps its recipient")
+            try signedIn(to); try await tutor.refreshAccount()
+            let turnsBefore = calls("turn/start"), marker = "PRIVATE_QUESTION_BOUND_TO_" + from.uppercased()
+            check(tutor.snapshot().state == .connected && tutor.recipient != nil && tutor.recipient != first,
+                  "\(what): the second account is another recipient" + (sameEmail ? " although the email is the same" : ""))
+            do {
+                _ = try await tutor.converse(context: "", messages: [["role": "user", "text": marker]], recipient: first)
+                check(false, "\(what): a question bound to the first account was sent to the second")
+            } catch let changed as AIRecipientChanged {
+                check(!changed.sent && calls("turn/start") == turnsBefore && !lines(log).contains { "\($0)".contains(marker) },
+                      "\(what): a question bound to the first account is not sent to the second (recipientChanged, not sent)")
+            }
+        }
+        try await partial("w1", "w2", "the workspace's id changes and the user's id is absent")
+        try await partial("u1", "u2", "the user's id changes and the workspace's id is absent")
+        try await partial("n1", "n2", "the email changes and neither id is given", sameEmail: false)
+        try await partial("a", "a-unrouted", "the workspace's id stops being reported")
+        try await partial("a-unrouted", "a", "the workspace's id starts being reported")
+        // An outage does not change who the account is: Retry with the same report keeps the recipient.
+        try signedIn("w1"); try await tutor.refreshAccount()
+        let partialBeforeOutage = tutor.recipient
+        try write(["accountRead": "offline"], to: control)
+        do { try await tutor.refreshAccount() } catch {}
+        try write(["accountRead": "ok"], to: control)
+        try await tutor.refreshAccount()
+        check(partialBeforeOutage != nil && tutor.recipient == partialBeforeOutage,
+              "with partial identity, Retry after an outage with the same report keeps the recipient")
+        // A reply in progress stops when the workspace's id changes with the user's id absent.
+        do {
+            _ = try await tutor.converse(context: "", messages: [["role": "user", "text": "SWITCH_DURING_REPLY w2"]], recipient: tutor.recipient)
+            check(false, "a reply continued after the workspace's id changed")
+        } catch let changed as AIRecipientChanged {
+            check(changed.sent && tutor.recipient != partialBeforeOutage, "with partial identity, a reply stops when a known id changes during it")
+        }
+        // Signing out and in again, or a new start, gives a new recipient for an account without both ids.
+        try signedIn("w1"); try await tutor.refreshAccount()
+        let w1Again = tutor.recipient
+        try FileManager.default.removeItem(at: auth); try await tutor.refreshAccount()
+        check(tutor.snapshot().state == .signedOut, "the partial account signs out")
+        try signedIn("w1"); try await tutor.refreshAccount()
+        check(w1Again != nil && tutor.recipient != nil && tutor.recipient != w1Again,
+              "with partial identity, a sign-out ends the recipient: the next sign-in is a new one even with the same report")
+        let restarted = ChatGPTTutor(executable: mockServer, storage: home, resources: resources)
+        try await restarted.refreshAccount()
+        check(restarted.recipient != nil && restarted.recipient != tutor.recipient,
+              "with partial identity, a new start is a new recipient, as for an account the service does not identify")
+        restarted.shutdown()
+
         // During a reply another account signs in: the reply stops, and what arrives for the earlier account is dropped.
         try signedIn("a"); try await tutor.refreshAccount()
         var shown: [String] = []

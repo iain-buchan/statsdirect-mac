@@ -19,6 +19,17 @@ ACCOUNTS = {
     'b': {'email': 'researcher-b@example.invalid', 'userId': 'user-synthetic-b', 'workspace': 'workspace-synthetic-b', 'workspaceName': None},
     # An account the service does not identify: no email and no ids.
     'anonymous': {'email': None, 'userId': None, 'workspace': None, 'workspaceName': None},
+    # Partial identity (Codex QA with Windows, 12 December 2026): the same email throughout, and only one of the ids.
+    # With the user's id absent, the workspace's id changes (w1 to w2); with the workspace absent, the user's id changes.
+    'w1': {'email': 'researcher-p@example.invalid', 'userId': None, 'workspace': 'workspace-synthetic-p1', 'workspaceName': None},
+    'w2': {'email': 'researcher-p@example.invalid', 'userId': None, 'workspace': 'workspace-synthetic-p2', 'workspaceName': None},
+    'u1': {'email': 'researcher-p@example.invalid', 'userId': 'user-synthetic-p1', 'workspace': None, 'workspaceName': None},
+    'u2': {'email': 'researcher-p@example.invalid', 'userId': 'user-synthetic-p2', 'workspace': None, 'workspaceName': None},
+    # Account a as before, but the workspace's id is no longer reported: a known part of the identity went.
+    'a-unrouted': {'email': 'researcher-a@example.invalid', 'userId': 'user-synthetic-a', 'workspace': None, 'workspaceName': 'Example Lab'},
+    # No ids at all, two emails.
+    'n1': {'email': 'researcher-n@example.invalid', 'userId': None, 'workspace': None, 'workspaceName': None},
+    'n2': {'email': 'researcher-o@example.invalid', 'userId': None, 'workspace': None, 'workspaceName': None},
 }
 REFUSED = {'code': -32603, 'message': 'Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.'}
 RELOGIN = {'code': -32600, 'message': 'Sign in again.', 'data': {'action': 'relogin'}}

@@ -582,8 +582,13 @@ final class ChatGPTTutor {
     private(set) var connectionFailed = false
     /// The last check found the saved sign-in refused (expired or revoked). Cleared by a sign-in or a sign-out.
     private(set) var signInEnded = false
-    /// The recipient of a connection whose account the service does not identify: renewed for each connection.
+    /// The recipient of a connection whose account the service does not identify by both of its ids: renewed for each
+    /// connection, at each start, and whenever anything the service reports about the account changes (`unidentifiedEvidence`).
     private var unidentifiedRecipient = AIRecipient.unidentified(provider:"chatgpt")
+    /// Everything the service reported (ids present, email, plan, workspace) when `unidentifiedRecipient` was issued. A
+    /// change in any of it, an id appearing, changing or going, retires the key: with only part of the identity, a display
+    /// label alone cannot show that the recipient is the same (Codex QA, 12 December 2026). Kept through an outage.
+    private var unidentifiedEvidence: Account?
     private lazy var connectionStore = AIConnectionStore(folder:storage.deletingLastPathComponent().appendingPathComponent("AI Connection"))
     private lazy var recipientSecret = connectionStore.secret()
     /// Counts the changes of recipient seen while running, so a pane can tell that the destination moved.
@@ -857,7 +862,7 @@ final class ChatGPTTutor {
         } catch let failure as Failure where failure.refusedSignIn {
             // Signed out: the saved sign-in can no longer be used, so the panes offer sign-in, not Retry.
             connectionFailed = false; signInEnded = true
-            account = nil; status = Self.signInEnded
+            account = nil; retireUnidentifiedRecipient(); status = Self.signInEnded
             connectionStore.setCheckedSignIn(provider.id,false)
             if before != nil { recipientChanged() }
             return
@@ -877,15 +882,25 @@ final class ChatGPTTutor {
             func text(_ value: Any?) -> String { value as? String ?? "" }
             // The paths of 0.177.1 (agreed with Windows): result.userId and result.workspaceRouting.chatgptAccountId at the
             // top level; the email, plan and workspace name under result.account.
-            account = Account(email:text(value["email"]),plan:text(value["planType"]),userID:text(response["userId"]),
-                              accountID:text(routing?["chatgptAccountId"]),workspace:text(value["workspaceName"]))
+            let reported = Account(email:text(value["email"]),plan:text(value["planType"]),userID:text(response["userId"]),
+                                   accountID:text(routing?["chatgptAccountId"]),workspace:text(value["workspaceName"]))
+            if AIRecipient.key(provider:provider.id,userID:reported.userID,accountID:reported.accountID,secret:recipientSecret) == nil,
+               reported != unidentifiedEvidence {
+                retireUnidentifiedRecipient(); unidentifiedEvidence = reported
+            }
+            account = reported
             status = "Connected to ChatGPT"; signInEnded = false
             connectionStore.setCheckedSignIn(provider.id,true)
         } else {
-            account = nil; if loginID == nil { status = "Not connected" }
+            account = nil; retireUnidentifiedRecipient(); if loginID == nil { status = "Not connected" }
             connectionStore.setCheckedSignIn(provider.id,false)
         }
         if let before, before != recipient { recipientChanged() }
+    }
+    /// A connection without both ids ended, or what identifies it changed: the next one is a new recipient, so nothing that
+    /// went to this one (conversations, Learning history, document approvals) goes with it.
+    private func retireUnidentifiedRecipient() {
+        unidentifiedRecipient = AIRecipient.unidentified(provider:provider.id); unidentifiedEvidence = nil
     }
     /// The account or workspace that would receive questions is not the one before: a reply still going to the old one is
     /// stopped, and its late events are dropped (its recipient no longer matches).
@@ -931,7 +946,7 @@ final class ChatGPTTutor {
         try await ensureStarted(); await cancelSignIn(); cancelReply()
         _ = try await request("account/logout")
         let before = recipient
-        account = nil; unidentifiedRecipient = AIRecipient.unidentified(provider:provider.id); connectionFailed = false; signInEnded = false
+        account = nil; retireUnidentifiedRecipient(); connectionFailed = false; signInEnded = false
         connectionStore.setCheckedSignIn(provider.id,false); status = "Signed out of ChatGPT"
         if before != nil { recipientRevision += 1 }
         changed?()
@@ -941,7 +956,7 @@ final class ChatGPTTutor {
             guard params["loginId"] as? String == loginID, loginID != nil else { return }
             loginID = nil; loginURL = nil; loginTimeout?.cancel(); loginTimeout = nil
             if params["success"] as? Bool == true {
-                unidentifiedRecipient = AIRecipient.unidentified(provider:provider.id)
+                retireUnidentifiedRecipient()
                 Task { @MainActor in do { try await self.refreshAccount() } catch { self.status = error.localizedDescription; self.changed?() } }
             } else { status = "ChatGPT sign-in was not completed. Please try again."; changed?() }
             return

@@ -341,7 +341,50 @@ import WebKit
         }
         try check(sent().last == ["AFTER_OUTAGE_TO_B"], "Retry with another account starts afresh: it receives none of the earlier conversation")
 
-        // 9. The policy: every surface says AI is restricted, and offers no connection or Send.
+        // 9. Partial identity (Codex QA with Windows, 12 December 2026): the same email throughout and only one of the ids.
+        // A saved Learning turn and a document approval given to the first account do not go to the second.
+        try await signedInElsewhere("w1")
+        let toW1 = try await askLearning("LEARNING_QUESTION_TO_W1", reply: "Reply from account w1.")
+        try check(has(toW1, "LEARNING_QUESTION_TO_W1") && !has(toW1, "_TO_A") && !has(toW1, "_TO_B") && !has(toW1, "account b."),
+                  "with partial identity Learning sends the account none of the conversation that went to others")
+        try await signedInElsewhere("w2")
+        let toW2 = try await askLearning("LEARNING_QUESTION_TO_W2", reply: "Reply from account w2.")
+        try check(has(toW2, "LEARNING_QUESTION_TO_W2") && !has(toW2, "_TO_W1") && !has(toW2, "account w1."),
+                  "the workspace's id changes with the user's id absent and the same email: Learning sends none of the saved turn")
+        v.tabs.selectTabViewItem(workbook.item)
+        try await signedInElsewhere("u1")
+        try await wait("AI Assist did not return to the private workbook") { pane.workbookID == workbook.id && pane.visible }
+        let p = "researcher-p@example.invalid", lineP = "Messages above stay on this computer. They are not sent to ChatGPT as \(p)."
+        func linesP() async -> Int { (await transcript(pane.transcript.web)).components(separatedBy: lineP).count - 1 }
+        openSharing()
+        if pane.share.state == .off { pane.share.performClick(nil) }
+        if pane.confirm.state == .off { pane.confirm.performClick(nil) }
+        try check(assistWords(p) && pane.share.state == .on && pane.confirm.state == .on, "the private workbook is approved for the account u1")
+        pane.input.string = "WORKSHEET_QUESTION_TO_U1"; before = sent().count; pane.send()
+        try await wait("AI Assist's question to u1 was not answered") {
+            let shown = await transcript(pane.transcript.web); return !pane.isBusy && sent().count == before + 1 && shown.contains("Reply from account u1.")
+        }
+        let linesBeforeU2 = await linesP()
+        pane.input.string = "ASSIST_DRAFT_KEPT_FOR_U2"
+        try await signedInElsewhere("u2")
+        try await wait("the line did not appear when the user's id changed") { await linesP() == linesBeforeU2 + 1 }
+        try check(pane.confirm.state == .off && pane.input.string == "ASSIST_DRAFT_KEPT_FOR_U2" && assistWords(p),
+                  "the user's id changes with the workspace's id absent and the same email: the approval is withdrawn and the draft kept")
+        before = sent().count; pane.send()
+        try check(!pane.sendButton.isEnabled && sent().count == before && pane.input.string == "ASSIST_DRAFT_KEPT_FOR_U2",
+                  "until the second account is approved, Send is unavailable and nothing is sent")
+        openSharing()
+        if pane.confirm.state == .off { pane.confirm.performClick(nil) }
+        try await wait("AI Assist did not offer Send after the approval was given again") { pane.sendButton.isEnabled }
+        before = sent().count; pane.send()
+        try await wait("AI Assist's question to u2 was not answered") {
+            let shown = await transcript(pane.transcript.web); return !pane.isBusy && sent().count == before + 1 && shown.contains("Reply from account u2.")
+        }
+        let toU2 = sent().last ?? []
+        try check(has(toU2, "ASSIST_DRAFT_KEPT_FOR_U2") && !has(toU2, "_TO_U1") && !has(toU2, "account u1."),
+                  "AI Assist sends the second account none of the conversation with the first")
+
+        // 10. The policy: every surface says AI is restricted, and offers no connection or Send.
         UserDefaults.standard.set(true, forKey: "DisableOnlineTutor"); v.connectionChanged()
         try check(ai.connection.title == AIConnectionText.disabled && ai.connection.toolTip == AIConnectionText.disabledHelp
                   && !ai.connection.isEnabled && !ai.sendButton.isEnabled && connection.title == AIConnectionText.disabled,

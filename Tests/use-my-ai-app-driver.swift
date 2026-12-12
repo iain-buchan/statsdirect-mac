@@ -186,6 +186,18 @@ import WebKit
         // 5. Switch Account… with a draft and a sharing approval: a2 has the same email in another workspace.
         ai.shareScript.performClick(nil); ai.acknowledgement.performClick(nil)
         try check(v.aiSharing.accepted, "the script is approved for sharing with the first account")
+        // Windows' sharing words name ChatGPT; in a narrow window the check boxes wrap inside the pane rather than being cut off.
+        if ai.shareScript.isHiddenOrHasHiddenAncestor { ai.contextButton.performClick(nil) }
+        func whole(_ box: NSButton) -> Bool {
+            guard !box.isHiddenOrHasHiddenAncestor, let cell = box.cell else { return false }
+            let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: box.frame.width, height: 10_000))
+            return box.frame.height + 1 >= needed.height && box.convert(box.bounds, to: ai.view).maxX <= ai.view.bounds.maxX + 0.5
+        }
+        for size in [NSSize(width: 860, height: 640), NSSize(width: 1200, height: 850)] {
+            v.window.setContentSize(size); v.window.contentView?.layoutSubtreeIfNeeded(); v.window.contentView?.layoutSubtreeIfNeeded()
+            try check(ai.shareScript.title == ScriptAIPane.shareScriptTitle && whole(ai.shareScript) && whole(ai.acknowledgement),
+                      "at \(Int(size.width)) points Script AI's sharing words, Windows' own, are shown whole")
+        }
         ai.input.string = "DRAFT_KEPT_ACROSS_THE_SWITCH"
         try write(["loginAs": "a2"], "control.json")
         ai.connection.performClick(nil)

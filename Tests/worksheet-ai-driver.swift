@@ -3660,7 +3660,7 @@ extension WorksheetAIHarness {
         let publicTitle = "Sharing the public Example workbook"
         let warning = "worksheet-ai-sharing-warning"
         try check(example.isDistributedExample && pane.share.state == .on && pane.confirm.state == .on
-                  && pane.share.title == "Share open workbook data (test.xlsx)" && pane.sendButton.title == "Send"
+                  && pane.share.title == "Share open workbook data (test.xlsx) with ChatGPT" && pane.sendButton.title == "Send"
                   && pane.sharingButton.title == publicTitle && !shown(warning) && label("worksheet-ai-notice").isEmpty,
                   "the verified example starts shared with the public workbook wording in the sharing control")
         pane.sharingButton.performClick(nil)
@@ -4424,7 +4424,7 @@ extension WorksheetAIHarness {
             let wrapped = pane.confirm.intrinsicContentSize.height
             pane.confirm.availableTitleWidth = width
             try check(pane.confirm.title == "This workbook contains no information that identifies people."
-                      && wrapped >= 2 * oneLine - 4 && pane.share.title == "Share open workbook data (" + tag + "_BOOK)",
+                      && wrapped >= 2 * oneLine - 4 && pane.share.title == "Share open workbook data (" + tag + "_BOOK) with ChatGPT",
                       "the sharing check boxes explain confirmation, name the workbook, and wrap in a narrow pane (one line \(oneLine), wrapped \(wrapped))")
             pane.questionOnly.performClick(nil)
             try check(pane.sharingButton.title == "Question only", "Send only the current question can be ticked during a chat")

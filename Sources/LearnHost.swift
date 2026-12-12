@@ -118,7 +118,8 @@ extension Viewer {
         case "example", "r":
             if let id = body["lesson"] as? String, let lesson = (learningLessons + providerLessons).first(where:{$0["id"] as? String == id}) { openLearningExample(lesson,inR:action == "r") }
         case "copyCode":
-            if let code=body["code"] as? String, code.utf8.count<=100_000 { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(code,forType:.string) }
+            // The shared page counts 100,000 UTF-16 units (host contract 2); the host must not refuse less.
+            if let code=body["code"] as? String, code.utf16.count<=100_000 { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(code,forType:.string) }
         case "openRCode":
             guard body["generation"] as? String == doc.learningBridgeGeneration,
                   let messageID=body["messageID"] as? String, let blockIndex=body["blockIndex"] as? Int,

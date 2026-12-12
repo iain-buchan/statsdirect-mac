@@ -3,6 +3,9 @@ import WebKit
 
 @MainActor private final class ScriptAIControlsStack: NSStackView {
     override var isFlipped: Bool { true }
+    /// Told the width after each layout, so the sharing check boxes can wrap to it.
+    var onLayout: ((CGFloat) -> Void)?
+    override func layout() { super.layout(); onLayout?(bounds.width) }
 }
 
 @MainActor final class ScriptAIPane: NSObject {
@@ -26,10 +29,13 @@ import WebKit
     let sourceLabel=NSTextField(labelWithString:"")
     let notice=NSTextField(wrappingLabelWithString:"")
     let connection=NSButton(title:AIConnectionText.useMyAI,target:nil,action:nil)
-    let shareScript=NSButton(checkboxWithTitle:"Share this script and its R output",target:nil,action:nil)
-    let shareWorkbook=NSButton(checkboxWithTitle:"Share workbook data",target:nil,action:nil)
+    // The sharing labels are Windows' words (ScriptAIPane.cs), which name ChatGPT; they wrap to the pane's width.
+    let shareScript=WorksheetAIWrappingCheckbox(checkboxWithTitle:ScriptAIPane.shareScriptTitle,target:nil,action:nil)
+    let shareWorkbook=WorksheetAIWrappingCheckbox(checkboxWithTitle:"Share open workbook data with ChatGPT",target:nil,action:nil)
     let workbookPicker=NSPopUpButton()
-    let acknowledgement=NSButton(checkboxWithTitle:"I have checked the selected content contains no person identifiers.",target:nil,action:nil)
+    let acknowledgement=WorksheetAIWrappingCheckbox(checkboxWithTitle:"I have checked the documents selected above contain no person identifiers. Remember this confirmation for those documents during this session.",target:nil,action:nil)
+    static let shareScriptTitle="Share this script and its output with ChatGPT"
+    static let shareReportTitle="Share this report and its displayed results with ChatGPT"
     let sendButton=NSButton(title:"Send question only",target:nil,action:nil)
     let stopButton=NSButton(title:"Stop",target:nil,action:nil)
     let contextButton=NSButton(title:"Sharing for this session ▾",target:nil,action:nil)
@@ -90,12 +96,14 @@ import WebKit
         contextPanel.orientation = .vertical;contextPanel.alignment = .leading;contextPanel.spacing=5
         let warning=NSTextField(wrappingLabelWithString:"Share reports, workbook data or scripts with ChatGPT for this app session? Confirm again after restarting or selecting a different data document. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.")
         warning.font = .systemFont(ofSize:11);warning.textColor = .secondaryLabelColor
-        acknowledgement.cell?.wraps=true;acknowledgement.font = .systemFont(ofSize:11)
+        acknowledgement.font = .systemFont(ofSize:11)
+        for box in [shareScript,shareWorkbook,acknowledgement] { box.wrapsTitle=true }
         for control in [shareScript,shareWorkbook,acknowledgement] { control.target=self;control.action=#selector(sharingChanged);control.controlSize = .small }
         acknowledgement.action=#selector(acknowledge)
         workbookPicker.target=self;workbookPicker.action=#selector(workbookChanged)
         workbookPicker.setAccessibilityLabel("Workbook to share with AI")
-        let dataRow=NSStackView(views:[shareWorkbook,workbookPicker]);dataRow.spacing=6
+        // The workbook's check box above its picker, so the longer label wraps rather than squeezing the picker.
+        let dataRow=NSStackView(views:[shareWorkbook,workbookPicker]);dataRow.orientation = .vertical;dataRow.alignment = .leading;dataRow.spacing=4
         shareWorkbook.setContentHuggingPriority(.required,for:.horizontal)
         for child in [warning,shareScript,dataRow,acknowledgement] { contextPanel.addArrangedSubview(child) }
         let reminder=NSTextField(wrappingLabelWithString:"Your question and recent conversation go to ChatGPT when you send. Earlier shared content may remain in the conversation. Start a new conversation to leave it out.")
@@ -109,6 +117,10 @@ import WebKit
         let controls=ScriptAIControlsStack(views:[connection,contextButton,contextPanel,questionLabel,composer,actions,reminder,notice])
         controls.orientation = .vertical;controls.alignment = .leading;controls.spacing=7;controls.detachesHiddenViews=true
         controls.translatesAutoresizingMaskIntoConstraints=false
+        controls.onLayout = { [weak self] width in
+            guard let self else { return }
+            for box in [self.shareScript,self.shareWorkbook,self.acknowledgement] { box.availableTitleWidth=width }
+        }
         let controlsScroll=NSScrollView();controlsScroll.hasVerticalScroller=true;controlsScroll.autohidesScrollers=true
         controlsScroll.drawsBackground=false;controlsScroll.documentView=controls
         let controlsHeight=controlsScroll.heightAnchor.constraint(equalTo:controls.heightAnchor)
@@ -127,6 +139,7 @@ import WebKit
         for child in [contextButton,contextPanel,questionLabel,composer,reminder,notice,warning,dataRow,acknowledgement] {
             child.widthAnchor.constraint(equalTo:controls.widthAnchor).isActive=true
         }
+        for box in [shareScript,shareWorkbook,workbookPicker] { box.widthAnchor.constraint(lessThanOrEqualTo:controls.widthAnchor).isActive=true }
         for child in controls.arrangedSubviews+contextPanel.arrangedSubviews+[header,sourceLabel,conversationLabel] {
             child.setContentCompressionResistancePriority(.required,for:.vertical)
         }
@@ -149,7 +162,7 @@ import WebKit
             input.string=conversation!.draft
         }
         if let reportResultID { conversation?.reportResultID=reportResultID }
-        shareScript.title=doc.kind=="report" ? "Share this report" : "Share this script and its R output"
+        shareScript.title=doc.kind=="report" ? Self.shareReportTitle : Self.shareScriptTitle
         heading.stringValue=doc.kind=="report" ? "AI report help · ChatGPT" : "AI assistance · ChatGPT"
         shareScript.state=viewer.aiSharing.shareDocument ? .on:.off
         shareWorkbook.state=viewer.aiSharing.shareWorkbook ? .on:.off

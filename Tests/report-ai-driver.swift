@@ -64,7 +64,7 @@ import Darwin
         _=try await report.web.evaluateJavaScript("document.querySelector('[data-command=ai]').click();true")
         try await wait("report AI dock") { ai.visible && ai.scriptID==report.id }
         try await wait("introductory HTML") { (await text(ai)).contains("what your results mean") }
-        try check((await text(ai)).contains("what your results mean") && v.workspaceSplit.arrangedSubviews.count==2 && ai.shareScript.title=="Share this report","AI opens beside the report with interpretation guidance and report sharing")
+        try check((await text(ai)).contains("what your results mean") && v.workspaceSplit.arrangedSubviews.count==2 && ai.shareScript.title==ScriptAIPane.shareReportTitle,"AI opens beside the report with interpretation guidance and report sharing")
         try FileManager.default.createDirectory(at:work,withIntermediateDirectories:true)
         let contentAlias=work.appendingPathComponent("Content alias",isDirectory:true)
         try FileManager.default.createSymbolicLink(at:contentAlias,withDestinationURL:v.root)
@@ -357,7 +357,7 @@ import Darwin
         try check(notesTwo == [AIQuestionNotes.reportAgreementNotIncluded, AIQuestionNotes.pairedDirectionAbove] && notesUnpaired.isEmpty,
                   "two displayed intervals for the mean, or another analysis, give no mean level line")
         let empty=v.makeReport();try await ready(empty);ai.open(empty)
-        try check(ai.shareScript.title=="Share this report" && ai.conversations[empty.id]?.messages.isEmpty==true,"empty reports can open an independent methods conversation")
+        try check(ai.shareScript.title==ScriptAIPane.shareReportTitle && ai.conversations[empty.id]?.messages.isEmpty==true,"empty reports can open an independent methods conversation")
     }
 }
 

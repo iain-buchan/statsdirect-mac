@@ -510,7 +510,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     let transcript: AIConversationView
     let input = AIComposerInput()
     /// Windows' wording (ScriptAIPane.cs, the worksheet pane): the workbook's name follows in plain parentheses (updateControls).
-    static let shareTitle = "Share open workbook data"
+    static let shareTitle = "Share open workbook data with ChatGPT"
     let share = WorksheetAIWrappingCheckbox(checkboxWithTitle: WorksheetAIPane.shareTitle, target: nil, action: nil)
     let confirm = WorksheetAIWrappingCheckbox(checkboxWithTitle: "This workbook contains no information that identifies people.", target: nil, action: nil)
     let questionOnly = WorksheetAIWrappingCheckbox(checkboxWithTitle: "Send only the current question", target: nil, action: nil)
@@ -1359,7 +1359,8 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         selectionLabel.stringValue = caption ?? ""
         selectionLabel.toolTip = caption
         selectionLabel.isHidden = caption == nil || disabled
-        share.title = workbook == nil ? Self.shareTitle : Self.shareTitle + " (" + name + ")"
+        // Windows' words: the workbook's name before "with ChatGPT".
+        share.title = workbook == nil ? Self.shareTitle : "Share open workbook data (" + name + ") with ChatGPT"
         share.state = chat?.share == true ? .on : .off
         confirm.state = chat?.confirmed == true ? .on : .off
         share.isEnabled = !disabled && !isBusy && chat != nil
@@ -1451,7 +1452,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
 
     /// What a clicked answer is told in the conversation when the assistant must take it further and no account is
     /// connected. The first sentence is Windows' (ChatGPTTutor.cs).
-    static let connectFirstReply = "Choose Use my AI… to connect your account first. Then choose your answer again."
+    static let connectFirstReply = "Connect to ChatGPT first. Then choose your answer again."
 
     private func submissionContext(_ question: String, typed: Bool, explainInConversation: Bool = false) -> (Document, Conversation)? {
         guard visible, !isBusy, !TutorPolicy.disabled, let workbook, let chat = conversation else { return nil }

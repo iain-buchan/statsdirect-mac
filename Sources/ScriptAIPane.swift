@@ -140,7 +140,9 @@ import WebKit
             child.widthAnchor.constraint(equalTo:controls.widthAnchor).isActive=true
         }
         for box in [shareScript,shareWorkbook,workbookPicker] { box.widthAnchor.constraint(lessThanOrEqualTo:controls.widthAnchor).isActive=true }
-        for child in controls.arrangedSubviews+contextPanel.arrangedSubviews+[header,sourceLabel,conversationLabel] {
+        // Controls inside nested rows are named too (a stack view's own priority does not protect them): squeezed by a
+        // short window, the workbook's check box lost its height and its click area (Codex QA, 12 December 2026).
+        for child in controls.arrangedSubviews+contextPanel.arrangedSubviews+[shareWorkbook,workbookPicker,sendButton,stopButton,header,sourceLabel,conversationLabel] {
             child.setContentCompressionResistancePriority(.required,for:.vertical)
         }
         NSLayoutConstraint.activate([

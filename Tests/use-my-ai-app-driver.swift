@@ -183,21 +183,39 @@ import WebKit
             let shown = await transcript(ai.transcript.web); return !ai.isBusy && shown.contains("Reply from account a.")
         }
 
+        // Windows' sharing words name ChatGPT. At every window size, the minimum included, each sharing control keeps its whole
+        // height inside the pane: the nested workbook check box and its picker stay operable (Codex QA, 12 December 2026).
+        func whole(_ box: NSView) -> Bool {
+            guard !box.isHiddenOrHasHiddenAncestor, box.frame.width > 0 else { return false }
+            let needed: CGFloat
+            if let button = box as? NSButton, !(box is NSPopUpButton), let cell = button.cell {
+                needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: box.frame.width, height: 10_000)).height
+            } else { needed = box.intrinsicContentSize.height }
+            return box.frame.height + 1 >= needed && box.convert(box.bounds, to: ai.view).maxX <= ai.view.bounds.maxX + 0.5
+        }
+        /// As Codex checked: the document chosen for sharing, so the confirmation shows unconfirmed; each control scrolled into
+        /// view twice after layout. A short window may scroll the controls but never squeeze one: each is protected outright.
+        func sharingWhole(_ what: String, _ title: String) throws {
+            let controls: [NSButton] = [ai.shareScript, ai.shareWorkbook, ai.workbookPicker, ai.acknowledgement, ai.sendButton, ai.stopButton]
+            try check(controls.allSatisfy { $0.contentCompressionResistancePriority(for: .vertical) == .required },
+                      "\(what): every sharing control and Send, nested rows included, resists a short window outright")
+            for size in [v.window.minSize, NSSize(width: 860, height: 640), NSSize(width: 1200, height: 850)] {
+                v.window.setFrame(NSRect(origin: v.window.frame.origin, size: size), display: true)
+                if ai.shareScript.isHiddenOrHasHiddenAncestor { ai.contextButton.performClick(nil) }
+                for _ in 0..<2 {
+                    v.window.contentView?.layoutSubtreeIfNeeded()
+                    for control in controls { control.scrollToVisible(control.bounds) }
+                }
+                let shown = controls.map { whole($0) }
+                try check(ai.shareScript.title == title && ai.acknowledgement.state == .off && !shown.contains(false),
+                          "\(what) in a \(Int(size.width)) × \(Int(size.height)) window: Windows' sharing words and every sharing control are shown whole and can be clicked (\(shown))")
+            }
+        }
         // 5. Switch Account… with a draft and a sharing approval: a2 has the same email in another workspace.
-        ai.shareScript.performClick(nil); ai.acknowledgement.performClick(nil)
+        ai.shareScript.performClick(nil)
+        try sharingWhole("Script AI", ScriptAIPane.shareScriptTitle)
+        ai.acknowledgement.performClick(nil)
         try check(v.aiSharing.accepted, "the script is approved for sharing with the first account")
-        // Windows' sharing words name ChatGPT; in a narrow window the check boxes wrap inside the pane rather than being cut off.
-        if ai.shareScript.isHiddenOrHasHiddenAncestor { ai.contextButton.performClick(nil) }
-        func whole(_ box: NSButton) -> Bool {
-            guard !box.isHiddenOrHasHiddenAncestor, let cell = box.cell else { return false }
-            let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: box.frame.width, height: 10_000))
-            return box.frame.height + 1 >= needed.height && box.convert(box.bounds, to: ai.view).maxX <= ai.view.bounds.maxX + 0.5
-        }
-        for size in [NSSize(width: 860, height: 640), NSSize(width: 1200, height: 850)] {
-            v.window.setContentSize(size); v.window.contentView?.layoutSubtreeIfNeeded(); v.window.contentView?.layoutSubtreeIfNeeded()
-            try check(ai.shareScript.title == ScriptAIPane.shareScriptTitle && whole(ai.shareScript) && whole(ai.acknowledgement),
-                      "at \(Int(size.width)) points Script AI's sharing words, Windows' own, are shown whole")
-        }
         ai.input.string = "DRAFT_KEPT_ACROSS_THE_SWITCH"
         try write(["loginAs": "a2"], "control.json")
         ai.connection.performClick(nil)
@@ -395,6 +413,18 @@ import WebKit
         let toU2 = sent().last ?? []
         try check(has(toU2, "ASSIST_DRAFT_KEPT_FOR_U2") && !has(toU2, "_TO_U1") && !has(toU2, "account u1."),
                   "AI Assist sends the second account none of the conversation with the first")
+
+        // Report AI, the same pane on a report: its sharing controls at every window size, the minimum included.
+        let report = v.makeReport()
+        try await wait("the report did not load") {
+            guard !report.web.isLoading else { return false }
+            return (try? await report.web.evaluateJavaScript("!!document.querySelector('[data-command=ai]')")) as? Bool == true
+        }
+        ai.open(report)
+        try await wait("Report AI did not open") { ai.visible && ai.shareScript.title == ScriptAIPane.shareReportTitle }
+        if ai.shareScript.isHiddenOrHasHiddenAncestor { ai.contextButton.performClick(nil) }
+        if ai.shareScript.state == .off { ai.shareScript.performClick(nil) }
+        try sharingWhole("Report AI", ScriptAIPane.shareReportTitle)
 
         // 10. The policy: every surface says AI is restricted, and offers no connection or Send.
         UserDefaults.standard.set(true, forKey: "DisableOnlineTutor"); v.connectionChanged()

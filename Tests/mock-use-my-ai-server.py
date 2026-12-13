@@ -63,6 +63,13 @@ def send(value):
     with lock:
         sys.stdout.write(json.dumps(value) + '\n'); sys.stdout.flush()
 def notify(method, params): send({'method': method, 'params': params})
+def held_response(gate, response):
+    """Delay only this reply while the native test inspects the window. Sign Out can still finish."""
+    end = time.monotonic() + 7
+    while gate.exists() and time.monotonic() < end:
+        time.sleep(.02)
+    send(response)
+
 def control():
     try: return json.loads((home / 'control.json').read_text())
     except FileNotFoundError: return {}
@@ -213,4 +220,9 @@ for line in sys.stdin:
         continue
     elif method in ('turn/interrupt', 'thread/unsubscribe'): result = {}
     else: raise AssertionError('Unexpected call: ' + str(method))
-    send({'id': request['id'], 'result': result})
+    response = {'id': request['id'], 'result': result}
+    gate = home / ('hold-' + method.replace('/', '-'))
+    if gate.exists():
+        threading.Thread(target=held_response, args=(gate, response), daemon=True).start()
+    else:
+        send(response)

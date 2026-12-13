@@ -2568,16 +2568,26 @@ extension WorksheetAIHarness {
         pane.share.performClick(nil)
         pane.confirm.performClick(nil)
         try check(pane.replyActivity.isHidden && pane.stopButton.isHidden, "Stop and progress are hidden while AI Assist is idle")
+        guard let replyLabel: NSTextField = control("worksheet-ai-reply-label", in: pane.view) else {
+            throw ChatGPTTutor.Failure(message: "The worksheet reply heading is missing.")
+        }
+        func replyPosition() -> NSRect {
+            viewer.window.contentView?.layoutSubtreeIfNeeded()
+            return pane.view.convert(replyLabel.bounds, from: replyLabel)
+        }
+        let idlePosition = replyPosition()
         pane.input.string = "OVERVIEW_A"
         pane.send()
-        try check(pane.isBusy && !pane.replyActivity.isHidden && pane.replyActivity.stringValue == "Reply in progress…"
+        try check(pane.isBusy && !pane.replyActivity.isHidden && pane.replyActivity.label.stringValue == "Reply in progress…"
                   && !pane.stopButton.isHidden && pane.stopButton.isEnabled,
                   "Reply in progress… appears beside Stop as soon as a question is sent")
+        try check(replyPosition() == idlePosition, "showing Stop and reply progress keeps Your reply in place")
         try await wait("The overview reply did not finish") {
             guard !pane.isBusy else { return false }
             return (await text(pane)).contains("Overview checked for A.")
         }
-        try check(pane.replyActivity.isHidden && pane.stopButton.isHidden, "Stop and progress go when the reply completes")
+        try check(pane.replyActivity.isHidden && pane.replyActivity.spinner.isHidden && pane.stopButton.isHidden,
+                  "Stop and progress go when the reply completes")
         try check(exists("overview-checked"), "the shared overview gives sheets, extents, column letters and the selection, but no headings or cell values")
         let overviewRead = try JSONSerialization.jsonObject(with: Data(contentsOf: storage.appendingPathComponent("overview-read.json"))) as? [String: Any]
         let headings = overviewRead?["headerRow"] as? Bool == true
@@ -2801,8 +2811,14 @@ extension WorksheetAIHarness {
         pane.input.string = "READ_STOP_A"
         pane.send()
         try await wait("The fixture did not read before stopping") { exists("read-served") }
+        viewer.window.contentView?.layoutSubtreeIfNeeded()
+        let stopPosition = pane.view.convert(pane.stopButton.bounds, from: pane.stopButton)
         pane.stop()
-        try check(!pane.isBusy || pane.replyActivity.stringValue == "Stopping…", "Stop shows that the reply is stopping")
+        viewer.window.contentView?.layoutSubtreeIfNeeded()
+        try check(!pane.isBusy || pane.view.convert(pane.stopButton.bounds, from: pane.stopButton) == stopPosition,
+                  "Stop stays in place while the status changes to Stopping")
+        try check(!pane.isBusy || pane.replyActivity.label.stringValue == "Stopping…", "Stop shows that the reply is stopping")
+        try check(pane.replyActivity.spinner.isHidden, "requesting Stop immediately stops the worksheet spinner")
         try await wait("Stop did not end the reply") { !pane.isBusy }
         try check(pane.replyActivity.isHidden, "Reply in progress… goes when the reply is stopped")
         let readLine = "Fictional.xlsx · Parametric · A1 (headings), A2 (part of the worksheet’s used range)"
@@ -2831,6 +2847,7 @@ extension WorksheetAIHarness {
             return (await text(pane)).contains("[No reply was received.]")
         }
         let failedLines = await lastReceipt().lines
+        try check(pane.replyActivity.isHidden && pane.replyActivity.spinner.isHidden, "a failed reply clears worksheet progress")
         try check(failedLines == [readLine] && pane.input.string == "READ_FAIL_A",
                   "a reply that fails after a read keeps its receipt and returns the question to the composer: \(failedLines)")
         pane.input.string = ""
@@ -2920,11 +2937,29 @@ extension WorksheetAIHarness {
                   "once reported sent, the read joins Data used and the R data, once")
 
         let rowsBefore = await assistantRows()
+        let dock = pane.view.frame.width
+        applySize("narrowest", dock: dock)
         pane.input.string = "HOLD_A"
         pane.send()
         try await wait("The held question did not reach the fixture") {
             (try? String(contentsOf: storage.appendingPathComponent("requests.jsonl"), encoding: .utf8))?.contains("HOLD_A") == true
         }
+        try await wait("The conversation did not fit the narrowest worksheet dock") {
+            guard let web = pane.transcript.web, let width = try? await web.evaluateJavaScript("window.innerWidth") as? Double else { return false }
+            return abs(width - Double(web.bounds.width)) < 2 && abs(pane.view.frame.width - (340 - viewer.workspaceSplit.dividerThickness)) < 0.5
+        }
+        let activity = pane.replyActivity
+        let status = activity.label
+        let stop = pane.view.convert(pane.stopButton.bounds, from: pane.stopButton)
+        let indicator = pane.view.convert(activity.bounds, from: activity)
+        try check(!activity.isHiddenOrHasHiddenAncestor && status.stringValue == "Reply in progress…"
+                  && status.identifier?.rawValue == "worksheet-ai-reply-activity"
+                  && activity.spinner.isHidden == NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                  && status.bounds.width >= status.intrinsicContentSize.width - 0.5 && indicator.maxX <= pane.view.bounds.maxX
+                  && stop.maxX <= indicator.minX && pane.stopButton.isEnabled,
+                  "the narrowest worksheet dock shows Stop, the full status and the motion-aware indicator on one row")
+        _ = snapshot("pending-reply")
+        applySize("normal", dock: dock)
         pane.stop()
         try await wait("Stop did not end the held reply") { !pane.isBusy }
         try check(await assistantRows() == rowsBefore && pane.replyActivity.isHidden, "Stop before any read or text adds no reply and no receipt")
@@ -5199,7 +5234,7 @@ extension WorksheetAIHarness {
             if field.cell?.wraps == true {
                 let needed = field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: field.bounds.width, height: 10_000)).height ?? .infinity
                 if needed > field.bounds.height + 0.5 { problems.append(name + " shows \(field.bounds.height) of its text's \(needed)") }
-            } else if field !== pane.replyActivity, field.intrinsicContentSize.width > field.bounds.width + 0.5 {
+            } else if field !== pane.replyActivity.label, field.intrinsicContentSize.width > field.bounds.width + 0.5 {
                 let compactContext = ["worksheet-ai-workbook", "worksheet-ai-selection"].contains(field.identifier?.rawValue ?? "")
                 if !compactContext || field.toolTip != field.stringValue {
                     problems.append(name + " is \(field.bounds.width) wide for its text's \(field.intrinsicContentSize.width)")

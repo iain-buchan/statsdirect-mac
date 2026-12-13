@@ -516,7 +516,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     let questionOnly = WorksheetAIWrappingCheckbox(checkboxWithTitle: "Send only the current question", target: nil, action: nil)
     let sendButton = AIFocusNoteButton(title: "Send", target: nil, action: nil)
     let stopButton = NSButton(title: "Stop", target: nil, action: nil)
-    let replyActivity = NSTextField(labelWithString: "Reply in progress…")
+    let replyActivity = AIReplyActivity()
     let selectionLabel = NSTextField(wrappingLabelWithString: "")
     let chooseMethod = NSButton(title: "Browse methods", target: nil, action: nil)
     let helpChoose = NSButton(title: "Help me choose a method", target: nil, action: nil)
@@ -681,16 +681,17 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         input.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-reply-field")
         input.setAccessibilityLabel(replyLabel.stringValue)
         input.send = { [weak self] in self?.send() }
-        replyActivity.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-reply-activity")
-        replyActivity.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        replyActivity.textColor = .secondaryLabelColor
-        replyActivity.isHidden = true
-        // In a narrow dock the indicator gives way to the buttons rather than widening the row.
-        replyActivity.lineBreakMode = .byTruncatingTail
-        replyActivity.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        replyActivity.label.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-reply-activity")
+        stopButton.controlSize = .small
         let replyHeading = NSStackView(views: [replyLabel, NSView(), stopButton, replyActivity])
         replyHeading.spacing = 6
         replyHeading.detachesHiddenViews = true
+        // Use the space above and below the reply label for Stop, keeping the original conversation height.
+        replyHeading.heightAnchor.constraint(greaterThanOrEqualToConstant: stopButton.intrinsicContentSize.height).isActive = true
+        // Keep Stop in place when the status changes to the shorter “Stopping…”.
+        let statusWidth = replyActivity.label.widthAnchor.constraint(greaterThanOrEqualToConstant: replyActivity.label.intrinsicContentSize.width)
+        statusWidth.priority = .defaultHigh
+        statusWidth.isActive = true
         let actions = NSStackView(views: [sendButton, connection, sharingButton])
         actions.spacing = 6
         actions.detachesHiddenViews = true
@@ -769,6 +770,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         replyFooter.orientation = .vertical
         replyFooter.alignment = .leading
         replyFooter.spacing = 5
+        replyFooter.setCustomSpacing(2, after: replyHeading)
         replyFooter.detachesHiddenViews = true
         replyFooter.translatesAutoresizingMaskIntoConstraints = false
 
@@ -828,7 +830,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             header.leadingAnchor.constraint(equalTo: clip.leadingAnchor, constant: horizontalInset),
             header.trailingAnchor.constraint(equalTo: clip.trailingAnchor, constant: -horizontalInset),
             scroller.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
-            scroller.bottomAnchor.constraint(equalTo: replyFooter.topAnchor, constant: -6),
+            scroller.bottomAnchor.constraint(equalTo: replyFooter.topAnchor, constant: -3),
             scroller.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroller.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             replyFooter.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8),
@@ -1428,8 +1430,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         stopButton.isHidden = !isBusy
         stopButton.isEnabled = isBusy
         updateSharingButtonWidth()
-        replyActivity.stringValue = stopRequested ? "Stopping…" : "Reply in progress…"
-        replyActivity.isHidden = !isBusy
+        replyActivity.update(busy: isBusy, stopping: stopRequested)
         chooseMethod.isEnabled = !isBusy && !disabled && workbook != nil
         helpChoose.isEnabled = !isBusy && !disabled && chat != nil && (scope != .questionOnly || !waitingForChatGPT)
         if disabled { showNotice(TutorPolicy.message) }

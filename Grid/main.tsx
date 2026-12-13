@@ -15,7 +15,7 @@ import { rDataTables } from './r-data.mjs';
 import { csvWorkbook } from './csv.mjs';
 import { tutorInfo, tutorData, worksheetAIData } from './tutor-data.mjs';
 import { aiWorksheetState, selectionAddress, selectionFingerprint, headingCells, worksheetAISelection } from './ai-selection.mjs';
-import { measurementColumns, measurementTransfer } from './measurement-columns.mjs';
+import { measurementColumns, measurementTransfer, pairedDifferencePlot } from './measurement-columns.mjs';
 import { decodeSnapshot, encodeSnapshot } from './snapshot.mjs';
 import {analysisMetadata, pickedGroupRanges, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision} from './analysis-source.mjs';
 import {planWriteBack} from './write-back.mjs';
@@ -378,6 +378,8 @@ function App() {
       // The distribution card's read of the two selected columns ('paired' or 'independent'), with the click fingerprint of
       // the same moment; the paired differences travel as a typed snapshot (measurement-columns.mjs). Returns a Promise.
       aiMeasurementColumns: (design: string) => measurementTransfer(measurementColumns(workbook, sheetIndex, selectionRef.current, design), postSnapshot),
+      // The paired card's plot: the differences of the selection it reads, or their bin counts above 100 pairs.
+      aiPairedDifferencePlot: () => pairedDifferencePlot(workbook, sheetIndex, selectionRef.current),
       startWorksheetRangePick: (request:RangePickRequest) => {
         commitForRead();
         pickOrigin.current={token:request.token, sheet:sheetIndex, store, version:store.version, selection:selectionRef.current};

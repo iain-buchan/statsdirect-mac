@@ -15,6 +15,9 @@ const SELECTION = {
   independent: 'Select the two adjacent, visible sample columns in one worksheet range.'
 };
 const TOO_LARGE = 'A paired difference is too large to check. Rescale the measurements and try again.';
+// Windows SelectedPairedDifferencePlot's refusal of a selection with no complete pair.
+const NO_PAIRS = 'Select at least one complete pair to plot.';
+const PLOT_BINS = 16;
 
 const BLANK = kindIndex('blank'), NUMBER = kindIndex('number'), ERROR = kindIndex('error');
 // Constant.MISSING (double.MinValue): every analysis takes a cell holding it as missing.
@@ -149,6 +152,50 @@ export function measurementColumns(workbook, sheetIndex, selection, design) {
   if (overflow) return {...result, error: TOO_LARGE};
   if (paired) return {...result, pairs, differences: differences.subarray(0, pairs)};
   return {...result, samples: samples.map(({count, values}) => ({count, values: count <= LARGE_SAMPLE_THRESHOLD ? values : []}))};
+}
+
+// The paired card's plot (Windows 5.3.43, frmSpreadsheetGear.MeasurementDiagnostics.cs SelectedPairedDifferencePlot): the
+// first-minus-second differences of the selection the card reads, read again as measurementColumns reads them, with the
+// click fingerprint of the same call. {fingerprint, error}, the text shown on the card, or {fingerprint, plot}: the two
+// columns' names, the count of complete pairs, the smallest and largest difference, and the differences themselves in row
+// order while there are at most 100; above that, counts in 16 equal-width bins (one bin when every difference is the
+// same), so the size of the chart and of its message is bounded. A column is named by row 1 when it holds the column
+// names, otherwise by its letter; two columns of one name take their letters as well. Plain values only: this is the
+// reply to callAsyncJavaScript, and it goes no further than the card.
+export function pairedDifferencePlot(workbook, sheetIndex, selection) {
+  const read = measurementColumns(workbook, sheetIndex, selection, 'paired'), {fingerprint} = read;
+  if (read.error) return {fingerprint, error: read.error};
+  const differences = read.differences, count = read.pairs;
+  if (!count) return {fingerprint, error: NO_PAIRS};
+  let min = Infinity, max = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const d = differences[i];
+    if (d < min) min = d;
+    if (d > max) max = d;
+  }
+  const store = workbook.sheets[sheetIndex].store;
+  const title = c => {
+    const name = trimSpace(String(store.columnTitle(c) ?? ''));
+    return !name || name === `Column ${columnName(c)}` ? columnName(c) : name;
+  };
+  let first = title(read.left), second = title(read.right);
+  if (first.toUpperCase() === second.toUpperCase()) {
+    first += ` (${columnName(read.left)})`;
+    second += ` (${columnName(read.right)})`;
+  }
+  const plot = {first, second, count, min, max};
+  if (count <= LARGE_SAMPLE_THRESHOLD) plot.values = Array.from(differences);
+  else {
+    const bins = new Array(min === max ? 1 : PLOT_BINS).fill(0), span = max - min;
+    for (let i = 0; i < count; i++) {
+      const d = differences[i];
+      // Halving first keeps a span beyond the largest double finite, as the Windows program and the page's layout do.
+      const fraction = min === max ? 0 : Number.isFinite(span) ? (d - min) / span : (d * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5);
+      bins[Math.min(Math.max(Math.trunc(fraction * bins.length), 0), bins.length - 1)]++;
+    }
+    plot.bins = bins;
+  }
+  return {fingerprint, plot};
 }
 
 // What reaches Swift through callAsyncJavaScript, plain values only. The paired differences go as a typed snapshot, one

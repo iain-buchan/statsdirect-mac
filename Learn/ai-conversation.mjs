@@ -1,6 +1,8 @@
 // Mac AI dock: reuse Learning's sanitized rich output and streaming selection logic.
 import {richText,bindRichText} from './Upstream/Learning/rich-text.mjs';
 import {conversationReading,restoreConversationReading} from './Upstream/Learning/conversation-view.mjs';
+// The paired card's plot is Windows' own module (Learning/paired-difference-plot.mjs at v5.3.49), copied whole.
+import {pairedDifferencePlot} from './paired-difference-plot.mjs';
 const messages=document.getElementById('messages');
 let generation=null;
 let lastUserID=null;
@@ -87,6 +89,24 @@ function receipt(row,opened){
  }
  return null;
 }
+// The record kept under "Continue to analysis" (Windows conversation.mjs, 5.3.43): the method chosen, the selection it
+// used and, after a sample card, the counts and the reason for the choice. It is built from text only and is no part of
+// the reply's text, so it is never sent with a later question.
+function decision(row){
+ const choice=row.worksheetDecision;
+ if(row.role!=='assistant'||!choice||typeof choice.method!=='string'||typeof choice.selection!=='string')return null;
+ const record=document.createElement('div'),method=document.createElement('strong'),selection=document.createElement('div');
+ record.className='worksheet-decision';
+ method.textContent=choice.method;
+ selection.textContent='Selection at Continue · '+choice.selection;
+ record.append(method,selection);
+ if(typeof choice.reason==='string'&&choice.reason){
+  const reason=document.createElement('p');
+  reason.textContent=choice.reason;
+  record.append(reason);
+ }
+ return record;
+}
 let startersShown=false;
 let actionsShown=false;
 function worksheetStarters(generation){
@@ -126,6 +146,8 @@ function worksheetActions(cards,generation){
      button.setAttribute('aria-description',item.help);
     }
     button.disabled=item.enabled!==true;
+    // The paired card's plot button says whether its plot is shown (Windows conversation.mjs, aria-expanded).
+    if(typeof item.expanded==='boolean')button.setAttribute('aria-expanded',String(item.expanded));
     button.addEventListener('click',()=>post({action:'worksheetAction',generation,token:card.token,id:item.id}));
     group.append(button);
    }else if(item.kind==='text'){
@@ -135,6 +157,11 @@ function worksheetActions(cards,generation){
     line.textContent=item.text;
     if(['heading','secondary','status'].includes(item.emphasis))line.dataset.emphasis=item.emphasis;
     group.append(line);
+   }else if(item.kind==='plot'&&item.plot){
+    // The paired differences, drawn where Windows draws them: under the card's results and above its choices.
+    const figure=pairedDifferencePlot(item.plot);
+    figure.id=item.id;
+    group.append(figure);
    }
   }
   fragment.append(group);
@@ -189,6 +216,7 @@ function render(state){
   }else {body.classList.add('user-text');body.textContent=row.text;}
   article.append(body);
   const used=receipt(row,opened);if(used)article.append(used);
+  const chosen=decision(row);if(chosen)article.append(chosen);
   fragment.append(article);
   const approvedGeneration=state.generation;
   if(row.role==='assistant'&&state.collapseR)groupRCode(body,row,state,expanded);
@@ -219,5 +247,5 @@ function render(state){
  actionsShown=!!state.worksheetActions?.length;
  lastFollowedTop=(!reading||reading.follow)?Math.max(0,messages.scrollHeight-messages.clientHeight):null;
 }
-window.StatsDirectAIConversation={render,worksheetStarters,worksheetActions,focusWorksheetAction};
+window.StatsDirectAIConversation={render,worksheetStarters,worksheetActions,focusWorksheetAction,decision};
 post({action:'ready'});

@@ -115,15 +115,30 @@ import Darwin
             }
             return folder
         }
+        // The pinned version of these checks has numbers that a comparison as text would put in the wrong order.
+        let kept=TutorRuntimePackage(version:"0.177.1",url:testPackage.url,sha256:testPackage.sha256,maximumBytes:testPackage.maximumBytes,
+                                     teamIdentifier:testPackage.teamIdentifier,signingIdentifier:testPackage.signingIdentifier,files:testPackage.files)
         func clean(_ running: ((URL) -> Bool)? = nil) -> [String] {
-            (running.map { TutorRuntimeInstallation.removeEarlierVersions(keeping:testPackage,root:store,running:$0) }
-                ?? TutorRuntimeInstallation.removeEarlierVersions(keeping:testPackage,root:store)).sorted()
+            (running.map { TutorRuntimeInstallation.removeEarlierVersions(keeping:kept,root:store,running:$0) }
+                ?? TutorRuntimeInstallation.removeEarlierVersions(keeping:kept,root:store)).sorted()
         }
-        try check(TutorRuntimeInstallation.removeEarlierVersions(keeping:testPackage,root:absent).isEmpty && !exists(absent),"clean-up of a store that does not exist removes nothing and creates nothing")
+        try check(TutorRuntimeInstallation.removeEarlierVersions(keeping:kept,root:absent).isEmpty && !exists(absent),"clean-up of a store that does not exist removes nothing and creates nothing")
+        let earlierThanPinned=["0.99.0","0.177.0","0.176.9","0.99","0.0177.0"]
+        let notEarlier=["0.177.1","0.1000.0","0.177.2","0.178.0","1.0.0","1","0.177","0.177.1.0","0.177.1.5","0..1","0.177.","","0.1234567890.0","0.-1.0","0.177.x"]
+        try check(earlierThanPinned.allSatisfy { TutorRuntimeInstallation.isEarlier($0,than:"0.177.1") },"a version is earlier by its numbers, not by its text: 0.99.0 is before 0.177.1")
+        try check(notEarlier.allSatisfy { !TutorRuntimeInstallation.isEarlier($0,than:"0.177.1") },"the pinned version, a later one (0.1000.0), one that cannot be read and one that may be either are not earlier")
+        let id=UUID().uuidString
+        try check(TutorRuntimeInstallation.leftover(".staging-"+id,".staging-") && TutorRuntimeInstallation.leftover(".removing-"+id,".removing-"),"a leftover folder has exactly the name the app gives one")
+        try check([".staging-"+id.lowercased(),".staging-"+id+"-old",".staging-"+id+"x",".staging-backup",".staging-","x.staging-"+id,".staging-"+id.replacingOccurrences(of:"-",with:"")]
+            .allSatisfy { !TutorRuntimeInstallation.leftover($0,".staging-") },"a name that only begins like a leftover folder's is not one")
         let a=String(repeating:"a",count:64), b=String(repeating:"b",count:64)
-        let current=try component(testPackage.folderName,in:store,version:testPackage.version,sha256:testPackage.sha256)
-        let earlier=try component("0.0.0-aaaaaaaaaaaa",in:store,version:"0.0.0",sha256:a)
-        let inUse=try component("0.0.2-bbbbbbbbbbbb",in:store,version:"0.0.2",sha256:b)
+        let current=try component(kept.folderName,in:store,version:kept.version,sha256:kept.sha256)
+        let earlier=try component("0.99.0-aaaaaaaaaaaa",in:store,version:"0.99.0",sha256:a)
+        let inUse=try component("0.176.2-bbbbbbbbbbbb",in:store,version:"0.176.2",sha256:b)
+        let later=try component("0.1000.0-aaaaaaaaaaaa",in:store,version:"0.1000.0",sha256:a)
+        let otherPackage=try component("0.177.1-bbbbbbbbbbbb",in:store,version:"0.177.1",sha256:b)
+        let shorter=try component("0.177-aaaaaaaaaaaa",in:store,version:"0.177",sha256:a)
+        let unread=try component("0..1-aaaaaaaaaaaa",in:store,version:"0..1",sha256:a)
         let unmarked=try component("0.0.3-aaaaaaaaaaaa",in:store)
         let mismatched=try component("0.0.4-aaaaaaaaaaaa",in:store,version:"0.0.4",sha256:b)
         let otherName=try component("other-version",in:store,version:"0.0.0",sha256:a)
@@ -136,7 +151,9 @@ import Darwin
         try manager.createSymbolicLink(at:linkedMarker.appendingPathComponent("STATSDIRECT-RUNTIME.json"),withDestinationURL:markerElsewhere)
         let staging=store.appendingPathComponent(".staging-"+UUID().uuidString), cutShort=store.appendingPathComponent(".removing-"+UUID().uuidString)
         let notes=store.appendingPathComponent(".staging-notes"), file=store.appendingPathComponent("0.0.7-aaaaaaaaaaaa")
-        for folder in [staging,cutShort,notes] {
+        let lookalikes=[".staging-"+UUID().uuidString.lowercased(),".staging-"+UUID().uuidString+"-old",".removing-"+UUID().uuidString+"x",".removing-keep"]
+            .map { store.appendingPathComponent($0) }
+        for folder in [staging,cutShort,notes]+lookalikes {
             try manager.createDirectory(at:folder,withIntermediateDirectories:false)
             try Data("left".utf8).write(to:folder.appendingPathComponent("part"))
         }
@@ -154,10 +171,14 @@ import Darwin
         try check(exists(unmarked.appendingPathComponent("bin/codex-app-server")),"a folder without the app's marker stays")
         try check(exists(mismatched.appendingPathComponent("bin/codex-app-server")),"a folder whose marker names another package stays")
         try check(exists(otherName.appendingPathComponent("bin/codex-app-server")) && exists(notes.appendingPathComponent("part")),"a folder with another kind of name stays, marker or not")
+        try check(lookalikes.allSatisfy { exists($0.appendingPathComponent("part")) },"a folder whose name only begins like a leftover's stays")
+        try check(exists(later.appendingPathComponent("bin/codex-app-server")) && exists(later.appendingPathComponent("STATSDIRECT-RUNTIME.json")),"a later version stays: it is another StatsDirect's download")
+        try check(exists(otherPackage.appendingPathComponent("bin/codex-app-server")) && exists(otherPackage.appendingPathComponent("STATSDIRECT-RUNTIME.json")),"the pinned version under another package hash stays")
+        try check(exists(shorter.appendingPathComponent("bin/codex-app-server")) && exists(unread.appendingPathComponent("bin/codex-app-server")),"a version that may not be earlier, or cannot be read, stays")
         try check(exists(linkedMarker.appendingPathComponent("bin/codex-app-server")) && exists(markerElsewhere),"a folder whose marker is a link stays")
         try check((try? link.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink) == true && exists(elsewhere.appendingPathComponent("bin/codex-app-server")),"a link is neither removed nor followed")
         try check(exists(file) && exists(store.appendingPathComponent(".install.lock")),"files in the store stay")
-        try check(!(try manager.contentsOfDirectory(atPath:store.path)).contains { $0.hasPrefix(".removing-") },"no renamed folder is left behind")
+        try check(!(try manager.contentsOfDirectory(atPath:store.path)).contains { TutorRuntimeInstallation.leftover($0,".removing-") || TutorRuntimeInstallation.leftover($0,".staging-") },"no renamed or staging folder of the app's own is left behind")
         let helper=inUse.appendingPathComponent("bin/helper")
         try manager.copyItem(at:URL(fileURLWithPath:CommandLine.arguments[0]).standardizedFileURL,to:helper)
         let staying=Process(); staying.executableURL=helper; staying.arguments=["--stay"]

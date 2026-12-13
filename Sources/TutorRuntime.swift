@@ -127,7 +127,7 @@ enum TutorRuntimeInstallation {
         defer { flock(lock,LOCK_UN) }
         // A force-quit can bypass defer. With the lock held, no live setup owns these.
         for item in try manager.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)
-            where item.lastPathComponent.hasPrefix(".staging-") && UUID(uuidString:String(item.lastPathComponent.dropFirst(9))) != nil {
+            where leftover(item.lastPathComponent,".staging-") {
             try manager.removeItem(at:item)
         }
         let destination=root.appendingPathComponent(package.folderName)
@@ -166,8 +166,29 @@ enum TutorRuntimeInstallation {
 /// at a later start of the app.
 extension TutorRuntimeInstallation {
     private static let removing=".removing-"
-    private static func leftover(_ name: String, _ prefix: String) -> Bool {
-        name.hasPrefix(prefix) && UUID(uuidString:String(name.dropFirst(prefix.count))) != nil
+    /// A folder a cut-short setup or removal left: exactly the name this app gives one, the prefix and then
+    /// UUID().uuidString, with nothing before or after. A folder that only begins that way is not the app's and stays.
+    static func leftover(_ name: String, _ prefix: String) -> Bool {
+        guard name.hasPrefix(prefix) else { return false }
+        let rest=String(name.dropFirst(prefix.count))
+        return UUID(uuidString:rest)?.uuidString == rest
+    }
+    /// The numbers of a version such as 0.177.1; nil unless it is numbers separated by single full stops.
+    private static func numbers(_ version: String) -> [Int]? {
+        var values: [Int]=[]
+        for part in version.split(separator:".",omittingEmptySubsequences:false) {
+            guard !part.isEmpty, part.count <= 9, part.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }), let value=Int(part) else { return nil }
+            values.append(value)
+        }
+        return values.isEmpty ? nil : values
+    }
+    /// Whether a version is before the pinned one by its numbers, as on Windows: 0.99.0 is before 0.177.1, and 0.1000.0 is
+    /// after it. A version that cannot be read is not earlier. Nor is one whose numbers all equal the pinned one's as far
+    /// as both go (0.177 beside 0.177.1): which of those is the earlier is not certain.
+    static func isEarlier(_ version: String, than pinned: String) -> Bool {
+        guard let a=numbers(version), let b=numbers(pinned) else { return false }
+        for (x,y) in zip(a,b) where x != y { return x < y }
+        return false
     }
     /// A folder this app installed: named version-hash, holding the app's own marker for that same version and package.
     static func isInstalledVersion(_ folder: URL) -> Bool {
@@ -192,10 +213,11 @@ extension TutorRuntimeInstallation {
         }
         return false
     }
-    /// Removes, from the store only, the other versions this app installed and the folders a cut-short setup or removal left.
-    /// The current version stays. So does any folder without the marker or with another kind of name, any link (neither
-    /// removed nor followed), a version with a program still running, and everything while another copy of StatsDirect
-    /// holds the installation lock. Returns the names removed.
+    /// Removes, from the store only, the versions this app installed that are earlier than the pinned one, and the folders
+    /// a cut-short setup or removal left. The current version stays. So does a later version, and the pinned version
+    /// under another package hash: they are the download of another StatsDirect on the same account. So does any folder
+    /// without the marker or with another kind of name, any link (neither removed nor followed), a version with a program
+    /// still running, and everything while another copy of StatsDirect holds the installation lock. Returns the names removed.
     @discardableResult
     static func removeEarlierVersions(keeping package: TutorRuntimePackage, root: URL,
                                       running: (URL) -> Bool = TutorRuntimeInstallation.hasRunningProgram) -> [String] {
@@ -218,7 +240,8 @@ extension TutorRuntimeInstallation {
                 if (try? manager.removeItem(at:item)) != nil { removed.append(name) }
                 continue
             }
-            guard isInstalledVersion(item), !running(item) else { continue }
+            // The marker has been matched to the name, so the version is the name without its hyphen and 12 digits.
+            guard isInstalledVersion(item), isEarlier(String(name.dropLast(13)),than:package.version), !running(item) else { continue }
             // Renamed first, so a removal that is cut short never leaves half a component under its own name.
             let doomed=root.appendingPathComponent(removing + UUID().uuidString)
             guard rename(item.path,doomed.path) == 0 else { continue }

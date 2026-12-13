@@ -848,11 +848,20 @@ final class ChatGPTTutor {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void,Never>) in toolWriteWaiters[token, default: []].append(continuation) }
         timer.cancel()
     }
+    /// The component's five sentences for a saved sign-in it can no longer renew (read from the 0.177.1 program; the
+    /// same five as on Windows).
+    static let signInRefusals = [
+        "Your access token could not be refreshed because your refresh token has expired.",
+        "Your access token could not be refreshed because your refresh token was already used.",
+        "Your access token could not be refreshed because your refresh token was revoked.",
+        "Your access token could not be refreshed because you have since logged out or signed in to another account.",
+        "Your access token could not be refreshed. Please log out and sign in again."]
     /// Whether an error reply says that the sign-in server refused the saved sign-in (0.177.1, agreed with Windows): its
-    /// message begins "Your access token could not be refreshed" (code -32603), or its data's action is relogin (code -32600).
-    /// Every other error, the workspace lookup's 401 included, leaves the saved sign-in to be tried again.
+    /// message begins with one of those five sentences (code -32603), or its data's action is relogin (code -32600).
+    /// Every other error leaves the saved sign-in to be tried again: the workspace lookup's 401, and any other message
+    /// that begins "Your access token could not be refreshed", such as one that says the service is unavailable.
     static func refusesSignIn(_ value: [String:Any]) -> Bool {
-        if (value["message"] as? String)?.hasPrefix("Your access token could not be refreshed") == true { return true }
+        if let message = value["message"] as? String, signInRefusals.contains(where: { message.hasPrefix($0) }) { return true }
         return (value["data"] as? [String:Any])?["action"] as? String == "relogin"
     }
     static func providerError(_ value: [String:Any]) -> Failure {

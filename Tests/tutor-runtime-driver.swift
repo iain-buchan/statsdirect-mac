@@ -138,6 +138,8 @@ import Darwin
         let later=try component("0.1000.0-aaaaaaaaaaaa",in:store,version:"0.1000.0",sha256:a)
         let otherPackage=try component("0.177.1-bbbbbbbbbbbb",in:store,version:"0.177.1",sha256:b)
         let shorter=try component("0.177-aaaaaaaaaaaa",in:store,version:"0.177",sha256:a)
+        let otherShapes=try [("0.99","0.99-aaaaaaaaaaaa"),("0.99.0.1","0.99.0.1-aaaaaaaaaaaa"),("99","99-aaaaaaaaaaaa"),(".99.0",".99.0-aaaaaaaaaaaa"),("0.99.","0.99.-aaaaaaaaaaaa")]
+            .map { try component($0.1,in:store,version:$0.0,sha256:a) }
         let unread=try component("0..1-aaaaaaaaaaaa",in:store,version:"0..1",sha256:a)
         let unmarked=try component("0.0.3-aaaaaaaaaaaa",in:store)
         let mismatched=try component("0.0.4-aaaaaaaaaaaa",in:store,version:"0.0.4",sha256:b)
@@ -175,6 +177,8 @@ import Darwin
         try check(exists(later.appendingPathComponent("bin/codex-app-server")) && exists(later.appendingPathComponent("STATSDIRECT-RUNTIME.json")),"a later version stays: it is another StatsDirect's download")
         try check(exists(otherPackage.appendingPathComponent("bin/codex-app-server")) && exists(otherPackage.appendingPathComponent("STATSDIRECT-RUNTIME.json")),"the pinned version under another package hash stays")
         try check(exists(shorter.appendingPathComponent("bin/codex-app-server")) && exists(unread.appendingPathComponent("bin/codex-app-server")),"a version that may not be earlier, or cannot be read, stays")
+        try check(otherShapes.allSatisfy { exists($0.appendingPathComponent("bin/codex-app-server")) && !TutorRuntimeInstallation.isInstalledVersion($0) }
+                  && TutorRuntimeInstallation.isInstalledVersion(later),"a marked folder whose version is not exactly three numbers is not the app's and stays, earlier or not")
         try check(exists(linkedMarker.appendingPathComponent("bin/codex-app-server")) && exists(markerElsewhere),"a folder whose marker is a link stays")
         try check((try? link.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink) == true && exists(elsewhere.appendingPathComponent("bin/codex-app-server")),"a link is neither removed nor followed")
         try check(exists(file) && exists(store.appendingPathComponent(".install.lock")),"files in the store stay")

@@ -190,10 +190,11 @@ extension TutorRuntimeInstallation {
         for (x,y) in zip(a,b) where x != y { return x < y }
         return false
     }
-    /// A folder this app installed: named version-hash, holding the app's own marker for that same version and package.
+    /// A folder this app installed: named as the app names one, exactly three numbers, a hyphen and twelve lower-case
+    /// hexadecimal digits (as on Windows), and holding the app's own marker for that same version and package.
     static func isInstalledVersion(_ folder: URL) -> Bool {
         let name=folder.lastPathComponent, marker=folder.appendingPathComponent("STATSDIRECT-RUNTIME.json")
-        guard name.range(of:"^[0-9.]+-[a-f0-9]{12}$",options:.regularExpression) != nil,
+        guard name.range(of:"^[0-9]+\\.[0-9]+\\.[0-9]+-[a-f0-9]{12}$",options:.regularExpression) != nil,
               let info=try? marker.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
               info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) <= 1024 * 1024,
               let data=try? Data(contentsOf:marker), let value=try? JSONSerialization.jsonObject(with:data) as? [String:Any],

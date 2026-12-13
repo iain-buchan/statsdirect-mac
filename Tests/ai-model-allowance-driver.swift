@@ -107,6 +107,49 @@ import Foundation
         check(other.kind == nil && other.message == ChatGPTTutor.couldNotComplete
               && ChatGPTTutor.providerError(["message": "stream closed", "codexErrorInfo": ["responseStreamDisconnected": ["httpStatusCode": 500]]]).message == ChatGPTTutor.couldNotComplete,
               "any other failure keeps the sentences it had")
+        let unauthorized = ChatGPTTutor.providerError(["message": text, "codexErrorInfo": "unauthorized"])
+        let nested = ChatGPTTutor.providerError(["code": -32603, "message": "refused", "data": ["codexErrorInfo": "unauthorized"]])
+        check(unauthorized.message == ChatGPTTutor.signInNeedsChecking && unauthorized.kind == nil && !unauthorized.refusedSignIn,
+              "the typed kind unauthorized gives the sign-in sentence, without ending the sign-in")
+        check(nested.message == ChatGPTTutor.signInNeedsChecking, "the typed kind unauthorized is read from a request's error as well")
+        let worded = ["workspace routing discovery unauthorized (401)", "401 Unauthorized", "login required", "authentication failed",
+                      "403 Forbidden", "no access under this plan"]
+        for words in worded {
+            let untyped = ChatGPTTutor.providerError(["message": words])
+            let typedOther = ChatGPTTutor.providerError(["message": words, "codexErrorInfo": "internalServerError"])
+            check(untyped.message == ChatGPTTutor.couldNotComplete && typedOther.message == ChatGPTTutor.couldNotComplete && !untyped.refusedSignIn,
+                  "words select no sentence of their own: \(words)")
+        }
+        check(ChatGPTTutor.couldNotComplete == "ChatGPT could not complete the reply. Check your connection and account access, then try again.",
+              "the general sentence is the one Windows shows")
+        // The refused sign-in is told only by the component's relogin action or by one of its five sentences for a sign-in
+        // it can no longer renew, at the start of the message (as on Windows). Any other message that begins the same way
+        // keeps the saved sign-in and gets the general sentence.
+        check(ChatGPTTutor.signInRefusals.count == 5 && Set(ChatGPTTutor.signInRefusals).count == 5
+              && ChatGPTTutor.signInRefusals.allSatisfy { $0.hasPrefix("Your access token could not be refreshed") && $0.hasSuffix(".") },
+              "there are five sentences for a sign-in that cannot be renewed")
+        for sentence in ChatGPTTutor.signInRefusals {
+            let alone = ChatGPTTutor.providerError(["code": -32603, "message": sentence])
+            let followed = ChatGPTTutor.providerError(["code": -32603, "message": sentence + " Please log out and sign in again."])
+            check(alone.message == ChatGPTTutor.signInEnded && alone.refusedSignIn && followed.message == ChatGPTTutor.signInEnded && followed.refusedSignIn,
+                  "a refused sign-in is told by this sentence, alone or followed by more: \(sentence)")
+            let later = ChatGPTTutor.providerError(["code": -32603, "message": "Error: " + sentence])
+            check(later.message == ChatGPTTutor.couldNotComplete && !later.refusedSignIn, "the sentence counts only at the start of the message: \(sentence)")
+        }
+        let notRefusals = ["Your access token could not be refreshed because the service is temporarily unavailable.",
+                           "Your access token could not be refreshed", "Your access token could not be refreshed.",
+                           "Your access token could not be refreshed. Try again later.",
+                           "Your access token could not be refreshed because your refresh token was not found.",
+                           "your access token could not be refreshed because your refresh token was revoked."]
+        for words in notRefusals {
+            let kept = ChatGPTTutor.providerError(["code": -32603, "message": words])
+            check(kept.message == ChatGPTTutor.couldNotComplete && !kept.refusedSignIn && !ChatGPTTutor.refusesSignIn(["message": words]),
+                  "another message about the access token keeps the saved sign-in and gets the general sentence: \(words)")
+        }
+        let relogin = ChatGPTTutor.providerError(["code": -32600, "message": notRefusals[0], "data": ["action": "relogin"]])
+        check(relogin.message == ChatGPTTutor.signInEnded && relogin.refusedSignIn
+              && !ChatGPTTutor.refusesSignIn(["message": "Sign in again.", "data": ["action": "retry"]]),
+              "the component's relogin action tells a refused sign-in whatever the message says, and no other action does")
     }
 
     @MainActor static func main() async throws {

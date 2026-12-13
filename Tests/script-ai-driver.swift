@@ -32,6 +32,45 @@ import WebKit
     @MainActor static func js(_ ai: ScriptAIPane,_ source: String) async throws -> Any {
         try await ai.transcript.web.evaluateJavaScript(source) ?? NSNull()
     }
+    // Exercise both settings in the test window without changing the Mac's accessibility preferences.
+    @MainActor static func checkReplyMotion(_ window: NSWindow) async throws {
+        var reduced = false
+        let activity = AIReplyActivity(reduceMotion: { reduced })
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 30))
+        activity.frame = host.bounds
+        host.addSubview(activity)
+        activity.update(busy: true)
+        try check(activity.spinner.isHidden, "an unattached activity does not spin")
+        window.contentView!.addSubview(host)
+        defer { host.removeFromSuperview() }
+        try await wait { !activity.spinner.isHidden }
+        host.layoutSubtreeIfNeeded()
+        let frame = activity.label.frame
+        // AppKit can expose the label itself or its text cell as the static text.
+        let children = activity.accessibilityChildren() ?? []
+        let child = children.first as AnyObject?
+        try check(activity.spinner.style == .spinning && activity.spinner.isIndeterminate
+                  && !activity.spinner.isAccessibilityElement() && !activity.spinner.canBecomeKeyView
+                  && children.count == 1 && (child === activity.label || child === activity.label.cell)
+                  && activity.label.accessibilityValue() == "Reply in progress…",
+                  "the native spinner is decorative and the status text stays accessible")
+        func setMotionReduced(_ value: Bool) {
+            reduced = value
+            NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+            host.layoutSubtreeIfNeeded()
+        }
+        setMotionReduced(true)
+        try check(activity.spinner.isHidden && !activity.label.isHiddenOrHasHiddenAncestor && activity.label.frame == frame,
+                  "Reduce Motion keeps the text in place and stops animation during a reply")
+        setMotionReduced(false)
+        try check(!activity.spinner.isHidden && activity.label.frame == frame, "motion resumes without shifting the label")
+        host.isHidden = true
+        try check(activity.spinner.isHidden, "hiding a busy pane stops its spinner")
+        host.isHidden = false
+        try check(!activity.spinner.isHidden, "showing the pane again resumes a pending reply")
+        host.removeFromSuperview()
+        try check(activity.spinner.isHidden, "detaching a busy pane stops its spinner")
+    }
     @MainActor static func run(_ v: Viewer) async throws {
         let root=URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
         let storage=root.appendingPathComponent(".build/script-ai-mock-"+UUID().uuidString+"/chatgpt-mock")
@@ -97,6 +136,7 @@ import WebKit
         v.window.contentView!.layoutSubtreeIfNeeded()
         try check(ordered([ai.contextPanel,ai.input.enclosingScrollView!,ai.sendButton,ai.transcript.view]),"sharing, question, Send and conversation appear in that vertical order")
         try check(ai.scriptID==first.id && v.workspaceSplit.arrangedSubviews.count==2,"AI icon opens conversation dock beside the current script")
+        try await checkReplyMotion(v.window)
         try check(ai.shareScript.state == .off && ai.shareWorkbook.state == .off && !ai.sendButton.isEnabled,"sharing starts off and unsigned Send is disabled")
         try await Task.sleep(nanoseconds:150_000_000)
         try check(turns()==0 && !requests().contains{$0["method"] as? String=="thread/start"},"opening the dock sends no question, document metadata or data")
@@ -182,8 +222,17 @@ import WebKit
         try captureLayout("short-dock")
         ai.shareScript.state = .off;ai.shareWorkbook.state = .off;ai.sharingChanged()
         _=try await js(ai,"window.getSelection().removeAllRanges();document.getElementById('messages').scrollTop=1e9;true")
+        try check(ai.replyActivity.isHidden && ai.replyActivity.spinner.isHidden, "Script AI starts with no reply activity")
         ai.input.string="STREAM_TEST";ai.send()
         try await wait { (await text(ai)).contains("STREAM_STEP_0") }
+        let activity = ai.replyActivity
+        v.window.contentView?.layoutSubtreeIfNeeded()
+        try check(!activity.isHiddenOrHasHiddenAncestor && activity.label.stringValue == "Reply in progress…"
+                  && activity.spinner.isHidden == NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                  && activity.enclosingScrollView == nil && activity.label.bounds.width >= activity.label.intrinsicContentSize.width - 0.5
+                  && ai.stopButton.isEnabled, "Script AI shows reply progress in the fixed heading above the conversation")
+        let progressFrame = frame(activity)
+        try captureLayout("reply-in-progress")
         let history=ai.transcript.view
         func atBottom() async throws -> Bool { try await js(ai,"(()=>{const e=document.getElementById('messages');return e.scrollHeight-e.clientHeight-e.scrollTop<3})()") as? Bool == true }
         func advance(_ step:Int) async throws {
@@ -206,6 +255,8 @@ import WebKit
         let afterSelectionTop=try await js(ai,"document.getElementById('messages').scrollTop") as! Double
         try check(selection==selected && abs(afterSelectionTop-selectedOrigin)<1,"streaming preserves selected Unicode text and its reading position")
         try check(frame(ai.input.enclosingScrollView!)==streamingComposerFrame && frame(history)==streamingHistoryFrame,"reply chunks do not move the question box or conversation pane")
+        try check(!activity.isHidden && frame(activity) == progressFrame && activity.label.stringValue == "Reply in progress…",
+                  "streaming leaves the activity text and position unchanged")
         let board=NSPasteboard.general
         let saved=board.pasteboardItems?.map { item in item.types.reduce(into:[NSPasteboard.PasteboardType:Data]()){$0[$1]=item.data(forType:$1)} } ?? []
         v.window.makeFirstResponder(ai.transcript.web)
@@ -227,6 +278,7 @@ import WebKit
         _=try await js(ai,"document.getElementById('messages').scrollTop=\(readingOrigin);true")
         try Data().write(to:storage.appendingPathComponent("stream-step-4"))
         try await wait { !ai.isBusy }
+        try check(activity.isHidden && activity.spinner.isHidden, "finishing a script reply clears the activity")
         try await wait { (try? await js(ai,"!!document.querySelector('[data-code=r]:not(:disabled)')")) as? Bool == true }
         let finalSelection=try await js(ai,"window.getSelection().toString()") as! String
         let afterFinishTop=try await js(ai,"document.getElementById('messages').scrollTop") as! Double
@@ -249,6 +301,7 @@ import WebKit
         try check(!first.rPane!.isRunning && first.rPane!.editor.string=="CHANGED_AFTER_CONSENT <- 99","Command-Return in the AI composer sends the question without running R")
         ai.stopButton.performClick(nil)
         try check(!ai.isBusy,"Stop cancels the assistant without stopping R")
+        try check(activity.isHidden && activity.spinner.isHidden, "Stop clears the script reply indicator")
         UserDefaults.standard.set(true,forKey:"DisableOnlineTutor");ai.updateConnection()
         try check(!ai.sendButton.isEnabled && !ai.connection.isEnabled,"institutional AI policy disables connection and Send")
         UserDefaults.standard.set(false,forKey:"DisableOnlineTutor")

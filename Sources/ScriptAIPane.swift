@@ -38,6 +38,7 @@ import WebKit
     static let shareReportTitle="Share this report and its displayed results with ChatGPT"
     let sendButton=AIFocusNoteButton(title:"Send question only",target:nil,action:nil)
     let stopButton=NSButton(title:"Stop",target:nil,action:nil)
+    let replyActivity=AIReplyActivity()
     let contextButton=NSButton(title:"Sharing for this session ▾",target:nil,action:nil)
     let contextPanel=NSStackView()
     private var activeContext: ScriptAIContext?
@@ -118,6 +119,10 @@ import WebKit
         notice.font = .systemFont(ofSize:11);notice.textColor = .secondaryLabelColor
         let questionLabel=NSTextField(labelWithString:"Your question (Enter sends; Shift+Enter adds a line)"),conversationLabel=NSTextField(labelWithString:"Conversation")
         for label in [questionLabel,conversationLabel] { label.font = .systemFont(ofSize:11,weight:.semibold) }
+        // Script AI and Report AI share this heading. It stays in view when the controls above it scroll.
+        let conversationHeading=NSStackView(views:[conversationLabel,NSView(),replyActivity])
+        conversationHeading.spacing=6
+        conversationHeading.detachesHiddenViews=true
         let controls=ScriptAIControlsStack(views:[connection,contextButton,contextPanel,questionLabel,composer,actions,reminder,notice])
         controls.orientation = .vertical;controls.alignment = .leading;controls.spacing=7;controls.detachesHiddenViews=true
         controls.translatesAutoresizingMaskIntoConstraints=false
@@ -134,10 +139,10 @@ import WebKit
         // Every assistant shows a reply's explanation first and its R code in one closed Suggested R code section after
         // it, with all the R actions inside: there is no row of R buttons under the conversation, as on Windows
         // (ScriptAIPane.cs, Render).
-        let stack=NSStackView(views:[header,sourceLabel,controlsScroll,conversationLabel,history])
+        let stack=NSStackView(views:[header,sourceLabel,controlsScroll,conversationHeading,history])
         stack.orientation = .vertical;stack.alignment = .leading;stack.spacing=7;stack.detachesHiddenViews=true
         stack.translatesAutoresizingMaskIntoConstraints=false;view.addSubview(stack)
-        for child in [header,sourceLabel,controlsScroll,conversationLabel,history] {
+        for child in [header,sourceLabel,controlsScroll,conversationHeading,history] {
             child.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive=true
         }
         for child in [contextButton,contextPanel,questionLabel,composer,reminder,notice,warning,dataRow,acknowledgement] {
@@ -304,6 +309,7 @@ import WebKit
         sendButton.toolTip=snapshot.state == .connected ? AIConnectionText.send(snapshot) + " (⌘Return)" : AIConnectionText.controlHelp(snapshot)
         sendButton.setAccessibilityHelp(snapshot.state == .connected ? AIConnectionText.send(snapshot) : AIConnectionText.controlHelp(snapshot))
         stopButton.isEnabled=isBusy;shareScript.isEnabled = !isBusy
+        replyActivity.update(busy:isBusy)
         shareWorkbook.isEnabled = !isBusy && workbookPicker.numberOfItems>0
         workbookPicker.isEnabled = !isBusy && shareWorkbook.state == .on
         updateContextTitle()

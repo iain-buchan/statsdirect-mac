@@ -690,7 +690,7 @@ final class ChatGPTTutor {
     }
     private func launch() async throws {
         try TutorPolicy.check()
-        if let runtime { try await runtime.verifyInstalled() }
+        if let runtime { try await runtime.verifyInstalled(); runtime.removeEarlierVersions() }
         try TutorPolicy.check()
         guard FileManager.default.isExecutableFile(atPath:executable.path) else { throw Failure(message:"Choose Use my AI… to set up the AI connection.") }
         let workspace = storage.appendingPathComponent("Workspace")
@@ -863,11 +863,20 @@ final class ChatGPTTutor {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void,Never>) in toolWriteWaiters[token, default: []].append(continuation) }
         timer.cancel()
     }
+    /// The component's five sentences for a saved sign-in it can no longer renew (read from the 0.177.1 program; the
+    /// same five as on Windows).
+    static let signInRefusals = [
+        "Your access token could not be refreshed because your refresh token has expired.",
+        "Your access token could not be refreshed because your refresh token was already used.",
+        "Your access token could not be refreshed because your refresh token was revoked.",
+        "Your access token could not be refreshed because you have since logged out or signed in to another account.",
+        "Your access token could not be refreshed. Please log out and sign in again."]
     /// Whether an error reply says that the sign-in server refused the saved sign-in (0.177.1, agreed with Windows): its
-    /// message begins "Your access token could not be refreshed" (code -32603), or its data's action is relogin (code -32600).
-    /// Every other error, the workspace lookup's 401 included, leaves the saved sign-in to be tried again.
+    /// message begins with one of those five sentences (code -32603), or its data's action is relogin (code -32600).
+    /// Every other error leaves the saved sign-in to be tried again: the workspace lookup's 401, and any other message
+    /// that begins "Your access token could not be refreshed", such as one that says the service is unavailable.
     static func refusesSignIn(_ value: [String:Any]) -> Bool {
-        if (value["message"] as? String)?.hasPrefix("Your access token could not be refreshed") == true { return true }
+        if let message = value["message"] as? String, signInRefusals.contains(where: { message.hasPrefix($0) }) { return true }
         return (value["data"] as? [String:Any])?["action"] as? String == "relogin"
     }
     static func providerError(_ value: [String:Any]) -> Failure {
@@ -884,18 +893,14 @@ final class ChatGPTTutor {
         case "responseTooManyFailedAttempts" where codexErrorStatus(value) == 429:
             return Failure(message:AIConnectionText.busy(.chatGPT),kind:.busy)
         case "modelNotFound": return Failure(message:couldNotComplete,kind:.modelWithdrawn)
-        default: break
+        // The typed kind alone selects the sign-in sentence, as on Windows. Words in the message select nothing: when the
+        // service cannot be reached the component can say "workspace routing discovery unauthorized (401)".
+        case "unauthorized": return Failure(message:signInNeedsChecking)
+        default: return Failure(message:couldNotComplete)
         }
-        let raw = String(describing:value).lowercased()
-        if raw.contains("401") || raw.contains("unauthorized") || raw.contains("authentication") || raw.contains("login") {
-            return Failure(message:"Your ChatGPT sign-in needs checking. Open Help › AI Options… to retry or sign in again.")
-        }
-        if raw.contains("403") || raw.contains("access") || raw.contains("plan") {
-            return Failure(message:"This ChatGPT account or workspace does not currently allow tutor access. Check your plan and workspace permissions.")
-        }
-        return Failure(message:couldNotComplete)
     }
-    static let couldNotComplete = "ChatGPT could not complete the reply. Check your connection and try again."
+    static let couldNotComplete = "ChatGPT could not complete the reply. Check your connection and account access, then try again."
+    static let signInNeedsChecking = "Your ChatGPT sign-in needs checking. Open Help › AI Options… to retry or sign in again."
     /// The name of an error's codexErrorInfo: a string, or for a value with details ({"httpConnectionFailed": {…}}) its one key.
     /// A JSON-RPC error may carry it under `data`.
     static func codexErrorInfo(_ value: [String:Any]) -> String? {

@@ -120,10 +120,12 @@ import Darwin
         ai.input.keyDown(with:NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:v.window.windowNumber,context:nil,characters:"\r",charactersIgnoringModifiers:"\r",isARepeat:false,keyCode:36)!)
         try await wait("Enter sends the question") { requests().components(separatedBy:"\"method\": \"turn/start\"").count==turnsBeforeEnter+1 }
         try await wait("the reply to the question sent with Enter") { !ai.isBusy }
+        try check(ai.replyActivity.isHidden && ai.replyActivity.spinner.isHidden, "a completed Report AI reply leaves no progress indicator")
         try check(ai.input.string.isEmpty && v.scriptAI.view.labels().contains("Your question (Enter sends; Shift+Enter adds a line)"),"Enter sends the question and clears the box; the label says so")
         ai.shareScript.performClick(nil);ai.input.string="REPORT_TEST"
         try check(!ai.sendButton.isEnabled,"sharing a report requires the no-identifiers confirmation")
         ai.send();try check(!ai.isBusy,"native Send refuses unconfirmed report sharing")
+        try check(ai.replyActivity.isHidden && ai.replyActivity.spinner.isHidden, "waiting for report sharing consent does not start a spinner")
         ai.acknowledgement.performClick(nil)
         try check(ai.contextPanel.isHidden && ai.contextButton.title.contains("report") && ai.sendButton.isEnabled,"confirmed report sharing collapses into the compact summary")
         ai.sendButton.performClick(nil)
@@ -239,7 +241,14 @@ import Darwin
         v.tabs.selectTabViewItem(report.item)
         ai.shareScript.state = .off;ai.shareWorkbook.state = .off;ai.sharingChanged();ai.input.string="CANCEL_TEST";ai.send()
         try await wait("pending report reply") { requests().contains("CANCEL_TEST") }
+        let activity = ai.replyActivity
+        v.window.contentView?.layoutSubtreeIfNeeded()
+        try check(!activity.isHiddenOrHasHiddenAncestor && activity.label.stringValue == "Reply in progress…"
+                  && activity.spinner.isHidden == NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                  && activity.enclosingScrollView == nil && ai.stopButton.isEnabled,
+                  "Report AI shows progress in the fixed conversation heading while Stop is available")
         ai.stopButton.performClick(nil);try check(!ai.isBusy,"Stop cancels a report AI reply")
+        try check(activity.isHidden && activity.spinner.isHidden, "Stop clears the report reply indicator")
         ai.newConversation();try check(ai.conversations[report.id]?.messages.isEmpty==true && v.aiSharing.accepted,"new report conversation clears history while retaining session acceptance")
         v.window.setContentSize(NSSize(width:980,height:620));v.window.contentView!.layoutSubtreeIfNeeded()
         try check(ai.view.bounds.width>=340 && ai.input.enclosingScrollView!.frame.height>=80 && ai.transcript.view.frame.height>=95,"report and conversation remain usable in the minimum docked window")

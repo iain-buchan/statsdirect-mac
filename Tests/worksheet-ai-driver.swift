@@ -957,6 +957,12 @@ import WebKit
         ((try? String(contentsOf: storage.appendingPathComponent("requests.jsonl"), encoding: .utf8)) ?? "")
             .split(separator: "\n").map(String.init)
     }
+    /// How many requests of one kind have reached the provider.
+    func requested(_ method: String) -> Int {
+        requestLines().filter { line in
+            ((try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any])?["method"] as? String == method
+        }.count
+    }
     func dataTraffic() -> [String] {
         requestLines().filter { line in
             guard let request = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { return false }
@@ -1441,7 +1447,7 @@ extension WorksheetAIHarness {
         try await wait("Typed Yes without an account did not keep its draft and permission card") {
             viewer.chatGPTTutor.account == nil && !pane.isBusy && pane.guidanceToken == permission
                 && pane.clarification?.card.reportID == a3.id && pane.input.string == " YES. "
-                && label("worksheet-ai-notice") == "Choose Use my ChatGPT first."
+                && label("worksheet-ai-notice") == "Choose Use my AI… first."
         }
         try check(dataTraffic() == whileDisconnected, "typed Yes without an account keeps the card and draft and sends nothing")
         try await viewer.chatGPTTutor.refreshAccount()
@@ -2191,8 +2197,8 @@ extension WorksheetAIHarness {
                   && pane.sendButton.isHidden && !pane.sendButton.isEnabled,
                   "AI Assist shows its disabled connection action in place of Send while a saved account is checked")
         button.performClick(nil)
-        try check(!viewer.openingTutorConnection && viewer.window.attachedSheet == nil,
-                  "the starting button cannot open the connection dialog")
+        try check(!viewer.openingTutorConnection && viewer.window.attachedSheet == nil && !viewer.aiOptions.window.isVisible,
+                  "the starting button cannot open AI Options")
         pane.input.string = "KEEP_WHILE_CONNECTING"
         let existingRequests = dataTraffic().count
         pane.send()
@@ -2203,13 +2209,18 @@ extension WorksheetAIHarness {
         }
         try FileManager.default.removeItem(at: hold)
         try await wait("The saved ChatGPT account did not become ready") {
-            button.isHidden && !pane.sendButton.isHidden && pane.sendButton.title == "Send" && pane.sendButton.isEnabled
+            !button.isHidden && button.title == "ChatGPT" && button.isEnabled
+                && !pane.sendButton.isHidden && pane.sendButton.title == "Send" && pane.sendButton.isEnabled
         }
+        // Use my AI: connected, the provider's name stays beside Send, and both say which account receives questions.
+        try check(button.toolTip?.hasPrefix("Connected to ChatGPT") == true && pane.sendButton.toolTip?.hasPrefix("Send to ChatGPT") == true
+                  && pane.sendButton.accessibilityHelp() == pane.sendButton.toolTip && button.accessibilityHelp() == button.toolTip,
+                  "connected, AI Assist keeps the provider beside Send, and hover, focus and VoiceOver name the account")
         if let header: NSStackView = control("worksheet-ai-header", in: pane.view),
            let more: NSPopUpButton = control("worksheet-ai-more", in: header),
            let workbookLabel: NSTextField = control("worksheet-ai-workbook", in: header) {
             try check(header.superview === pane.view && workbookLabel.window === viewer.window
-                      && more.menu?.item(withTitle: "ChatGPT connection…")?.isEnabled == true
+                      && more.menu?.item(withTitle: "AI Options…")?.isEnabled == true
                       && more.menu?.item(withTitle: "New conversation")?.isEnabled == true,
                       "the compact header holds the workbook and native More actions")
         } else {
@@ -3099,7 +3110,7 @@ extension WorksheetAIHarness {
         for signedIn in [false, true] {
             try newConversation()
             if !signedIn { viewer.chatGPTTutor.shutdown() }
-            let quiet = dataTraffic()
+            let quiet = dataTraffic(), lists = requested("model/list"), limits = requested("account/rateLimits/read")
             pane.input.string = description
             try await clickInlineClarification("worksheet-ai-help-choose")
             try await wait("The investigation card did not settle") {
@@ -3115,14 +3126,25 @@ extension WorksheetAIHarness {
                 return noButtons && reply.contains("What did you measure, and what would you like to find out?")
             }
             if !signedIn {
-                try await wait("Selecting I’m not sure while signed out did not open the connection dialog") {
-                    viewer.window.attachedSheet != nil
+                try await wait("Selecting I’m not sure while signed out did not open AI Options") {
+                    viewer.aiOptions.window.isVisible
                 }
                 try check((await text(pane)).contains("Connect to ChatGPT to send your reply.") && pane.input.string == description,
-                          "the connection dialog keeps the study question visible and preserves the typed draft")
-                if let sheet = viewer.window.attachedSheet { viewer.window.endSheet(sheet) }
-                try await wait("The connection dialog did not close after I’m not sure") {
-                    viewer.window.attachedSheet == nil && !viewer.openingTutorConnection
+                          "AI Options keeps the study question visible and preserves the typed draft")
+                // AI Options looks at the saved account when it opens (no browser, no download); the mock account returns.
+                // While its window is open it then reads the model list and the allowance for that account. A slow machine
+                // reaches that point before the window is closed and a fast one need not, so wait for it here: the question
+                // that follows must be answered after those two reads as well.
+                try await wait("AI Options did not read the model list and the allowance once the saved account was back") {
+                    viewer.chatGPTTutor.account != nil && requested("model/list") > lists
+                        && requested("account/rateLimits/read") > limits
+                }
+                try check(viewer.aiOptions.window.isVisible && dataTraffic() == quiet && pane.input.string == description,
+                          "open AI Options reads the model list and the allowance for the saved account, and sends nothing else")
+                viewer.aiOptions.window.performClose(nil)
+                try await wait("AI Options did not close after I’m not sure, or the saved account was not checked") {
+                    !viewer.aiOptions.window.isVisible && !viewer.openingTutorConnection
+                        && viewer.chatGPTTutor.account != nil && !viewer.chatGPTTutor.isCheckingAccount
                 }
             }
             let rows = await assistantRows()
@@ -3653,7 +3675,7 @@ extension WorksheetAIHarness {
         let publicTitle = "Sharing the public Example workbook"
         let warning = "worksheet-ai-sharing-warning"
         try check(example.isDistributedExample && pane.share.state == .on && pane.confirm.state == .on
-                  && pane.share.title == "Share open workbook data (test.xlsx)" && pane.sendButton.title == "Send"
+                  && pane.share.title == "Share open workbook data (test.xlsx) with ChatGPT" && pane.sendButton.title == "Send"
                   && pane.sharingButton.title == publicTitle && !shown(warning) && label("worksheet-ai-notice").isEmpty,
                   "the verified example starts shared with the public workbook wording in the sharing control")
         pane.sharingButton.performClick(nil)
@@ -3707,13 +3729,16 @@ extension WorksheetAIHarness {
             let sent = await pane.answerClarification("agreement", token: goalToken)
             try await wait("\(attempt) did not explain in the conversation and open the connection dialog") {
                 let replies = await connectReplies(), shown = await text(pane)
-                return !pane.isBusy && replies == 1 && shown.contains(agreementAnswer) && viewer.window.attachedSheet != nil
+                return !pane.isBusy && replies == 1 && shown.contains(agreementAnswer) && viewer.aiOptions.window.isVisible
             }
             try check(!sent && pane.guidanceToken == goalToken && pane.clarification?.card.dimension == "goal"
                       && pane.input.string.isEmpty && dataTraffic() == beforeAgreement,
-                      "\(attempt) keeps the card, explains once in the conversation, opens the connection dialog, fills no draft and sends nothing")
-            if let sheet = viewer.window.attachedSheet { viewer.window.endSheet(sheet) }
-            try await wait("The connection dialog did not close") { viewer.window.attachedSheet == nil && !viewer.openingTutorConnection }
+                      "\(attempt) keeps the card, explains once in the conversation, opens AI Options, fills no draft and sends nothing")
+            viewer.aiOptions.window.performClose(nil)
+            try await wait("AI Options did not close, or the saved account was not checked") {
+                !viewer.aiOptions.window.isVisible && !viewer.openingTutorConnection
+                    && viewer.chatGPTTutor.account != nil && !viewer.chatGPTTutor.isCheckingAccount
+            }
         }
         try check(viewer.chatGPTTutor.account != nil && pane.guidanceToken == goalToken && pane.clarification?.card.dimension == "goal",
                   "the mock account is connected again with the investigation card still ready")
@@ -4414,7 +4439,7 @@ extension WorksheetAIHarness {
             let wrapped = pane.confirm.intrinsicContentSize.height
             pane.confirm.availableTitleWidth = width
             try check(pane.confirm.title == "This workbook contains no information that identifies people."
-                      && wrapped >= 2 * oneLine - 4 && pane.share.title == "Share open workbook data (" + tag + "_BOOK)",
+                      && wrapped >= 2 * oneLine - 4 && pane.share.title == "Share open workbook data (" + tag + "_BOOK) with ChatGPT",
                       "the sharing check boxes explain confirmation, name the workbook, and wrap in a narrow pane (one line \(oneLine), wrapped \(wrapped))")
             pane.questionOnly.performClick(nil)
             try check(pane.sharingButton.title == "Question only", "Send only the current question can be ticked during a chat")
@@ -4824,9 +4849,9 @@ extension WorksheetAIHarness {
         return groups.filter { !$0.buttons.isEmpty }
     }
 
-    /// Where Tab, or Shift-Tab with `back`, takes the focus from `start`, press by press, until it stays or comes round again. From the
-    /// composer, whose Tab types a tab, Control-Tab (Control-Shift-Tab) is pressed instead, as a keyboard user leaves a text view;
-    /// anything typed is taken out again.
+    /// Where Tab, or Shift-Tab with `back`, takes the focus from `start`, press by press, until it stays or comes round again. Tab leaves
+    /// the composer as it leaves Learning's question box and Windows' (Claude's retest, 12 December 2026); were anything typed there, it
+    /// is taken out again.
     func route(from start: NSView, back: Bool = false, presses: Int = 40) async -> (steps: [String], visited: [NSResponder]) {
         _ = viewer.window.makeFirstResponder(start)
         var current: NSResponder? = viewer.window.firstResponder
@@ -4834,10 +4859,10 @@ extension WorksheetAIHarness {
         var steps: [String] = [], inPage = 0
         for _ in 0..<presses {
             let inComposer = current === pane.input, draft = pane.input.string
-            await tab(back: back, control: inComposer)
+            await tab(back: back)
             if inComposer { pane.input.string = draft }
             let now = viewer.window.firstResponder
-            let key = (inComposer ? "Control-" : "") + (back ? "Shift-Tab" : "Tab")
+            let key = back ? "Shift-Tab" : "Tab"
             if now === current, now is WKWebView, inPage < 3 { inPage += 1; continue }
             if inPage > 0 { steps.append(key + " pressed \(inPage + 1) times in the page" + (now === current ? "" : " then")) }
             inPage = 0
@@ -4933,9 +4958,10 @@ extension WorksheetAIHarness {
     }
 
     /// The routes in the pane as it stands. With Keyboard navigation off, as on this Mac, Tab passes over buttons as it does on every
-    /// Mac: Tab types a tab in the composer, and from More Tab reaches the transcript and then the composer.
-    /// With it on, Tab from More meets every enabled control of the pane in visual order (Control-Tab out of
-    /// the composer), the buttons of the card, the general choices, the offer or the clarifying question among them; from each
+    /// Mac: Tab in the composer types no tab but moves on, as from Learning's question box and Windows' (Option-Tab types one; Claude's
+    /// retest, 12 December 2026), and from More Tab reaches the transcript and then the composer.
+    /// With it on, Tab from More meets every enabled control of the pane in visual order (Tab leaves
+    /// the composer too), the buttons of the card, the general choices, the offer or the clarifying question among them; from each
     /// control before the choices it meets every one that follows; and Shift-Tab from the last retraces the route to the first.
     func checkRoutes(_ state: String, _ group: String) async throws {
         if keyboardReport { for on in [false, true] { keyboardNavigation(on); await measureKeyboard(state) } }
@@ -4946,12 +4972,21 @@ extension WorksheetAIHarness {
         pane.input.string = ""
         viewer.window.makeFirstResponder(pane.input)
         await tab()
+        // With nothing in the conversation to take the keyboard, WebKit can pass it straight back to the composer.
+        let after = viewer.window.firstResponder
+        let movedOn = pane.input.string.isEmpty && (after === pane.transcript.web || after === pane.input)
+        viewer.window.makeFirstResponder(pane.input)
+        await press(48, "\t", [.option])
         let typed = pane.input.string == "\t" && viewer.window.firstResponder === pane.input
         pane.input.string = draft
         let plain = await route(from: first)
         let passed = plain.visited.count == 3 && plain.visited[1] === pane.transcript.web && plain.visited[2] === pane.input
-        try check(typed && passed, "\(state), Keyboard navigation off as on this Mac: Tab types a tab in the composer, and from More Tab passes over "
-                  + "the buttons to the transcript and then the composer" + (typed && passed ? "" : ": " + plain.steps.joined(separator: ", ")))
+        // In steps, for Swift 6.1 on GitHub's runner (as below).
+        let offMet: Bool = movedOn && typed && passed
+        var offMessage: String = "\(state), Keyboard navigation off as on this Mac: Tab in the composer types no tab, Option-Tab types one, "
+        offMessage += "and from More Tab passes over the buttons to the transcript and then the composer"
+        if !offMet { offMessage += ": after Tab in the composer the focus is on " + focusName(after) + "; " + plain.steps.joined(separator: ", ") }
+        try check(offMet, offMessage)
         keyboardNavigation(true)
         let controls = paneControls().filter { ($0 as? NSControl)?.isEnabled != false }
         let buttons = keyboardTargets().first(where: { $0.group == group })?.buttons ?? []
@@ -4972,7 +5007,7 @@ extension WorksheetAIHarness {
         let met: Bool = reached && inOrder && stopped.isEmpty && retraced
         let others: Int = end - 1
         var message: String = "\(state), Keyboard navigation on: Tab from More meets the pane's \(controls.count) controls in visual order, "
-        message += "every one of the \(buttons.count) buttons of the \(group) among them (Control-Tab out of the composer); "
+        message += "every one of the \(buttons.count) buttons of the \(group) among them (Tab out of the composer too); "
         message += "from each of the \(others) other controls before the choices Tab meets every one that follows; Shift-Tab retraces the route"
         if !met {
             message += ": Tab " + forward.steps.joined(separator: ", ") + "; Shift-Tab " + back.steps.joined(separator: ", ")

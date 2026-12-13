@@ -3,6 +3,9 @@ import WebKit
 
 @MainActor private final class ScriptAIControlsStack: NSStackView {
     override var isFlipped: Bool { true }
+    /// Told the width after each layout, so the sharing check boxes can wrap to it.
+    var onLayout: ((CGFloat) -> Void)?
+    override func layout() { super.layout(); onLayout?(bounds.width) }
 }
 
 @MainActor final class ScriptAIPane: NSObject {
@@ -15,6 +18,8 @@ import WebKit
         var shareWorkbook=false
         var workbookID: String?
         var reportResultID: String?
+        /// The account this conversation's history went to (Use my AI).
+        var binding=AIRecipientBinding()
     }
     unowned let viewer: Viewer
     let view=NSView()
@@ -23,12 +28,15 @@ import WebKit
     let heading=NSTextField(labelWithString:"AI assistance · ChatGPT")
     let sourceLabel=NSTextField(labelWithString:"")
     let notice=NSTextField(wrappingLabelWithString:"")
-    let connection=NSButton(title:"Use my ChatGPT",target:nil,action:nil)
-    let shareScript=NSButton(checkboxWithTitle:"Share this script and its R output",target:nil,action:nil)
-    let shareWorkbook=NSButton(checkboxWithTitle:"Share workbook data",target:nil,action:nil)
+    let connection=AIFocusNoteButton(title:AIConnectionText.useMyAI,target:nil,action:nil)
+    // The sharing labels are Windows' words (ScriptAIPane.cs), which name ChatGPT; they wrap to the pane's width.
+    let shareScript=WorksheetAIWrappingCheckbox(checkboxWithTitle:ScriptAIPane.shareScriptTitle,target:nil,action:nil)
+    let shareWorkbook=WorksheetAIWrappingCheckbox(checkboxWithTitle:"Share open workbook data with ChatGPT",target:nil,action:nil)
     let workbookPicker=NSPopUpButton()
-    let acknowledgement=NSButton(checkboxWithTitle:"I have checked the selected content contains no person identifiers.",target:nil,action:nil)
-    let sendButton=NSButton(title:"Send question only",target:nil,action:nil)
+    let acknowledgement=WorksheetAIWrappingCheckbox(checkboxWithTitle:"I have checked the documents selected above contain no person identifiers. Remember this confirmation for those documents during this session.",target:nil,action:nil)
+    static let shareScriptTitle="Share this script and its output with ChatGPT"
+    static let shareReportTitle="Share this report and its displayed results with ChatGPT"
+    let sendButton=AIFocusNoteButton(title:"Send question only",target:nil,action:nil)
     let stopButton=NSButton(title:"Stop",target:nil,action:nil)
     let contextButton=NSButton(title:"Sharing for this session ▾",target:nil,action:nil)
     let contextPanel=NSStackView()
@@ -39,6 +47,8 @@ import WebKit
     private(set) var requestID: UUID?
     private var task: Task<Void,Never>?
     private var partial=""
+    /// The model writing the reply now in progress, as ChatGPT named it when the reply began: a stopped reply keeps it.
+    private var answeringModel=""
     private var replyID = UUID().uuidString
     private var dockWidth: CGFloat=460
     private var conversation: Conversation? { scriptID.flatMap{conversations[$0]} }
@@ -69,7 +79,9 @@ import WebKit
         let close=NSButton(title:"×",target:self,action:#selector(hide));close.setAccessibilityLabel("Close AI assistance")
         let fresh=NSButton(image:NSImage(systemSymbolName:"square.and.pencil",accessibilityDescription:"New AI conversation")!,target:self,action:#selector(newConversation))
         fresh.toolTip="Start a new conversation for this document";fresh.setAccessibilityLabel("New AI conversation")
-        for button in [close,fresh,connection,contextButton] { button.controlSize = .small;button.refusesFirstResponder=true }
+        // These take the keyboard, as AI Assist's do and as on Windows: refusing it kept the account control, its note and the sharing
+        // options out of a keyboard user's reach (Claude's retest, 12 December 2026).
+        for button in [close,fresh,connection,contextButton] { button.controlSize = .small }
         let header=NSStackView(views:[heading,fresh,close]);header.spacing=6
         sourceLabel.font = .systemFont(ofSize:11);sourceLabel.textColor = .secondaryLabelColor;sourceLabel.lineBreakMode = .byTruncatingMiddle
         connection.target=self;connection.action=#selector(connect)
@@ -88,12 +100,14 @@ import WebKit
         contextPanel.orientation = .vertical;contextPanel.alignment = .leading;contextPanel.spacing=5
         let warning=NSTextField(wrappingLabelWithString:"Share reports, workbook data or scripts with ChatGPT for this app session? Confirm again after restarting or selecting a different data document. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.")
         warning.font = .systemFont(ofSize:11);warning.textColor = .secondaryLabelColor
-        acknowledgement.cell?.wraps=true;acknowledgement.font = .systemFont(ofSize:11)
+        acknowledgement.font = .systemFont(ofSize:11)
+        for box in [shareScript,shareWorkbook,acknowledgement] { box.wrapsTitle=true }
         for control in [shareScript,shareWorkbook,acknowledgement] { control.target=self;control.action=#selector(sharingChanged);control.controlSize = .small }
         acknowledgement.action=#selector(acknowledge)
         workbookPicker.target=self;workbookPicker.action=#selector(workbookChanged)
         workbookPicker.setAccessibilityLabel("Workbook to share with AI")
-        let dataRow=NSStackView(views:[shareWorkbook,workbookPicker]);dataRow.spacing=6
+        // The workbook's check box above its picker, so the longer label wraps rather than squeezing the picker.
+        let dataRow=NSStackView(views:[shareWorkbook,workbookPicker]);dataRow.orientation = .vertical;dataRow.alignment = .leading;dataRow.spacing=4
         shareWorkbook.setContentHuggingPriority(.required,for:.horizontal)
         for child in [warning,shareScript,dataRow,acknowledgement] { contextPanel.addArrangedSubview(child) }
         let reminder=NSTextField(wrappingLabelWithString:"Your question and recent conversation go to ChatGPT when you send. Earlier shared content may remain in the conversation. Start a new conversation to leave it out.")
@@ -107,6 +121,10 @@ import WebKit
         let controls=ScriptAIControlsStack(views:[connection,contextButton,contextPanel,questionLabel,composer,actions,reminder,notice])
         controls.orientation = .vertical;controls.alignment = .leading;controls.spacing=7;controls.detachesHiddenViews=true
         controls.translatesAutoresizingMaskIntoConstraints=false
+        controls.onLayout = { [weak self] width in
+            guard let self else { return }
+            for box in [self.shareScript,self.shareWorkbook,self.acknowledgement] { box.availableTitleWidth=width }
+        }
         let controlsScroll=NSScrollView();controlsScroll.hasVerticalScroller=true;controlsScroll.autohidesScrollers=true
         controlsScroll.drawsBackground=false;controlsScroll.documentView=controls
         let controlsHeight=controlsScroll.heightAnchor.constraint(equalTo:controls.heightAnchor)
@@ -125,7 +143,10 @@ import WebKit
         for child in [contextButton,contextPanel,questionLabel,composer,reminder,notice,warning,dataRow,acknowledgement] {
             child.widthAnchor.constraint(equalTo:controls.widthAnchor).isActive=true
         }
-        for child in controls.arrangedSubviews+contextPanel.arrangedSubviews+[header,sourceLabel,conversationLabel] {
+        for box in [shareScript,shareWorkbook,workbookPicker] { box.widthAnchor.constraint(lessThanOrEqualTo:controls.widthAnchor).isActive=true }
+        // Controls inside nested rows are named too (a stack view's own priority does not protect them): squeezed by a
+        // short window, the workbook's check box lost its height and its click area (Codex QA, 12 December 2026).
+        for child in controls.arrangedSubviews+contextPanel.arrangedSubviews+[shareWorkbook,workbookPicker,sendButton,stopButton,header,sourceLabel,conversationLabel] {
             child.setContentCompressionResistancePriority(.required,for:.vertical)
         }
         NSLayoutConstraint.activate([
@@ -137,6 +158,7 @@ import WebKit
             composer.heightAnchor.constraint(equalToConstant:82),history.heightAnchor.constraint(greaterThanOrEqualToConstant:100)
         ])
         history.setContentHuggingPriority(.defaultLow,for:.vertical)
+        linkKeyViews()
     }
     func open(_ doc: Document, reportResultID: String? = nil) {
         guard ["r","report"].contains(doc.kind) else { return }
@@ -147,12 +169,12 @@ import WebKit
             input.string=conversation!.draft
         }
         if let reportResultID { conversation?.reportResultID=reportResultID }
-        shareScript.title=doc.kind=="report" ? "Share this report" : "Share this script and its R output"
+        shareScript.title=doc.kind=="report" ? Self.shareReportTitle : Self.shareScriptTitle
         heading.stringValue=doc.kind=="report" ? "AI report help · ChatGPT" : "AI assistance · ChatGPT"
         shareScript.state=viewer.aiSharing.shareDocument ? .on:.off
         shareWorkbook.state=viewer.aiSharing.shareWorkbook ? .on:.off
         sourceLabel.stringValue=doc.title
-        refreshWorkbooks();offerResultWorkbook(doc,resultID:reportResultID);setContextExpanded(!viewer.aiSharing.accepted);render();updateConnection()
+        refreshWorkbooks();offerResultWorkbook(doc,resultID:reportResultID);setContextExpanded(!viewer.aiSharing.accepted);render();updateConnection();linkKeyViews()
         if !visible {
             if viewer.helpPane.visible && viewer.helpPane.view.superview === viewer.workspaceSplit { viewer.helpPane.hide() }
             visible=true;view.autoresizingMask=[.width,.height];view.translatesAutoresizingMaskIntoConstraints=true
@@ -165,6 +187,22 @@ import WebKit
             do { if !TutorPolicy.disabled { try await viewer.chatGPTTutor.refreshAccount() };updateConnection() }
             catch { showNotice(error.localizedDescription) }
         }
+    }
+    /// Tab and Shift-Tab take the keyboard through the pane in its visual order, as through AI Assist (WorksheetAIPane linkKeyViews):
+    /// from the header through the connection and sharing controls to the question box, Send, Stop and the conversation. The pane joins
+    /// the window after the window has made its key view loop, so without this Tab reached nothing in it, not even Send or the control
+    /// that names the account (Claude's retest, 12 December 2026). Hidden and disabled controls keep their place, and AppKit's Tab
+    /// passes over them. The rest of the window's key view loop is left as it is.
+    private func linkKeyViews() {
+        var controls: [NSView] = []
+        func collect(_ part: NSView) {
+            if part is NSButton || part === input || part === transcript.web { controls.append(part); return }
+            if let stack = part as? NSStackView { stack.arrangedSubviews.forEach(collect) }
+            else if let scroll = part as? NSScrollView { if let document = scroll.documentView { collect(document) } }
+            else { part.subviews.forEach(collect) }
+        }
+        view.subviews.forEach(collect)
+        for (previous, next) in zip(controls, controls.dropFirst()) { previous.nextKeyView = next }
     }
     @discardableResult func focusComposer() -> Bool {
         guard visible, viewer.window.attachedSheet == nil, input.window === viewer.window else { return false }
@@ -209,15 +247,33 @@ import WebKit
         saveChoices();updateControls()
     }
     func updateConnection() {
-        let tutor=viewer.chatGPTTutor
-        connection.title=TutorPolicy.disabled ? "AI disabled by policy" : tutor.account != nil ? "ChatGPT connection…" : tutor.loginID != nil ? "Finish ChatGPT sign-in…" : "Use my ChatGPT"
-        connection.isEnabled = !TutorPolicy.disabled && !isBusy
+        let snapshot=viewer.chatGPTTutor.snapshot(checking:viewer.openingTutorConnection && viewer.chatGPTTutor.account == nil)
+        // Use my AI: the control names the provider (connected, it opens AI Options) and says which account receives questions.
+        connection.title=AIConnectionText.controlTitle(snapshot)
+        connection.toolTip=AIConnectionText.controlHelp(snapshot)
+        connection.setAccessibilityHelp(connection.toolTip)
+        connection.isEnabled = snapshot.state != .disabled && snapshot.state != .restoring
+        noteRecipient(snapshot)
         updateControls()
     }
-    @objc private func connect() {
-        guard let doc=viewer.documents.first(where:{$0.id==scriptID}) else { return }
-        viewer.configureLearningAI(doc)
+    /// Another account is connected: each conversation whose history went to the earlier one starts afresh below a line
+    /// that says so. Messages above it stay on this computer. The line's words follow the current account. While a reply is
+    /// still settling (the tutor has stopped it) nothing moves: what it leaves belongs above the line.
+    private func noteRecipient(_ snapshot: AIConnectionSnapshot) {
+        if let current=snapshot.recipient, !isBusy {
+            for chat in conversations.values where chat.binding.isStale(for:current) {
+                chat.messages.append(["id":UUID().uuidString,"role":"assistant","text":"","local":"true","aiBoundary":"true"])
+                chat.binding.startFresh(at:chat.messages.count)
+            }
+        }
+        if visible { render() }
     }
+    /// The account signed out or another connected: the session's document approval was withdrawn. The reply in progress, if
+    /// any, was stopped by the tutor, whose error says why, so this neither stops it again nor replaces its notice.
+    func sharingWithdrawn() {
+        refreshWorkbooks();setContextExpanded(!viewer.aiSharing.accepted);updateControls()
+    }
+    @objc private func connect() { viewer.useMyAI() }
     @objc func sharingChanged() {
         if shareWorkbook.state == .on { viewer.selectAIDataDocument(workbookPicker.selectedItem?.representedObject as? String) }
         viewer.aiSharing.shareDocument=shareScript.state == .on
@@ -243,6 +299,10 @@ import WebKit
         acknowledgement.isHidden = !sharing;acknowledgement.isEnabled = !isBusy
         sendButton.title=sharing ? "Send with selected context" : "Send question only"
         sendButton.isEnabled = !isBusy && !TutorPolicy.disabled && viewer.chatGPTTutor.account != nil && (!sharing || viewer.aiSharing.accepted)
+        let snapshot=viewer.chatGPTTutor.snapshot()
+        // Hover, keyboard focus and VoiceOver name the provider and the account that will receive the question.
+        sendButton.toolTip=snapshot.state == .connected ? AIConnectionText.send(snapshot) + " (⌘Return)" : AIConnectionText.controlHelp(snapshot)
+        sendButton.setAccessibilityHelp(snapshot.state == .connected ? AIConnectionText.send(snapshot) : AIConnectionText.controlHelp(snapshot))
         stopButton.isEnabled=isBusy;shareScript.isEnabled = !isBusy
         shareWorkbook.isEnabled = !isBusy && workbookPicker.numberOfItems>0
         workbookPicker.isEnabled = !isBusy && shareWorkbook.state == .on
@@ -278,7 +338,16 @@ import WebKit
         let question=input.string.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !question.isEmpty else { showNotice("Enter a question for AI.");return }
         guard question.count<=8000 else { showNotice("Please shorten this question to 8,000 characters.");return }
-        guard viewer.chatGPTTutor.account != nil else { showNotice("Choose Use my ChatGPT to connect your account first.");return }
+        guard viewer.chatGPTTutor.account != nil else {
+            // Signed out: Use my AI…; otherwise the words of the state the connection control shows (Retry, sign-in, set-up).
+            let snapshot=viewer.chatGPTTutor.snapshot()
+            showNotice(snapshot.state == .signedOut ? "Choose Use my AI… to connect your account first." : AIConnectionText.controlHelp(snapshot));return
+        }
+        let recipient=viewer.chatGPTTutor.recipient
+        if chat.binding.isStale(for:recipient) {
+            noteRecipient(viewer.chatGPTTutor.snapshot())
+            showNotice(AIConnectionText.destinationChanged(viewer.chatGPTTutor.snapshot(),sent:false));return
+        }
         let sharing=shareScript.state == .on || shareWorkbook.state == .on
         guard !sharing || viewer.aiSharing.accepted else { showNotice(Self.confirmationNotice);return }
         let workbook=shareWorkbook.state == .on ? viewer.documents.first(where:{$0.kind=="grid" && $0.id==workbookPicker.selectedItem?.representedObject as? String}) : nil
@@ -291,28 +360,38 @@ import WebKit
             report:shareScript.state == .on && reportMode ? source:nil,reportResultID:chat.reportResultID,active:{[weak self] in self?.requestID==token})
         let sharedNames=[shareScript.state == .on ? source.title:nil,workbook?.title].compactMap{$0}
         activeContext=context
-        let messages=chat.messages+[["id":UUID().uuidString,"rSource":context.rSource,"role":"user","text":question,"context":sharedNames.isEmpty ? "Question and conversation only" : "Shared for this question: " + sharedNames.joined(separator:"; ")]]
-        partial="";showNotice(sharing ? "Sending the approved context to ChatGPT…" : "Sending your question and conversation only…")
+        let questionRow=["id":UUID().uuidString,"rSource":context.rSource,"role":"user","text":question,"context":sharedNames.isEmpty ? "Question and conversation only" : "Shared for this question: " + sharedNames.joined(separator:"; ")]
+        // Only the part of the conversation that went to this account travels with the question.
+        let messages=chat.binding.shareable(chat.messages)+[questionRow]
+        chat.binding.bind(recipient)
+        partial="";answeringModel="";showNotice(sharing ? "Sending the approved context to ChatGPT…" : "Sending your question and conversation only…")
         task=Task { @MainActor [weak self] in
             guard let self else { return }
             defer { if requestID==token { task=nil;requestID=nil;activeContext=nil;render();updateConnection() } }
             do {
                 let reference=try await context.context();try context.check()
                 // This conversation's history is bounded by the existing provider client.
-                chat.messages=messages;input.string="";chat.draft="";render()
+                chat.messages.append(questionRow);input.string="";chat.draft="";render()
                 let reply=try await viewer.chatGPTTutor.converse(context:reference,messages:messages,tools:context.tools,purpose:reportMode ? .report:.script,progress:{[weak self] text in
                     guard let self,self.requestID==token else { return };self.partial=text;self.render()
-                },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes)
+                },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes,recipient:recipient,
+                modelReported:{[weak self] model in if let self,self.requestID==token { self.answeringModel=model } })
                 try context.check()
-                var replyRow = ["id":replyID,"rData":context.rData,"role":"assistant","text":reply.text]
+                // The reply names the model that answered, as Learning's does; it stays with the reply and is not sent on.
+                var replyRow = ["id":replyID,"rData":context.rData,"role":"assistant","text":reply.text,"model":reply.model]
                 if let rSessionID, !rSessionID.isEmpty { replyRow["rSessionID"] = rSessionID }
                 chat.messages.append(replyRow);partial=""
-                showNotice(reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R.")
+                // The early line about the allowance, once for each window, takes the status line when it is due.
+                showNotice(viewer.chatGPTTutor.takeAllowanceWarning(for:recipient) ?? (reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R."))
             } catch {
                 guard requestID==token else { return }
+                // A question that never left (the account changed before it was sent) is not kept as sent.
+                if let changed=error as? AIRecipientChanged, !changed.sent { chat.messages.removeAll { $0["id"]==questionRow["id"] } }
                 savePartialReply();partial=""
-                showNotice(error is CancellationError ? "Reply stopped." : error.localizedDescription)
-                if input.string.isEmpty { input.string=question;chat.draft=question }
+                // The allowance and busy sentences say that the question is back only when it has been put back.
+                let back=input.string.isEmpty
+                if back { input.string=question;chat.draft=question }
+                showNotice(error is CancellationError ? "Reply stopped." : AIConnectionText.failure(error,questionBack:back))
             }
         }
         updateControls()
@@ -323,8 +402,10 @@ import WebKit
     }
     private func savePartialReply() {
         guard let chat=conversation, !partial.isEmpty else { return }
-        chat.messages.append(["id":replyID,"rData":activeContext?.rData ?? "","role":"assistant",
-                              "text":partial+"\n[Reply stopped before completion.]","incomplete":"true"])
+        var row=["id":replyID,"rData":activeContext?.rData ?? "","role":"assistant",
+                 "text":partial+"\n[Reply stopped before completion.]","incomplete":"true"]
+        if !answeringModel.isEmpty { row["model"]=answeringModel }
+        chat.messages.append(row)
     }
     @objc func hide() {
         guard visible else { return };saveChoices();stop();dockWidth=view.frame.width;visible=false
@@ -442,9 +523,13 @@ import WebKit
             guard let console, !console.session.sessionId.isEmpty else { return false }
             return row["role"]=="assistant" && row["incomplete"] != "true" && row["rSessionID"]==console.session.sessionId
         }
+        let snapshot=viewer.chatGPTTutor.snapshot()
         var rows: [[String:Any]]=messages.map { row in
             var display: [String:Any]=["id":row["id"] ?? "", "role":row["role"] ?? "assistant",
-                                       "text":row["text"] ?? "", "context":row["context"] ?? ""]
+                                       "text":row["aiBoundary"]=="true" ? AIConnectionText.earlierMessagesStay(snapshot) : row["text"] ?? "",
+                                       "context":row["context"] ?? ""]
+            if row["local"]=="true" { display["local"]=true }
+            if let model=row["model"], !model.isEmpty { display["model"]=model }
             if row["role"] == "assistant" {
                 display["rBlockTexts"] = ConversationRScript.readBlocks(row["text"] ?? "").filter(\.r).map(\.shown)
                 display["canRun"] = canRun(row)
@@ -463,6 +548,100 @@ import WebKit
 /// The question box: Enter sends the question, as the ChatGPT prompt does and as the Windows pane has it (914d325b), and Shift+Enter
 /// adds a line, the convention the calculator's input already follows; Command-Return still sends through the window's key monitor.
 /// A send with the connection or sharing not ready does what pressing Send would: the pane's own notice.
+/// Use my AI: a Send button, or the control that opens AI Options, that shows its tooltip's words in a small note while it has
+/// keyboard focus, as Windows does (Windows Claude, 12 December 2026). macOS shows tooltips on hover only, and someone who works
+/// by keyboard and sees the screen should still know who receives the question. The note sits above everything in the window and
+/// inside it, takes no clicks and no focus, and is hidden from VoiceOver, which reads the same words from the button's help.
+final class AIFocusNoteButton: NSButton {
+    private let note = AIFocusNote()
+    private var hasFocus = false
+    private weak var observedClip: NSClipView?
+    /// The note while it is shown, for tests.
+    var shownFocusNote: NSView? { note.superview == nil ? nil : note }
+    override var toolTip: String? { didSet { refreshNote() } }
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        // Where the pane scrolls, as Script AI's controls do in a short window, the button comes into view first (Claude's
+        // retest, 12 December 2026: at 850 × 520 Send's note showed while Send itself was scrolled out of sight).
+        if became { hasFocus = true; scrollToVisible(bounds); refreshNote() }
+        return became
+    }
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { hasFocus = false; refreshNote() }
+        return resigned
+    }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let window { NotificationCenter.default.removeObserver(self, name: nil, object: window) }
+        if let clip = observedClip { NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: clip) }
+        observedClip = nil
+        if newWindow == nil { hasFocus = false; note.removeFromSuperview() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didResizeNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: name, object: window)
+            }
+            // The note follows the button when its pane scrolls, and goes while the button is scrolled out of sight.
+            if let clip = enclosingScrollView?.contentView {
+                clip.postsBoundsChangedNotifications = true
+                NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: NSView.boundsDidChangeNotification, object: clip)
+                observedClip = clip
+            }
+        }
+        refreshNote()
+    }
+    override func viewDidHide() { super.viewDidHide(); refreshNote() }
+    override func viewDidUnhide() { super.viewDidUnhide(); refreshNote() }
+    @objc private func windowChanged() { refreshNote() }
+
+    private func refreshNote() {
+        guard hasFocus, let window, window.isKeyWindow, let content = window.contentView, !isHiddenOrHasHiddenAncestor,
+              !visibleRect.isEmpty, let words = toolTip, !words.isEmpty else { note.removeFromSuperview(); return }
+        note.label.stringValue = words
+        if note.superview !== content { note.removeFromSuperview(); content.addSubview(note, positioned: .above, relativeTo: nil) }
+        let margin: CGFloat = 8, gap: CGFloat = 4, padding = NSSize(width: 6, height: 3)
+        let widest = max(80, min(320, content.bounds.width - 2 * margin) - 2 * padding.width)
+        let text = note.label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: widest, height: 10_000)) ?? .zero
+        let size = NSSize(width: ceil(min(text.width, widest)) + 2 * padding.width, height: ceil(text.height) + 2 * padding.height)
+        note.label.frame = NSRect(x: padding.width, y: padding.height, width: size.width - 2 * padding.width, height: size.height - 2 * padding.height)
+        let anchor = convert(bounds, to: content)
+        let x = min(max(anchor.midX - size.width / 2, margin), max(margin, content.bounds.width - margin - size.width))
+        // Below the button where there is room, otherwise above it, and always inside the window.
+        let below = content.isFlipped ? anchor.maxY + gap : anchor.minY - gap - size.height
+        let above = content.isFlipped ? anchor.minY - gap - size.height : anchor.maxY + gap
+        let roomBelow = content.isFlipped ? below + size.height <= content.bounds.height - margin : below >= margin
+        let y = min(max(roomBelow ? below : above, margin), max(margin, content.bounds.height - margin - size.height))
+        note.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
+    }
+}
+
+/// The note itself: a tooltip-like box that follows light and dark appearance.
+private final class AIFocusNote: NSView {
+    let label = NSTextField(wrappingLabelWithString: "")
+    init() {
+        super.init(frame: .zero)
+        identifier = NSUserInterfaceItemIdentifier("ai-focus-note")
+        wantsLayer = true
+        layer?.cornerRadius = 4
+        layer?.borderWidth = 1
+        label.font = .toolTipsFont(ofSize: 0)
+        label.textColor = .labelColor
+        label.setAccessibilityElement(false)
+        setAccessibilityElement(false)
+        addSubview(label)
+    }
+    required init?(coder: NSCoder) { nil }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.borderColor = NSColor.separatorColor.cgColor
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 final class AIComposerInput: NSTextView {
     var send: (() -> Void)?
     override func keyDown(with event: NSEvent) {
@@ -470,5 +649,15 @@ final class AIComposerInput: NSTextView {
             if event.modifierFlags.contains(.shift) { insertNewlineIgnoringFieldEditor(nil) }
             else { send?() }
         } else { super.keyDown(with:event) }
+    }
+    /// Tab and Shift-Tab move the keyboard on to the next or previous control, as they do from Learning's question box and from
+    /// Windows' question box, so the keyboard reaches Send and the note that names the account (Claude's retest, 12 December 2026:
+    /// Tab typed a tab character here instead). Option-Tab still types a tab. With Full Keyboard Access off, macOS lets only text
+    /// and lists take the keyboard, so the keyboard then stays here.
+    override func insertTab(_ sender: Any?) {
+        if let window { window.selectNextKeyView(self) } else { super.insertTab(sender) }
+    }
+    override func insertBacktab(_ sender: Any?) {
+        if let window { window.selectPreviousKeyView(self) } else { super.insertBacktab(sender) }
     }
 }

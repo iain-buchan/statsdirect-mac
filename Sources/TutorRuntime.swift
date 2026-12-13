@@ -59,16 +59,16 @@ struct TutorRuntimePackage: Codable, Sendable {
             let info = try file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
             guard info.isRegularFile == true, info.isSymbolicLink != true, info.fileSize == expected.size,
                   file.standardizedFileURL == file.resolvingSymlinksInPath().standardizedFileURL,
-                  try Self.digest(file) == expected.sha256 else { throw Self.failure("The installed AI component is incomplete or has changed. Choose Use my ChatGPT to repair it.") }
+                  try Self.digest(file) == expected.sha256 else { throw Self.failure("The installed AI component is incomplete or has changed. Choose Retry in Help › AI Options… to repair it.") }
         }
         let allowed = Set(files.keys).union(["LICENSE","NOTICE","STATSDIRECT-RUNTIME.json"])
         guard let items = manager.enumerator(at:directory,includingPropertiesForKeys:[.isRegularFileKey,.isDirectoryKey,.isSymbolicLinkKey]) else { throw Self.failure("The AI installation cannot be read.") }
         for case let item as URL in items {
             let info = try item.resourceValues(forKeys:[.isRegularFileKey,.isDirectoryKey,.isSymbolicLinkKey])
             let name = String(item.path.dropFirst(directory.path.count + 1))
-            guard info.isSymbolicLink != true, info.isDirectory == true || info.isRegularFile == true && allowed.contains(name) else { throw Self.failure("The AI installation contains an unexpected file. Choose Use my ChatGPT to repair it.") }
+            guard info.isSymbolicLink != true, info.isDirectory == true || info.isRegularFile == true && allowed.contains(name) else { throw Self.failure("The AI installation contains an unexpected file. Choose Retry in Help › AI Options… to repair it.") }
         }
-        guard manager.isExecutableFile(atPath:directory.appendingPathComponent("bin/codex-app-server").path) else { throw Self.failure("The AI component cannot be started. Choose Use my ChatGPT to repair it.") }
+        guard manager.isExecutableFile(atPath:directory.appendingPathComponent("bin/codex-app-server").path) else { throw Self.failure("The AI component cannot be started. Choose Retry in Help › AI Options… to repair it.") }
     }
     static func run(_ executable: String, _ arguments: [String]) throws -> Int32 {
         try Task.checkCancellation()

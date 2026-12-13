@@ -861,6 +861,7 @@ import WebKit
         let helpCommands:[(String,Selector)]=[
             ("Learning",#selector(Viewer.openLearning)),
             ("Learning Options…",#selector(Viewer.openLearningOptions)),
+            ("AI Options…",#selector(Viewer.openAIOptions)),
             ("Contents and Index…",#selector(Viewer.helpLibrary)),
             ("Method Selection…",#selector(Viewer.methodSelectionHelp)),
             ("Example workbook",#selector(Viewer.openExampleWorkbook)),

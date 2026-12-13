@@ -178,7 +178,7 @@ function render(state){
  if(!state.messages.length){const p=document.createElement('p');p.className='intro';p.textContent=state.introduction;fragment.append(p);}
  for(const row of state.messages){
   const article=document.createElement('article');article.className='message '+row.role;article.dataset.messageId=row.id;
-  const label=document.createElement('div');label.className='message-label';label.textContent=row.role==='user'?'You':row.local?'StatsDirect':'ChatGPT';article.append(label);
+  const label=document.createElement('div');label.className='message-label';label.textContent=row.role==='user'?'You':'StatsDirect AI'+(row.model&&!row.local?' · '+row.model:'');article.append(label);
   if(row.context){const scope=document.createElement('p');scope.className='scope';scope.textContent=row.context;article.append(scope);}
   const body=document.createElement('div');body.className='message-body';
   if(row.role==='assistant'){

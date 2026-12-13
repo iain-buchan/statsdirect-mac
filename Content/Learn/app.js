@@ -1425,7 +1425,7 @@
           }
           fire("after:highlightElement", { el: element, result, text: text3 });
         }
-        function configure2(userOptions) {
+        function configure(userOptions) {
           options = inherit(options, userOptions);
         }
         const initHighlighting = () => {
@@ -1544,7 +1544,7 @@
           highlightElement,
           // TODO: Remove with v12 API
           highlightBlock: deprecateHighlightBlock,
-          configure: configure2,
+          configure,
           initHighlighting,
           initHighlightingOnLoad,
           registerLanguage,
@@ -19884,8 +19884,8 @@ Please report this to https://github.com/markedjs/marked.`;
       const code = shownCode(button);
       if (typeof code !== "string") return;
       if (button.dataset.code === "r") {
-        const message = button.closest("[data-message-id]"), buttons = message ? codeButtons(message, "r") : [], blockIndex = buttons.indexOf(button);
-        openR(code, { messageID: message?.dataset.messageId, blockIndex, before: buttons.slice(0, Math.max(blockIndex, 0)).map(shownCode) });
+        const message = button.closest("[data-message-id]"), buttons2 = message ? codeButtons(message, "r") : [], blockIndex = buttons2.indexOf(button);
+        openR(code, { messageID: message?.dataset.messageId, blockIndex, before: buttons2.slice(0, Math.max(blockIndex, 0)).map(shownCode) });
       } else Promise.resolve(copy(code)).then((copied) => {
         if (copied === false) return;
         button.textContent = "Copied";
@@ -25787,7 +25787,7 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     schemaVersion: 1,
     format: "statsdirect-builtin-tutor",
     publisher: "StatsDirectHelpEditor",
-    publishedAtUtc: "2026-12-09T09:19:34.3848386+00:00",
+    publishedAtUtc: "2026-12-12T21:08:49.0865017+00:00",
     sourceCourseId: "statsdirect-health-foundations",
     sourceCourseVersion: "2026-11-15-biostatistics",
     sourceCourseSha256: "9d07a16be9aba656129d68652b36f135af04248c88fa3cc51e4baedb885940f8",
@@ -26853,11 +26853,11 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     schemaVersion: 1,
     format: "statsdirect-builtin-tutor-import",
     repository: "https://github.com/iain-buchan/statisticalhelp",
-    commit: "3198d44a92e79863f418ff42209df1a521ae6c62",
+    commit: "5bc20638b1eda34739f6a5b14a9597970272c628",
     source: "Published/Tutor",
     publisher: "StatsDirectHelpEditor",
     producerSchemaVersion: 1,
-    producerManifestSHA256: "4465b137382985ae762e508da4f4678639059138482b38bb16a70b062321d25b",
+    producerManifestSHA256: "4d3358424b2a5dd64e9e60827d3090f3f02f3b7557feaee40495812d86822c42",
     sourceCourseId: "statsdirect-health-foundations",
     sourceCourseVersion: "2026-11-15-biostatistics",
     bankVersion: "2026-11-15-biostatistics-cc2d92a4dc90",
@@ -26865,16 +26865,16 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     reviewWarningCount: 47,
     sha256: {
       "Content/Learn/lessons.json": "2b4c12848181707cc616bc1ec2ef6189aa40355bb3b3c657a7ef26a6c4808424",
-      "Content/learning-source-manifest.json": "5dbaf6d6fdc9e42ea30340f6117b779843e8257f40874ac874e71dabe707679d",
+      "Content/learning-source-manifest.json": "6b2822c84de42dd4c3d9f1160cb86a2be051815ceae74482717ed04236e4ef46",
       "Learn/AuthoredTutor/README.md": "d1882f2adea41402cb0e661534eb8b4be05752ec60b9f5e3fe6598d2532e87b4",
       "Learn/AuthoredTutor/bank.mjs": "f7a8616ef676737e836ce85270309f8ee02e3cb8e90817c26f22b86c4b9a2800",
       "Learn/AuthoredTutor/lessons.json": "2b4c12848181707cc616bc1ec2ef6189aa40355bb3b3c657a7ef26a6c4808424",
-      "Learn/AuthoredTutor/manifest.json": "4465b137382985ae762e508da4f4678639059138482b38bb16a70b062321d25b",
+      "Learn/AuthoredTutor/manifest.json": "4d3358424b2a5dd64e9e60827d3090f3f02f3b7557feaee40495812d86822c42",
       "Learn/AuthoredTutor/questions.json": "c3340cd7cd055ad399e499a18529c7f6b20c8c3a3ea040e0d5c18fd89ab0c5ea",
       "Learn/AuthoredTutor/tracks.json": "4d55754bb0de19338402aca455546d77dad4c09eb7edefff70478d342c88bdd2",
       "Learn/lessons.json": "2b4c12848181707cc616bc1ec2ef6189aa40355bb3b3c657a7ef26a6c4808424"
     },
-    publicationManifestSHA256: "5dbaf6d6fdc9e42ea30340f6117b779843e8257f40874ac874e71dabe707679d",
+    publicationManifestSHA256: "6b2822c84de42dd4c3d9f1160cb86a2be051815ceae74482717ed04236e4ef46",
     publicationManifestPath: "Published/content-manifest.json",
     publicationTutorReviewProofBinding: "authoring-source-before-generated-sync-v1"
   };
@@ -27148,7 +27148,7 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
       evidence: structuredClone(state2.evidence),
       sharingConsents: structuredClone(state2.sharingConsents ?? []),
       attempts,
-      conversation: structuredClone(state2.conversation),
+      conversation: state2.conversation.map(({ recipient, ...entry }) => structuredClone(entry)),
       activities: structuredClone(state2.activities),
       reflection: state2.reflection,
       ...attempts.some((a) => a.questionSnapshots.some((q) => q.sameAsAttempt !== void 0) || a.contentPublication?.sameAsAttempt !== void 0) ? { repeatedContent: "An entry {id, sameAsAttempt: n} in an attempt's questionSnapshots, or {sameAsAttempt: n} as its contentPublication, stands for the same content given in full in attempts[n]." } : {}
@@ -27221,6 +27221,48 @@ Teaching rationale: ${item.explanation}` : "";
   ];
   var communicationPrompt = "Practise a short public-health communication scenario with me. You are a fictional service manager asking whether a clinic with longer average waiting times is performing poorly. Give me a small original data example, ask me to explain it in plain language, and wait for my reply. Then give formative feedback on interpretation, case mix, uncertainty and clarity. Do not assign an official examination grade.";
 
+  // Learn/Upstream/Learning/connection.mjs
+  var disconnected = { state: "signedOut", provider: { id: "chatgpt", name: "ChatGPT" }, account: null, recipient: null, label: "Not connected" };
+  var isConnected = (settings2) => settings2.state === "connected" && typeof settings2.recipient === "string" && settings2.recipient !== "";
+  var providerName = (settings2) => settings2.provider?.name || disconnected.provider.name;
+  var accountName = ({ account }) => account?.display ? account.display + (account.workspace ? ` (${account.workspace})` : "") : "";
+  var noDetails = "Account details unavailable.";
+  var buttons = {
+    signedOut: () => "Use my AI\u2026",
+    setup: (p) => `Set up ${p}\u2026`,
+    restoring: (p) => `Connecting to ${p}\u2026`,
+    signingIn: (p) => `Finish ${p} sign-in\u2026`,
+    offline: () => "Retry",
+    disabled: () => "AI restricted by policy"
+  };
+  var help = {
+    signedOut: () => "Choose an AI provider and sign in. Your draft is kept.",
+    setup: (p) => `StatsDirect needs to install the ${p} component before it can check your saved sign-in. Your draft is kept.`,
+    restoring: (p) => `Checking your saved ${p} sign-in. Your draft is kept.`,
+    signingIn: (p) => `Finish signing in to ${p} in your browser. Your draft is kept and is not sent.`,
+    offline: (p) => `StatsDirect could not reach ${p} to check your sign-in. Your draft is kept. Choose Retry.`,
+    disabled: () => "Online AI is disabled by your organisation. Local analysis, R, lessons and help remain available."
+  };
+  var words = (table, settings2) => (table[settings2.state] ?? table.signedOut)(providerName(settings2));
+  var sendButton = (settings2) => settings2.state === "connected" ? "Send" : words(buttons, settings2);
+  var connectionButton = (settings2) => settings2.state === "connected" ? providerName(settings2) : words(buttons, settings2);
+  var withAccount = (start, settings2) => {
+    const name = accountName(settings2);
+    return name ? `${start} as ${name}.` : `${start}. ${noDetails}`;
+  };
+  var sendHelp = (settings2) => settings2.state === "connected" ? withAccount(`Send to ${providerName(settings2)}`, settings2) : words(help, settings2);
+  var connectionHelp = (settings2) => settings2.state === "connected" ? withAccount(`Connected to ${providerName(settings2)}`, settings2) : words(help, settings2);
+  var sharingNote = (settings2) => settings2.state === "connected" ? settings2.sharingRestriction?.trim() || `Sending shares learning context and up to 40 recent messages with ${providerName(settings2)}. Use Tutor context to choose which open StatsDirect documents to share. Earlier shared content can remain in the conversation. Do not include person identifiers.` : words(help, settings2);
+  var bundled = (entry) => entry.role === "assistant" && entry.source === "Study guide";
+  function currentFrom(entries2, recipient) {
+    const account = recipient || entries2.findLast((entry) => !bundled(entry))?.recipient;
+    return entries2.findLastIndex((entry) => !bundled(entry) && (!account || entry.recipient !== account)) + 1;
+  }
+  function earlierMessages(settings2) {
+    const name = isConnected(settings2) ? accountName(settings2) : "";
+    return `Messages above stay on this computer. They are not sent to ${providerName(settings2)}${name ? " as " + name : ""}.`;
+  }
+
   // Learn/Upstream/Learning/lesson-context.mjs
   function labelStudyGuides(state2, lessons) {
     for (const entry of state2.conversation) {
@@ -27247,8 +27289,10 @@ Teaching rationale: ${item.explanation}` : "";
     const earlier = entry.lessonId !== currentLesson.id || entry.text !== currentLesson.challenge;
     return { label: `${earlier ? "Earlier study guide" : "Study guide"} \xB7 ${entry.lessonTitle}`, earlier };
   }
-  function conversationForTutor(state2) {
-    return lessonConversation(state2).slice(-40).map((c) => ({ role: c.role, text: c.lessonTitle ? `[Lesson context: ${c.lessonTitle}]
+  function conversationForTutor(state2, recipient) {
+    if (!recipient) return [];
+    const entries2 = lessonConversation(state2);
+    return entries2.slice(currentFrom(entries2, recipient)).slice(-40).map((c) => ({ role: c.role, text: c.lessonTitle ? `[Lesson context: ${c.lessonTitle}]
 ${c.text}` : c.text }));
   }
   function lessonConversation(state2) {
@@ -33999,7 +34043,7 @@ if (FALSE) {
   ];
 
   // Learn/Upstream/Learning/host-contract.json
-  var host_contract_default = { hostContract: 1 };
+  var host_contract_default = { hostContract: 2 };
 
   // Learn/Upstream/Learning/lesson-guide.mjs
   var difficulties = { beginner: "Beginner", intermediate: "Intermediate", advanced: "Advanced" };
@@ -34095,7 +34139,8 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   var esc3 = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   var state = newPortfolio();
   var loaded = false;
-  var settings = { configured: false, service: "", label: "Not connected" };
+  var settings = disconnected;
+  var signingIn = false;
   var pending = null;
   var revision = 0;
   var feedback = null;
@@ -34110,20 +34155,20 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   var native = Boolean(host);
   var post = (body) => host?.postMessage(body);
   var platform = () => platformOf(window, host, settings);
-  var words = () => wordsFor(platform());
+  var words2 = () => wordsFor(platform());
   var hostClass = () => {
     for (const c of [...document.documentElement.classList]) if (c.startsWith("host-")) document.documentElement.classList.remove(c);
     document.documentElement.classList.add(hostClassName(platform()));
   };
   var allLessons = () => [...lessons_default, ...courseLessons(coursePack)];
   var lesson = () => allLessons().find((x2) => x2.id === state.lesson) ?? lessons_default[0];
-  function privacyText() {
-    if (settings.disabled) return `The online tutor is disabled by ${words().computer}\u2019s learning policy. Local lessons, practice, help and R examples remain available.`;
-    if (settings.configured) return "Sending shares learning context and up to 40 recent messages with OpenAI. Use Tutor context to choose which open StatsDirect documents to share. Earlier shared content can remain in the conversation. Do not include person identifiers.";
-    return "Connect your ChatGPT account to use the tutor. Codex is included with ChatGPT Free. Your plan\u2019s usage limits apply.";
-  }
-  var sendLabel = () => settings.disabled ? "Online tutor disabled" : settings.configured ? "Send" : settings.signingIn ? "Finish sign-in" : "Use my ChatGPT";
   var independent = () => state.quiz?.mode === "test" && !state.quiz.completedAt;
+  var thread = () => visibleLessonConversation(state);
+  var currentThread = () => {
+    const all = thread();
+    return all.slice(currentFrom(all, settings.recipient));
+  };
+  var connectionBlocked = () => settings.state === "restoring" || settings.state === "disabled";
   function notice(text3) {
     $2("notice").textContent = text3;
     $2("noticeBanner").hidden = !text3;
@@ -34186,7 +34231,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     $2("sourcesNav").disabled = independent();
     updatePracticeCount();
     $2("options").disabled = independent() || Boolean(pending);
-    $2("settings").disabled = Boolean(pending) || Boolean(settings.disabled);
+    updateConnection();
     if (state.view === "options") renderOptions();
     else if (state.view === "sources") renderSources();
     else if (state.view === "practice") renderPractice();
@@ -34198,9 +34243,9 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     const links = (entry.courseSources ?? []).filter((s) => safeURL(s.url));
     return links.length ? `<div class="small context-used">Further reading: ${links.map((s) => `<a href="${esc3(safeURL(s.url))}" target="_blank" rel="noopener">${esc3(s.title)}</a>`).join("; ")}</div>` : "";
   };
-  var composerLabel = () => awaitingAnswer(visibleLessonConversation(state).at(-1)) ? "Answer the question above, or ask your own" : "Ask a question, explain your thinking, or paste a small R example";
+  var composerLabel = () => awaitingAnswer(currentThread().at(-1)) ? "Answer the question above, or ask your own" : "Ask a question, explain your thinking, or paste a small R example";
   var composerPlaceholder = () => {
-    const last = visibleLessonConversation(state).at(-1);
+    const last = currentThread().at(-1);
     if (!awaitingAnswer(last)) return "For example: why do we analyse the differences?";
     return optionLetters(last.text).length >= 3 ? "For example: C, because \u2026" : "Type your answer here";
   };
@@ -34220,7 +34265,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       scrollTop: detail.scrollTop
     }));
     $2("main").innerHTML = `<section class="lesson-material" aria-label="Lesson materials"><section class="intro"><div class="eyebrow">${esc3(l3.topic)}</div><h1>${esc3(l3.title)}</h1>${l3.providerCourse ? `<p class="small">From ${esc3(coursePack.title)}</p>` : ""}</section><div class="actions">${l3.operation ? '<button class="primary" data-action="example">Try in StatsDirect</button>' : ""}${l3.r ? '<button data-action="r">Explore in R</button>' : ""}${l3.help ? '<button class="link-button" data-action="help">Read help \u2197</button>' : ""}</div><details class="lesson-guide"><summary>Lesson guide and worked example</summary>${lessonGuideHTML(l3, allLessons(), esc3, safeURL)}</details>${courseWorkHTML(state, l3)}</section>
-  <section class="chat"><div class="chat-heading"><strong>Your biostatistics tutor</strong><button id="focusConversation" class="link-button">${state.conversationFocus ? "Show lesson controls" : "Expand conversation"}</button><span id="tutorBadge" class="badge">${esc3(settings.label)}</span></div><div id="messages" class="messages" role="log" aria-label="Learning conversation"></div><div class="composer"><label for="question">${esc3(composerLabel())}</label><textarea id="question" rows="2" maxlength="4000" aria-describedby="composerKeys connectionPrivacy" placeholder="${esc3(composerPlaceholder())}" ${pending ? "disabled" : ""}>${esc3(state.draft)}</textarea><div class="composer-bottom"><div><small id="composerKeys">Enter sends. Shift+Enter adds a line.</small><small id="connectionPrivacy">${esc3(privacyText())}</small></div><button id="send" class="primary" ${pending || settings.disabled ? "disabled" : ""}>${esc3(sendLabel())}</button>${pending ? '<button id="stop">Stop</button>' : ""}</div><p class="small" id="chatStatus" role="status">${pending ? "The tutor is thinking\u2026" : ""}</p></div><div class="suggestions"><button data-prompt="Explain this without assuming I know any statistics.">Explain simply</button><button data-prompt="Ask me one original exam-style question on this topic, then wait for my answer.">Test my understanding</button><button data-prompt="Walk me through the bundled R example line by line, and suggest one small change I can try.">Help me learn R</button></div></section>`;
+  <section class="chat"><div class="chat-heading"><strong>Your biostatistics tutor</strong><button id="focusConversation" class="link-button">${state.conversationFocus ? "Show lesson controls" : "Expand conversation"}</button><span id="tutorBadge" class="badge" role="status">${esc3(settings.label)}</span></div><div id="messages" class="messages" role="log" aria-label="Learning conversation"></div><div class="composer"><label for="question">${esc3(composerLabel())}</label><textarea id="question" rows="2" maxlength="4000" aria-describedby="composerKeys connectionPrivacy" placeholder="${esc3(composerPlaceholder())}" ${pending ? "disabled" : ""}>${esc3(state.draft)}</textarea><div class="composer-bottom"><div><small id="composerKeys">Enter sends. Shift+Enter adds a line.</small><small id="connectionPrivacy"></small></div><span class="tipped"><button id="send" class="primary" aria-describedby="sendHelp"></button><span id="sendHelp" class="tip" role="tooltip"></span></span>${pending ? '<button id="stop">Stop</button>' : ""}</div><p class="small" id="chatStatus" role="status">${pending ? "The tutor is thinking\u2026" : ""}</p></div><div class="suggestions"><button data-prompt="Explain this without assuming I know any statistics.">Explain simply</button><button data-prompt="Ask me one original exam-style question on this topic, then wait for my answer.">Test my understanding</button><button data-prompt="Walk me through the bundled R example line by line, and suggest one small change I can try.">Help me learn R</button></div></section>`;
     const material = document.querySelector(".lesson-material");
     material.querySelectorAll("details").forEach((detail, index) => {
       if (!detailState[index]) return;
@@ -34228,13 +34273,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       detail.scrollTop = detailState[index].scrollTop;
     });
     material.scrollTop = materialScroll;
-    const thread = visibleLessonConversation(state), last = thread.at(-1);
-    $2("messages").innerHTML = thread.map((c) => {
-      const guide = guidePresentation(c, l3);
-      const content = `<div class="message-body">${bodyHTML(c.text)}</div>${furtherReadingHTML(c)}${c.workspaceSources?.length ? `<div class="small context-used">Used: ${c.workspaceSources.map(esc3).join("; ")}</div>` : ""}`;
-      if (guide.earlier) return `<details class="earlier-guide" data-message-id="${esc3(c.id)}"><summary>${esc3(guide.label)}</summary>${content}</details>`;
-      return `<article data-message-id="${esc3(c.id)}" class="message ${c.role === "user" ? "user" : ""}"><div class="message-label">${c.role === "user" ? "YOU" : esc3(guide.label.toUpperCase())}${c.model ? " \xB7 " + esc3(c.model) : ""}</div>${content}${c === last && c.role === "assistant" ? quickAnswersHTML(c) : ""}</article>`;
-    }).join("");
+    renderMessages(reading);
     if ($2("courseAnswer")) {
       $2("courseAnswer").oninput = () => {
         state.workDrafts[l3.id] = $2("courseAnswer").value;
@@ -34256,10 +34295,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       save();
       render3();
     };
-    bindConversation();
-    if (pending) renderStream(false);
     renderWorkspace();
-    restoreConversationReading($2("messages"), reading);
     $2("question").oninput = () => {
       state.draft = $2("question").value;
       save();
@@ -34269,7 +34305,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       event.preventDefault();
       if (!event.repeat) send();
     };
-    $2("send").onclick = () => settings.configured ? send() : configure();
+    $2("send").onclick = () => isConnected(settings) ? send() : connect();
     if ($2("stop")) $2("stop").onclick = () => {
       const id = pending;
       post({ action: "cancel", id });
@@ -34277,19 +34313,30 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     };
     document.querySelectorAll("[data-action]").forEach((b) => b.onclick = () => openActivity(b.dataset.action));
     document.querySelectorAll("[data-prompt]").forEach((button) => {
-      button.disabled = Boolean(pending) || Boolean(settings.disabled);
       button.onclick = () => {
-        if (settings.configured) send(button.dataset.prompt);
+        if (isConnected(settings)) send(button.dataset.prompt);
         else {
           const question = $2("question");
           if (!question.value.trim()) {
             question.value = state.draft = button.dataset.prompt;
             save();
           }
-          configure();
+          connect();
         }
       };
     });
+    updateConnection();
+  }
+  function renderMessages(reading) {
+    const l3 = lesson(), all = thread(), from = currentFrom(all, settings.recipient), last = all.slice(from).at(-1);
+    const messages = all.map((c) => {
+      const guide = guidePresentation(c, l3);
+      const content = `<div class="message-body">${bodyHTML(c.text)}</div>${furtherReadingHTML(c)}${c.workspaceSources?.length ? `<div class="small context-used">Used: ${c.workspaceSources.map(esc3).join("; ")}</div>` : ""}`;
+      if (guide.earlier) return `<details class="earlier-guide" data-message-id="${esc3(c.id)}"><summary>${esc3(guide.label)}</summary>${content}</details>`;
+      return `<article data-message-id="${esc3(c.id)}" class="message ${c.role === "user" ? "user" : ""}"><div class="message-label">${c.role === "user" ? "YOU" : esc3(guide.label.toUpperCase())}${c.model ? " \xB7 " + esc3(c.model) : ""}</div>${content}${c === last && c.role === "assistant" ? quickAnswersHTML(c) : ""}</article>`;
+    });
+    if (from) messages.splice(from, 0, `<p id="earlierMessages" class="earlier-messages">${esc3(earlierMessages(settings))}</p>`);
+    $2("messages").innerHTML = messages.join("");
     document.querySelectorAll("[data-answer]").forEach((b) => {
       b.disabled = Boolean(pending);
       b.onclick = () => {
@@ -34301,17 +34348,44 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
         q.setSelectionRange(q.value.length, q.value.length);
       };
     });
+    bindConversation();
+    if (pending) renderStream(false);
+    restoreConversationReading($2("messages"), reading);
+  }
+  function updateConnection() {
+    const connection = $2("settings");
+    connection.textContent = connectionButton(settings);
+    connection.disabled = settings.state === "restoring";
+    $2("settingsHelp").textContent = connectionHelp(settings);
+    const button = $2("send");
+    if (!button) return;
+    const off = Boolean(pending) || connectionBlocked();
+    if (off && document.activeElement === button) $2("question").focus();
+    button.textContent = sendButton(settings);
+    button.disabled = off;
+    $2("sendHelp").textContent = sendHelp(settings);
+    $2("connectionPrivacy").textContent = sharingNote(settings);
+    $2("tutorBadge").textContent = settings.label;
+    document.querySelector("label[for=question]").textContent = composerLabel();
+    $2("question").placeholder = composerPlaceholder();
+    document.querySelectorAll("[data-prompt]").forEach((prompt) => {
+      prompt.disabled = off;
+    });
   }
   function bindConversation() {
     const generation = bridgeGeneration, lessonID = lesson().id;
     bindRichText($2("messages"), {
       copy: (code) => {
+        if (code.length > 1e5) {
+          notice("That code block is too long for the Copy button. Select the code in the conversation and copy it instead.");
+          return false;
+        }
         if (native) post({ action: "copyCode", code });
         else navigator.clipboard.writeText(code).catch(() => notice("Select the code and copy it."));
       },
       openR: (code, position) => {
         if (native) post({ action: "openRCode", generation, lessonID, ...position, code });
-        else notice(`Open ${words().app} to review and run this code in an R session.`);
+        else notice(`Open ${words2().app} to review and run this code in an R session.`);
       }
     });
   }
@@ -34342,18 +34416,15 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   function renderWorkspace() {
     const element = $2("workspaceContext");
     if (!element) return;
-    element.innerHTML = `<label for="workspaceChoice">Tutor context</label><div class="workspace-controls"><select id="workspaceChoice" ${pending || independent() || settings.disabled ? "disabled" : ""}><option value="__none__">Lessons only \xB7 no documents</option><option value="">All open documents \xB7 focus active</option>${workspace.choices.map((d) => `<option value="${esc3(d.id)}">${esc3(d.title)}</option>`).join("")}</select><button id="refreshWorkspace" class="link-button" ${pending ? "disabled" : ""}>Refresh</button></div><small id="workspaceLabel" role="status" title="${esc3(workspace.label)}">${esc3(workspace.label)}</small>`;
+    element.innerHTML = `<label for="workspaceChoice">Tutor context</label><div class="workspace-controls"><select id="workspaceChoice" ${pending || independent() || settings.state === "disabled" ? "disabled" : ""}><option value="__none__">Lessons only \xB7 no documents</option><option value="">All open documents \xB7 focus active</option>${workspace.choices.map((d) => `<option value="${esc3(d.id)}">${esc3(d.title)}</option>`).join("")}</select><button id="refreshWorkspace" class="link-button" ${pending ? "disabled" : ""}>Refresh</button></div><small id="workspaceLabel" role="status" title="${esc3(workspace.label)}">${esc3(workspace.label)}</small>`;
     $2("workspaceChoice").value = workspace.choice;
     $2("workspaceChoice").onchange = () => post({ action: "workspace", choice: $2("workspaceChoice").value });
     $2("refreshWorkspace").onclick = () => post({ action: "workspace" });
   }
-  function configure() {
-    if (settings.disabled) {
-      notice(privacyText());
-      return;
-    }
-    if (native) post({ action: "settings" });
-    else notice(`Choose Use my ChatGPT in ${words().application} to sign in through your browser. No API key is needed.`);
+  function connect() {
+    if (settings.state === "restoring") return;
+    if (native) post({ action: "aiOptions", ...settings.state === "offline" ? { retry: true } : {} });
+    else notice(`Choose AI Options in ${words2().application} to sign in through your browser. No API key is needed.`);
   }
   function openActivity(action) {
     if (independent()) return;
@@ -34362,25 +34433,26 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     activity(`${action === "r" ? "Opened bundled R example" : action === "help" ? "Opened help" : "Opened StatsDirect analysis"}: ${l3.title}`);
     if (native) post({ action, lesson: l3.id });
     else if (action === "help") window.open("../Help/" + l3.help, "_blank");
-    else notice(`Open this learning window in ${words().application} to start the ` + (action === "r" ? "R session" : "StatsDirect analysis") + ".");
+    else notice(`Open this learning window in ${words2().application} to start the ` + (action === "r" ? "R session" : "StatsDirect analysis") + ".");
   }
   function send(prompt) {
-    if (pending || independent() || settings.disabled) return;
+    if (pending || independent() || connectionBlocked()) return;
     const text3 = (prompt ?? $2("question")?.value ?? state.draft).trim();
     if (!text3) return;
-    if (!settings.configured) {
-      configure();
+    if (!isConnected(settings)) {
+      connect();
       return;
     }
+    const recipient = settings.recipient;
     teachingSupport();
     const current = lesson();
-    const entry = transcriptEntry(state, "user", text3, "Learner", { lessonId: current.id, lessonTitle: current.title });
+    const entry = transcriptEntry(state, "user", text3, "Learner", { lessonId: current.id, lessonTitle: current.title, recipient });
     if (prompt === void 0) state.draft = "";
     pending = crypto.randomUUID();
     streamedText = "";
     save();
     render3();
-    post({ action: "ask", id: pending, userMessageID: entry.id, lesson: lesson().id, profile: tracks[state.profile].title, stage: stages[state.stage], practiceContext: practiceContext(state), learningGoals: state.learning, messages: conversationForTutor(state) });
+    post({ action: "ask", id: pending, recipient, userMessageID: entry.id, lesson: lesson().id, profile: tracks[state.profile].title, stage: stages[state.stage], practiceContext: practiceContext(state), learningGoals: state.learning, messages: conversationForTutor(state, recipient) });
   }
   function startQuiz(mode, source) {
     if (pending || state.quiz && !state.quiz.completedAt) return;
@@ -34516,11 +34588,11 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     };
     $2("captureEvidence").onclick = () => {
       if (native) post({ action: "captureLearningEvidence", documentID: $2("evidenceDocument").value });
-      else notice(`Open ${words().app} to attach analysis evidence.`);
+      else notice(`Open ${words2().app} to attach analysis evidence.`);
     };
     $2("importProviderReview").onclick = () => {
       if (native) post({ action: "importProviderReview" });
-      else notice(`Provider response import is available in ${words().app}.`);
+      else notice(`Provider response import is available in ${words2().app}.`);
     };
     $2("exportRecord").onclick = exportRecord;
     $2("consent").onchange = () => {
@@ -34547,7 +34619,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
         return;
       }
       if (native) post({ action: "email", recipient, ...exportPayload() });
-      else notice(`Email drafts with attachments are available in ${words().application}. Export the record here and attach it yourself.`);
+      else notice(`Email drafts with attachments are available in ${words2().application}. Export the record here and attach it yourself.`);
     };
   }
   function renderOptions() {
@@ -34594,11 +34666,11 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     });
     $2("exampleCourse").onclick = () => {
       if (native) post({ action: "exampleCourse" });
-      else notice(`Open ${words().app} to load the example provider course.`);
+      else notice(`Open ${words2().app} to load the example provider course.`);
     };
     $2("importCourse").onclick = () => {
       if (native) post({ action: "importCoursePack" });
-      else notice(`Course pack import is available in ${words().application}.`);
+      else notice(`Course pack import is available in ${words2().application}.`);
     };
     bindTraining(state, { save });
     $2("applyOptions").onclick = () => {
@@ -34642,7 +34714,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     render3();
     if (view === "options") window.scrollTo(0, 0);
   }
-  $2("settings").onclick = configure;
+  $2("settings").onclick = connect;
   $2("options").onclick = () => navigate("options");
   $2("lessons").onclick = (e2) => {
     const button = e2.target.closest("[data-lesson]");
@@ -34692,22 +34764,17 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       notice("The existing record has not been overwritten.");
     },
     settings(value) {
-      const wasSigningIn = settings.signingIn;
+      const earlier = settings;
       settings = value;
       hostClass();
-      $2("settings").disabled = Boolean(pending) || Boolean(value.disabled);
-      $2("settings").textContent = value.disabled ? "Online tutor disabled" : value.configured ? "Tutor connection" : value.signingIn ? "Finish ChatGPT sign-in" : "Use my ChatGPT";
-      if ($2("tutorBadge")) $2("tutorBadge").textContent = value.label;
-      if ($2("send")) {
-        $2("send").textContent = sendLabel();
-        $2("send").disabled = Boolean(pending) || Boolean(value.disabled);
-      }
-      if ($2("connectionPrivacy")) $2("connectionPrivacy").textContent = privacyText();
-      document.querySelectorAll("[data-prompt]").forEach((button) => {
-        button.disabled = Boolean(pending) || Boolean(value.disabled);
-      });
+      if ($2("messages") && (earlier.recipient !== value.recipient || earlierMessages(earlier) !== earlierMessages(value))) renderMessages(conversationReading($2("messages")));
+      updateConnection();
       renderWorkspace();
-      if (wasSigningIn && !value.signingIn) notice(value.configured ? "Connected to ChatGPT. Send your question when you are ready." : value.label);
+      if (value.state === "signingIn") signingIn = true;
+      else if (signingIn && value.state !== "restoring") {
+        signingIn = false;
+        notice(isConnected(value) ? `Connected to ${providerName(value)}. Send your question when you are ready.` : value.label);
+      }
     },
     recordSharingConsent(value) {
       if (!loaded) throw Error("The learning record is not ready. No document context was shared.");
@@ -34745,8 +34812,8 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     },
     saved(value) {
       if (value === revision) {
-        $2("saveStatus").textContent = `Saved on ${words().computer}`;
-        if ($2("optionSaved")) $2("optionSaved").textContent = `Saved on ${words().computer}`;
+        $2("saveStatus").textContent = `Saved on ${words2().computer}`;
+        if ($2("optionSaved")) $2("optionSaved").textContent = `Saved on ${words2().computer}`;
       }
     },
     notice,
@@ -34755,17 +34822,21 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       pending = null;
       state.conversation = state.conversation.filter((c) => c.id !== value.id);
       if (value.workspaceSources?.length) activity("Tutor used: " + value.workspaceSources.join("; "));
-      transcriptEntry(state, "assistant", value.text, "StatsDirect AI tutor", { id: value.id, lessonId: lesson().id, lessonTitle: lesson().title, model: value.model, responseID: value.responseID, promptVersion: value.promptVersion, diagnostics: value.diagnostics ?? [], learningOptions: structuredClone(state.learning), rExperience: state.stage, courseSources: value.courseSources ?? [], workspaceSources: value.workspaceSources ?? [] });
+      transcriptEntry(state, "assistant", value.text, "StatsDirect AI tutor", { id: value.id, lessonId: lesson().id, lessonTitle: lesson().title, model: value.model, responseID: value.responseID, promptVersion: value.promptVersion, diagnostics: value.diagnostics ?? [], learningOptions: structuredClone(state.learning), rExperience: state.stage, courseSources: value.courseSources ?? [], workspaceSources: value.workspaceSources ?? [], recipient: value.recipient });
       save();
       render3();
     },
     tutorError(value) {
       if (value.id && value.id !== pending) return;
-      const id = pending;
+      const id = pending, question = state.conversation.findLast((c) => c.role === "user");
       pending = null;
       if (streamedText && id) {
         state.conversation = state.conversation.filter((c) => c.id !== id);
-        transcriptEntry(state, "assistant", streamedText + "\n\n[Reply stopped before completion.]", "StatsDirect AI tutor", { id, lessonId: lesson().id, lessonTitle: lesson().title });
+        transcriptEntry(state, "assistant", streamedText + "\n\n[Reply stopped before completion.]", "StatsDirect AI tutor", { id, lessonId: lesson().id, lessonTitle: lesson().title, recipient: question?.recipient });
+      }
+      if (id && question && value.reason === "recipientChanged") {
+        state.draft = state.draft.trim() ? question.text + "\n\n" + state.draft : question.text;
+        if (value.sent === false) state.conversation = state.conversation.filter((c) => c !== question);
       }
       streamedText = "";
       state.diagnostics = { ...state.diagnostics, requestID: value.id, lastError: "Tutor reply stopped or failed", events: value.diagnostics ?? [] };
@@ -34801,6 +34872,12 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       if (loaded) navigate("options");
     }
   };
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") document.body.classList.add("tips-away");
+  });
+  for (const type of ["pointerover", "focusin"]) document.addEventListener(type, (event) => {
+    if (!event.target.closest?.(".tipped")) document.body.classList.remove("tips-away");
+  });
   hostClass();
   if (native) post({ action: "ready", hostContract: host_contract_default.hostContract });
   else {
@@ -34810,7 +34887,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     } catch (error) {
       window.statsDirectLearn.loadError(error.message);
     }
-    notice(`Browser preview. Use ${words().app} to sign in with ChatGPT, analyses, R sessions and email drafts.`);
+    notice(`Browser preview. Use ${words2().app} to sign in with ChatGPT, analyses, R sessions and email drafts.`);
   }
 })();
 /*! Bundled license information:

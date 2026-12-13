@@ -193,14 +193,15 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     var recentDocumentsMenu: NSMenu?
     lazy var chatGPTTutor: ChatGPTTutor = {
         let tutor = ChatGPTTutor.bundled()
-        tutor.changed = { [weak self] in
-            guard let self else { return }
-            for doc in self.documents where doc.kind == "learn" { self.learningSettings(doc) }
-            self.scriptAI.updateConnection()
-            self.worksheetAI?.updateControls()
-        }
+        tutor.changed = { [weak self] in self?.connectionChanged() }
         return tutor
     }()
+    /// Help › AI Options… and StatsDirect › Settings…: app-wide, with no document needed.
+    lazy var aiOptions = AIOptionsWindow(viewer: self)
+    /// The account that last received questions, so that another account gets fresh approval for documents.
+    var lastAIRecipient: String?
+    /// The account connected now, until it signs out. A lost connection leaves it: that usually comes back as the same person.
+    var connectedAIRecipient: String?
     var learningLastDocumentID: String?
     // Native test hosts inject an isolated writable portfolio directory.
     var learningStorageOverride: URL?
@@ -336,6 +337,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         let app = menu("StatsDirect")
         add(app, "About StatsDirect", #selector(showAbout))
         app.addItem(.separator())
+        // The Mac's settings are Use my AI's for now: Settings… opens AI Options, as Help › AI Options… does.
+        add(app, "Settings…", #selector(openAIOptions), ",")
         add(app, "Automatically Check for Updates", #selector(toggleAutomaticUpdates))
         app.addItem(.separator())
         add(app, "Hide StatsDirect", #selector(NSApplication.hide(_:)), "h", target: NSApp)
@@ -414,6 +417,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         let help = menu("Help")
         add(help, "Learning", #selector(openLearning))
         add(help, "Learning Options…", #selector(openLearningOptions))
+        add(help, "AI Options…", #selector(openAIOptions))
         help.addItem(.separator())
         add(help, "Contents and Index…", #selector(helpLibrary), "?")
         add(help, "Method Selection…", #selector(methodSelectionHelp))
@@ -452,7 +456,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
         if isReportFindItem(menuItem) { return findableReport != nil }
         if menuItem.action == #selector(editCommand(_:)) { return calculatorPane.isFocused || helpPane.isFocused || scriptAI.isFocused || active != nil }
-        if menuItem.action == #selector(closeTab), calculatorPane.isFocused || helpPane.isFocused || scriptAI.isFocused { return true }
+        if menuItem.action == #selector(closeTab), calculatorPane.isFocused || helpPane.isFocused || scriptAI.isFocused
+            || (NSApp.keyWindow != nil && NSApp.keyWindow !== window) { return true }
         if menuItem.action == #selector(back) { return helpPane.web.canGoBack }
         if menuItem.action == #selector(forward) { return helpPane.web.canGoForward }
         if [#selector(exportReportHTML), #selector(exportReportPDF), #selector(exportReportDOCX)].contains(menuItem.action) { return active?.kind == "report" && active?.fileBusy == false && active?.web.isLoading == false }
@@ -707,6 +712,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         // closes before a pane that keeps focus in the main window behind it.
         if helpPane.isFocused, NSApp.keyWindow !== window { helpPane.closeFocused(); return }
         if calculatorPane.isFocused, NSApp.keyWindow !== window { calculatorPane.hide(); return }
+        // Any other window that has the keyboard, AI Options for one, closes as its close button would. Script AI and AI Assist
+        // count as focused by the main window's focus alone, so this comes before them: ⌘W in AI Options closed the workbook or
+        // AI Assist behind it (Codex QA, 12 December 2026). A sheet has no close button, so ⌘W there only beeps.
+        if let key = NSApp.keyWindow, key !== window { key.performClose(nil); return }
         if scriptAI.isFocused { scriptAI.hide(); return }
         if worksheetAI?.isFocused == true { worksheetAI?.hide(); return }
         if calculatorPane.isFocused { calculatorPane.hide(); return }

@@ -35,15 +35,16 @@ body.study-mode{height:100vh;height:100dvh;display:flex;flex-direction:column;ov
 .study-mode .suggestions{margin:0;padding:0 14px 9px}
 .study-mode .suggestions button{padding:4px 9px}
 
-.workspace-context{flex:1;display:flex;align-items:center;gap:10px;min-width:0}
+.workspace-context{flex:1;display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px;min-width:0}
 .workspace-context[hidden]{display:none}
 .workspace-context label{margin:0;font-size:11px;white-space:nowrap}
 .workspace-controls{display:flex;align-items:center;gap:10px;flex:none}
 .workspace-controls select{width:210px;margin:0;padding:4px 7px;font-size:11px}
 .workspace-controls button{font-size:11px;padding:2px 0}
-.workspace-context small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#476974;font-size:10px}
+/* The last line may be the only visible warning about confidential data. */
+.workspace-context small{min-width:0;overflow-wrap:anywhere;color:#476974;font-size:10px}
 @media(max-width:900px){.study-mode main{padding:12px 16px 8px}.workspace-controls select{width:180px}}
-@media(max-width:640px){.study-mode .workspace{display:grid;grid-template-columns:150px minmax(0,1fr)}.study-mode aside{padding:12px 8px}.study-mode nav{display:block}.study-mode nav button{width:100%}.study-mode .nav-bottom{display:block}.workspace-context{flex-wrap:wrap;gap:5px 10px}.workspace-context small{flex-basis:100%}.study-mode h1{font-size:21px}}
+@media(max-width:640px){.study-mode .workspace{display:grid;grid-template-columns:150px minmax(0,1fr)}.study-mode aside{padding:12px 8px}.study-mode nav{display:block}.study-mode nav button{width:100%}.study-mode .nav-bottom{display:block}.workspace-context small{flex-basis:100%}.study-mode h1{font-size:21px}}
 .course-work{flex:none;max-height:40vh;overflow:auto}.course-work textarea{width:100%;min-height:85px}.context-used a{color:#175e79}main details pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}
 .option-details{margin-top:16px}.option-details>summary{font-size:13px;color:#00787e;cursor:pointer}.option-details[open]>summary{margin-bottom:14px}.course-pack{border-top:1px solid var(--border);margin-top:16px;padding-top:14px}.course-pack h3{margin:0 0 6px}.course-pack .actions{margin:8px 0}.course-pack p{margin-bottom:8px}#assessmentNote{margin:6px 0 0}
 /* Native select text needs an explicit height on WebKit/macOS. */
@@ -52,6 +53,21 @@ select{appearance:none;min-height:38px;height:auto;line-height:1.4;padding:8px 2
 .message-body{white-space:normal}.message-body p{margin:.5em 0 .8em}.message-body ul,.message-body ol{padding-left:1.6em}.message-body table{border-collapse:collapse;display:block;overflow-x:auto}.message-body td,.message-body th{border:1px solid #c8d7dd;padding:6px 10px}.message-body blockquote{border-left:3px solid #91bbb9;margin:12px 0;padding-left:12px}.message-body .katex-display{overflow-x:auto;overflow-y:hidden;padding:6px 0}.message-body code{font:12px/1.6 ui-monospace,SFMono-Regular,monospace}.message-body pre{margin-top:0}.code-actions{display:flex;align-items:center;gap:8px;background:#eaf1f4;padding:5px 9px;border-radius:8px 8px 0 0;font-size:11px}.code-actions span{margin-right:auto}.code-actions button{padding:3px 9px;font-size:11px}.hljs-keyword,.hljs-built_in{color:#8851a4}.hljs-string{color:#16764a}.hljs-number,.hljs-literal{color:#205faa}.hljs-comment{color:#697f86;font-style:italic}#focusConversation{font-size:11px;margin-left:auto}.chat-heading .badge{margin-left:0}.conversation-focus .workspace{grid-template-columns:1fr}.conversation-focus aside,.conversation-focus .lesson-material,.conversation-focus .suggestions,.conversation-focus .masthead p,.conversation-focus .learning-disclaimer{display:none}.conversation-focus main{max-width:none;padding:8px 16px}.conversation-focus .chat{margin:0}.conversation-focus .composer label{display:none}.conversation-focus .masthead{padding:7px 18px}
 .quick-answers{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0 2px}
 .quick-answers button{font-size:12px;padding:4px 10px}
+
+/* What a button would do now and whom a question would go to: shown on hover and on keyboard focus. */
+.tipped{position:relative;flex:none}
+.tip{position:absolute;right:0;bottom:100%;z-index:5;width:max-content;max-width:min(340px,80vw);padding:6px 10px;border:solid transparent;border-width:6px 0;border-radius:12px;background:#173c52;background-clip:padding-box;color:white;font-size:12px;line-height:1.4;overflow-wrap:anywhere;visibility:hidden}
+.masthead .tip{top:100%;bottom:auto}
+.masthead .tipped{display:flex}
+.masthead .tipped>button{flex:1}
+/* The note beside Send stays inside the conversation, however narrow the page is. */
+.composer{container-type:inline-size}
+.composer .tip{max-width:min(340px,100cqw)}
+.tipped:hover>.tip{visibility:visible;transition:visibility 0s .3s}
+button:focus-visible+.tip{visibility:visible}
+.tips-away .tipped>.tip{visibility:hidden;transition:none}
+/* Where another account took over. */
+.earlier-messages{margin:0 0 20px;padding:8px 0 0;border-top:2px solid #728f9c;color:#4a5a62;font-size:12px;overflow-wrap:anywhere}
 
 .notice-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff2dc;color:#674c1c;padding:5px 16px;font-size:13px}
 .notice-banner[hidden]{display:none}
@@ -85,4 +101,24 @@ select:disabled{opacity:.58}
   .study-mode .workspace{overflow:visible}
   .study-mode aside{max-height:100vh}
   .study-mode main{height:auto;overflow:visible}
+}
+/* A docked assistant can leave less space than the navigator and a usable conversation need side by side. */
+@media (max-width:480px){
+  body.study-mode{display:block;height:auto;overflow:visible}
+  .study-mode .workspace{display:block;overflow:visible}
+  .study-mode aside{max-height:10rem;overflow:auto}
+  .study-mode main{display:block;height:auto;overflow:visible;padding:8px}
+  .masthead,.conversation-focus .masthead{flex-wrap:wrap;padding:8px;gap:8px}
+  .masthead>div:first-of-type{flex:1;min-width:0}
+  .header-actions{display:grid;width:100%;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .masthead .header-actions button{min-width:0;padding:6px;overflow-wrap:anywhere}
+  .masthead .tip{max-width:min(340px,90vw)}
+  .chat-heading,.composer-bottom,.workspace-controls{flex-wrap:wrap}
+  .chat-heading strong,.composer-bottom>div{flex-basis:100%}
+  .chat-heading,.composer-bottom,.suggestions,.lesson-material{overflow-wrap:anywhere}
+  .composer-bottom .tipped{margin-left:auto}
+  .study-mode .messages{contain:none;flex:none;min-height:130px;max-height:60vh}
+  .workspace-controls{min-width:0;max-width:100%}
+  .workspace-controls select{min-width:0;max-width:100%}
+  .workspace-context label{white-space:normal}
 }

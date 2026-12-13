@@ -11,7 +11,8 @@ the manifest and the two copied files together.
          into Content/Learn, where the app loads the page, and stages the submodule entry.
 --verify (the build) checks the submodule is at the recorded commit and clean, every file's hash, the
          two copies, that the package's host-contract.json, the manifest and Sources/LearningHostContract.swift
-         agree, and that Learn/package.json pins the package's dependencies.
+         agree, and that Learn/package.json pins the package's dependencies. With --before-build it leaves out the
+         bundle Content/Learn/app.js, which Learn/build.mjs then makes and checks, so a new host contract can be built.
 """
 from pathlib import Path
 import argparse
@@ -93,10 +94,11 @@ def write(allow_untagged=False):
     subprocess.check_call(['git', '-C', str(root), 'add', '--', 'Learn/Upstream'])
     print(f"Recorded Learning package {current['commit'][:8]}" + (f" ({current['tag']})" if current['tag'] else '')
           + f", {len(current['files'])} files, host contract {current['hostContract']}; copied {', '.join(copies)} into Content/Learn.")
-    verify()
+    # The bundle is made from the package afterwards (node Learn/build.mjs), so it is not checked here.
+    verify(before_build=True)
 
 
-def verify():
+def verify(before_build=False):
     recorded = json.loads(manifest_path.read_text())
     current = snapshot()
     problems = []
@@ -123,7 +125,7 @@ def verify():
     if (base / 'pnpm-lock.yaml').read_bytes() != (package / 'pnpm-lock.yaml').read_bytes():
         problems.append("Learn/pnpm-lock.yaml differs from the package's lockfile; copy it and run pnpm install --frozen-lockfile in Learn")
     bundle = root / 'Content/Learn/app.js'
-    if not bundle.exists() or not re.search(r'hostContract:\s*' + str(current['hostContract']) + r'\b', bundle.read_text(errors='replace')):
+    if not before_build and (not bundle.exists() or not re.search(r'hostContract:\s*' + str(current['hostContract']) + r'\b', bundle.read_text(errors='replace'))):
         problems.append(f"Content/Learn/app.js does not carry host contract {current['hostContract']}; run node Learn/build.mjs and commit the bundles")
     if problems:
         raise SystemExit('Learning package verification failed: ' + '; '.join(problems) + '.')
@@ -137,5 +139,6 @@ if __name__ == '__main__':
     mode.add_argument('--write', action='store_true', help='record the pin and copy the page shell and stylesheet')
     mode.add_argument('--verify', action='store_true', help='check the pin, the files, the copies and the contract')
     parser.add_argument('--allow-untagged', action='store_true', help='with --write: record a commit that carries no learning-v tag')
+    parser.add_argument('--before-build', action='store_true', help='with --verify: everything except the bundle that Learn/build.mjs makes')
     args = parser.parse_args()
-    write(args.allow_untagged) if args.write else verify()
+    write(args.allow_untagged) if args.write else verify(args.before_build)

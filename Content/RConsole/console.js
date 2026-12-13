@@ -14,7 +14,7 @@
       this.script = ''; this.mode = 'console'; this.entries = []; this.history = [];
       this.historyIndex = null; this.historyDraft = ''; this.trimmed = false;
       this.capabilities = {}; this.plotKeys = new Set(); this.restarting = false; this.questionSerial = 0;
-      this.reportRuns = new Map(); this.omittedReportRuns = new Set();
+      this.reportRuns = new Map(); this.omittedReportRuns = new Set(); this.addingReportOutput = false;
     }
     envelope(action, fields = {}) { return {protocolVersion: VERSION, action, sessionId: this.sessionId, generation: Math.max(0, this.generation), ...fields}; }
     acceptsInput() { return ['ready', 'continuation'].includes(this.state) || this.state === 'input' && !!this.requestId; }
@@ -26,6 +26,8 @@
         this.state = 'starting'; this.prompt = '> '; this.requestId = null; this.requestKind = null; this.entries = []; this.plotKeys.clear(); this.trimmed = false; this.restarting = false;
         this.historyIndex = null; this.historyDraft = ''; this.questionSerial = 0; this.capabilities = event.capabilities && typeof event.capabilities === 'object' ? {...event.capabilities} : {};
         this.reportRuns.clear();
+        // The host is still adding an earlier request: a reloaded or restarted console stays dimmed until it finishes.
+        this.addingReportOutput = event.addingOutput === true;
         for (const run of Array.isArray(event.reportRuns) ? event.reportRuns : []) this.rememberReportRun(run);
         this.omittedReportRuns.clear();
         // A replayed clear resets model omissions. The host's omitted-run seed
@@ -213,6 +215,13 @@
       if (!this.sessionId || this.restarting) return null;
       this.requestId = null; this.requestKind = null; this.state = 'restarting'; this.restarting = true; return this.envelope('restart');
     }
+    // One request at a time: the host says when it has finished, so a second click is never silently lost.
+    reportAdd(commandId) {
+      if (!this.sessionId || this.addingReportOutput || !this.capabilities.addOutputToReport || !['ready', 'stopped'].includes(this.state)
+        || !this.reportChoices().some(run => run.commandId === commandId)) return null;
+      this.addingReportOutput = true; return this.envelope('addOutputToReport', {commandId});
+    }
+    reportAddFinished() { this.addingReportOutput = false; }
     plotAction(action, entry) {
       if (!this.sessionId || !['openPlot', 'copyPlot'].includes(action) || !this.entries.includes(entry) || entry.kind !== 'plot') return null;
       return this.envelope(action, {plotId: entry.plotId, revision: entry.revision});
@@ -456,11 +465,14 @@
       offeredRuns = key; newestRun = latest;
     }
     reportRun.hidden = reportOutput.hidden || runs.length < 2;
-    reportRun.disabled = reportOutput.disabled = !runs.length || !['ready', 'stopped'].includes(model.state);
+    reportOutput.setAttribute('aria-busy', String(model.addingReportOutput));
+    reportRun.disabled = reportOutput.disabled = model.addingReportOutput || !runs.length || !['ready', 'stopped'].includes(model.state);
   }
   reportOutput.onclick = () => {
-    if (!reportOutput.hidden && !reportOutput.disabled && reportRun.value)
-      send('addOutputToReport', {commandId: reportRun.value});
+    if (reportOutput.hidden || reportOutput.disabled || !reportRun.value) return;
+    const request = model.reportAdd(reportRun.value);
+    if (request && !post(request)) model.reportAddFinished();
+    renderReportControls();
   };
   byId('ai').onclick = () => send('ai'); byId('help').onclick = () => send('help');
   for (const name of ['console', 'script']) {
@@ -505,6 +517,7 @@
     },
     snapshot: () => model.snapshot(),
     reportOutput: commandId => model.reportOutput(commandId),
+    reportAddFinished() { model.reportAddFinished(); renderReportControls(); },
     focusInput() { if (model.mode !== 'console') mode('console'); if (!input.disabled) input.focus(); },
     setMode: mode,
     paste(value) {

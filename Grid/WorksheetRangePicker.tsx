@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {rangeAddress} from './grouped-ranges.mjs';
 import {headingsOnly} from './operation-data.mjs';
 
@@ -9,9 +9,14 @@ export type RangePickResult={ranges:any[]}|{source:any};
 export function WorksheetRangePicker({request,selectionLabel,read,readSource,advance,finish}:{
   request:RangePickRequest, selectionLabel:string, read:()=>any[], readSource:()=>any, advance:()=>void, finish:(result?:RangePickResult)=>void
 }) {
-  const [step,setStep]=useState(0),[accepted,setAccepted]=useState<any[]>([]),[error,setError]=useState('');
+  const [step,setStep]=useState(0),[accepted,setAccepted]=useState<any[]>([]);
+  // A message belongs to the selection it was raised for and goes when the selection changes. It is dropped
+  // while rendering, not by an effect: an effect runs after the label is drawn and could clear a message
+  // raised in between.
+  const [raised,setRaised]=useState<{label:string,text:string}|null>(null);
+  if(raised&&raised.label!==selectionLabel)setRaised(null);
+  const error=raised&&raised.label===selectionLabel?raised.text:'';
   const role=request.steps[step];
-  useEffect(() => setError(''), [selectionLabel]);
   function accept() {
     try {
       if (request.selectionOnly) {
@@ -30,23 +35,27 @@ export function WorksheetRangePicker({request,selectionLabel,read,readSource,adv
       if(ranges.length>role.max)throw new Error(role.max===1?'Select one column for this input.':'Select up to '+role.max+' columns for this input.');
       const combined=[...accepted,...ranges.map(r=>({...r,role:role.key}))];
       if(step+1===request.steps.length){finish({ranges:combined});return;}
-      setAccepted(combined);setStep(step+1);setError('');advance();
-    }catch(e){setError((e as Error).message);}
+      setAccepted(combined);setStep(step+1);setRaised(null);advance();
+    }catch(e){setRaised({label:selectionLabel,text:(e as Error).message});}
   }
+  // The key listener is attached once and reads the latest render through this ref, so a key pressed just
+  // after the selection changes acts on the selection that is shown, never on the one before it.
+  const latest=useRef({accept,selectionLabel,finish});
+  latest.current={accept,selectionLabel,finish};
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], #portal')) return;
       if (event.key === 'Escape') {
-        event.preventDefault(); event.stopPropagation(); finish();
-      } else if (event.key === 'Enter' && selectionLabel && !target?.closest('button, a')) {
-        event.preventDefault(); event.stopPropagation(); accept();
+        event.preventDefault(); event.stopPropagation(); latest.current.finish();
+      } else if (event.key === 'Enter' && latest.current.selectionLabel && !target?.closest('button, a')) {
+        event.preventDefault(); event.stopPropagation(); latest.current.accept();
       }
     };
     document.addEventListener('keydown', shortcut, true);
     return () => document.removeEventListener('keydown', shortcut, true);
-  });
+  }, []);
   return <section className="range-picker" aria-label="Select analysis ranges">
     <div aria-live="polite"><strong>{request.selectionOnly ? role.label : 'Select '+role.label}</strong><span>{selectionLabel||'Select cells or column headings'}</span></div>
     <button type="button" onClick={accept} disabled={!selectionLabel}>Use selection</button>

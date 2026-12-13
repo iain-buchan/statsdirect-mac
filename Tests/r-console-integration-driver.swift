@@ -1165,12 +1165,32 @@ import WebKit
                     """) as? Bool == true
             }
         }
+        // Each export clicks twice at once: the page dims the button and the picker on the first click, so the
+        // second cannot be sent and then dropped by the host; both come back when the host says it has finished.
         func exportRun(_ index: Int? = nil, entryCount: Int) async throws {
             let choose = index.map { "document.getElementById('report-run').selectedIndex = \($0); " } ?? ""
-            _ = try await evaluate(doc, choose + "document.getElementById('add-output-to-report').click(); true")
+            let dimmed = try await evaluate(doc, choose + """
+                (() => {
+                  const add = document.getElementById('add-output-to-report'), picker = document.getElementById('report-run');
+                  add.click();
+                  const dimmed = add.disabled && picker.disabled && add.getAttribute('aria-busy') === 'true';
+                  add.click();
+                  return dimmed;
+                })()
+                """) as? Bool == true
+            try check(dimmed, "Add output to report and the run picker are dimmed as soon as the button is clicked")
             try await wait("one chosen R run reaches the last selected report") {
                 !destination.web.isLoading && destination.reportEntries?.count == entryCount
             }
+            try await wait("Add output to report is available again once the report has the output") {
+                try await evaluate(doc, """
+                    (() => {
+                      const add = document.getElementById('add-output-to-report'), picker = document.getElementById('report-run');
+                      return !add.disabled && !picker.disabled && add.getAttribute('aria-busy') === 'false';
+                    })()
+                    """) as? Bool == true
+            }
+            try check(destination.reportEntries?.count == entryCount, "a second click during the addition adds nothing more")
         }
         func lastReportMatches(_ condition: String) async throws -> Bool {
             try await evaluate(destination, """
@@ -1231,6 +1251,8 @@ import WebKit
         try await Task.sleep(nanoseconds: 200_000_000)
         try check(destination.reportEntries?.count == 2 && other.reportEntries?.isEmpty == true,
                   "stale and unknown R run requests cannot add another report entry")
+        try check(try await evaluate(doc, "(() => { const add = document.getElementById('add-output-to-report'); return !add.disabled && add.getAttribute('aria-busy') === 'false'; })()") as? Bool == true,
+                  "a declined request leaves Add output to report available")
 
         _ = try await evaluate(doc, "StatsDirectRConsole.clearOutput(); true")
         try await wait("report-run choices clear with the old transcript") {

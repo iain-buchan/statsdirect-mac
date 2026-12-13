@@ -220,6 +220,33 @@ test('only completed, output-bearing runs are offered for report export', () => 
   assert.deepEqual(model.reportOutput('other'), {omitted: false, entries: []});
 });
 
+test('Add output to report takes one request at a time and waits for the host to finish', () => {
+  const model = new ConsoleModel();
+  const capabilities = {addOutputToReport: true}, run = {commandId: 'run-a', number: 1, origin: 'console', preview: 'print(1)'};
+  const start = (generation, extra = {}) => model.receive({type: 'session', protocolVersion: 1, sessionId: 's' + generation, generation, seq: 0, capabilities, ...extra});
+  const emit = (seq, type, values = {}) => model.receive({type, protocolVersion: 1, sessionId: model.sessionId, generation: model.generation, seq, ...values});
+  assert.equal(start(0), true);
+  emit(1, 'output', {commandId: run.commandId, text: 'one'});
+  emit(2, 'commandFinished', {reportRun: run});
+  assert.equal(model.reportAdd(run.commandId), null, 'no request while R is still starting');
+  emit(3, 'state', {state: 'ready'});
+  assert.equal(model.reportAdd('unknown'), null, 'no request for a run that is not offered');
+  assert.equal(model.addingReportOutput, false);
+  assert.deepEqual(model.reportAdd(run.commandId), {protocolVersion: 1, action: 'addOutputToReport', sessionId: 's0', generation: 0, commandId: 'run-a'});
+  assert.equal(model.addingReportOutput, true);
+  assert.equal(model.reportAdd(run.commandId), null, 'a second click waits for the first addition');
+  emit(4, 'output', {commandId: run.commandId, text: 'more'});
+  assert.equal(model.addingReportOutput, true, 'ordinary events do not end the wait');
+  model.reportAddFinished();
+  assert.equal(model.addingReportOutput, false);
+  assert.notEqual(model.reportAdd(run.commandId), null, 'the next click is taken once the host has finished');
+  // A restarted or reloaded console follows the host: dimmed while the same addition is still in progress.
+  assert.equal(start(1, {addingOutput: true, reportRuns: [run], events: []}), true);
+  assert.equal(model.addingReportOutput, true);
+  assert.equal(start(2), true);
+  assert.equal(model.addingReportOutput, false);
+});
+
 test('report omissions follow the producing run through replay, trimming and clear', () => {
   const model = new ConsoleModel({textBudget: 24});
   const commandId = 'active';

@@ -134,6 +134,8 @@ enum InteractiveRConsole {
                 if var replay = journal.first {
                     replay["script"] = sourceText
                     replay["events"] = Array(journal.dropFirst())
+                    // A reloaded console keeps Add output to report dimmed until the same addition finishes.
+                    replay["addingOutput"] = addingReportOutput
                     if allowReportOutput {
                         replay["reportRuns"] = reportRuns.values.filter { $0.status != nil }.map(\.choice)
                         replay["omittedReportRuns"] = reportRuns.values.filter(\.outputOmitted).map(\.commandID)
@@ -144,7 +146,10 @@ enum InteractiveRConsole {
             document.web.evaluateJavaScript("window.StatsDirectRConsole?.setMode('\(desiredMode)')")
             return
         }
-        guard body["sessionId"] as? String == session.sessionId, body["generation"] as? Int == session.generation else { return }
+        guard body["sessionId"] as? String == session.sessionId, body["generation"] as? Int == session.generation else {
+            if action == "addOutputToReport" { reportAddFinished() }
+            return
+        }
         switch action {
         case "modeChanged":
             if let mode = body["mode"] as? String, ["console", "script"].contains(mode) { desiredMode = mode }
@@ -179,7 +184,7 @@ enum InteractiveRConsole {
             if let text = body["source"] as? String { sourceText = text }; saveScript()
         case "openInR": viewer?.openConsoleInExternalR(document)
         case "addOutputToReport":
-            if let id = body["commandId"] as? String { addOutputToReport(id) }
+            if let id = body["commandId"] as? String { addOutputToReport(id) } else { reportAddFinished() }
         case "clearOutput":
             guard allowReportOutput else { return }
             let latest = activeReportRun.flatMap { reportRuns[$0] }
@@ -208,15 +213,23 @@ enum InteractiveRConsole {
 
     private var canExportReportRun: Bool { !closed && ["ready", "stopped"].contains(session.state) }
 
+    /// The page dims Add output to report and the run picker when it asks. It hears here when the host has
+    /// finished, or has declined the request, so that a later click is never dropped without a sign.
+    private func reportAddFinished() {
+        guard !addingReportOutput, rendererReady else { return }
+        document?.web.evaluateJavaScript("window.StatsDirectRConsole?.reportAddFinished()")
+    }
+
     private func addOutputToReport(_ commandID: String) {
-        guard allowReportOutput, !addingReportOutput, canExportReportRun,
+        guard !addingReportOutput else { return }   // the page stays dimmed for the addition in progress
+        guard allowReportOutput, canExportReportRun,
               let run = reportRuns[commandID], let status = run.status,
-              let viewer, let document, viewer.active === document else { return }
+              let viewer, let document, viewer.active === document else { reportAddFinished(); return }
         let generation = session.generation, sequence = self.sequence, destination = viewer.currentReportDestination
         addingReportOutput = true
         Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { addingReportOutput = false }
+            defer { addingReportOutput = false; reportAddFinished() }
             let isCurrent = {
                 self.canExportReportRun && self.session.generation == generation && self.sequence == sequence
             }
@@ -430,6 +443,7 @@ enum InteractiveRConsole {
             event["script"] = sourceText
             event["capabilities"] = ["plotMimes": ["image/svg+xml", "application/pdf"], "ai": true, "help": true,
                                      "openInR": true, "openPlot": true, "copyPlot": true, "addOutputToReport": allowReportOutput]
+            event["addingOutput"] = addingReportOutput
         }
         if type == "exited" { RConsoleSetup.shared.invalidate(library: InteractiveRConsole.privateLibrary) }
         if allowReportOutput { trackReportRun(&event, type: type) }

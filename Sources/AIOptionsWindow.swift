@@ -8,6 +8,7 @@ import Cocoa
     let window: NSWindow
     let providerPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let status = NSTextField(wrappingLabelWithString: "")
+    let progress = NSProgressIndicator()
     let detail = NSTextField(wrappingLabelWithString: "")
     let message = NSTextField(wrappingLabelWithString: "")
     let primary = NSButton(title: "", target: nil, action: nil)
@@ -16,12 +17,27 @@ import Cocoa
     /// The model that answers, and the account's allowance: both rows show only while connected (Windows' specification of
     /// 12 December 2026 for the version after 5.3.44; the words are in AIConnectionText).
     let modelPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    let modelLoading = NSTextField(labelWithString: "Loading available models…")
     let modelNote = NSTextField(wrappingLabelWithString: "")
+    let advanced = NSButton(title: "Advanced", target: nil, action: nil)
+    let effortPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let advancedSlot = NSView()
+    private var effortRow = NSStackView()
+    private var expanded = false
     let allowance = NSTextField(wrappingLabelWithString: "")
     private var modelRow = NSStackView(), allowanceRow = NSStackView()
-    /// The account the model list and the allowance were last read for while this window was open.
-    private var readFor: String?
-    private var reading = false
+    /// One opening checks the saved sign-in first, then reads the confirmed account's two rows.
+    /// Bringing the window forward (even closing and reopening during a read) shares that work.
+    private var checkingOnOpen = false
+    private final class AccountReads {
+        let recipient: String
+        var modelsPending = true
+        var allowancePending = true
+        var pending: Bool { modelsPending || allowancePending }
+        var unconfirmedAllowance: AIAllowance?
+        init(_ recipient: String) { self.recipient = recipient }
+    }
+    private var reads: AccountReads?
     /// The paragraphs on account use, sharing and switching. As on Windows, they are hidden when the organisation turns online AI off.
     private(set) var paragraphs: [NSTextField] = []
 
@@ -44,6 +60,14 @@ import Cocoa
 
         let heading = NSTextField(labelWithString: "Use my AI")
         heading.font = .boldSystemFont(ofSize: 15)
+        progress.identifier = NSUserInterfaceItemIdentifier("ai-options-progress")
+        progress.style = .spinning
+        progress.controlSize = .small
+        progress.isIndeterminate = true
+        progress.isDisplayedWhenStopped = false
+        progress.isHidden = true
+        let headingRow = NSStackView(views: [heading, progress])
+        headingRow.spacing = 8
         let providerLabel = NSTextField(labelWithString: "AI provider:")
         providerLabel.identifier = NSUserInterfaceItemIdentifier("ai-options-provider-label")
         for provider in AIProvider.available {
@@ -80,10 +104,36 @@ import Cocoa
         modelPopup.identifier = NSUserInterfaceItemIdentifier("ai-options-model")
         modelPopup.target = self; modelPopup.action = #selector(modelChanged)
         modelPopup.setAccessibilityLabel("Model")
-        modelRow = NSStackView(views: [modelLabel, modelPopup])
+        modelLoading.identifier = NSUserInterfaceItemIdentifier("ai-options-model-loading")
+        modelRow = NSStackView(views: [modelLabel, modelLoading, modelPopup])
         modelRow.spacing = 8
+        // Replacing the loading label with the picker must not move the actions under the pointer.
+        modelRow.heightAnchor.constraint(greaterThanOrEqualToConstant: modelPopup.intrinsicContentSize.height).isActive = true
         modelNote.identifier = NSUserInterfaceItemIdentifier("ai-options-model-note")
         modelNote.textColor = .secondaryLabelColor
+        advanced.identifier = NSUserInterfaceItemIdentifier("ai-options-advanced")
+        advanced.target = self; advanced.action = #selector(toggleAdvanced)
+        advanced.isBordered = false
+        advanced.imagePosition = .imageLeading
+        advanced.setAccessibilityRole(.disclosureTriangle)
+        advanced.setAccessibilityLabel("Advanced")
+        advanced.setAccessibilityHelp("Show or hide the reasoning effort for this model.")
+        // Keep the allowance in place as the model list arrives. The disclosure itself stays hidden until
+        // the provider has returned at least two choices for this model.
+        advanced.translatesAutoresizingMaskIntoConstraints = false
+        advancedSlot.addSubview(advanced)
+        NSLayoutConstraint.activate([
+            advanced.leadingAnchor.constraint(equalTo: advancedSlot.leadingAnchor),
+            advanced.trailingAnchor.constraint(equalTo: advancedSlot.trailingAnchor),
+            advanced.topAnchor.constraint(equalTo: advancedSlot.topAnchor),
+            advanced.bottomAnchor.constraint(equalTo: advancedSlot.bottomAnchor)
+        ])
+        let effortLabel = NSTextField(labelWithString: "Reasoning effort:")
+        effortPopup.identifier = NSUserInterfaceItemIdentifier("ai-options-effort")
+        effortPopup.setAccessibilityLabel("Reasoning effort")
+        effortPopup.target = self; effortPopup.action = #selector(effortChanged)
+        effortRow = NSStackView(views: [effortLabel, effortPopup])
+        effortRow.spacing = 8
         let allowanceLabel = NSTextField(labelWithString: "Allowance:")
         allowanceLabel.identifier = NSUserInterfaceItemIdentifier("ai-options-allowance-label")
         allowance.identifier = NSUserInterfaceItemIdentifier("ai-options-allowance")
@@ -102,7 +152,8 @@ import Cocoa
         let bottom = NSStackView(views: [NSView(), done])
         bottom.distribution = .fill
 
-        let stack = NSStackView(views: [heading, providerRow, status, detail, modelRow, modelNote, allowanceRow, actions, message] + notes + [bottom])
+        let stack = NSStackView(views: [headingRow, providerRow, status, detail, modelRow, modelNote, advancedSlot, effortRow,
+                                       allowanceRow, actions, message] + notes + [bottom])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -124,6 +175,8 @@ import Cocoa
         allowanceRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
         modelRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
         modelPopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        effortRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+        effortPopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for field in [status, detail, modelNote, allowance, message] + notes { field.setContentCompressionResistancePriority(.required, for: .vertical) }
     }
 
@@ -132,25 +185,32 @@ import Cocoa
     var openBrowser: (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
     func show() {
-        // Each opening reads the model list and the allowance afresh for the connected account (refresh starts the read).
-        if !window.isVisible { readFor = nil }
+        if !window.isVisible, !checkingOnOpen, reads?.pending != true {
+            reads = nil
+            // Set the state before the first draw. An opening never downloads a component or opens a browser.
+            if !TutorPolicy.disabled, !viewer.openingTutorConnection, tutor.loginID == nil,
+               !tutor.isCheckingAccount, tutor.runtime?.isInstalled != false {
+                checkingOnOpen = true
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    // An intervening check by another pane reports its result through connectionChanged.
+                    if !tutor.isCheckingAccount { _ = await checkAccount() }
+                    checkingOnOpen = false
+                    if window.isVisible { refresh() }
+                }
+            }
+        }
         refresh()
         if !window.isVisible { window.center() }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        readModelAndAllowance(tutor.snapshot())
-        // A look at the saved account opens no browser and downloads nothing (refreshAccount returns at once without the
-        // component); it only brings the shown account up to date.
-        guard !TutorPolicy.disabled, !viewer.openingTutorConnection, tutor.loginID == nil else { return }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do { try await tutor.refreshAccount() } catch { if window.isVisible { message.stringValue = error.localizedDescription } }
-            refresh()
-        }
     }
 
     func refresh() {
-        let snapshot = tutor.snapshot(checking: viewer.openingTutorConnection && tutor.account == nil && tutor.loginID == nil)
+        let checking = checkingOnOpen || (reads == nil && tutor.isCheckingAccount)
+        let snapshot = tutor.snapshot(checking: checking || (viewer.openingTutorConnection && tutor.account == nil && tutor.loginID == nil))
+        // A cached identity may be from a different account. Wait for this opening's check before showing its details.
+        let state: AIConnectionState = checking && snapshot.state == .connected ? .restoring : snapshot.state
         let provider = snapshot.provider
         if let index = providerPopup.itemArray.firstIndex(where: { $0.representedObject as? String == AIProviderPreference.defaultProvider.id }) {
             providerPopup.selectItem(at: index)
@@ -159,7 +219,7 @@ import Cocoa
         detail.stringValue = ""
         primary.isHidden = false; secondary.isHidden = true
         primary.isEnabled = true; secondary.isEnabled = true
-        switch snapshot.state {
+        switch state {
         case .disabled:
             // As on Windows: the provider, the account and the restriction, with one Close button. "AI restricted by policy" is
             // what the panes' buttons say.
@@ -180,10 +240,8 @@ import Cocoa
             primary.toolTip = "Installs the \(provider.name) component, then checks your saved sign-in. No browser opens before that check."
         case .restoring:
             status.stringValue = AIConnectionText.connecting(provider)
-            detail.stringValue = AIConnectionText.controlHelp(snapshot)
-            primary.title = AIConnectionText.connecting(provider)
+            primary.isHidden = true
             primary.isEnabled = false
-            primary.toolTip = detail.stringValue
         case .signingIn:
             status.stringValue = AIConnectionText.finishSignIn(provider)
             detail.stringValue = "Complete sign-in in your browser, then return to StatsDirect. Drafts are kept and nothing is sent when sign-in finishes."
@@ -193,7 +251,7 @@ import Cocoa
             secondary.title = "Cancel Sign-in"
             secondary.toolTip = "Stops this sign-in. Nothing is sent."
         case .offline:
-            status.stringValue = "Not connected"
+            status.stringValue = "Unable to connect"
             detail.stringValue = AIConnectionText.controlHelp(snapshot)
             primary.title = AIConnectionText.retry
             primary.toolTip = "Checks your saved \(provider.name) sign-in again. Nothing is sent."
@@ -210,7 +268,13 @@ import Cocoa
             secondary.title = "Sign Out"
             secondary.toolTip = "Signs out of \(provider.name) on this computer. Conversations and learning records stay here."
         }
-        refreshModelAndAllowance(snapshot)
+        if state == .connected { readModelAndAllowance(snapshot) } else { reads = nil }
+        refreshModelAndAllowance(snapshot, connected: state == .connected)
+        var activity = [String]()
+        if state == .restoring { activity.append(status.stringValue) }
+        if reads?.modelsPending == true { activity.append(modelLoading.stringValue) }
+        if reads?.allowancePending == true { activity.append(allowance.stringValue) }
+        showProgress(activity.joined(separator: " "))
         detail.isHidden = detail.stringValue.isEmpty
         message.isHidden = message.stringValue.isEmpty
         for paragraph in paragraphs { paragraph.isHidden = snapshot.state == .disabled }
@@ -227,18 +291,31 @@ import Cocoa
         }
     }
 
-    /// The Model and Allowance rows. While this window is open and connected, the list and the allowance are read once for
-    /// the account (again when another account connects, and at each opening); nothing is polled.
-    private func refreshModelAndAllowance(_ snapshot: AIConnectionSnapshot) {
-        let connected = snapshot.state == .connected
+    private func showProgress(_ activity: String) {
+        progress.setAccessibilityLabel(activity)
+        if !activity.isEmpty {
+            if progress.isHidden { progress.isHidden = false; progress.startAnimation(nil) }
+        } else {
+            progress.stopAnimation(nil)
+            progress.isHidden = true
+        }
+    }
+
+    private func refreshModelAndAllowance(_ snapshot: AIConnectionSnapshot, connected: Bool) {
+        let loadingModels = reads?.modelsPending == true
         modelRow.isHidden = !connected
-        let lines = connected ? (tutor.allowance?.windows ?? []).map { AIConnectionText.allowanceLine($0.window) } : []
-        allowance.stringValue = lines.joined(separator: "\n")
-        allowanceRow.isHidden = lines.isEmpty
+        modelLoading.isHidden = !loadingModels
+        modelPopup.isHidden = loadingModels
+        modelPopup.isEnabled = connected && !loadingModels
+        let current = connected && tutor.allowance != reads?.unconfirmedAllowance ? tutor.allowance : nil
+        let lines = (current?.windows ?? []).map { AIConnectionText.allowanceLine($0.window) }
+        allowance.stringValue = reads?.allowancePending == true ? "Checking allowance…" : lines.joined(separator: "\n")
+        allowanceRow.isHidden = allowance.stringValue.isEmpty
         allowance.setAccessibilityValue(allowance.stringValue)
         modelNote.stringValue = connected ? tutor.modelNotice ?? "" : ""
         modelNote.isHidden = modelNote.stringValue.isEmpty
-        guard connected else { return }
+        refreshEffort(connected: connected, loading: loadingModels)
+        guard connected, !loadingModels else { return }
         let provider = snapshot.provider, chosen = AIModelPreference.chosen, listed = tutor.models
         // Items go into the menu themselves: NSPopUpButton's addItem(withTitle:) drops an earlier item of the same title,
         // and two models may share a display name.
@@ -259,27 +336,77 @@ import Cocoa
         let help = modelPopup.selectedItem?.toolTip
         modelPopup.toolTip = help
         modelPopup.setAccessibilityHelp(help)
-        readModelAndAllowance(snapshot)
     }
 
     private func readModelAndAllowance(_ snapshot: AIConnectionSnapshot) {
-        guard window.isVisible, !reading, snapshot.state == .connected, let recipient = snapshot.recipient, recipient != readFor else { return }
-        readFor = recipient; reading = true
+        guard window.isVisible, let recipient = snapshot.recipient, recipient != reads?.recipient else { return }
+        // Neither response depends on the other. Bind completions to this opening and account so that a
+        // delayed answer after Sign Out or Switch Account cannot finish a new account's progress.
+        let request = AccountReads(recipient)
+        reads = request
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            await tutor.refreshModels()
-            await tutor.refreshAllowance()
-            reading = false
-            refresh()
+            guard let self, reads === request else { return }
+            if tutor.recipient == recipient { await tutor.refreshModels() }
+            request.modelsPending = false
+            if reads === request, window.isVisible { refresh() }
+        }
+        Task { @MainActor [weak self] in
+            guard let self, reads === request else { return }
+            if tutor.recipient == recipient {
+                // A failure leaves the tutor's cache intact. Don't present that older allowance as a new reading.
+                let previous = tutor.allowance
+                if !(await tutor.refreshAllowance()) { request.unconfirmedAllowance = previous }
+            }
+            request.allowancePending = false
+            if reads === request, window.isVisible { refresh() }
         }
     }
 
     /// A change applies from the next question, with no confirmation. The first entry is the provider's default: nothing saved.
     @objc private func modelChanged() {
+        guard modelPopup.isEnabled else { return }
         if let id = modelPopup.selectedItem?.representedObject as? String, let title = modelPopup.selectedItem?.title {
-            AIModelPreference.chosen = (id, title)
-        } else { AIModelPreference.chosen = nil }
-        tutor.modelNotice = nil
+            tutor.chooseModel((id, title))
+        } else { tutor.chooseModel(nil) }
+        refresh()
+    }
+
+    private func refreshEffort(connected: Bool, loading: Bool) {
+        let model = connected && !loading ? tutor.effortModel : nil
+        let available = (model?.efforts.count ?? 0) > 1
+        if !available { expanded = false }
+        advancedSlot.isHidden = !available && !loading
+        advanced.isHidden = !available
+        advanced.isEnabled = available
+        advanced.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+        advanced.setAccessibilityExpanded(expanded)
+        effortRow.isHidden = !expanded
+        effortPopup.isEnabled = expanded
+        effortPopup.removeAllItems()
+        guard expanded, let model else { return }
+        let selected = tutor.selectedEffort
+        effortPopup.addItem(withTitle: model.defaultEffortTitle)
+        effortPopup.lastItem?.toolTip = "Follow the model’s recommended reasoning effort, even if it changes."
+        for option in model.efforts {
+            let item = NSMenuItem(title: option.title, action: nil, keyEquivalent: "")
+            item.representedObject = option.id
+            item.toolTip = option.help
+            effortPopup.menu?.addItem(item)
+            if option.id == selected { effortPopup.select(item) }
+        }
+        effortPopup.toolTip = effortPopup.selectedItem?.toolTip
+        effortPopup.setAccessibilityHelp(effortPopup.toolTip)
+    }
+
+    @objc private func toggleAdvanced() {
+        guard advanced.isEnabled else { return }
+        expanded.toggle()
+        refresh()
+    }
+
+    @objc private func effortChanged() {
+        guard effortPopup.isEnabled, reads?.recipient == tutor.recipient else { return }
+        tutor.chooseEffort(effortPopup.selectedItem?.representedObject as? String)
         refresh()
     }
 
@@ -318,6 +445,17 @@ import Cocoa
 
     @objc private func closeWindow() { window.performClose(nil) }
 
+    private func checkAccount() async -> Bool {
+        do { try await tutor.refreshAccount(); return true }
+        catch {
+            // The offline state already explains Retry. Avoid a second instruction to open this same window.
+            // Keep local component repair instructions and specific service failures.
+            if let failure = error as? ChatGPTTutor.Failure, failure.kind == nil { message.stringValue = "" }
+            else if window.isVisible || viewer.openingTutorConnection { message.stringValue = error.localizedDescription }
+            return false
+        }
+    }
+
     enum Attempt {
         /// Set up and Retry: set up the component if it needs it and check the saved sign-in; never open a browser.
         case check
@@ -343,9 +481,7 @@ import Cocoa
             }
             guard !TutorPolicy.disabled else { return }
             if attempt != .signInAgain {
-                do { try await tutor.refreshAccount() }
-                catch {
-                    message.stringValue = error.localizedDescription
+                guard await checkAccount() else {
                     if showUnlessConnected { show() }
                     return
                 }
@@ -375,7 +511,11 @@ import Cocoa
         }
     }
 
-    func windowWillClose(_ notification: Notification) { message.stringValue = ""; tutor.modelNotice = nil }
+    func windowWillClose(_ notification: Notification) {
+        expanded = false
+        showProgress("")
+        message.stringValue = ""; tutor.modelNotice = nil
+    }
 }
 
 @MainActor extension Viewer {

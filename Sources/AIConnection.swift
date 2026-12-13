@@ -327,6 +327,53 @@ struct AIModel: Equatable {
     let name: String
     let help: String
     let isDefault: Bool
+    let efforts: [AIReasoningEffort]
+    let recommendedEffort: String?
+
+    func offers(_ level: String) -> Bool { efforts.count > 1 && efforts.contains { $0.id == level } }
+
+    var defaultEffortTitle: String {
+        guard let recommendedEffort, let option = efforts.first(where: { $0.id == recommendedEffort }) else { return "Model default" }
+        return "Model default (\(option.title))"
+    }
+}
+
+/// The order, descriptions and recommendation belong to this model's catalogue entry.
+struct AIReasoningEffort: Equatable {
+    let id: String
+    let help: String?
+    var title: String { id == "xhigh" ? "Extra high" : id.prefix(1).uppercased() + id.dropFirst() }
+
+    static func options(_ rows: Any?) -> [Self] {
+        var seen: Set<String> = []
+        return (rows as? [Any] ?? []).compactMap { row in
+            // The pinned component maps Ultra to another effort for a single assistant and Persistent to
+            // disabled. Neither is a level StatsDirect can request by that name (0.177.1, reasoning_effort.rs).
+            guard let value = row as? [String: Any], let id = value["reasoningEffort"] as? String, id != "ultra", id != "persistent",
+                  id.utf8.count <= 32, id.wholeMatch(of: #/[a-z][a-z0-9_-]*/#) != nil, seen.insert(id).inserted else { return nil }
+            return Self(id: id, help: AIConnectionText.line(value["description"] as? String, maximum: 2048))
+        }
+    }
+}
+
+/// One explicit override. The key for a verified recipient covers both user and workspace, without storing either id.
+/// No override means the provider chooses the recommended effort, even if the recommendation changes.
+struct AIReasoningChoice: Equatable {
+    let recipient: String
+    let modelID: String
+    let effort: String
+    static let key = "aiReasoningEffort"
+    static var saved: Self? {
+        get {
+            guard let value = UserDefaults.standard.dictionary(forKey: key) as? [String: String],
+                  let recipient = value["recipient"], let model = value["model"], let effort = value["effort"] else { return nil }
+            return Self(recipient: recipient, modelID: model, effort: effort)
+        }
+        set {
+            guard let value = newValue else { UserDefaults.standard.removeObject(forKey: key); return }
+            UserDefaults.standard.set(["recipient": value.recipient, "model": value.modelID, "effort": value.effort], forKey: key)
+        }
+    }
 }
 
 /// One window of the allowance, as the provider reports it. `usedPercent` is kept from 0 to 100 and shown rounded down. A

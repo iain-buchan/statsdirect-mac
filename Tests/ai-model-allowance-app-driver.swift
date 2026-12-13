@@ -74,6 +74,7 @@ import WebKit
         }
         func calls(_ method: String) -> Int { requests(method).count }
         func lastStart() -> [String: Any] { requests("thread/start").last?["params"] as? [String: Any] ?? [:] }
+        func lastTurn() -> [String: Any] { requests("turn/start").last?["params"] as? [String: Any] ?? [:] }
         func write(_ value: [String: Any], _ name: String) throws {
             try JSONSerialization.data(withJSONObject: value).write(to: storage.appendingPathComponent(name), options: .atomic)
         }
@@ -107,6 +108,10 @@ import WebKit
             options.modelPopup.selectItem(at: index)
             _ = options.modelPopup.sendAction(options.modelPopup.action, to: options.modelPopup.target)
         }
+        func effort(_ index: Int) {
+            options.effortPopup.selectItem(at: index)
+            _ = options.effortPopup.sendAction(options.effortPopup.action, to: options.effortPopup.target)
+        }
         let soon = 1_797_085_800.0, later = 1_797_600_000.0
         func date(_ seconds: Double) -> Date { Date(timeIntervalSince1970: seconds) }
         func window(_ percent: Double, _ minutes: Int, _ resets: Double) -> [String: Any] {
@@ -120,6 +125,7 @@ import WebKit
         // 1. Signed out: AI Options has neither row, and reads nothing.
         try await openOptions()
         try check(options.status.stringValue == "Not signed in" && !shown(options.modelPopup) && !shown(options.allowance) && !shown(options.modelNote)
+                  && !shown(options.advanced) && !shown(options.effortPopup)
                   && calls("model/list") == 0 && calls("account/rateLimits/read") == 0,
                   "signed out, AI Options shows no Model or Allowance row and reads neither")
 
@@ -143,7 +149,7 @@ import WebKit
         try manager.removeItem(at: accountGate)
         try await wait("no requests after confirming the account") { calls("model/list") == 1 && calls("account/rateLimits/read") == 1 }
         let both = loading + " " + checking
-        try check(options.status.stringValue == identity && busy(both) && !shown(options.modelPopup) && !options.modelPopup.isEnabled
+        try check(options.status.stringValue == identity && busy(both) && !shown(options.modelPopup) && !options.modelPopup.isEnabled && !shown(options.advanced)
                   && shown(options.modelLoading) && options.modelLoading.stringValue == loading
                   && shown(options.allowance) && options.allowance.stringValue == checking
                   && shown(options.secondary) && options.secondary.title == "Sign Out" && options.secondary.isEnabled,
@@ -168,8 +174,16 @@ import WebKit
                   && abs(allowanceTop() - pendingTop) <= 1,
                   "the model can be chosen while the allowance is being checked, with the account and Sign Out still present")
         await picture(options.window, "ai-options-checking-allowance")
+        options.advanced.performClick(nil)
+        try check(shown(options.effortPopup) && options.effortPopup.titleOfSelectedItem == "Model default (Medium)",
+                  "the first Advanced click works as soon as models arrive, even while checking the allowance")
+        effort(3)
         try manager.removeItem(at: allowanceGate)
         try await wait("AI Options did not finish reading the allowance") { options.progress.isHidden && shown(options.allowance) && !shown(options.modelLoading) }
+        try check(shown(options.effortPopup) && options.effortPopup.titleOfSelectedItem == "High" && v.chatGPTTutor.selectedEffort == "high",
+                  "the later allowance reply leaves Advanced open and keeps the user's effort selection")
+        effort(0)
+        options.advanced.performClick(nil)
         let content = options.window.contentView ?? NSView()
         let modelLabel: NSTextField? = control("ai-options-model-label", in: content), allowanceLabel: NSTextField? = control("ai-options-allowance-label", in: content)
         try check(calls("account/read") == initialReads + 1 && calls("model/list") == 2 && calls("account/rateLimits/read") == 1
@@ -200,8 +214,38 @@ import WebKit
                   "both rows and Done are whole inside AI Options")
         await picture(options.window, "ai-options-model-and-allowance")
 
+        // Advanced follows the model catalogue. An explicit level is independent of the provider's recommendation.
+        try check(shown(options.advanced) && options.advanced.title == "Advanced" && !options.advanced.isAccessibilityExpanded()
+                  && !shown(options.effortPopup) && !options.effortPopup.isEnabled, "Advanced starts collapsed below Model")
+        options.advanced.performClick(nil)
+        content.layoutSubtreeIfNeeded()
+        let effortTitles = options.effortPopup.itemArray.map(\.title)
+        try check(options.advanced.isAccessibilityExpanded() && shown(options.effortPopup) && options.effortPopup.isEnabled
+                  && options.effortPopup.accessibilityLabel() == "Reasoning effort" && options.effortPopup.indexOfSelectedItem == 0
+                  && effortTitles == ["Model default (Medium)", "Low", "Medium", "High", "Extra high", "Max"]
+                  && AIReasoningChoice.saved == nil, "the default model offers its recommendation and usable levels in order without Ultra or Persistent")
+        try check(content.bounds.contains(options.effortPopup.convert(options.effortPopup.bounds, to: content))
+                  && content.bounds.contains(options.done.convert(options.done.bounds, to: content)) && whole(options.allowance),
+                  "the expanded effort control, allowance and Done fit inside the window")
+        await picture(options.window, "ai-options-effort")
+        effort(4)
+        try check(options.effortPopup.titleOfSelectedItem == "Extra high" && v.chatGPTTutor.selectedEffort == "xhigh"
+                  && options.effortPopup.accessibilityHelp() == "Fixture xhigh effort." && calls("thread/start") == 0,
+                  "a manual choice uses the provider id, with its description for hover and VoiceOver, without sending")
+        effort(0)
+        try check(AIReasoningChoice.saved == nil && v.chatGPTTutor.selectedEffort == nil, "Model default clears the explicit choice")
+        effort(2)
+        try check(AIReasoningChoice.saved?.effort == "medium", "explicit Medium is distinct from following the current Medium default")
+        choose(3)
+        try check(!shown(options.advanced) && !shown(options.effortPopup) && AIReasoningChoice.saved == nil,
+                  "switching to a model with one level removes the control and forgets the old choice")
+
         // 3. Choosing a model saves it for this user at once: no confirmation, nothing sent, nothing read again.
         choose(2)
+        options.advanced.performClick(nil)
+        try check(options.effortPopup.itemArray.map(\.title) == ["Model default (Low)", "Low", "High"]
+                  && options.effortPopup.indexOfSelectedItem == 0, "a different model uses its own recommendation and supported levels")
+        effort(2)
         try check(AIModelPreference.chosen?.id == "fixture-small-id" && AIModelPreference.chosen?.name == "Fixture Small"
                   && options.modelPopup.titleOfSelectedItem == "Fixture Small" && options.modelPopup.toolTip == "A smaller synthetic model."
                   && options.modelPopup.accessibilityHelp() == "A smaller synthetic model." && options.window.attachedSheet == nil
@@ -214,7 +258,7 @@ import WebKit
         try await wait("allowance did not finish independently") {
             calls("model/list") == 3 && calls("account/rateLimits/read") == 2 && busy(loading)
         }
-        try check(shown(options.modelLoading) && !shown(options.modelPopup) && options.allowance.stringValue == fiveHour + "\n" + weekly
+        try check(shown(options.modelLoading) && !shown(options.modelPopup) && !shown(options.advanced) && options.allowance.stringValue == fiveHour + "\n" + weekly
                   && shown(options.allowance) && options.secondary.isEnabled, "allowance is ready while models load, without offering the old list")
         await picture(options.window, "ai-options-allowance-first")
         try manager.removeItem(at: slowModels)
@@ -223,6 +267,9 @@ import WebKit
             options.progress.isHidden && shown(options.modelPopup) && options.modelPopup.numberOfItems == 4 && options.modelPopup.titleOfSelectedItem == "Fixture Small"
         }
         try check(true, "each opening of AI Options reads the list and the allowance afresh, and the choice stays selected")
+        try check(!shown(options.effortPopup) && shown(options.advanced), "reopening collapses Advanced without losing the saved choice")
+        options.advanced.performClick(nil)
+        try check(options.effortPopup.titleOfSelectedItem == "High", "reopening with the same account and model restores High")
         options.window.performClose(nil)
 
         // 4. Script AI: the chosen model goes with the next question, the reply's label names the model that answered, and
@@ -245,6 +292,8 @@ import WebKit
             return ai.notice.stringValue
         }
         try await askScript("MODEL_QUESTION_ONE")
+        try check(lastTurn()["effort"] as? String == "high" && lastStart()["effort"] == nil,
+                  "Script AI sends the selected effort on the turn, not on the thread")
         let scriptLabels = await labels(ai.transcript.web)
         try check(lastStart()["model"] as? String == "fixture-small" && scriptLabels == ["You", "StatsDirect AI · fixture-small"] && calls("model/list") == 4,
                   "Script AI: the chosen model goes with the question, and the reply is labelled StatsDirect AI · and the model that answered")
@@ -314,7 +363,8 @@ import WebKit
         try await openOptions()
         try await wait("AI Options did not show the row without a list") { calls("model/list") == lists + 1 && options.modelPopup.numberOfItems == 2 }
         try check(titles() == ["ChatGPT's default", "Fixture Mini"] && options.modelPopup.indexOfSelectedItem == 1
-                  && AIModelPreference.chosen?.id == "fixture-mini" && shown(options.allowance) && !shown(options.modelNote),
+                  && AIModelPreference.chosen?.id == "fixture-mini" && shown(options.allowance) && !shown(options.modelNote)
+                  && !shown(options.advanced) && !shown(options.effortPopup),
                   "AI Options: when the list cannot be read the row has ChatGPT's default and the saved choice, still selected")
         options.window.performClose(nil)
 

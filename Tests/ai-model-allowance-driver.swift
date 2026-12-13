@@ -112,6 +112,12 @@ import Foundation
     @MainActor static func main() async throws {
         let args = CommandLine.arguments
         let mockServer = URL(fileURLWithPath: args[1]), work = URL(fileURLWithPath: args[2]), resources = URL(fileURLWithPath: args[3])
+        if args.last == "--restore-effort" {
+            let tutor = ChatGPTTutor(executable: mockServer, storage: work, resources: resources)
+            _ = try await tutor.converse(context: "", messages: [["role": "user", "text": "FIRST_AFTER_RESTART"]])
+            tutor.shutdown()
+            return
+        }
         let manager = FileManager.default
         let home = work.appendingPathComponent("chatgpt-mock")
         try manager.createDirectory(at: home, withIntermediateDirectories: true)
@@ -455,6 +461,178 @@ import Foundation
               "a question asked while Sign Out is under way is not sent")
         seventh.shutdown()
         check(changes > 0, "the panes and AI Options are told when the list or the allowance changes")
+        try await reasoningEffort(mockServer, work.appendingPathComponent("effort/server"), resources)
         print("PASS: model choice and allowance protocol checks completed"); fflush(stdout)
+    }
+
+    @MainActor static func reasoningEffort(_ mock: URL, _ home: URL, _ resources: URL) async throws {
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let log = home.appendingPathComponent("requests.jsonl")
+        func calls(_ method: String) -> [[String: Any]] {
+            lines(log).filter { $0["method"] as? String == method }.compactMap { $0["params"] as? [String: Any] }
+        }
+        func control(_ value: [String: Any]) throws { try write(value, to: home.appendingPathComponent("control.json")) }
+        func account(_ name: String) throws { try write(["account": name], to: home.appendingPathComponent("auth.json")) }
+        func makeTutor() -> ChatGPTTutor { ChatGPTTutor(executable: mock, storage: home, resources: resources) }
+        func ask(_ tutor: ChatGPTTutor, _ purpose: ChatGPTTutor.Purpose = .learning) async throws -> String? {
+            _ = try await tutor.converse(context: "", messages: [["role": "user", "text": "EFFORT_TEST"]], purpose: purpose)
+            return calls("turn/start").last?["effort"] as? String
+        }
+        AIModelPreference.chosen = nil; AIReasoningChoice.saved = nil
+        defer { AIModelPreference.chosen = nil; AIReasoningChoice.saved = nil }
+        try account("a")
+        let first = makeTutor()
+        try await first.refreshAccount()
+        _ = await first.refreshModels()
+        check(first.effortModel?.id == "fixture-model" && first.effortModel?.defaultEffortTitle == "Model default (Medium)",
+              "effort follows the entry marked isDefault when there is no explicit model")
+        check(try await ask(first) == nil, "following the recommendation sends no effort")
+        first.chooseEffort("ultra"); first.chooseEffort("persistent")
+        check(try await ask(first) == nil && AIReasoningChoice.saved == nil, "Ultra and Persistent cannot be offered, saved or sent as single-assistant levels")
+        first.chooseEffort("xhigh")
+        let stored = UserDefaults.standard.dictionary(forKey: AIReasoningChoice.key) as? [String: String]
+        check(stored == ["recipient": first.recipient!, "model": "fixture-model", "effort": "xhigh"]
+              && !String(describing: stored).contains("synthetic") && !String(describing: stored).contains("@"),
+              "the saved setting contains only an opaque recipient, the model id and the effort")
+        for purpose in [ChatGPTTutor.Purpose.learning, .script, .report, .worksheet] {
+            let level = try await ask(first, purpose)
+            check(level == "xhigh" && calls("thread/start").last?["model"] == nil && calls("thread/start").last?["effort"] == nil,
+                  "\(purpose) passes the explicit effort on the turn without pinning the provider's default model")
+        }
+        first.shutdown()
+
+        // A second process opens the same synthetic profile and sends its first question without opening AI Options.
+        UserDefaults.standard.synchronize()
+        let prior = calls("model/list").count, turns = calls("turn/start").count
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        process.arguments = [mock.path, home.path, resources.path, "--restore-effort"]
+        try process.run(); process.waitUntilExit()
+        check(process.terminationStatus == 0 && calls("turn/start").count == turns + 1 && calls("model/list").count == prior + 2
+              && calls("turn/start").last?["effort"] as? String == "xhigh",
+              "after a real restart a saved effort alone triggers both list pages before the first turn")
+
+        let tutor = makeTutor()
+        defer { tutor.shutdown() }
+        try control(["modelList": "error"])
+        check(try await ask(tutor) == nil && tutor.models == nil && AIReasoningChoice.saved != nil,
+              "a failed first catalogue read suppresses a saved effort without losing it")
+        try control([:]); _ = await tutor.refreshModels()
+        check(try await ask(tutor) == "xhigh", "after verification the choice works again for the same account and model")
+        try control(["threadModel": "other-model"])
+        check(try await ask(tutor) == nil, "the model that actually started differs from the default, so no override goes")
+        try control(["threadModel": NSNull()])
+        check(try await ask(tutor) == nil, "an unnamed answering model never gets a saved override")
+        try control([:])
+        tutor.chooseModel(("fixture-small-id", "Fixture Small"))
+        check(AIReasoningChoice.saved == nil && tutor.selectedEffort == nil, "changing model discards the previous override")
+        tutor.chooseEffort("xhigh")
+        check(try await ask(tutor) == nil, "a level not offered by this model cannot be chosen")
+        tutor.chooseEffort("high")
+        let explicit = try await ask(tutor)
+        check(explicit == "high" && calls("thread/start").last?["model"] as? String == "fixture-small",
+              "the saved preference uses the model id and checks the wire name returned by the provider")
+        try control(["threadModel": "fixture-small-id"])
+        check(try await ask(tutor) == nil, "an id in place of a distinct wire name cannot prove the model matched")
+        // Hold the first model page until a question is preparing for the same account, then hold a thread while
+        // the choice changes. The first question joins one catalogue read. The next cannot carry a stale level.
+        func waitFor(_ method: String, after count: Int) async throws {
+            let end = Date().addingTimeInterval(4)
+            while calls(method).count <= count {
+                if Date() >= end { throw ChatGPTTutor.Failure(message: "Expected a fresh " + method) }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        try control([:])
+        let modelsBefore = calls("model/list").count, accountsBefore = calls("account/read").count
+        let modelGate = home.appendingPathComponent("hold-model-list")
+        try Data().write(to: modelGate)
+        let reading = Task { @MainActor in await tutor.refreshModels() }
+        try await waitFor("model/list", after: modelsBefore)
+        let sending = Task { @MainActor in try await ask(tutor) }
+        try await waitFor("account/read", after: accountsBefore)
+        try FileManager.default.removeItem(at: modelGate)
+        let complete = await reading.value, level = try await sending.value
+        check(complete && level == "high" && calls("model/list").count == modelsBefore + 2,
+              "a question during the two-page check uses one verified list and the correct effort")
+        let threadsBefore = calls("thread/start").count, threadGate = home.appendingPathComponent("hold-thread-start")
+        try Data().write(to: threadGate)
+        let prepared = Task { @MainActor in try await ask(tutor) }
+        try await waitFor("thread/start", after: threadsBefore)
+        tutor.chooseEffort("low")
+        try FileManager.default.removeItem(at: threadGate)
+        check(try await prepared.value == "high", "an effort change after thread creation preserves the prepared question's level")
+        check(try await ask(tutor) == "low", "the next question uses the newly chosen effort")
+        tutor.chooseEffort("high")
+        // An outage is not a switch. Another workspace using the same email is.
+        try control(["accountRead": "offline"]); try? await tutor.refreshAccount()
+        try control([:])
+        check(try await ask(tutor) == "high", "Retry as the same recipient revalidates the saved level")
+        try account("a2")
+        check(try await ask(tutor) == nil && AIReasoningChoice.saved == nil, "same email and a different workspace clears the effort")
+        try account("a")
+        check(try await ask(tutor) == nil, "switching back cannot resurrect the earlier effort")
+        tutor.chooseEffort("low")
+        try await tutor.signOut()
+        check(AIReasoningChoice.saved == nil, "Sign Out clears the explicit effort")
+        try account("w1"); try await tutor.refreshAccount(); _ = await tutor.refreshModels()
+        tutor.chooseEffort("high")
+        check(try await ask(tutor) == "high" && AIReasoningChoice.saved == nil, "an incomplete identity can choose an effort only for the current connection")
+        try account("w2")
+        check(try await ask(tutor) == nil, "a partial identity change retires the session choice")
+
+        try account("a"); try await tutor.refreshAccount()
+        tutor.chooseModel(nil)
+        func model(_ levels: [String], _ recommended: String, _ marked: Bool = true) -> [String: Any] {
+            ["id": "fixture-model", "model": "fixture-model", "isDefault": marked, "defaultReasoningEffort": recommended,
+             "supportedReasoningEfforts": levels.map { ["reasoningEffort": $0] }]
+        }
+        func catalogue(_ entries: [[String: Any]]) async throws {
+            try control(["models": entries])
+            guard await tutor.refreshModels() else { throw ChatGPTTutor.Failure(message: "Effort catalogue could not be read") }
+        }
+        let low = model(["low", "high"], "low")
+        try await catalogue([low])
+        tutor.chooseEffort("low")
+        try await catalogue([model(["low","high"], "high")])
+        let pinned = try await ask(tutor)
+        check(tutor.effortModel?.defaultEffortTitle == "Model default (High)" && pinned == "low",
+              "an explicit pin holds when the same model changes its recommendation")
+        tutor.chooseEffort(nil); try await catalogue([low])
+        check(try await ask(tutor) == nil && tutor.effortModel?.defaultEffortTitle == "Model default (Low)",
+              "Model default follows a later recommendation without sending an effort")
+        tutor.chooseEffort("high")
+        try await catalogue([model(["low","medium"], "medium")])
+        check(try await ask(tutor) == nil && AIReasoningChoice.saved == nil, "a level removed from the catalogue is forgotten")
+        tutor.chooseEffort("medium")
+        var other = model(["low", "medium"], "low")
+        other["id"] = "other-model"; other["model"] = "other-model"
+        try await catalogue([model(["low", "medium"], "medium", false), other])
+        check(tutor.effortModel?.id == "other-model" && AIReasoningChoice.saved == nil,
+              "a different provider default, even one supporting the old level, starts with its own recommendation")
+        try await catalogue([model(["low","high"], "unknown")])
+        check(tutor.effortModel?.defaultEffortTitle == "Model default", "a missing or unlisted recommendation is never invented")
+        try await catalogue([model(["", " high", "low", "low", "high\n"], "low")])
+        check(tutor.effortModel?.efforts.map(\.id) == ["low"], "blank, duplicate and malformed entries do not create extra choices")
+        try await catalogue([model(["low", "high"], "low", false)])
+        check(tutor.effortModel == nil, "without an isDefault model StatsDirect does not guess")
+        try await catalogue([low, ["id": "second", "isDefault": true]])
+        check(tutor.effortModel == nil, "two defaults cannot select an effort catalogue")
+        try await catalogue([["id": "fixture-model", "isDefault": true]])
+        check(tutor.effortModel?.efforts.isEmpty == true, "an older catalogue without effort metadata still supplies a valid model")
+        var unnamed = low
+        unnamed.removeValue(forKey: "model")
+        try await catalogue([unnamed])
+        check(tutor.effortModel?.efforts.isEmpty == true, "no override can be chosen when a model lacks a verifiable wire name")
+        try control([:]); _ = await tutor.refreshModels()
+        tutor.chooseModel(("fixture-small-id", "Fixture Small")); tutor.chooseEffort("high")
+        try control(["withdrawn": ["fixture-small"]])
+        do { _ = try await ask(tutor); check(false, "the withdrawn model was accepted") }
+        catch let failure as ChatGPTTutor.Failure {
+            check(failure.kind == .modelWithdrawn && AIReasoningChoice.saved == nil, "a withdrawn model loses its effort override")
+        }
+        try control([:]); _ = await tutor.refreshModels(); tutor.chooseEffort("high")
+        try control(["accountRead": "refused"]); try await tutor.refreshAccount()
+        check(AIReasoningChoice.saved == nil && tutor.signInEnded, "a revoked sign-in also removes the effort")
     }
 }

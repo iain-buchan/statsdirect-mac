@@ -592,6 +592,17 @@ final class ChatGPTTutor {
     private(set) var models: [AIModel]?
     /// model/list has been tried for this account (once before the first question when a choice is saved, to check it).
     private var modelListTried = false
+    /// AI Options and the first question can need the same catalogue concurrently.
+    private final class ModelRead {
+        var waiters: [CheckedContinuation<Bool, Never>] = []
+    }
+    private var modelRead: ModelRead?
+    private var effortChoice = AIReasoningChoice.saved {
+        didSet {
+            // With incomplete identity the recipient is temporary, so this choice lives only for this connection.
+            AIReasoningChoice.saved = effortChoice?.recipient == unidentifiedRecipient ? nil : effortChoice
+        }
+    }
     /// The connected account's allowance: `rateLimits` of account/rateLimits/read, with later updates merged. Nil until one
     /// of them has arrived for this account.
     private(set) var allowance: AIAllowance?
@@ -601,7 +612,11 @@ final class ChatGPTTutor {
     private var warnedWindows: Set<String> = []
     /// The model sent with one question, when one is chosen: a failure for it names it. Each question has its own, so
     /// that a second pane's question, refused while the first is still being answered, cannot change it.
-    private final class SentModel { var value: (id: String, name: String)?; var recipient: String? }
+    private final class SentModel {
+        var value: (id: String, name: String)?
+        var recipient: String?
+        var effort: AIReasoningChoice?
+    }
     /// Counts allowance reads, so that the answer to an older read is not applied after a newer one was asked for.
     private var allowanceReads = 0
     /// Sign Out has been chosen and has not finished: nothing more is read or sent for the account that is leaving. (Sign
@@ -916,6 +931,7 @@ final class ChatGPTTutor {
         } catch let failure as Failure where failure.refusedSignIn {
             // Signed out: the saved sign-in can no longer be used, so the panes offer sign-in, not Retry.
             connectionFailed = false; signInEnded = true
+            effortChoice = nil
             account = nil; retireUnidentifiedRecipient(); status = Self.signInEnded
             connectionStore.setCheckedSignIn(provider.id,false)
             if before != nil { recipientChanged() }
@@ -949,6 +965,7 @@ final class ChatGPTTutor {
             account = nil; retireUnidentifiedRecipient(); if loginID == nil { status = "Not connected" }
             connectionStore.setCheckedSignIn(provider.id,false)
         }
+        if let choice = effortChoice, choice.recipient != recipient { effortChoice = nil }
         if let before, before != recipient { recipientChanged() }
     }
     /// A connection without both ids ended, or what identifies it changed: the next one is a new recipient, so nothing that
@@ -1008,6 +1025,7 @@ final class ChatGPTTutor {
         }
         _ = try await request("account/logout")
         let before = recipient
+        effortChoice = nil
         forgetAccountFacts()
         account = nil; retireUnidentifiedRecipient(); connectionFailed = false; signInEnded = false
         connectionStore.setCheckedSignIn(provider.id,false); status = "Signed out of ChatGPT"
@@ -1112,7 +1130,10 @@ final class ChatGPTTutor {
                 throw Failure(message:AIConnectionText.allowanceUsedUp(provider,resets:read ? fullWindowReset() : nil),kind:.allowanceUsedUp)
             case .modelWithdrawn:
                 // Only a chosen model can be withdrawn; the provider's default failing so is told as any other failure.
-                guard let model else { throw Failure(message:Self.couldNotComplete) }
+                guard let model else {
+                    if let attempted = sent.effort, asked == recipient, attempted == effortChoice { effortChoice = nil; changed?() }
+                    throw Failure(message:Self.couldNotComplete)
+                }
                 try stillConnected()
                 // The user chose another model while the question was out: nothing is cleared.
                 guard AIModelPreference.chosen?.id == model.id else {
@@ -1120,6 +1141,7 @@ final class ChatGPTTutor {
                 }
                 // The choice goes back to the default, AI Options says so, and the list is read again when next needed.
                 AIModelPreference.chosen = nil
+                effortChoice = nil
                 modelNotice = AIConnectionText.modelWithdrawn(provider,model:model.name,sendAgain:false)
                 models = nil; modelListTried = false
                 changed?()
@@ -1148,14 +1170,16 @@ final class ChatGPTTutor {
         // The question goes only to the account the user was shown, never silently to another.
         if let expected, expected != recipient { throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:false),sent:false) }
         let bound = recipient
-        // A saved model is checked against the list once for each connection, before its first question. A list that cannot
-        // be read changes nothing: the choice is still sent.
-        if AIModelPreference.chosen != nil, models == nil, !modelListTried {
+        // An effort saved for the provider's default model needs the same validation as a named model. A failed read
+        // leaves the usual fallback for the model, but no effort can be applied without a verified catalogue.
+        if AIModelPreference.chosen != nil || effortChoice != nil, (models == nil && !modelListTried) || modelRead != nil {
             await refreshModels(); try Task.checkCancellation()
             if signingOut { throw leaving() }
             guard recipient == bound else { throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:false),sent:false) }
         }
         sent.value = AIModelPreference.chosen; sent.recipient = bound
+        sent.effort = verifiedEffort
+        let expectedModel = sent.effort == nil ? nil : effortModel?.slug
         var instructions = try String(contentsOf:resources.appendingPathComponent(purpose.instructionsFile),encoding:.utf8)
         if purpose == .worksheet { instructions += "\n\n" + (worksheetScope ?? .questionOnly).instructions }
         let workspace = storage.appendingPathComponent("Workspace").path
@@ -1194,7 +1218,15 @@ final class ChatGPTTutor {
                     guard self.recipient == bound else { self.stopReplyForAnotherRecipient(); return }
                     self.activeReply?.dispatched = true
                     do {
-                        let result = try await self.request("turn/start",["threadId":thread,"input":[["type":"text","text":prompt]],"environments":[],"sandboxPolicy":["type":"readOnly","networkAccess":false]])
+                        var turnParams: [String:Any] = ["threadId":thread,"input":[["type":"text","text":prompt]],"environments":[],"sandboxPolicy":["type":"readOnly","networkAccess":false]]
+                        // Keep the prepared question's choice. A later UI edit starts on the next question. Still
+                        // require the exact wire model and a valid catalogue entry when the turn goes out.
+                        if let choice = sent.effort, let expectedModel, response["model"] as? String == expectedModel,
+                           choice.recipient == bound, let model = self.models?.first(where: { $0.id == choice.modelID }),
+                           model.slug == expectedModel, model.offers(choice.effort) {
+                            turnParams["effort"] = choice.effort
+                        }
+                        let result = try await self.request("turn/start",turnParams)
                         let turn = (result["turn"] as? [String:Any])?["id"] as? String
                         if self.activeReply?.token == token { self.activeReply?.turn = turn }
                         else if let turn { _ = try? await self.request("turn/interrupt",["threadId":thread,"turnId":turn]) }
@@ -1221,7 +1253,31 @@ final class ChatGPTTutor {
     // The model choice and the allowance (the version after Windows 5.3.44; Windows' specification of 12 December 2026).
 
     private func forgetAccountFacts() {
-        models = nil; modelListTried = false; allowance = nil; modelNotice = nil
+        models = nil; modelListTried = false; modelRead = nil; allowance = nil; modelNotice = nil
+    }
+
+    /// The entry behind either an explicit choice or the unique provider default. Never guess from list order.
+    var effortModel: AIModel? {
+        guard let models else { return nil }
+        if let chosen = AIModelPreference.chosen { return models.first { $0.id == chosen.id } }
+        let defaults = models.filter(\.isDefault)
+        return defaults.count == 1 ? defaults.first : nil
+    }
+    private var verifiedEffort: AIReasoningChoice? {
+        guard let choice = effortChoice, choice.recipient == recipient, let model = effortModel,
+              choice.modelID == model.id, model.offers(choice.effort) else { return nil }
+        return choice
+    }
+    var selectedEffort: String? { verifiedEffort?.effort }
+    func chooseEffort(_ level: String?) {
+        guard let level else { effortChoice = nil; return }
+        guard let recipient, let model = effortModel, model.offers(level) else { return }
+        effortChoice = AIReasoningChoice(recipient: recipient, modelID: model.id, effort: level)
+    }
+    func chooseModel(_ choice: (id: String, name: String)?) {
+        AIModelPreference.chosen = choice
+        if effortChoice != nil, selectedEffort == nil { effortChoice = nil }
+        modelNotice = nil
     }
     /// model/list, following nextCursor. Called when AI Options opens or becomes connected while open, and once for each
     /// connection before the first question when a choice is saved. A read that fails, or a list that cannot be trusted
@@ -1230,20 +1286,29 @@ final class ChatGPTTutor {
     /// hidden models and the reserved model are left out; a repeated id is skipped; a row with no usable id, or an unusable
     /// model name, makes the list unknown, as do a cursor that repeats or is not text and more than 100 pages.
     @discardableResult func refreshModels() async -> Bool {
-        guard account != nil, !signingOut, !TutorPolicy.disabled else { return false }
-        let bound = recipient
+        guard let bound = recipient, !signingOut, !TutorPolicy.disabled else { return false }
+        if let active = modelRead { return await withCheckedContinuation { active.waiters.append($0) } }
+        let read = ModelRead()
+        modelRead = read
+        let result = await readModels(read, for: bound)
+        if modelRead === read { modelRead = nil }
+        for waiter in read.waiters { waiter.resume(returning: result) }
+        return result
+    }
+    private func readModels(_ read: ModelRead, for bound: String) async -> Bool {
         var listed: [AIModel] = [], cursor = "", cursors: Set<String> = [], seen: Set<String> = []
         func unknown() -> Bool {
-            if recipient == bound, models != nil { models = nil; changed?() }
+            if modelRead === read, recipient == bound, models != nil { models = nil; changed?() }
             return false
         }
         do {
             try await ensureStarted()
+            guard modelRead === read else { return false }
             modelListTried = true
             repeat {
-                guard !signingOut, recipient == bound, account != nil else { return false }
+                guard !signingOut, modelRead === read, recipient == bound else { return false }
                 let response = try await request("model/list",cursor.isEmpty ? [:] : ["cursor":cursor],timeout:10)
-                guard !signingOut, recipient == bound, account != nil else { return false }
+                guard !signingOut, modelRead === read, recipient == bound else { return false }
                 guard let rows = response["data"] as? [Any] else { return unknown() }
                 for row in rows {
                     let value = row as? [String:Any] ?? [:]
@@ -1252,10 +1317,15 @@ final class ChatGPTTutor {
                     if id == AIConnectionText.reservedModel || slug == AIConnectionText.reservedModel { continue }
                     guard AIConnectionText.usableModelName(id), AIConnectionText.usableModelName(slug,allowBlank:true) else { return unknown() }
                     guard seen.insert(id).inserted else { continue }
-                    listed.append(AIModel(id:id,slug:slug.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? id : slug,
+                    // Older entries without a wire name can still be chosen by id. Without a name there is no
+                    // model/list.model to match to thread/start.model, so don't offer an override for that entry.
+                    let hasSlug = !slug.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+                    listed.append(AIModel(id:id,slug:hasSlug ? slug : id,
                                           name:AIConnectionText.line(value["displayName"] as? String) ?? id,
                                           help:AIConnectionText.line(value["description"] as? String,maximum:2048) ?? "",
-                                          isDefault:value["isDefault"] as? Bool == true))
+                                          isDefault:value["isDefault"] as? Bool == true,
+                                          efforts:hasSlug ? AIReasoningEffort.options(value["supportedReasoningEfforts"]) : [],
+                                          recommendedEffort:value["defaultReasoningEffort"] as? String))
                 }
                 let next = response["nextCursor"]
                 guard next == nil || next is NSNull || next is String else { return unknown() }
@@ -1274,6 +1344,7 @@ final class ChatGPTTutor {
                 modelNotice = AIConnectionText.modelWithdrawn(provider,model:chosen.name,sendAgain:false)
             }
         }
+        if effortChoice != nil, selectedEffort == nil { effortChoice = nil }
         changed?()
         return true
     }
@@ -1362,6 +1433,8 @@ final class ChatGPTTutor {
         for waiter in toolWriteWaiters.values.flatMap({ $0 }) { waiter.resume() }
         toolWriteWaiters = [:]
         connectionFailed = failed
+        forgetAccountFacts()
+        if effortChoice?.recipient == unidentifiedRecipient { effortChoice = nil }
         loginID = nil; loginURL = nil; account = nil; status = message; changed?()
     }
 }

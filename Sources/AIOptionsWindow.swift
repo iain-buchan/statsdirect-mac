@@ -19,6 +19,11 @@ import Cocoa
     let modelPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let modelLoading = NSTextField(labelWithString: "Loading available models…")
     let modelNote = NSTextField(wrappingLabelWithString: "")
+    let advanced = NSButton(title: "Advanced", target: nil, action: nil)
+    let effortPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let advancedSlot = NSView()
+    private var effortRow = NSStackView()
+    private var expanded = false
     let allowance = NSTextField(wrappingLabelWithString: "")
     private var modelRow = NSStackView(), allowanceRow = NSStackView()
     /// One opening checks the saved sign-in first, then reads the confirmed account's two rows.
@@ -106,6 +111,29 @@ import Cocoa
         modelRow.heightAnchor.constraint(greaterThanOrEqualToConstant: modelPopup.intrinsicContentSize.height).isActive = true
         modelNote.identifier = NSUserInterfaceItemIdentifier("ai-options-model-note")
         modelNote.textColor = .secondaryLabelColor
+        advanced.identifier = NSUserInterfaceItemIdentifier("ai-options-advanced")
+        advanced.target = self; advanced.action = #selector(toggleAdvanced)
+        advanced.isBordered = false
+        advanced.imagePosition = .imageLeading
+        advanced.setAccessibilityRole(.disclosureTriangle)
+        advanced.setAccessibilityLabel("Advanced")
+        advanced.setAccessibilityHelp("Show or hide the reasoning effort for this model.")
+        // Keep the allowance in place as the model list arrives. The disclosure itself stays hidden until
+        // the provider has returned at least two choices for this model.
+        advanced.translatesAutoresizingMaskIntoConstraints = false
+        advancedSlot.addSubview(advanced)
+        NSLayoutConstraint.activate([
+            advanced.leadingAnchor.constraint(equalTo: advancedSlot.leadingAnchor),
+            advanced.trailingAnchor.constraint(equalTo: advancedSlot.trailingAnchor),
+            advanced.topAnchor.constraint(equalTo: advancedSlot.topAnchor),
+            advanced.bottomAnchor.constraint(equalTo: advancedSlot.bottomAnchor)
+        ])
+        let effortLabel = NSTextField(labelWithString: "Reasoning effort:")
+        effortPopup.identifier = NSUserInterfaceItemIdentifier("ai-options-effort")
+        effortPopup.setAccessibilityLabel("Reasoning effort")
+        effortPopup.target = self; effortPopup.action = #selector(effortChanged)
+        effortRow = NSStackView(views: [effortLabel, effortPopup])
+        effortRow.spacing = 8
         let allowanceLabel = NSTextField(labelWithString: "Allowance:")
         allowanceLabel.identifier = NSUserInterfaceItemIdentifier("ai-options-allowance-label")
         allowance.identifier = NSUserInterfaceItemIdentifier("ai-options-allowance")
@@ -124,7 +152,8 @@ import Cocoa
         let bottom = NSStackView(views: [NSView(), done])
         bottom.distribution = .fill
 
-        let stack = NSStackView(views: [headingRow, providerRow, status, detail, modelRow, modelNote, allowanceRow, actions, message] + notes + [bottom])
+        let stack = NSStackView(views: [headingRow, providerRow, status, detail, modelRow, modelNote, advancedSlot, effortRow,
+                                       allowanceRow, actions, message] + notes + [bottom])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -146,6 +175,8 @@ import Cocoa
         allowanceRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
         modelRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
         modelPopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        effortRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
+        effortPopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for field in [status, detail, modelNote, allowance, message] + notes { field.setContentCompressionResistancePriority(.required, for: .vertical) }
     }
 
@@ -283,6 +314,7 @@ import Cocoa
         allowance.setAccessibilityValue(allowance.stringValue)
         modelNote.stringValue = connected ? tutor.modelNotice ?? "" : ""
         modelNote.isHidden = modelNote.stringValue.isEmpty
+        refreshEffort(connected: connected, loading: loadingModels)
         guard connected, !loadingModels else { return }
         let provider = snapshot.provider, chosen = AIModelPreference.chosen, listed = tutor.models
         // Items go into the menu themselves: NSPopUpButton's addItem(withTitle:) drops an earlier item of the same title,
@@ -334,9 +366,47 @@ import Cocoa
     @objc private func modelChanged() {
         guard modelPopup.isEnabled else { return }
         if let id = modelPopup.selectedItem?.representedObject as? String, let title = modelPopup.selectedItem?.title {
-            AIModelPreference.chosen = (id, title)
-        } else { AIModelPreference.chosen = nil }
-        tutor.modelNotice = nil
+            tutor.chooseModel((id, title))
+        } else { tutor.chooseModel(nil) }
+        refresh()
+    }
+
+    private func refreshEffort(connected: Bool, loading: Bool) {
+        let model = connected && !loading ? tutor.effortModel : nil
+        let available = (model?.efforts.count ?? 0) > 1
+        if !available { expanded = false }
+        advancedSlot.isHidden = !available && !loading
+        advanced.isHidden = !available
+        advanced.isEnabled = available
+        advanced.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+        advanced.setAccessibilityExpanded(expanded)
+        effortRow.isHidden = !expanded
+        effortPopup.isEnabled = expanded
+        effortPopup.removeAllItems()
+        guard expanded, let model else { return }
+        let selected = tutor.selectedEffort
+        effortPopup.addItem(withTitle: model.defaultEffortTitle)
+        effortPopup.lastItem?.toolTip = "Follow the model’s recommended reasoning effort, even if it changes."
+        for option in model.efforts {
+            let item = NSMenuItem(title: option.title, action: nil, keyEquivalent: "")
+            item.representedObject = option.id
+            item.toolTip = option.help
+            effortPopup.menu?.addItem(item)
+            if option.id == selected { effortPopup.select(item) }
+        }
+        effortPopup.toolTip = effortPopup.selectedItem?.toolTip
+        effortPopup.setAccessibilityHelp(effortPopup.toolTip)
+    }
+
+    @objc private func toggleAdvanced() {
+        guard advanced.isEnabled else { return }
+        expanded.toggle()
+        refresh()
+    }
+
+    @objc private func effortChanged() {
+        guard effortPopup.isEnabled, reads?.recipient == tutor.recipient else { return }
+        tutor.chooseEffort(effortPopup.selectedItem?.representedObject as? String)
         refresh()
     }
 
@@ -442,6 +512,7 @@ import Cocoa
     }
 
     func windowWillClose(_ notification: Notification) {
+        expanded = false
         showProgress("")
         message.stringValue = ""; tutor.modelNotice = nil
     }

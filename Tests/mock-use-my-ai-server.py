@@ -50,6 +50,12 @@ MODELS = [
     {'id': 'fixture-hidden', 'model': 'fixture-hidden', 'displayName': 'Fixture Hidden', 'description': '', 'hidden': True, 'isDefault': False},
     {'id': 'fixture-mini', 'model': 'fixture-mini', 'displayName': 'Fixture Mini', 'description': '', 'hidden': False, 'isDefault': False},
 ]
+# Different recommendations, a default model with a full range, and a model with no meaningful choice.
+def efforts(*levels):
+    return [{'reasoningEffort': level, 'description': f'Fixture {level} effort.'} for level in levels]
+MODELS[0].update(defaultReasoningEffort='medium', supportedReasoningEfforts=efforts('low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'))
+MODELS[1].update(defaultReasoningEffort='low', supportedReasoningEfforts=efforts('low', 'high'))
+MODELS[3].update(defaultReasoningEffort='low', supportedReasoningEfforts=efforts('low', 'ultra', 'persistent'))
 FAILURES = {'FAIL_USAGE': 'usageLimitExceeded', 'FAIL_RATE': 'rateLimitExceeded', 'FAIL_OVERLOAD': 'serverOverloaded', 'FAIL_MODEL': 'modelNotFound',
             'FAIL_CAPACITY': 'policyCapacityUnavailable', 'FAIL_ATTEMPTS_429': {'responseTooManyFailedAttempts': {'httpStatusCode': 429}},
             'FAIL_ATTEMPTS_500': {'responseTooManyFailedAttempts': {'httpStatusCode': 500}}, 'FAIL_WORDS': 'none'}
@@ -188,6 +194,7 @@ for line in sys.stdin:
                 sys.stdout.flush()
             continue
     elif method == 'thread/start':
+        assert 'effort' not in params and 'reasoningEffort' not in params
         sequence += 1; result = {'thread': {'id': 'thread-%d' % sequence}, 'model': control().get('threadModel', params.get('model') or 'fixture-model')}
         thread_models[result['thread']['id']] = params.get('model')
         switch = control().get('threadStartSwitchTo')
@@ -200,6 +207,7 @@ for line in sys.stdin:
             continue
     elif method == 'turn/start':
         assert signed_in() is not None
+        assert 'reasoningEffort' not in params and ('effort' not in params or isinstance(params['effort'], str))
         thread = params['threadId']; turn = 'turn-' + thread
         send({'id': request['id'], 'result': {'turn': {'id': turn, 'status': 'inProgress'}}})
         question = latest_question(params)

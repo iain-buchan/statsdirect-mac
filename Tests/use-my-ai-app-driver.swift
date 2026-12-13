@@ -142,7 +142,9 @@ enum SimulatedKeyboardNavigation {
 
         // 2. Sign in from AI Options: the sign-in page opens once, and finishing sign-in sends nothing.
         NSApp.sendAction(optionsAction, to: options.target, from: options)
-        try await wait("AI Options did not reopen") { v.aiOptions.window.isVisible && !v.chatGPTTutor.isCheckingAccount }
+        try await wait("AI Options did not reopen") {
+            v.aiOptions.window.isVisible && v.aiOptions.primary.title == "Sign in to ChatGPT…" && v.aiOptions.primary.isEnabled
+        }
         v.aiOptions.primary.performClick(nil)
         try await wait("sign-in did not finish") { v.chatGPTTutor.account != nil && !v.openingTutorConnection }
         try check(browser.count == 1 && browser.first?.host == "auth.openai.com" && calls("turn/start") == 0 && calls("thread/start") == 0,
@@ -236,7 +238,9 @@ enum SimulatedKeyboardNavigation {
             guard sent().count == signOutCount + 1 else { return false }; return (await pageText()).contains("EARLY_PART")
         }
         v.openAIOptions()
-        try await wait("AI Options did not offer Sign Out during Learning's reply") { v.aiOptions.window.isVisible && v.aiOptions.secondary.title == "Sign Out" }
+        try await wait("AI Options did not offer Sign Out during Learning's reply") {
+            v.aiOptions.window.isVisible && v.aiOptions.secondary.title == "Sign Out" && !v.aiOptions.secondary.isHidden && v.aiOptions.secondary.isEnabled
+        }
         v.aiOptions.secondary.performClick(nil)
         try await wait("Sign Out during Learning's reply did not finish") { v.chatGPTTutor.snapshot().state == .signedOut && learning.learningTask == nil }
         v.aiOptions.window.performClose(nil)
@@ -393,7 +397,9 @@ enum SimulatedKeyboardNavigation {
         ai.input.string = "DRAFT_KEPT_ACROSS_THE_SWITCH"
         try write(["loginAs": "a2"], "control.json")
         ai.connection.performClick(nil)
-        try await wait("the provider's name did not open AI Options") { v.aiOptions.window.isVisible && !v.chatGPTTutor.isCheckingAccount }
+        try await wait("the provider's name did not open AI Options") {
+            v.aiOptions.window.isVisible && v.aiOptions.primary.title == "Switch Account…" && v.aiOptions.primary.isEnabled
+        }
         v.aiOptions.primary.performClick(nil)
         try await wait("Switch Account… did not ask first") { v.aiOptions.window.attachedSheet != nil }
         if let sheet = v.aiOptions.window.attachedSheet { v.aiOptions.window.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
@@ -548,7 +554,9 @@ enum SimulatedKeyboardNavigation {
         }
         // Signing out ends its automatic sharing too, and the same account signing in again does not bring it back.
         v.openAIOptions()
-        try await wait("AI Options did not offer Sign Out") { v.aiOptions.window.isVisible && v.aiOptions.secondary.title == "Sign Out" }
+        try await wait("AI Options did not offer Sign Out") {
+            v.aiOptions.window.isVisible && v.aiOptions.secondary.title == "Sign Out" && !v.aiOptions.secondary.isHidden && v.aiOptions.secondary.isEnabled
+        }
         v.aiOptions.secondary.performClick(nil)
         try await wait("Sign Out did not finish") { v.chatGPTTutor.snapshot().state == .signedOut }
         v.aiOptions.window.performClose(nil)
@@ -665,7 +673,8 @@ enum SimulatedKeyboardNavigation {
         let policyOptions = v.aiOptions
         try check(policyOptions.status.stringValue == "Not connected" && policyOptions.detail.stringValue == AIConnectionText.disabledHelp
                   && policyOptions.paragraphs.count == 3 && policyOptions.paragraphs.allSatisfy { $0.isHidden } && policyOptions.primary.isHidden
-                  && policyOptions.secondary.isHidden && policyOptions.message.isHidden && policyOptions.done.title == "Close" && !policyOptions.providerPopup.isEnabled,
+                  && policyOptions.secondary.isHidden && policyOptions.message.isHidden && policyOptions.done.title == "Close" && !policyOptions.providerPopup.isEnabled
+                  && policyOptions.progress.isHidden,
                   "AI Options, as on Windows: the provider, Not connected, the restriction and Close, with no paragraphs on sharing")
         policyOptions.window.performClose(nil)
         UserDefaults.standard.set(false, forKey: "DisableOnlineTutor")

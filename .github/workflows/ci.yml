@@ -129,6 +129,8 @@ jobs:
         run: bash Scripts/test-office-svg.sh
       - name: Chart PNG export cancellation and cleanup
         run: bash Scripts/test-r-chart-export-lifetime.sh
+      - name: Chart PNG export rendering
+        run: bash Scripts/test-r-chart-export-render.sh
       - name: Unified document toolbars
         run: Scripts/test-unified-toolbar.sh
       - name: Legacy R pane integration and output
@@ -165,6 +167,10 @@ jobs:
           Scripts/test-script-ai.sh
           Scripts/test-report-ai.sh
           Scripts/test-worksheet-ai.sh
+      - name: Use my AI, the model choice and the allowance
+        run: Scripts/test-use-my-ai.sh "$PWD/StatsDirect.app"
+      - name: Learning reads of approved documents
+        run: bash Scripts/test-learning-workspace.sh "$PWD/StatsDirect.app"
       - name: Conversation R replay and Learning recovery
         run: |
           RSCRIPT="$(command -v Rscript)" bash Scripts/test-conversation-r.sh

@@ -1254,6 +1254,67 @@ import WebKit
         try check(try await evaluate(doc, "(() => { const add = document.getElementById('add-output-to-report'); return !add.disabled && add.getAttribute('aria-busy') === 'false'; })()") as? Bool == true,
                   "a declined request leaves Add output to report available")
 
+        // Windows holds its report editor's reply to see the toolbar while the report has not yet taken the output.
+        // Here the report takes the output when its conversion returns, so that is what is held.
+        final class HeldConversion { var count = 0; var release: CheckedContinuation<Void, Never>? }
+        let held = HeldConversion()
+        ReportImporter.holdForTesting = { held.count += 1; await withCheckedContinuation { held.release = $0 } }
+        func reportControls(dimmed: Bool) async throws -> Bool {
+            try await evaluate(doc, """
+                (() => {
+                  const add = document.getElementById('add-output-to-report'), picker = document.getElementById('report-run');
+                  return add.disabled === \(dimmed) && picker.disabled === \(dimmed) && add.getAttribute('aria-busy') === '\(dimmed)';
+                })()
+                """) as? Bool == true
+        }
+        _ = try await evaluate(doc, "document.getElementById('add-output-to-report').click(); true")
+        do {
+            defer { ReportImporter.holdForTesting = nil; held.release?.resume(); held.release = nil }
+            try await wait("the addition reaches the report and is held there") { held.release != nil }
+            let dimmedWhileHeld = try await reportControls(dimmed: true)
+            try check(dimmedWhileHeld && destination.reportEntries?.count == 2,
+                      "Add output to report and the run picker stay dimmed while the report has not yet taken the output")
+            try await post(doc, "addOutputToReport", fields: ["commandId": realID])
+            try await Task.sleep(nanoseconds: 200_000_000)
+            let dimmedAfterSecond = try await reportControls(dimmed: true)
+            try check(held.count == 1 && dimmedAfterSecond && destination.reportEntries?.count == 2,
+                      "a second request during a held addition starts nothing and does not end the wait")
+            let heldTimeOrigin = try await evaluate(doc, "performance.timeOrigin") as? Double ?? 0
+            pane.load()
+            try await wait("the R console renderer is replaced during the held addition") {
+                let time = try? await evaluate(doc, "performance.timeOrigin") as? Double
+                return !doc.web.isLoading && (time ?? 0) > heldTimeOrigin
+            }
+            try await ready(doc)
+            try await wait("a console reloaded during the addition lists its runs again") {
+                try await evaluate(doc, "document.getElementById('report-run').options.length === 2") as? Bool == true
+            }
+            let dimmedAfterReload = try await reportControls(dimmed: true)
+            try check(held.count == 1 && dimmedAfterReload && destination.reportEntries?.count == 2,
+                      "a console reloaded during a held addition comes back dimmed, with nothing added")
+        }
+        try await wait("the held output reaches the report once it is released") { destination.reportEntries?.count == 3 }
+        try await wait("Add output to report returns after the held addition") { try await reportControls(dimmed: false) }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        try check(held.count == 1 && destination.reportEntries?.count == 3 && other.reportEntries?.isEmpty == true,
+                  "a held addition adds its output exactly once")
+
+        // An addition the console cannot supply must also bring the controls back, with nothing added.
+        try await makeConsoleVisible(viewer, doc)
+        let refusalArmed = try await evaluate(doc, """
+            (() => {
+              const api = window.StatsDirectRConsole, real = api.reportOutput;
+              api.reportOutput = () => { api.reportOutput = real; return {entries: []}; };
+              document.getElementById('add-output-to-report').click();
+              return api.reportOutput !== real || document.getElementById('add-output-to-report').disabled;
+            })()
+            """) as? Bool == true
+        try check(refusalArmed, "the console is asked for output it will not supply")
+        try await wait("a refused addition says why") { viewer.status.stringValue == "The chosen R run has no output left in the console." }
+        try await wait("Add output to report returns after a refused addition") { try await reportControls(dimmed: false) }
+        try check(destination.reportEntries?.count == 3 && viewer.active === doc,
+                  "a refused addition leaves the report as it was and the console in front")
+
         _ = try await evaluate(doc, "StatsDirectRConsole.clearOutput(); true")
         try await wait("report-run choices clear with the old transcript") {
             try await evaluate(doc, "document.getElementById('add-output-to-report').disabled && document.getElementById('report-run').options.length === 0") as? Bool == true
@@ -1276,7 +1337,7 @@ import WebKit
         try await waitForChoices(5, 4)
         let displayed = try await evaluate(doc, "[...document.querySelectorAll('pre.output-entry')].map(node => node.textContent).join('')") as? String
         try check(displayed == expectedEarlier + nextOutput, "the next real R command keeps the earlier visible output tail and adds its own result")
-        try await exportRun(1, entryCount: 3)
+        try await exportRun(1, entryCount: 4)
         let reported = try await evaluate(destination, "[...document.querySelectorAll('.report-entry:last-of-type pre')].map(node => node.textContent).join('')") as? String
         let hasOmissionNotice = try await lastReportMatches("report.textContent.includes('Some output or charts from this run are unavailable in the console.')")
         try check(reported == expectedEarlier && hasOmissionNotice,
@@ -1303,7 +1364,7 @@ import WebKit
         try await wait("the interrupted run is the only export choice") {
             try await evaluate(doc, "document.getElementById('report-run').options.length === 1 && !document.getElementById('add-output-to-report').disabled") as? Bool == true
         }
-        try await exportRun(entryCount: 4)
+        try await exportRun(entryCount: 5)
         try check(try await lastReportMatches("""
                   report.textContent.includes('AFTER_RUN_CLEAR') && !report.textContent.includes('BEFORE_RUN_CLEAR')
                   && report.textContent.includes('This R run was interrupted.')

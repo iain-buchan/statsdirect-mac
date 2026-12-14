@@ -9,7 +9,8 @@ import {analysisMetadata, checkColumnData, columnValues} from './analysis-source
 import {worksheetRows} from './operation-data.mjs';
 import {decodeSnapshot, encodeSnapshot} from './snapshot.mjs';
 import {trimSpace} from './worksheet-r.mjs';
-import {analysisNumber, measurementColumns, measurementTransfer} from './measurement-columns.mjs';
+import {analysisNumber, measurementColumns, measurementTransfer, pairedDifferencePlot} from './measurement-columns.mjs';
+import {pairedDifferenceLayout} from '../Learn/paired-difference-plot.mjs';
 
 // The Windows texts (frmSpreadsheetGear.MeasurementDiagnostics.cs), the analysis's (operation-data.mjs worksheetInputFrom)
 // and the Mac card's for a cell the analysis refuses.
@@ -445,4 +446,74 @@ test('two whole columns of 1,048,576 rows are read a stored chunk at a time', as
   assert.ok(decodeSnapshot(posted).sheets[0].columns[0].nums.every((d, i) => d === a[i] - b[i]));
   assert.ok(pairedTime < 5000 && independentTime < 5000, `paired ${pairedTime.toFixed(0)} ms, independent ${independentTime.toFixed(0)} ms`);
   console.log(`scale: 2 × ${n} rows read in ${pairedTime.toFixed(0)} ms (paired) and ${independentTime.toFixed(0)} ms (independent); snapshot ${posted.length} bytes`);
+});
+
+// The paired card's plot (Windows 5.3.43, SelectedPairedDifferencePlot). PEFR is the public Example workbook's
+// Parametric sheet (Content/Examples/test.xlsx), whose differences R gives as 12, 41, 108, 76, 76, -2, 63, 72, 59.
+const PEFR = [[490, 478], [397, 356], [512, 404], [401, 325], [470, 394], [415, 417], [431, 368], [429, 357], [420, 361]];
+const pefrBook = (pairs = PEFR) => book([
+  {col: 0, row: 0, text: 'PEFR Before', kind: 'text'}, {col: 1, row: 0, text: 'PEFR After', kind: 'text'},
+  ...numbers(0, 1, pairs.map(p => p[0])), ...numbers(1, 1, pairs.map(p => p[1]))], {headerRow: true});
+
+test('the plot: the differences of the selection the card reads, named by the column names, with the click fingerprint', () => {
+  const w = pefrBook();
+  const five = rect(0, 1, 2, 5), nine = rect(0, 1, 2, 9);
+  assert.deepEqual(pairedDifferencePlot(w, 0, five), {fingerprint: selectionFingerprint(w, 0, five),
+    plot: {first: 'PEFR Before', second: 'PEFR After', count: 5, min: 12, max: 108, values: [12, 41, 108, 76, 76]}});
+  const all = pairedDifferencePlot(w, 0, nine);
+  assert.deepEqual(all.plot.values, [12, 41, 108, 76, 76, -2, 63, 72, 59]);
+  assert.deepEqual([all.plot.count, all.plot.min, all.plot.max], [9, -2, 108]);
+  assert.equal(all.fingerprint, measurementColumns(w, 0, nine, 'paired').fingerprint);
+  // What the card counted is what is plotted: a missing value drops its pair from both.
+  const gap = pefrBook([[490, 478], [397, '*'], [512, 404]]);
+  const read = measurementColumns(gap, 0, rect(0, 1, 2, 3), 'paired'), plot = pairedDifferencePlot(gap, 0, rect(0, 1, 2, 3)).plot;
+  assert.deepEqual([plot.count, plot.values], [read.pairs, Array.from(read.differences)]);
+  // Plain values only, as callAsyncJavaScript returns them.
+  assert.deepEqual(JSON.parse(JSON.stringify(all)), all);
+  // Windows' page lays the reading out: the tie at 76 is stacked, and zero is marked beside the axis's end.
+  const layout = pairedDifferenceLayout(all.plot);
+  assert.equal(layout.lanes, 2);
+  assert.equal(layout.zero.top, true);
+});
+
+test('the plot names a column by its letter without column names, and adds the letters to two columns of one name', () => {
+  const plain = book([...numbers(0, 0, [3, 5]), ...numbers(1, 0, [1, 1])]);
+  assert.deepEqual(pairedDifferencePlot(plain, 0, rect(0, 0, 2, 2)).plot, {first: 'A', second: 'B', count: 2, min: 2, max: 4, values: [2, 4]});
+  const same = book([{col: 2, row: 0, text: ' Score ', kind: 'text'}, {col: 3, row: 0, text: 'score', kind: 'text'},
+    ...numbers(2, 1, [3, 5]), ...numbers(3, 1, [1, 1])], {headerRow: true});
+  const plot = pairedDifferencePlot(same, 0, columns([2, 4])).plot;
+  assert.deepEqual([plot.first, plot.second], ['Score (C)', 'score (D)']);
+  const blank = book([{col: 1, row: 0, text: 'After', kind: 'text'}, ...numbers(0, 1, [3, 5]), ...numbers(1, 1, [1, 1])], {headerRow: true});
+  assert.deepEqual([pairedDifferencePlot(blank, 0, rect(0, 1, 2, 2)).plot.first, pairedDifferencePlot(blank, 0, rect(0, 1, 2, 2)).plot.second], ['A', 'After']);
+});
+
+test('the plot refuses what the card refuses, in its words, and a selection with no complete pair in Windows\' words', () => {
+  const w = pefrBook();
+  const wide = rect(0, 1, 3, 5);
+  assert.deepEqual(pairedDifferencePlot(w, 0, wide), {fingerprint: selectionFingerprint(w, 0, wide), error: PAIRED_SELECTION});
+  const text = pefrBook([[490, 478], ['high', 356]]);
+  assert.equal(pairedDifferencePlot(text, 0, rect(0, 1, 2, 2)).error, notNumeric('A3', 'high'));
+  const none = pefrBook([[490, '*'], ['*', 356]]);
+  assert.equal(pairedDifferencePlot(none, 0, rect(0, 1, 2, 2)).error, 'Select at least one complete pair to plot.');
+  assert.equal(pairedDifferencePlot(none, 0, rect(0, 1, 2, 2)).plot, undefined);
+});
+
+test('above 100 pairs the plot sends the counts of 16 equal bins, as Windows bins them, and no values', () => {
+  // 101 differences 0..100: Windows' (int)(fraction * 16), clamped, puts the largest in the last bin.
+  const many = Array.from({length: 101}, (_, i) => [i, 0]);
+  const plot = pairedDifferencePlot(pefrBook(many), 0, rect(0, 1, 2, 101)).plot;
+  assert.equal(plot.values, undefined);
+  const expected = new Array(16).fill(0);
+  for (let d = 0; d <= 100; d++) expected[Math.min(Math.trunc(d / 100 * 16), 15)]++;
+  assert.deepEqual([plot.count, plot.min, plot.max, plot.bins], [101, 0, 100, expected]);
+  assert.equal(plot.bins.reduce((a, b) => a + b, 0), 101);
+  // Exactly 100 pairs still go as values; 101 equal differences are one bin.
+  assert.equal(pairedDifferencePlot(pefrBook(many.slice(0, 100)), 0, rect(0, 1, 2, 100)).plot.values.length, 100);
+  const equal = pairedDifferencePlot(pefrBook(Array.from({length: 101}, () => [7, 4])), 0, rect(0, 1, 2, 101)).plot;
+  assert.deepEqual([equal.min, equal.max, equal.bins], [3, 3, [101]]);
+  // A span beyond the largest double stays finite by halving first, and both extremes are kept.
+  const far = Array.from({length: 101}, (_, i) => i === 0 ? [-6e307, 6e307] : i === 1 ? [6e307, -6e307] : [1, 1]);
+  const wide = pairedDifferencePlot(pefrBook(far), 0, rect(0, 1, 2, 101)).plot;
+  assert.deepEqual([wide.bins[0], wide.bins[8], wide.bins[15], wide.bins.reduce((a, b) => a + b, 0)], [1, 99, 1, 101]);
+  assert.deepEqual(pairedDifferenceLayout(wide).bins, wide.bins);
 });

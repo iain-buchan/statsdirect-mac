@@ -228,6 +228,9 @@ struct WorksheetAIDistribution {
         let suggestedBranch: String?
         let recommendation: String?
         let equalSampleCount: Int?
+        /// The counts the card read: the complete pairs of a paired card, the two group sizes of an independent one. Nil unread.
+        let pairCount: Int?
+        let groupSizes: (first: Int, second: Int)?
         let normality: String?
         /// Each branch's operation and Windows' advice for it; the feedback for a branch of the other size.
         let methods: [String: String]
@@ -245,6 +248,7 @@ struct WorksheetAIDistribution {
             let values = reply["values"] as? [String: Any]
             suggestedBranch = reply["suggestedBranch"] as? String
             if kind == .paired, let values, let count = values["count"] as? Int {
+                pairCount = count
                 recommendation = Self.pairedVerdict(values, count: count, large: large == true)
                 if count >= 3, values["hasVariation"] as? Bool == true, large == false, values["w"] as? Double == nil,
                    let summary = lines.first {
@@ -253,10 +257,13 @@ struct WorksheetAIDistribution {
                         with: "Shapiro–Wilk could not be calculated for these differences.")
                 }
             } else {
+                pairCount = nil
                 recommendation = nil
             }
             diagnostics = lines
             let first = values?["first"] as? [String: Any], second = values?["second"] as? [String: Any]
+            if kind == .independent, let a = first?["count"] as? Int, let b = second?["count"] as? Int { groupSizes = (a, b) }
+            else { groupSizes = nil }
             if let count = first?["count"] as? Int, count > 0, count == second?["count"] as? Int {
                 equalSampleCount = count
             } else {
@@ -299,10 +306,58 @@ struct WorksheetAIDistribution {
         }
     }
 
+    /// The paired card's plot of the differences (Windows 5.3.43): the grid's reading of the card's own selection
+    /// (Grid/measurement-columns.mjs pairedDifferencePlot), which the conversation page draws on the card with Windows'
+    /// module (Learn/paired-difference-plot.mjs). Up to 100 differences in row order, or the counts of 16 equal bins
+    /// above that. It goes to the card and no further.
+    struct Plot {
+        let first: String, second: String
+        let count: Int
+        let min: Double, max: Double
+        let values: [Double]?
+        let bins: [Int]?
+
+        init?(_ reply: [String: Any]) {
+            guard let first = reply["first"] as? String, let second = reply["second"] as? String,
+                  let count = reply["count"] as? Int, count > 0, let min = reply["min"] as? Double, let max = reply["max"] as? Double,
+                  min.isFinite, max.isFinite, min <= max else { return nil }
+            let values = (reply["values"] as? [Double]).flatMap { $0.count == count && $0.allSatisfy(\.isFinite) ? $0 : nil }
+            let bins = (reply["bins"] as? [Int]).flatMap { !$0.isEmpty && $0.allSatisfy { $0 >= 0 } && $0.reduce(0, +) == count ? $0 : nil }
+            guard (values == nil) != (bins == nil) else { return nil }
+            self.first = first; self.second = second; self.count = count; self.min = min; self.max = max
+            self.values = values; self.bins = bins
+        }
+
+        /// What the page's pairedDifferencePlot takes.
+        var payload: [String: Any] {
+            var plot: [String: Any] = ["first": first, "second": second, "count": count, "min": min, "max": max]
+            if let values { plot["values"] = values }
+            if let bins { plot["bins"] = bins }
+            return plot
+        }
+
+        /// The plot in words, as the page describes it to assistive technology: shown by the pane's own controls when the
+        /// conversation page cannot be displayed.
+        var summary: String {
+            func text(_ value: Double) -> String { value.formatted(.number.precision(.significantDigits(1...6))) }
+            let pairs: String = count == 1 ? "pair" : "pairs"
+            let caption: String = "\(first) − \(second) · \(count) complete \(pairs)"
+            if let values {
+                let listed: String = values.sorted().map(text).joined(separator: ", ")
+                return caption + "\nPaired differences, in ascending order: " + listed + "."
+            }
+            let counts: String = (bins ?? []).map(String.init).joined(separator: ", ")
+            let range: String = "Histogram from " + text(min) + " to " + text(max)
+            return caption + "\n" + range + ". Counts from left to right: " + counts + "."
+        }
+    }
+
     let kind: Kind
     var check: Check?
     var feedback: String?
     var confirmedIndependent: Bool
+    /// The plot while the paired card shows it. A new reading of the selection starts without one.
+    var plot: Plot?
 
     init(kind: Kind, check: Check? = nil, confirmedIndependent: Bool = false) {
         self.kind = kind
@@ -348,10 +403,16 @@ struct WorksheetAIDistribution {
         return lines
     }
 
+    /// Windows' canPlot (5.3.43): a paired card that has counted at least one complete pair can plot their differences.
+    var canPlot: Bool { kind == .paired && (check?.pairCount ?? 0) > 0 }
+
+    /// As on Windows since 5.3.43, a paired card that can plot offers the plot itself in place of the advice to look at one,
+    /// and a paired card that counted no pairs says nothing about plots.
     var plotAdvice: String? {
         guard let check, pairingQuestion == nil else { return nil }
+        if kind == .paired, canPlot || !check.diagnostics.isEmpty { return nil }
         if check.diagnostics.isEmpty { return "Look at plots of the data before you choose." }
-        return kind == .paired ? "Also look at a plot of the differences." : "Also look at plots of the data."
+        return "Also look at plots of the data."
     }
 
     /// Offer only choices that fit the counts. Non-normal inference remains available for large samples.
@@ -361,6 +422,8 @@ struct WorksheetAIDistribution {
         if pairingQuestion != nil { return [("check", "Yes, independent groups"), ("paired", "No, they are paired")] }
         let paired = kind == .paired
         var buttons: [(choice: String, title: String)] = []
+        // Windows draws the plot's button first, and renames it while the plot is shown.
+        if canPlot { buttons.append(("plot", plot == nil ? "Plot paired differences" : "Hide paired differences")) }
         if check.canCheck { buttons.append(("check", paired ? "Check selected pairs" : "Check two sample columns")) }
         if check.largeSample != false { buttons.append(("large", "Large sample (n > 100)")) }
         if check.largeSample != true {
@@ -374,6 +437,29 @@ struct WorksheetAIDistribution {
     }
 
     static let branches = ["large", "normal", "non-normal"]
+
+    /// The record the conversation keeps after Continue to analysis (Windows DecisionRecord, ScriptAIPane.WorksheetAnalysis.cs,
+    /// 5.3.43): the method, the worksheet and the selection at Continue and, after a sample card, its counts and the reason
+    /// for the branch. As on Windows, the card's own verdict leads the reason when the branch is the suggested one or the
+    /// card suggested none. `card` and `branch`: the sample card the method was chosen on, when there was one.
+    static func decisionRecord(method: String, worksheet: String, selection: String,
+                               card: WorksheetAIDistribution?, branch: String?) -> [String: String] {
+        var place = worksheet + " · " + selection.replacingOccurrences(of: "$", with: "")
+        var reason = branch.flatMap { card?.check?.advice[$0] }
+        if let card, let check = card.check {
+            if card.kind == .paired, let pairs = check.pairCount {
+                place += pairs == 1 ? " · 1 complete pair" : " · \(pairs) complete pairs"
+                if let verdict = check.recommendation, check.suggestedBranch == branch || check.suggestedBranch == nil {
+                    reason = verdict + (reason.map { " " + $0 } ?? "")
+                }
+            } else if card.kind == .independent, let sizes = check.groupSizes {
+                place += " · Group sizes \(sizes.first) and \(sizes.second)"
+            }
+        }
+        var record = ["method": method, "selection": place]
+        if let reason, !reason.isEmpty { record["reason"] = reason }
+        return record
+    }
 }
 
 /// A button that can wrap its title to the width it is given instead of widening the pane, as the buttons of Windows' page
@@ -416,6 +502,14 @@ final class WorksheetAIWrappingCheckbox: WorksheetAIWrappingButton {}
 final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
     var token = ""
     var choice = ""
+    /// Set on the paired card's plot button: whether its plot is shown.
+    var expanded: Bool?
+}
+
+/// The paired card's plot among the pane's own controls: its description in words, which the conversation page replaces
+/// with the drawing (inlineActions).
+final class WorksheetAIPlotLabel: NSTextField {
+    var plot: WorksheetAIDistribution.Plot?
 }
 
 /// The pane's content in its scroll view, flipped so that it starts at the top however much of it the pane shows.
@@ -1138,6 +1232,23 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             guard let check = try? await measurementCheck(kind, read: nil) else { return .refused(error.localizedDescription) }
             return .read(check, fingerprint: fingerprint)
         }
+    }
+
+    /// The paired card's plot for the live selection, with the click fingerprint of the same call
+    /// (Grid/measurement-columns.mjs pairedDifferencePlot): the plot, or the text to show on the card instead. Nil when the
+    /// workbook has gone.
+    private func readPlot(_ doc: Document) async -> (plot: WorksheetAIDistribution.Plot?, refusal: String?, fingerprint: String?)? {
+        let web = doc.web
+        let reply = (try? await web.callAsyncJavaScript(
+            "return window.statsDirectGrid?.aiPairedDifferencePlot ? window.statsDirectGrid.aiPairedDifferencePlot() : null",
+            arguments: [:], in: nil, contentWorld: .page)) as? [String: Any]
+        guard doc.web === web, viewer.documents.contains(where: { $0 === doc }) else { return nil }
+        let unreadable = "The worksheet could not be read. Try again."
+        guard let reply else { return (nil, unreadable, await selectionFingerprint(doc)) }
+        let fingerprint = reply["fingerprint"] as? String
+        if let refusal = reply["error"] as? String { return (nil, refusal, fingerprint) }
+        guard let plot = (reply["plot"] as? [String: Any]).flatMap(WorksheetAIDistribution.Plot.init) else { return (nil, unreadable, fingerprint) }
+        return (plot, nil, fingerprint)
     }
 
     /// The engine's card for a reading (statsdirect_measurement_check), its numbers in the user's format as the calculator
@@ -2014,6 +2125,10 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             if row["role"] == "assistant", let reads = row["reads"].flatMap(Self.decode), !reads.isEmpty {
                 shown["dataUsed"] = reads.map(\.line)
             }
+            if row["role"] == "assistant", let data = row["decision"]?.data(using: .utf8),
+               let record = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] {
+                shown["worksheetDecision"] = record
+            }
             return shown
         }
         if !partial.isEmpty, let requestID {
@@ -2080,7 +2195,9 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 guard !view.isHidden else { return }
                 if let stack = view as? NSStackView { stack.arrangedSubviews.forEach(collect); return }
                 guard let name = view.identifier?.rawValue else { return }
-                if let field = view as? NSTextField, !field.stringValue.isEmpty {
+                if let figure = view as? WorksheetAIPlotLabel {
+                    if let plot = figure.plot { items.append(["kind": "plot", "id": name, "plot": plot.payload]) }
+                } else if let field = view as? NSTextField, !field.stringValue.isEmpty {
                     var item: [String: Any] = ["kind": "text", "id": name, "text": field.stringValue]
                     if name.hasSuffix("-feedback") { item["emphasis"] = "status" }
                     else if name.contains("-hint-") { item["emphasis"] = "secondary" }
@@ -2093,6 +2210,7 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                     inlineButtons[key] = (token, button)
                     var item: [String: Any] = ["kind": "button", "id": key, "text": button.title, "enabled": button.isEnabled]
                     if let help = button.accessibilityHelp(), !help.isEmpty { item["help"] = help }
+                    if let expanded = (button as? WorksheetAIChoiceButton)?.expanded { item["expanded"] = expanded }
                     items.append(item)
                 }
             }
@@ -2274,6 +2392,14 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             paragraph("", "recommendation").attributedStringValue = text
         }
         if let advice = card.plotAdvice { _ = paragraph(advice, "plot-advice") }
+        if let plot = card.plot {
+            // Under the card's results and above its feedback and choices, where Windows' page appends the figure.
+            let figure = WorksheetAIPlotLabel(wrappingLabelWithString: plot.summary)
+            figure.plot = plot
+            figure.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-distribution-plot")
+            distributionBox.addArrangedSubview(figure)
+            figure.widthAnchor.constraint(equalTo: distributionBox.widthAnchor).isActive = true
+        }
         if let feedback = card.feedback {
             paragraph(feedback, "feedback").font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         }
@@ -2286,6 +2412,10 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
             button.wrapsTitle = true
             button.availableTitleWidth = availableChoiceWidth
             if choice == card.check?.suggestedBranch { button.font = .boldSystemFont(ofSize: NSFont.systemFontSize) }
+            if choice == "plot" {
+                button.expanded = card.plot != nil
+                button.setAccessibilityExpanded(card.plot != nil)
+            }
             distributionBox.addArrangedSubview(button)
             button.widthAnchor.constraint(lessThanOrEqualTo: distributionBox.widthAnchor).isActive = true
             if choice == focused { restored = viewer.window.makeFirstResponder(button) }
@@ -2346,6 +2476,29 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
         case "back":
             // The study-design question for the same selection: a new token, and the fingerprint just matched.
             distribution = (WorksheetAIDistribution(kind: .choose), workbook.id)
+            guidanceToken = UUID().uuidString
+            showNotice("")
+            renderGuidance()
+        case "plot":
+            // Windows 5.3.43 (ScriptAIPane.WorksheetAnalysis.cs, "plot"): the button shows the plot of the card's own selection,
+            // or hides it. The card keeps no differences, so they are read again with the click fingerprint of the same call,
+            // and a selection that is no longer the card's refuses the click as it refuses a branch. The card keeps its
+            // reading and its feedback and takes a new token.
+            var updated = card
+            if card.plot != nil { updated.plot = nil }
+            else {
+                guard let read = await readPlot(workbook) else { return false }
+                guard token == guidanceToken, offer == nil, distribution?.workbookID == workbook.id, distribution?.card.kind == card.kind else { return true }
+                guard inFront(workbook) else { return false }
+                guard read.fingerprint == expected else {
+                    issueGuidanceToken(changed: true)
+                    renderGuidance()
+                    return false
+                }
+                guard let plot = read.plot else { showCardFeedback(read.refusal ?? "The worksheet could not be read. Try again."); return true }
+                updated.plot = plot
+            }
+            distribution = (updated, workbook.id)
             guidanceToken = UUID().uuidString
             showNotice("")
             renderGuidance()
@@ -2689,6 +2842,15 @@ final class WorksheetAIChoiceButton: WorksheetAIWrappingButton {
                 openedAnalysis = nil
                 if let chat = conversation, workbookID == workbook.id {
                     appendLocalExchange(Self.continueQuestion, reply: Self.analysisOpenedReply(offer.methodTitle), in: chat)
+                    // Windows 5.3.43: under that line the conversation keeps the method, the selection at Continue and, after a
+                    // sample card, its counts and the reason for the choice. The record is a field of the row beside its text,
+                    // and only a row's role and text travel with a later question (ChatGPTTutor.prompt): it stays on this Mac.
+                    let record = WorksheetAIDistribution.decisionRecord(
+                        method: offer.methodTitle, worksheet: offer.worksheetName, selection: offer.selectionLabel,
+                        card: origin?.card, branch: origin?.branch)
+                    if let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]) {
+                        chat.messages[chat.messages.count - 1]["decision"] = String(decoding: data, as: UTF8.self)
+                    }
                     // Followed until it has run, when the conversation says so and may offer an interpretation.
                     if let opened = viewer.active, opened !== workbook, opened.kind == "operation", let notice = chat.messages.last?["id"] {
                         openedAnalysis = (opened.id, chat, workbook.id, offer.methodTitle, notice)

@@ -50,3 +50,12 @@ details[data-r-block] .code-actions, .reply-code-actions { flex-wrap: wrap; }
     overflow-wrap: anywhere;
     text-align: left;
 }
+/* The paired card's plot and the record kept after Continue (Windows Assets/Tutor/conversation.css, 5.3.43), with a
+   second colour for the dark appearance. */
+.paired-difference-plot { flex: 0 0 100%; min-width: 0; margin: 2px 0 4px; color: light-dark(#175e79, #7cc4dd); }
+.paired-difference-plot figcaption { font-weight: 600; overflow-wrap: anywhere; }
+.paired-difference-plot svg { display: block; width: 100%; max-width: 440px; fill: currentColor; }
+.paired-difference-plot svg text { font: 11px system-ui, sans-serif; fill: CanvasText; }
+.paired-difference-plot line { stroke: currentColor; }
+.worksheet-decision { margin: .5em 0; border-inline-start: 3px solid light-dark(#728f9c, #8fb0bd); padding-inline-start: .65em; overflow-wrap: anywhere; }
+.worksheet-decision p { margin: .25em 0 0; }

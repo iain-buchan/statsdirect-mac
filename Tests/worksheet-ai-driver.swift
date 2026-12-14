@@ -37,7 +37,8 @@ import WebKit
     static let plainCardLines: Set<String> = [
         "Were these measurements taken from the same people or units?", "Same people or units", "Separate groups",
         "How many complete pairs are there?", "How many observations are there in each group?",
-        "Select one:", "Look at plots of the data before you choose.", "Also look at a plot of the differences.", "Also look at plots of the data.",
+        "Select one:", "Look at plots of the data before you choose.", "Also look at plots of the data.",
+        "Plot paired differences", "Hide paired differences",
         "Check selected pairs", "Check two sample columns", "Change design",
         "Large sample (n > 100)", "Small to medium sample from a normal distribution",
         "Small to medium sample from a non-normal distribution", "Non-normal differences", "Non-normal distributions within groups",
@@ -608,11 +609,12 @@ import WebKit
                 }
             }
             let verdict = (suggested != nil ? "Suggested branch" : "Review the differences") + "\n" + reason
-            expect(drawn.lines == lines + [verdict, "Also look at a plot of the differences."], "card text \(drawn.lines)")
+            // Since Windows 5.3.43 a card that counted pairs offers their plot first, in place of the advice to look at one.
+            expect(drawn.lines == lines + [verdict], "card text \(drawn.lines)")
             let visible = large ? ["large", "non-normal"] : ["normal", "non-normal"]
-            let titles = visible.map { ($0 == suggested ? "Suggested · " : "") + branchTitle($0, paired: true, large: large) }
+            let titles = (n > 0 ? ["Plot paired differences"] : []) + visible.map { ($0 == suggested ? "Suggested · " : "") + branchTitle($0, paired: true, large: large) }
                 + ["Change design"]
-            expect(drawn.choices == visible + ["back"] && drawn.titles == titles, "choices \(drawn.titles)")
+            expect(drawn.choices == (n > 0 ? ["plot"] : []) + visible + ["back"] && drawn.titles == titles, "choices \(drawn.titles)")
             // The card the pane drew is the engine's check of this reading, and its size rule is Windows'.
             expect(same(parsed, reply), "the pane's check differs from the engine's reply \(reply)")
             expect(windows(parsed, paired: true, large: large), "size \(parsed.largeSample.map { "\($0)" } ?? "unknown"), its conflict, methods or advice")
@@ -1004,6 +1006,35 @@ import WebKit
         let buttons = views(WorksheetAIChoiceButton.self, in: box)
         return Card(kind: kind, token: buttons.first?.token ?? "", lines: paneTexts(in: box).map(\.stringValue),
                     choices: buttons.map(\.choice), titles: buttons.map(\.title))
+    }
+    /// The records kept after Continue to analysis, as the conversation page shows them under their replies: each one's parts,
+    /// element by element.
+    func decisionRecords() async -> [[String]] {
+        (try? await pane.transcript.web.callAsyncJavaScript("""
+            return Array.from(document.querySelectorAll('#messages article.assistant > .worksheet-decision'),
+                              record => Array.from(record.children, part => part.tagName + ':' + part.textContent));
+            """, arguments: [:], in: nil, contentWorld: .page)) as? [[String]] ?? []
+    }
+    /// The paired card's plot among the pane's own controls: its description in words.
+    func plotLabel() -> WorksheetAIPlotLabel? { control("worksheet-ai-distribution-plot", in: pane.view) }
+    /// The paired card's plot button and figure as the conversation page shows them; nil while the page shows no such card.
+    func plotFigure() async -> [String: Any]? {
+        (try? await pane.transcript.web.callAsyncJavaScript("""
+            const section = document.querySelector('#messages section[data-worksheet-action="paired-interval"]');
+            const button = document.getElementById('worksheet-ai-card-plot');
+            if (!section || !section.contains(button)) return null;
+            const figure = section.querySelector('figure.paired-difference-plot');
+            return {title: button.textContent, expanded: button.getAttribute('aria-expanded'), figure: !!figure,
+                    caption: figure?.querySelector('figcaption')?.textContent ?? '', dots: figure?.querySelectorAll('svg circle').length ?? 0,
+                    bars: figure?.querySelectorAll('svg rect').length ?? 0, label: figure?.querySelector('svg')?.getAttribute('aria-label') ?? '',
+                    id: figure?.id ?? '', width: figure?.getBoundingClientRect().width ?? 0,
+                    lanes: new Set(Array.from(figure?.querySelectorAll('svg circle') ?? [], dot => dot.getAttribute('cy'))).size,
+                    first: section.querySelector('button') === button,
+                    aboveChoices: !!figure && Array.from(section.querySelectorAll('button'))
+                        .every(choice => !!(figure.compareDocumentPosition(choice) & Node.DOCUMENT_POSITION_FOLLOWING)),
+                    belowResults: !!figure && Array.from(section.querySelectorAll('p.worksheet-action-text'))
+                        .every(line => !!(figure.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_PRECEDING))};
+            """, arguments: [:], in: nil, contentWorld: .page)) as? [String: Any]
     }
     // Windows WaitForWorksheetEvidence: the card of this kind, drawn with the live token and its selection read, holding
     // every piece of evidence and none of `absent`, and each of its lines that carries data marked (requireMarked). A failure
@@ -3544,6 +3575,43 @@ extension WorksheetAIHarness {
             return await action("paired-interval", has: "worksheet-ai-card-normal", after: "It has checked your two selected columns") != nil
         }
         try check(!shown("worksheet-ai-card-normal"), "the paired diagnostics and method choices appear under their reply in the transcript")
+        // The plot of the paired differences (Windows 5.3.43), drawn by Windows' own module in the conversation page: the card's
+        // first button, collapsed; pressed, one point for each of the Example workbook's nine pairs under the card's results
+        // and above its choices, the tie at 76 stacked; pressed again, gone.
+        try await wait("The paired card's plot button did not reach the conversation") { await plotFigure()?["title"] as? String == "Plot paired differences" }
+        let closedPlot = await plotFigure(), closedText = await text(pane)
+        let collapsed: Bool = closedPlot?["figure"] as? Bool == false && closedPlot?["expanded"] as? String == "false"
+        let leads: Bool = closedPlot?["first"] as? Bool == true
+        let adviceGone: Bool = !closedText.contains("Also look at a plot of the differences.")
+        try check(collapsed && leads && adviceGone,
+                  "the paired card in the conversation offers Plot paired differences first, collapsed, in place of the advice to look at a plot")
+        try await pressInline("worksheet-ai-card-plot")
+        try await wait("Plot paired differences drew no plot in the conversation") { await plotFigure()?["figure"] as? Bool == true }
+        let openPlot = await plotFigure() ?? [:], pagePlot = pane.distribution?.card.plot
+        let plotToken = await action("paired-interval", has: "worksheet-ai-card-normal")
+        let pefr: [Double] = [12, 41, 108, 76, 76, -2, 63, 72, 59]
+        let readAsR: Bool = pagePlot?.values == pefr && pagePlot?.min == -2 && pagePlot?.max == 108
+        let stacked: Bool = openPlot["dots"] as? Int == 9 && openPlot["bars"] as? Int == 0 && openPlot["lanes"] as? Int == 2
+        let caption: String = openPlot["caption"] as? String ?? "", spoken: String = openPlot["label"] as? String ?? ""
+        let named: Bool = caption == "PEFR Before − PEFR After · 9 complete pairs"
+        let described: Bool = spoken.hasPrefix(caption + ". Paired differences, in ascending order: ") && spoken.hasSuffix("2, 12, 41, 59, 63, 72, 76, 76, 108.")
+        let placed: Bool = openPlot["id"] as? String == "worksheet-ai-distribution-plot" && (openPlot["width"] as? Double ?? 0) > 100
+        let ordered: Bool = openPlot["aboveChoices"] as? Bool == true && openPlot["belowResults"] as? Bool == true
+        var drawnMessage: String = "Plot paired differences draws PEFR Before − PEFR After for the nine complete pairs (R: 12, 41, 108, 76, 76, -2, 63, 72, 59) "
+        drawnMessage += "under the card's results and above its choices, the two 76s stacked, and describes them in words: \(openPlot)"
+        try check(readAsR && stacked && named && described && placed && ordered, drawnMessage)
+        let renamed: Bool = openPlot["title"] as? String == "Hide paired differences" && openPlot["expanded"] as? String == "true"
+        let stillFirst: Bool = openPlot["first"] as? Bool == true
+        try check(renamed && stillFirst && plotToken == pane.guidanceToken,
+                  "with the plot shown the button reads Hide paired differences and says it is expanded, and the card's choices carry its new token")
+        try await pressInline("worksheet-ai-card-plot")
+        try await wait("Hide paired differences left the plot in the conversation") {
+            guard let now = await plotFigure() else { return false }
+            let gone: Bool = now["figure"] as? Bool == false
+            let closed: Bool = now["title"] as? String == "Plot paired differences" && now["expanded"] as? String == "false"
+            return gone && closed
+        }
+        try check(pane.distribution?.card.plot == nil, "Hide paired differences takes the plot out of the conversation")
 
         try await pressInline("worksheet-ai-card-normal")
         try await wait("The paired branch did not show its worksheet confirmation inside the transcript") {
@@ -3573,6 +3641,18 @@ extension WorksheetAIHarness {
             return shown.contains(WorksheetAIPane.continueQuestion) && shown.contains(WorksheetAIPane.analysisOpenedReply("Paired Student t test"))
         }
         try check(true, "after Continue the conversation says that the paired t test setup is open in its own tab and what to do next")
+        // Windows 5.3.43: under that line the conversation keeps the method, the selection at Continue with the card's count,
+        // and the reason: the card's verdict, since the branch taken is the one it suggested, then the branch's advice.
+        let keptRecords = await decisionRecords(), keptParts = keptRecords.last ?? []
+        let oneRecord: Bool = keptRecords.count == 1 && keptParts.count == 3
+        let keptMethod: Bool = keptParts.first == "STRONG:Paired Student t test"
+        let keptPlace: String = keptParts.count == 3 ? keptParts[1] : ""
+        let keptSelection: Bool = keptPlace.hasPrefix("DIV:Selection at Continue · ") && keptPlace.hasSuffix(" · A1:B10 · 9 complete pairs")
+        var expectedReason: String = "P:No evidence against a normal distribution of the differences. The paired t test addresses the mean difference. "
+        expectedReason += "This branch assumes approximately normal differences."
+        let keptReason: Bool = keptParts.last == expectedReason
+        try check(oneRecord && keptMethod && keptSelection && keptReason,
+                  "after Continue the conversation keeps the method, the selection at Continue with its nine complete pairs, and the reason for the choice: \(keptParts)")
         // Running it: the conversation says the analysis has run in place of that reply, and for the shared example workbook
         // StatsDirect offers to interpret the result with its question about the report. No is answered on this Mac.
         _ = try await operation.web.evaluateJavaScript("document.querySelector('.paired-inputs button[type=submit]').click(); true")
@@ -3869,15 +3949,51 @@ extension WorksheetAIHarness {
         let designFocus: Bool = try pressWithFocus("paired")
         let four = try await waitCard("paired-interval", ["Local check found 4 complete pairs. Shapiro–Wilk W = 0.9929, P = 0.9719.", "Suggested branch"],
                                       "Same people or units did not check Y1:Z8 as pairs")
-        try check(four.titles == ["Suggested · Small to medium sample from a normal distribution",
+        try check(four.titles == ["Plot paired differences", "Suggested · Small to medium sample from a normal distribution",
                                   "Small to medium sample from a non-normal distribution", "Change design"] && four.token != design.token
                   && pane.guidance.accessibilityLabel() == "Paired interval measurements" && dataTraffic() == quiet,
                   "Same people or units checks the selection on this Mac at once, suggests a branch and sends nothing")
         try checkFocus(designFocus, focusOnFirstChoice(), "the keyboard focus on Same people or units moves to the paired card's first choice once its reading is drawn")
 
+        // The plot of the paired differences (Windows 5.3.43). The card's first button reads the differences of the card's own
+        // selection and shows them on the card, and the same button hides them. The card keeps its reading and takes a new
+        // token each time; nothing is sent. This session shows the pane's own controls, where the plot is its description in
+        // words; the conversation page's drawing is checked in the inline session.
+        let offersPlot: Bool = four.choices.first == "plot" && pane.distribution?.card.plot == nil && plotLabel() == nil
+        let noAdvice: Bool = !four.lines.contains { $0.contains("plot") }
+        try check(offersPlot && noAdvice, "a paired card that has counted its pairs offers Plot paired differences first, in place of the advice to look at a plot")
+        let plotted = await pane.answerCard("plot", token: four.token)
+        try await wait("Plot paired differences drew no plot") { pane.distribution?.card.plot != nil && plotLabel() != nil }
+        let drawnPlot = pane.distribution?.card.plot, withPlot = card(), words = plotLabel()?.stringValue ?? ""
+        let fourValues: [Double] = drawnPlot?.values ?? []
+        let fourRead: Bool = plotted && drawnPlot?.count == 4 && fourValues.count == 4 && drawnPlot?.bins == nil
+        let fourRange: Bool = drawnPlot?.min == fourValues.min() && drawnPlot?.max == fourValues.max()
+        let fourCaption: String = (drawnPlot?.first ?? "?") + " − " + (drawnPlot?.second ?? "?") + " · 4 complete pairs\nPaired differences, in ascending order: "
+        let fourWords: Bool = words.hasPrefix(fourCaption) && words == drawnPlot?.summary
+        let fourLines: Bool = withPlot?.lines == four.lines + [words]
+        try check(fourRead && fourRange && fourWords && fourLines,
+                  "Plot paired differences reads the four complete pairs of the card's selection and shows them under the card's results: \(words)")
+        let fourRenamed: Bool = withPlot?.titles.first == "Hide paired differences" && withPlot?.choices == four.choices
+        let fourRest: Bool = Array((withPlot?.titles ?? []).dropFirst()) == Array(four.titles.dropFirst())
+        let fourToken: Bool = withPlot?.token != four.token && withPlot?.token == pane.guidanceToken && pane.guidanceFingerprint != nil
+        let fourQuiet: Bool = dataTraffic() == quiet
+        try check(fourRenamed && fourRest && fourToken && fourQuiet,
+                  "with the plot shown the button reads Hide paired differences, the card keeps its reading and choices on a new token, and nothing is sent")
+        let stalePlot = await pane.answerCard("plot", token: four.token)
+        try check(!stalePlot && pane.distribution?.card.plot != nil, "a press on the plot button of the card as it stood before is refused")
+        let hidden = await pane.answerCard("plot", token: pane.guidanceToken)
+        try await wait("Hide paired differences left the plot on the card") { pane.distribution?.card.plot == nil && plotLabel() == nil }
+        let restored: Card? = card()
+        let asBefore: Bool = restored?.titles == four.titles && restored?.lines == four.lines
+        try check(hidden && asBefore && restored?.token != withPlot?.token, "Hide paired differences takes the plot away and leaves the card as it was")
+        // Shown again, for the selection change that follows: a card read for another selection starts without a plot.
+        _ = await pane.answerCard("plot", token: pane.guidanceToken)
+        try await wait("The plot was not drawn a second time") { pane.distribution?.card.plot != nil }
+        let replotted = pane.guidanceToken
+
         // Stale clicks (Windows' WorksheetAnalysis.cs:432-448): a selection change before the page reports it, then an edit.
         try await grid(cards, "statsDirectGrid.selectCells({x:0,y:0,width:2,height:13})")
-        let earlyBranch = await pane.answerCard("normal", token: four.token)
+        let earlyBranch = await pane.answerCard("normal", token: replotted)
         try check(!earlyBranch && pane.offer == nil, "a branch clicked before the page reports a new selection is refused against the live grid")
         // The page's report comes once the selection settles, and reads the card again too; an edit before it would put
         // the report off until after the edit.
@@ -3885,8 +4001,13 @@ extension WorksheetAIHarness {
         let twelve = try await waitCard("paired-interval", ["Local check found 12 complete pairs. Shapiro–Wilk W = 0.3371, P = 1.396E-06.",
             "Review the differences\nThe box-plot check flagged an unusually distant difference."],
             "A1:B13 was not checked")
-        try check(twelve.token != four.token && !twelve.choices.contains("check") && !twelve.titles.contains { $0.hasPrefix("Suggested · ") },
+        try check(twelve.token != four.token && twelve.token != replotted && !twelve.choices.contains("check") && !twelve.titles.contains { $0.hasPrefix("Suggested · ") },
                   "the card is read again for the new selection, so a stale click cannot skip its box-plot warning")
+        let closedByChange = pane.distribution?.card.plot == nil && plotLabel() == nil
+        let oldPlot = await pane.answerCard("plot", token: replotted)
+        let offeredAfresh: Bool = twelve.titles.first == "Plot paired differences" && pane.distribution?.card.plot == nil
+        try check(closedByChange && offeredAfresh && !oldPlot,
+                  "a new selection closes the plot: the card read for it offers Plot paired differences afresh, and the earlier card's button is refused")
         let beforeCardEdit = cards.gridVersion
         try await grid(cards, "statsDirectGrid.setCellText({col:0,row:12,text:'26'})")
         try await wait("The edit did not retire the card's token") { cards.gridVersion > beforeCardEdit && pane.guidanceToken != twelve.token }
@@ -3922,12 +4043,26 @@ extension WorksheetAIHarness {
         let large = try await waitCard("paired-interval", ["Local check found 101 complete pairs\nShape check · 0 beyond the 3× IQR fences\nSkewness 0.0175 · Excess kurtosis -1.3",
             "Suggested branch\nThe shape checks found no substantial departure from a normal distribution."],
             "G1:H103 was not checked as 101 pairs")
-        try check(large.titles == ["Suggested · Large sample (n > 100)", "Non-normal differences", "Change design"] && !large.text.contains("W ="),
+        try check(large.titles == ["Plot paired differences", "Suggested · Large sample (n > 100)", "Non-normal differences", "Change design"] && !large.text.contains("W ="),
                   "above 100 pairs the card gives Windows' shape checks without Shapiro–Wilk and suggests the large-sample branch")
-        _ = await pane.answerCard("normal", token: pane.guidanceToken)
+        // Above 100 pairs the plot is a histogram: the grid sends the counts of 16 equal bins and no values.
+        _ = await pane.answerCard("plot", token: large.token)
+        try await wait("The plot of 101 pairs was not drawn") { pane.distribution?.card.plot != nil && plotLabel() != nil }
+        let binned = pane.distribution?.card.plot, histogram = plotLabel()?.stringValue ?? ""
+        let counts: [Int] = binned?.bins ?? []
+        let binnedAll: Bool = binned?.count == 101 && binned?.values == nil && counts.count == 16 && counts.reduce(0, +) == 101
+        let countsText: String = "Counts from left to right: " + counts.map(String.init).joined(separator: ", ") + "."
+        let binnedWords: Bool = histogram.contains(" · 101 complete pairs\nHistogram from ") && histogram.hasSuffix(countsText)
+        try check(binnedAll && binnedWords,
+                  "above 100 pairs Plot paired differences gives the counts of 16 equal bins holding all 101 pairs, and no values: \(histogram)")
+        _ = await pane.answerCard("plot", token: pane.guidanceToken)
+        try await wait("The histogram was not hidden") { pane.distribution?.card.plot == nil }
+        // Showing and hiding the plot gave the card new tokens; its reading is the same.
+        let largeToken = pane.guidanceToken
+        _ = await pane.answerCard("normal", token: largeToken)
         try await feedback("The local check found more than 100 complete pairs. Choose the large-sample route for the mean difference or the non-normal route for Wilcoxon signed ranks.",
                            "Small or medium above 100 pairs gave no feedback")
-        try check(pane.offer == nil && card()?.token == large.token, "a branch of the other size gets Windows' feedback on the card, which keeps its token")
+        try check(pane.offer == nil && card()?.token == largeToken && largeToken != large.token, "a branch of the other size gets Windows' feedback on the card, which keeps its token")
         try await keptThroughToolbar(cards, "the paired card for G1:H103 and its conflict feedback")
         try click("non-normal")
         let wilcoxon = try await offered("Wilcoxon signed ranks test")
@@ -3966,7 +4101,7 @@ extension WorksheetAIHarness {
         let measured = cardButtons.map { button in
             "\(button.choice) \(pane.view.convert(button.bounds, from: button)) title \(button.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: button.frame.width, height: 10_000)) ?? .zero)"
         }
-        let narrow = cardButtons.map(\.choice) == ["normal", "non-normal", "back"] && pane.view.frame.width < dock && pane.view.frame.width - 20 < widest && fitted && paragraphs
+        let narrow = cardButtons.map(\.choice) == ["plot", "normal", "non-normal", "back"] && pane.view.frame.width < dock && pane.view.frame.width - 20 < widest && fitted && paragraphs
         try check(narrow, "in the narrowest dock the card's titles and text wrap within the pane instead of widening it"
                   + (narrow ? "" : " (pane \(pane.view.frame.width), widest title \(widest), fitted \(fitted), paragraphs \(paragraphs): \(measured))"))
         split.setPosition(split.bounds.width - dock - split.dividerThickness, ofDividerAt: 0)
@@ -4108,7 +4243,7 @@ extension WorksheetAIHarness {
         try await refusedAgain("normal", "First say whether the two columns are independent groups or paired measurements.",
                                "a delayed distribution branch cannot bypass the pairing decision")
         try click("paired")
-        let paired = try await waitCard("paired-interval", ["Local check found 12 complete pairs.", "Also look at a plot of the differences."],
+        let paired = try await waitCard("paired-interval", ["Local check found 12 complete pairs.", "Plot paired differences"],
                                         "No, they are paired did not check the same columns as matched pairs")
         try check(paired.token != pairing.token && pane.selectionLabel.stringValue == "Selection: Cards!A1:B13",
                   "No, they are paired keeps the selection but reads paired diagnostics on a new card")
@@ -4418,7 +4553,7 @@ extension WorksheetAIHarness {
             "Suggested branch\nNo evidence against a normal distribution of the differences."],
             "The question-only card did not check the whole columns")
         let localReply = await text(pane)
-        try check(local.titles == ["Suggested · Small to medium sample from a normal distribution",
+        try check(local.titles == ["Plot paired differences", "Suggested · Small to medium sample from a normal distribution",
                                    "Small to medium sample from a non-normal distribution", "Change design"] && localReply.contains("Decision card offered without workbook data."),
                   "question only offers exactly the card's tool, answers every refused call with Windows' guidance-only texts (the help text for a tool not offered), and the card checks whole columns A:B to their last values")
         let quietQuestion = dataTraffic()
@@ -4464,6 +4599,21 @@ extension WorksheetAIHarness {
             return (await text(pane)).contains("General guidance without workbook data.")
         }
         try check(pane.distribution == nil && pane.offer == nil, "a question after the private card's choices is answered with no card")
+        // The record kept after Continue (the method, Columns A:B with its nine complete pairs, and the branch's advice: the
+        // card suggested the other branch, so its verdict is left out) is shown in the conversation and stays on this Mac:
+        // only a row's text travels with a later question.
+        let privateRecord = await decisionRecords().last ?? []
+        let sentSince = dataTraffic().dropFirst(quietQuestion.count).joined(separator: "\n")
+        let leaked = ["Selection at Continue", "complete pairs", "Columns A:B", "signed-rank test concerns"].filter { sentSince.contains($0) }
+        let privateMethod: Bool = privateRecord.count == 3 && privateRecord.first == "STRONG:Wilcoxon signed ranks test"
+        let privatePlace: String = privateRecord.count == 3 ? privateRecord[1] : ""
+        let privateSelection: Bool = privatePlace.hasPrefix("DIV:Selection at Continue · ") && privatePlace.hasSuffix(" · Columns A:B · 9 complete pairs")
+        var privateAdvice: String = "P:The signed-rank test concerns a shift in location and assumes roughly symmetric differences. If the aim is "
+        privateAdvice += "specifically to estimate or test the mean difference, consider whether this answers your question."
+        let privateReason: Bool = privateRecord.last == privateAdvice
+        let stayedHere: Bool = sentSince.contains("QZ_AFTER_CARDS") && leaked.isEmpty
+        try check(privateMethod && privateSelection && privateReason && stayedHere,
+                  "the record kept after Continue is shown under its line and none of it goes with the next question (record \(privateRecord), sent \(leaked))")
         if !strict {
             // The box, ticked mid-chat: the next send is the current question alone.
             openSharingOptions()
@@ -5077,6 +5227,20 @@ extension WorksheetAIHarness {
         await space()
         _ = try await waitCard("paired-interval", ["Local check found 4 complete pairs."], "Space on Same people or units did not read the paired card")
         try check(focusOnFirstChoice(), "Space on Same people or units reads the paired card with the focus on its first choice")
+        // The first choice is the card's plot (Windows 5.3.43): Space shows it and again hides it with the focus kept, and Tab
+        // moves on to the suggested branch.
+        let onPlot = focused("plot")
+        await space()
+        try await wait("Space on Plot paired differences drew no plot") { pane.distribution?.card.plot != nil }
+        await settle { focused("plot") }
+        let keptOpen: Bool = focused("plot") && (viewer.window.firstResponder as? NSButton)?.title == "Hide paired differences"
+        await space()
+        try await wait("Space on Hide paired differences kept the plot") { pane.distribution?.card.plot == nil }
+        await settle { focused("plot") }
+        let keptClosed: Bool = focused("plot") && (viewer.window.firstResponder as? NSButton)?.title == "Plot paired differences"
+        try check(onPlot && keptOpen && keptClosed,
+                  "Space on Plot paired differences shows the plot and Space again hides it, with the keyboard focus kept on the button")
+        await tab()
         let onBranch = focused("normal")
         await space()
         let offer = try await offered("Paired Student t test")
@@ -5090,7 +5254,8 @@ extension WorksheetAIHarness {
         await tab(); await tab()
         await space()
         _ = try await waitCard("paired-interval", ["Local check found 4 complete pairs."], "Space on Change sample choice did not return to the card")
-        try check(pane.offer == nil && focused("normal"), "Space on Change sample choice returns to the card with the focus on its first choice")
+        try check(pane.offer == nil && focusOnFirstChoice(), "Space on Change sample choice returns to the card with the focus on its first choice")
+        await tab()
         await space()
         _ = try await offered("Paired Student t test")
         let destination = viewer.currentReportDestination, before = viewer.documents.count
@@ -5532,14 +5697,14 @@ extension WorksheetAIHarness {
         pane.send()
         let large = try await waitCard("paired-interval", ["Local check found 101 complete pairs"], "The paired card for G1:H103 did not appear in the short pane")
         guard let box: NSView = control("worksheet-ai-distribution", in: pane.view),
-              let answer = views(WorksheetAIChoiceButton.self, in: box).first(where: { $0.choice == large.choices.first }) else {
+              let answer = views(WorksheetAIChoiceButton.self, in: box).first(where: { $0.choice == large.choices.first { $0 != "plot" } }) else {
             throw ChatGPTTutor.Failure(message: "The paired card for G1:H103 shows no choice")
         }
         let clip = scroller.contentView.bounds.height, whole = content.frame.height
         let foot = content.convert(answer.bounds, from: answer).maxY
         await settle { inView(answer) }
         try check(whole > clip + 50 && foot > clip && inView(answer),
-                  "in a pane \(clip) points tall whose content is \(whole), the paired card drawn at its foot (its first choice to \(foot)) comes into view without "
+                  "in a pane \(clip) points tall whose content is \(whole), the paired card drawn at its foot (its first branch to \(foot)) comes into view without "
                   + "scrolling; the card's choices are \(large.choices)")
         let clipView = scroller.contentView
         let revealed = clipView.bounds.origin
@@ -5564,7 +5729,7 @@ extension WorksheetAIHarness {
         let confirmation: NSTextField? = control("worksheet-ai-confirmation", in: pane.view)
         await settle { focused() === proceed && inView(proceed) && inView(confirmation) }
         try check(focused() === proceed && inView(proceed) && inView(confirmation),
-                  "Space on the card's first choice (\(answer.choice)): the offer at the top of the pane comes into view, its confirmation with it, "
+                  "Space on the card's first branch (\(answer.choice)): the offer at the top of the pane comes into view, its confirmation with it, "
                   + "with the focus on Continue")
         await tab(); await tab()
         await space()
@@ -5572,6 +5737,7 @@ extension WorksheetAIHarness {
         await settle { focusOnFirstChoice() && inView(focused()) }
         try check(pane.offer == nil && focusOnFirstChoice() && inView(focused()),
                   "Space on Change sample choice: the card comes back at the foot of the pane, its first choice in view with the focus")
+        await tab()
         await space()
         _ = try await offered("Paired Student t test")
         await tab()

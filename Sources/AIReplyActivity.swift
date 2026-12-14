@@ -7,6 +7,11 @@ import Cocoa
     let label = NSTextField(labelWithString: AIReplyActivity.replyingText)
     let spinner = NSProgressIndicator()
     private let reduceMotion: () -> Bool
+    /// Whether the window can be seen. The spinner rests while it cannot. Tests replace this, so that a covered
+    /// window, another Space or a locked screen does not change what they find.
+    var windowIsVisible: (NSWindow) -> Bool = { $0.occlusionState.contains(.visible) } {
+        didSet { refreshAnimation() }
+    }
     private var replying = false
 
     init(reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) {
@@ -71,7 +76,8 @@ import Cocoa
     override func viewDidUnhide() { super.viewDidUnhide(); refreshAnimation() }
 
     @objc private func refreshAnimation() {
-        let animate = replying && !isHiddenOrHasHiddenAncestor && window?.occlusionState.contains(.visible) == true && !reduceMotion()
+        let visible = window.map(windowIsVisible) ?? false
+        let animate = replying && !isHiddenOrHasHiddenAncestor && visible && !reduceMotion()
         if animate && spinner.isHidden {
             spinner.isHidden = false
             spinner.startAnimation(nil)

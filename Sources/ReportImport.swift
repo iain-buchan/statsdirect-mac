@@ -19,7 +19,11 @@ import WebKit
         super.init()
     }
 
+    /// Tests hold a conversion here, to see what the app shows while a report has not yet taken the output sent to it.
+    static var holdForTesting: (@MainActor () async -> Void)?
+
     static func convert(html: String, pictures: [LegacyPicture] = [], legacy: Bool = false, tableRows: [[Int]] = [], resources: URL) async throws -> [String: Any] {
+        await holdForTesting?()
         let importer = try ReportImporter(resources: resources)
         importer.payload = ["html": html, "pictures": pictures.map(\.payload), "legacy": legacy, "tableRows": tableRows]
         importer.tail = "\nreturn await StatsDirectReportImport.convert(payload);"

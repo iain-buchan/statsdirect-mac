@@ -242,6 +242,8 @@ import Darwin
         ai.shareScript.state = .off;ai.shareWorkbook.state = .off;ai.sharingChanged();ai.input.string="CANCEL_TEST";ai.send()
         try await wait("pending report reply") { requests().contains("CANCEL_TEST") }
         let activity = ai.replyActivity
+        // Not to depend on whether this Mac's screen shows the test window.
+        activity.windowIsVisible = { _ in true }
         v.window.contentView?.layoutSubtreeIfNeeded()
         try check(!activity.isHiddenOrHasHiddenAncestor && activity.label.stringValue == "Reply in progress…"
                   && activity.spinner.isHidden == NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

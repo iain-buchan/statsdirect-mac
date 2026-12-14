@@ -35,7 +35,9 @@ import WebKit
     // Exercise both settings in the test window without changing the Mac's accessibility preferences.
     @MainActor static func checkReplyMotion(_ window: NSWindow) async throws {
         var reduced = false
+        var seen = true
         let activity = AIReplyActivity(reduceMotion: { reduced })
+        activity.windowIsVisible = { _ in seen }
         let host = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 30))
         activity.frame = host.bounds
         host.addSubview(activity)
@@ -64,6 +66,16 @@ import WebKit
                   "Reduce Motion keeps the text in place and stops animation during a reply")
         setMotionReduced(false)
         try check(!activity.spinner.isHidden && activity.label.frame == frame, "motion resumes without shifting the label")
+        // A covered window, another Space and a locked screen all arrive as this notice.
+        func setWindowSeen(_ value: Bool) {
+            seen = value
+            NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
+        setWindowSeen(false)
+        try check(activity.spinner.isHidden && !activity.isHidden && activity.label.frame == frame,
+                  "a window that cannot be seen rests the spinner and keeps the words")
+        setWindowSeen(true)
+        try check(!activity.spinner.isHidden && activity.label.frame == frame, "the spinner resumes when the window is seen again")
         host.isHidden = true
         try check(activity.spinner.isHidden, "hiding a busy pane stops its spinner")
         host.isHidden = false
@@ -223,6 +235,8 @@ import WebKit
         ai.shareScript.state = .off;ai.shareWorkbook.state = .off;ai.sharingChanged()
         _=try await js(ai,"window.getSelection().removeAllRanges();document.getElementById('messages').scrollTop=1e9;true")
         try check(ai.replyActivity.isHidden && ai.replyActivity.spinner.isHidden, "Script AI starts with no reply activity")
+        // The checks below must not depend on whether this Mac's screen shows the test window.
+        ai.replyActivity.windowIsVisible = { _ in true }
         ai.input.string="STREAM_TEST";ai.send()
         try await wait { (await text(ai)).contains("STREAM_STEP_0") }
         let activity = ai.replyActivity

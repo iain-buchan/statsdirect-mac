@@ -2980,6 +2980,8 @@ extension WorksheetAIHarness {
             return abs(width - Double(web.bounds.width)) < 2 && abs(pane.view.frame.width - (340 - viewer.workspaceSplit.dividerThickness)) < 0.5
         }
         let activity = pane.replyActivity
+        // Not to depend on whether this Mac's screen shows the test window.
+        activity.windowIsVisible = { _ in true }
         let status = activity.label
         let stop = pane.view.convert(pane.stopButton.bounds, from: pane.stopButton)
         let indicator = pane.view.convert(activity.bounds, from: activity)
@@ -3604,6 +3606,31 @@ extension WorksheetAIHarness {
         let stillFirst: Bool = openPlot["first"] as? Bool == true
         try check(renamed && stillFirst && plotToken == pane.guidanceToken,
                   "with the plot shown the button reads Hide paired differences and says it is expanded, and the card's choices carry its new token")
+        // The plot has a blue for each appearance. Only this window's appearance is changed, and it is put back.
+        func plotColours() async -> [String] {
+            (try? await pane.transcript.web.callAsyncJavaScript("""
+                const figure = document.querySelector('figure.paired-difference-plot');
+                const dot = figure?.querySelector('svg circle'), words = figure?.querySelector('svg text');
+                if (!dot || !words) return [];
+                return [getComputedStyle(figure).color, getComputedStyle(dot).fill, getComputedStyle(words).fill,
+                        getComputedStyle(document.documentElement).backgroundColor,
+                        String(matchMedia('(prefers-color-scheme: dark)').matches)];
+                """, arguments: [:], in: nil, contentWorld: .page)) as? [String] ?? []
+        }
+        let plotWindow: NSWindow? = pane.view.window
+        let appearanceBefore: NSAppearance? = plotWindow?.appearance
+        plotWindow?.appearance = NSAppearance(named: .aqua)
+        try await wait("The conversation did not take the light appearance") { await plotColours().last == "false" }
+        let light: [String] = await plotColours()
+        plotWindow?.appearance = NSAppearance(named: .darkAqua)
+        try await wait("The conversation did not take the dark appearance") { await plotColours().last == "true" }
+        let dark: [String] = await plotColours()
+        plotWindow?.appearance = appearanceBefore
+        let lightBlue: Bool = light.count == 5 && light[0] == "rgb(23, 94, 121)" && light[1] == light[0]
+        let darkBlue: Bool = dark.count == 5 && dark[0] == "rgb(124, 196, 221)" && dark[1] == dark[0]
+        let wordsFollow: Bool = light.count == 5 && dark.count == 5 && light[2] != dark[2] && light[3] != dark[3]
+        try check(lightBlue && darkBlue && wordsFollow,
+                  "the plot is drawn in its darker blue on the light appearance and its lighter blue on the dark one, and its words and ground follow the appearance: \(light) \(dark)")
         try await pressInline("worksheet-ai-card-plot")
         try await wait("Hide paired differences left the plot in the conversation") {
             guard let now = await plotFigure() else { return false }

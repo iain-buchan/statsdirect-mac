@@ -16,12 +16,21 @@ enum LearningSharingDecision { case share, lessonsOnly, cancel }
 }
 
 extension Viewer {
-    static let learningSharingStatement = "Share selected document names, worksheet names, column headings and content with OpenAI during this app session. Approval is reused across Report, Script and Learning until restarting StatsDirect or selecting another data document. The tutor may read their worksheet values, reports, analysis inputs, R scripts and output, and request StatsDirect calculations. I have checked these documents and confirm they contain no person identifiers: names, dates of birth, postcodes, NHS or hospital numbers, contact details or identifying free-text notes. Heading checks are only a backstop, not anonymisation."
+    private var learningSharingStatement: String {
+        let provider = aiService.provider
+        if provider != .chatGPT {
+            return "Share the selected context with \(provider.name) for this app session. The tutor can receive an approved snapshot of the focused report, script and output, or explicitly selected worksheet values and their headings. Approval is reused across Report, Script and Learning until restarting, changing account or provider, or selecting another data document. I have checked these documents and confirm they contain no person identifiers."
+        }
+        return "Share selected document names, worksheet names, column headings and content with OpenAI during this app session. Approval is reused across Report, Script and Learning until restarting StatsDirect or selecting another data document. The tutor may read their worksheet values, reports, analysis inputs, R scripts and output, and request StatsDirect calculations. I have checked these documents and confirm they contain no person identifiers: names, dates of birth, postcodes, NHS or hospital numbers, contact details or identifying free-text notes. Heading checks are only a backstop, not anonymisation."
+    }
 
     func confirmLearningSharing(_ documents: [Document]) async -> LearningSharingDecision {
         let alert = NSAlert()
-        alert.messageText = "Share document context with the tutor?"
+        alert.messageText = "Share document context with \(aiService.provider.name)?"
         alert.informativeText = "Allow sharing across Report, Script and Learning for this app session. Confirmation is requested again after restarting StatsDirect or selecting a different data document. Only your selected context is sent with each question. Check worksheet, report and R content for person identifiers.\n\nRemove names, dates of birth, postcodes, NHS or hospital numbers, contact details and identifying free-text notes. Heading checks cannot guarantee anonymity. Previously shared content can remain in the learning conversation."
+        if !aiService.isChatGPT {
+            alert.informativeText = "Allow sharing across Report, Script and Learning for this app session. The tutor receives a snapshot of the focused report or script, or the visible worksheet range you select and its headings. Changing provider, account or data document requires new confirmation. Remove names, dates of birth, postcodes, NHS or hospital numbers, contact details and identifying free text."
+        }
         alert.addButton(withTitle:"Share for This Session")
         alert.addButton(withTitle:"Use Lessons Only")
         alert.addButton(withTitle:"Cancel")
@@ -60,7 +69,7 @@ extension Viewer {
     }
 
     func recordLearningSharing(_ doc: Document, _ requestID: String, _ documents: [Document], reused: Bool = false) async throws {
-        let record: [String:Any] = ["id":UUID().uuidString,"at":ISO8601DateFormatter().string(from:Date()),"requestID":requestID,"policyVersion":"document-sharing-v2","scope":"app-session","reusedAcceptance":reused,"noPersonIdentifiers":true,"statement":Self.learningSharingStatement,"documents":documents.map{["id":$0.id,"title":$0.title,"kind":$0.kind,"version":$0.gridVersion] as [String:Any]}]
+        let record: [String:Any] = ["id":UUID().uuidString,"at":ISO8601DateFormatter().string(from:Date()),"requestID":requestID,"policyVersion":"document-sharing-v2","scope":"app-session","reusedAcceptance":reused,"noPersonIdentifiers":true,"statement":learningSharingStatement,"documents":documents.map{["id":$0.id,"title":$0.title,"kind":$0.kind,"version":$0.gridVersion] as [String:Any]}]
         let json = String(decoding:try JSONSerialization.data(withJSONObject:record),as:UTF8.self)
         let response = try await learningJavaScript(doc,"window.statsDirectLearn.recordSharingConsent(\(json))")
         guard let state = response["state"] as? [String:Any] else { throw ChatGPTTutor.Failure(message:"Sharing confirmation could not be recorded. No document context was sent.") }

@@ -529,7 +529,12 @@ final class WorksheetAIPlotLabel: NSTextField {
         var usedMethodReply: String?
         // Turning the workbook's sharing off, or clearing its confirmation, forgets the reports the user allowed.
         var share = false { didSet { if !share { forgetReports() } } }
-        var confirmed = false { didSet { if !confirmed { forgetReports() } } }
+        var confirmed = false {
+            didSet {
+                if oldValue && !confirmed { binding.keepHistoryLocal(through:messages.count) }
+                if !confirmed { forgetReports() }
+            }
+        }
         /// The reports whose analysis results the user has said AI Assist may read, by document ID. A new conversation
         /// starts without any, so that StatsDirect asks again.
         var reportsAllowed: Set<String> = []
@@ -1546,7 +1551,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         chooseMethod.isEnabled = !isBusy && !disabled && workbook != nil
         helpChoose.isEnabled = !isBusy && !disabled && chat != nil && (scope != .questionOnly || !waitingForChatGPT)
         if disabled { showNotice(TutorPolicy.message) }
-        else if !waitingForChatGPT, [Self.startingNotice, "Connecting to Microsoft Copilot… Your draft is kept here."].contains(notice.stringValue) { showNotice("") }
+        else if !waitingForChatGPT, AIProvider.available.contains(where: { notice.stringValue == "Connecting to " + $0.name + "… Your draft is kept here." }) { showNotice("") }
         // A policy that disables AI reaches the pane here: the card and the other choices go with it.
         if renderedStarters != canShowWorkbookStarters { render() }
         else if disabled, !guidance.isHidden { renderGuidance() }
@@ -1661,7 +1666,13 @@ final class WorksheetAIPlotLabel: NSTextField {
         var visibleRow = ["id": visibleID, "role": "user", "text": resuming?.acknowledgement ?? question,
                           "context": shared ? "Shared for this question: " + workbook.title
                               : currentQuestionOnly ? "Question only" : "Chat only · No workbook shared"]
+        let usesSnapshots = !viewer.aiService.isChatGPT
         if resuming != nil { visibleRow["permissionAcknowledgment"] = "true" }
+        else if usesSnapshots {
+            // The report card is local. Do not put its question into the next
+            // request if the user declines, dismisses it or the read goes stale.
+            visibleRow["pendingDelivery"] = "true"
+        }
         let questionID = resuming?.questionID ?? visibleID
         // Only the part of the conversation that went to this account travels with the question.
         var history = chat.binding.shareable(chat.messages).filter { $0["permissionAcknowledgment"] != "true" }
@@ -1709,8 +1720,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         // sharing of the unchanged example workbook. The first call for a report the user has not allowed reads nothing:
         // the turn is ended here and StatsDirect asks its own question (Windows ScriptAIPane.cs ReadWorksheetReportAsync).
         let fromReport = viewer.active?.reportEntries != nil
-        let usesCopilot = viewer.aiService.provider == .copilot
-        let wantsReport = !usesCopilot || resuming != nil || CopilotClient.asksAboutReport(question)
+        let wantsReport = !usesSnapshots || resuming != nil || ApprovedAIContext.asksAboutReport(question)
         let reportInFront = shared && fromReport && wantsReport ? viewer.active : nil
         let staged = RequestState()
         let context = ScriptAIContext(viewer: viewer, script: nil, workbook: shared ? workbook : nil,
@@ -1825,18 +1835,26 @@ final class WorksheetAIPlotLabel: NSTextField {
             do {
                 try context.check()
                 if shared { try await context.prepareWorksheetRead(for: question) }
-                if usesCopilot, let reportInFront, !chat.reportsAllowed.contains(reportInFront.id) {
-                    // Copilot has no report-request tool. Ask locally, before
+                if usesSnapshots, let reportInFront, !chat.reportsAllowed.contains(reportInFront.id) {
+                    // These providers have no report-request tool. Ask locally, before
                     // sending even the question. Yes resumes this exact turn.
-                    guard viewer.active === reportInFront else { throw CopilotFailure.changed }
+                    guard viewer.active === reportInFront else { throw AIDataFailure.changed }
                     askToReadReport(reportInFront,revision:reportInFront.reportRevision,questionID:questionID,
                                     in:chat,context:context,replyID:replyID,workbook:workbook)
                     return
                 }
-                let approved = usesCopilot ? try await context.copilotSnapshot() : nil
+                var approved = usesSnapshots ? try await context.approvedSnapshot() : nil
+                if let deliver = approved?.delivered {
+                    approved?.delivered = {
+                        deliver()
+                        if let index = chat.messages.firstIndex(where: { $0["id"] == questionID }) {
+                            chat.messages[index]["pendingDelivery"] = nil
+                        }
+                    }
+                }
                 // The program's own lines are made as the question is sent, where Windows makes them: the displayed level
                 // of the limits of agreement is read from the allowed report's own results.
-                let questionNotes = shared && (!usesCopilot || reportInFront != nil) ? await Self.questionNotes(reportInFront:reportInFront,chat:chat,viewer:viewer,
+                let questionNotes = shared && (!usesSnapshots || reportInFront != nil) ? await Self.questionNotes(reportInFront:reportInFront,chat:chat,viewer:viewer,
                                                                       workbook:workbook,context:context) : []
                 try context.check()
                 // Without sharing, tool failures must not reveal private workbook details.
@@ -1844,12 +1862,12 @@ final class WorksheetAIPlotLabel: NSTextField {
                     messages: currentQuestionOnly ? [visibleRow] : messages, tools: tools, purpose: .worksheet,
                     progress: progress, toolHandler: handler, toolDelivered: delivered,
                     guidanceRefusal: shared ? nil : WorksheetAIDistribution.questionOnlyRefusal, worksheetScope: scope,
-                    questionNotes: questionNotes, recipient: recipient, copilotContext: approved,
+                    questionNotes: questionNotes, recipient: recipient, providerContext: approved,
                     modelReported: { [weak self] model in
                         if let self, self.acceptsRequest(token) { self.answeringModel = model }
                     })
                 try context.check()
-                if usesCopilot, let reportInFront { chat.reportForNotes = reportInFront.id }
+                if usesSnapshots, let reportInFront { chat.reportForNotes = reportInFront.id }
                 // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
                 if let report = staged.reportToAsk {
                     askToReadReport(report.document, revision: report.revision, questionID: questionID,
@@ -1970,7 +1988,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         cardFocus = false
         clarification = nil
         guard choice == "yes" else {
-            appendLocalExchange(option.answer, reply: Self.reportNotReadReply, in: chat)
+            appendLocalExchange(option.answer, reply: Self.reportNotReadReply, in: chat, localOnly: true)
             render()
             return false
         }
@@ -2703,9 +2721,15 @@ final class WorksheetAIPlotLabel: NSTextField {
         return submit(option.answer, typed: false, helpTopic: helpTopic, answers: answers, explainInConversation: true)
     }
 
-    private func appendLocalExchange(_ question: String, reply: String, in chat: Conversation) {
-        chat.messages.append(["id": UUID().uuidString, "role": "user", "text": question])
-        chat.messages.append(["id": UUID().uuidString, "role": "assistant", "text": reply, "local": "true"])
+    private func appendLocalExchange(_ question: String, reply: String, in chat: Conversation, localOnly: Bool = false) {
+        var questionRow = ["id": UUID().uuidString, "role": "user", "text": question]
+        var replyRow = ["id": UUID().uuidString, "role": "assistant", "text": reply, "local": "true"]
+        if localOnly {
+            questionRow["permissionAcknowledgment"] = "true"
+            replyRow["permissionAcknowledgment"] = "true"
+        }
+        chat.messages.append(questionRow)
+        chat.messages.append(replyRow)
         showNotice("")
         if !nativeActionFallback { reveal(transcript.view) }
     }

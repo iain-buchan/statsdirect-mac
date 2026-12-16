@@ -12,14 +12,16 @@ struct AIProvider: Equatable, Hashable {
     /// The company that receives the questions. AI Options names it beside the provider, as on Windows (12 December 2026).
     var company: String = ""
     static let chatGPT = AIProvider(id: "chatgpt", name: "ChatGPT", company: "OpenAI")
+    static let claude = AIProvider(id:"claude",name:"Claude",company:"Anthropic")
     static let copilot = AIProvider(id: "microsoftcopilot", name: "Microsoft Copilot", company: "Microsoft")
     /// The provider as AI Options lists it: "ChatGPT, from OpenAI".
     var optionTitle: String {
         if self == .copilot { return "Microsoft Copilot (work or school)" }
+        if self == .claude { return "Claude (API key)" }
         return company.isEmpty ? name : name + ", from " + company
     }
     /// The providers the chooser offers, in order.
-    static let available: [AIProvider] = [.chatGPT, .copilot]
+    static let available: [AIProvider] = [.chatGPT, .copilot, .claude]
     static func named(_ id: String?) -> AIProvider? { available.first { $0.id == id } }
 }
 
@@ -76,11 +78,13 @@ enum AIConnectionText {
     }
     /// "Send to ChatGPT as {A} ({W})." Said on hover, keyboard focus and to VoiceOver by every Send.
     static func send(_ snapshot: AIConnectionSnapshot) -> String {
+        if snapshot.provider == .claude { return "Send to Claude using the saved API key." }
         guard let who = identity(snapshot) else { return "Send to \(snapshot.provider.name). Account details unavailable." }
         return "Send to \(snapshot.provider.name) as \(who)."
     }
     /// "Connected to ChatGPT as {A} ({W})."
     static func connected(_ snapshot: AIConnectionSnapshot) -> String {
+        if snapshot.provider == .claude { return "Connected to Claude using the saved API key." }
         guard let who = identity(snapshot) else { return "Connected to \(snapshot.provider.name). Account details unavailable." }
         return "Connected to \(snapshot.provider.name) as \(who)."
     }
@@ -99,6 +103,14 @@ enum AIConnectionText {
     /// What the connection control says on hover, keyboard focus and to VoiceOver.
     static func controlHelp(_ snapshot: AIConnectionSnapshot) -> String {
         let name = snapshot.provider.name
+        if snapshot.provider == .claude {
+            switch snapshot.state {
+            case .signedOut, .setup: return "Set up a Claude API key in AI Options. Your draft is kept."
+            case .restoring: return "Checking your Claude API key. Your draft is kept."
+            case .offline: return "The Claude API key could not be checked. Choose Retry. Your draft is kept."
+            default: break
+            }
+        }
         switch snapshot.state {
         case .disabled: return disabledHelp
         case .signedOut:
@@ -265,6 +277,9 @@ struct AIRecipientBinding {
     func isStale(for current: String?) -> Bool { current != nil && recipient != nil && recipient != current }
     mutating func bind(_ current: String?) { recipient = current }
     mutating func startFresh(at count: Int) { recipient = nil; localUpTo = count }
+    // Revoking sharing leaves the transcript and local R dependencies intact.
+    // A later approval authorises new material only, even for the same account.
+    mutating func keepHistoryLocal(through count: Int) { localUpTo = max(localUpTo, count) }
     mutating func reset() { recipient = nil; localUpTo = 0 }
     func shareable(_ messages: [[String: String]]) -> [[String: String]] { Array(messages.dropFirst(min(localUpTo, messages.count))) }
 }

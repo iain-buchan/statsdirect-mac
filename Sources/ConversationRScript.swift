@@ -145,6 +145,18 @@ enum ConversationRScript {
         guard before.count == position else { return -1 }
         return zip(list, before).allSatisfy { same($0.shown, $1) } ? position : -1
     }
+    /// The selected reply determines whose earlier code it can use. Native
+    /// conversations mark a change explicitly. Saved Learning entries instead
+    /// carry an opaque recipient per turn. Never cross even an A–B–A switch.
+    private static func replayStart(_ messages: [[String:String]], at index: Int) -> Int {
+        if messages[index]["lessonPrompt"] == "true" { return index }
+        let recipient = messages[index]["recipient"]
+        guard let boundary = messages.prefix(index).lastIndex(where: {
+            $0["aiBoundary"] == "true" || ($0["lessonPrompt"] != "true" && $0["recipient"] != recipient)
+        }) else { return 0 }
+        return boundary + 1
+    }
+
     static func build(_ messages: [[String:String]], messageIndex: Int, blockIndex: Int = -1,
                       currentReplyOnly: Bool = false) throws -> String {
         guard messages.indices.contains(messageIndex), ["user","assistant"].contains(messages[messageIndex]["role"] ?? "") else {
@@ -167,7 +179,8 @@ enum ConversationRScript {
             guard result.utf8.count + code.utf8.count <= 2_000_000 else { throw Failure(message:"The conversation is too large for one R script. Start a new conversation with the relevant source.") }
             result += "\n# " + label + "\n" + code + "\n"
         }
-        for i in (currentReplyOnly ? messageIndex : 0)...messageIndex {
+        let first = currentReplyOnly ? messageIndex : replayStart(messages,at:messageIndex)
+        for i in first...messageIndex {
             let message = messages[i], source = message["rSource"] ?? ""
             if !source.isEmpty && source != previousSource { try append("Source script snapshot shared for this question",source); previousSource = source }
             try append("Worksheet values read for this reply (fixed snapshot)",message["rData"] ?? "")
@@ -193,7 +206,8 @@ enum ConversationRScript {
         guard code.contains(where:{!$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}) else {
             throw Failure(message:"This reply contains no R code to run.")
         }
-        let bindings = messages[...messageIndex].filter { $0["role"] == "assistant" && $0["incomplete"] != "true" }
+        let first = replayStart(messages,at:messageIndex)
+        let bindings = messages[first...messageIndex].filter { $0["role"] == "assistant" && $0["incomplete"] != "true" }
             .compactMap { $0["rData"] }.filter { !$0.isEmpty }
         let parts = bindings + code
         let size = parts.reduce(0) { $0 + $1.utf8.count + 2 }

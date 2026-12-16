@@ -7,10 +7,13 @@ import CryptoKit
 @MainActor final class FixtureCredentials: CopilotCredentials {
     var items = [String:CopilotGrant]()
     func load(_ registration: CopilotRegistration) throws -> CopilotGrant? { items[registration.key] }
-    func store(_ grant: CopilotGrant?, for registration: CopilotRegistration) throws { items[registration.key] = grant }
+    func store(_ grant: CopilotGrant?, for registration: CopilotRegistration, replacing expected: UUID?) throws {
+        guard items[registration.key]?.revision == expected else { throw CopilotFailure.changed }
+        items[registration.key] = grant
+    }
 }
 
-@MainActor final class FixtureHTTP: CopilotHTTP {
+@MainActor final class FixtureHTTP: AIProviderHTTP {
     let config = CopilotRegistration.preview
     var user = "00000000-0000-4000-9000-000000000001"
     var returnedTenant: String?
@@ -21,6 +24,7 @@ import CryptoKit
     var requests = [URLRequest]()
     var chats = [[String:Any]]()
     var opened = 0
+    var nextAnswer: String?
     var beforeChat: (() async throws -> Void)?
     var duringChat: (() async throws -> Void)?
     var latest: String { (chats.last?["message"] as? [String:String])?["text"] ?? "" }
@@ -40,7 +44,7 @@ import CryptoKit
         return try JSONSerialization.data(withJSONObject:["id_token":"mock.\(payload).fixture","token_type":"Bearer",
                 "expires_in":3600,"access_token":"synthetic-access","refresh_token":"synthetic-grant"])
     }
-    func post(_ request: URLRequest, dispatched: () -> Void) async throws -> (Int,Data) {
+    func send(_ request: URLRequest, dispatched: () -> Void) async throws -> (Int,Data) {
         guard request.httpMethod == "POST", let url = request.url else { throw CopilotFailure.invalidReply }
         requests.append(request)
         dispatched()
@@ -62,8 +66,10 @@ import CryptoKit
         chats.append(body)
         if let hook = duringChat { duringChat = nil; try await hook() }
         if chatStatus != 200 { return (chatStatus,Data("PRIVATE_BODY".utf8)) }
+        let reply = nextAnswer ?? "Reply from Copilot \(chats.count)"
+        nextAnswer = nil
         return (200,try JSONSerialization.data(withJSONObject:["id":"session-\(opened)",
-                        "messages":[["text":latest],["text":"Reply from Copilot \(chats.count)"]]]))
+                        "messages":[["text":latest],["text":reply]]]))
     }
 }
 
@@ -83,6 +89,10 @@ import CryptoKit
         throw ChatGPTTutor.Failure(message:"Timeout waiting for " + what)
     }
     static func main() {
+        if CommandLine.arguments.contains("--read-synthetic-keychain") {
+            do { try ClaudeChecks.checkRestoredEntries(); exit(0) }
+            catch { print("FAIL: synthetic Keychain restart"); exit(1) }
+        }
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         UserDefaults.standard.set(false,forKey:"automaticUpdateChecks")
@@ -103,6 +113,13 @@ import CryptoKit
                     try check(!FileManager.default.fileExists(atPath:scratch.appendingPathComponent("ChatGPT").path),
                               "no ChatGPT runtime started or profile created under Copilot")
                     print("PASS: \(count) Copilot checks complete"); fflush(stdout)
+                    let initial = count
+                    if ProcessInfo.processInfo.environment["STATSDIRECT_TEST_PROVIDER_KEYCHAIN"] == "1" {
+                        try ClaudeChecks.checkKeychain()
+                    }
+                    try await ClaudeChecks.protocolChecks()
+                    try await ClaudeChecks.app(v)
+                    print("PASS: \(count-initial) Claude checks complete"); fflush(stdout)
                     v.closeApproved = true
                     app.terminate(nil)
                 } catch { print("FAIL: \(error.localizedDescription)"); exit(1) }
@@ -174,7 +191,7 @@ import CryptoKit
             messages:[["role":"user","local":"true","text":"LOCAL"],["role":"assistant","text":"recent","reads":"PRIVATE"],["role":"user","text":"ASK"]],
             instructions:"test",reference:"",notes:[],snapshots:[])
         var sent = 0
-        let approved = CopilotContext(delivered:{sent += 1})
+        let approved = ApprovedAIContext(delivered:{sent += 1})
         func ask() async throws -> String {
             try await relaunched.ask(expected:expected,question:"ASK",body:body,context:approved)
         }
@@ -213,6 +230,12 @@ import CryptoKit
         mock.duringChat = { relaunched.cancelReply(); try Task.checkCancellation() }
         do { _ = try await ask(); throw CopilotFailure.invalidReply }
         catch is CancellationError { try check(true,"Stop cancels the active request") }
+        store.items[config.key] = wrong
+        do { try relaunched.signOut(); throw CopilotFailure.invalidReply }
+        catch CopilotFailure.changed {
+            try check(relaunched.recipient == nil && store.items[config.key] == wrong,"stale Sign Out cannot remove another window’s Microsoft account")
+        }
+        store.items[config.key] = originGrant(mock.user)
         mock.tokenStatus = 400
         let expired = client()
         do { try await expired.refreshAccount(); throw CopilotFailure.invalidReply }
@@ -244,6 +267,7 @@ import CryptoKit
         try await wait("provider choice") { !v.openingTutorConnection && options.primary.title == "Sign in to Microsoft Copilot…" && options.primary.isEnabled }
         try check(options.providerPopup.isEnabled && options.providerPopup.titleOfSelectedItem == label && options.detail.stringValue.contains("StatsDirect Ltd preview"),
                   "exact provider label and preview organisation in AI Options")
+        try ClaudeChecks.render(options.window,"copilot")
         try check(options.status.stringValue == "Not signed in" && mock.requests.isEmpty && signIn == nil,"choosing Copilot restores passively")
         options.primary.performClick(nil)
         try await wait("browser request") { signIn != nil }
@@ -335,6 +359,8 @@ import CryptoKit
             let columns = data?["columns"] as? [[String:Any]]
             try check(data?["rowCount"] as? Int == n && columns?.count == 2 && data?["lastRow"] as? Int == n+1,
                       "public Example has exactly \(n) selected pairs")
+            try check(data?["rowCoverage"] == nil && !mock.latest.contains("Data in these columns span"),
+                      "no metadata about unselected rows in the provider snapshot or its R code")
             try verifyR(data,expected:n == 5 ? 62.6 : 56.11111111111111,count:n)
             try check(!mock.latest.contains("What is the mean age?") && !mock.latest.contains("unselected_QZ"),"no other workbook context")
             try await wait("receipt for \(n) pairs") {
@@ -367,12 +393,36 @@ import CryptoKit
         try check(pane.clarification?.card.reportID == report.id && mock.requests.count == prior,"permission card precedes every remote call")
         try await submit("No.")
         try check(pane.clarification == nil && mock.requests.count == prior,"typed No stays local")
+        try await submit("Explain this report QZ_DISMISSED")
+        try check(pane.clarification?.card.reportID == report.id && mock.requests.count == prior,"second report request also waits locally")
+        try await submit("How should I learn about statistics?")
+        try check(mock.latestJSON["currentQuestion"] as? String == "How should I learn about statistics?" &&
+                  !mock.latest.contains("Interpret these results") && !mock.latest.contains("QZ_DISMISSED") &&
+                  !mock.latest.contains(WorksheetAIPane.reportNotReadReply) && !mock.latest.contains("Stale selection"),
+                  "declined, dismissed and unsent questions stay local on a later turn")
         try await submit("Explain these results")
+        mock.nextAnswer = "QZ_WORKSHEET_QUOTED_542"
         try await submit("Yes.")
         try check(mock.latestJSON["currentQuestion"] as? String == "Explain these results" && mock.latest.contains("QZVISIBLE_RESULT") &&
                   !mock.latest.contains("PRIVATE_REPORT_TITLE"),"typed Yes resumes the exact question with approved visible results only")
         try await submit("How can I get help?")
-        try check(mock.snapshots.isEmpty,"permission does not attach results to unrelated questions")
+        try check(mock.snapshots.isEmpty && mock.latest.contains("QZ_WORKSHEET_QUOTED_542") &&
+                  !mock.latest.contains("QZ_DISMISSED"),"same consent preserves history without attaching an unrelated report")
+        func changeSharing(_ enabled: Bool) {
+            if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+            if (pane.share.state == .on) != enabled { pane.share.performClick(nil) }
+            if enabled && pane.confirm.state == .off { pane.confirm.performClick(nil) }
+        }
+        changeSharing(false)
+        changeSharing(true)
+        try await submit("What does power mean?")
+        try check(mock.latestJSON["currentQuestion"] as? String == "What does power mean?" &&
+                  !mock.latest.contains("QZ_WORKSHEET_QUOTED_542") && !mock.latest.contains("Explain these results"),
+                  "switching workbook sharing off and on before Send leaves report quotations local")
+        let priorReapproval = mock.requests.count
+        try await submit("Explain that report again")
+        try check(pane.clarification?.card.reportID == report.id && mock.requests.count == priorReapproval,"renewed sharing still needs report approval")
+        try await submit("No")
         try await moreSurfaces(v,pane:pane,mock:mock,report:report)
         v.aiSharing.approve()
         let last = mock.requests.count
@@ -424,17 +474,36 @@ import CryptoKit
         try check(ai.heading.stringValue.contains("Microsoft Copilot") && ai.shareScript.title.contains("Microsoft Copilot"),"Report AI names provider")
         ai.shareScript.state = .on; ai.sharingChanged()
         v.aiSharing.approve();ai.updateConnection()
+        mock.nextAnswer = "QZ_REPORT_QUOTED_232"
         ai.input.string="Explain my report";ai.send()
         try await wait("report reply") { !ai.isBusy }
         try check(mock.latestJSON["currentQuestion"] as? String == "Explain my report" && mock.latest.contains("QZVISIBLE_RESULT"),"Report AI passes approved snapshot")
+        ai.input.string="An ordinary follow-up"; ai.send()
+        try await wait("report follow-up") { !ai.isBusy }
+        try check(mock.latestJSON["currentQuestion"] as? String == "An ordinary follow-up" && mock.latest.contains("QZ_REPORT_QUOTED_232"),
+                  "approved report history survives while sharing is unchanged")
+        ai.shareScript.state = .off; ai.sharingChanged()
+        ai.shareScript.state = .on; ai.sharingChanged()
+        ai.input.string="Start with this report"; ai.send()
+        try await wait("renewed report sharing") { !ai.isBusy }
+        try check(mock.latestJSON["currentQuestion"] as? String == "Start with this report" && mock.latest.contains("QZVISIBLE_RESULT") &&
+                  !mock.latest.contains("QZ_REPORT_QUOTED_232") && !mock.latest.contains("Explain my report"),
+                  "off then on shares the current report without earlier quotations")
         let script = v.makeRScript(script:"print('SYNTHETIC_SCRIPT_41')",saved:true)
         ai.open(script)
         ai.shareScript.state = .on;ai.sharingChanged()
         v.aiSharing.approve();ai.updateConnection()
+        mock.nextAnswer = "QZ_SCRIPT_QUOTED_552"
         ai.input.string="Help me with this script";ai.send()
         try await wait("script reply") { !ai.isBusy }
         try check(mock.latestJSON["currentQuestion"] as? String == "Help me with this script" && mock.latest.contains("SYNTHETIC_SCRIPT_41") &&
                   !mock.latest.contains("QZVISIBLE_RESULT"),"Script AI includes its own snapshot only")
+        ai.shareScript.state = .off; ai.sharingChanged()
+        ai.input.string="Ask without the script";ai.send()
+        try await wait("private script question") { !ai.isBusy }
+        try check(mock.latestJSON["currentQuestion"] as? String == "Ask without the script" && mock.snapshots.isEmpty &&
+                  !mock.latest.contains("QZ_SCRIPT_QUOTED_552") && !mock.latest.contains("Help me with this script"),
+                  "script sharing off omits old quotes and source")
         v.openLearning()
         guard let learning = v.documents.first(where:{$0.kind == "learn"}) else { throw CopilotFailure.changed }
         try await wait("Learning") { learning.learningRendererReady }

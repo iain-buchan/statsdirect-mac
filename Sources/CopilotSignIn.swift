@@ -138,41 +138,27 @@ final class CopilotLoopback {
 struct CopilotGrant: Codable, Equatable {
     let user: String
     let refresh: String
+    private(set) var revision = UUID()
 }
 @MainActor protocol CopilotCredentials {
     func load(_ registration: CopilotRegistration) throws -> CopilotGrant?
-    func store(_ grant: CopilotGrant?, for registration: CopilotRegistration) throws
+    func store(_ grant: CopilotGrant?, for registration: CopilotRegistration, replacing expected: UUID?) throws
 }
 @MainActor struct CopilotKeychain: CopilotCredentials {
-    private func query(_ registration: CopilotRegistration) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "StatsDirect") + ".Copilot",
-         kSecAttrAccount as String: registration.key,
-         kSecAttrSynchronizable as String: false]
+    private func item(_ registration: CopilotRegistration) -> ProviderKeychainItem {
+        .init(service:"Copilot",account:registration.key)
     }
     func load(_ registration: CopilotRegistration) throws -> CopilotGrant? {
-        var request = query(registration)
-        request[kSecReturnData as String] = true
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = item as? Data, let grant = try? JSONDecoder().decode(CopilotGrant.self, from: data),
-              !grant.refresh.isEmpty, !grant.user.isEmpty else { throw CopilotFailure.storage }
-        return grant
+        do {
+            guard let data = try item(registration).read() else { return nil }
+            let grant = try JSONDecoder().decode(CopilotGrant.self,from:data)
+            guard !grant.refresh.isEmpty, !grant.user.isEmpty else { throw CopilotFailure.storage }
+            return grant
+        } catch { throw CopilotFailure.storage }
     }
-    func store(_ grant: CopilotGrant?, for registration: CopilotRegistration) throws {
-        let key = query(registration)
-        guard let grant else {
-            let status = SecItemDelete(key as CFDictionary)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw CopilotFailure.storage }
-            return
-        }
-        let content = [kSecValueData as String: try JSONEncoder().encode(grant)] as [String:Any]
-        let status = SecItemUpdate(key as CFDictionary, content as CFDictionary)
-        if status == errSecItemNotFound {
-            var item = key.merging(content) { _, v in v }
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw CopilotFailure.storage }
-        } else if status != errSecSuccess { throw CopilotFailure.storage }
+    func store(_ grant: CopilotGrant?, for registration: CopilotRegistration, replacing expected: UUID?) throws {
+        do { try item(registration).write(try grant.map { try JSONEncoder().encode($0) }, revision:grant?.revision, replacing:expected) }
+        catch KeychainFailure.changed { throw CopilotFailure.changed }
+        catch { throw CopilotFailure.storage }
     }
 }

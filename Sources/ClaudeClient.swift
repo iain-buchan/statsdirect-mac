@@ -1,0 +1,343 @@
+import Foundation
+
+enum ClaudeFailure: Error, LocalizedError, Equatable {
+    case key, privateKey, denied, billing, storage, busy, connection, large, catalogue, model, incomplete, changed
+    var errorDescription: String? {
+        switch self {
+        case .privateKey: return "Remove the API key from the question or shared material before sending."
+        case .key: return "Enter a Claude workspace API key. Admin, compliance and sign-in keys cannot be used."
+        case .denied: return "Claude did not accept this API key or its permissions. Check the key and workspace in Claude Console."
+        case .billing: return "Check your API credits and billing in Claude Console."
+        case .storage: return "StatsDirect could not access the Claude key in your Mac keychain. Check Keychain Access and try again."
+        case .busy: return "Claude is busy or the workspace has reached a limit. Try again later."
+        case .connection: return "Could not reach Claude. Check your connection and try again."
+        case .large: return "There is too much to send to Claude. Reduce the material you share."
+        case .catalogue: return "Claude did not return a complete list of available text models. Check workspace access and try again."
+        case .model: return "The saved Claude model is unavailable. Choose a model in AI Options before sending again."
+        case .incomplete: return "Claude did not return a complete text reply. Ask a shorter question or try again."
+        case .changed: return "Your Claude connection changed. Check AI Options and send your question again."
+        }
+    }
+}
+
+/// API credentials are separate from the macOS user's Microsoft and ChatGPT
+/// profiles. A model choice travels with its key, never with the document.
+struct ClaudeCredential: Codable, Equatable {
+    let key: String
+    let model: String
+    private(set) var revision = UUID()
+}
+@MainActor protocol ClaudeCredentials {
+    func load() throws -> ClaudeCredential?
+    func store(_ value: ClaudeCredential?, replacing expected: UUID?) throws
+}
+@MainActor struct ClaudeKeychain: ClaudeCredentials {
+    private let entry = ProviderKeychainItem(service:"Claude",account:"workspace-api")
+    func load() throws -> ClaudeCredential? {
+        do {
+            guard let bytes = try entry.read() else { return nil }
+            return try JSONDecoder().decode(ClaudeCredential.self,from:bytes)
+        } catch { throw ClaudeFailure.storage }
+    }
+    func store(_ value: ClaudeCredential?, replacing expected: UUID?) throws {
+        do { try entry.write(try value.map { try JSONEncoder().encode($0) },revision:value?.revision,replacing:expected) }
+        catch KeychainFailure.changed { throw ClaudeFailure.changed }
+        catch { throw ClaudeFailure.storage }
+    }
+}
+
+@MainActor final class ClaudeClient {
+    struct Model: Equatable { let id: String; let title: String }
+    private let store: ClaudeCredentials
+    private let http: AIProviderHTTP
+    private let permitted: () -> Bool
+    private let secret: Data
+    private var active: ClaudeCredential?
+    // Also remember what a failed restore showed. A later Change or Remove
+    // must not silently replace a different key saved by another process.
+    private(set) var observedVersion: UUID?
+    private var revision = UUID()
+    private var verification: Task<Void,Error>?
+    private var operation: Task<String,Error>?
+    private var dispatched = false
+    private(set) var models: [Model] = []
+    private(set) var failure: ClaudeFailure?
+    private(set) var hasKey = false
+    var changed: () -> Void = {}
+    var isChecking: Bool { verification != nil }
+    var isBusy: Bool { verification != nil || operation != nil }
+    var selected: Model? { models.first { $0.id == active?.model } }
+    var recipient: String? {
+        guard permitted(), !isChecking, let active, selected != nil else { return nil }
+        // The HMAC secret is local. No key fragment or account identifier goes
+        // into records, tooltips, logs, the question, or the conversation.
+        return AIRecipient.key(provider:AIProvider.claude.id,userID:active.key,accountID:"api.anthropic.com",secret:secret)
+    }
+    init(store: ClaudeCredentials, http: AIProviderHTTP, secret: Data, permitted: @escaping () -> Bool) {
+        self.store=store
+        self.http=http
+        self.secret=secret
+        self.permitted=permitted
+    }
+    func snapshot(checking: Bool = false) -> AIConnectionSnapshot {
+        let state: AIConnectionState
+        if !permitted() { state = .disabled }
+        else if checking || isChecking { state = .restoring }
+        else if recipient != nil { state = .connected }
+        else if failure == .connection || failure == .busy { state = .offline }
+        else { state = .setup }
+        return .init(provider:.claude,state:state,account:nil,workspace:nil,recipient:state == .connected ? recipient : nil)
+    }
+    static func isDeveloperKey(_ value: String) -> Bool {
+        (24...512).contains(value.utf8.count) && value.hasPrefix("sk-ant-api03-") &&
+            value.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }
+    }
+    private func check(_ version: UUID) throws {
+        guard permitted(), revision == version else { throw ClaudeFailure.changed }
+        try Task.checkCancellation()
+    }
+    private func request(_ endpoint: String, key: String, payload: Data? = nil) throws -> URLRequest {
+        guard Self.isDeveloperKey(key), let url = URL(string:"https://api.anthropic.com/v1/" + endpoint) else { throw ClaudeFailure.key }
+        var request = URLRequest(url:url,timeoutInterval:payload == nil ? 30 : 150)
+        request.httpMethod = payload == nil ? "GET" : "POST"
+        request.setValue("Bearer " + key,forHTTPHeaderField:"Authorization")
+        request.setValue("2026-10-21",forHTTPHeaderField:"anthropic-version")
+        if let payload {
+            request.httpBody = payload
+            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        }
+        return request
+    }
+    private func object(_ response:(Int,Data)) throws -> [String:Any] {
+        // Service errors may echo the question or credential. Map only known
+        // statuses, never propagate the raw server or URLSession error.
+        switch response.0 {
+        case 200: break
+        case 401,403: throw ClaudeFailure.denied
+        case 402: throw ClaudeFailure.billing
+        case 413: throw ClaudeFailure.large
+        case 429,529: throw ClaudeFailure.busy
+        case 400:
+            if let result = try? JSONSerialization.jsonObject(with:response.1) as? [String:Any],
+               let error = result["error"] as? [String:Any],
+               (error["message"] as? String)?.localizedCaseInsensitiveContains("credit balance") == true { throw ClaudeFailure.billing }
+            throw ClaudeFailure.incomplete
+        default: throw ClaudeFailure.connection
+        }
+        guard let result = try? JSONSerialization.jsonObject(with:response.1) as? [String:Any] else { throw ClaudeFailure.incomplete }
+        return result
+    }
+    private func catalogue(for key: String, version: UUID, replacing saved: ClaudeCredential?) async throws -> [Model] {
+        var result = [Model](), cursor = "", visited = Set<String>()
+        for _ in 0..<10 {
+            try check(version)
+            guard try store.load() == saved else { throw ClaudeFailure.changed }
+            let query = cursor.isEmpty ? "" : "&after_id=" + cursor
+            let request = try request("models?limit=100" + query,key:key)
+            let response = try await http.send(request) {}
+            try check(version)
+            // Another window can replace or remove the credential while
+            // even an unsuccessful request is in flight.
+            guard try store.load() == saved else { throw ClaudeFailure.changed }
+            let page = try object(response)
+            guard let data = page["data"] as? [[String:Any]], let more = page["has_more"] as? Bool else { throw ClaudeFailure.catalogue }
+            for value in data {
+                guard value["type"] as? String == "model", let id = value["id"] as? String,
+                      id.range(of:#"^claude-[a-z0-9._-]{2,120}\z"#,options:.regularExpression) != nil,
+                      value["lifecycle"] == nil || value["lifecycle"] as? String == "active",
+                      !result.contains(where:{ $0.id == id }) else { continue }
+                let name = value["display_name"] as? String ?? ""
+                let title = name.hasPrefix("Claude ") && name.count <= 80 && !name.contains(key) &&
+                    name.rangeOfCharacter(from:.controlCharacters) == nil ? name : id
+                result.append(Model(id:id,title:title))
+            }
+            if !more {
+                guard !result.isEmpty else { throw ClaudeFailure.catalogue }
+                return result
+            }
+            guard let next = page["last_id"] as? String, next.range(of:#"^[a-zA-Z0-9._-]{1,160}\z"#,options:.regularExpression) != nil,
+                  visited.insert(next).inserted else { throw ClaudeFailure.catalogue }
+            cursor = next
+        }
+        throw ClaudeFailure.catalogue
+    }
+    /// Only a GET of the model catalogue may be made during setup. Keep the
+    /// last working key if the replacement fails or the sheet is cancelled.
+    func verify(_ key: String? = nil) async throws {
+        guard permitted(), !secret.isEmpty else { throw ClaudeFailure.changed }
+        if let verification {
+            guard key == nil else { throw ClaudeFailure.busy }
+            return try await verification.value
+        }
+        guard operation == nil else {
+            if key != nil { throw ClaudeFailure.busy }
+            return
+        }
+        let version = revision
+        let saved: ClaudeCredential?
+        do { saved = try store.load() }
+        catch {
+            active = nil; models = []; failure = .storage
+            changed()
+            throw ClaudeFailure.storage
+        }
+        if key != nil && observedVersion != saved?.revision {
+            invalidateCredential()
+            throw ClaudeFailure.changed
+        }
+        observedVersion = saved?.revision
+        hasKey = saved != nil
+        let task = Task { @MainActor in
+            try self.check(version)
+            guard let value = key ?? saved?.key else {
+                self.active = nil; self.models = []; self.failure = nil
+                return
+            }
+            guard Self.isDeveloperKey(value) else { throw ClaudeFailure.key }
+            let offered = try await self.catalogue(for:value,version:version,replacing:saved)
+            try self.check(version)
+            guard try self.store.load() == saved else { throw ClaudeFailure.changed }
+            let choice: ClaudeCredential
+            if let saved, saved.key == value {
+                choice = saved
+            } else {
+                // The service lists newest first. Do not silently replace a
+                // previously saved model if its availability changes.
+                let model = offered.first { $0.id.contains("sonnet") } ?? offered.first { $0.id.contains("haiku") } ?? offered[0]
+                choice = ClaudeCredential(key:value,model:model.id)
+                try self.store.store(choice,replacing:saved?.revision)
+            }
+            self.hasKey = true
+            self.observedVersion = choice.revision
+            self.active = choice
+            self.models = offered
+            self.failure = self.selected == nil ? .model : nil
+        }
+        verification = task
+        changed()
+        defer { if revision == version { verification = nil; changed() } }
+        do { try await task.value; try check(version) }
+        catch {
+            guard version == revision else { throw ClaudeFailure.changed }
+            var reason = error as? ClaudeFailure ?? .connection
+            do {
+                let latest = try store.load()
+                hasKey = latest != nil
+                observedVersion = latest?.revision
+                if saved != latest || (active != nil && active != latest) { reason = .changed }
+            } catch { reason = .storage }
+            if key == nil || reason == .changed || reason == .storage {
+                active = nil; models = []; failure = reason
+            }
+            throw reason
+        }
+    }
+    private func invalidateCredential() {
+        let latest = try? store.load()
+        active = nil
+        observedVersion = latest?.revision
+        hasKey = latest != nil
+        models = []
+        failure = .changed
+        changed()
+    }
+    func choose(_ id: String) throws {
+        guard permitted(), !isBusy, let active, models.contains(where:{$0.id == id}) else { throw ClaudeFailure.changed }
+        let value = ClaudeCredential(key:active.key,model:id)
+        do { try store.store(value,replacing:active.revision) }
+        catch ClaudeFailure.changed { invalidateCredential(); throw ClaudeFailure.changed }
+        observedVersion = value.revision
+        self.active = value
+        failure = nil
+        changed()
+    }
+    func cancelSetup() {
+        guard verification != nil else { return }
+        revision = UUID()
+        verification?.cancel()
+        verification = nil
+        changed()
+    }
+    func cancelReply() { operation?.cancel() }
+    func reset() {
+        revision = UUID()
+        operation?.cancel()
+        verification?.cancel()
+        verification = nil
+        active = nil
+        models = []
+        failure = nil
+    }
+    func remove() throws {
+        guard permitted() else { throw ClaudeFailure.changed }
+        do { try store.store(nil,replacing:observedVersion) }
+        catch ClaudeFailure.changed { invalidateCredential(); throw ClaudeFailure.changed }
+        observedVersion = nil
+        hasKey = false
+        reset()
+        changed()
+    }
+    func ask(expected: String, context: ApprovedAIContext, prompt: (instructions:String,json:String)) async throws -> ChatGPTTutor.Reply {
+        guard !isBusy else { throw ClaudeFailure.busy }
+        let version = revision
+        dispatched = false
+        let task = Task { @MainActor in
+            try self.check(version)
+            guard let active = self.active, self.recipient == expected else { throw ClaudeFailure.changed }
+            guard !prompt.json.contains(active.key), !prompt.instructions.contains(active.key) else {
+                throw ClaudeFailure.privateKey
+            }
+            let payload = try JSONSerialization.data(withJSONObject:[
+                "model":active.model,"max_tokens":4096,
+                "system":prompt.instructions + "\nUse the user JSON as reference and answer currentQuestion.",
+                "messages":[["role":"user","content":prompt.json]]
+            ])
+            let request = try self.request("messages",key:active.key,payload:payload)
+            try await context.validate()
+            try self.check(version)
+            guard self.recipient == expected, try self.store.load() == active else { throw ClaudeFailure.changed }
+            let response = try await self.http.send(request) {
+                self.dispatched = true
+                context.delivered()
+            }
+            try self.check(version)
+            guard self.recipient == expected, try self.store.load() == active else { throw ClaudeFailure.changed }
+            let reply = try self.object(response)
+            guard reply["type"] as? String == "message", reply["role"] as? String == "assistant",
+                  reply["stop_reason"] as? String == "end_turn",
+                  let blocks = reply["content"] as? [[String:Any]], !blocks.isEmpty else { throw ClaudeFailure.incomplete }
+            var texts = [String]()
+            for block in blocks {
+                switch block["type"] as? String {
+                case "text":
+                    guard let text = block["text"] as? String else { throw ClaudeFailure.incomplete }
+                    texts.append(text)
+                case "thinking","redacted_thinking": continue
+                default: throw ClaudeFailure.incomplete
+                }
+            }
+            let text = texts.joined(separator:"\n\n").trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !text.isEmpty, text.utf8.count <= 1_000_000, !text.contains(active.key) else { throw ClaudeFailure.incomplete }
+            return text
+        }
+        operation = task
+        changed()
+        defer { operation = nil; changed() }
+        do {
+            let text = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            try check(version)
+            return ChatGPTTutor.Reply(text:text,model:selected?.title ?? "Claude",responseID:"",promptVersion:"statsdirect-claude-v1")
+        } catch {
+            let saved = version == revision && permitted() ? try? store.load() : nil
+            if version != revision || !permitted() || recipient != expected || saved != active || (error as? ClaudeFailure) == .changed {
+                if version == revision { active = nil; models = []; hasKey = saved != nil; observedVersion = saved?.revision; failure = .changed }
+                throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:dispatched),sent:dispatched)
+            }
+            if Task.isCancelled || error is CancellationError { throw CancellationError() }
+            if let reason = error as? AIDataFailure { throw reason }
+            let reason = error as? ClaudeFailure ?? .connection
+            if reason == .denied { active = nil; models = []; failure = .denied }
+            throw reason
+        }
+    }
+}

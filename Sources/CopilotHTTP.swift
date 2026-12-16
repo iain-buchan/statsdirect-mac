@@ -1,57 +1,5 @@
 import Foundation
 
-/// Dispatch a single POST. Validate the response without surfacing tokens,
-/// prompts, tenant details, service error bodies or browser query strings.
-@MainActor protocol CopilotHTTP {
-    func post(_ request: URLRequest, dispatched: () -> Void) async throws -> (Int, Data)
-}
-
-private final class NoCopilotRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
-@MainActor final class CopilotNetwork: CopilotHTTP {
-    private let session: URLSession
-    init() {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        config.timeoutIntervalForResource = 180
-        session = URLSession(configuration: config, delegate: NoCopilotRedirects(), delegateQueue: nil)
-    }
-    deinit { session.invalidateAndCancel() }
-    func post(_ request: URLRequest, dispatched: () -> Void) async throws -> (Int, Data) {
-        try Task.checkCancellation()
-        guard let url = request.url, url.scheme == "https", url.port == nil,
-              url.host == "login.microsoftonline.com" || url.host == "workiq.svc.cloud.microsoft" else { throw CopilotFailure.connection }
-        // Resume and record the hand-off on this same actor, with no suspension
-        // between the caller's last consent/identity check and dispatch.
-        let transfer = Transfer()
-        return try await withTaskCancellationHandler {
-            try Task.checkCancellation()
-            return try await withCheckedThrowingContinuation { continuation in
-                let task = session.dataTask(with:request) { data, response, error in
-                    if (error as? URLError)?.code == .cancelled { continuation.resume(throwing:CancellationError()); return }
-                    guard error == nil, let data, let http = response as? HTTPURLResponse, http.url == url else {
-                        continuation.resume(throwing:CopilotFailure.connection); return
-                    }
-                    guard data.count <= 4_000_000 else { continuation.resume(throwing:CopilotFailure.invalidReply); return }
-                    continuation.resume(returning:(http.statusCode, data))
-                }
-                transfer.task = task
-                task.resume()
-                dispatched()
-            }
-        } onCancel: { Task { @MainActor in transfer.task?.cancel() } }
-    }
-    @MainActor private final class Transfer { var task: URLSessionDataTask? }
-}
-
 struct CopilotIdentity {
     let grant: CopilotGrant
     let display: String

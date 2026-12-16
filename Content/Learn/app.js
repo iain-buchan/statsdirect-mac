@@ -27237,16 +27237,17 @@ Teaching rationale: ${item.explanation}` : "";
   };
   var help = {
     signedOut: (_, settings2) => settings2.providerManaged ? settings2.provider.id === "microsoftcopilot" ? "Sign in with your Microsoft 365 work or school account. Your draft is kept." : "Sign in to use AI. Your draft is kept." : "Choose an AI provider and sign in. Your draft is kept.",
-    setup: (p) => `StatsDirect needs to install the ${p} component before it can check your saved sign-in. Your draft is kept.`,
-    restoring: (p) => `Checking your saved ${p} sign-in. Your draft is kept.`,
+    setup: (p) => p === "Claude" ? "Set up a Claude API key in AI Options. Your draft is kept." : `StatsDirect needs to install the ${p} component before it can check your saved sign-in. Your draft is kept.`,
+    restoring: (p) => p === "Claude" ? "Checking your Claude API key. Your draft is kept." : `Checking your saved ${p} sign-in. Your draft is kept.`,
     signingIn: (p) => `Finish signing in to ${p} in your browser. Your draft is kept and is not sent.`,
-    offline: (p) => `StatsDirect could not reach ${p} to check your sign-in. Your draft is kept. Choose Retry.`,
+    offline: (p) => p === "Claude" ? "The Claude API key could not be checked. Choose Retry." : `StatsDirect could not reach ${p} to check your sign-in. Your draft is kept. Choose Retry.`,
     disabled: () => "Online AI is disabled by your organisation. Local analysis, R, lessons and help remain available."
   };
   var words = (table, settings2) => (table[settings2.state] ?? table.signedOut)(providerName(settings2), settings2);
   var sendButton = (settings2) => settings2.state === "connected" ? "Send" : words(buttons, settings2);
   var connectionButton = (settings2) => settings2.state === "connected" ? providerName(settings2) : words(buttons, settings2);
   var withAccount = (start, settings2) => {
+    if (settings2.provider?.id === "claude") return start + " using the saved API key.";
     const name = accountName(settings2);
     return name ? `${start} as ${name}.` : `${start}. ${noDetails}`;
   };

@@ -74,33 +74,62 @@ import WebKit
         return doc
     }
     func remember(_ text: String) { if !sources.contains(text) { sources.append(text) } }
-    /// Work IQ receives one approved, focused document. Never dump the
+    /// Lesson history already belongs to the current recipient. A reply can
+    /// still quote a document that has since been deselected. Keep that reply
+    /// and older turns local unless their exact permission is still current.
+    func snapshotHistory(_ messages: [[String:String]], lesson: String, userMessageID: String) -> [[String:String]] {
+        let question = Array(messages.suffix(1))
+        guard let learner, !userMessageID.isEmpty,
+              let saved = learner.learningState?["conversation"] as? [[String:Any]] else { return question }
+        let transcript = saved.filter { ($0["lessonId"] as? String ?? "epidemiology") == lesson }
+        guard transcript.last?["id"] as? String == userMessageID else { return question }
+        let source = allowed.count == 1 ? allowed.first : sourceID
+        var count = 0
+        for entry in transcript.suffix(messages.count).reversed() {
+            if let names = entry["workspaceSources"] as? [String], !names.isEmpty {
+                guard let id = entry["id"] as? String, let proof = learner.learningSharedReplies[id],
+                      proof.revision == viewer.aiSharing.historyRevision,
+                      proof.source == source, allowed.contains(proof.source) else { break }
+            }
+            count += 1
+        }
+        return Array(messages.suffix(count))
+    }
+
+    /// A provider without tools receives one approved, focused document. Never dump the
     /// workspace or forward HTML controls when a service cannot request tools.
-    func copilotSnapshot() async throws -> CopilotContext {
+    func approvedSnapshot() async throws -> ApprovedAIContext {
         try check()
+        // Authorisation may cover several open documents. A snapshot can
+        // include just the focused one, including in its local Open in R replay.
+        rSource = ""
         let focus = allowed.count == 1 ? allowed.first : sourceID
         guard let sourceID = focus, allowed.contains(sourceID) else {
-            return CopilotContext(validate:{ [self] in try check() })
+            return ApprovedAIContext(validate:{ [self] in try check() })
         }
         let doc = try document(sourceID)
         if doc.kind == "grid", candidates.filter({ $0.kind == "grid" && allowed.contains($0.id) }).count != 1 {
-            throw ChatGPTTutor.Failure(message:"In Tutor context, choose one workbook and select a visible range for Microsoft Copilot.")
+            throw ChatGPTTutor.Failure(message:"In Tutor context, choose one workbook and select a visible range for " + viewer.aiService.provider.name + ".")
         }
         guard ["grid","r","report"].contains(doc.kind) else {
-            return CopilotContext(validate:{ [self] in try check() })
+            return ApprovedAIContext(validate:{ [self] in try check() })
         }
         let source = ScriptAIContext(viewer:viewer,script:doc.kind == "r" ? doc : nil,
             workbook:doc.kind == "grid" ? doc : nil, report:doc.kind == "report" ? doc : nil,
             usesSessionConsent:false,active:{ [weak self] in self?.allowed.contains(sourceID) == true })
-        let snapshot = try await source.copilotSnapshot()
+        let snapshot = try await source.approvedSnapshot()
         try check()
-        return CopilotContext(records:snapshot.records,validate:{ [self] in
+        return ApprovedAIContext(records:snapshot.records,validate:{ [self] in
             try await snapshot.validate()
             _ = try document(sourceID)
         },delivered:{ [self] in
             snapshot.delivered()
+            rSource = source.rSource
             rData = source.rData
-            if !snapshot.records.isEmpty { remember(doc.title) }
+            if !snapshot.records.isEmpty {
+                learner?.learningSharedReplies[requestID] = (doc.id, viewer.aiSharing.historyRevision)
+                remember(doc.title)
+            }
         })
     }
     func overview() async throws -> [String:Any] {

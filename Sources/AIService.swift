@@ -7,18 +7,24 @@ import Cocoa
     unowned let viewer: Viewer
     private var chat: ChatGPTTutor { viewer.chatGPTTutor }
     private var copilot: CopilotClient?
+    private(set) var claude: ClaudeClient?
+    private let claudeCredentials: ClaudeCredentials
+    private let claudeHTTP: AIProviderHTTP
     private let policySource: () -> AIProviderPolicy
     private let credentials: CopilotCredentials
-    private let http: CopilotHTTP
+    private let http: AIProviderHTTP
     private var current: AIProviderPolicy
     private var observers: [NSObjectProtocol] = []
     private var ended = false
 
-    init(_ viewer: Viewer, credentials: CopilotCredentials? = nil, http: CopilotHTTP? = nil,
+    init(_ viewer: Viewer, credentials: CopilotCredentials? = nil, http: AIProviderHTTP? = nil,
+         claudeCredentials: ClaudeCredentials? = nil, claudeHTTP: AIProviderHTTP? = nil,
          policy: @escaping () -> AIProviderPolicy = { .current }) {
         self.viewer = viewer
         self.credentials = credentials ?? CopilotKeychain()
-        self.http = http ?? CopilotNetwork()
+        self.http = http ?? AIProviderNetwork(provider:.copilot)
+        self.claudeCredentials = claudeCredentials ?? ClaudeKeychain()
+        self.claudeHTTP = claudeHTTP ?? AIProviderNetwork(provider:.claude)
         policySource = policy
         current = policy()
         configure()
@@ -30,8 +36,19 @@ import Cocoa
     }
     deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
     private func configure() {
-        guard current.allows(.copilot), let registration = current.registration else { return }
+        guard !current.blocked, current.provider != .chatGPT else { return }
         let store = AIConnectionStore(folder:chat.storage.deletingLastPathComponent().appendingPathComponent("AI Connection"))
+        if current.allows(.claude) {
+            let client = ClaudeClient(store:claudeCredentials,http:claudeHTTP,secret:store.secret()) { [weak self] in
+                guard let self, !self.ended else { return false }
+                let policy = self.policySource()
+                return policy.allows(.claude) && policy == self.current
+            }
+            client.changed = { [weak viewer] in viewer?.connectionChanged() }
+            claude = client
+            return
+        }
+        guard current.allows(.copilot), let registration = current.registration else { return }
         let client = CopilotClient(registration:registration,secret:store.secret(),credentials:credentials,http:http) { [weak self] in
             guard let self, !self.ended else { return false }
             let policy = self.policySource()
@@ -50,6 +67,8 @@ import Cocoa
         current = policy
         copilot?.reset()
         copilot = nil
+        claude?.reset()
+        claude = nil
         configure()
         viewer.connectedAIRecipient = nil
         viewer.lastAIRecipient = nil
@@ -64,14 +83,19 @@ import Cocoa
     var provider: AIProvider { policy.provider }
     var isChatGPT: Bool { policy.allows(.chatGPT) }
     var runtime: TutorRuntimeInstaller? { isChatGPT ? chat.runtime : nil }
-    var recipient: String? { isChatGPT ? chat.recipient : copilot?.recipient }
-    var account: ChatGPTTutor.Account? { isChatGPT ? chat.account : copilot?.account }
-    var isCheckingAccount: Bool { isChatGPT ? chat.isCheckingAccount : copilot?.isChecking == true }
+    var recipient: String? { isChatGPT ? chat.recipient : (copilot?.recipient ?? claude?.recipient) }
+    var account: ChatGPTTutor.Account? {
+        if isChatGPT { return chat.account }
+        if let claude { return claude.recipient == nil ? nil : .init(email:"",plan:"") }
+        return copilot?.account
+    }
+    var isCheckingAccount: Bool { isChatGPT ? chat.isCheckingAccount : (copilot?.isChecking == true || claude?.isChecking == true) }
     var loginURL: URL? { isChatGPT ? chat.loginURL : copilot?.loginURL }
     var loginID: String? { isChatGPT ? chat.loginID : (copilot?.loginURL == nil ? nil : "pending") }
     var signInEnded: Bool { isChatGPT && chat.signInEnded }
     var status: String {
         if isChatGPT { return chat.status }
+        if let error = claude?.failure { return error.localizedDescription }
         if let error = copilot?.failure { return error.localizedDescription }
         return current.blocked ? current.explanation : "Not connected"
     }
@@ -79,6 +103,7 @@ import Cocoa
 
     func snapshot(checking: Bool = false) -> AIConnectionSnapshot {
         if isChatGPT { return chat.snapshot(checking:checking) }
+        if let claude { return claude.snapshot(checking:checking) }
         return copilot?.snapshot(checking:checking)
             ?? .init(provider:current.provider,state:.disabled,account:nil,workspace:nil,recipient:nil)
     }
@@ -89,6 +114,7 @@ import Cocoa
     }
     func refreshAccount() async throws {
         if isChatGPT { try await chat.refreshAccount() }
+        else if let claude { try await claude.verify() }
         else if let copilot { try await copilot.refreshAccount() }
         else { throw ChatGPTTutor.Failure(message:current.explanation) }
     }
@@ -103,6 +129,7 @@ import Cocoa
     }
     func signOut() async throws {
         if isChatGPT { try await chat.signOut() }
+        else if let claude { try claude.remove() }
         else { try copilot?.signOut() }
     }
     func takeAllowanceWarning(for expected: String?) -> String? {
@@ -110,15 +137,15 @@ import Cocoa
     }
     func cancelReply() {
         if isChatGPT { chat.cancelReply() }
-        else { copilot?.cancelReply() }
+        else { copilot?.cancelReply(); claude?.cancelReply() }
     }
-    func shutdown() { ended = true; copilot?.reset() }
+    func shutdown() { ended = true; copilot?.reset(); claude?.reset() }
 
     func converse(context: String, messages: [[String:String]], tools: [[String:Any]], purpose: ChatGPTTutor.Purpose = .learning,
                   progress: ChatGPTTutor.ProgressHandler?, toolHandler: ChatGPTTutor.ToolHandler?,
                   toolDelivered: ChatGPTTutor.ToolDelivery? = nil, guidanceRefusal: String? = nil,
                   worksheetScope: ChatGPTTutor.WorksheetScope? = nil, questionNotes: [String] = [],
-                  recipient expected: String?, copilotContext: CopilotContext? = nil,
+                  recipient expected: String?, providerContext: ApprovedAIContext? = nil,
                   modelReported: (@MainActor (String) -> Void)? = nil) async throws -> ChatGPTTutor.Reply {
         guard let expected, recipient == expected else {
             throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:false),sent:false)
@@ -129,12 +156,23 @@ import Cocoa
                                            worksheetScope:worksheetScope,questionNotes:questionNotes,recipient:expected,
                                            modelReported:modelReported)
         }
-        guard let copilot, let approved = copilotContext, let last = messages.last,
-              last["role"] == "user", let question = last["text"] else { throw CopilotFailure.changed }
+        guard let approved = providerContext, let last = messages.last,
+              last["role"] == "user", let question = last["text"] else { throw AIDataFailure.changed }
         var instructions = try String(contentsOf:chat.resources.appendingPathComponent(purpose.instructionsFile),encoding:.utf8)
         if let worksheetScope { instructions += "\n" + worksheetScope.instructions }
+        let notes = questionNotes.filter { $0 != AIQuestionNotes.dataAvailable && $0 != AIQuestionNotes.reportReadable }
+        if let claude {
+            let prompt = try ApprovedAIContext.prompt(provider:.claude,question:question,purpose:purpose,messages:messages,
+                                                       instructions:instructions,reference:context,notes:notes,snapshots:approved.records)
+            let reply = try await claude.ask(expected:expected,context:approved,prompt:prompt)
+            guard self.claude === claude, recipient == expected else {
+                throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:true),sent:true)
+            }
+            return reply
+        }
+        guard let copilot else { throw AIDataFailure.changed }
         let body = try CopilotClient.body(question:question,purpose:purpose,messages:messages,instructions:instructions,
-                                          reference:context,notes:questionNotes.filter { $0 != AIQuestionNotes.dataAvailable && $0 != AIQuestionNotes.reportReadable },
+                                          reference:context,notes:notes,
                                           snapshots:approved.records)
         let text = try await copilot.ask(expected:expected,question:question,body:body,context:approved)
         guard self.copilot === copilot, recipient == expected else {

@@ -67,7 +67,11 @@ final class Document {
     var learningResourceTask: Task<Void, Never>?
     var learningRequestID: String?
     // Document scope is local to each Learning window; session consent lives on Viewer.
-    var learningSourceID = "__none__"
+    var learningSourceID = "__none__" {
+        didSet { if oldValue != learningSourceID { learningSharedReplies.removeAll() } }
+    }
+    // Proof of this session's continuing permission. Never saved in a portfolio.
+    var learningSharedReplies: [String:(source: String, revision: Int)] = [:]
     var learningContextRevision = 0
     var learningState: [String: Any]?
     var learningRendererReady = false

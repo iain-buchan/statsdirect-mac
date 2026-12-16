@@ -1,0 +1,608 @@
+import Cocoa
+import WebKit
+
+/// No secret, network service or real Keychain item. Test values use a repeated
+/// synthetic suffix so they cannot be confused with working developer keys.
+@MainActor final class ClaudeTestStore: ClaudeCredentials {
+    var value: ClaudeCredential?
+    var writes = 0
+    var unavailable = false
+    func load() throws -> ClaudeCredential? {
+        if unavailable { throw ClaudeFailure.storage }
+        return value
+    }
+    func store(_ value: ClaudeCredential?, replacing expected: UUID?) throws {
+        guard self.value?.revision == expected else { throw ClaudeFailure.changed }
+        try store(value)
+    }
+    func store(_ value: ClaudeCredential?) throws {
+        guard !unavailable else { throw ClaudeFailure.storage }
+        self.value = value
+        writes += 1
+    }
+}
+
+@MainActor final class ClaudeTestTransport: AIProviderHTTP {
+    static let a = "sk-ant-api03-" + String(repeating:"fixtureA",count:5)
+    static let b = "sk-ant-api03-" + String(repeating:"fixtureB",count:5)
+    var requests = [URLRequest]()
+    var messages = [[String:Any]]()
+    var status = 200
+    var reason = "end_turn"
+    var catalogue = ["claude-opus-fixture","claude-sonnet-new","claude-haiku-older","claude-sonnet-old"]
+    var page = false
+    var loop = false
+    var hook: (() async throws -> Void)?
+    var response = "Claude fixture answer"
+    var blockType = "text"
+    var json: [String:Any] {
+        guard let rows = messages.last?["messages"] as? [[String:String]], let raw = rows.first?["content"],
+              let value = try? JSONSerialization.jsonObject(with:Data(raw.utf8)) as? [String:Any] else { return [:] }
+        return value
+    }
+    func send(_ request: URLRequest, dispatched: () -> Void) async throws -> (Int,Data) {
+        guard let url = request.url, url.host == "api.anthropic.com",url.scheme == "https",
+              request.value(forHTTPHeaderField:"anthropic-version") == "2026-10-21",
+              ["Bearer "+Self.a,"Bearer "+Self.b].contains(request.value(forHTTPHeaderField:"Authorization")),
+              !url.absoluteString.contains("sk-ant") else { throw ClaudeFailure.denied }
+        requests.append(request)
+        dispatched()
+        if let run = hook { hook = nil; try await run() }
+        if status != 200 {
+            return (status,try JSONSerialization.data(withJSONObject:["error":["message":"PRIVATE_CLAUDE_DETAIL "+Self.a]]))
+        }
+        if url.path == "/v1/models" {
+            guard request.httpMethod == "GET", request.httpBody == nil, url.query?.hasPrefix("limit=100") == true else {
+                throw ClaudeFailure.catalogue
+            }
+            let first = page && (loop || url.query?.contains("after_id=") == false)
+            let ids = first ? ["claude-haiku-page1"] : catalogue
+            var data = ids.map { ["id":$0,"display_name":"Claude " + $0,"type":"model","lifecycle":"active"] }
+            data += [["id":"claude-sonnet-retired","type":"model","lifecycle":"retired"],["id":"other-model","type":"model"]]
+            return (200,try JSONSerialization.data(withJSONObject:["data":data,"has_more":first,"last_id":"next"]))
+        }
+        guard url.path == "/v1/messages", request.httpMethod == "POST", let bytes = request.httpBody,
+              let input = try JSONSerialization.jsonObject(with:bytes) as? [String:Any],
+              !String(decoding:bytes,as:UTF8.self).contains("sk-ant-") else { throw ClaudeFailure.incomplete }
+        messages.append(input)
+        return (200,try JSONSerialization.data(withJSONObject:["role":"assistant","type":"message","stop_reason":reason,
+            "content":[["type":"thinking","thinking":"PRIVATE_THOUGHT"],["type":blockType,"text":response]]]))
+    }
+}
+
+@MainActor enum ClaudeChecks {
+    typealias Fixture = ClaudeTestTransport
+    static func check(_ condition: Bool, _ message: String) throws { try CopilotChecks.check(condition,"Claude: " + message) }
+    static func wait(_ message: String, _ condition: () async -> Bool) async throws { try await CopilotChecks.wait("Claude " + message,condition) }
+
+    // Synthetic UI only. The key field is empty in the captured setup sheet.
+    static func render(_ window: NSWindow, _ name: String) throws {
+        guard let directory = ProcessInfo.processInfo.environment["STATSDIRECT_TEST_RENDER_DIR"],
+              let content = window.contentView else { return }
+        content.layoutSubtreeIfNeeded()
+        guard let bitmap = content.bitmapImageRepForCachingDisplay(in:content.bounds) else { throw ClaudeFailure.incomplete }
+        content.cacheDisplay(in:content.bounds,to:bitmap)
+        let output = URL(fileURLWithPath:directory).appendingPathComponent(name + ".png")
+        try bitmap.representation(using:.png,properties:[:])?.write(to:output)
+    }
+
+    // Optional local integration check. This driver is assigned a fresh random
+    // bundle identifier. Never run this part in an installed app or in CI.
+    static func checkKeychain() throws {
+        guard Bundle.main.bundleIdentifier?.hasPrefix("com.statsdirect.viewer.scriptaitest.") == true,
+              let executable = Bundle.main.executableURL else { throw ClaudeFailure.storage }
+        let claude = ClaudeKeychain(), copilot = CopilotKeychain(), registration = CopilotRegistration.preview
+        let initialClaude = try claude.load(), initialMicrosoft = try copilot.load(registration)
+        guard initialClaude == nil, initialMicrosoft == nil else { throw ClaudeFailure.storage }
+        defer {
+            try? claude.store(nil,replacing:claude.load()?.revision)
+            try? copilot.store(nil,for:registration,replacing:copilot.load(registration)?.revision)
+        }
+        let first = ClaudeCredential(key:Fixture.a,model:"claude-sonnet-new")
+        let next = ClaudeCredential(key:Fixture.b,model:"claude-haiku-older")
+        let microsoft = CopilotGrant(user:"example",refresh:"synthetic-refresh")
+        try claude.store(first,replacing:nil)
+        try copilot.store(microsoft,for:registration,replacing:nil)
+        try claude.store(next,replacing:first.revision)
+        do { try claude.store(first,replacing:first.revision); throw ClaudeFailure.incomplete }
+        catch ClaudeFailure.changed { try check(try claude.load() == next,"the Keychain rejects a stale update") }
+        do { try claude.store(nil,replacing:first.revision); throw ClaudeFailure.incomplete }
+        catch ClaudeFailure.changed { try check(try claude.load() == next,"the Keychain rejects a stale removal") }
+        do { try claude.store(first,replacing:nil); throw ClaudeFailure.incomplete }
+        catch ClaudeFailure.changed { try check(try claude.load() == next,"the Keychain rejects a duplicate first save") }
+        let child = Process()
+        child.executableURL = executable
+        child.arguments = ["--read-synthetic-keychain"]
+        try child.run()
+        child.waitUntilExit()
+        try check(child.terminationStatus == 0,"a second process restored both synthetic Keychain entries and the new model")
+        try claude.store(nil,replacing:next.revision)
+        let stillMicrosoft = try copilot.load(registration)
+        try check(stillMicrosoft?.user == "example","deleting an API key leaves the synthetic Microsoft grant intact")
+        try copilot.store(nil,for:registration,replacing:microsoft.revision)
+        let removedClaude = try claude.load(), removedMicrosoft = try copilot.load(registration)
+        try check(removedClaude == nil && removedMicrosoft == nil,"both isolated Keychain entries were removed")
+    }
+    static func checkRestoredEntries() throws {
+        guard Bundle.main.bundleIdentifier?.hasPrefix("com.statsdirect.viewer.scriptaitest.") == true,
+              let saved = try ClaudeKeychain().load(), saved.key == Fixture.b, saved.model == "claude-haiku-older",
+              let microsoft = try CopilotKeychain().load(.preview), microsoft.user == "example", microsoft.refresh == "synthetic-refresh"
+        else { throw ClaudeFailure.storage }
+    }
+
+    static func protocolChecks() async throws {
+        let store = ClaudeTestStore(), service = Fixture()
+        var allowed = true
+        let secret = Data(repeating:11,count:32)
+        func make() -> ClaudeClient {
+            ClaudeClient(store:store,http:service,secret:secret,permitted:{allowed})
+        }
+        let c = make()
+        let policy = AIProviderPolicy(managed:["AIProvider":"Claude"],preferred:.copilot)
+        try check(policy.locked && policy.allows(.claude) && !policy.allows(.copilot) && !policy.allows(.chatGPT),"Claude-only policy")
+        try check(AIProviderPolicy(managed:["AIProvider":"Claude"],preferred:.claude,disabled:true).blocked,"global restriction wins")
+        try await c.verify()
+        try check(service.requests.isEmpty && c.recipient == nil,"no saved key makes no request")
+        for bad in ["","sk-ant-api03-x","sk-ant-admin01-"+String(repeating:"x",count:50),
+                    "sk-ant-api01-"+String(repeating:"x",count:40),"sk-ant-oat01-"+String(repeating:"x",count:45),
+                    Fixture.a+"\r\nHeader: bad", Fixture.a+" ",Fixture.a+"😅"] {
+            do { try await c.verify(bad); throw ClaudeFailure.incomplete }
+            catch ClaudeFailure.key { try check(service.requests.isEmpty && store.value == nil,"malformed or privileged key rejected locally") }
+        }
+        allowed = false
+        do { try await c.verify(Fixture.a); throw ClaudeFailure.incomplete }
+        catch ClaudeFailure.changed { try check(service.requests.isEmpty,"no verification while prohibited") }
+        allowed = true
+        service.page = true
+        try await c.verify(Fixture.a)
+        guard let a = c.recipient else { throw ClaudeFailure.changed }
+        try check(service.requests.count == 2 && service.messages.isEmpty && store.writes == 1,"verification paginates with GET, no message sent")
+        try check(c.models.count == 5 && c.selected?.id == "claude-sonnet-new","newest Sonnet, even when a Haiku appears first")
+        try check(!a.contains(Fixture.a) && !a.contains("fixture") && a.hasPrefix("claude:"),"opaque recipient key")
+        try c.choose("claude-haiku-older")
+        let fresh = make()
+        try await fresh.verify()
+        try check(fresh.recipient == a && fresh.selected?.id == "claude-haiku-older","restores same key and per-key model")
+        service.loop = true
+        do { try await fresh.verify(Fixture.b); throw ClaudeFailure.incomplete }
+        catch ClaudeFailure.catalogue { try check(store.value?.key == Fixture.a && fresh.recipient == a,"invalid catalogue never replaces the working key") }
+        service.loop = false; service.page = false
+        service.status = 401
+        do { try await fresh.verify(Fixture.b); throw ClaudeFailure.incomplete }
+        catch let error as ClaudeFailure {
+            try check(error == .denied && !error.localizedDescription.contains("PRIVATE_CLAUDE_DETAIL") && !error.localizedDescription.contains(Fixture.a) &&
+                      store.value?.key == Fixture.a,"verification failure is safe and keeps the working key")
+        }
+        service.status = 200
+        service.catalogue = ["claude-haiku-current"]
+        try await fresh.verify()
+        try check(fresh.recipient == nil && fresh.failure == .model,"withdrawn model cannot silently change cost")
+        try fresh.choose("claude-haiku-current")
+        try await fresh.verify(Fixture.b)
+        guard let b = fresh.recipient else { throw ClaudeFailure.changed }
+        try check(a != b && fresh.selected?.id == "claude-haiku-current","different key, different recipient, Haiku fallback")
+        var deliveries = 0
+        let context = ApprovedAIContext(delivered:{ deliveries += 1 })
+        func send() async throws -> ChatGPTTutor.Reply {
+            try await fresh.ask(expected:b,context:context,prompt:("GUIDANCE","QUESTION"))
+        }
+        let answer = try await send()
+        try check(answer.text == service.response && !answer.text.contains("PRIVATE_THOUGHT"),"only complete visible text returned")
+        let message = service.messages[0]
+        try check(message["max_tokens"] as? Int == 4096 && message["tools"] == nil &&
+                  message["model"] as? String == "claude-haiku-current" && (message["messages"] as? [[String:String]])?.count == 1,
+                  "one fresh request, explicit model, no web or tools")
+        for reason in ["max_tokens","tool_use","pause_turn","refusal","model_context_window_exceeded"] {
+            service.reason = reason
+            service.response = "partial\n" + String(repeating:"\u{60}",count:3) + "r\nx <- 1\n" + String(repeating:"\u{60}",count:3)
+            do { _ = try await send(); throw ClaudeFailure.changed }
+            catch ClaudeFailure.incomplete { try check(true,"no R actions after \(reason)") }
+        }
+        service.reason = "end_turn"; service.blockType = "tool_use"
+        do { _ = try await send(); throw ClaudeFailure.changed }
+        catch ClaudeFailure.incomplete { try check(true,"tool block rejected") }
+        service.blockType = "text"
+        for status in [429,529,500] {
+            service.status = status
+            let start = service.requests.count
+            do { _ = try await send(); throw ClaudeFailure.changed }
+            catch let error as ClaudeFailure {
+                try check(service.requests.count == start + 1 && !error.localizedDescription.contains("PRIVATE_CLAUDE_DETAIL") &&
+                          !error.localizedDescription.contains(Fixture.a),"HTTP \(status) no retry or raw server message")
+            }
+        }
+        service.status = 200
+        service.hook = { allowed = false }
+        do { _ = try await send(); throw ClaudeFailure.changed }
+        catch let error as AIRecipientChanged { try check(error.sent && deliveries == 11,"policy change discards late response, retains dispatch count") }
+        allowed = true
+        try await fresh.verify()
+        try check(fresh.recipient == b && store.value != nil,"restored before simulating removal at dispatch")
+        let noSend = service.requests.count
+        let stale = ApprovedAIContext(validate:{ store.value = nil })
+        do { _ = try await fresh.ask(expected:b,context:stale,prompt:("x","y")); throw ClaudeFailure.incomplete }
+        catch let error as AIRecipientChanged { try check(!error.sent && store.value == nil && service.requests.count == noSend,"key removed by another process cannot receive a pending message") }
+        try await c.verify()
+        var interrupted = false
+        service.hook = { interrupted = true; allowed = false }
+        do { try await c.verify(Fixture.a); throw ClaudeFailure.incomplete }
+        catch ClaudeFailure.changed { try check(interrupted && store.value == nil,"policy during verification prevents a late key save") }
+        try check(!UserDefaults.standard.dictionaryRepresentation().description.contains(Fixture.a),"no key in preferences")
+        try await raceChecks()
+    }
+
+    static func raceChecks() async throws {
+        let secret = Data(repeating:6,count:32)
+        let first = ClaudeCredential(key:Fixture.a,model:"claude-sonnet-new")
+        let other = ClaudeCredential(key:Fixture.b,model:"claude-haiku-older")
+        for target in [nil,other] as [ClaudeCredential?] {
+            for httpCode in [200,401,503] {
+                let store = ClaudeTestStore(), service = Fixture()
+                store.value = first
+                let client = ClaudeClient(store:store,http:service,secret:secret,permitted:{true})
+                try await client.verify()
+                service.status = httpCode
+                service.hook = { try store.store(target) }
+                do { try await client.verify(Fixture.b); throw ClaudeFailure.incomplete }
+                catch ClaudeFailure.changed {
+                    try check(store.value == target && store.writes == 1 && client.recipient == nil &&
+                              client.hasKey == (target != nil) && client.models.isEmpty,
+                              "a late verification (HTTP \(httpCode)) cannot undo a replacement or removal")
+                }
+                service.status = 200
+                try await client.verify()
+                try check(client.selected?.id == target?.model && (client.recipient != nil) == (target != nil),
+                          "only the other window’s latest key and model can be restored")
+            }
+        }
+        for removing in [true,false] {
+            let shared = ClaudeTestStore(), server = Fixture()
+            let stale = ClaudeClient(store:shared,http:server,secret:secret,permitted:{true})
+            try await stale.verify(Fixture.a)
+            let newer = ClaudeClient(store:shared,http:server,secret:secret,permitted:{true})
+            try await newer.verify()
+            try await newer.verify(Fixture.b)
+            let saved = shared.value, before = server.requests.count
+            do {
+                if removing { try stale.remove() } else { try await stale.verify(Fixture.a) }
+                throw ClaudeFailure.incomplete
+            } catch ClaudeFailure.changed {
+                try check(shared.value == saved && newer.recipient != nil && stale.recipient == nil &&
+                          server.requests.count == before,"stale Change and Remove preserve another window’s key without a request")
+            }
+        }
+        let store = ClaudeTestStore(), service = Fixture()
+        let client = ClaudeClient(store:store,http:service,secret:secret,permitted:{true})
+        try await client.verify(Fixture.a)
+        guard let recipient = client.recipient else { throw ClaudeFailure.changed }
+        service.hook = { client.cancelSetup() }
+        do { try await client.verify(Fixture.b); throw ClaudeFailure.incomplete }
+        catch ClaudeFailure.changed {
+            try check(store.value?.key == first.key && store.value?.model == first.model && client.recipient == recipient && !client.isChecking,"cancelled verification keeps the earlier key")
+        }
+        let prior = service.requests.count
+        do {
+            _ = try await client.ask(expected:recipient,context:.init(),prompt:("Help","Question " + Fixture.a))
+            throw ClaudeFailure.incomplete
+        } catch ClaudeFailure.privateKey { try check(service.requests.count == prior,"a key pasted into a prompt is never dispatched") }
+        service.hook = { try store.store(other) }
+        do {
+            _ = try await client.ask(expected:recipient,context:.init(),prompt:("Help","Question"))
+            throw ClaudeFailure.incomplete
+        } catch let e as AIRecipientChanged {
+            try check(e.sent && client.recipient == nil && store.value == other,"key replaced during a question discards the outdated answer")
+        }
+        try await client.verify()
+        store.value = nil
+        do { try client.choose("claude-sonnet-new"); throw ClaudeFailure.incomplete }
+        catch ClaudeFailure.changed { try check(store.value == nil && client.recipient == nil,"stale model choice cannot restore a removed credential") }
+        try await client.verify(Fixture.a)
+        service.hook = { try store.store(other); throw URLError(.cannotConnectToHost) }
+        do { try await client.verify(); throw ClaudeFailure.incomplete }
+        catch ClaudeFailure.changed { try check(store.value == other && client.recipient == nil,"late restore failure keeps newer key and clears old recipient") }
+        try await client.verify()
+        store.unavailable = true
+        do { try await client.verify(); throw ClaudeFailure.incomplete }
+        catch ClaudeFailure.storage { try check(client.recipient == nil,"unavailable Keychain blocks the old identity") }
+        store.unavailable = false
+        try await client.verify()
+        guard let restored = client.recipient else { throw ClaudeFailure.changed }
+        service.hook = { client.cancelReply(); try Task.checkCancellation() }
+        do {
+            _ = try await client.ask(expected:restored,context:.init(),prompt:("Help","Cancel me"))
+            throw ClaudeFailure.incomplete
+        } catch is CancellationError {
+            try check(client.recipient == restored && !client.isBusy,"Stop leaves the valid key usable")
+        }
+        service.hook = nil
+        service.response = Fixture.b
+        do {
+            _ = try await client.ask(expected:restored,context:.init(),prompt:("Help","Question"))
+            throw ClaudeFailure.changed
+        } catch ClaudeFailure.incomplete { try check(true,"no credential echoed into the chat") }
+        let huge = String(repeating:"🧪",count:50_001)
+        do {
+            _ = try ApprovedAIContext.prompt(provider:.claude,question:"Test",purpose:.worksheet,
+                    messages:[],instructions:"",reference:huge,notes:[],snapshots:[])
+            throw ClaudeFailure.incomplete
+        } catch AIDataFailure.size { try check(true,"message size measured in UTF-8 bytes before send") }
+    }
+
+
+    static func verifyLearningReplay(_ viewer: Viewer,_ doc: Document) throws {
+        let saved = doc.learningState, contexts = doc.learningRContexts
+        defer { doc.learningState = saved; doc.learningRContexts = contexts }
+        let lesson = "epidemiology"
+        let fence = String(repeating:"\u{60}",count:3)
+        doc.learningState = ["conversation":[
+            ["id":"u1","role":"user","recipient":"old"],
+            ["id":"a1","role":"assistant","recipient":"old","text":fence+"r\noldRun <- 2\n"+fence],
+            ["id":"u2","role":"user","recipient":"new"],
+            ["id":"a2","role":"assistant","recipient":"new","text":fence+"r\nnewRun <- 3\n"+fence]
+        ]]
+        doc.learningRContexts = [
+            "a1":["userMessageID":"u1","rSource":"oldScript <- 1","rData":"oldBinding <- 2"],
+            "a2":["userMessageID":"u2","rSource":"newScript <- 1","rData":"newBinding <- 2"]
+        ]
+        let replay = try viewer.learningRScript(doc,messageID:"a2",lessonID:lesson,blockIndex:0)
+        try check(["newRun","newScript","newBinding"].allSatisfy(replay.contains) &&
+                  !["oldRun","oldScript","oldBinding"].contains(where:replay.contains),
+                  "native Open in R from a restored portfolio stops at the recipient change")
+    }
+
+    static func app(_ v: Viewer) async throws {
+        let options = v.aiOptions
+        let store = ClaudeTestStore(), transport = Fixture()
+        let copilot = FixtureHTTP(), microsoft = FixtureCredentials()
+        var forced = [String:Any]()
+        v.aiService.shutdown()
+        v.aiService = AIService(v,credentials:microsoft,http:copilot,claudeCredentials:store,claudeHTTP:transport,policy:{
+            AIProviderPolicy(managed:forced,preferred:AIProviderPreference.defaultProvider)
+        })
+        var links = [URL]()
+        options.openBrowser = { links.append($0); return true }
+        func chooseClaude() throws {
+            guard let item = options.providerPopup.item(withTitle:"Claude (API key)"), let action = options.providerPopup.action else { throw ClaudeFailure.changed }
+            options.providerPopup.select(item)
+            _ = options.providerPopup.sendAction(action,to:options.providerPopup.target)
+        }
+        let label = "Claude (API key)"
+        v.openAIOptions()
+        try await wait("ready picker") { !v.openingTutorConnection && !v.aiService.isCheckingAccount }
+        try chooseClaude()
+        try await wait("setup choice") { !v.openingTutorConnection && !v.aiService.isCheckingAccount && options.primary.title == "Set up Claude…" }
+        try check(options.providerPopup.titleOfSelectedItem == label && options.providerPopup.isEnabled && transport.requests.isEmpty,"third provider is selectable")
+        options.primary.performClick(nil)
+        let setup = options.claudeSetup
+        try await wait("setup sheet") { setup.panel.isVisible && setup.panel.sheetParent === options.window }
+        func views(_ view:NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        try render(setup.panel, "setup")
+        let fields = views(setup.panel.contentView!).compactMap { $0 as? NSTextField }
+        try check(fields.contains { $0.stringValue == ClaudeSetup.guide && !$0.isHiddenOrHasHiddenAncestor } &&
+                  fields.contains { $0.stringValue == ClaudeSetup.instructions && !$0.isHiddenOrHasHiddenAncestor } &&
+                  fields.contains { $0.stringValue == ClaudeSetup.billing && !$0.isHiddenOrHasHiddenAncestor },
+                  "visible Console, Somewhere else, workspace and credit guidance")
+        if let content = setup.panel.contentView {
+            content.layoutSubtreeIfNeeded()
+            for control in [setup.field,setup.keysButton,setup.creditsButton,setup.save,setup.cancel] as [NSView] {
+                let rect = content.convert(control.bounds,from:control)
+                try check(!control.isHiddenOrHasHiddenAncestor && rect.height >= 16 && rect.width > 40 &&
+                          content.bounds.insetBy(dx:-2,dy:-2).contains(rect),"setup field or action fully visible")
+            }
+        }
+        try check(setup.field.cell is NSSecureTextFieldCell && setup.field.stringValue.isEmpty && links.isEmpty &&
+                  setup.save.title == "Verify and save","empty masked key field and no automatic browser action")
+        setup.keysButton.performClick(nil); setup.creditsButton.performClick(nil)
+        try check(links == [ClaudeSetup.keys,ClaudeSetup.credits] && transport.requests.isEmpty,"explicit clicks open only the two approved help links")
+        setup.field.stringValue="sk-ant-admin01-example";setup.save.performClick(nil)
+        try check(setup.field.stringValue.isEmpty && setup.notice.stringValue == ClaudeFailure.key.localizedDescription &&
+                  transport.requests.isEmpty,"invalid key cleared with no network call")
+        setup.field.stringValue=Fixture.a;setup.save.performClick(nil)
+        try await wait("key verification") { setup.panel.sheetParent == nil && options.status.stringValue == "Key verified" }
+        try check(setup.field.stringValue.isEmpty && transport.requests.count == 1 && store.value?.key == Fixture.a &&
+                  !options.modelPopup.isHiddenOrHasHiddenAncestor && options.modelPopup.titleOfSelectedItem?.contains("sonnet-new") == true,
+                  "verified key saved after GET, preferred model visible")
+        try render(options.window, "options")
+        try check(options.primary.title == "Change API key…" && options.secondary.title == "Remove key" &&
+                  options.effortPopup.isHiddenOrHasHiddenAncestor && options.allowance.isHiddenOrHasHiddenAncestor,
+                  "correct key actions without ChatGPT settings")
+        options.modelPopup.selectItem(at:2)
+        _ = options.modelPopup.sendAction(options.modelPopup.action!,to:options.modelPopup.target)
+        try check(store.value?.model == "claude-haiku-older","Claude model saved independently")
+        let original = v.aiService.recipient
+        v.aiSharing.approve()
+        options.primary.performClick(nil)
+        try await wait("change key") { setup.panel.sheetParent != nil }
+        try check(setup.field.stringValue.isEmpty,"Change API key never reveals the saved value")
+        setup.field.stringValue=Fixture.b;setup.save.performClick(nil)
+        try await wait("another key") { setup.panel.sheetParent == nil && v.aiService.recipient != nil && v.aiService.recipient != original }
+        try check(!v.aiSharing.accepted && store.value?.model == "claude-sonnet-new","replacing the key retires consent and the old model")
+        options.window.performClose(nil)
+        v.scriptAI.hide()
+        guard let worksheet = v.documents.first(where:{$0.kind == "grid"}) else { throw ClaudeFailure.changed }
+        v.tabs.selectTabViewItem(worksheet.item)
+        let requestsBeforeOpen = transport.requests.count
+        v.openWorksheetAI(worksheet)
+        guard let pane = v.worksheetAI else { throw ClaudeFailure.changed }
+        try await wait("worksheet after key change") {
+            pane.workbookID == worksheet.id && transport.requests.count > requestsBeforeOpen &&
+                !v.aiService.isCheckingAccount && pane.sendButton.isEnabled
+        }
+        pane.input.string = "Ask Claude privately";pane.send()
+        try await wait("private question") { !pane.isBusy }
+        try check(transport.json["currentQuestion"] as? String == "Ask Claude privately" &&
+                  (transport.json["approvedSnapshots"] as? [Any])?.isEmpty == true &&
+                  (transport.json["earlierMessages"] as? [Any])?.isEmpty == true &&
+                  pane.sendButton.toolTip == "Send to Claude using the saved API key.","no cross-provider history, approvals or user identity claims")
+        _ = try await worksheet.web.callAsyncJavaScript("statsDirectGrid.selectCells({x:0,y:1,width:1,height:3});return true",arguments:[:],in:nil,contentWorld:.page)
+        try await wait("synthetic age range") { worksheet.aiWorksheet?.label.contains("A2:A4") == true }
+        if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+        if pane.share.state == .off { pane.share.performClick(nil) }
+        if pane.confirm.state == .off { pane.confirm.performClick(nil) }
+        pane.input.string="Calculate this mean"; pane.send()
+        try await wait("shared worksheet") { !pane.isBusy }
+        let read = (transport.json["approvedSnapshots"] as? [[String:Any]])?.first
+        let values = (read?["columns"] as? [[String:Any]])?.first?["values"] as? [String]
+        try check(values == ["26","53","68"] && read?["rCode"] != nil,"same explicit three-cell range and local R binding as Copilot")
+        try check(read?["rowCoverage"] == nil && !(read?["rCode"] as? String ?? "").contains("Data in these columns span"),
+                  "bounds of unselected rows remain local")
+        try CopilotChecks.verifyR(read,expected:49,count:3)
+        guard let script = v.documents.first(where:{$0.kind == "r"}),let learning = v.documents.first(where:{$0.kind == "learn"}),
+              let report = v.documents.first(where:{$0.title == "PRIVATE_REPORT_TITLE"}) else { throw ClaudeFailure.changed }
+        v.tabs.selectTabViewItem(report.item)
+        try await wait("report in front") { v.active === report && pane.visible }
+        func submit(_ text: String) async throws {
+            pane.input.string = text
+            pane.send()
+            try await wait("worksheet question") { !pane.isBusy }
+        }
+        let total = transport.requests.count
+        try await submit("Interpret the report QZ_DECLINE")
+        try check(pane.clarification?.card.reportID == report.id && transport.requests.count == total,
+                  "no call before report approval")
+        try await submit("No.")
+        try await submit("Interpret the report QZ_DISMISS")
+        try await submit("Ask about probability instead")
+        try check(transport.json["currentQuestion"] as? String == "Ask about probability instead" &&
+                  !String(describing:transport.json).contains("QZ_DECLINE") &&
+                  !String(describing:transport.json).contains("QZ_DISMISS") &&
+                  !String(describing:transport.json).contains("QZVISIBLE_RESULT"),
+                  "No and dismissal stay out of a later request")
+        try await submit("Explain my results QZ_APPROVE")
+        transport.response = "QZ_REPORT_QUOTED"
+        try await submit("Yes.")
+        try check(transport.json["currentQuestion"] as? String == "Explain my results QZ_APPROVE" &&
+                  String(describing:transport.json).contains("QZVISIBLE_RESULT") &&
+                  !String(describing:transport.json).contains("PRIVATE_REPORT_TITLE"),
+                  "Yes resumes the exact question with consented results")
+        transport.response = "Claude fixture answer"
+        if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+        pane.share.performClick(nil)
+        try await submit("Stay private")
+        try check(transport.json["currentQuestion"] as? String == "Stay private" &&
+                  (transport.json["earlierMessages"] as? [Any])?.isEmpty == true &&
+                  (transport.json["approvedSnapshots"] as? [Any])?.isEmpty == true,
+                  "revoked worksheet and report context stays local")
+        for (source,marker) in [(script,"SYNTHETIC_SCRIPT_41"),(report,"QZVISIBLE_RESULT")] {
+            v.tabs.selectTabViewItem(source.item)
+            let requestsBeforeOpen = transport.requests.count
+            v.scriptAI.open(source)
+            try await wait("assistant ready") { transport.requests.count > requestsBeforeOpen && !v.aiService.isCheckingAccount && !v.scriptAI.isBusy }
+            let ai=v.scriptAI
+            ai.shareScript.state = .on;ai.shareWorkbook.state = .off;ai.sharingChanged()
+            v.aiSharing.approve();ai.updateConnection()
+            let ask = "Claude " + source.kind
+            transport.response = "QUOTED_" + marker
+            ai.input.string=ask;ai.send()
+            try await wait("document reply") { !ai.isBusy }
+            let payload = String(describing:transport.json["approvedSnapshots"])
+            try check(transport.json["currentQuestion"] as? String == ask && payload.contains(marker) &&
+                      ai.heading.stringValue.contains("Claude") && !payload.contains("QZAGE"),
+                      source.kind + " sends just its own snapshot and names Claude")
+            transport.response = "Ordinary follow-up"
+            ai.input.string="Same sharing";ai.send()
+            try await wait("unchanged consent") { !ai.isBusy }
+            try check(transport.json["currentQuestion"] as? String == "Same sharing" &&
+                      String(describing:transport.json["earlierMessages"]).contains("QUOTED_" + marker),
+                      source.kind + " keeps ordinary approved history")
+            ai.shareScript.state = .off; ai.sharingChanged()
+            ai.shareScript.state = .on; ai.sharingChanged()
+            ai.input.string="Check after a change";ai.send()
+            try await wait("permission renewed") { !ai.isBusy }
+            try check(transport.json["currentQuestion"] as? String == "Check after a change" &&
+                      (transport.json["earlierMessages"] as? [Any])?.isEmpty == true &&
+                      String(describing:transport.json["approvedSnapshots"]).contains(marker),
+                      source.kind + " never restores old quotations when re-enabled")
+        }
+        v.tabs.selectTabViewItem(learning.item)
+        learning.learningSourceID="__none__"
+        try await wait("learning identity") {
+            guard let title = try? await learning.web.evaluateJavaScript("document.getElementById('sendHelp')?.textContent") as? String else { return false }
+            return title == "Send to Claude using the saved API key."
+        }
+        _ = try await v.learningJavaScript(learning,"({ok:(document.getElementById('question').value='Claude teaching check',document.getElementById('send').click(),true)})")
+        try await wait("teaching answer") {
+            guard let text = transport.json["currentQuestion"] as? String else { return false }
+            return text.hasSuffix("Claude teaching check") && learning.learningTask == nil
+        }
+        try check((transport.json["earlierMessages"] as? [Any])?.isEmpty == true &&
+                  (transport.json["approvedSnapshots"] as? [Any])?.isEmpty == true,"Learning withholds previous provider history and documents")
+        func teach(_ question: String, answer: String) async throws {
+            transport.response = answer
+            _ = try await v.learningJavaScript(learning,"({ok:(document.getElementById('question').value=\(v.jsString(question)),document.getElementById('send').click(),true)})")
+            try await wait("Learning " + question) {
+                let entries = learning.learningState?["conversation"] as? [[String:Any]]
+                return entries?.last?["text"] as? String == answer && learning.learningTask == nil &&
+                    (transport.json["currentQuestion"] as? String)?.hasSuffix(question) == true
+            }
+        }
+        try await wait("Learning answer saved") {
+            let entries = learning.learningState?["conversation"] as? [[String:Any]]
+            return entries?.last?["text"] as? String == transport.response
+        }
+        v.aiSharing.approve([worksheet.id])
+        learning.learningSourceID = worksheet.id
+        try await teach("Check this range",answer:"QZ_LESSON_QUOTE")
+        let lessonData = transport.json["approvedSnapshots"] as? [[String:Any]]
+        let included = (lessonData?.first?["columns"] as? [[String:Any]])?.first?["values"] as? [String]
+        try check(lessonData?.count == 1 && included == ["26","53","68"] &&
+                  !String(describing:lessonData).contains("unselected_QZ"),"Learning shares only the confirmed range")
+        let consent = (learning.learningState?["sharingConsents"] as? [[String:Any]])?.last?["statement"] as? String
+        try check(consent?.contains("Claude") == true && consent?.contains("OpenAI") == false,
+                  "the local consent record names the selected provider")
+        try await teach("Same Learning scope",answer:"QZ_LESSON_FOLLOW")
+        try check(String(describing:transport.json["earlierMessages"]).contains("QZ_LESSON_QUOTE"),
+                  "Learning keeps the same approved lesson context")
+        learning.learningSourceID = "__none__"
+        try await teach("Lessons only",answer:"QZ_LESSONS_ONLY")
+        try check(!String(describing:transport.json).contains("QZ_LESSON_QUOTE") &&
+                  !String(describing:transport.json).contains("QZ_LESSON_FOLLOW") &&
+                  (transport.json["approvedSnapshots"] as? [Any])?.isEmpty == true,
+                  "Lessons only excludes earlier quoted data and snapshots")
+        // All open documents are explicitly confirmed. Only the focused one
+        // should enter a snapshot or its local replay, even with an R tab open.
+        v.aiSharing.approve(Set(v.documents.filter { $0.kind == "grid" }.map(\.id)))
+        v.learningLastDocumentID = report.id
+        learning.learningSourceID = ""
+        try await teach("Read the focused report",answer:"QZ_ONLY_REPORT")
+        let supplied = String(describing:transport.json["approvedSnapshots"])
+        let replyID = (learning.learningState?["conversation"] as? [[String:Any]])?.last?["id"] as? String ?? ""
+        try check(supplied.contains("QZVISIBLE_RESULT") && !supplied.contains("SYNTHETIC_SCRIPT_41") &&
+                  learning.learningRContexts[replyID]?["rSource"] == "",
+                  "focused Learning report excludes all unrelated scripts from the request and R replay")
+        learning.learningSourceID = "__none__"
+        try verifyLearningReplay(v,learning)
+        v.aiSharing.approve()
+        transport.hook = { try store.store(nil) }
+        do {
+            guard let client = v.aiService.claude else { throw ClaudeFailure.incomplete }
+            try await client.verify(Fixture.a)
+            throw ClaudeFailure.incomplete
+        } catch ClaudeFailure.changed {
+            try check(!v.aiSharing.accepted && !v.aiService.isCheckingAccount && v.aiService.recipient == nil && store.value == nil,
+                      "a second window’s removal during setup clears native approvals and the old identity")
+        }
+        try await v.aiService.claude?.verify(Fixture.b)
+        let old = transport.requests.count
+        forced = ["AIProvider":"MicrosoftCopilot","CopilotTenantId":copilot.config.tenant,"CopilotClientId":copilot.config.client]
+        v.aiService.synchronise()
+        v.openAIOptions()
+        try chooseClaude()
+        try check(options.providerPopup.titleOfSelectedItem == "Microsoft Copilot (work or school)" &&
+                  !options.providerPopup.isEnabled && v.aiService.claude == nil &&
+                  transport.requests.count == old && store.value != nil && !v.aiSharing.accepted,
+                  "NHS Copilot lock blocks use of an existing Claude key")
+        forced = ["AIProvider":"Claude"]
+        v.aiService.synchronise()
+        try await v.aiService.refreshAccount()
+        try check(options.providerPopup.titleOfSelectedItem == label && !options.providerPopup.isEnabled &&
+                  v.aiService.recipient != nil && copilot.chats.isEmpty,"Claude-only policy cannot contact either other provider")
+        options.secondary.performClick(nil)
+        try await wait("remove key confirmation") { options.window.attachedSheet != nil }
+        guard let sheet = options.window.attachedSheet, let button = views(sheet.contentView!).compactMap({ $0 as? NSButton }).first(where:{$0.title=="Remove key"}) else { throw ClaudeFailure.changed }
+        button.performClick(nil)
+        try await wait("remove key") { store.value == nil && options.window.attachedSheet == nil }
+        try check(v.aiService.recipient == nil && options.primary.title == "Set up Claude…","removed key cannot send")
+        options.window.performClose(nil)
+    }
+}

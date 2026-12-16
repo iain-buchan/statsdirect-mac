@@ -20,7 +20,7 @@ Open your data with **File → Open**, or choose **Help → Example workbook**, 
 - Choose **Continue in R** from a report's toolbar or context menu to open and run its editable script, or **File → New Script** to start your own. Script and Console views share an interactive workspace, with SVG charts and guided R setup. **Open in R (R+)** opens the script in RStudio or R.app.
 - The script toolbar's **AI** icon opens a conversation beside your code, using the provider chosen in **Help → AI Options…**. Choose whether to share the script/output and a workbook, and check for person identifiers before sending.
 - Open **Analysis → Calculator** for the StatsDirect expression calculator. It docks below your work or pops out, with wrapping input and saved calculations for the current session.
-- Use **Help → Learning** for biostatistics, epidemiology, practice questions and a tutor connected to your open work. Choose **Use my AI…** to connect. ChatGPT uses its own connection component and account allowance. Microsoft Copilot requires a provisioned Microsoft 365 work or school account. See [AI providers on managed Macs](Docs/AI-ADMINISTRATION.md) for deployment and sharing controls.
+- Use **Help → Learning** for biostatistics, epidemiology, practice questions and a tutor connected to your open work. Choose **Use my AI…** to connect. ChatGPT uses its own connection component and account allowance. Microsoft Copilot requires a provisioned Microsoft 365 work or school account. Choose **Claude (API key)** for guided setup with an Anthropic workspace developer key. See [AI providers on managed Macs](Docs/AI-ADMINISTRATION.md) for deployment and sharing controls.
 
 ## Build
 

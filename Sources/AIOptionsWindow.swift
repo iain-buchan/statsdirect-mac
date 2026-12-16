@@ -6,6 +6,7 @@ import Cocoa
 @MainActor final class AIOptionsWindow: NSObject, NSWindowDelegate {
     unowned let viewer: Viewer
     let window: NSWindow
+    lazy var claudeSetup = ClaudeSetup(self)
     let providerPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let status = NSTextField(wrappingLabelWithString: "")
     let progress = NSProgressIndicator()
@@ -214,6 +215,7 @@ import Cocoa
         let state: AIConnectionState = checking && snapshot.state == .connected ? .restoring : snapshot.state
         let provider = snapshot.provider
         let policy = tutor.policy
+        if window.attachedSheet != nil { claudeSetup.closeIfChanged(tutor.claude) }
         if let index = providerPopup.itemArray.firstIndex(where: { $0.representedObject as? String == provider.id }) {
             providerPopup.selectItem(at: index)
         }
@@ -222,6 +224,9 @@ import Cocoa
         paragraphs.first?.stringValue = provider == .copilot
             ? "Use your Microsoft 365 work or school account. Copilot can use Microsoft 365 content you have access to. StatsDirect turns off web search for each question. Copilot receives approved snapshots, including one explicitly selected range, and cannot call StatsDirect tools."
             : Self.accountUse
+        if provider == .claude {
+            paragraphs.first?.stringValue = ClaudeSetup.billing + " Use an API key for one approved workspace. Only approved snapshots are available to Claude. It cannot call StatsDirect tools."
+        }
         detail.stringValue = ""
         primary.isHidden = false; secondary.isHidden = true
         primary.isEnabled = true; secondary.isEnabled = true
@@ -274,6 +279,34 @@ import Cocoa
             secondary.title = "Sign Out"
             secondary.toolTip = "Signs out of \(provider.name) on this computer. Conversations and learning records stay here."
         }
+        if let claude = tutor.claude, state != .disabled {
+            primary.title = claude.hasKey ? "Change API key…" : "Set up Claude…"
+            primary.toolTip = "Show how to create and verify a Claude workspace key."
+            primary.isHidden = false
+            primary.isEnabled = !claude.isBusy
+            secondary.isHidden = !claude.hasKey && state != .offline
+            secondary.title = "Remove key"
+            secondary.toolTip = "Remove the Claude API key from this Mac’s keychain."
+            secondary.isEnabled = !claude.isChecking
+            switch state {
+            case .connected:
+                status.stringValue = "Key verified"
+                detail.stringValue = "Connected to Claude using the saved API key."
+            case .restoring:
+                status.stringValue = "Checking Claude API key…"
+                detail.stringValue = ""
+            case .offline:
+                status.stringValue = "Unable to connect"
+                detail.stringValue = claude.failure?.localizedDescription ?? ClaudeFailure.connection.localizedDescription
+                primary.title = "Retry"
+                primary.toolTip = "Check the saved Claude API key again."
+                secondary.title = "Change API key…"
+                secondary.toolTip = "Set up a different Claude API key."
+            default:
+                status.stringValue = claude.hasKey ? "Check Claude API key" : "API key needed"
+                detail.stringValue = claude.failure?.localizedDescription ?? "Use a developer key from Claude Console. No subscription sign-in is required."
+            }
+        }
         if state != .disabled {
             var lines = [policy.explanation]
             if provider == .copilot {
@@ -287,6 +320,20 @@ import Cocoa
         let modelsAvailable = state == .connected && provider == .chatGPT
         if modelsAvailable { readModelAndAllowance(snapshot) } else { reads = nil }
         refreshModelAndAllowance(snapshot, connected: modelsAvailable)
+        if let claude = tutor.claude, !claude.models.isEmpty, !claude.isChecking {
+            modelRow.isHidden = false
+            modelLoading.isHidden = true
+            modelPopup.isHidden = false
+            modelPopup.isEnabled = !claude.isBusy
+            modelPopup.removeAllItems()
+            for model in claude.models {
+                let item = NSMenuItem(title:model.title,action:nil,keyEquivalent:"")
+                item.representedObject = model.id
+                item.toolTip = model.id
+                modelPopup.menu?.addItem(item)
+            }
+            modelPopup.selectItem(at:claude.models.firstIndex(where:{ $0.id == claude.selected?.id }) ?? -1)
+        }
         var activity = [String]()
         if state == .restoring { activity.append(status.stringValue) }
         if reads?.modelsPending == true { activity.append(modelLoading.stringValue) }
@@ -382,6 +429,14 @@ import Cocoa
     /// A change applies from the next question, with no confirmation. The first entry is the provider's default: nothing saved.
     @objc private func modelChanged() {
         guard modelPopup.isEnabled else { return }
+        if let client = tutor.claude {
+            guard let id = modelPopup.selectedItem?.representedObject as? String else { return }
+            do { try client.choose(id); message.stringValue = "" }
+            catch { message.stringValue = error.localizedDescription }
+            refresh()
+            return
+        }
+        guard tutor.isChatGPT else { return }
         if let id = modelPopup.selectedItem?.representedObject as? String, let title = modelPopup.selectedItem?.title {
             chatGPT.chooseModel((id, title))
         } else { chatGPT.chooseModel(nil) }
@@ -445,6 +500,11 @@ import Cocoa
 
     @objc private func primaryAction() {
         message.stringValue = ""
+        if tutor.provider == .claude, let client = tutor.claude {
+            if tutor.snapshot().state == .offline { connect(.check) }
+            else { claudeSetup.present(for:client) }
+            return
+        }
         switch tutor.snapshot().state {
         case .signedOut: connect(tutor.connectionError == nil ? .signIn : .signInAgain)
         case .setup, .offline: connect(.check)
@@ -458,6 +518,28 @@ import Cocoa
 
     @objc private func secondaryAction() {
         message.stringValue = ""
+        if tutor.provider == .claude, let client = tutor.claude {
+            if tutor.snapshot().state == .offline { claudeSetup.present(for:client) }
+            else {
+                let alert = NSAlert()
+                let expected = client.observedVersion
+                alert.messageText = "Remove the Claude API key from this Mac?"
+                alert.informativeText = "The key stays active in Claude Console. You will need to enter a key to use Claude here again."
+                alert.addButton(withTitle:"Remove key")
+                alert.addButton(withTitle:"Cancel")
+                alert.beginSheetModal(for:window) { [weak self] result in
+                    guard let self, result == .alertFirstButtonReturn, self.tutor.claude === client else { return }
+                    guard client.observedVersion == expected else {
+                        self.message.stringValue = ClaudeFailure.changed.localizedDescription
+                        self.refresh()
+                        return
+                    }
+                    do { try client.remove() } catch { self.message.stringValue = error.localizedDescription }
+                    self.refresh()
+                }
+            }
+            return
+        }
         switch tutor.snapshot().state {
         case .signingIn: Task { @MainActor in await tutor.cancelSignIn(); refresh() }
         case .offline: connect(.signInAgain)
@@ -543,6 +625,7 @@ import Cocoa
     }
 
     func windowWillClose(_ notification: Notification) {
+        if window.attachedSheet != nil { claudeSetup.closeIfChanged(nil) }
         expanded = false
         showProgress("")
         message.stringValue = ""; chatGPT.modelNotice = nil
@@ -555,6 +638,7 @@ import Cocoa
     /// A pane's connection control: Set up and Retry check the saved sign-in at once and open AI Options only if that check
     /// does not end connected; the other states open AI Options. Nothing is sent and no browser opens from here.
     func useMyAI() {
+        if aiService.provider == .claude { openAIOptions(); return }
         switch aiService.snapshot().state {
         case .setup, .offline: aiOptions.connect(.check, showUnlessConnected: true)
         case .restoring: break
@@ -573,7 +657,8 @@ import Cocoa
                 connectedAIRecipient = current; lastAIRecipient = current
                 if another { aiRecipientEnded() }
             }
-        } else if connectedAIRecipient != nil, aiService.snapshot().state == .signedOut {
+        } else if connectedAIRecipient != nil, aiService.snapshot().state == .signedOut ||
+                    (aiService.provider == .claude && aiService.snapshot().state == .setup) {
             connectedAIRecipient = nil
             aiRecipientEnded()
         }

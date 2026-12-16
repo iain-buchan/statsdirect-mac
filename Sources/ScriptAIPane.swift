@@ -20,13 +20,14 @@ import WebKit
         var reportResultID: String?
         /// The account this conversation's history went to (Use my AI).
         var binding=AIRecipientBinding()
+        var sharedHistoryRevision: Int?
     }
     unowned let viewer: Viewer
     let view=NSView()
     let transcript: AIConversationView
     let input=AIComposerInput()
     private let warning=NSTextField(wrappingLabelWithString:"Share reports, workbook data or scripts with ChatGPT for this app session? Confirm again after restarting or selecting a different data document. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.")
-    private let reminder=NSTextField(wrappingLabelWithString:"Your question and recent conversation go to ChatGPT when you send. Earlier shared content may remain in the conversation. Start a new conversation to leave it out.")
+    private let reminder=NSTextField(wrappingLabelWithString:"Your question and recent conversation go to ChatGPT when you send. After you turn sharing off, earlier shared messages stay on this Mac.")
     let heading=NSTextField(labelWithString:"AI assistance · ChatGPT")
     let sourceLabel=NSTextField(labelWithString:"")
     let notice=NSTextField(wrappingLabelWithString:"")
@@ -378,8 +379,14 @@ import WebKit
             report:shareScript.state == .on && reportMode ? source:nil,reportResultID:chat.reportResultID,active:{[weak self] in self?.requestID==token})
         let sharedNames=[shareScript.state == .on ? source.title:nil,workbook?.title].compactMap{$0}
         activeContext=context
-        let questionRow=["id":UUID().uuidString,"rSource":context.rSource,"role":"user","text":question,"context":sharedNames.isEmpty ? "Question and conversation only" : "Shared for this question: " + sharedNames.joined(separator:"; ")]
+        let usesSnapshots = !viewer.aiService.isChatGPT
+        var questionRow=["id":UUID().uuidString,"rSource":context.rSource,"role":"user","text":question,"context":sharedNames.isEmpty ? "Question and conversation only" : "Shared for this question: " + sharedNames.joined(separator:"; ")]
+        if usesSnapshots { questionRow["pendingDelivery"]="true" }
         // Only the part of the conversation that went to this account travels with the question.
+        if let previous = chat.sharedHistoryRevision, !sharing || previous != viewer.aiSharing.historyRevision {
+            chat.binding.keepHistoryLocal(through:chat.messages.count)
+        }
+        chat.sharedHistoryRevision = sharing ? viewer.aiSharing.historyRevision : nil
         let messages=chat.binding.shareable(chat.messages)+[questionRow]
         chat.binding.bind(recipient)
         partial="";answeringModel="";showNotice(sharing ? "Sending the approved context to " + viewer.aiService.provider.name + "…" : "Sending your question and conversation only…")
@@ -387,14 +394,22 @@ import WebKit
             guard let self else { return }
             defer { if requestID==token { task=nil;requestID=nil;activeContext=nil;render();updateConnection() } }
             do {
-                let approved = viewer.aiService.provider == .copilot ? try await context.copilotSnapshot() : nil
+                var approved = usesSnapshots ? try await context.approvedSnapshot() : nil
+                if let deliver = approved?.delivered {
+                    approved?.delivered = {
+                        deliver()
+                        if let index = chat.messages.firstIndex(where: { $0["id"] == questionRow["id"] }) {
+                            chat.messages[index]["pendingDelivery"] = nil
+                        }
+                    }
+                }
                 let reference = approved == nil ? try await context.context() : ""
                 try context.check()
                 // This conversation's history is bounded by the existing provider client.
                 chat.messages.append(questionRow);input.string="";chat.draft="";render()
                 let reply=try await viewer.aiService.converse(context:reference,messages:messages,tools:context.tools,purpose:reportMode ? .report:.script,progress:{[weak self] text in
                     guard let self,self.requestID==token else { return };self.partial=text;self.render()
-                },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes,recipient:recipient,copilotContext:approved,
+                },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes,recipient:recipient,providerContext:approved,
                 modelReported:{[weak self] model in if let self,self.requestID==token { self.answeringModel=model } })
                 try context.check()
                 // The reply names the model that answered, as Learning's does; it stays with the reply and is not sent on.

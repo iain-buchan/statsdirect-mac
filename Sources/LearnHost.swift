@@ -43,15 +43,15 @@ extension Viewer {
     }
     /// The connection as the Learning page shows it (host contract 2, HOST-CONTRACT.md "Connection"), as Windows sends it
     /// (LearningConnection.Settings): the account and the recipient only while questions can be sent. The Mac has no
-    /// restricted sharing, so sharingRestriction is never sent and the page gives its ordinary description.
+    /// Windows administrator levels. Snapshot providers explain the selected-range rule here.
     func learningSettings(_ doc: Document) {
         let snapshot = aiService.snapshot(), provider = snapshot.provider.name, connected = snapshot.state == .connected
         func json(_ text: String?) -> Any { if let text { return text }; return NSNull() }
         let label: String = switch snapshot.state {
-            case .connected: "Connected to \(provider)"
+            case .connected: snapshot.provider == .claude ? "Claude · Key verified" : "Connected to \(provider)"
             case .restoring: "Connecting to \(provider)…"
             case .signingIn: "Finish signing in to \(provider) in your browser"
-            case .setup: "\(provider) needs setting up"
+            case .setup: snapshot.provider == .claude ? "Set up Claude…" : "\(provider) needs setting up"
             case .disabled: AIConnectionText.disabled
             case .signedOut, .offline: aiService.status
         }
@@ -59,8 +59,8 @@ extension Viewer {
         var settings: [String: Any] = ["state": snapshot.state.rawValue, "provider": ["id": snapshot.provider.id, "name": provider],
                                        "account": account, "recipient": connected ? json(snapshot.recipient) : NSNull(), "label": label]
         if aiService.policy.locked { settings["providerManaged"] = true }
-        if connected, snapshot.provider == .copilot {
-            settings["sharingRestriction"] = "Sending shares learning context and up to 40 recent messages with Microsoft Copilot. Tutor context can include the focused document you confirm. For worksheet values choose one workbook and select a visible range. Leave out person identifiers."
+        if connected, snapshot.provider != .chatGPT {
+            settings["sharingRestriction"] = "Sending shares learning context and up to 40 recent messages with \(provider). Tutor context can include the focused document you confirm. For worksheet values choose one workbook and select a visible range. Leave out person identifiers."
         }
         learningScript(doc,"settings",settings)
     }
@@ -165,6 +165,8 @@ extension Viewer {
         let rows=(doc.learningState?["conversation"] as? [[String:Any]] ?? []).filter{$0["lessonId"] as? String == lessonID || ($0["lessonId"] == nil && lessonID == "epidemiology")}
         let messages: [[String:String]]=rows.map { row in
             var result=["id":row["id"] as? String ?? "","role":row["role"] as? String ?? "","text":row["text"] as? String ?? ""]
+            result["recipient"] = row["recipient"] as? String
+            if result["role"] == "assistant", row["source"] as? String == "Study guide" { result["lessonPrompt"] = "true" }
             if let context=doc.learningRContexts.values.first(where:{$0["userMessageID"]==result["id"]}) { result["rSource"]=context["rSource"] }
             if let context=doc.learningRContexts[result["id"] ?? ""] { result["rData"]=context["rData"] }
             return result
@@ -268,19 +270,23 @@ extension Viewer {
                     doc.learningRContexts[id] = ["userMessageID":body["userMessageID"] as? String ?? "","rSource":workspace.rSource,"rData":workspace.rData]
                     if let state=doc.learningState { try? self.persistLearningState(doc,state) }
                 }
-                keepRContext()
-                let approved = aiService.provider == .copilot ? try await workspace.copilotSnapshot() : nil
+                // Snapshot providers capture only what this request delivers.
+                // The interactive tutor can request additional documents later.
+                if aiService.isChatGPT { keepRContext() }
+                let approved = !aiService.isChatGPT ? try await workspace.approvedSnapshot() : nil
+                let history = approved == nil ? messages : workspace.snapshotHistory(messages,lesson:lessonID,
+                    userMessageID:body["userMessageID"] as? String ?? "")
                 let overview = approved == nil ? try await workspace.overview() : [:]
                 let metadata = String(decoding:try JSONSerialization.data(withJSONObject:overview,options:[.sortedKeys]),as:UTF8.self)
                 let tools = TutorTools.definitions.filter { !workspace.allowed.isEmpty || ["statsdirect_method_help","statsdirect_workspace"].contains($0["name"] as? String ?? "") }
                 try workspace.check()
-                let result = try await self.aiService.converse(context:"COURSE, LESSON AND LEARNING CONTEXT (separate from open data):\n" + context + "\nCURRENT STATSDIRECT WORKSPACE (metadata, not cell values):\n" + String(metadata.prefix(LearningLibrary.workspaceLimit)) + "\nMETHOD CATALOGUE:\n" + methods,messages:messages,tools:tools,progress:{ [weak self,weak doc] text in
+                let result = try await self.aiService.converse(context:"COURSE, LESSON AND LEARNING CONTEXT (separate from open data):\n" + context + "\nCURRENT STATSDIRECT WORKSPACE (metadata, not cell values):\n" + String(metadata.prefix(LearningLibrary.workspaceLimit)) + "\nMETHOD CATALOGUE:\n" + methods,messages:history,tools:tools,progress:{ [weak self,weak doc] text in
                     guard let self,let doc,doc.learningRequestID==id else { return }
                     self.learningScript(doc,"partial",["id":id,"text":text])
                 },toolHandler:{ name, arguments in
                     let value = try await workspace.call(name,arguments)
                     keepRContext(); return value
-                },recipient:recipient,copilotContext:approved)
+                },recipient:recipient,providerContext:approved)
                 if approved != nil { keepRContext() }
                 try Task.checkCancellation()
                 guard doc.learningRequestID == id else { return }

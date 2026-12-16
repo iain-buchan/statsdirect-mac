@@ -15,6 +15,10 @@ export const hostImports={name:'statsdirect-learning-host',setup(b){
       .replace('to sign in with ChatGPT, analyses','to sign in with your AI provider, analyses')
       .replace("signedOut:()=>'Choose an AI provider and sign in. Your draft is kept.'",
                "signedOut:(_,settings)=>settings.providerManaged?(settings.provider.id==='microsoftcopilot'?'Sign in with your Microsoft 365 work or school account. Your draft is kept.':'Sign in to use AI. Your draft is kept.'):'Choose an AI provider and sign in. Your draft is kept.'")
+      .replace("setup:p=>`StatsDirect needs to install", "setup:p=>p==='Claude'?'Set up a Claude API key in AI Options. Your draft is kept.':`StatsDirect needs to install")
+      .replace("restoring:p=>`Checking your saved", "restoring:p=>p==='Claude'?'Checking your Claude API key. Your draft is kept.':`Checking your saved")
+      .replace("offline:p=>`StatsDirect could not reach", "offline:p=>p==='Claude'?'The Claude API key could not be checked. Choose Retry.':`StatsDirect could not reach")
+      .replace('const name=accountName(settings);return name?', "if(settings.provider?.id==='claude')return start+' using the saved API key.';const name=accountName(settings);return name?")
       .replace('table.signedOut)(providerName(settings))','table.signedOut)(providerName(settings),settings)')};
   });
   b.onResolve({filter:/^\.\.\/Content\/Learn\/lessons\.json$/},args=>args.importer.startsWith(shared)?{path:fileURLToPath(new URL('../Content/Learn/lessons.json',import.meta.url))}:undefined);

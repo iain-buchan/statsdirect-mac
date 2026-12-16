@@ -12,10 +12,14 @@ struct AIProvider: Equatable, Hashable {
     /// The company that receives the questions. AI Options names it beside the provider, as on Windows (12 December 2026).
     var company: String = ""
     static let chatGPT = AIProvider(id: "chatgpt", name: "ChatGPT", company: "OpenAI")
+    static let copilot = AIProvider(id: "microsoftcopilot", name: "Microsoft Copilot", company: "Microsoft")
     /// The provider as AI Options lists it: "ChatGPT, from OpenAI".
-    var optionTitle: String { company.isEmpty ? name : name + ", from " + company }
+    var optionTitle: String {
+        if self == .copilot { return "Microsoft Copilot (work or school)" }
+        return company.isEmpty ? name : name + ", from " + company
+    }
     /// The providers the chooser offers, in order.
-    static let available: [AIProvider] = [.chatGPT]
+    static let available: [AIProvider] = [.chatGPT, .copilot]
     static func named(_ id: String?) -> AIProvider? { available.first { $0.id == id } }
 }
 
@@ -97,7 +101,10 @@ enum AIConnectionText {
         let name = snapshot.provider.name
         switch snapshot.state {
         case .disabled: return disabledHelp
-        case .signedOut: return chooseProvider
+        case .signedOut:
+            guard AIProviderPolicy.current.locked else { return chooseProvider }
+            return snapshot.provider == .copilot ? "Sign in with your Microsoft 365 work or school account. Your draft is kept."
+                                                 : "Sign in to " + name + ". Your draft is kept."
         case .setup: return "StatsDirect needs to install the \(name) component before it can check your saved sign-in. Your draft is kept."
         case .restoring: return "Checking your saved \(name) sign-in. Your draft is kept."
         case .signingIn: return "Finish signing in to \(name) in your browser. Your draft is kept and is not sent."

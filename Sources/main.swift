@@ -191,6 +191,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     var pendingOpenURLs: [URL] = []
     var startupWorksheetID: String?
     var recentDocumentsMenu: NSMenu?
+    lazy var aiService = AIService(self)
     lazy var chatGPTTutor: ChatGPTTutor = {
         let tutor = ChatGPTTutor.bundled()
         tutor.changed = { [weak self] in self?.connectionChanged() }
@@ -986,6 +987,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         worksheetAI?.shutdown()
         if let helpKeyMonitor { NSEvent.removeMonitor(helpKeyMonitor) }
         RInstaller.shared.shutdown()
+        aiService.shutdown()
         chatGPTTutor.runtime?.shutdown()
         chatGPTTutor.shutdown()
         for doc in documents { doc.rPane?.shutdown(); doc.rConsolePane?.shutdown() }

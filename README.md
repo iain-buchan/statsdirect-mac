@@ -18,9 +18,9 @@ Open your data with **File → Open**, or choose **Help → Example workbook**, 
 - Keep results together in an editable report with SVG charts; open legacy RTF reports and save as HTML, PDF or Word documents.
 - Source builds can export reports as Jupyter notebooks and reopen StatsDirect notebooks into new report, data and R script tabs. Imported R code runs only when requested.
 - Choose **Continue in R** from a report's toolbar or context menu to open and run its editable script, or **File → New Script** to start your own. Script and Console views share an interactive workspace, with SVG charts and guided R setup. **Open in R (R+)** opens the script in RStudio or R.app.
-- The script toolbar's **AI** icon opens a conversation beside your code, using your ChatGPT connection. Choose whether to share the script/output and a workbook, and check for person identifiers before sending.
+- The script toolbar's **AI** icon opens a conversation beside your code, using the provider chosen in **Help → AI Options…**. Choose whether to share the script/output and a workbook, and check for person identifiers before sending.
 - Open **Analysis → Calculator** for the StatsDirect expression calculator. It docks below your work or pops out, with wrapping input and saved calculations for the current session.
-- Use **Help → Learning** for biostatistics, epidemiology, practice questions and a tutor connected to your open work. **Use my ChatGPT** downloads its connection component once (about 127 MB, no administrator password), then signs in through your browser; your account’s Codex access and usage allowance apply.
+- Use **Help → Learning** for biostatistics, epidemiology, practice questions and a tutor connected to your open work. Choose **Use my AI…** to connect. ChatGPT uses its own connection component and account allowance. Microsoft Copilot requires a provisioned Microsoft 365 work or school account. See [AI providers on managed Macs](Docs/AI-ADMINISTRATION.md) for deployment and sharing controls.
 
 ## Build
 

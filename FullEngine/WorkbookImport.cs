@@ -68,10 +68,17 @@ public static partial class WorkbookIO {
             LegacyNumbers own = null;                        // the file's own numbers, read once a date or time needs them
             do {
                 var data = new SheetData { Name = reader.Name ?? $"Sheet {sheets.Count + 1}" };
-                int count = 0, rows = 0, cols = 0;
+                int count = 0, rows = 0, cols = 0, widthsRead = 0;
                 while (reader.Read()) {
                     // Depth is the actual worksheet row, including intervening blank rows.
                     int row = reader.Depth;
+                    // ExcelDataReader exposes hidden rows/columns as zero sizes.
+                    // FieldCount can grow as more data arrives in single-pass mode.
+                    if (reader.RowHeight == 0) data.Hide(false, row, row);
+                    while (widthsRead < reader.FieldCount) {
+                        if (reader.GetColumnWidth(widthsRead) == 0) data.Hide(true, widthsRead, widthsRead);
+                        widthsRead++;
+                    }
                     for (int col = 0; col < reader.FieldCount; col++) {
                         var value = reader.GetValue(col);
                         var error = reader.GetCellError(col);
@@ -108,7 +115,8 @@ public static partial class WorkbookIO {
                     WriteSnapshot(output, new[] { data });
                 }
                 sheets.Add(new Sheet(data.Name, rows, cols, reader.VisibleState is "hidden" or "veryhidden",
-                    snapshot == null ? Cells(data).ToList() : new List<Cell>(), count, 0, snapshot));
+                    snapshot == null ? Cells(data).ToList() : new List<Cell>(), count, 0, snapshot,
+                    HiddenSpans: data.HiddenSpans.Count == 0 ? null : data.HiddenSpans));
             } while (reader.NextResult());
             if (sheets.Count == 0) throw new Exception("The workbook contains no worksheets.");
             dataCopies[id] = Path.GetFullPath(path);

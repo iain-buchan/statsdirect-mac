@@ -3,7 +3,11 @@ import CoreFoundation
 
 /// Deploy as a forced managed preference to prevent learners overriding institutional policy.
 enum TutorPolicy {
-    static var disabled: Bool { UserDefaults.standard.bool(forKey:"DisableOnlineTutor") }
+    static var disabled: Bool { AIProviderPolicy.current.blocked }
+    static var mayUseChatGPT: Bool { AIProviderPolicy.current.allows(.chatGPT) }
+    static func checkChatGPT() throws {
+        guard mayUseChatGPT else { throw ChatGPTTutor.Failure(message: message) }
+    }
     static let message = "The online tutor is disabled by this Mac's learning policy. Local lessons, practice questions, help and R examples remain available."
     static func check() throws { if disabled { throw ChatGPTTutor.Failure(message:message) } }
 }
@@ -484,7 +488,7 @@ final class ChatGPTTutor {
         var kind: Kind? = nil
         var errorDescription: String? { message }
     }
-    struct Reply { let text: String; let model: String; let responseID: String; let promptVersion = "statsdirect-chatgpt-tutor-v4" }
+    struct Reply { let text: String; let model: String; let responseID: String; var promptVersion = "statsdirect-chatgpt-tutor-v4" }
     typealias ProgressHandler = @MainActor (String) -> Void
     typealias DiagnosticHandler = @MainActor (String) -> Void
     typealias ToolHandler = @MainActor (String, [String:Any]) async throws -> [String:Any]
@@ -666,7 +670,7 @@ final class ChatGPTTutor {
         self.runtime = runtime
         policyObserver = NotificationCenter.default.addObserver(forName:UserDefaults.didChangeNotification,object:nil,queue:.main) { [weak self] _ in
             Task { @MainActor in
-                guard let self, TutorPolicy.disabled else { return }
+                guard let self, !TutorPolicy.mayUseChatGPT else { return }
                 self.runtime?.shutdown()
                 self.shutdown(message:TutorPolicy.message)
             }
@@ -682,16 +686,16 @@ final class ChatGPTTutor {
         return ChatGPTTutor(executable:runtime.executable,storage:folder,resources:resources,runtime:runtime)
     }
     private func ensureStarted() async throws {
-        try TutorPolicy.check()
+        try TutorPolicy.checkChatGPT()
         if let startup { return try await startup.value }
         let task = Task { @MainActor in try await self.launch() }
         startup = task
         do { try await task.value } catch { startup = nil; throw error }
     }
     private func launch() async throws {
-        try TutorPolicy.check()
+        try TutorPolicy.checkChatGPT()
         if let runtime { try await runtime.verifyInstalled(); runtime.removeEarlierVersions() }
-        try TutorPolicy.check()
+        try TutorPolicy.checkChatGPT()
         guard FileManager.default.isExecutableFile(atPath:executable.path) else { throw Failure(message:"Choose Use my AI… to set up the AI connection.") }
         let workspace = storage.appendingPathComponent("Workspace")
         try FileManager.default.createDirectory(at:workspace,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
@@ -739,13 +743,13 @@ final class ChatGPTTutor {
     /// Queues a message for the runtime. `written`, when given, is told on the main actor whether the writer queue
     /// actually wrote it to the pipe (after its own policy check), which happens after this returns.
     private func write(_ message: [String:Any], written: (@MainActor (Bool) -> Void)? = nil) throws {
-        try TutorPolicy.check()
+        try TutorPolicy.checkChatGPT()
         guard let input, process?.isRunning == true else { throw Failure(message:"ChatGPT is disconnected. Choose Retry to reconnect.") }
         var data = try JSONSerialization.data(withJSONObject:message); data.append(10)
         let bytes = data, current = generation
         writer.async { [weak self] in
             var ok = true
-            do { try TutorPolicy.check(); try input.write(contentsOf:bytes) }
+            do { try TutorPolicy.checkChatGPT(); try input.write(contentsOf:bytes) }
             catch {
                 ok = false
                 DispatchQueue.main.async { guard let self, self.generation == current else { return }; self.shutdown(message:"ChatGPT disconnected while sending the question. Reconnect and try again.",failed:true) }
@@ -773,7 +777,7 @@ final class ChatGPTTutor {
     }
     private func receive(_ chunk: Data, generation current: UUID) {
         guard current == generation else { return }
-        if TutorPolicy.disabled { shutdown(message:TutorPolicy.message); return }
+        if !TutorPolicy.mayUseChatGPT { shutdown(message:TutorPolicy.message); return }
         buffer.append(chunk)
         guard buffer.count <= 8_000_000 else { shutdown(message:"The ChatGPT connection returned too much data. Reconnect to try again.",failed:true); return }
         while let end = buffer.firstIndex(of:10) {
@@ -918,7 +922,7 @@ final class ChatGPTTutor {
     }
     static let signInEnded = "Your ChatGPT sign-in has ended: it expired or was signed out elsewhere. Sign in again to continue."
     func refreshAccount() async throws {
-        try TutorPolicy.check()
+        try TutorPolicy.checkChatGPT()
         // Passive pane/status refresh must never download or prompt for installation.
         if let runtime, !runtime.isInstalled { account=nil; status="Not connected"; changed?(); return }
         // Stay in the checking state through runtime startup and the account response, even if another pane checks too.
@@ -1291,7 +1295,7 @@ final class ChatGPTTutor {
     /// hidden models and the reserved model are left out; a repeated id is skipped; a row with no usable id, or an unusable
     /// model name, makes the list unknown, as do a cursor that repeats or is not text and more than 100 pages.
     @discardableResult func refreshModels() async -> Bool {
-        guard let bound = recipient, !signingOut, !TutorPolicy.disabled else { return false }
+        guard let bound = recipient, !signingOut, TutorPolicy.mayUseChatGPT else { return false }
         if let active = modelRead { return await withCheckedContinuation { active.waiters.append($0) } }
         let read = ModelRead()
         modelRead = read
@@ -1356,7 +1360,7 @@ final class ChatGPTTutor {
     /// account/rateLimits/read. Called when AI Options opens or becomes connected while open, and after a question fails
     /// because the allowance is used up. Never polled. A failed read leaves what was known.
     @discardableResult func refreshAllowance() async -> Bool {
-        guard account != nil, !signingOut, !TutorPolicy.disabled else { return false }
+        guard account != nil, !signingOut, TutorPolicy.mayUseChatGPT else { return false }
         let bound = recipient
         allowanceReads += 1
         let read = allowanceReads, taken = Flag()

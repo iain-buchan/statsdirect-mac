@@ -2,8 +2,21 @@
 // the lessons the page bundles ('../Content/Learn/lessons.json') and bank.mjs, the provenance shim. This esbuild plugin
 // points both at the Mac's files whenever a module inside the package imports them; the Windows build remaps the same two.
 import {fileURLToPath} from 'node:url';
+import {readFile} from 'node:fs/promises';
 const shared=fileURLToPath(new URL('./Upstream/Learning/',import.meta.url));
 export const hostImports={name:'statsdirect-learning-host',setup(b){
+  // Match the Windows host until the next shared release makes the prose
+  // provider-neutral. The upstream checkout and its pinned hashes stay intact.
+  b.onLoad({filter:/\/(course-ui|connection|app)\.mjs$/},async ({path})=>{
+    if(!path.startsWith(shared))return;
+    const source=await readFile(path,'utf8');
+    return {contents:source
+      .replace('send relevant extracts to OpenAI with your question','send relevant extracts to your AI provider with your question')
+      .replace('to sign in with ChatGPT, analyses','to sign in with your AI provider, analyses')
+      .replace("signedOut:()=>'Choose an AI provider and sign in. Your draft is kept.'",
+               "signedOut:(_,settings)=>settings.providerManaged?(settings.provider.id==='microsoftcopilot'?'Sign in with your Microsoft 365 work or school account. Your draft is kept.':'Sign in to use AI. Your draft is kept.'):'Choose an AI provider and sign in. Your draft is kept.'")
+      .replace('table.signedOut)(providerName(settings))','table.signedOut)(providerName(settings),settings)')};
+  });
   b.onResolve({filter:/^\.\.\/Content\/Learn\/lessons\.json$/},args=>args.importer.startsWith(shared)?{path:fileURLToPath(new URL('../Content/Learn/lessons.json',import.meta.url))}:undefined);
   b.onResolve({filter:/^\.\/bank\.mjs$/},args=>args.importer.startsWith(shared)?{path:fileURLToPath(new URL('./bank.mjs',import.meta.url))}:undefined);
 }};

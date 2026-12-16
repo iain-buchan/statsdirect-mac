@@ -52,6 +52,7 @@ struct WorksheetAIRead: Codable, Equatable {
     let report: Document?
     let workbook: Document?
     private let version: Int?
+    private let initialSelection: WorksheetAIState?
     private let consentRevision: Int?
     private let scriptSnapshot: [String:Any]?
     private let scriptSnapshotCut: (sourceEnd: Bool, outputStart: Bool)
@@ -119,6 +120,7 @@ struct WorksheetAIRead: Codable, Equatable {
          worksheetReport: Document? = nil, worksheetReportAllowed: ((Document) -> Bool)? = nil, active: @escaping () -> Bool) {
         self.rSource=script?.rConsolePane?.sourceText ?? (script?.rPane?.language == "R" ? script?.rPane?.editor.string ?? "" : "")
         self.consentRevision=usesSessionConsent ? viewer.aiSharing.revision : nil
+        self.initialSelection=workbook?.aiWorksheet
         self.worksheetAssist=worksheetAssist
         self.automaticExample=automaticExample
         self.viewer=viewer; self.script=script; self.workbook=workbook; self.version=workbook?.gridVersion; self.active=active
@@ -279,6 +281,69 @@ struct WorksheetAIRead: Codable, Equatable {
         if workbook != nil { notes.append(AIQuestionNotes.dataAvailable) }
         return notes
     }
+    /// Work IQ cannot request a narrower read later. Supply only what was
+    /// explicitly approved and selected. A cursor, unlike a multi-cell range,
+    /// never supplies a workbook or even a workbook title.
+    func copilotSnapshot() async throws -> CopilotContext {
+        try check()
+        var records = [[String:Any]]()
+        if let scriptSnapshot { records.append(scriptSnapshot) }
+        if report != nil { records.append(try await readReport()) }
+        if worksheetReport != nil {
+            let page = try await readWorksheetReport([:])
+            guard page["results"] != nil else { throw CancellationError() }
+            records.append(page)
+        }
+        var read: [String:Any]?
+        if let workbook {
+            guard initialSelection == workbook.aiWorksheet else { throw CopilotFailure.changed }
+            let selection = try await viewer.learningJavaScript(workbook, """
+                (() => { const grid = window.statsDirectGrid; \(exampleReadGuard)\(selectionGuard)
+                  return {fingerprint:grid.aiSelectionFingerprint(), area:grid.copilotSelection()}; })()
+                """)
+            try check()
+            guard let fingerprint = selection["fingerprint"] as? String, let area = selection["area"] as? [String:Any] else {
+                throw CopilotFailure.changed
+            }
+            selectionFingerprint = fingerprint
+            if area["blocked"] as? Bool == true { throw CopilotFailure.selection }
+            if area["empty"] as? Bool != true {
+                guard let columns = area["columns"] as? [Int], (1...32).contains(columns.count),
+                      let first = area["firstRow"] as? Int, let last = area["lastRow"] as? Int,
+                      (1...1_048_576).contains(first), last >= first, last <= 1_048_576,
+                      (last-first+1)*columns.count <= 4000, let index = area["sheetIndex"] as? Int else {
+                    throw CopilotFailure.selection
+                }
+                let args: [String:Any] = ["documentId":workbook.id,"sheetIndex":index,"columns":columns,"firstRow":first,"lastRow":last]
+                let data = try await call("statsdirect_read_data",args)
+                guard data["hasStaleFormulas"] as? Bool != true, data["hasErrors"] as? Bool != true else {
+                    throw ChatGPTTutor.Failure(message:"Check the selection for cell errors or missing formula results. Recalculate in Excel before sharing.")
+                }
+                records.append(data)
+                read = data
+            }
+        }
+        try check()
+        return CopilotContext(records:records, validate: { [self] in
+            try check()
+            if let workbook {
+                let state = try await viewer.learningJavaScript(workbook, """
+                    (() => { const grid = window.statsDirectGrid; \(exampleReadGuard)\(selectionGuard)
+                      return {valid:!grid.copilotSelection().blocked}; })()
+                    """)
+                guard state["valid"] as? Bool == true, initialSelection == workbook.aiWorksheet else { throw CopilotFailure.changed }
+            }
+            try check()
+            if let report, report.reportRevision != reportRevision { throw CopilotFailure.changed }
+            if let worksheetReport {
+                try checkReport(worksheetReport)
+                guard worksheetReportAllowed?(worksheetReport) == true else { throw CopilotFailure.changed }
+            }
+        }, delivered: { [self] in
+            if let read { delivered("statsdirect_read_data",read) }
+        })
+    }
+
     func context() async throws -> String {
         if report != nil { _ = try await readReport() }
         var payload=try await overview()
@@ -354,7 +419,8 @@ struct WorksheetAIRead: Codable, Equatable {
             var options=arguments; options.removeValue(forKey:"documentId")
             let json=String(decoding:try JSONSerialization.data(withJSONObject:options),as:UTF8.self)
             guard worksheetAssist else {
-                var result=try await viewer.learningJavaScript(workbook,"window.statsDirectGrid.tutorData(\(json))")
+                var result=try await viewer.learningJavaScript(workbook,"(() => { const grid = window.statsDirectGrid; \(selectionGuard)return grid.tutorData(\(json)); })()")
+                try checkSelection(result)
                 try check()
                 result["datasetId"]=UUID().uuidString
                 let code=try ConversationRScript.dataset(result)

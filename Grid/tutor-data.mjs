@@ -14,6 +14,26 @@ function selectionFor(store,selection={}) {
   if(rows.length){const ordered=[...rows].sort((a,b)=>a-b);if(ordered.at(-1)-ordered[0]+1!==ordered.length)return {...selected,noncontiguousRows:true};selected.range={first:ordered[0]+1,last:ordered.at(-1)+1};}
   return selected;
 }
+// Copilot receives a snapshot directly, without an interactive read tool.
+// A cursor must never silently give it the entire sheet. Do not even look up
+// headings until the visible rectangle has passed all the checks.
+export function copilotSelection(workbook, index, selection = {}) {
+  const sheet = workbook.sheets[index], r = selection.range;
+  if (!sheet || sheet.hidden || selection.multipleAreas || selection.columns?.length || selection.rows?.length)
+    return {blocked:true};
+  if (!r || (r.width === 1 && r.height === 1)) return {empty:true};
+  const {x,y,width,height} = r;
+  if (![x,y,width,height].every(Number.isSafeInteger) || x < 0 || y < 0 || width < 1 || height < 1 ||
+      width > 32 || width * height > 4000 || x+width > sheet.store.columns.length || y+height > sheet.store.rows ||
+      (sheet.store.headerRow && y+height === 1)) return {blocked:true};
+  for (const span of sheet.hiddenSpans ?? []) {
+    if (span.columns) {
+      if (sheet.store.inserts?.length || (span.first < x+width && span.last >= x)) return {blocked:true};
+    } else if ((sheet.store.headerRow && span.first === 0) || (span.first < y+height && span.last >= y)) return {blocked:true};
+  }
+  return {columns:Array.from({length:width},(_,i)=>x+i), firstRow:y+1, lastRow:y+height, sheetIndex:index};
+}
+
 export function tutorInfo(workbook,sheetIndex,selection={}) {
   return {workbook:workbook.name,activeSheet:sheetIndex,sheets:workbook.sheets.map((sheet,index)=>{
     const bounds=extent(sheet.store),selected=index===sheetIndex?selectionFor(sheet.store,selection):{};

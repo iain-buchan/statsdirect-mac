@@ -180,7 +180,8 @@ import Cocoa
         for field in [status, detail, modelNote, allowance, message] + notes { field.setContentCompressionResistancePriority(.required, for: .vertical) }
     }
 
-    private var tutor: ChatGPTTutor { viewer.chatGPTTutor }
+    private var tutor: AIService { viewer.aiService }
+    private var chatGPT: ChatGPTTutor { viewer.chatGPTTutor }
     /// Opens the provider's sign-in page in the user's browser. Tests record it instead, so that none opens a real page.
     var openBrowser: (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
@@ -212,10 +213,15 @@ import Cocoa
         // A cached identity may be from a different account. Wait for this opening's check before showing its details.
         let state: AIConnectionState = checking && snapshot.state == .connected ? .restoring : snapshot.state
         let provider = snapshot.provider
-        if let index = providerPopup.itemArray.firstIndex(where: { $0.representedObject as? String == AIProviderPreference.defaultProvider.id }) {
+        let policy = tutor.policy
+        if let index = providerPopup.itemArray.firstIndex(where: { $0.representedObject as? String == provider.id }) {
             providerPopup.selectItem(at: index)
         }
-        providerPopup.isEnabled = AIProvider.available.count > 1 && snapshot.state != .disabled
+        providerPopup.isEnabled = !policy.locked && !policy.blocked && !viewer.openingTutorConnection
+        providerPopup.setAccessibilityHelp(policy.explanation.isEmpty ? providerPopup.toolTip : policy.explanation)
+        paragraphs.first?.stringValue = provider == .copilot
+            ? "Use your Microsoft 365 work or school account. Copilot can use Microsoft 365 content you have access to. StatsDirect turns off web search for each question. Copilot receives approved snapshots, including one explicitly selected range, and cannot call StatsDirect tools."
+            : Self.accountUse
         detail.stringValue = ""
         primary.isHidden = false; secondary.isHidden = true
         primary.isEnabled = true; secondary.isEnabled = true
@@ -224,7 +230,7 @@ import Cocoa
             // As on Windows: the provider, the account and the restriction, with one Close button. "AI restricted by policy" is
             // what the panes' buttons say.
             status.stringValue = "Not connected"
-            detail.stringValue = AIConnectionText.disabledHelp
+            detail.stringValue = policy.explanation
             message.stringValue = ""
             primary.isHidden = true
         case .signedOut:
@@ -268,8 +274,19 @@ import Cocoa
             secondary.title = "Sign Out"
             secondary.toolTip = "Signs out of \(provider.name) on this computer. Conversations and learning records stay here."
         }
-        if state == .connected { readModelAndAllowance(snapshot) } else { reads = nil }
-        refreshModelAndAllowance(snapshot, connected: state == .connected)
+        if state != .disabled {
+            var lines = [policy.explanation]
+            if provider == .copilot {
+                if state == .signedOut { detail.stringValue = "Sign in with your Microsoft 365 work or school account. Your draft is kept." }
+                if policy.registration == .preview { lines.append("StatsDirect Ltd preview. Only accounts in this tenant can sign in.") }
+                if state == .signedOut || state == .offline, let error = tutor.connectionError { lines.append(error) }
+            }
+            lines.append(detail.stringValue)
+            detail.stringValue = lines.filter { !$0.isEmpty }.joined(separator:"\n")
+        }
+        let modelsAvailable = state == .connected && provider == .chatGPT
+        if modelsAvailable { readModelAndAllowance(snapshot) } else { reads = nil }
+        refreshModelAndAllowance(snapshot, connected: modelsAvailable)
         var activity = [String]()
         if state == .restoring { activity.append(status.stringValue) }
         if reads?.modelsPending == true { activity.append(modelLoading.stringValue) }
@@ -307,16 +324,16 @@ import Cocoa
         modelLoading.isHidden = !loadingModels
         modelPopup.isHidden = loadingModels
         modelPopup.isEnabled = connected && !loadingModels
-        let current = connected && tutor.allowance != reads?.unconfirmedAllowance ? tutor.allowance : nil
+        let current = connected && chatGPT.allowance != reads?.unconfirmedAllowance ? chatGPT.allowance : nil
         let lines = (current?.windows ?? []).map { AIConnectionText.allowanceLine($0.window) }
         allowance.stringValue = reads?.allowancePending == true ? "Checking allowance…" : lines.joined(separator: "\n")
         allowanceRow.isHidden = allowance.stringValue.isEmpty
         allowance.setAccessibilityValue(allowance.stringValue)
-        modelNote.stringValue = connected ? tutor.modelNotice ?? "" : ""
+        modelNote.stringValue = connected ? chatGPT.modelNotice ?? "" : ""
         modelNote.isHidden = modelNote.stringValue.isEmpty
         refreshEffort(connected: connected, loading: loadingModels)
         guard connected, !loadingModels else { return }
-        let provider = snapshot.provider, chosen = AIModelPreference.chosen, listed = tutor.models
+        let provider = snapshot.provider, chosen = AIModelPreference.chosen, listed = chatGPT.models
         // Items go into the menu themselves: NSPopUpButton's addItem(withTitle:) drops an earlier item of the same title,
         // and two models may share a display name.
         func entry(_ title: String, id: String?, help: String?) {
@@ -346,7 +363,7 @@ import Cocoa
         reads = request
         Task { @MainActor [weak self] in
             guard let self, reads === request else { return }
-            if tutor.recipient == recipient { await tutor.refreshModels() }
+            if tutor.recipient == recipient { await chatGPT.refreshModels() }
             request.modelsPending = false
             if reads === request, window.isVisible { refresh() }
         }
@@ -354,8 +371,8 @@ import Cocoa
             guard let self, reads === request else { return }
             if tutor.recipient == recipient {
                 // A failure leaves the tutor's cache intact. Don't present that older allowance as a new reading.
-                let previous = tutor.allowance
-                if !(await tutor.refreshAllowance()) { request.unconfirmedAllowance = previous }
+                let previous = chatGPT.allowance
+                if !(await chatGPT.refreshAllowance()) { request.unconfirmedAllowance = previous }
             }
             request.allowancePending = false
             if reads === request, window.isVisible { refresh() }
@@ -366,13 +383,13 @@ import Cocoa
     @objc private func modelChanged() {
         guard modelPopup.isEnabled else { return }
         if let id = modelPopup.selectedItem?.representedObject as? String, let title = modelPopup.selectedItem?.title {
-            tutor.chooseModel((id, title))
-        } else { tutor.chooseModel(nil) }
+            chatGPT.chooseModel((id, title))
+        } else { chatGPT.chooseModel(nil) }
         refresh()
     }
 
     private func refreshEffort(connected: Bool, loading: Bool) {
-        let model = connected && !loading ? tutor.effortModel : nil
+        let model = connected && !loading ? chatGPT.effortModel : nil
         let available = (model?.efforts.count ?? 0) > 1
         if !available { expanded = false }
         advancedSlot.isHidden = !available && !loading
@@ -384,7 +401,7 @@ import Cocoa
         effortPopup.isEnabled = expanded
         effortPopup.removeAllItems()
         guard expanded, let model else { return }
-        let selected = tutor.selectedEffort
+        let selected = chatGPT.selectedEffort
         effortPopup.addItem(withTitle: model.defaultEffortTitle)
         effortPopup.lastItem?.toolTip = "Follow the model’s recommended reasoning effort, even if it changes."
         for option in model.efforts {
@@ -406,20 +423,30 @@ import Cocoa
 
     @objc private func effortChanged() {
         guard effortPopup.isEnabled, reads?.recipient == tutor.recipient else { return }
-        tutor.chooseEffort(effortPopup.selectedItem?.representedObject as? String)
+        chatGPT.chooseEffort(effortPopup.selectedItem?.representedObject as? String)
         refresh()
     }
 
     @objc private func providerChanged() {
         guard let id = providerPopup.selectedItem?.representedObject as? String, let provider = AIProvider.named(id) else { return }
-        AIProviderPreference.defaultProvider = provider
+        guard !tutor.policy.locked, !tutor.policy.blocked, !viewer.openingTutorConnection, provider != tutor.provider else {
+            refresh()
+            return
+        }
+        reads = nil
+        message.stringValue = ""
+        expanded = false
+        tutor.select(provider)
+        // Selecting a provider may restore a saved connection. Installation
+        // and interactive sign-in always require their own explicit button.
+        if tutor.runtime?.isInstalled != false { connect(.check) }
         refresh()
     }
 
     @objc private func primaryAction() {
         message.stringValue = ""
         switch tutor.snapshot().state {
-        case .signedOut: connect(.signIn)
+        case .signedOut: connect(tutor.connectionError == nil ? .signIn : .signInAgain)
         case .setup, .offline: connect(.check)
         case .signingIn:
             if let url = tutor.loginURL, !openBrowser(url) { message.stringValue = "The browser could not open. Choose Open Browser again." }
@@ -467,11 +494,13 @@ import Cocoa
     /// One attempt serves every pane and AI Options. Nothing is sent when it finishes.
     func connect(_ attempt: Attempt, showUnlessConnected: Bool = false) {
         guard !TutorPolicy.disabled, !viewer.openingTutorConnection else { return }
+        let selected = tutor.policy
         viewer.openingTutorConnection = true
         refresh()
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { viewer.openingTutorConnection = false; refresh(); viewer.connectionChanged() }
+            guard selected == tutor.policy else { return }
             if let runtime = tutor.runtime {
                 guard await runtime.ensureAvailable() else {
                     message.stringValue = TutorPolicy.disabled ? AIConnectionText.disabledHelp : "AI setup cancelled. Your drafts are kept."
@@ -479,17 +508,18 @@ import Cocoa
                     return
                 }
             }
-            guard !TutorPolicy.disabled else { return }
+            guard selected == tutor.policy, !TutorPolicy.disabled else { return }
             if attempt != .signInAgain {
                 guard await checkAccount() else {
                     if showUnlessConnected { show() }
                     return
                 }
-                guard tutor.account == nil else { return }
+                guard selected == tutor.policy, tutor.account == nil else { return }
                 guard attempt == .signIn else { if showUnlessConnected { show() }; return }
             }
             do {
                 let url = try await tutor.signIn()
+                guard selected == tutor.policy, tutor.loginURL == url else { return }
                 if !openBrowser(url) { throw ChatGPTTutor.Failure(message: "The browser could not open. Choose Open Browser in AI Options.") }
                 message.stringValue = "Finish signing in in your browser. Nothing is sent when sign-in finishes."
             } catch { message.stringValue = error.localizedDescription }
@@ -497,7 +527,7 @@ import Cocoa
     }
 
     private func confirmSwitch() {
-        let provider = tutor.provider
+        let provider = tutor.provider, original = tutor.recipient
         let alert = NSAlert()
         alert.messageText = "Switch \(provider.name) account?"
         alert.informativeText = "StatsDirect signs out of \(provider.name) on this computer, then opens sign-in in your browser. " + Self.switching
@@ -505,6 +535,7 @@ import Cocoa
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
             Task { @MainActor in
+                guard self.tutor.provider == provider, self.tutor.recipient == original else { return }
                 do { try await self.tutor.signOut() } catch { self.message.stringValue = error.localizedDescription; self.refresh(); return }
                 self.connect(.signIn)
             }
@@ -514,7 +545,7 @@ import Cocoa
     func windowWillClose(_ notification: Notification) {
         expanded = false
         showProgress("")
-        message.stringValue = ""; tutor.modelNotice = nil
+        message.stringValue = ""; chatGPT.modelNotice = nil
     }
 }
 
@@ -524,7 +555,7 @@ import Cocoa
     /// A pane's connection control: Set up and Retry check the saved sign-in at once and open AI Options only if that check
     /// does not end connected; the other states open AI Options. Nothing is sent and no browser opens from here.
     func useMyAI() {
-        switch chatGPTTutor.snapshot().state {
+        switch aiService.snapshot().state {
         case .setup, .offline: aiOptions.connect(.check, showUnlessConnected: true)
         case .restoring: break
         default: openAIOptions()
@@ -536,13 +567,13 @@ import Cocoa
         // The rule of Windows' LearningConnection.ReviewRecipient (12 December 2026). Sign-in grants no sharing, and an
         // approval given for one account is not one for another. What was confirmed before anyone was connected was meant for
         // the account then connecting. A lost connection usually comes back as the same person, but signing out is final.
-        if let current = chatGPTTutor.recipient {
+        if let current = aiService.recipient {
             if current != connectedAIRecipient {
                 let another = lastAIRecipient.map { $0 != current } ?? false
                 connectedAIRecipient = current; lastAIRecipient = current
                 if another { aiRecipientEnded() }
             }
-        } else if connectedAIRecipient != nil, chatGPTTutor.snapshot().state == .signedOut {
+        } else if connectedAIRecipient != nil, aiService.snapshot().state == .signedOut {
             connectedAIRecipient = nil
             aiRecipientEnded()
         }
@@ -554,7 +585,7 @@ import Cocoa
 
     /// The account that questions went to signed out, or another took its place: what was allowed for it ends in every
     /// assistant (the session's document approval, and in AI Assist each conversation's sharing and report permissions).
-    private func aiRecipientEnded() {
+    func aiRecipientEnded() {
         aiSharing.revoke(); scriptAI.sharingWithdrawn(); worksheetAI?.recipientEnded()
         // Learning's tutor context goes back to the lessons only (Windows: SourceId "__none__"): a document goes to the next
         // account only when it is chosen and confirmed again.

@@ -74,6 +74,35 @@ import WebKit
         return doc
     }
     func remember(_ text: String) { if !sources.contains(text) { sources.append(text) } }
+    /// Work IQ receives one approved, focused document. Never dump the
+    /// workspace or forward HTML controls when a service cannot request tools.
+    func copilotSnapshot() async throws -> CopilotContext {
+        try check()
+        let focus = allowed.count == 1 ? allowed.first : sourceID
+        guard let sourceID = focus, allowed.contains(sourceID) else {
+            return CopilotContext(validate:{ [self] in try check() })
+        }
+        let doc = try document(sourceID)
+        if doc.kind == "grid", candidates.filter({ $0.kind == "grid" && allowed.contains($0.id) }).count != 1 {
+            throw ChatGPTTutor.Failure(message:"In Tutor context, choose one workbook and select a visible range for Microsoft Copilot.")
+        }
+        guard ["grid","r","report"].contains(doc.kind) else {
+            return CopilotContext(validate:{ [self] in try check() })
+        }
+        let source = ScriptAIContext(viewer:viewer,script:doc.kind == "r" ? doc : nil,
+            workbook:doc.kind == "grid" ? doc : nil, report:doc.kind == "report" ? doc : nil,
+            usesSessionConsent:false,active:{ [weak self] in self?.allowed.contains(sourceID) == true })
+        let snapshot = try await source.copilotSnapshot()
+        try check()
+        return CopilotContext(records:snapshot.records,validate:{ [self] in
+            try await snapshot.validate()
+            _ = try document(sourceID)
+        },delivered:{ [self] in
+            snapshot.delivered()
+            rData = source.rData
+            if !snapshot.records.isEmpty { remember(doc.title) }
+        })
+    }
     func overview() async throws -> [String:Any] {
         try check()
         var rows: [[String:Any]] = []

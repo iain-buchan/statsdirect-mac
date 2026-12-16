@@ -69,6 +69,7 @@ export class WorkbookStore {
         rColumns: sheet.rColumns, rRowNames: sheet.rRowNames, rRowNamesType: sheet.rRowNamesType, rObjectName: sheet.rObjectName, rObjectType: sheet.rObjectType,
         name: sheet.name,
         hidden: sheet.hidden,
+        hiddenSpans: sheet.hiddenSpans ?? [],
         store
       };
     });

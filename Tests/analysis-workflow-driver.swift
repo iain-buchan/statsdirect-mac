@@ -890,7 +890,8 @@ extension AnalysisWorkflowTests {
         ]}]});
         return true;
         """, arguments: [:], in: nil, contentWorld: .page)
-        try await wait { try await yes(grid, "statsDirectGrid.analysisSource().name==='Output fixture / Data'") }
+        // The workbook's name changes at once, but csvData reads the sheet of the page as last drawn. Wait for the last cell.
+        try await wait { try await yes(grid, "statsDirectGrid.analysisSource().name==='Output fixture / Data' && statsDirectGrid.csvData().includes('preserve')") }
         let original = try await js(grid, "statsDirectGrid.csvData()") as! String
         let report = viewer.makeReport()
         defer { viewer.remove(report) }
@@ -945,6 +946,11 @@ extension AnalysisWorkflowTests {
         func countWorksheets() -> Int { viewer.documents.filter { $0.kind == "grid" }.count }
         func assertSourceUnchanged(_ message: String, worksheets: Int) async throws {
             let current = try await js(grid, "statsDirectGrid.csvData()") as? String
+            if countWorksheets() != worksheets || current != original {
+                let titles: [String] = viewer.documents.filter { $0.kind == "grid" }.map { $0.title }
+                print("INFO: \(worksheets) worksheets before, now \(titles)")
+                print("INFO: cells before \(original.prefix(300)) and now \(current ?? "unreadable")")
+            }
             try check(countWorksheets() == worksheets && current == original, message)
         }
         func undoWrite(_ operation: String) async throws {
@@ -1077,7 +1083,7 @@ extension AnalysisWorkflowTests {
         try await wait {
             guard let grid = viewer.active, grid.kind == "grid", grid.workbookID != nil,
                   grid.workbookSourceURL == workbook.resolvingSymlinksInPath(), grid.pendingWorkbook == nil else { return false }
-            return try await yes(grid, "window.statsDirectGrid?.analysisSource().name==='Transform fixture.xlsx / NoTitles'")
+            return try await yes(grid, "window.statsDirectGrid?.analysisSource().name==='Transform fixture.xlsx / NoTitles' && statsDirectGrid.csvData().includes('end sentinel')")
         }
         let grid = viewer.active!
         defer { viewer.remove(grid) }

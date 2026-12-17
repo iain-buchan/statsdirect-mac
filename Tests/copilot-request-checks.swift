@@ -168,6 +168,8 @@ extension CopilotChecks {
             try await wait("the setup guide") { !v.helpPane.web.isLoading && v.helpPane.web.url?.path.hasSuffix("/basics/copilot_setup.htm") == true }
             let heading = try await v.helpPane.web.evaluateJavaScript("document.querySelector('h1')?.textContent.trim() ?? document.title") as? String
             try check(heading == CopilotSetupRequest.guideTitle && v.helpPane.notice.stringValue.isEmpty, "IT setup guide opens the topic from the app's own Help")
+            let loaded = try await v.helpPane.web.evaluateJavaScript("performance.getEntriesByType('resource').map(e => e.name)") as? [String] ?? []
+            try check(loaded.allSatisfy { $0.hasPrefix(HelpResources.origin.absoluteString) }, "the guide loads nothing from the internet (\(loaded.count) files, all in the app)")
         } else {
             // The shared topic comes with the Help publication. Until then the branch must not pass as finished.
             try check(ProcessInfo.processInfo.environment["STATSDIRECT_TEST_HELP_PENDING"] == "1" && v.helpPane.notice.stringValue == HelpPane.unavailableTopicMessage,
@@ -181,5 +183,95 @@ extension CopilotChecks {
         try check(options.requestResult.isHidden && options.requestText.isHidden, "reopening AI Options starts without an old result")
         worksheet.title = "Script"; v.scriptAI.hide(); v.helpPane.hide(); v.aiSharing.revoke(); v.remove(worksheet)
         if let active { v.tabs.selectTabViewItem(active.item) }
+    }
+
+    /// Signed in to a stand-in ChatGPT, with work open and unsent questions in all four assistants: the request takes nothing
+    /// from them, asks ChatGPT nothing and leaves them as they were.
+    static func requestAccountChecks(_ v: Viewer, scratch: URL) async throws {
+        let active = v.active, root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let before = Set(v.documents.map(\.id)), originalChat = v.chatGPTTutor, originalService = v.aiService
+        let storage = scratch.appendingPathComponent("request-account/chatgpt-mock")
+        let mock = ChatGPTTutor(executable: root.appendingPathComponent("Tests/mock-use-my-ai-server.py"), storage: storage, resources: v.root.appendingPathComponent("Tutor"))
+        AIProviderPreference.defaultProvider = .chatGPT
+        v.chatGPTTutor = mock
+        mock.changed = { [weak v] in v?.connectionChanged() }
+        v.aiService = AIService(v, credentials: FixtureCredentials(), http: FixtureHTTP(), policy: { AIProviderPolicy(managed: [:], preferred: AIProviderPreference.defaultProvider) })
+        let options = v.aiOptions, mail = options.openEmail, copy = options.copyText, open = options.openBrowser
+        var drafts: [URL] = [], copies: [String] = [], browser = 0
+        options.openEmail = { drafts.append($0); return true }
+        options.copyText = { copies.append($0); return true }
+        options.openBrowser = { _ in browser += 1; return true }
+        defer {
+            options.window.performClose(nil)
+            options.openEmail = mail; options.copyText = copy; options.openBrowser = open
+            v.scriptAI.hide(); v.helpPane.hide(); v.aiSharing.revoke()
+            for doc in v.documents where !before.contains(doc.id) { v.remove(doc) }
+            mock.changed = nil; mock.shutdown()
+            v.chatGPTTutor = originalChat; v.aiService = originalService
+            if let active { v.tabs.selectTabViewItem(active.item) }
+        }
+        func asked() -> [String] {
+            ((try? String(contentsOf: storage.appendingPathComponent("requests.jsonl"), encoding: .utf8)) ?? "").split(separator: "\n").compactMap {
+                (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["method"] as? String
+            }
+        }
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        try Data(#"{"account":"a"}"#.utf8).write(to: storage.appendingPathComponent("auth.json"))
+        try await v.aiService.refreshAccount()
+        try await wait("the stand-in account") { v.aiService.snapshot().state == .connected }
+        guard let recipient = v.aiService.recipient else { throw CopilotFailure.invalidAccount }
+
+        let book = v.newDocument(kind: "grid", title: "QZBOOK_MARKER", url: v.root.appendingPathComponent("Grid/index.html"))
+        try await wait("the workbook") { (try? await book.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool == true }
+        _ = try await book.web.evaluateJavaScript("statsDirectGrid.setCellText({col:0,row:0,text:'QZCELL_MARKER'}); true")
+        v.openWorksheetAI(book)
+        guard let worksheet = v.worksheetAI else { throw CopilotFailure.changed }
+        worksheet.input.string = "QZWORKSHEET_DRAFT"
+        let report = v.newDocument(kind: "report", title: "QZREPORT_MARKER"), script = v.makeRScript(script: "QZSCRIPT_MARKER <- 1", saved: true)
+        v.scriptAI.open(report); v.scriptAI.input.string = "QZREPORT_DRAFT"
+        v.scriptAI.open(script); v.scriptAI.input.string = "QZSCRIPT_DRAFT"
+        v.openLearning()
+        guard let learning = v.documents.first(where: { $0.kind == "learn" }) else { throw CopilotFailure.changed }
+        try await wait("Learning") { learning.learningRendererReady }
+        _ = try await v.learningJavaScript(learning, "({value:(document.getElementById('question').value='QZLEARNING_DRAFT')})")
+        v.aiSharing.approve()
+        let sharing = [v.aiSharing.accepted, v.aiSharing.shareDocument, v.aiSharing.shareWorkbook], revision = v.aiSharing.revision
+        let worksheetSharing = [worksheet.share.state, worksheet.confirm.state]
+
+        // What opening AI Options asks on its own, then what the three buttons add to it.
+        v.openAIOptions()
+        try await wait("AI Options to settle") { options.progress.isHidden && options.status.stringValue.contains("researcher-a@example.invalid") }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        let opening = asked()
+        try check(options.requestBlock.window != nil && !options.requestBlock.isHidden && options.secondary.title == "Sign Out", "the request is beside a connected account, which keeps its controls")
+        try ClaudeChecks.render(options.window, "copilot-request-connected")
+        let hidden = ProcessInfo.processInfo.environment["STATSDIRECT_TEST_HIDDEN"] == "1"
+        if !hidden { options.window.makeKeyAndOrderFront(nil); try await wait("AI Options in front") { options.window.isKeyWindow } }
+        // By keyboard alone: each button takes the focus and answers to the Space bar.
+        for button in [options.emailIT, options.copyRequest, options.setupGuide] {
+            try check(options.window.makeFirstResponder(button) && options.window.firstResponder === button, "\(button.title) takes the keyboard")
+            // A window that is not in front ignores the Space bar, so the hidden run presses the button itself.
+            if hidden { button.performClick(nil) }
+            for type in [NSEvent.EventType.keyDown, .keyUp] where !hidden {
+                guard let key = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: options.window.windowNumber,
+                                                 context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49) else { throw CopilotFailure.changed }
+                options.window.sendEvent(key)
+            }
+            try await Task.sleep(nanoseconds: 300_000_000)
+        }
+        try check(drafts.count == 1 && copies.count == 1 && v.helpPane.visible, (hidden ? "pressing each button" : "the Space bar on each button") + " opens one draft, makes one copy and opens the guide (\(drafts.count), \(copies.count), \(v.helpPane.visible))")
+        let sent = drafts[0].absoluteString + "\n" + (drafts[0].absoluteString.removingPercentEncoding ?? "") + "\n" + copies[0] + "\n" + (v.helpPane.web.url?.absoluteString ?? "")
+        try check(!["QZ", "MARKER", "DRAFT", "researcher", "synthetic", "Example Lab", "example.invalid", recipient].contains { sent.contains($0) },
+                  "no workbook, cell, report, script, unsent question or account is in the draft, the copy or the guide's address")
+        try check(asked() == opening && browser == 0, "the three buttons ask ChatGPT nothing beyond what opening AI Options asks (\(opening.count) local requests)")
+        try check(v.aiService.recipient == recipient && v.aiService.snapshot().state == .connected && v.aiService.provider == .chatGPT, "the account stays connected")
+        try check([v.aiSharing.accepted, v.aiSharing.shareDocument, v.aiSharing.shareWorkbook] == sharing && v.aiSharing.revision == revision &&
+                  [worksheet.share.state, worksheet.confirm.state] == worksheetSharing, "every sharing choice is as it was")
+        let question = try await v.learningJavaScript(learning, "({value:document.getElementById('question').value})")["value"] as? String
+        v.scriptAI.open(report); let reportDraft = v.scriptAI.input.string
+        v.scriptAI.open(script); let scriptDraft = v.scriptAI.input.string
+        v.openWorksheetAI(book)
+        try check([worksheet.input.string, reportDraft, scriptDraft, question] == ["QZWORKSHEET_DRAFT", "QZREPORT_DRAFT", "QZSCRIPT_DRAFT", "QZLEARNING_DRAFT"],
+                  "the unsent questions in Worksheet AI Assist, Report AI, Script AI and Learning are all kept")
     }
 }

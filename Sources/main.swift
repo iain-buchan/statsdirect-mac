@@ -627,9 +627,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         guard let command = sender.representedObject as? String else { return }
         let fallback = { NSApp.sendAction(NSSelectorFromString(command + ":"), to: nil, from: self) }
         if window.attachedSheet != nil || NSApp.modalWindow != nil { _ = fallback(); return }
-        // Floating tools keep Edit in their own responder chain. An unsupported command must not reach a worksheet,
-        // script or AI composer whose main window retains its first responder behind the key tool window.
-        if helpPane.isFocused || calculatorPane.isFocused, let key = NSApp.keyWindow, key !== window {
+        // AI Options, floating tools and every other window in front keep Edit in their own responder chain. An unsupported
+        // command must not reach a worksheet, script or AI composer whose main window retains its first responder behind
+        // them: a pasted Claude key went into the workbook (Iain, 17 December 2026).
+        if let key = NSApp.keyWindow, key !== window {
             _ = key.firstResponder?.tryToPerform(NSSelectorFromString(command + ":"), with: self)
             return
         }

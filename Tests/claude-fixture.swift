@@ -463,6 +463,40 @@ import WebKit
         try check(setup.save.title == "Connect" && setup.notice.stringValue.isEmpty,"with text in the box the button reads Connect and the message goes")
         type("")
         try check(setup.save.title == "Paste key and connect","an emptied box offers the paste again")
+        // Edit commands belong to the window in front. A probe takes the keyboard, so that no clipboard is read.
+        final class EditProbe: NSView {
+            var received = [String]()
+            override var acceptsFirstResponder: Bool { true }
+            @objc func paste(_ sender: Any?) { received.append("paste") }
+            @objc func cut(_ sender: Any?) { received.append("cut") }
+        }
+        let behind = v.worksheetPasteboard, own = NSPasteboard(name:.init("statsdirect-edit-routing-test"))
+        own.clearContents(); own.setString("PASTED_BEHIND",forType:.string)
+        v.worksheetPasteboard = own
+        defer { v.worksheetPasteboard = behind; own.releaseGlobally() }
+        guard let grid = v.documents.first(where:{ $0.kind == "grid" }) else { throw ClaudeFailure.changed }
+        let shown = v.active
+        v.tabs.selectTabViewItem(grid.item)
+        func cells() async throws -> String { try await grid.web.evaluateJavaScript("JSON.stringify(statsDirectGrid.analysisSource())") as? String ?? "" }
+        let before = try await cells()
+        let commands = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).filter { ["paste","cut"].contains($0.representedObject as? String) } ?? []
+        for window in [setup.panel, options.window] {
+            let probe = EditProbe(frame:.zero)
+            window.contentView?.addSubview(probe)
+            if window === options.window { setup.dismiss() }
+            window.makeKeyAndOrderFront(nil)
+            try await wait("the window in front to take the keyboard") { window.isKeyWindow }
+            window.makeFirstResponder(probe)
+            for item in commands { v.editCommand(item) }
+            try await Task.sleep(nanoseconds:300_000_000)
+            let after = try await cells()
+            try check(commands.count == 2 && probe.received.sorted() == ["cut","paste"] && after == before && !after.contains("PASTED_BEHIND"),
+                      "Cut and Paste stay in \(window === setup.panel ? "the Claude set-up" : "AI Options") and never reach the workbook behind")
+            probe.removeFromSuperview()
+        }
+        if let shown { v.tabs.selectTabViewItem(shown.item) }
+        options.primary.performClick(nil)
+        try await wait("the set-up again") { setup.panel.sheetParent != nil }
         type("sk-ant-admin01-" + String(repeating:"A",count:48));setup.save.performClick(nil)
         try check(reads == 3 && setup.save.title == "Paste key and connect","a key in the box is used without reading the clipboard")
         try check(setup.field.stringValue.isEmpty && setup.notice.stringValue == ClaudeFailure.notDeveloperKey.localizedDescription &&

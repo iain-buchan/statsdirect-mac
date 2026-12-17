@@ -410,13 +410,13 @@
     trackTranscriptScroll();
     if (transcript.scrollTop !== previous) event.preventDefault();
   }, {passive: false});
-  function mode(value) {
+  function mode(value, takeFocus = true) {
     trackTranscriptScroll();
     model.mode = value;
     byId('console-panel').hidden = value !== 'console'; byId('script-panel').hidden = value !== 'script';
     lastTranscriptTop = transcript.scrollTop;
     for (const name of ['console', 'script']) { const tab = byId(name + '-tab'); tab.setAttribute('aria-selected', String(name === value)); tab.tabIndex = name === value ? 0 : -1; }
-    send('modeChanged', {mode: value}); render(); (value === 'script' ? script : input).focus();
+    send('modeChanged', {mode: value}); render(); if (takeFocus) (value === 'script' ? script : input).focus();
   }
   function run() {
     const previous = model.state, origin = model.mode === 'script' ? 'script' : 'console';

@@ -37,7 +37,7 @@ import Cocoa
         Task.detached(priority:.utility) { _=TutorRuntimeInstallation.removeEarlierVersions(keeping:package,root:root) }
     }
     func ensureAvailable() async -> Bool {
-        if TutorPolicy.disabled { return false }
+        if !TutorPolicy.mayUseChatGPT { return false }
         return await withCheckedContinuation { continuation in
             callbacks.append(continuation)
             if let panel { panel.makeKeyAndOrderFront(nil); return }
@@ -58,7 +58,7 @@ import Cocoa
     }
     @objc private func attempt() {
         guard task == nil else { return }
-        guard !TutorPolicy.disabled else { finish(false); return }
+        guard TutorPolicy.mayUseChatGPT else { finish(false); return }
         guard let package else { status.stringValue="AI setup information is missing. Install the latest StatsDirect build."; retry.isHidden=true; return }
         let token=generation
         retry.isHidden=true; cancel.title="Cancel"; progress.isHidden=false; progress.isIndeterminate=true; progress.startAnimation(nil)
@@ -79,7 +79,7 @@ import Cocoa
                     }
                 }
                 guard self.generation == token else { return }
-                guard !Task.isCancelled, !TutorPolicy.disabled else { self.finish(false); return }
+                guard !Task.isCancelled, TutorPolicy.mayUseChatGPT else { self.finish(false); return }
                 self.task=nil; self.finish(true)
             } catch {
                 guard self.generation == token else { return }

@@ -43,9 +43,9 @@ extension Viewer {
     }
     /// The connection as the Learning page shows it (host contract 2, HOST-CONTRACT.md "Connection"), as Windows sends it
     /// (LearningConnection.Settings): the account and the recipient only while questions can be sent. The Mac has no
-    /// restricted sharing, so sharingRestriction is never sent and the page gives its ordinary description.
+    /// Windows administrator levels. Snapshot providers explain the selected-range rule here.
     func learningSettings(_ doc: Document) {
-        let snapshot = chatGPTTutor.snapshot(), provider = snapshot.provider.name, connected = snapshot.state == .connected
+        let snapshot = aiService.snapshot(), provider = snapshot.provider.name, connected = snapshot.state == .connected
         func json(_ text: String?) -> Any { if let text { return text }; return NSNull() }
         let label: String = switch snapshot.state {
             case .connected: "Connected to \(provider)"
@@ -53,11 +53,12 @@ extension Viewer {
             case .signingIn: "Finish signing in to \(provider) in your browser"
             case .setup: "\(provider) needs setting up"
             case .disabled: AIConnectionText.disabled
-            case .signedOut, .offline: chatGPTTutor.status
+            case .signedOut, .offline: aiService.status
         }
         let account: Any = connected ? ["display": json(snapshot.account), "workspace": json(snapshot.workspace)] as [String: Any] : NSNull()
-        let settings: [String: Any] = ["state": snapshot.state.rawValue, "provider": ["id": snapshot.provider.id, "name": provider],
+        var settings: [String: Any] = ["state": snapshot.state.rawValue, "provider": ["id": snapshot.provider.id, "name": provider],
                                        "account": account, "recipient": connected ? json(snapshot.recipient) : NSNull(), "label": label]
+        if aiService.policy.locked { settings["providerManaged"] = true }
         learningScript(doc,"settings",settings)
     }
     func handleLearning(_ message: WKScriptMessage) {
@@ -92,7 +93,7 @@ extension Viewer {
                 learningScript(doc,"diagnostics",learningDiagnostics)
                 refreshLearningWorkspace(doc)
                 Task { @MainActor in
-                    do { if !TutorPolicy.disabled { try await self.chatGPTTutor.refreshAccount() } }
+                    do { if !TutorPolicy.disabled { try await self.aiService.refreshAccount() } }
                     catch { self.learningScript(doc,"notice",error.localizedDescription) }
                 }
                 coursePackInfo(doc)
@@ -125,7 +126,7 @@ extension Viewer {
         case "cancel":
             guard body["id"] as? String == doc.learningRequestID else { return }
             doc.learningTask?.cancel(); doc.learningTask = nil; doc.learningRequestID = nil
-            chatGPTTutor.diagnostic = nil; chatGPTTutor.cancelReply()
+            chatGPTTutor.diagnostic = nil; aiService.cancelReply()
             learningScript(doc,"tutorError",["id":body["id"] ?? "","message":"Reply stopped. You can send another question."])
         case "help":
             if let id = body["lesson"] as? String, let lesson = (learningLessons + providerLessons).first(where:{$0["id"] as? String == id}), let help = lesson["help"] as? String, !help.isEmpty {
@@ -161,6 +162,8 @@ extension Viewer {
         let rows=(doc.learningState?["conversation"] as? [[String:Any]] ?? []).filter{$0["lessonId"] as? String == lessonID || ($0["lessonId"] == nil && lessonID == "epidemiology")}
         let messages: [[String:String]]=rows.map { row in
             var result=["id":row["id"] as? String ?? "","role":row["role"] as? String ?? "","text":row["text"] as? String ?? ""]
+            result["recipient"] = row["recipient"] as? String
+            if result["role"] == "assistant", row["source"] as? String == "Study guide" { result["lessonPrompt"] = "true" }
             if let context=doc.learningRContexts.values.first(where:{$0["userMessageID"]==result["id"]}) { result["rSource"]=context["rSource"] }
             if let context=doc.learningRContexts[result["id"] ?? ""] { result["rData"]=context["rData"] }
             return result
@@ -186,9 +189,9 @@ extension Viewer {
         guard !TutorPolicy.disabled else { failure(TutorPolicy.message); learningSettings(doc); return }
         // Host contract 2: the question goes only to the account the page showed when it was asked, and the tutor checks that
         // again just before sending. Otherwise nothing is sent and the page puts the question back in its box.
-        guard let recipient = body["recipient"] as? String, chatGPTTutor.snapshot().state == .connected, chatGPTTutor.recipient == recipient else {
+        guard let recipient = body["recipient"] as? String, aiService.snapshot().state == .connected, aiService.recipient == recipient else {
             learningSettings(doc)
-            learningScript(doc,"tutorError",["id":id,"message":AIConnectionText.destinationChanged(chatGPTTutor.snapshot(),sent:false),
+            learningScript(doc,"tutorError",["id":id,"message":AIConnectionText.destinationChanged(aiService.snapshot(),sent:false),
                                              "reason":"recipientChanged","sent":false])
             return
         }
@@ -264,23 +267,29 @@ extension Viewer {
                     doc.learningRContexts[id] = ["userMessageID":body["userMessageID"] as? String ?? "","rSource":workspace.rSource,"rData":workspace.rData]
                     if let state=doc.learningState { try? self.persistLearningState(doc,state) }
                 }
-                keepRContext()
-                let overview = try await workspace.overview()
+                // Snapshot providers capture only what this request delivers.
+                // The interactive tutor can request additional documents later.
+                if aiService.isChatGPT { keepRContext() }
+                let approved = !aiService.isChatGPT ? try await workspace.approvedSnapshot() : nil
+                let history = approved == nil ? messages : workspace.snapshotHistory(messages,lesson:lessonID,
+                    userMessageID:body["userMessageID"] as? String ?? "")
+                let overview = approved == nil ? try await workspace.overview() : [:]
                 let metadata = String(decoding:try JSONSerialization.data(withJSONObject:overview,options:[.sortedKeys]),as:UTF8.self)
                 let tools = TutorTools.definitions.filter { !workspace.allowed.isEmpty || ["statsdirect_method_help","statsdirect_workspace"].contains($0["name"] as? String ?? "") }
                 try workspace.check()
-                let result = try await self.chatGPTTutor.converse(context:"COURSE, LESSON AND LEARNING CONTEXT (separate from open data):\n" + context + "\nCURRENT STATSDIRECT WORKSPACE (metadata, not cell values):\n" + String(metadata.prefix(LearningLibrary.workspaceLimit)) + "\nMETHOD CATALOGUE:\n" + methods,messages:messages,tools:tools,progress:{ [weak self,weak doc] text in
+                let result = try await self.aiService.converse(context:"COURSE, LESSON AND LEARNING CONTEXT (separate from open data):\n" + context + "\nCURRENT STATSDIRECT WORKSPACE (metadata, not cell values):\n" + String(metadata.prefix(LearningLibrary.workspaceLimit)) + "\nMETHOD CATALOGUE:\n" + methods,messages:history,tools:tools,progress:{ [weak self,weak doc] text in
                     guard let self,let doc,doc.learningRequestID==id else { return }
                     self.learningScript(doc,"partial",["id":id,"text":text])
                 },toolHandler:{ name, arguments in
                     let value = try await workspace.call(name,arguments)
                     keepRContext(); return value
-                },recipient:recipient)
+                },recipient:recipient,providerContext:approved)
+                if approved != nil { keepRContext() }
                 try Task.checkCancellation()
                 guard doc.learningRequestID == id else { return }
                 self.learningScript(doc,"reply",["id":id,"recipient":recipient,"text":result.text,"model":result.model,"responseID":result.responseID,"promptVersion":result.promptVersion,"courseSources":courseSources,"workspaceSources":workspace.sources,"diagnostics":diagnostics])
                 // The early line about the allowance, once for each window, is a notice on the page when it is due.
-                if let warning = self.chatGPTTutor.takeAllowanceWarning(for:recipient) { self.learningScript(doc,"notice",warning) }
+                if let warning = self.aiService.takeAllowanceWarning(for:recipient) { self.learningScript(doc,"notice",warning) }
             } catch {
                 if !Task.isCancelled, doc.learningRequestID == id {
                     var stopped: [String:Any] = ["id":id,"diagnostics":diagnostics]
@@ -288,14 +297,14 @@ extension Viewer {
                         // Host contract 2: the page has the new settings first, then the reason, and puts the question back in its box.
                         // Signing out stops the reply while the account is still set, so its own words are used: compared then, the
                         // recipient read as the same account signing in again (Claude's retest, 12 December 2026).
-                        let again = changed.sent && !changed.signedOut && self.chatGPTTutor.recipient == recipient
-                        stopped["message"] = again ? AIConnectionText.signedInAgain(self.chatGPTTutor.provider)
+                        let again = changed.sent && !changed.signedOut && self.aiService.recipient == recipient
+                        stopped["message"] = again ? AIConnectionText.signedInAgain(self.aiService.provider)
                             : changed.signedOut ? changed.message
-                            : AIConnectionText.destinationChanged(self.chatGPTTutor.snapshot(),sent:changed.sent)
+                            : AIConnectionText.destinationChanged(self.aiService.snapshot(),sent:changed.sent)
                         stopped["reason"] = "recipientChanged"; stopped["sent"] = changed.sent
                         self.learningSettings(doc)
                     } else {
-                        stopped["message"] = error is URLError ? "ChatGPT could not be reached. Check your network and try again." : error.localizedDescription
+                        stopped["message"] = error is URLError ? self.aiService.provider.name + " could not be reached. Check your network and try again." : error.localizedDescription
                     }
                     self.learningScript(doc,"tutorError",stopped)
                 }

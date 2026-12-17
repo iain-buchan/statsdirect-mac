@@ -66,6 +66,22 @@ def variant(source, target, content_type=None, transform=None):
 try:
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
+        privacy = openpyxl.Workbook()
+        sheet = privacy.active
+        sheet.append(["Sample", "Reading", "Hidden"])
+        for i in range(1,6): sheet.append([i, i * 3, i * 7])
+        sheet.column_dimensions["C"].hidden = True
+        sheet.row_dimensions[3].hidden = sheet.row_dimensions[4].hidden = True
+        sheet.auto_filter.ref = "A1:C6"
+        sheet.auto_filter.add_filter_column(0, ["1", "4", "5"])
+        source = folder / "hidden.xlsx"
+        privacy.save(source)
+        for params in ({}, {"snapshot":str(folder / "hidden-snapshots")}):
+            reply = opened(source, **params)
+            spans = reply["sheets"][0]["hiddenSpans"]
+            assert spans == [{"columns":True, "first":2, "last":2}, {"columns":False, "first":2, "last":3}], spans
+            close(reply)
+        print("PASS: hidden columns and filtered rows carried in ordinary and snapshot workbook reads")
         expected = independent_values(FIXTURES / '10x10.xlsx')
         for name in ['10x10.xls', '10x10.xlsb', 'strict/10x10.xlsx']:
             source = FIXTURES / name; before = digest(source)

@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 mkdir -p .build
 TEST_WORK="$(mktemp -d "$PWD/.build/use-my-ai.XXXXXX")"
 trap 'rm -rf "$TEST_WORK"' EXIT
-SOURCES=(Sources/TutorRuntime.swift Sources/TutorRuntimeInstaller.swift Sources/AIConnection.swift Sources/ChatGPTTutor.swift)
+SOURCES=(Sources/TutorRuntime.swift Sources/TutorRuntimeInstaller.swift Sources/AIConnection.swift Sources/AIProviderPolicy.swift Sources/ChatGPTTutor.swift)
 swiftc -warnings-as-errors -module-cache-path .build/swift-cache -target arm64-apple-macosx14.0 "${SOURCES[@]}" Tests/use-my-ai-protocol-driver.swift -o "$TEST_WORK/use-my-ai-test"
 "$TEST_WORK/use-my-ai-test" "$PWD/Tests/mock-use-my-ai-server.py" "$TEST_WORK/work" "$PWD/Content/Tutor"
 # The model choice and the allowance, below the panes: the words, the list and the saved choice, the reads and the failures.
@@ -19,4 +19,5 @@ if [[ "${STATSDIRECT_USE_MY_AI_PROTOCOL_ONLY:-0}" != "1" ]]; then
   STATSDIRECT_AI_TEST_DRIVER=Tests/use-my-ai-app-driver.swift bash Scripts/test-script-ai.sh "${1:-$PWD/StatsDirect.app}"
   # The model choice and the allowance in the app: AI Options' two rows, the reply label, the early line and the failures.
   STATSDIRECT_AI_TEST_DRIVER=Tests/ai-model-allowance-app-driver.swift bash Scripts/test-script-ai.sh "${1:-$PWD/StatsDirect.app}"
+  bash Scripts/test-copilot.sh "${1:-$PWD/StatsDirect.app}"
 fi

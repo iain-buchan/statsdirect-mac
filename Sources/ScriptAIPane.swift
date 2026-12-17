@@ -20,11 +20,16 @@ import WebKit
         var reportResultID: String?
         /// The account this conversation's history went to (Use my AI).
         var binding=AIRecipientBinding()
+        var sharedHistoryRevision: Int?
     }
     unowned let viewer: Viewer
     let view=NSView()
     let transcript: AIConversationView
     let input=AIComposerInput()
+    private static let warningText="Share reports, workbook data or scripts with ChatGPT for this app session? Confirm again after restarting or selecting a different data document. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text."
+    private static let reminderText="Your question and recent conversation go to ChatGPT when you send. After you turn sharing off, earlier shared messages stay on this Mac."
+    private let warning=NSTextField(wrappingLabelWithString:ScriptAIPane.warningText)
+    private let reminder=NSTextField(wrappingLabelWithString:ScriptAIPane.reminderText)
     let heading=NSTextField(labelWithString:"AI assistance · ChatGPT")
     let sourceLabel=NSTextField(labelWithString:"")
     let notice=NSTextField(wrappingLabelWithString:"")
@@ -99,7 +104,7 @@ import WebKit
         contextButton.target=self;contextButton.action=#selector(toggleContext)
         contextButton.isBordered=false;contextButton.alignment = .left
         contextPanel.orientation = .vertical;contextPanel.alignment = .leading;contextPanel.spacing=5
-        let warning=NSTextField(wrappingLabelWithString:"Share reports, workbook data or scripts with ChatGPT for this app session? Confirm again after restarting or selecting a different data document. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.")
+
         warning.font = .systemFont(ofSize:11);warning.textColor = .secondaryLabelColor
         acknowledgement.font = .systemFont(ofSize:11)
         for box in [shareScript,shareWorkbook,acknowledgement] { box.wrapsTitle=true }
@@ -111,7 +116,7 @@ import WebKit
         let dataRow=NSStackView(views:[shareWorkbook,workbookPicker]);dataRow.orientation = .vertical;dataRow.alignment = .leading;dataRow.spacing=4
         shareWorkbook.setContentHuggingPriority(.required,for:.horizontal)
         for child in [warning,shareScript,dataRow,acknowledgement] { contextPanel.addArrangedSubview(child) }
-        let reminder=NSTextField(wrappingLabelWithString:"Your question and recent conversation go to ChatGPT when you send. Earlier shared content may remain in the conversation. Start a new conversation to leave it out.")
+
         reminder.font = .systemFont(ofSize:10);reminder.textColor = .secondaryLabelColor
         sendButton.target=self;sendButton.action=#selector(send);sendButton.toolTip="Send question (⌘Return)"
         stopButton.target=self;stopButton.action=#selector(stop);stopButton.isEnabled=false
@@ -189,7 +194,7 @@ import WebKit
         focusComposer()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            do { if !TutorPolicy.disabled { try await viewer.chatGPTTutor.refreshAccount() };updateConnection() }
+            do { if !TutorPolicy.disabled { try await viewer.aiService.refreshAccount() };updateConnection() }
             catch { showNotice(error.localizedDescription) }
         }
     }
@@ -252,8 +257,16 @@ import WebKit
         saveChoices();updateControls()
     }
     func updateConnection() {
-        let snapshot=viewer.chatGPTTutor.snapshot(checking:viewer.openingTutorConnection && viewer.chatGPTTutor.account == nil)
+        let snapshot=viewer.aiService.snapshot(checking:viewer.openingTutorConnection && viewer.aiService.account == nil)
         // Use my AI: the control names the provider (connected, it opens AI Options) and says which account receives questions.
+        let name = snapshot.provider.name
+        let report = viewer.documents.first(where: { $0.id == scriptID })?.kind == "report"
+        heading.stringValue = (report ? "AI report help · " : "AI assistance · ") + name
+        shareScript.title = (report ? Self.shareReportTitle : Self.shareScriptTitle).replacingOccurrences(of:"ChatGPT",with:name)
+        shareWorkbook.title = "Share open workbook data with " + name
+        for (field, words) in [(warning, Self.warningText + AIConnectionText.snapshotSharing(snapshot.provider)), (reminder, Self.reminderText)] {
+            field.stringValue = words.replacingOccurrences(of:"ChatGPT",with:name)
+        }
         connection.title=AIConnectionText.controlTitle(snapshot)
         connection.toolTip=AIConnectionText.controlHelp(snapshot)
         connection.setAccessibilityHelp(connection.toolTip)
@@ -303,8 +316,8 @@ import WebKit
         acknowledgement.state = viewer.aiSharing.accepted ? .on:.off
         acknowledgement.isHidden = !sharing;acknowledgement.isEnabled = !isBusy
         sendButton.title=sharing ? "Send with selected context" : "Send question only"
-        sendButton.isEnabled = !isBusy && !TutorPolicy.disabled && viewer.chatGPTTutor.account != nil && (!sharing || viewer.aiSharing.accepted)
-        let snapshot=viewer.chatGPTTutor.snapshot()
+        sendButton.isEnabled = !isBusy && !TutorPolicy.disabled && viewer.aiService.account != nil && (!sharing || viewer.aiSharing.accepted)
+        let snapshot=viewer.aiService.snapshot()
         // Hover, keyboard focus and VoiceOver name the provider and the account that will receive the question.
         sendButton.toolTip=snapshot.state == .connected ? AIConnectionText.send(snapshot) + " (⌘Return)" : AIConnectionText.controlHelp(snapshot)
         sendButton.setAccessibilityHelp(snapshot.state == .connected ? AIConnectionText.send(snapshot) : AIConnectionText.controlHelp(snapshot))
@@ -334,7 +347,7 @@ import WebKit
             let scope=[shareScript.state == .on ? (isReport ? "report":"script and R output"):nil,shareWorkbook.state == .on ? "workbook":nil].compactMap{$0}.joined(separator:" + ")
             contextButton.title="Sharing: "+scope+" ▸"
         } else { contextButton.title="Question only · Sharing options ▸" }
-        contextButton.toolTip=contextPanel.isHidden ? "Review or change what is shared with ChatGPT" : "Hide sharing options"
+        contextButton.toolTip=contextPanel.isHidden ? "Review or change what is shared with " + viewer.aiService.provider.name : "Hide sharing options"
         contextButton.setAccessibilityValue(contextPanel.isHidden ? "Collapsed" : "Expanded")
     }
     @objc private func toggleContext() { setContextExpanded(contextPanel.isHidden) }
@@ -344,15 +357,15 @@ import WebKit
         let question=input.string.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !question.isEmpty else { showNotice("Enter a question for AI.");return }
         guard question.count<=8000 else { showNotice("Please shorten this question to 8,000 characters.");return }
-        guard viewer.chatGPTTutor.account != nil else {
+        guard viewer.aiService.account != nil else {
             // Signed out: Use my AI…; otherwise the words of the state the connection control shows (Retry, sign-in, set-up).
-            let snapshot=viewer.chatGPTTutor.snapshot()
+            let snapshot=viewer.aiService.snapshot()
             showNotice(snapshot.state == .signedOut ? "Choose Use my AI… to connect your account first." : AIConnectionText.controlHelp(snapshot));return
         }
-        let recipient=viewer.chatGPTTutor.recipient
+        let recipient=viewer.aiService.recipient
         if chat.binding.isStale(for:recipient) {
-            noteRecipient(viewer.chatGPTTutor.snapshot())
-            showNotice(AIConnectionText.destinationChanged(viewer.chatGPTTutor.snapshot(),sent:false));return
+            noteRecipient(viewer.aiService.snapshot())
+            showNotice(AIConnectionText.destinationChanged(viewer.aiService.snapshot(),sent:false));return
         }
         let sharing=shareScript.state == .on || shareWorkbook.state == .on
         guard !sharing || viewer.aiSharing.accepted else { showNotice(Self.confirmationNotice);return }
@@ -366,21 +379,37 @@ import WebKit
             report:shareScript.state == .on && reportMode ? source:nil,reportResultID:chat.reportResultID,active:{[weak self] in self?.requestID==token})
         let sharedNames=[shareScript.state == .on ? source.title:nil,workbook?.title].compactMap{$0}
         activeContext=context
-        let questionRow=["id":UUID().uuidString,"rSource":context.rSource,"role":"user","text":question,"context":sharedNames.isEmpty ? "Question and conversation only" : "Shared for this question: " + sharedNames.joined(separator:"; ")]
+        let usesSnapshots = !viewer.aiService.isChatGPT
+        var questionRow=["id":UUID().uuidString,"rSource":context.rSource,"role":"user","text":question,"context":sharedNames.isEmpty ? "Question and conversation only" : "Shared for this question: " + sharedNames.joined(separator:"; ")]
+        if usesSnapshots { questionRow["pendingDelivery"]="true" }
         // Only the part of the conversation that went to this account travels with the question.
+        if let previous = chat.sharedHistoryRevision, !sharing || previous != viewer.aiSharing.historyRevision {
+            chat.binding.keepHistoryLocal(through:chat.messages.count)
+        }
+        chat.sharedHistoryRevision = sharing ? viewer.aiSharing.historyRevision : nil
         let messages=chat.binding.shareable(chat.messages)+[questionRow]
         chat.binding.bind(recipient)
-        partial="";answeringModel="";showNotice(sharing ? "Sending the approved context to ChatGPT…" : "Sending your question and conversation only…")
+        partial="";answeringModel="";showNotice(sharing ? "Sending the approved context to " + viewer.aiService.provider.name + "…" : "Sending your question and conversation only…")
         task=Task { @MainActor [weak self] in
             guard let self else { return }
             defer { if requestID==token { task=nil;requestID=nil;activeContext=nil;render();updateConnection() } }
             do {
-                let reference=try await context.context();try context.check()
+                var approved = usesSnapshots ? try await context.approvedSnapshot() : nil
+                if let deliver = approved?.delivered {
+                    approved?.delivered = {
+                        deliver()
+                        if let index = chat.messages.firstIndex(where: { $0["id"] == questionRow["id"] }) {
+                            chat.messages[index]["pendingDelivery"] = nil
+                        }
+                    }
+                }
+                let reference = approved == nil ? try await context.context() : ""
+                try context.check()
                 // This conversation's history is bounded by the existing provider client.
                 chat.messages.append(questionRow);input.string="";chat.draft="";render()
-                let reply=try await viewer.chatGPTTutor.converse(context:reference,messages:messages,tools:context.tools,purpose:reportMode ? .report:.script,progress:{[weak self] text in
+                let reply=try await viewer.aiService.converse(context:reference,messages:messages,tools:context.tools,purpose:reportMode ? .report:.script,progress:{[weak self] text in
                     guard let self,self.requestID==token else { return };self.partial=text;self.render()
-                },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes,recipient:recipient,
+                },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes,recipient:recipient,providerContext:approved,
                 modelReported:{[weak self] model in if let self,self.requestID==token { self.answeringModel=model } })
                 try context.check()
                 // The reply names the model that answered, as Learning's does; it stays with the reply and is not sent on.
@@ -388,7 +417,7 @@ import WebKit
                 if let rSessionID, !rSessionID.isEmpty { replyRow["rSessionID"] = rSessionID }
                 chat.messages.append(replyRow);partial=""
                 // The early line about the allowance, once for each window, takes the status line when it is due.
-                showNotice(viewer.chatGPTTutor.takeAllowanceWarning(for:recipient) ?? (reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R."))
+                showNotice(viewer.aiService.takeAllowanceWarning(for:recipient) ?? (reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R."))
             } catch {
                 guard requestID==token else { return }
                 // A question that never left (the account changed before it was sent) is not kept as sent.
@@ -529,7 +558,7 @@ import WebKit
             guard let console, !console.session.sessionId.isEmpty else { return false }
             return row["role"]=="assistant" && row["incomplete"] != "true" && row["rSessionID"]==console.session.sessionId
         }
-        let snapshot=viewer.chatGPTTutor.snapshot()
+        let snapshot=viewer.aiService.snapshot()
         var rows: [[String:Any]]=messages.map { row in
             var display: [String:Any]=["id":row["id"] ?? "", "role":row["role"] ?? "assistant",
                                        "text":row["aiBoundary"]=="true" ? AIConnectionText.earlierMessagesStay(snapshot) : row["text"] ?? "",

@@ -133,8 +133,8 @@ enum SimulatedKeyboardNavigation {
         }
         try check(v.aiOptions.paragraphs.map(\.stringValue) == [
             "Sign in with your own account in your browser. No API key is needed. StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons, practice, local analysis, R and help are available without signing in.",
-            "Signing in shares none of your work. To see which provider and account will receive your question, hover over Send or move keyboard focus to it. Send shares your question and usually recent messages from the same conversation. Learning also includes relevant learning options and course excerpts. You choose and confirm which documents to share. Worksheet AI automatically shares the unchanged public Example workbook, but asks before it first reads a report. After you switch accounts, confirm sharing again. Leave out information that could identify anyone.",
-            "Your conversations and learning record stay on this computer when you switch account or sign out. They are not sent to another account."],
+            "Signing in shares none of your StatsDirect work. To see which provider and account will receive your question, hover over Send or move keyboard focus to it. Send shares your question and usually recent messages from the same conversation. Learning also includes relevant learning options and course excerpts. You choose and confirm which documents to share. Worksheet AI automatically shares the unchanged public Example workbook, but asks before it first reads a report. After you switch providers or accounts, confirm sharing again. Leave out information that could identify anyone.",
+            "Your conversations and learning record stay on this computer when you switch provider or account or sign out. They are not sent to another account."],
                   "AI Options gives the three paragraphs agreed with Windows, word for word and in Windows' order")
         let providerLabel: NSTextField? = control("ai-options-provider-label", in: v.aiOptions.window.contentView ?? NSView())
         try check(providerLabel?.stringValue == "AI provider:" && v.aiOptions.providerPopup.titleOfSelectedItem == "ChatGPT, from OpenAI",
@@ -299,7 +299,17 @@ enum SimulatedKeyboardNavigation {
                                                 context: nil, characters: characters, charactersIgnoringModifiers: characters,
                                                 isARepeat: false, keyCode: 48) { NSApp.postEvent(event, atStart: false) }
             }
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            // Until the app has taken every event posted before this one.
+            var taken = false
+            let monitor = NSEvent.addLocalMonitorForEvents(matching: .applicationDefined) { event in
+                guard event.data1 == 0x5AB else { return event }
+                taken = true; return nil
+            }
+            defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+            if let end = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                            windowNumber: 0, context: nil, subtype: 0, data1: 0x5AB, data2: 0) { NSApp.postEvent(end, atStart: false) }
+            try? await wait("the app did not take the Tab key press") { taken }
+            try? await Task.sleep(nanoseconds: 100_000_000)
         }
         func focusNotes(_ what: String, _ buttons: [(AIFocusNoteButton, String)], input: NSView) async throws {
             // Tab and Shift-Tab leave the question box instead of typing into it, as in Learning and on Windows; with Full Keyboard
@@ -315,7 +325,9 @@ enum SimulatedKeyboardNavigation {
                 }
                 v.window.makeFirstResponder(box); box.string = "TAB_CHECK"
                 await pressTab(.option)
-                try check(box.string == "TAB_CHECK\t" && v.window.firstResponder === box, "\(what): Option-Tab still types a tab in the question box")
+                let typed = box.string == "TAB_CHECK\t" && v.window.firstResponder === box
+                if !typed { print("INFO: after Option-Tab the box holds \(box.string.debugDescription), key window \(v.window.isKeyWindow), focus \(String(describing: v.window.firstResponder))") }
+                try check(typed, "\(what): Option-Tab still types a tab in the question box")
                 box.string = ""
                 // With Keyboard navigation on, Tab or Shift-Tab from the question box reaches each control whose note names the account
                 // (Claude's retest, 12 December 2026: in Script AI nothing linked the pane's controls into the window's Tab order).

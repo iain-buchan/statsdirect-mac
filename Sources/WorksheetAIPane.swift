@@ -529,7 +529,12 @@ final class WorksheetAIPlotLabel: NSTextField {
         var usedMethodReply: String?
         // Turning the workbook's sharing off, or clearing its confirmation, forgets the reports the user allowed.
         var share = false { didSet { if !share { forgetReports() } } }
-        var confirmed = false { didSet { if !confirmed { forgetReports() } } }
+        var confirmed = false {
+            didSet {
+                if oldValue && !confirmed { binding.keepHistoryLocal(through:messages.count) }
+                if !confirmed { forgetReports() }
+            }
+        }
         /// The reports whose analysis results the user has said AI Assist may read, by document ID. A new conversation
         /// starts without any, so that StatsDirect asks again.
         var reportsAllowed: Set<String> = []
@@ -624,7 +629,8 @@ final class WorksheetAIPlotLabel: NSTextField {
     private let accountItem = NSMenuItem(title: "AI Options…", action: nil, keyEquivalent: "")
     let sharingButton = WorksheetAIWrappingButton(title: "Workbook not shared", target: nil, action: nil)
     private let sharingPanel = NSStackView()
-    private let sharingWarning = NSTextField(wrappingLabelWithString: "Remove names, IDs and anything else that could identify someone before sharing.")
+    private static let sharingWarningText = "Remove names, IDs and anything else that could identify someone before sharing."
+    private let sharingWarning = NSTextField(wrappingLabelWithString: WorksheetAIPane.sharingWarningText)
     private let conversationHint = NSTextField(wrappingLabelWithString: "")
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let methods = NSStackView()
@@ -1007,7 +1013,7 @@ final class WorksheetAIPlotLabel: NSTextField {
             guard let self else { return }
             defer { checkingAccountOnOpen = false; updateControls() }
             guard !TutorPolicy.disabled else { return }
-            do { try await viewer.chatGPTTutor.refreshAccount() }
+            do { try await viewer.aiService.refreshAccount() }
             catch { if visible { showNotice(error.localizedDescription) } }
         }
     }
@@ -1412,8 +1418,9 @@ final class WorksheetAIPlotLabel: NSTextField {
     /// A saved account is being looked up and none is known yet. A later check of a known account (each send makes one)
     /// changes nothing the user can see.
     private var waitingForChatGPT: Bool {
-        viewer.chatGPTTutor.account == nil && (checkingAccountOnOpen || viewer.chatGPTTutor.isCheckingAccount)
+        viewer.aiService.account == nil && (checkingAccountOnOpen || viewer.aiService.isCheckingAccount)
     }
+    private var startingMessage: String { "Connecting to " + viewer.aiService.provider.name + "… Your draft is kept here." }
     static let startingNotice = "Connecting to ChatGPT… Your draft is kept here."
 
     @objc private func toggleSharingOptions() {
@@ -1483,7 +1490,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     func updateControls() {
         let chat = conversation
         let scope = chat?.scope
-        let tutor = viewer.chatGPTTutor
+        let tutor = viewer.aiService
         let disabled = TutorPolicy.disabled
         let name = workbook.map(displayName(for:)) ?? "No workbook selected"
         workbookLabel.stringValue = name.replacingOccurrences(of: "\n", with: " · ")
@@ -1493,7 +1500,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         selectionLabel.toolTip = caption
         selectionLabel.isHidden = caption == nil || disabled
         // Windows' words: the workbook's name before "with ChatGPT".
-        share.title = workbook == nil ? Self.shareTitle : "Share open workbook data (" + name + ") with ChatGPT"
+        share.title = "Share open workbook data" + (workbook == nil ? "" : " (" + name + ")") + " with " + tutor.provider.name
         share.state = chat?.share == true ? .on : .off
         confirm.state = chat?.confirmed == true ? .on : .off
         share.isEnabled = !disabled && !isBusy && chat != nil
@@ -1509,7 +1516,11 @@ final class WorksheetAIPlotLabel: NSTextField {
             : "Your question and recent chat are sent. Workbook data stays on this Mac."
         let sharesPublicExample = !disabled && scope == .workbook && workbook?.isDistributedExample == true
         let confirmationNeeded = chat?.share == true && chat?.confirmed != true
-        sharingWarning.isHidden = !confirmationNeeded
+        // Without StatsDirect's tools the selected range goes with Send. Say so before consent, and whenever sharing is
+        // reviewed, the unchanged public Example included, as on Windows.
+        let snapshotWords = AIConnectionText.snapshotSharing(tutor.provider)
+        sharingWarning.stringValue = Self.sharingWarningText + snapshotWords
+        sharingWarning.isHidden = !confirmationNeeded && (snapshotWords.isEmpty || chat?.share != true && !sharesPublicExample)
         if disabled { sharingButton.title = "Sharing unavailable" }
         else if sharesPublicExample { sharingButton.title = Self.publicExampleSharingTitle }
         else if confirmationNeeded { sharingButton.title = "Confirm workbook sharing" }
@@ -1545,7 +1556,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         chooseMethod.isEnabled = !isBusy && !disabled && workbook != nil
         helpChoose.isEnabled = !isBusy && !disabled && chat != nil && (scope != .questionOnly || !waitingForChatGPT)
         if disabled { showNotice(TutorPolicy.message) }
-        else if !waitingForChatGPT, notice.stringValue == Self.startingNotice { showNotice("") }
+        else if !waitingForChatGPT, AIProvider.available.contains(where: { notice.stringValue == "Connecting to " + $0.name + "… Your draft is kept here." }) { showNotice("") }
         // A policy that disables AI reaches the pane here: the card and the other choices go with it.
         if renderedStarters != canShowWorkbookStarters { render() }
         else if disabled, !guidance.isHidden { renderGuidance() }
@@ -1584,6 +1595,7 @@ final class WorksheetAIPlotLabel: NSTextField {
 
     /// What a clicked answer is told in the conversation when the assistant must take it further and no account is
     /// connected. The first sentence is Windows' (ChatGPTTutor.cs).
+    private var connectMessage: String { "Connect to " + viewer.aiService.provider.name + " first. Then choose your answer again." }
     static let connectFirstReply = "Connect to ChatGPT first. Then choose your answer again."
 
     private func submissionContext(_ question: String, typed: Bool, explainInConversation: Bool = false) -> (Document, Conversation)? {
@@ -1593,30 +1605,30 @@ final class WorksheetAIPlotLabel: NSTextField {
         if chat.exampleShared, workbook.fileBusy { showNotice("Wait for the example workbook to finish saving."); return nil }
         guard !question.isEmpty else { showNotice("Enter a question for AI."); return nil }
         guard question.count <= 8000 else { showNotice("Shorten the question to 8,000 characters."); return nil }
-        guard viewer.chatGPTTutor.account != nil else {
+        guard viewer.aiService.account != nil else {
             // The typed question stays in the composer and a clicked answer keeps its card.
-            guard !waitingForChatGPT else { showNotice(Self.startingNotice); return nil }
+            guard !waitingForChatGPT else { showNotice(startingMessage); return nil }
             if !typed, explainInConversation {
                 // An answer on a question card: say what is needed in the conversation, beside the card, which stays,
                 // and open the connection dialog as Use my ChatGPT does (Windows ScriptAIPane.cs SendAsync starts its
                 // set-up here too). Until 1.1.21 the only sign was the small notice under the conversation, and the
                 // card looked unanswered.
-                if chat.messages.suffix(2).map({ $0["text"] ?? "" }) != [question, Self.connectFirstReply] {
-                    appendLocalExchange(question, reply: Self.connectFirstReply, in: chat)
+                if chat.messages.suffix(2).map({ $0["text"] ?? "" }) != [question, connectMessage] {
+                    appendLocalExchange(question, reply: connectMessage, in: chat)
                     render()
                 }
                 connect()
                 return nil
             }
             if !typed, input.string.isEmpty { input.string = question; chat.draft = question }
-            let snapshot = viewer.chatGPTTutor.snapshot()
+            let snapshot = viewer.aiService.snapshot()
             showNotice(snapshot.state == .signedOut ? "Choose Use my AI… first." : AIConnectionText.controlHelp(snapshot)); return nil
         }
         // A conversation whose history went to another account starts afresh before anything is sent.
-        if chat.binding.isStale(for: viewer.chatGPTTutor.recipient) {
-            noteRecipient(viewer.chatGPTTutor.snapshot())
+        if chat.binding.isStale(for: viewer.aiService.recipient) {
+            noteRecipient(viewer.aiService.snapshot())
             if !typed, input.string.isEmpty { input.string = question; chat.draft = question }
-            showNotice(AIConnectionText.destinationChanged(viewer.chatGPTTutor.snapshot(), sent: false)); return nil
+            showNotice(AIConnectionText.destinationChanged(viewer.aiService.snapshot(), sent: false)); return nil
         }
         guard !chat.share || chat.confirmed else { showNotice("Check the workbook for person identifiers, then confirm before sending."); return nil }
         return (workbook, chat)
@@ -1659,11 +1671,17 @@ final class WorksheetAIPlotLabel: NSTextField {
         var visibleRow = ["id": visibleID, "role": "user", "text": resuming?.acknowledgement ?? question,
                           "context": shared ? "Shared for this question: " + workbook.title
                               : currentQuestionOnly ? "Question only" : "Chat only · No workbook shared"]
+        let usesSnapshots = !viewer.aiService.isChatGPT
         if resuming != nil { visibleRow["permissionAcknowledgment"] = "true" }
+        else if usesSnapshots {
+            // The report card is local. Do not put its question into the next
+            // request if the user declines, dismisses it or the read goes stale.
+            visibleRow["pendingDelivery"] = "true"
+        }
         let questionID = resuming?.questionID ?? visibleID
         // Only the part of the conversation that went to this account travels with the question.
         var history = chat.binding.shareable(chat.messages).filter { $0["permissionAcknowledgment"] != "true" }
-        let recipient = viewer.chatGPTTutor.recipient
+        let recipient = viewer.aiService.recipient
         let messages: [[String: String]]
         if let resuming {
             guard let index = history.firstIndex(where: {
@@ -1707,7 +1725,8 @@ final class WorksheetAIPlotLabel: NSTextField {
         // sharing of the unchanged example workbook. The first call for a report the user has not allowed reads nothing:
         // the turn is ended here and StatsDirect asks its own question (Windows ScriptAIPane.cs ReadWorksheetReportAsync).
         let fromReport = viewer.active?.reportEntries != nil
-        let reportInFront = shared && fromReport ? viewer.active : nil
+        let wantsReport = !usesSnapshots || resuming != nil || ApprovedAIContext.asksAboutReport(question)
+        let reportInFront = shared && fromReport && wantsReport ? viewer.active : nil
         let staged = RequestState()
         let context = ScriptAIContext(viewer: viewer, script: nil, workbook: shared ? workbook : nil,
                                       usesSessionConsent: false, worksheetAssist: true, automaticExample: shared && chat.exampleShared,
@@ -1821,21 +1840,39 @@ final class WorksheetAIPlotLabel: NSTextField {
             do {
                 try context.check()
                 if shared { try await context.prepareWorksheetRead(for: question) }
+                if usesSnapshots, let reportInFront, !chat.reportsAllowed.contains(reportInFront.id) {
+                    // These providers have no report-request tool. Ask locally, before
+                    // sending even the question. Yes resumes this exact turn.
+                    guard viewer.active === reportInFront else { throw AIDataFailure.changed }
+                    askToReadReport(reportInFront,revision:reportInFront.reportRevision,questionID:questionID,
+                                    in:chat,context:context,replyID:replyID,workbook:workbook)
+                    return
+                }
+                var approved = usesSnapshots ? try await context.approvedSnapshot() : nil
+                if let deliver = approved?.delivered {
+                    approved?.delivered = {
+                        deliver()
+                        if let index = chat.messages.firstIndex(where: { $0["id"] == questionID }) {
+                            chat.messages[index]["pendingDelivery"] = nil
+                        }
+                    }
+                }
                 // The program's own lines are made as the question is sent, where Windows makes them: the displayed level
                 // of the limits of agreement is read from the allowed report's own results.
-                let questionNotes = shared ? await Self.questionNotes(reportInFront:reportInFront,chat:chat,viewer:viewer,
+                let questionNotes = shared && (!usesSnapshots || reportInFront != nil) ? await Self.questionNotes(reportInFront:reportInFront,chat:chat,viewer:viewer,
                                                                       workbook:workbook,context:context) : []
                 try context.check()
                 // Without sharing, tool failures must not reveal private workbook details.
-                let reply = try await viewer.chatGPTTutor.converse(context: reference,
+                let reply = try await viewer.aiService.converse(context: reference,
                     messages: currentQuestionOnly ? [visibleRow] : messages, tools: tools, purpose: .worksheet,
                     progress: progress, toolHandler: handler, toolDelivered: delivered,
                     guidanceRefusal: shared ? nil : WorksheetAIDistribution.questionOnlyRefusal, worksheetScope: scope,
-                    questionNotes: questionNotes, recipient: recipient,
+                    questionNotes: questionNotes, recipient: recipient, providerContext: approved,
                     modelReported: { [weak self] model in
                         if let self, self.acceptsRequest(token) { self.answeringModel = model }
                     })
                 try context.check()
+                if usesSnapshots, let reportInFront { chat.reportForNotes = reportInFront.id }
                 // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
                 if let report = staged.reportToAsk {
                     askToReadReport(report.document, revision: report.revision, questionID: questionID,
@@ -1872,7 +1909,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                     issueGuidanceToken()
                 }
                 // The early line about the allowance, once for each window, shows under the conversation when it is due.
-                showNotice(viewer.chatGPTTutor.takeAllowanceWarning(for: recipient) ?? "")
+                showNotice(viewer.aiService.takeAllowanceWarning(for: recipient) ?? "")
             } catch {
                 // The receipt survives a reply that stops or fails once cells have been read, as on Windows. Its fields
                 // stay in the app: ChatGPTTutor sends only each row's role and text.
@@ -1956,7 +1993,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         cardFocus = false
         clarification = nil
         guard choice == "yes" else {
-            appendLocalExchange(option.answer, reply: Self.reportNotReadReply, in: chat)
+            appendLocalExchange(option.answer, reply: Self.reportNotReadReply, in: chat, localOnly: true)
             render()
             return false
         }
@@ -2005,7 +2042,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         partial = ""
         let next = pendingWorkbookID
         pendingWorkbookID = nil
-        noteRecipient(viewer.chatGPTTutor.snapshot())
+        noteRecipient(viewer.aiService.snapshot())
         if visible, let next, viewer.documents.contains(where: { $0.id == next }) { select(next) }
         render()
     }
@@ -2114,7 +2151,7 @@ final class WorksheetAIPlotLabel: NSTextField {
             let body = row["text"] ?? ""
             let stripped = row["role"] == "assistant" ? WorksheetAIMarkers.read(body).text : body
             var shown: [String: Any] = ["id": row["id"] ?? "", "role": row["role"] ?? "assistant",
-                                        "text": row["aiBoundary"] == "true" ? AIConnectionText.earlierMessagesStay(viewer.chatGPTTutor.snapshot()) : stripped,
+                                        "text": row["aiBoundary"] == "true" ? AIConnectionText.earlierMessagesStay(viewer.aiService.snapshot()) : stripped,
                                         "context": row["context"] ?? ""]
             // A reply stopped before it was complete keeps Copy and Open in R on its completed code, as on Windows.
             if row["incomplete"] == "true" { shown["incomplete"] = true }
@@ -2614,8 +2651,8 @@ final class WorksheetAIPlotLabel: NSTextField {
             chat.awaitsStudyDescription = true
             chat.showsMethodChoices = false
             clarification = nil
-            let needsConnection = viewer.chatGPTTutor.account == nil
-            let signIn = needsConnection ? " Connect to ChatGPT to send your reply." : ""
+            let needsConnection = viewer.aiService.account == nil
+            let signIn = needsConnection ? " Connect to " + viewer.aiService.provider.name + " to send your reply." : ""
             appendLocalExchange(option.answer, reply: WorksheetAIClarification.studyDescriptionQuestion + signIn, in: chat)
             render()
             viewer.window.makeFirstResponder(input)
@@ -2689,9 +2726,15 @@ final class WorksheetAIPlotLabel: NSTextField {
         return submit(option.answer, typed: false, helpTopic: helpTopic, answers: answers, explainInConversation: true)
     }
 
-    private func appendLocalExchange(_ question: String, reply: String, in chat: Conversation) {
-        chat.messages.append(["id": UUID().uuidString, "role": "user", "text": question])
-        chat.messages.append(["id": UUID().uuidString, "role": "assistant", "text": reply, "local": "true"])
+    private func appendLocalExchange(_ question: String, reply: String, in chat: Conversation, localOnly: Bool = false) {
+        var questionRow = ["id": UUID().uuidString, "role": "user", "text": question]
+        var replyRow = ["id": UUID().uuidString, "role": "assistant", "text": reply, "local": "true"]
+        if localOnly {
+            questionRow["permissionAcknowledgment"] = "true"
+            replyRow["permissionAcknowledgment"] = "true"
+        }
+        chat.messages.append(questionRow)
+        chat.messages.append(replyRow)
         showNotice("")
         if !nativeActionFallback { reveal(transcript.view) }
     }
@@ -2891,7 +2934,7 @@ final class WorksheetAIPlotLabel: NSTextField {
             let shown = self.visible && self.conversation === opened.chat && self.workbookID == opened.workbookID
             let noticeIsLast = index == opened.chat.messages.count - 1
             let offers = shown && !self.isBusy && self.clarification == nil && self.distribution == nil && self.offer == nil
-                && !TutorPolicy.disabled && self.viewer.chatGPTTutor.account != nil && opened.chat.scope == .workbook
+                && !TutorPolicy.disabled && self.viewer.aiService.account != nil && opened.chat.scope == .workbook
                 && report.reportEntries != nil && self.viewer.active === report
             guard noticeIsLast || offers else { return }
             if noticeIsLast { opened.chat.messages[index]["text"] = Self.analysisRanReply(opened.method, offerFollows: offers) }

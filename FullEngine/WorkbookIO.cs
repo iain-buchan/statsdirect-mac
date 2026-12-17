@@ -44,7 +44,10 @@ public static partial class WorkbookIO {
     // sparse snapshot cells, so a missing dependent needs no materialised cell to retain its formula origin.
     public sealed record FormulaRegion(int FirstRow, int LastRow, int FirstColumn, int LastColumn);
     public sealed record Sheet(string Name, int Rows, int Columns, bool Hidden, List<Cell> Cells, int Count, int FormulaCount, string Snapshot,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<FormulaRegion> FormulaRegions = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<FormulaRegion> FormulaRegions = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<HiddenSpan> HiddenSpans = null);
+    // Zero-based inclusive row/column intervals. These never change calculations or Save As.
+    public sealed record HiddenSpan(bool Columns, int First, int Last);
     public sealed record Patch(string Name, List<Cell> Cells);
     public sealed record Request(string Action, string Path, string Id, List<Patch> Sheets, string Snapshot, bool Stream = false, List<SheetInserts> Inserts = null, string Password = null);
     // Columns inserted into an opened worksheet by the grid (a write-back placed before existing columns), in the
@@ -115,6 +118,13 @@ public static partial class WorkbookIO {
         public string Name;
         public readonly SortedDictionary<int, ColumnData> Columns = new();
         public readonly List<FormulaRegion> FormulaRegions = new();
+        public readonly List<HiddenSpan> HiddenSpans = new();
+        public void Hide(bool columns, int first, int last) {
+            if (HiddenSpans.Count > 0 && HiddenSpans[^1] is var span && span.Columns == columns &&
+                first >= span.First && first <= span.Last + 1) {
+                HiddenSpans[^1] = span with { Last = Math.Max(span.Last, last) };
+            } else HiddenSpans.Add(new HiddenSpan(columns, first, last));
+        }
         public ColumnData Column(int c) { if (!Columns.TryGetValue(c, out var d)) Columns[c] = d = new ColumnData { Col = c }; return d; }
     }
     static void Pad(BinaryWriter w, int align) { while (w.BaseStream.Position % align != 0) w.Write((byte)0); }
@@ -249,7 +259,8 @@ public static partial class WorkbookIO {
                     cells = new List<Cell>();
                 } else cells = Cells(data).ToList();
                 sheets.Add(new Sheet(info.Name, rows, cols, info.Hidden, cells, count, formulas, snapshot,
-                    data.FormulaRegions.Count == 0 ? null : data.FormulaRegions));
+                    data.FormulaRegions.Count == 0 ? null : data.FormulaRegions,
+                    data.HiddenSpans.Count == 0 ? null : data.HiddenSpans));
                 index++;
             }
         }
@@ -476,7 +487,22 @@ public static partial class WorkbookIO {
         using var reader = XmlReader.Create(stream, new XmlReaderSettings { IgnoreWhitespace = true });
         var shared = new Dictionary<string, (string formula, int row, int col)>();  // shared formula masters by si
         int rowNumber = 0, colNumber = 0;
-        if (!reader.ReadToFollowing("sheetData", MainNs)) return;
+        // Excel also writes hidden="1" on rows excluded by an active filter.
+        // Keep the metadata even when cell values are written to sparse snapshots.
+        bool Set(string key) => reader.GetAttribute(key) is "1" or "true" or "on";
+        bool Zero(string key) => double.TryParse(reader.GetAttribute(key), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && n == 0;
+        while (reader.Read()) {
+            if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != MainNs) continue;
+            if (reader.LocalName == "sheetData") break;
+            if (reader.LocalName == "sheetFormatPr" && (Set("zeroHeight") || Zero("defaultRowHeight")))
+                data.Hide(false, 0, MaxRows - 1);
+            if (reader.LocalName == "col" && (Set("hidden") || Zero("width"))) {
+                if (int.TryParse(reader.GetAttribute("min"), out var first) && int.TryParse(reader.GetAttribute("max"), out var last)
+                    && first >= 1 && last >= first && last <= MaxCols) data.Hide(true, first - 1, last - 1);
+                else data.Hide(true, 0, MaxCols - 1);
+            }
+        }
+        if (reader.EOF) return;
         if (reader.IsEmptyElement) return;
         int depth = reader.Depth;
         while (reader.Read()) {
@@ -484,6 +510,7 @@ public static partial class WorkbookIO {
             if (reader.NodeType != XmlNodeType.Element) continue;
             if (reader.LocalName == "row") {
                 rowNumber = int.TryParse(reader.GetAttribute("r"), NumberStyles.None, CultureInfo.InvariantCulture, out var rn) ? rn : rowNumber + 1;
+                if (Set("hidden") || Zero("ht")) data.Hide(false, rowNumber - 1, rowNumber - 1);
                 colNumber = 0;
                 continue;
             }

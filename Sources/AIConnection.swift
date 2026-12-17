@@ -12,10 +12,16 @@ struct AIProvider: Equatable, Hashable {
     /// The company that receives the questions. AI Options names it beside the provider, as on Windows (12 December 2026).
     var company: String = ""
     static let chatGPT = AIProvider(id: "chatgpt", name: "ChatGPT", company: "OpenAI")
+    static let claude = AIProvider(id:"claude",name:"Claude",company:"Anthropic")
+    static let copilot = AIProvider(id: "microsoftcopilot", name: "Microsoft Copilot", company: "Microsoft")
     /// The provider as AI Options lists it: "ChatGPT, from OpenAI".
-    var optionTitle: String { company.isEmpty ? name : name + ", from " + company }
+    var optionTitle: String {
+        if self == .copilot { return "Microsoft Copilot (work or school)" }
+        if self == .claude { return "Claude (API key)" }
+        return company.isEmpty ? name : name + ", from " + company
+    }
     /// The providers the chooser offers, in order.
-    static let available: [AIProvider] = [.chatGPT]
+    static let available: [AIProvider] = [.chatGPT, .copilot, .claude]
     static func named(_ id: String?) -> AIProvider? { available.first { $0.id == id } }
 }
 
@@ -61,6 +67,15 @@ enum AIConnectionText {
     static func finishSignIn(_ provider: AIProvider) -> String { "Finish \(provider.name) sign-in…" }
     static let retry = "Retry"
     static let disabled = "AI restricted by policy"
+    static let copilotContext = "Copilot may also use Microsoft 365 content you can access."
+    static let snapshotWorkbooks = "Sharing includes workbook names. With one workbook, Send includes the selected range, sheet name and row 1 headings. Select one visible rectangle of 2 to 4,000 cells in up to 32 columns."
+    static func snapshotDocuments(_ provider: AIProvider) -> String {
+        provider.name + " receives the shared document names and may receive excerpts of shared scripts, output and reports."
+    }
+    /// What a provider without StatsDirect's tools is sent, said wherever sharing is confirmed. Empty for ChatGPT.
+    static func snapshotSharing(_ provider: AIProvider) -> String {
+        provider == .chatGPT ? "" : " " + snapshotWorkbooks + (provider == .copilot ? " " + copilotContext : "")
+    }
     static let disabledHelp = "Online AI is disabled by your organisation. Local analysis, R, lessons and help remain available."
 
     /// "{A} ({W})", without the brackets when there is no workspace name; nil without an account to show.
@@ -72,11 +87,13 @@ enum AIConnectionText {
     }
     /// "Send to ChatGPT as {A} ({W})." Said on hover, keyboard focus and to VoiceOver by every Send.
     static func send(_ snapshot: AIConnectionSnapshot) -> String {
+        if snapshot.provider == .claude { return "Send to Claude using the saved API key." }
         guard let who = identity(snapshot) else { return "Send to \(snapshot.provider.name). Account details unavailable." }
         return "Send to \(snapshot.provider.name) as \(who)."
     }
     /// "Connected to ChatGPT as {A} ({W})."
     static func connected(_ snapshot: AIConnectionSnapshot) -> String {
+        if snapshot.provider == .claude { return "Connected to Claude using the saved API key." }
         guard let who = identity(snapshot) else { return "Connected to \(snapshot.provider.name). Account details unavailable." }
         return "Connected to \(snapshot.provider.name) as \(who)."
     }
@@ -95,9 +112,19 @@ enum AIConnectionText {
     /// What the connection control says on hover, keyboard focus and to VoiceOver.
     static func controlHelp(_ snapshot: AIConnectionSnapshot) -> String {
         let name = snapshot.provider.name
+        if snapshot.provider == .claude {
+            switch snapshot.state {
+            case .signedOut, .setup: return "Set up your Claude API key in AI Options. Your draft is kept."
+            case .restoring: return "Checking your saved Claude API key. Your draft is kept."
+            case .offline: return "StatsDirect could not reach Claude to check your API key. Your draft is kept. Choose Retry."
+            default: break
+            }
+        }
         switch snapshot.state {
         case .disabled: return disabledHelp
-        case .signedOut: return chooseProvider
+        case .signedOut:
+            if snapshot.provider == .copilot { return "Sign in with your Microsoft 365 work or school account. Your draft is kept." }
+            return AIProviderPolicy.current.locked ? "Sign in to use AI. Your draft is kept." : chooseProvider
         case .setup: return "StatsDirect needs to install the \(name) component before it can check your saved sign-in. Your draft is kept."
         case .restoring: return "Checking your saved \(name) sign-in. Your draft is kept."
         case .signingIn: return "Finish signing in to \(name) in your browser. Your draft is kept and is not sent."
@@ -124,7 +151,8 @@ enum AIConnectionText {
     }
     /// A reply stopped because the same account signed in again (host contract 2, the last row of its table).
     static func signedInAgain(_ provider: AIProvider) -> String {
-        "You signed in to \(provider.name) again, so the reply was stopped. Your question is back in the question box."
+        (provider == .claude ? "Your Claude connection changed" : "You signed in to \(provider.name) again")
+            + ", so the reply was stopped. Your question is back in the question box."
     }
     static func signInAgain(_ provider: AIProvider) -> String { "Sign in again…" }
 
@@ -258,6 +286,9 @@ struct AIRecipientBinding {
     func isStale(for current: String?) -> Bool { current != nil && recipient != nil && recipient != current }
     mutating func bind(_ current: String?) { recipient = current }
     mutating func startFresh(at count: Int) { recipient = nil; localUpTo = count }
+    // Revoking sharing leaves the transcript and local R dependencies intact.
+    // A later approval authorises new material only, even for the same account.
+    mutating func keepHistoryLocal(through count: Int) { localUpTo = max(localUpTo, count) }
     mutating func reset() { recipient = nil; localUpTo = 0 }
     func shareable(_ messages: [[String: String]]) -> [[String: String]] { Array(messages.dropFirst(min(localUpTo, messages.count))) }
 }

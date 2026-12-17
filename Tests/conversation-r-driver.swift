@@ -168,6 +168,38 @@ import Foundation
         rejected=false; do { _=try ConversationRScript.build([["role":"assistant","rSource":String(repeating:"x",count:2_000_001),"text":"```r\nx\n```"]],messageIndex:0) } catch is ConversationRScript.Failure { rejected=true }; try check(rejected,"oversized replay is rejected")
         let long=String(repeating:"# full local source\n",count:1000) + source
         try runR(ConversationRScript.build([["role":"user","text":"Long source","rSource":long],["role":"assistant","text":"```r\nd <- before-after\n```"]],messageIndex:1),"full-local-source","stopifnot(length(d)==9)")
-        print("PASS: \(checks) conversation R checks, including ten fresh real-R executions")
+        try recipientBoundaries()
+        print("PASS: \(checks) conversation R checks, including twelve fresh real-R executions")
+    }
+    static func recipientBoundaries() throws {
+        func fence(_ code:String) -> String { "```r\n" + code + "\n```" }
+        let rows: [[String:String]] = [
+            ["role":"user","rSource":"oldSource <- 40"],
+            ["role":"assistant","rData":"oldFrozen <- 41","text":fence("oldExample <- 42")],
+            ["role":"assistant","aiBoundary":"true","text":""],
+            ["role":"user","rSource":"newSource <- 24"],
+            ["role":"assistant","rData":"newFrozen <- 23","text":fence("newExample <- 22")],
+            ["role":"assistant","text":fence("answer <- newFrozen + 1")]
+        ]
+        let script = try ConversationRScript.build(rows,messageIndex:5)
+        try check(!script.contains("oldSource") && !script.contains("oldFrozen") && !script.contains("oldExample"),
+                  "a provider change excludes the previous script, data and code from Open in R")
+        try runR(script,"open-after-switch","stopifnot(newSource == 24, newExample == 22, answer == 24, !exists('oldFrozen'))")
+        let current = try ConversationRScript.executionCode(rows,messageIndex:5)
+        try check(current.contains("newFrozen") && !current.contains("oldFrozen"),"Run in this R session restores bindings for this recipient only")
+        try runR(current,"run-after-switch","stopifnot(answer == 24, !exists('oldFrozen'), !exists('newSource'), !exists('newExample'))")
+        let previous = try ConversationRScript.build(rows,messageIndex:1)
+        try check(previous.contains("oldFrozen") && !previous.contains("newFrozen"),"reviewing an earlier reply still uses its own data")
+        var learning = rows
+        learning.remove(at:2)
+        for i in learning.indices { learning[i]["recipient"] = i < 2 ? "first" : "second" }
+        learning.insert(["role":"assistant","lessonPrompt":"true","text":"Study guide"], at:4)
+        let restored = try ConversationRScript.build(learning,messageIndex:5)
+        try check(!restored.contains("oldFrozen") && restored.contains("newSource") && restored.contains("newFrozen"),
+                  "saved lesson replies respect the original recipient across a study guide")
+        learning[5]["recipient"] = "first"
+        let returning = try ConversationRScript.build(learning,messageIndex:5)
+        try check(returning.contains("answer <- newFrozen + 1") && !returning.contains("oldFrozen <-") && !returning.contains("newFrozen <-"),
+                  "switching back retains the selected code without restoring either earlier account's data")
     }
 }

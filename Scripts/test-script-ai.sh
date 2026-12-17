@@ -17,6 +17,7 @@ SOURCES=()
 for source in Sources/*.swift; do
   if [[ "$source" != 'Sources/main.swift' ]]; then SOURCES+=("$source"); fi
 done
+if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == "Tests/copilot-driver.swift" ]]; then SOURCES+=(Tests/claude-fixture.swift); fi
 swiftc "${STATSDIRECT_SWIFT_FLAGS[@]}" -emit-executable -module-name StatsDirectTest -emit-module-path "$TEST_WORK/StatsDirectTest.swiftmodule" -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache "${SOURCES[@]}" "$TEST_WORK/Viewer.swift" "${STATSDIRECT_AI_TEST_DRIVER:-Tests/script-ai-driver.swift}" -o "$TEST_WORK/driver" -framework Cocoa -framework WebKit -framework PDFKit -framework Security
 cp -cR "$BASE" "$TEST_APP"
 EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$TEST_APP/Contents/Info.plist")"
@@ -34,6 +35,8 @@ if [[ "${STATSDIRECT_AI_TEST_DRIVER:-Tests/script-ai-driver.swift}" == 'Tests/sc
 fi
 codesign --force --sign - "$TEST_APP"
 printf 'Test app: %s\n' "$TEST_APP"
+# Scripts/test-live-ai.sh keeps its copy, so that a second run finds the same Keychain entry.
+if [[ -n "${STATSDIRECT_TEST_KEEP_APP:-}" ]]; then rm -rf "$STATSDIRECT_TEST_KEEP_APP"; cp -cR "$TEST_APP" "$STATSDIRECT_TEST_KEEP_APP"; echo "PASS: kept the test app"; exit 0; fi
 if [[ "${STATSDIRECT_TEST_BUILD_ONLY:-0}" == "1" ]]; then echo "PASS: native test app compiled: $TEST_APP"; exit 0; fi
 # Qualify the WebKit workflows and the native fallback in separate app sessions.
 if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == 'Tests/worksheet-ai-driver.swift' && "$#" -lt 2 ]]; then

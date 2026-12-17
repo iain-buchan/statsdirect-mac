@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
-import {tutorData,tutorInfo,worksheetAIData} from './tutor-data.mjs';
+import {tutorData,tutorInfo,worksheetAIData,copilotSelection} from './tutor-data.mjs';
 const a=[312,242,340,388,296,254,391,402,290],b=[300,201,232,312,220,256,328,330,231];
 function book(){const w=new WorkbookStore();w.load({name:'test.xlsx',sheets:[{name:'PEFR',rows:1000,columns:32,headerRow:true,cells:[...["Before","After","Other"].map((text,col)=>({col,row:0,text,kind:'text'})),...[a,b,[99]].flatMap((values,col)=>values.map((v,row)=>({col,row:row+1,text:String(v),kind:'number'})))]},{name:'Hidden',hidden:true,rows:1,columns:1,cells:[]}]});return w;}
 test('selected PEFR columns contain exactly nine paired rows, no padded sheet area',()=>{const d=tutorData(book(),0,{columns:[0,1]});assert.equal(d.rowCount,9);assert.equal(d.firstRow,2);assert.equal(d.lastRow,10);assert.deepEqual(d.columns.map(c=>c.values),[a,b].map(v=>v.map(String)));assert.equal(d.complete,true);});
@@ -194,4 +194,37 @@ test('identifier headings are withheld and their values cannot be read, includin
  }
  s.growColumns(140);s.apply([[139,0,'DOB'],[139,1,'SYNTHETIC-IDENTIFIER']]);
  assert.throws(()=>tutorData(w,0,{}, {columns:[139],firstRow:2,lastRow:2}),/cannot be shared/);
+});
+
+test('Copilot never expands a cursor or multiple selections into a worksheet read',()=>{
+  const w=book();
+  for(const choice of [{},{range:{x:1,y:2,width:1,height:1}}]) assert.deepEqual(copilotSelection(w,0,choice),{empty:true});
+  for(const choice of [{multipleAreas:true},{rows:[0,1]},{columns:[0,2]},
+    {range:{x:0,y:0,width:2,height:1}},
+    {range:{x:0,y:0,width:33,height:2}},{range:{x:-1,y:0,width:3,height:2}}])
+    assert.deepEqual(copilotSelection(w,0,choice),{blocked:'rectangle'});
+  assert.deepEqual(copilotSelection(w,0,{range:{x:0,y:0,width:32,height:126}}),{blocked:'cells'});
+  // Columns chosen by their headings run from row 1 to the last used row, in sheet order, as on Windows.
+  const whole=copilotSelection(w,0,{columns:[1,0]});
+  assert.deepEqual(whole,{columns:[0,1],firstRow:1,lastRow:10,sheetIndex:0});
+  assert.deepEqual(worksheetAIData(w,0,{columns:[1,0]},whole,{selectedOnly:true}).columns.map(c=>c.values),[a,b].map(v=>v.map(String)));
+  const range={x:0,y:1,width:2,height:5};
+  assert.deepEqual(copilotSelection(w,1,{range}),{blocked:'rectangle'});
+  const options=copilotSelection(w,0,{range});
+  assert.deepEqual(options,{columns:[0,1],firstRow:2,lastRow:6,sheetIndex:0});
+  const data=worksheetAIData(w,0,{range},options,{selectedOnly:true});
+  assert.equal(data.rowCount,5);
+  assert.deepEqual(data.columns.map(c=>c.values),[a,b].map(v=>v.slice(0,5).map(String)));
+});
+test('Copilot refuses hidden columns, filtered rows and hidden headers before any values travel',()=>{
+  const w=book(),sheet=w.sheets[0];
+  const take=(x,y,width,height)=>copilotSelection(w,0,{range:{x,y,width,height}});
+  sheet.hiddenSpans=[{columns:true,first:2,last:2},{columns:false,first:2,last:3}];
+  assert.deepEqual(take(0,1,2,5),{blocked:'hidden'});
+  assert.deepEqual(copilotSelection(w,0,{columns:[0,1]}),{blocked:'hidden'});
+  assert.deepEqual(take(1,4,2,2),{blocked:'hidden'});
+  assert.equal(take(0,4,2,2).firstRow,5);
+  assert.equal(take(0,1,2,1).lastRow,2);
+  sheet.hiddenSpans.push({columns:false,first:0,last:0});
+  assert.deepEqual(take(0,4,2,2),{blocked:'hidden'});
 });

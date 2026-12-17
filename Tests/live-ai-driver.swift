@@ -2,8 +2,10 @@ import Cocoa
 import WebKit
 
 /// Asks the real ChatGPT, Claude or Microsoft Copilot for R about made-up figures, through the worksheet pane, opens each reply with Open in R
-/// and runs that script in R. As on Windows (tests/Learning/LiveAI.cs). The person connects in AI Options: this driver never
-/// enters or prints a key or an account. Requests are not kept. Replies and scripts go to STATSDIRECT_LIVE_RESULTS.
+/// and runs that script in R. Then it asks Script AI, Report AI and Learning for something that only the made-up material can supply,
+/// and asks what the service can see of questions that were stopped or no longer shared. As on Windows (tests/Learning/LiveAI.cs).
+/// The person connects in AI Options: this driver never enters or prints a key or an account. Requests are not kept. Replies and
+/// scripts go to STATSDIRECT_LIVE_RESULTS. STATSDIRECT_LIVE_PART=scripts or panes asks one part only.
 @MainActor final class LiveHTTP: AIProviderHTTP {
     private let real: AIProviderNetwork
     var answers = 0, statuses = [Int](), split = 0
@@ -95,8 +97,9 @@ import WebKit
         if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
         if pane.share.state == .off { pane.share.performClick(nil) }
         if pane.confirm.state == .off { pane.confirm.performClick(nil) }
+        let part = ProcessInfo.processInfo.environment["STATSDIRECT_LIVE_PART"] ?? ""
         var failed = 0
-        for (i,question) in questions.enumerated() {
+        for (i,question) in questions.enumerated() where part != "panes" {
             let here = folder.appendingPathComponent(String(i + 1))
             try FileManager.default.createDirectory(at:here,withIntermediateDirectories:true)
             do {
@@ -128,7 +131,104 @@ import WebKit
             } catch { failed += 1; print("FAIL: question \(i + 1): \(error.localizedDescription)") }
             fflush(stdout)
         }
-        print("LIVE \(provider.name): \(questions.count) questions, \(failed) failed, \(http.split) replies with split brackets repaired")
+        if part != "panes" { print("LIVE \(provider.name): \(questions.count) questions, \(failed) failed, \(http.split) replies with split brackets repaired") }
+        if part != "scripts" { failed += try await otherPanes(v,provider,sheet,pane,folder) }
+        return failed
+    }
+
+    /// The other assistants, and what the service can still see of a question that was stopped or is no longer shared.
+    static func otherPanes(_ v: Viewer,_ provider: AIProvider,_ sheet: Document,_ pane: WorksheetAIPane,_ folder: URL) async throws -> Int {
+        let here = folder.appendingPathComponent("panes"), recall = "What did my previous message in this conversation say? If you cannot see a previous message, reply only with the word NONE."
+        try FileManager.default.createDirectory(at:here,withIntermediateDirectories:true)
+        var failed = 0, asked = 0
+        func expect(_ name: String,_ wanted: String,without unwanted: [String] = [],_ ask: () async throws -> String) async {
+            asked += 1
+            do {
+                let reply = try await ask()
+                try reply.write(to:here.appendingPathComponent("\(asked).txt"),atomically:true,encoding:.utf8)
+                guard reply.contains(wanted), !unwanted.contains(where:{ reply.localizedCaseInsensitiveContains($0) }) else { throw Fault(errorDescription:"the reply was: " + reply.prefix(300)) }
+                print("PASS: \(provider.name), \(name)")
+            } catch { failed += 1; print("FAIL: \(provider.name), \(name): \(error.localizedDescription)") }
+            fflush(stdout)
+        }
+        func worksheet(_ question: String) async throws -> String {
+            try await wait("the worksheet's own pane",seconds:30) { v.active === sheet && pane.visible && pane.workbookID == sheet.id && pane.sendButton.isEnabled && !pane.isBusy }
+            let shown = pane.conversationMessages.count
+            pane.input.string = question; pane.send()
+            try await wait("the reply",seconds:620) { !pane.isBusy }
+            guard pane.conversationMessages.count > shown, let last = pane.conversationMessages.last, last["role"] == "assistant" else { throw Fault(errorDescription:"No reply. The pane says: \(note(pane))") }
+            return last["text"] ?? ""
+        }
+        v.tabs.selectTabViewItem(sheet.item); v.openWorksheetAI(sheet)
+        await expect("worksheet: a value that only the selected cells supply","371") { try await worksheet("What is the largest value in the After column? Reply with the number only.") }
+        if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+        if pane.share.state == .on { pane.share.performClick(nil) }
+        await expect("worksheet: sharing turned off","OK") { try await worksheet("My favourite flower is the heliotrope. Reply only with the word OK.") }
+        await expect("worksheet: with sharing off, each question goes alone","NONE",without:["heliotrope","371"]) { try await worksheet(recall) }
+
+        let ai = v.scriptAI
+        func document(_ question: String) async throws -> String {
+            try await wait("the assistant",seconds:30) { !ai.isBusy && !v.aiService.isCheckingAccount && ai.sendButton.isEnabled }
+            let shown = ai.conversation?.messages.count ?? 0
+            ai.input.string = question; ai.send()
+            try await wait("the reply",seconds:620) { !ai.isBusy }
+            guard let messages = ai.conversation?.messages, messages.count > shown, let last = messages.last, last["role"] == "assistant" else { throw Fault(errorDescription:"No reply") }
+            return last["text"] ?? ""
+        }
+        func share(_ doc: Document) {
+            v.tabs.selectTabViewItem(doc.item); ai.open(doc)
+            ai.shareScript.state = .on; ai.shareWorkbook.state = .off; ai.sharingChanged(); v.aiSharing.approve(); ai.updateConnection()
+        }
+        // A question stopped at once has not left the Mac: it goes back to its box and the next question does not bring it along.
+        let plain = v.makeRScript(script:"# Made-up example\n",saved:true)
+        v.tabs.selectTabViewItem(plain.item); ai.open(plain)
+        ai.shareScript.state = .off; ai.shareWorkbook.state = .off; ai.sharingChanged()
+        await expect("Script AI: a question stopped before it was sent stays here","NONE",without:["marigold"]) {
+            try await wait("the assistant",seconds:30) { !ai.isBusy && !v.aiService.isCheckingAccount && ai.sendButton.isEnabled }
+            ai.input.string = "My favourite flower is the marigold. Reply only with the word OK."; ai.send(); ai.stop()
+            try await wait("Stop",seconds:30) { !ai.isBusy }
+            guard ai.input.string.contains("marigold"), ai.conversation?.messages.isEmpty == true else { throw Fault(errorDescription:"The stopped question did not go back to its box") }
+            return try await document(recall)
+        }
+        share(v.makeRScript(script:"x <- c(14, 27, 55)\nprint(sum(x) * 3)\n",saved:true))
+        await expect("Script AI: what the script prints","288") { try await document("What number does this script print? Reply with the number only.") }
+        let report = v.makeReport()
+        v.appendReport(ReportEntry(id:UUID().uuidString,title:"Paired Student t test",operation:"TPaired",body:"<p>Mean of differences = 63.4172 (n = 9)</p>",record:nil),to:report)
+        try await wait("the report",seconds:30) { (try? await report.web.evaluateJavaScript("document.body.innerText") as? String)?.contains("63.4172") == true }
+        share(report)
+        await expect("Report AI: a figure from the report","63.4172") { try await document("What is the mean of the differences in this report? Reply with the number only.") }
+        ai.hide()
+
+        v.openLearning()
+        guard let learning = v.documents.first(where:{ $0.kind == "learn" }) else { throw Fault(errorDescription:"No Learning tab") }
+        try await wait("Learning",seconds:30) { learning.learningRendererReady }
+        func entries() -> [[String:Any]] { learning.learningState?["conversation"] as? [[String:Any]] ?? [] }
+        func put(_ question: String,about source: String) async throws {
+            learning.learningSourceID = source; v.refreshLearningWorkspace(learning)
+            try await wait("Learning's connection",seconds:30) { learning.learningTask == nil && !v.aiService.isCheckingAccount }
+            _ = try await v.learningJavaScript(learning,"({ok:(document.getElementById('question').value=\(v.jsString(question)),document.getElementById('send').click(),true)})")
+        }
+        func lesson(_ question: String) async throws -> String {
+            let shown = entries().count
+            try await put(question,about:"__none__")
+            try await wait("Learning's reply",seconds:620) { learning.learningTask == nil && entries().count >= shown + 2 }
+            guard let last = entries().last, last["role"] as? String == "assistant" else { throw Fault(errorDescription:"No reply") }
+            return last["text"] as? String ?? ""
+        }
+        await expect("Learning, lessons only","9") { try await lesson("What is the median of 3, 9, 4, 28 and 11? Reply with the number only.") }
+        // A reply about the worksheet, stopped part-way or before it came, stays on this Mac once lessons only is chosen.
+        await expect("Learning: a stopped reply about a worksheet stays here","NONE",without:["310","242","340","391","401","287"]) {
+            v.aiSharing.approve([sheet.id])
+            let shown = entries().count
+            try await put("List every value in the Before column of my worksheet, one to a line, with a sentence about each.",about:sheet.id)
+            try await wait("the question to be sent",seconds:60) { learning.learningTask != nil }
+            let end = Date().addingTimeInterval(12)
+            while learning.learningTask != nil && Date() < end { try await Task.sleep(nanoseconds:200_000_000) }
+            _ = try await v.learningJavaScript(learning,"({ok:(document.getElementById('stop').click(),true)})")
+            try await wait("Stop",seconds:30) { learning.learningTask == nil && entries().count > shown }
+            return try await lesson("Which values from my worksheet can you see in this conversation? List them. If you cannot see any, reply only with the word NONE.")
+        }
+        print("LIVE \(provider.name), other assistants: \(asked) checks, \(failed) failed")
         return failed
     }
     static func replies(_ pane: WorksheetAIPane) async throws -> Int {

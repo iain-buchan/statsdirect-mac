@@ -10,7 +10,7 @@ enum ConversationRScript {
     static let unmatchedNotice = "StatsDirect could not match that code block to the saved reply. Select the code in the conversation and copy it instead."
     /// A completed fenced block of a reply: whether its language is R, the code as the page shows it (leading tabs
     /// as spaces), which is what a click sends, and the code as the reply has it, which is what is opened or copied.
-    struct CodeBlock: Equatable { let r: Bool; let shown: String; let text: String }
+    struct CodeBlock { let r: Bool; let shown: String; let text: String; let firstLine: Int }   // firstLine: among the reply's lines
     struct Block { let code: String }
     /// The completed R blocks of a reply, as they are opened or copied.
     static func blocks(_ markdown: String) -> [Block] { readBlocks(markdown).filter(\.r).map { Block(code:$0.text) } }
@@ -82,16 +82,7 @@ enum ConversationRScript {
     /// The completed fenced blocks of a reply, in order. A block with no closing fence is not returned:
     /// an unfinished streamed block is never offered as complete code.
     static func readBlocks(_ markdown: String) -> [CodeBlock] {
-        // Lines end at CR LF, CR or LF, found unit by unit as the reference finds them. Foundation's own replacing and
-        // splitting compare characters, so they missed a line break that a combining mark follows.
-        let units = Array(markdown.utf16)
-        var original: [Units] = [[]], k = 0
-        while k < units.count {
-            let unit = units[k]; k += 1
-            guard unit == 13 || unit == 10 else { original[original.count - 1].append(unit); continue }
-            if unit == 13 && k < units.count && units[k] == 10 { k += 1 }
-            original.append([])
-        }
+        let original = splitLines(markdown)
         let lines = original.map(expandTabs)
         var blocks: [CodeBlock] = [], i = 0
         while i < lines.count {
@@ -99,6 +90,7 @@ enum ConversationRScript {
             guard let open = opener(quoted.line) else { i += 1; continue }
             var shown: [Units] = [], text: [Units] = [], closed = false
             i += 1
+            let firstLine = i
             while i < lines.count {
                 // A line inside the block loses as many quote markers as its opener had, then the opener's indent,
                 // but only when it begins with at least that many spaces; a line indented less is left as it is.
@@ -113,11 +105,60 @@ enum ConversationRScript {
                 i += 1
             }
             let join: ([Units]) -> String = { $0.map { String(decoding:$0,as:UTF16.self) }.joined(separator:"\n") }
-            if closed { blocks.append(CodeBlock(r:open.language == "r" || open.language == "rscript",shown:join(shown),text:join(text))) }
+            if closed { blocks.append(CodeBlock(r:open.language == "r" || open.language == "rscript",shown:join(shown),text:join(text),firstLine:firstLine)) }
             i += 1
         }
         return blocks
     }
+    private static func splitLines(_ markdown: String) -> [Units] {
+        // Lines end at CR LF, CR or LF, found unit by unit as the reference finds them. Foundation's own replacing and
+        // splitting compare characters, so they missed a line break that a combining mark follows.
+        let units = Array(markdown.utf16)
+        var original: [Units] = [[]], k = 0
+        while k < units.count {
+            let unit = units[k]; k += 1
+            guard unit == 13 || unit == 10 else { original[original.count - 1].append(unit); continue }
+            if unit == 13 && k < units.count && units[k] == 10 { k += 1 }
+            original.append([])
+        }
+        return original
+    }
+    /// The reply with the two brackets that open [[ ]] together in its R blocks, as on Windows (5.4.1). R has no use for an
+    /// opening bracket after another across a space or a line break, so code that splits them cannot run, and joining them
+    /// changes no valid code. Copilot wraps long lookups there. Text outside completed R blocks, strings and comments stays as it is.
+    static func joinSplitBrackets(_ reply: String) -> String {
+        var lines: [Units]?
+        // The last block and the last pair first, so that the places still to be read do not move.
+        for block in readBlocks(reply).reversed() where block.r {
+            let text = Units(block.text.utf16), masked = withoutLiterals(block.text)
+            for pair in splitOpening.matches(in:masked,range:NSRange(location:0,length:text.count)).reversed() {
+                let from = pair.range.location, second = from + pair.range.length - 1
+                var all = lines ?? splitLines(reply)
+                let first = block.firstLine + text[..<from].filter { $0 == 10 }.count
+                let last = block.firstLine + text[..<second].filter { $0 == 10 }.count
+                let start = (text[..<from].lastIndex(of:10) ?? -1) + 1, before = Units(text[start...from])
+                // The line in the reply may begin with a list's indent or a quotation mark that the block does not have.
+                guard let prefix = (0...max(0,all[first].count - before.count)).first(where:{ all[first][$0...].starts(with:before) }),
+                      let rest = first == last ? prefix + second - start : all[last].firstIndex(of:91) else { continue }
+                all[first] = Units(all[first][..<(prefix + before.count)]) + Units(all[last][rest...])
+                all.removeSubrange((first + 1)..<(last + 1))
+                lines = all
+            }
+        }
+        return lines.map { $0.map { String(decoding:$0,as:UTF16.self) }.joined(separator:"\n") } ?? reply
+    }
+    private static let splitOpening = try! NSRegularExpression(pattern:#"\[\s+\["#)
+    /// R code with its strings, quoted names and comments replaced by x's of the same UTF-16 length.
+    private static func withoutLiterals(_ code: String) -> String {
+        let masked = NSMutableString(string:code)
+        for match in literal.matches(in:code,range:NSRange(location:0,length:masked.length)) {
+            masked.replaceCharacters(in:match.range,with:String(repeating:"x",count:match.range.length))
+        }
+        return masked as String
+    }
+    /// The strings (raw ones too), quoted names and comments of AIQuestionNotes.rTokens, without its other tokens.
+    private static let literal = try! NSRegularExpression(pattern:
+        #"\b[rR](["'])(-*)(?:\([\s\S]*?\)|\[[\s\S]*?\]|\{[\s\S]*?\})\2\1|#[^\r\n]*|"(?:\\[\s\S]|[^"\\])*(?:"|\z)|'(?:\\[\s\S]|[^'\\])*(?:'|\z)|`(?:\\[\s\S]|[^`\\])*(?:`|\z)"#)
     /// Which block a click means: an index into this reader's list (its R blocks when `rOnly`, else all its blocks), or
     /// -1 for none, when the caller shows `unmatchedNotice` and uses no other block. `shown` is the clicked block's code
     /// as the page shows it.

@@ -169,7 +169,8 @@ import Cocoa
             guard self.claude === claude, recipient == expected else {
                 throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:true),sent:true)
             }
-            return reply
+            return ChatGPTTutor.Reply(text:ConversationRScript.joinSplitBrackets(reply.text),model:reply.model,responseID:reply.responseID,
+                                      promptVersion:reply.promptVersion)
         }
         guard let copilot else { throw AIDataFailure.changed }
         let body = try CopilotClient.body(question:question,purpose:purpose,messages:messages,instructions:instructions,
@@ -179,6 +180,6 @@ import Cocoa
         guard self.copilot === copilot, recipient == expected else {
             throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:true),sent:true)
         }
-        return ChatGPTTutor.Reply(text:text,model:AIProvider.copilot.name,responseID:"",promptVersion:"statsdirect-copilot-v1")
+        return ChatGPTTutor.Reply(text:ConversationRScript.joinSplitBrackets(text),model:AIProvider.copilot.name,responseID:"",promptVersion:"statsdirect-copilot-v1")
     }
 }

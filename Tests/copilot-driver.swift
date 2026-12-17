@@ -30,6 +30,7 @@ extension CopilotRegistration {
     var chats = [[String:Any]]()
     var opened = 0
     var nextAnswer: String?
+    var answer: (() -> String)?
     var beforeChat: (() async throws -> Void)?
     var duringChat: (() async throws -> Void)?
     var latest: String { (chats.last?["message"] as? [String:String])?["text"] ?? "" }
@@ -71,7 +72,7 @@ extension CopilotRegistration {
         chats.append(body)
         if let hook = duringChat { duringChat = nil; try await hook() }
         if chatStatus != 200 { return (chatStatus,Data("PRIVATE_BODY".utf8)) }
-        let reply = nextAnswer ?? "Reply from Copilot \(chats.count)"
+        let reply = nextAnswer ?? answer?() ?? "Reply from Copilot \(chats.count)"
         nextAnswer = nil
         return (200,try JSONSerialization.data(withJSONObject:["id":"session-\(opened)",
                         "messages":[["text":latest],["text":reply]]]))
@@ -134,7 +135,24 @@ extension CopilotRegistration {
         app.run()
     }
 
+    /// Windows' cases (CopilotChecks.TestSplitBrackets, 5.4.1), with a raw string and Windows line ends in the valid code.
+    static func splitBracketTests() throws {
+        let fence = "```", id = "ab0123456789abcdef0123456789abcd"
+        let joined = ConversationRScript.joinSplitBrackets
+        let wrapped = "Text [\n[kept]\n\n\(fence)r\ndat <- .statsdirect_data[\n  [\"\(id)\"]\n]\nx <- dat[ [\"column_0\"]]\n\(fence)\nAfter [ [kept]"
+        let expected = "Text [\n[kept]\n\n\(fence)r\ndat <- .statsdirect_data[[\"\(id)\"]\n]\nx <- dat[[\"column_0\"]]\n\(fence)\nAfter [ [kept]"
+        try check(joined(wrapped) == expected && joined(wrapped.replacingOccurrences(of:"\n",with:"\r\n")) == expected,
+                  "split opening brackets are joined in R code and nowhere else in the reply")
+        let list = "1. Run this:\n\n   \(fence)r\n   a <- x[\n     [1]\n   ][\n\n     [2]]\n   b <- 1\n   \(fence)\n\n> \(fence)r\n> y[\n>   ['k']]\n> \(fence)"
+        try check(ConversationRScript.blocks(joined(list)).map(\.code) == ["a <- x[[1]\n][[2]]\nb <- 1","y[['k']]"],
+                  "the same holds under a numbered step and in a quotation")
+        for same in ["","No code.","\(fence)r\nx[c(1, 2)][1]\ny <- \"[\n [\" # [ [\nz <- x[[1]]\nw <- r\"([ [)\"\n\(fence)","\(fence)r\r\nx[1]\r\n\(fence)",
+                     "\(fence)python\na = [\n  [1]\n]\n\(fence)","\(fence)r\nx[\n [1]]"] {
+            try check(joined(same) == same,"valid R, strings, comments, other languages and unfinished blocks are left alone")
+        }
+    }
     static func protocolTests() async throws {
+        try splitBracketTests()
         let config = CopilotRegistration.organisation
         let locked = ["AIProvider":"MicrosoftCopilot","CopilotTenantId":config.tenant,"CopilotClientId":config.client]
         let policy = AIProviderPolicy(managed:locked,preferred:.chatGPT)
@@ -383,6 +401,14 @@ extension CopilotRegistration {
             }
             try check(true,"Data used receipt in the actual WebKit transcript for \(n) pairs")
         }
+        // Copilot has wrapped the lookup between its two opening brackets, which R cannot read (Iain, 17 December 2026).
+        mock.answer = { "```r\ndat <- .statsdirect_data[\n  [\"" + (mock.snapshots.first?["datasetId"] as? String ?? "") + "\"]\n]\nx <- as.numeric(dat[[1]]) - as.numeric(dat[[2]])\n```" }
+        try await submit("Give me R for the selected pairs")
+        mock.answer = nil
+        let split = try await pane.transcript.web.evaluateJavaScript("Array.from(document.querySelectorAll('article.assistant')).at(-1)?.querySelector('pre')?.textContent") as? String ?? ""
+        try check(split.contains("dat <- .statsdirect_data[[\""),"the pane shows the lookup that R can read")
+        try runR((mock.snapshots.first?["rCode"] as? String ?? "stop()") + "\n" + split + "\nstopifnot(length(x) == 9, abs(mean(x) - 56.11111111111111) < 1e-8)",
+                 "R ran the repaired lookup on the selected pairs")
         let previous = mock.chats.count
         mock.beforeChat = { try await cells(5) }
         try await submit("Stale selection")
@@ -473,6 +499,16 @@ extension CopilotRegistration {
         try check(store.items.isEmpty && options.status.stringValue == "Not signed in","Microsoft sign-out removes the isolated cached grant")
     }
 
+    static func runR(_ code: String,_ what: String) throws {
+        let executable = ProcessInfo.processInfo.environment["RSCRIPT"] ?? "/Library/Frameworks/R.framework/Resources/bin/Rscript"
+        guard FileManager.default.isExecutableFile(atPath:executable) else { print("SKIP: optional Rscript unavailable"); return }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath:executable)
+        process.arguments = ["--vanilla","-e",code]
+        try process.run()
+        process.waitUntilExit()
+        try check(process.terminationStatus == 0,what)
+    }
     // Replay the local binding generated by StatsDirect, never a model response.
     static func verifyR(_ data: [String:Any]?, expected: Double, count: Int) throws {
         let executable = ProcessInfo.processInfo.environment["RSCRIPT"] ?? "/Library/Frameworks/R.framework/Resources/bin/Rscript"

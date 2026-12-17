@@ -3,6 +3,8 @@ import Foundation
 enum ClaudeFailure: Error, LocalizedError, Equatable {
     case key, notDeveloperKey, shortenedKey, extraText, privateKey, denied, savedKeyDenied, permission, billing, request, storage, checking, rate, busy,
          timeout, connection, unavailable, large, noModels, model, limit, refused, incomplete, changed
+    /// Claude was out of reach, busy or failing. That says nothing about the key: a saved key is offered Retry, as on Windows.
+    var serviceUnavailable: Bool { [.connection,.timeout,.rate,.busy,.unavailable].contains(self) }
     private static let balance = "Check the Claude API credit balance and spending limit in the Claude Console."
     var errorDescription: String? {
         switch self {
@@ -111,7 +113,7 @@ struct ClaudeCredential: Codable, Equatable {
         if !permitted() { state = .disabled }
         else if checking || isChecking { state = .restoring }
         else if recipient != nil { state = .connected }
-        else if failure == .connection || failure == .timeout { state = .offline }
+        else if failure?.serviceUnavailable == true { state = .offline }
         else { state = .signedOut }
         return .init(provider:.claude,state:state,account:nil,workspace:nil,recipient:state == .connected ? recipient : nil)
     }

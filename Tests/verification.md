@@ -3542,10 +3542,10 @@ Base `87774d0a`, Mac 1.1.31. The Windows engine stays at `d4c270ec` and Learning
 
 ## Claude and Copilot brought into line with Windows 5.4.0 · 17 December 2026
 
-Compared with the Windows branch `release/5.4.0` at `4316dcbf`. The engine, Windows reference and Learning pins are unchanged. This supersedes three points in the section above: the registration limited to StatsDirect Ltd, the refusal to replace a withdrawn Claude model, and the earlier limits on Claude's replies.
+Compared with the Windows branch `release/5.4.0` at `7ae541f7`. The engine, Windows reference and Learning pins are unchanged. This supersedes three points in the section above: the registration limited to StatsDirect Ltd, the refusal to replace a withdrawn Claude model, and the earlier limits on Claude's replies.
 
 - Microsoft Copilot is listed only where an organisation has deployed its own IDs. Without them a saved Copilot choice asks for another provider, and the test recorded no request to Microsoft and no start of ChatGPT until one was chosen.
-- Claude: up to 16,000 tokens and ten minutes for a reply, the two-button set-up, the order of models, a withdrawn model replaced for now with a notice, and a separate message for each kind of failure. Only a lost connection or a timeout offers Retry.
+- Claude: up to 16,000 tokens and ten minutes for a reply, the two-button set-up, the order of models, a withdrawn model replaced for now with a notice, and a separate message for each kind of failure. When a saved key is checked and Claude is out of reach, busy or failing (HTTP 429 or a server error), AI Options offers Retry. A refused key offers a change of key.
 - Selections shared with Claude or Copilot: whole columns run to the last used row, and a refusal says whether the shape, the number of cells or hidden cells caused it.
 - Set-up, consent, AI Options and error wording match Windows. Three differences are particular to the Mac: the sentence saying that macOS may ask before StatsDirect reads the clipboard, the message shown when that is refused, and the name of the Mac keychain.
 - The report editor takes the same component versions as Windows 5.4.0. The Markdown reader stays at 18.4.1: 18.4.2 ends a code block early in some numbered lists, and a test now fails if that version is taken.

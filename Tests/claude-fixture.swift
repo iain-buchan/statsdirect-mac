@@ -187,6 +187,14 @@ import WebKit
             try check(error == .denied && !error.localizedDescription.contains("PRIVATE_CLAUDE_DETAIL") && !error.localizedDescription.contains(Fixture.a) &&
                       store.value?.key == Fixture.a,"verification failure is safe and keeps the working key")
         }
+        for (status,retry) in [(429,true),(500,true),(504,true),(529,true),(401,false),(402,false),(403,false)] {
+            service.status = status
+            do { try await fresh.verify(); throw ClaudeFailure.changed }
+            catch let error as ClaudeFailure {
+                try check(error != .changed && fresh.snapshot().state == (retry ? .offline : .signedOut) && fresh.hasKey && fresh.recipient == nil &&
+                          store.value?.key == Fixture.a,"a saved key answered with HTTP \(status) is kept and offers \(retry ? "Retry" : "a change of key")")
+            }
+        }
         service.status = 200
         service.catalogue = ["claude-haiku-current"]
         try await fresh.verify()
@@ -664,6 +672,16 @@ import WebKit
         try await v.aiService.refreshAccount()
         try check(options.providerPopup.titleOfSelectedItem == label && !options.providerPopup.isEnabled &&
                   v.aiService.recipient != nil && copilot.chats.isEmpty,"Claude-only policy cannot contact either other provider")
+        transport.status = 529
+        do { try await v.aiService.refreshAccount(); throw ClaudeFailure.changed }
+        catch ClaudeFailure.busy {}
+        options.refresh()
+        try check(options.status.stringValue == "Unable to connect" && options.primary.title == "Retry" && options.secondary.title == "Remove key" &&
+                  !options.secondary.isHidden && options.detail.stringValue.contains("Claude is busy. Try again later."),
+                  "a busy service offers Retry, not a change of key")
+        transport.status = 200
+        options.primary.performClick(nil)
+        try await wait("retry after a busy service") { options.status.stringValue == "Key verified" && !v.openingTutorConnection }
         options.secondary.performClick(nil)
         try await wait("remove key") { store.value == nil }
         try check(v.aiService.recipient == nil && options.primary.title == "Set up Claude…" && options.secondary.isHidden &&

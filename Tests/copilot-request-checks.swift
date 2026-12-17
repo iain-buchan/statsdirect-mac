@@ -109,6 +109,9 @@ extension CopilotChecks {
         // The request itself.
         managed = [:]; disabled = false; AIProviderPreference.defaultProvider = .chatGPT
         v.aiService.synchronise(); try await settled(); options.refresh()
+        // The app has one AI service. Here the one that this check replaced is still alive, and it ends the sharing when it next
+        // sees the changed choice of provider: let it do so before the sharing that this check compares.
+        original.synchronise()
         v.scriptAI.open(worksheet); v.scriptAI.input.string = "QZCHAT_MARKER"; v.aiSharing.approve()
         let calls = mock.requests.count, opened = browser.count
         options.emailIT.performClick(nil)
@@ -191,7 +194,7 @@ extension CopilotChecks {
         }
         try check(mock.requests.count == calls && browser.count == opened && v.aiService.loginID == nil && store.items.isEmpty, "no provider was called and no sign-in started")
         try check(v.aiService.provider == .chatGPT && v.scriptAI.input.string == "QZCHAT_MARKER" && v.aiSharing.accepted == accepted &&
-                  v.aiSharing.shareDocument == sharing.0 && v.aiSharing.shareWorkbook == sharing.1, "the provider, the unsent question and the sharing choices are unchanged")
+                  v.aiSharing.shareDocument == sharing.0 && v.aiSharing.shareWorkbook == sharing.1, "the provider, the unsent question and the sharing choices are unchanged (\(v.aiService.provider.name); question kept \(v.scriptAI.input.string == "QZCHAT_MARKER"); sharing \(accepted) to \(v.aiSharing.accepted), \(sharing) to \((v.aiSharing.shareDocument, v.aiSharing.shareWorkbook)))")
         options.window.performClose(nil)
         v.openAIOptions(); try await settled()
         try check(options.requestResult.isHidden && options.requestText.isHidden, "reopening AI Options starts without an old result")

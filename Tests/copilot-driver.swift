@@ -32,6 +32,7 @@ extension CopilotRegistration {
     var nextAnswer: String?
     var answer: (() -> String)?
     var beforeChat: (() async throws -> Void)?
+    var tokenError: CopilotFailure?
     var duringChat: (() async throws -> Void)?
     var latest: String { (chats.last?["message"] as? [String:String])?["text"] ?? "" }
     var latestJSON: [String:Any] {
@@ -56,6 +57,7 @@ extension CopilotRegistration {
         dispatched()
         if url.host == "login.microsoftonline.com" {
             guard url.path == "/\(config.tenant)/oauth2/v2.0/token" else { throw CopilotFailure.invalidReply }
+            if let tokenError { throw tokenError }
             if tokenStatus != 200 { return (tokenStatus,Data(#"{"error":"invalid_grant","description":"PRIVATE_BODY"}"#.utf8)) }
             return (200,try token())
         }
@@ -286,6 +288,57 @@ extension CopilotRegistration {
             try check(relaunched.recipient == nil && store.items[config.key] == wrong,"stale Sign Out cannot remove another window’s Microsoft account")
         }
         store.items[config.key] = originGrant(mock.user)
+        // A check that could not be made says nothing about the sign-in: it is kept, and AI Options offers Retry.
+        for failure in [CopilotFailure.connection,.timeout] {
+            let offline = client(), saved = store.items[config.key]
+            mock.tokenError = failure
+            do { try await offline.refreshAccount(); throw CopilotFailure.invalidReply }
+            catch let e as CopilotFailure { try check(e == failure && offline.snapshot().state == .offline && store.items[config.key] == saved && saved != nil,
+                                                     "the saved sign-in is kept for Retry when its check fails: \(failure)") }
+            mock.tokenError = nil
+            try await offline.refreshAccount()
+            try check(offline.snapshot().state == .connected && offline.recipient == expected,"Retry connects the same account: \(failure)")
+        }
+        // A 401 ends the sign-in that was refused, at either request, and the question is not sent again.
+        for step in ["the new conversation","the question"] {
+            let refused = client()
+            store.items[config.key] = originGrant(mock.user)
+            try await refused.refreshAccount()
+            let (asked,opened) = (mock.chats.count,mock.opened)
+            if step == "the question" { mock.chatStatus = 401 } else { mock.createStatus = 401 }
+            do { _ = try await refused.ask(expected:expected,question:"ASK",body:body,context:approved); throw CopilotFailure.invalidReply }
+            catch let e as CopilotFailure { try check(e == .expired && refused.snapshot().state == .signedOut && store.items[config.key] == nil,"401 on \(step) ends that sign-in") }
+            try check(mock.opened == opened+1 && mock.chats.count == asked + (step == "the question" ? 1 : 0),"401 on \(step): nothing is sent again")
+            mock.chatStatus = 200; mock.createStatus = 201
+            // Another StatsDirect has signed the same person in again meanwhile: that sign-in is not the refused one.
+            let newer = CopilotGrant(user:mock.user,refresh:"newer")
+            store.items[config.key] = originGrant(mock.user)
+            try await refused.refreshAccount()
+            if step == "the question" { mock.chatStatus = 401; mock.duringChat = { store.items[config.key] = newer } }
+            else { mock.createStatus = 401; mock.beforeChat = { store.items[config.key] = newer } }
+            do { _ = try await refused.ask(expected:expected,question:"ASK",body:body,context:approved); throw CopilotFailure.invalidReply }
+            catch {
+                let ended = (error as? CopilotFailure) == .expired || (error as? AIRecipientChanged)?.signedOut == true
+                try check(ended && refused.recipient == nil && store.items[config.key] == newer,"401 on \(step) leaves another window’s newer sign-in saved")
+            }
+            try check(mock.opened == opened+2 && mock.chats.count == asked + (step == "the question" ? 2 : 0),"401 on \(step) beside a newer sign-in: nothing is sent again")
+            mock.chatStatus = 200; mock.createStatus = 201
+            // This window itself renewed the sign-in while Microsoft was replying.
+            store.items[config.key] = originGrant(mock.user)
+            try await refused.refreshAccount()
+            let renew: () async throws -> Void = {
+                store.items[config.key] = newer
+                try await refused.refreshAccount()
+            }
+            if step == "the question" { mock.chatStatus = 401; mock.duringChat = renew } else { mock.createStatus = 401; mock.beforeChat = renew }
+            do { _ = try await refused.ask(expected:expected,question:"ASK",body:body,context:approved); throw CopilotFailure.invalidReply }
+            catch let e as ChatGPTTutor.Failure {
+                try check(e.message == "The Microsoft sign-in changed. Check AI Options and try again." && refused.recipient == expected && store.items[config.key] != nil,
+                          "401 on \(step) for a sign-in already renewed keeps the new one")
+            }
+            mock.chatStatus = 200; mock.createStatus = 201
+        }
+        store.items[config.key] = originGrant(mock.user)
         mock.tokenStatus = 400
         let expired = client()
         do { try await expired.refreshAccount(); throw CopilotFailure.invalidReply }
@@ -432,7 +485,8 @@ extension CopilotRegistration {
         let previous = mock.chats.count
         mock.beforeChat = { try await cells(5) }
         try await submit("Stale selection")
-        try check(previous == mock.chats.count && pane.input.string == "Stale selection","changed selection before dispatch refused and draft retained")
+        try check(previous == mock.chats.count && pane.input.string == "Stale selection" && !pane.conversationMessages.contains { $0["text"] == "Stale selection" },
+                  "changed selection before dispatch refused: the draft waits in its box and leaves the conversation")
         try await grid(book,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1})")
         try await wait("cursor") { book.aiWorksheet?.singleCell == true }
         try await submit("Only a cursor")

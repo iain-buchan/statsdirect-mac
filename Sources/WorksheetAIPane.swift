@@ -698,6 +698,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     private var conversation: Conversation? { workbookID.flatMap { conversations[$0] } }
     /// The shown conversation's generation, which each click on its page carries.
     var conversationGeneration: String? { conversation?.generation }
+    var conversationMessages: [[String: String]] { conversation?.messages ?? [] }
     private var workbook: Document? { viewer.documents.first { $0.id == workbookID && $0.kind == "grid" } }
     var isBusy: Bool { task != nil }
     var isFocused: Bool {
@@ -1834,6 +1835,7 @@ final class WorksheetAIPlotLabel: NSTextField {
             self.partial = text
             self.render()
         }
+        var sent = false
         task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { finishRequest(token) }
@@ -1870,7 +1872,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                     questionNotes: questionNotes, recipient: recipient, providerContext: approved,
                     modelReported: { [weak self] model in
                         if let self, self.acceptsRequest(token) { self.answeringModel = model }
-                    })
+                    }, questionSent: { sent = true })
                 try context.check()
                 if usesSnapshots, let reportInFront { chat.reportForNotes = reportInFront.id }
                 // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
@@ -1914,8 +1916,12 @@ final class WorksheetAIPlotLabel: NSTextField {
                 // The receipt survives a reply that stops or fails once cells have been read, as on Windows. Its fields
                 // stay in the app: ChatGPTTutor sends only each row's role and text.
                 let stopped = Task.isCancelled || error is CancellationError
-                // A question that never left (the account changed before it was sent) is not kept as sent.
-                if let changed = error as? AIRecipientChanged, !changed.sent { chat.messages.removeAll { $0["id"] == visibleID } }
+                // A question that never left this Mac is not part of the conversation, so no later question takes it along,
+                // whatever stopped it. A question about a report stays on this Mac until its own Yes, as on Windows.
+                if !sent, resuming == nil || error is AIRecipientChanged {
+                    chat.messages.removeAll { $0["id"] == visibleID }
+                    if workbookID != workbook.id, chat.draft.isEmpty { chat.draft = question }
+                }
                 if stopped, let report = staged.reportToAsk {
                     // StatsDirect stopped the turn itself, to ask whether the report may be read.
                     askToReadReport(report.document, revision: report.revision, questionID: questionID,

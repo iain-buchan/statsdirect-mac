@@ -271,8 +271,7 @@ extension Viewer {
                 // The interactive tutor can request additional documents later.
                 if aiService.isChatGPT { keepRContext() }
                 let approved = !aiService.isChatGPT ? try await workspace.approvedSnapshot() : nil
-                let history = approved == nil ? messages : workspace.snapshotHistory(messages,lesson:lessonID,
-                    userMessageID:body["userMessageID"] as? String ?? "")
+                let history = workspace.sharedHistory(messages,lesson:lessonID,userMessageID:body["userMessageID"] as? String ?? "")
                 let overview = approved == nil ? try await workspace.overview() : [:]
                 let metadata = String(decoding:try JSONSerialization.data(withJSONObject:overview,options:[.sortedKeys]),as:UTF8.self)
                 let tools = TutorTools.definitions.filter { !workspace.allowed.isEmpty || ["statsdirect_method_help","statsdirect_workspace"].contains($0["name"] as? String ?? "") }

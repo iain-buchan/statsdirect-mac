@@ -57,7 +57,7 @@ import WebKit
     private var answeringModel=""
     private var replyID = UUID().uuidString
     private var dockWidth: CGFloat=460
-    private var conversation: Conversation? { scriptID.flatMap{conversations[$0]} }
+    var conversation: Conversation? { scriptID.flatMap{conversations[$0]} }
     private var sourceDocument: Document? { viewer.documents.first(where:{$0.id==scriptID}) }
     private var isReport: Bool { sourceDocument?.kind == "report" }
     var isBusy: Bool { task != nil }
@@ -390,6 +390,7 @@ import WebKit
         let messages=chat.binding.shareable(chat.messages)+[questionRow]
         chat.binding.bind(recipient)
         partial="";answeringModel="";showNotice(sharing ? "Sending the approved context to " + viewer.aiService.provider.name + "…" : "Sending your question and conversation only…")
+        var sent=false
         task=Task { @MainActor [weak self] in
             guard let self else { return }
             defer { if requestID==token { task=nil;requestID=nil;activeContext=nil;render();updateConnection() } }
@@ -410,7 +411,8 @@ import WebKit
                 let reply=try await viewer.aiService.converse(context:reference,messages:messages,tools:context.tools,purpose:reportMode ? .report:.script,progress:{[weak self] text in
                     guard let self,self.requestID==token else { return };self.partial=text;self.render()
                 },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes,recipient:recipient,providerContext:approved,
-                modelReported:{[weak self] model in if let self,self.requestID==token { self.answeringModel=model } })
+                modelReported:{[weak self] model in if let self,self.requestID==token { self.answeringModel=model } },
+                questionSent:{ sent=true })
                 try context.check()
                 // The reply names the model that answered, as Learning's does; it stays with the reply and is not sent on.
                 var replyRow = ["id":replyID,"rData":context.rData,"role":"assistant","text":reply.text,"model":reply.model]
@@ -419,17 +421,28 @@ import WebKit
                 // The early line about the allowance, once for each window, takes the status line when it is due.
                 showNotice(viewer.aiService.takeAllowanceWarning(for:recipient) ?? (reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R."))
             } catch {
+                let returned = !sent && takeBack(question,id:questionRow["id"],in:chat)
                 guard requestID==token else { return }
-                // A question that never left (the account changed before it was sent) is not kept as sent.
-                if let changed=error as? AIRecipientChanged, !changed.sent { chat.messages.removeAll { $0["id"]==questionRow["id"] } }
                 savePartialReply();partial=""
                 // The allowance and busy sentences say that the question is back only when it has been put back.
-                let back=input.string.isEmpty
+                let back=returned || input.string.isEmpty
                 if back { input.string=question;chat.draft=question }
                 showNotice(error is CancellationError ? "Reply stopped." : AIConnectionText.failure(error,questionBack:back))
             }
         }
         updateControls()
+    }
+    /// A question that never left this Mac is not part of the conversation, so no later question takes it along. It waits in
+    /// its box instead, whatever stopped it: Stop, sharing withdrawn, a connection that failed or another account.
+    /// True when the question went back into the box on screen.
+    private func takeBack(_ question: String, id: String?, in chat: Conversation) -> Bool {
+        guard let row=chat.messages.firstIndex(where:{ $0["id"]==id }) else { return false }
+        chat.messages.remove(at:row)
+        guard conversation === chat else { if chat.draft.isEmpty { chat.draft=question };return false }
+        defer { render() }
+        guard input.string.isEmpty else { return false }
+        input.string=question;chat.draft=question
+        return true
     }
     @objc func stop() {
         savePartialReply()

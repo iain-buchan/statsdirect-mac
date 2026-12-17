@@ -13,7 +13,8 @@ with control's "rateLimitsAfterRead" that answer is followed at once, in the sam
 notification. A question with FAIL_USAGE, FAIL_RATE, FAIL_OVERLOAD, FAIL_MODEL, FAIL_CAPACITY, FAIL_ATTEMPTS_429,
 FAIL_ATTEMPTS_500 or FAIL_WORDS (no codexErrorInfo, only words) ends its turn as failed, as does one sent to a model named in
 control's "withdrawn". A question with LIMITS_UPDATE gets control's "rateLimitsUpdate" as an account/rateLimits/updated
-notification before its reply. control's "threadModel" is the model thread/start answers (null: none).
+notification before its reply. control's "threadModel" is the model thread/start answers (null: none). control's
+"threadStart": "error" makes thread/start fail, and "hold" delays its answer, so that a question stops before it is sent.
 """
 import json, os, re, sys, threading, time
 from pathlib import Path
@@ -195,8 +196,13 @@ for line in sys.stdin:
             continue
     elif method == 'thread/start':
         assert 'effort' not in params and 'reasoningEffort' not in params
+        if control().get('threadStart') == 'error':
+            send({'id': request['id'], 'error': {'code': -32603, 'message': 'The conversation could not be opened.'}}); continue
         sequence += 1; result = {'thread': {'id': 'thread-%d' % sequence}, 'model': control().get('threadModel', params.get('model') or 'fixture-model')}
         thread_models[result['thread']['id']] = params.get('model')
+        if control().get('threadStart') == 'hold':
+            threading.Timer(1.5, send, [{'id': request['id'], 'result': result}]).start()
+            continue
         switch = control().get('threadStartSwitchTo')
         if switch:
             # The account changes while the conversation is being opened: StatsDirect hears of it (account/read answers at

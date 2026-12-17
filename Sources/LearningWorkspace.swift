@@ -30,6 +30,7 @@ import WebKit
     }
     func authorize(confirm: (([Document]) async -> LearningSharingDecision)? = nil) async throws {
         try check()
+        learner?.learningSharedReplies[requestID] = ([], viewer.aiSharing.historyRevision)
         guard !candidates.isEmpty, allowed.isEmpty else { return }
         let dataIDs=Set(candidates.filter{$0.kind=="grid"}.map(\.id))
         let reused=viewer.aiSharing.accepts(dataIDs)
@@ -49,6 +50,7 @@ import WebKit
             viewer.aiSharing.approve(dataIDs)
             if !reused { viewer.aiSharing.shareDocument=true;viewer.aiSharing.shareWorkbook = !dataIDs.isEmpty }
             allowed = Set(candidates.map(\.id))
+            learner.learningSharedReplies[requestID] = (allowed, viewer.aiSharing.historyRevision)
             for doc in candidates {
                 if let pane=doc.rConsolePane {
                     let source=pane.sourceText, output=pane.outputText
@@ -74,26 +76,33 @@ import WebKit
         return doc
     }
     func remember(_ text: String) { if !sources.contains(text) { sources.append(text) } }
-    /// Lesson history already belongs to the current recipient. A reply can
-    /// still quote a document that has since been deselected. Keep that reply
-    /// and older turns local unless their exact permission is still current.
-    func snapshotHistory(_ messages: [[String:String]], lesson: String, userMessageID: String) -> [[String:String]] {
+    /// What goes with a question to any provider, by the rules of Windows' LessonHistory. The page has kept to the part of the
+    /// lesson that went to this account. A reply can still quote a document that has since been deselected: it and what came
+    /// before it stay on this Mac unless that permission still stands. The page also saves a question before its sharing is
+    /// confirmed, so an earlier question without an answer may never have been sent: it stays in the learning record alone.
+    func sharedHistory(_ messages: [[String:String]], lesson: String, userMessageID: String) -> [[String:String]] {
         let question = Array(messages.suffix(1))
         guard let learner, !userMessageID.isEmpty,
               let saved = learner.learningState?["conversation"] as? [[String:Any]] else { return question }
         let transcript = saved.filter { ($0["lessonId"] as? String ?? "epidemiology") == lesson }
-        guard transcript.last?["id"] as? String == userMessageID else { return question }
-        let source = allowed.count == 1 ? allowed.first : sourceID
-        var count = 0
-        for entry in transcript.suffix(messages.count).reversed() {
-            if let names = entry["workspaceSources"] as? [String], !names.isEmpty {
-                guard let id = entry["id"] as? String, let proof = learner.learningSharedReplies[id],
-                      proof.revision == viewer.aiSharing.historyRevision,
-                      proof.source == source, allowed.contains(proof.source) else { break }
+        guard transcript.count >= messages.count, transcript.last?["id"] as? String == userMessageID else { return question }
+        // A reply stopped part-way names no documents, so the record of what was confirmed for its question answers for it.
+        let confirmed = Set((learner.learningState?["sharingConsents"] as? [[String:Any]] ?? []).compactMap { $0["requestID"] as? String })
+        let rows = Array(transcript.suffix(messages.count))
+        func mayGo(_ entry: [String:Any]) -> Bool {
+            guard entry["role"] as? String == "assistant" else { return true }
+            let id = entry["id"] as? String ?? ""
+            if let proof = learner.learningSharedReplies[id] {
+                return proof.documents.isEmpty || proof.revision == viewer.aiSharing.historyRevision && proof.documents.isSubset(of:allowed)
             }
-            count += 1
+            return (entry["workspaceSources"] as? [String] ?? []).isEmpty && !confirmed.contains(id)
         }
-        return Array(messages.suffix(count))
+        let start = rows.lastIndex { !mayGo($0) }.map { $0 + 1 } ?? 0
+        return rows.indices[start...].filter { index in
+            guard index + 1 < rows.count, rows[index]["role"] as? String == "user" else { return true }
+            let next = rows[index + 1]
+            return next["role"] as? String == "assistant" && next["lessonPrompt"] as? Bool != true
+        }.map { messages[$0] }
     }
 
     /// A provider without tools receives one approved, focused document. Never dump the
@@ -127,7 +136,7 @@ import WebKit
             rSource = source.rSource
             rData = source.rData
             if !snapshot.records.isEmpty {
-                learner?.learningSharedReplies[requestID] = (doc.id, viewer.aiSharing.historyRevision)
+                learner?.learningSharedReplies[requestID] = ([doc.id], viewer.aiSharing.historyRevision)
                 remember(doc.title)
             }
         })

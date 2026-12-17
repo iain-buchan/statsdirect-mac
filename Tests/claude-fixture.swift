@@ -463,6 +463,16 @@ import WebKit
         try check(setup.save.title == "Connect" && setup.notice.stringValue.isEmpty,"with text in the box the button reads Connect and the message goes")
         type("")
         try check(setup.save.title == "Paste key and connect","an emptied box offers the paste again")
+        // Connect uses what is in the box and nothing else: a box of spaces never falls back to the clipboard.
+        copied = Fixture.a
+        for spaces in [" ", "   \t"] {
+            type(spaces)
+            try check(setup.save.title == "Connect","with only spaces in the box the button reads Connect")
+            setup.save.performClick(nil)
+            try check(reads == 3 && transport.requests.isEmpty && setup.notice.stringValue == ClaudeSetup.onlySpaces && setup.field.stringValue.isEmpty &&
+                      setup.save.title == "Paste key and connect" && setup.save.isEnabled,"spaces are refused without reading the clipboard or calling Claude")
+        }
+        copied = nil
         // Edit commands belong to the window in front. A probe takes the keyboard, so that no clipboard is read.
         final class EditProbe: NSView {
             var received = [String]()

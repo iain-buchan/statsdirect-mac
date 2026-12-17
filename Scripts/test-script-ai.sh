@@ -35,6 +35,8 @@ if [[ "${STATSDIRECT_AI_TEST_DRIVER:-Tests/script-ai-driver.swift}" == 'Tests/sc
 fi
 codesign --force --sign - "$TEST_APP"
 printf 'Test app: %s\n' "$TEST_APP"
+# Scripts/test-live-ai.sh keeps its copy, so that a second run finds the same Keychain entry.
+if [[ -n "${STATSDIRECT_TEST_KEEP_APP:-}" ]]; then rm -rf "$STATSDIRECT_TEST_KEEP_APP"; cp -cR "$TEST_APP" "$STATSDIRECT_TEST_KEEP_APP"; echo "PASS: kept the test app"; exit 0; fi
 if [[ "${STATSDIRECT_TEST_BUILD_ONLY:-0}" == "1" ]]; then echo "PASS: native test app compiled: $TEST_APP"; exit 0; fi
 # Qualify the WebKit workflows and the native fallback in separate app sessions.
 if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == 'Tests/worksheet-ai-driver.swift' && "$#" -lt 2 ]]; then

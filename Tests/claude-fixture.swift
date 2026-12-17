@@ -143,6 +143,18 @@ import WebKit
         try check(AIProviderPolicy(managed:["AIProvider":"Claude"],preferred:.claude,disabled:true).blocked,"global restriction wins")
         try await c.verify()
         try check(service.requests.isEmpty && c.recipient == nil,"no saved key makes no request")
+        let long = String(repeating:"x",count:45)
+        for (pasted, reason) in [("sk-ant-admin01-"+long,ClaudeFailure.notDeveloperKey),("sk-ant-api01-"+long,.notDeveloperKey),("SK-ANT-OAT01-"+long,.notDeveloperKey),
+                                 ("sk-ant-api03-R2D...igAA",.shortenedKey),("sk-ant-api03-••••••••••••",.shortenedKey),("StatsDirect",.key),("sk-ant-api03-x",.key),
+                                 (Fixture.a+" "+Fixture.b,.extraText),(Fixture.a+"\nnotes",.extraText)] {
+            do { _ = try ClaudeClient.developerKey(in:pasted); throw ClaudeFailure.incomplete }
+            catch let error as ClaudeFailure { try check(error == reason && error.localizedDescription.contains("ey"),"what is wrong with a pasted key is said (\(reason))") }
+        }
+        for pasted in [Fixture.a," \(Fixture.a)\r\n","\"\(Fixture.a)\"","export ANTHROPIC_API_KEY=\"\(Fixture.a)\"","Bearer "+Fixture.a] {
+            let key = try ClaudeClient.developerKey(in:pasted)
+            try check(key == Fixture.a,"the key alone is taken from what was pasted")
+        }
+        try check(ClaudeClient.isDeveloperKey("sk-ant-api04-"+long),"a later kind of developer key is left for Anthropic to judge")
         for bad in ["","sk-ant-api03-x","sk-ant-admin01-"+String(repeating:"x",count:50),
                     "sk-ant-api01-"+String(repeating:"x",count:40),"sk-ant-oat01-"+String(repeating:"x",count:45),
                     Fixture.a+"\r\nHeader: bad", Fixture.a+" ",Fixture.a+"😅"] {
@@ -189,15 +201,22 @@ import WebKit
         let answer = try await send()
         try check(answer.text == service.response && !answer.text.contains("PRIVATE_THOUGHT"),"only complete visible text returned")
         let message = service.messages[0]
-        try check(message["max_tokens"] as? Int == 4096 && message["tools"] == nil &&
+        try check(message["max_tokens"] as? Int == 16_000 && message["tools"] == nil &&
                   message["model"] as? String == "claude-haiku-current" && (message["messages"] as? [[String:String]])?.count == 1,
                   "one fresh request, explicit model, no web or tools")
         for reason in ["max_tokens","tool_use","pause_turn","refusal","model_context_window_exceeded"] {
             service.reason = reason
             service.response = "partial\n" + String(repeating:"\u{60}",count:3) + "r\nx <- 1\n" + String(repeating:"\u{60}",count:3)
             do { _ = try await send(); throw ClaudeFailure.changed }
-            catch ClaudeFailure.incomplete { try check(true,"no R actions after \(reason)") }
+            catch let error as ClaudeFailure {
+                // A limit is named, so that the person knows to ask for less. The partial answer is never returned.
+                let limited = ["max_tokens","model_context_window_exceeded"].contains(reason)
+                try check(error == (limited ? .limit : .incomplete),"no R actions after \(reason), and the right reason")
+            }
         }
+        try check(service.requests.last?.timeoutInterval == 600 && service.requests.first(where:{ $0.httpMethod == "GET" })?.timeoutInterval == 60 &&
+                  AIProviderNetwork.longestWait(.claude) == 600 && AIProviderNetwork.longestWait(.copilot) == 180,
+                  "an answer may take ten minutes, the model list one, and Copilot's limit is unchanged")
         service.reason = "end_turn"; service.blockType = "tool_use"
         do { _ = try await send(); throw ClaudeFailure.changed }
         catch ClaudeFailure.incomplete { try check(true,"tool block rejected") }
@@ -378,10 +397,10 @@ import WebKit
         func views(_ view:NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
         try render(setup.panel, "setup")
         let fields = views(setup.panel.contentView!).compactMap { $0 as? NSTextField }
-        try check(fields.contains { $0.stringValue == ClaudeSetup.guide && !$0.isHiddenOrHasHiddenAncestor } &&
-                  fields.contains { $0.stringValue == ClaudeSetup.instructions && !$0.isHiddenOrHasHiddenAncestor } &&
-                  fields.contains { $0.stringValue == ClaudeSetup.billing && !$0.isHiddenOrHasHiddenAncestor },
-                  "visible Console, Somewhere else, workspace and credit guidance")
+        try check(fields.contains { $0.stringValue == ClaudeSetup.purpose && !$0.isHiddenOrHasHiddenAncestor } &&
+                  fields.contains { $0.stringValue == ClaudeSetup.first && $0.stringValue.contains("Somewhere else") && !$0.isHiddenOrHasHiddenAncestor } &&
+                  fields.contains { $0.stringValue == ClaudeSetup.second && !$0.isHiddenOrHasHiddenAncestor },
+                  "what the key is for and both numbered steps are visible")
         if let content = setup.panel.contentView {
             content.layoutSubtreeIfNeeded()
             for control in [setup.field,setup.keysButton,setup.creditsButton,setup.save,setup.cancel] as [NSView] {
@@ -391,13 +410,45 @@ import WebKit
             }
         }
         try check(setup.field.cell is NSSecureTextFieldCell && setup.field.stringValue.isEmpty && links.isEmpty &&
-                  setup.save.title == "Verify and save","empty masked key field and no automatic browser action")
-        setup.keysButton.performClick(nil); setup.creditsButton.performClick(nil)
+                  setup.save.title == "Paste key and connect" && setup.save.isEnabled && setup.keysButton.title == "Open Claude Console",
+                  "empty masked key field, two buttons and no automatic browser action")
+        // The test's own clipboard: the person's is never read here.
+        var copied: String? = "", reads = 0
+        setup.readClipboard = { reads += 1; return copied }
+        try check(setup.keysButton.keyEquivalent == "\r" && setup.save.keyEquivalent.isEmpty,"Return opens the Console first, not the clipboard")
+        setup.keysButton.performClick(nil)
+        try check(setup.save.keyEquivalent == "\r" && setup.keysButton.keyEquivalent.isEmpty && reads == 0,"after the browser opens, Return is the next step and nothing was pasted")
+        setup.creditsButton.performClick(nil)
         try check(links == [ClaudeSetup.keys,ClaudeSetup.credits] && transport.requests.isEmpty,"explicit clicks open only the two approved help links")
-        setup.field.stringValue="sk-ant-admin01-example";setup.save.performClick(nil)
-        try check(setup.field.stringValue.isEmpty && setup.notice.stringValue == ClaudeFailure.key.localizedDescription &&
+        for other in ["", "Patient notes copied earlier"] {
+            copied = other
+            setup.save.performClick(nil)
+            try check(setup.notice.stringValue == ClaudeSetup.noKeyCopied && setup.field.stringValue.isEmpty && setup.save.isEnabled &&
+                      transport.requests.isEmpty,"with no key copied, nothing is sent or shown and the button stays ready")
+        }
+        try render(setup.panel, "setup-no-key")
+        copied = nil
+        setup.save.performClick(nil)
+        try check(setup.notice.stringValue == ClaudeSetup.clipboardRefused && transport.requests.isEmpty && reads == 3,
+                  "a paste macOS refuses says how to paste the key by hand")
+        func type(_ text: String) {
+            setup.field.stringValue = text
+            setup.controlTextDidChange(Notification(name:NSControl.textDidChangeNotification,object:setup.field))
+        }
+        type("s")
+        try check(setup.save.title == "Connect" && setup.notice.stringValue.isEmpty,"with text in the box the button reads Connect and the message goes")
+        type("")
+        try check(setup.save.title == "Paste key and connect","an emptied box offers the paste again")
+        type("sk-ant-admin01-" + String(repeating:"A",count:48));setup.save.performClick(nil)
+        try check(reads == 3 && setup.save.title == "Paste key and connect","a key in the box is used without reading the clipboard")
+        try check(setup.field.stringValue.isEmpty && setup.notice.stringValue == ClaudeFailure.notDeveloperKey.localizedDescription &&
                   transport.requests.isEmpty,"invalid key cleared with no network call")
-        setup.field.stringValue=Fixture.a;setup.save.performClick(nil)
+        copied = "sk-ant-api03-abc...xyz"
+        setup.save.performClick(nil)
+        try check(setup.notice.stringValue == ClaudeFailure.shortenedKey.localizedDescription && transport.requests.isEmpty,
+                  "the shortened key in the Console's list is recognised and not sent")
+        copied = " " + Fixture.a + "\r\n"
+        setup.save.performClick(nil)
         try await wait("key verification") { setup.panel.sheetParent == nil && options.status.stringValue == "Key verified" }
         try check(setup.field.stringValue.isEmpty && transport.requests.count == 1 && store.value?.key == Fixture.a &&
                   !options.modelPopup.isHiddenOrHasHiddenAncestor && options.modelPopup.titleOfSelectedItem?.contains("sonnet-new") == true,

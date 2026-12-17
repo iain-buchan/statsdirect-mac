@@ -17,6 +17,8 @@ private final class NoProviderRedirects: NSObject, URLSessionTaskDelegate {
 @MainActor final class AIProviderNetwork: AIProviderHTTP {
     private let session: URLSession
     private let permittedHosts: Set<String>
+    /// The longest one request may take in all, in seconds.
+    static func longestWait(_ provider: AIProvider) -> TimeInterval { provider == .claude ? ClaudeClient.answerWait : 180 }
     init(provider: AIProvider) {
         switch provider {
         case .copilot: permittedHosts = ["login.microsoftonline.com", "workiq.svc.cloud.microsoft"]
@@ -28,7 +30,7 @@ private final class NoProviderRedirects: NSObject, URLSessionTaskDelegate {
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
         config.urlCache = nil
-        config.timeoutIntervalForResource = 180
+        config.timeoutIntervalForResource = Self.longestWait(provider)
         session = URLSession(configuration: config, delegate: NoProviderRedirects(), delegateQueue: nil)
     }
     deinit { session.invalidateAndCancel() }

@@ -1,11 +1,15 @@
 import Foundation
 
 enum ClaudeFailure: Error, LocalizedError, Equatable {
-    case key, privateKey, denied, billing, storage, busy, connection, large, catalogue, model, incomplete, changed
+    case key, notDeveloperKey, shortenedKey, extraText, privateKey, denied, billing, storage, busy, connection, large, catalogue, model, limit, incomplete, changed
     var errorDescription: String? {
         switch self {
         case .privateKey: return "Remove the API key from the question or shared material before sending."
-        case .key: return "Enter a Claude workspace API key. Admin, compliance and sign-in keys cannot be used."
+        // What is wrong with a pasted key, in Windows' words (ClaudeClient.ValidateKey).
+        case .key: return "Paste the full key beginning with sk-ant- from Claude Console. A key name or ID cannot be used."
+        case .notDeveloperKey: return "Use a workspace developer API key, not an admin, compliance or sign-in key."
+        case .shortenedKey: return "That looks like a hidden or shortened key. Create a new key and copy it in full when it first appears."
+        case .extraText: return "Copy just the Claude API key in one line, without spaces or additional text."
         case .denied: return "Claude did not accept this API key or its permissions. Check the key and workspace in Claude Console."
         case .billing: return "Check your API credits and billing in Claude Console."
         case .storage: return "StatsDirect could not access the Claude key in your Mac keychain. Check Keychain Access and try again."
@@ -14,6 +18,7 @@ enum ClaudeFailure: Error, LocalizedError, Equatable {
         case .large: return "There is too much to send to Claude. Reduce the material you share."
         case .catalogue: return "Claude did not return a complete list of available text models. Check workspace access and try again."
         case .model: return "The saved Claude model is unavailable. Choose a model in AI Options before sending again."
+        case .limit: return "Claude reached its response limit. Ask for a shorter answer or share less material."
         case .incomplete: return "Claude did not return a complete text reply. Ask a shorter question or try again."
         case .changed: return "Your Claude connection changed. Check AI Options and send your question again."
         }
@@ -48,6 +53,10 @@ struct ClaudeCredential: Codable, Equatable {
 
 @MainActor final class ClaudeClient {
     struct Model: Equatable { let id: String; let title: String }
+    /// The models think before they answer, and that thinking counts towards the same limit as the answer.
+    static let maxTokens = 16_000
+    /// Seconds. A list of models is quick; a long answer may need minutes. Stop still ends it at once.
+    static let modelListWait: TimeInterval = 60, answerWait: TimeInterval = 600
     private let store: ClaudeCredentials
     private let http: AIProviderHTTP
     private let permitted: () -> Bool
@@ -88,17 +97,34 @@ struct ClaudeCredential: Codable, Equatable {
         else { state = .setup }
         return .init(provider:.claude,state:state,account:nil,workspace:nil,recipient:state == .connected ? recipient : nil)
     }
-    static func isDeveloperKey(_ value: String) -> Bool {
-        (24...512).contains(value.utf8.count) && value.hasPrefix("sk-ant-api03-") &&
-            value.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }
+    /// The key in what someone pasted, or what is wrong with it. Only the shape is checked here: the model list then
+    /// establishes whether the key works. A new kind of developer key is let through; the kinds that Anthropic documents
+    /// for other uses (admin, compliance and sign-in, 17 December 2026) are not.
+    static func developerKey(in pasted: String) throws -> String {
+        var key = pasted.trimmingCharacters(in:.whitespacesAndNewlines)
+        for prefix in ["export ANTHROPIC_API_KEY=", "ANTHROPIC_API_KEY=", "Bearer ", "x-api-key:"] where key.lowercased().hasPrefix(prefix.lowercased()) {
+            key = key.dropFirst(prefix.count).trimmingCharacters(in:.whitespacesAndNewlines)
+            break
+        }
+        if key.count > 1, let quote = key.first, quote == "\"" || quote == "'", key.last == quote {
+            key = key.dropFirst().dropLast().trimmingCharacters(in:.whitespacesAndNewlines)
+        }
+        if ["sk-ant-admin","sk-ant-api01","sk-ant-oat"].contains(where:{ key.lowercased().hasPrefix($0) }) { throw ClaudeFailure.notDeveloperKey }
+        if key.contains("...") || key.contains(where:{ "…•*".contains($0) }) { throw ClaudeFailure.shortenedKey }
+        guard key.utf8.count >= 20, key.hasPrefix("sk-ant-") else { throw ClaudeFailure.key }
+        guard key.utf8.count <= 512, key.utf8.allSatisfy({
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+        }) else { throw ClaudeFailure.extraText }
+        return key
     }
+    static func isDeveloperKey(_ value: String) -> Bool { (try? developerKey(in:value)) == value }
     private func check(_ version: UUID) throws {
         guard permitted(), revision == version else { throw ClaudeFailure.changed }
         try Task.checkCancellation()
     }
     private func request(_ endpoint: String, key: String, payload: Data? = nil) throws -> URLRequest {
         guard Self.isDeveloperKey(key), let url = URL(string:"https://api.anthropic.com/v1/" + endpoint) else { throw ClaudeFailure.key }
-        var request = URLRequest(url:url,timeoutInterval:payload == nil ? 30 : 150)
+        var request = URLRequest(url:url,timeoutInterval:payload == nil ? Self.modelListWait : Self.answerWait)
         request.httpMethod = payload == nil ? "GET" : "POST"
         request.setValue("Bearer " + key,forHTTPHeaderField:"Authorization")
         request.setValue("2026-10-21",forHTTPHeaderField:"anthropic-version")
@@ -288,7 +314,7 @@ struct ClaudeCredential: Codable, Equatable {
                 throw ClaudeFailure.privateKey
             }
             let payload = try JSONSerialization.data(withJSONObject:[
-                "model":active.model,"max_tokens":4096,
+                "model":active.model,"max_tokens":Self.maxTokens,
                 "system":prompt.instructions + "\nUse the user JSON as reference and answer currentQuestion.",
                 "messages":[["role":"user","content":prompt.json]]
             ])
@@ -303,6 +329,8 @@ struct ClaudeCredential: Codable, Equatable {
             try self.check(version)
             guard self.recipient == expected, try self.store.load() == active else { throw ClaudeFailure.changed }
             let reply = try self.object(response)
+            // Part of an answer is never shown as a whole one, nor offered as R code to run.
+            if ["max_tokens","model_context_window_exceeded"].contains(reply["stop_reason"] as? String) { throw ClaudeFailure.limit }
             guard reply["type"] as? String == "message", reply["role"] as? String == "assistant",
                   reply["stop_reason"] as? String == "end_turn",
                   let blocks = reply["content"] as? [[String:Any]], !blocks.isEmpty else { throw ClaudeFailure.incomplete }

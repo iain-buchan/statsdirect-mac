@@ -82,7 +82,7 @@ struct CopilotRequest {
         case 403, 404: throw CopilotFailure.denied
         case 413: throw CopilotFailure.size
         case 429: throw CopilotFailure.busy
-        default: throw CopilotFailure.connection
+        default: throw CopilotFailure.unavailable
         }
         guard let object = try? JSONSerialization.jsonObject(with: response.1) as? [String:Any] else { throw CopilotFailure.invalidReply }
         return object

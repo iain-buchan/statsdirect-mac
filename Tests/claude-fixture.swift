@@ -30,6 +30,7 @@ import WebKit
     var status = 200
     var reason = "end_turn"
     var catalogue = ["claude-opus-fixture","claude-sonnet-new","claude-haiku-older","claude-sonnet-old"]
+    var extraModels: [[String:String]] = []
     var page = false
     var loop = false
     var hook: (() async throws -> Void)?
@@ -53,11 +54,12 @@ import WebKit
         }
         if url.path == "/v1/models" {
             guard request.httpMethod == "GET", request.httpBody == nil, url.query?.hasPrefix("limit=100") == true else {
-                throw ClaudeFailure.catalogue
+                throw ClaudeFailure.noModels
             }
             let first = page && (loop || url.query?.contains("after_id=") == false)
             let ids = first ? ["claude-haiku-page1"] : catalogue
-            var data = ids.map { ["id":$0,"display_name":"Claude " + $0,"type":"model","lifecycle":"active"] }
+            var data = ids.map { ["id":$0,"display_name":"Claude " + $0,"type":"model","lifecycle":"active","line":String($0.split(separator:"-")[1])] }
+            data += extraModels
             data += [["id":"claude-sonnet-retired","type":"model","lifecycle":"retired"],["id":"other-model","type":"model"]]
             return (200,try JSONSerialization.data(withJSONObject:["data":data,"has_more":first,"last_id":"next"]))
         }
@@ -91,7 +93,7 @@ import WebKit
     static func checkKeychain() throws {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.statsdirect.viewer.scriptaitest.") == true,
               let executable = Bundle.main.executableURL else { throw ClaudeFailure.storage }
-        let claude = ClaudeKeychain(), copilot = CopilotKeychain(), registration = CopilotRegistration.preview
+        let claude = ClaudeKeychain(), copilot = CopilotKeychain(), registration = CopilotRegistration.organisation
         let initialClaude = try claude.load(), initialMicrosoft = try copilot.load(registration)
         guard initialClaude == nil, initialMicrosoft == nil else { throw ClaudeFailure.storage }
         defer {
@@ -126,7 +128,7 @@ import WebKit
     static func checkRestoredEntries() throws {
         guard Bundle.main.bundleIdentifier?.hasPrefix("com.statsdirect.viewer.scriptaitest.") == true,
               let saved = try ClaudeKeychain().load(), saved.key == Fixture.b, saved.model == "claude-haiku-older",
-              let microsoft = try CopilotKeychain().load(.preview), microsoft.user == "example", microsoft.refresh == "synthetic-refresh"
+              let microsoft = try CopilotKeychain().load(.organisation), microsoft.user == "example", microsoft.refresh == "synthetic-refresh"
         else { throw ClaudeFailure.storage }
     }
 
@@ -176,8 +178,8 @@ import WebKit
         try await fresh.verify()
         try check(fresh.recipient == a && fresh.selected?.id == "claude-haiku-older","restores same key and per-key model")
         service.loop = true
-        do { try await fresh.verify(Fixture.b); throw ClaudeFailure.incomplete }
-        catch ClaudeFailure.catalogue { try check(store.value?.key == Fixture.a && fresh.recipient == a,"invalid catalogue never replaces the working key") }
+        do { try await fresh.verify(Fixture.b); throw ClaudeFailure.changed }
+        catch ClaudeFailure.incomplete { try check(store.value?.key == Fixture.a && fresh.recipient == a,"invalid catalogue never replaces the working key") }
         service.loop = false; service.page = false
         service.status = 401
         do { try await fresh.verify(Fixture.b); throw ClaudeFailure.incomplete }
@@ -188,8 +190,22 @@ import WebKit
         service.status = 200
         service.catalogue = ["claude-haiku-current"]
         try await fresh.verify()
-        try check(fresh.recipient == nil && fresh.failure == .model,"withdrawn model cannot silently change cost")
+        try check(fresh.recipient == a && fresh.selected?.id == "claude-haiku-current" && store.value?.model == "claude-haiku-older" &&
+                  fresh.modelNotice == "Your previous Claude model is unavailable. The current choice is Claude claude-haiku-current.",
+                  "a withdrawn model is replaced for now, as on Windows, and the change is said")
         try fresh.choose("claude-haiku-current")
+        try check(fresh.modelNotice == nil && store.value?.model == "claude-haiku-current","choosing a model ends the notice")
+        let usual = service.catalogue
+        service.catalogue = ["claude-fable-5","claude-opus-5"]
+        service.extraModels = [["id":"claude-sonnet-4","display_name":"Claude Sonnet 4","type":"model","lifecycle":"deprecated","created_at":"2025-05-14T00:00:00Z"],
+                               ["id":"claude-haiku-4","display_name":"Claude Haiku 4","type":"model","created_at":"2025-10-01T00:00:00Z"],
+                               ["id":"claude-haiku-5","display_name":"Claude Haiku 5","type":"model","created_at":"2026-08-01T00:00:00Z"],
+                               ["id":"claude-unknown-1","display_name":"Claude Unknown","type":"model"]]
+        let ordered = make()
+        try await ordered.verify()
+        try check(ordered.models.map(\.id) == ["claude-haiku-5","claude-haiku-4","claude-opus-5","claude-fable-5","claude-sonnet-4"],
+                  "models in Windows' order: by family, the newest first, deprecated last, unknown families left out")
+        service.catalogue = usual; service.extraModels = []
         try await fresh.verify(Fixture.b)
         guard let b = fresh.recipient else { throw ClaudeFailure.changed }
         try check(a != b && fresh.selected?.id == "claude-haiku-current","different key, different recipient, Haiku fallback")
@@ -211,7 +227,7 @@ import WebKit
             catch let error as ClaudeFailure {
                 // A limit is named, so that the person knows to ask for less. The partial answer is never returned.
                 let limited = ["max_tokens","model_context_window_exceeded"].contains(reason)
-                try check(error == (limited ? .limit : .incomplete),"no R actions after \(reason), and the right reason")
+                try check(error == (limited ? .limit : reason == "refusal" ? .refused : .incomplete),"no R actions after \(reason), and the right reason")
             }
         }
         try check(service.requests.last?.timeoutInterval == 600 && service.requests.first(where:{ $0.httpMethod == "GET" })?.timeoutInterval == 60 &&
@@ -221,19 +237,19 @@ import WebKit
         do { _ = try await send(); throw ClaudeFailure.changed }
         catch ClaudeFailure.incomplete { try check(true,"tool block rejected") }
         service.blockType = "text"
-        for status in [429,529,500] {
+        for (status,reason) in [(400,ClaudeFailure.request),(402,.billing),(403,.permission),(404,.model),(413,.large),(429,.rate),(504,.timeout),(529,.busy),(500,.unavailable)] {
             service.status = status
             let start = service.requests.count
             do { _ = try await send(); throw ClaudeFailure.changed }
             catch let error as ClaudeFailure {
-                try check(service.requests.count == start + 1 && !error.localizedDescription.contains("PRIVATE_CLAUDE_DETAIL") &&
+                try check(error == reason && fresh.recipient == b && service.requests.count == start + 1 && !error.localizedDescription.contains("PRIVATE_CLAUDE_DETAIL") &&
                           !error.localizedDescription.contains(Fixture.a),"HTTP \(status) no retry or raw server message")
             }
         }
         service.status = 200
         service.hook = { allowed = false }
         do { _ = try await send(); throw ClaudeFailure.changed }
-        catch let error as AIRecipientChanged { try check(error.sent && deliveries == 11,"policy change discards late response, retains dispatch count") }
+        catch let error as AIRecipientChanged { try check(error.sent && deliveries == 17,"policy change discards late response, retains dispatch count") }
         allowed = true
         try await fresh.verify()
         try check(fresh.recipient == b && store.value != nil,"restored before simulating removal at dispatch")
@@ -649,11 +665,9 @@ import WebKit
         try check(options.providerPopup.titleOfSelectedItem == label && !options.providerPopup.isEnabled &&
                   v.aiService.recipient != nil && copilot.chats.isEmpty,"Claude-only policy cannot contact either other provider")
         options.secondary.performClick(nil)
-        try await wait("remove key confirmation") { options.window.attachedSheet != nil }
-        guard let sheet = options.window.attachedSheet, let button = views(sheet.contentView!).compactMap({ $0 as? NSButton }).first(where:{$0.title=="Remove key"}) else { throw ClaudeFailure.changed }
-        button.performClick(nil)
-        try await wait("remove key") { store.value == nil && options.window.attachedSheet == nil }
-        try check(v.aiService.recipient == nil && options.primary.title == "Set up Claude…","removed key cannot send")
+        try await wait("remove key") { store.value == nil }
+        try check(v.aiService.recipient == nil && options.primary.title == "Set up Claude…" && options.secondary.isHidden &&
+                  options.status.stringValue == "No API key" && options.message.stringValue == "Claude API key removed from this computer.","removed key cannot send")
         options.window.performClose(nil)
     }
 }

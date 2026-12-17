@@ -46,6 +46,7 @@ private final class NoProviderRedirects: NSObject, URLSessionTaskDelegate {
             return try await withCheckedThrowingContinuation { continuation in
                 let task = session.dataTask(with:request) { data, response, error in
                     if (error as? URLError)?.code == .cancelled { continuation.resume(throwing:CancellationError()); return }
+                    if (error as? URLError)?.code == .timedOut { continuation.resume(throwing:CopilotFailure.timeout); return }
                     guard error == nil, let data, let http = response as? HTTPURLResponse, http.url == url else {
                         continuation.resume(throwing:CopilotFailure.connection); return
                     }

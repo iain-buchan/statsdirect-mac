@@ -6,18 +6,20 @@ import Darwin
 /// Only the public-client authorisation code returns to localhost. Tokens come
 /// directly from the tenant's HTTPS token endpoint. No web view sees either.
 enum CopilotFailure: Error, LocalizedError, Equatable {
-    case connection, expired, denied, busy, invalidReply, invalidAccount, signIn, storage, size, selection, changed
+    case connection, timeout, unavailable, expired, denied, busy, invalidReply, invalidAccount, signIn, storage, size, selection, changed
     var errorDescription: String? {
         switch self {
-        case .connection: return "Microsoft Copilot could not be reached. Check your connection and try again."
-        case .expired: return "Your Microsoft sign-in has expired. Sign in again."
-        case .denied: return "Microsoft Copilot access was refused. Ask IT to check the work account, licence and Work IQ consent."
+        case .connection: return "Could not reach Microsoft Copilot. Check your connection and try again."
+        case .timeout: return "Microsoft Copilot took too long to respond. Try again later."
+        case .unavailable: return "Microsoft Copilot could not complete this request. Try again later."
+        case .expired: return "Sign in to Microsoft Copilot again in AI Options."
+        case .denied: return "Microsoft Copilot denied access. Ask your administrator to check Work IQ access for this account."
         case .busy: return "Microsoft Copilot is busy. Try again later."
-        case .invalidReply: return "Microsoft Copilot did not return a usable answer. Try again."
+        case .invalidReply: return "Microsoft Copilot did not return a usable reply."
         case .invalidAccount: return "The sign-in does not match the configured Microsoft organisation or account. Sign in again."
         case .signIn: return "Microsoft sign-in did not finish. Choose Sign in to try again."
         case .storage: return "StatsDirect could not access the Microsoft sign-in in your Mac keychain. Check Keychain Access and try again."
-        case .size: return "The context is too large for Microsoft Copilot. Select a smaller range or reduce the material you share."
+        case .size: return "The question and its context are too long for Microsoft Copilot."
         case .selection: return "For Microsoft Copilot, select one visible rectangle of data, up to 32 columns and 4,000 cells. Exclude hidden or filtered data."
         case .changed: return "The selection, document or permission changed. Check what you want to share and send again."
         }

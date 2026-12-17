@@ -629,7 +629,8 @@ final class WorksheetAIPlotLabel: NSTextField {
     private let accountItem = NSMenuItem(title: "AI Options…", action: nil, keyEquivalent: "")
     let sharingButton = WorksheetAIWrappingButton(title: "Workbook not shared", target: nil, action: nil)
     private let sharingPanel = NSStackView()
-    private let sharingWarning = NSTextField(wrappingLabelWithString: "Remove names, IDs and anything else that could identify someone before sharing.")
+    private static let sharingWarningText = "Remove names, IDs and anything else that could identify someone before sharing."
+    private let sharingWarning = NSTextField(wrappingLabelWithString: WorksheetAIPane.sharingWarningText)
     private let conversationHint = NSTextField(wrappingLabelWithString: "")
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let methods = NSStackView()
@@ -1515,7 +1516,11 @@ final class WorksheetAIPlotLabel: NSTextField {
             : "Your question and recent chat are sent. Workbook data stays on this Mac."
         let sharesPublicExample = !disabled && scope == .workbook && workbook?.isDistributedExample == true
         let confirmationNeeded = chat?.share == true && chat?.confirmed != true
-        sharingWarning.isHidden = !confirmationNeeded
+        // Without StatsDirect's tools the selected range goes with Send. Say so before consent, and whenever sharing is
+        // reviewed, the unchanged public Example included, as on Windows.
+        let snapshotWords = AIConnectionText.snapshotSharing(tutor.provider)
+        sharingWarning.stringValue = Self.sharingWarningText + snapshotWords
+        sharingWarning.isHidden = !confirmationNeeded && (snapshotWords.isEmpty || chat?.share != true && !sharesPublicExample)
         if disabled { sharingButton.title = "Sharing unavailable" }
         else if sharesPublicExample { sharingButton.title = Self.publicExampleSharingTitle }
         else if confirmationNeeded { sharingButton.title = "Confirm workbook sharing" }

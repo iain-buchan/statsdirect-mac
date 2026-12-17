@@ -1,26 +1,36 @@
 import Foundation
 
 enum ClaudeFailure: Error, LocalizedError, Equatable {
-    case key, notDeveloperKey, shortenedKey, extraText, privateKey, denied, billing, storage, busy, connection, large, catalogue, model, limit, incomplete, changed
+    case key, notDeveloperKey, shortenedKey, extraText, privateKey, denied, savedKeyDenied, permission, billing, request, storage, checking, rate, busy,
+         timeout, connection, unavailable, large, noModels, model, limit, refused, incomplete, changed
+    private static let balance = "Check the Claude API credit balance and spending limit in the Claude Console."
     var errorDescription: String? {
         switch self {
-        case .privateKey: return "Remove the API key from the question or shared material before sending."
+        case .privateKey: return "Remove the Claude API key from the question or shared material."
         // What is wrong with a pasted key, in Windows' words (ClaudeClient.ValidateKey).
         case .key: return "Paste the full key beginning with sk-ant- from Claude Console. A key name or ID cannot be used."
         case .notDeveloperKey: return "Use a workspace developer API key, not an admin, compliance or sign-in key."
         case .shortenedKey: return "That looks like a hidden or shortened key. Create a new key and copy it in full when it first appears."
         case .extraText: return "Copy just the Claude API key in one line, without spaces or additional text."
-        case .denied: return "Claude did not accept this API key or its permissions. Check the key and workspace in Claude Console."
-        case .billing: return "Check your API credits and billing in Claude Console."
+        case .denied: return "Claude did not accept the API key. Check the key in AI Options."
+        case .savedKeyDenied: return "Claude did not accept the saved API key. Change it in AI Options."
+        case .permission: return "This API key does not have permission to use Claude or the selected model. Check workspace access in the Claude Console."
+        case .billing: return Self.balance
+        case .request: return "Claude could not accept the request. Check the model and size of the question. " + Self.balance
         case .storage: return "StatsDirect could not access the Claude key in your Mac keychain. Check Keychain Access and try again."
-        case .busy: return "Claude is busy or the workspace has reached a limit. Try again later."
+        case .checking: return "Wait for the current Claude key check to finish."
+        case .rate: return "Claude reached a rate or usage limit. Try again later or check the spending limit in the Claude Console."
+        case .busy: return "Claude is busy. Try again later."
+        case .timeout: return "Claude took too long to respond. Try again later."
         case .connection: return "Could not reach Claude. Check your connection and try again."
-        case .large: return "There is too much to send to Claude. Reduce the material you share."
-        case .catalogue: return "Claude did not return a complete list of available text models. Check workspace access and try again."
-        case .model: return "The saved Claude model is unavailable. Choose a model in AI Options before sending again."
+        case .unavailable: return "Claude could not complete the request. Try again later."
+        case .large: return "The question and its context are too long for Claude. Share less material."
+        case .noModels: return "No supported Claude text models are available for this API key."
+        case .model: return "This Claude model is unavailable. Choose another model in AI Options."
         case .limit: return "Claude reached its response limit. Ask for a shorter answer or share less material."
-        case .incomplete: return "Claude did not return a complete text reply. Ask a shorter question or try again."
-        case .changed: return "Your Claude connection changed. Check AI Options and send your question again."
+        case .refused: return "Claude declined this request."
+        case .incomplete: return "Claude did not return a usable response."
+        case .changed: return "The saved Claude key changed in another window. Check AI Options and try again."
         }
     }
 }
@@ -57,6 +67,8 @@ struct ClaudeCredential: Codable, Equatable {
     static let maxTokens = 16_000
     /// Seconds. A list of models is quick; a long answer may need minutes. Stop still ends it at once.
     static let modelListWait: TimeInterval = 60, answerWait: TimeInterval = 600
+    /// The families offered, in the order of choice for a new key.
+    static let families = ["sonnet","haiku","opus","fable","mythos"]
     private let store: ClaudeCredentials
     private let http: AIProviderHTTP
     private let permitted: () -> Bool
@@ -75,7 +87,13 @@ struct ClaudeCredential: Codable, Equatable {
     var changed: () -> Void = {}
     var isChecking: Bool { verification != nil }
     var isBusy: Bool { verification != nil || operation != nil }
-    var selected: Model? { models.first { $0.id == active?.model } }
+    /// The saved model, or the first in the list when the service no longer offers it. The saved choice is kept, and
+    /// modelNotice says what is in use until the person chooses.
+    var selected: Model? { active.flatMap { saved in models.first { $0.id == saved.model } ?? models.first } }
+    var modelNotice: String? {
+        guard let active, let selected, selected.id != active.model else { return nil }
+        return "Your previous Claude model is unavailable. The current choice is \(selected.title)."
+    }
     var recipient: String? {
         guard permitted(), !isChecking, let active, selected != nil else { return nil }
         // The HMAC secret is local. No key fragment or account identifier goes
@@ -93,8 +111,8 @@ struct ClaudeCredential: Codable, Equatable {
         if !permitted() { state = .disabled }
         else if checking || isChecking { state = .restoring }
         else if recipient != nil { state = .connected }
-        else if failure == .connection || failure == .busy { state = .offline }
-        else { state = .setup }
+        else if failure == .connection || failure == .timeout { state = .offline }
+        else { state = .signedOut }
         return .init(provider:.claude,state:state,account:nil,workspace:nil,recipient:state == .connected ? recipient : nil)
     }
     /// The key in what someone pasted, or what is wrong with it. Only the shape is checked here: the model list then
@@ -139,23 +157,28 @@ struct ClaudeCredential: Codable, Equatable {
         // statuses, never propagate the raw server or URLSession error.
         switch response.0 {
         case 200: break
-        case 401,403: throw ClaudeFailure.denied
-        case 402: throw ClaudeFailure.billing
-        case 413: throw ClaudeFailure.large
-        case 429,529: throw ClaudeFailure.busy
-        case 400:
-            if let result = try? JSONSerialization.jsonObject(with:response.1) as? [String:Any],
-               let error = result["error"] as? [String:Any],
-               (error["message"] as? String)?.localizedCaseInsensitiveContains("credit balance") == true { throw ClaudeFailure.billing }
-            throw ClaudeFailure.incomplete
-        default: throw ClaudeFailure.connection
+        default:
+            let error = (try? JSONSerialization.jsonObject(with:response.1) as? [String:Any])?["error"] as? [String:Any]
+            let type = error?["type"] as? String, code = (error?["details"] as? [String:Any])?["error_code"] as? String
+            if response.0 == 401 || type == "authentication_error" { throw ClaudeFailure.denied }
+            if response.0 == 402 || type == "billing_error" || code == "enforced_spend_limit_reached" { throw ClaudeFailure.billing }
+            switch response.0 {
+            case 400: throw ClaudeFailure.request
+            case 403: throw ClaudeFailure.permission
+            case 404: throw ClaudeFailure.model
+            case 413: throw ClaudeFailure.large
+            case 429: throw ClaudeFailure.rate
+            case 504: throw ClaudeFailure.timeout
+            case 529: throw ClaudeFailure.busy
+            default: throw ClaudeFailure.unavailable
+            }
         }
         guard let result = try? JSONSerialization.jsonObject(with:response.1) as? [String:Any] else { throw ClaudeFailure.incomplete }
         return result
     }
     private func catalogue(for key: String, version: UUID, replacing saved: ClaudeCredential?) async throws -> [Model] {
-        var result = [Model](), cursor = "", visited = Set<String>()
-        for _ in 0..<10 {
+        var result = [(model:Model,priority:Int,released:String)](), cursor = "", visited = Set<String>()
+        for _ in 0..<20 {
             try check(version)
             guard try store.load() == saved else { throw ClaudeFailure.changed }
             let query = cursor.isEmpty ? "" : "&after_id=" + cursor
@@ -166,37 +189,43 @@ struct ClaudeCredential: Codable, Equatable {
             // even an unsuccessful request is in flight.
             guard try store.load() == saved else { throw ClaudeFailure.changed }
             let page = try object(response)
-            guard let data = page["data"] as? [[String:Any]], let more = page["has_more"] as? Bool else { throw ClaudeFailure.catalogue }
+            guard let data = page["data"] as? [[String:Any]], let more = page["has_more"] as? Bool else { throw ClaudeFailure.incomplete }
             for value in data {
                 guard value["type"] as? String == "model", let id = value["id"] as? String,
                       id.range(of:#"^claude-[a-z0-9._-]{2,120}\z"#,options:.regularExpression) != nil,
-                      value["lifecycle"] == nil || value["lifecycle"] as? String == "active",
-                      !result.contains(where:{ $0.id == id }) else { continue }
-                let name = value["display_name"] as? String ?? ""
-                let title = name.hasPrefix("Claude ") && name.count <= 80 && !name.contains(key) &&
-                    name.rangeOfCharacter(from:.controlCharacters) == nil ? name : id
-                result.append(Model(id:id,title:title))
+                      !id.contains(key), !result.contains(where:{ $0.model.id == id }) else { continue }
+                let lifecycle = value["lifecycle"] as? String ?? "active"
+                guard ["active","deprecated"].contains(lifecycle) else { continue }
+                let title = AIConnectionText.line(value["display_name"] as? String) ?? id
+                guard !title.contains(key) else { continue }
+                // The advertised family. Older catalogues can describe it only in the display name.
+                let family = value["line"] as? String ?? title.lowercased().split(separator:" ").map(String.init).first { Self.families.contains($0) }
+                guard let family, let place = Self.families.firstIndex(of:family) else { continue }
+                result.append((Model(id:id,title:title),place + (lifecycle == "deprecated" ? Self.families.count : 0),value["created_at"] as? String ?? ""))
             }
             if !more {
-                guard !result.isEmpty else { throw ClaudeFailure.catalogue }
-                return result
+                guard !result.isEmpty else { throw ClaudeFailure.noModels }
+                // In order of family, the newest of each first. The times are ISO 8601 in UTC, so their text sorts by date.
+                return result.enumerated().sorted {
+                    ($0.element.priority,$1.element.released,$0.offset) < ($1.element.priority,$0.element.released,$1.offset)
+                }.map(\.element.model)
             }
             guard let next = page["last_id"] as? String, next.range(of:#"^[a-zA-Z0-9._-]{1,160}\z"#,options:.regularExpression) != nil,
-                  visited.insert(next).inserted else { throw ClaudeFailure.catalogue }
+                  visited.insert(next).inserted else { throw ClaudeFailure.incomplete }
             cursor = next
         }
-        throw ClaudeFailure.catalogue
+        throw ClaudeFailure.incomplete
     }
     /// Only a GET of the model catalogue may be made during setup. Keep the
     /// last working key if the replacement fails or the sheet is cancelled.
     func verify(_ key: String? = nil) async throws {
         guard permitted(), !secret.isEmpty else { throw ClaudeFailure.changed }
         if let verification {
-            guard key == nil else { throw ClaudeFailure.busy }
+            guard key == nil else { throw ClaudeFailure.checking }
             return try await verification.value
         }
         guard operation == nil else {
-            if key != nil { throw ClaudeFailure.busy }
+            if key != nil { throw ClaudeFailure.checking }
             return
         }
         let version = revision
@@ -227,17 +256,14 @@ struct ClaudeCredential: Codable, Equatable {
             if let saved, saved.key == value {
                 choice = saved
             } else {
-                // The service lists newest first. Do not silently replace a
-                // previously saved model if its availability changes.
-                let model = offered.first { $0.id.contains("sonnet") } ?? offered.first { $0.id.contains("haiku") } ?? offered[0]
-                choice = ClaudeCredential(key:value,model:model.id)
+                choice = ClaudeCredential(key:value,model:offered[0].id)
                 try self.store.store(choice,replacing:saved?.revision)
             }
             self.hasKey = true
             self.observedVersion = choice.revision
             self.active = choice
             self.models = offered
-            self.failure = self.selected == nil ? .model : nil
+            self.failure = nil
         }
         verification = task
         changed()
@@ -245,7 +271,7 @@ struct ClaudeCredential: Codable, Equatable {
         do { try await task.value; try check(version) }
         catch {
             guard version == revision else { throw ClaudeFailure.changed }
-            var reason = error as? ClaudeFailure ?? .connection
+            var reason = Self.reason(error)
             do {
                 let latest = try store.load()
                 hasKey = latest != nil
@@ -257,6 +283,9 @@ struct ClaudeCredential: Codable, Equatable {
             }
             throw reason
         }
+    }
+    private static func reason(_ error: Error) -> ClaudeFailure {
+        error as? ClaudeFailure ?? ((error as? CopilotFailure) == .timeout ? .timeout : .connection)
     }
     private func invalidateCredential() {
         let latest = try? store.load()
@@ -304,17 +333,17 @@ struct ClaudeCredential: Codable, Equatable {
         changed()
     }
     func ask(expected: String, context: ApprovedAIContext, prompt: (instructions:String,json:String)) async throws -> ChatGPTTutor.Reply {
-        guard !isBusy else { throw ClaudeFailure.busy }
+        guard !isBusy else { throw ClaudeFailure.checking }
         let version = revision
         dispatched = false
         let task = Task { @MainActor in
             try self.check(version)
-            guard let active = self.active, self.recipient == expected else { throw ClaudeFailure.changed }
+            guard let active = self.active, let model = self.selected, self.recipient == expected else { throw ClaudeFailure.changed }
             guard !prompt.json.contains(active.key), !prompt.instructions.contains(active.key) else {
                 throw ClaudeFailure.privateKey
             }
             let payload = try JSONSerialization.data(withJSONObject:[
-                "model":active.model,"max_tokens":Self.maxTokens,
+                "model":model.id,"max_tokens":Self.maxTokens,
                 "system":prompt.instructions + "\nUse the user JSON as reference and answer currentQuestion.",
                 "messages":[["role":"user","content":prompt.json]]
             ])
@@ -331,8 +360,9 @@ struct ClaudeCredential: Codable, Equatable {
             let reply = try self.object(response)
             // Part of an answer is never shown as a whole one, nor offered as R code to run.
             if ["max_tokens","model_context_window_exceeded"].contains(reply["stop_reason"] as? String) { throw ClaudeFailure.limit }
+            if reply["stop_reason"] as? String == "refusal" { throw ClaudeFailure.refused }
             guard reply["type"] as? String == "message", reply["role"] as? String == "assistant",
-                  reply["stop_reason"] as? String == "end_turn",
+                  ["end_turn","stop_sequence"].contains(reply["stop_reason"] as? String),
                   let blocks = reply["content"] as? [[String:Any]], !blocks.isEmpty else { throw ClaudeFailure.incomplete }
             var texts = [String]()
             for block in blocks {
@@ -363,8 +393,8 @@ struct ClaudeCredential: Codable, Equatable {
             }
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
             if let reason = error as? AIDataFailure { throw reason }
-            let reason = error as? ClaudeFailure ?? .connection
-            if reason == .denied { active = nil; models = []; failure = .denied }
+            let reason = Self.reason(error)
+            if reason == .denied { active = nil; models = []; failure = .savedKeyDenied }
             throw reason
         }
     }

@@ -27236,11 +27236,11 @@ Teaching rationale: ${item.explanation}` : "";
     disabled: () => "AI restricted by policy"
   };
   var help = {
-    signedOut: (_, settings2) => settings2.providerManaged ? settings2.provider.id === "microsoftcopilot" ? "Sign in with your Microsoft 365 work or school account. Your draft is kept." : "Sign in to use AI. Your draft is kept." : "Choose an AI provider and sign in. Your draft is kept.",
-    setup: (p) => p === "Claude" ? "Set up a Claude API key in AI Options. Your draft is kept." : `StatsDirect needs to install the ${p} component before it can check your saved sign-in. Your draft is kept.`,
-    restoring: (p) => p === "Claude" ? "Checking your Claude API key. Your draft is kept." : `Checking your saved ${p} sign-in. Your draft is kept.`,
+    signedOut: (_, settings2) => settings2.provider?.id === "claude" ? "Set up your Claude API key in AI Options. Your draft is kept." : settings2.provider?.id === "microsoftcopilot" ? "Sign in with your Microsoft 365 work or school account. Your draft is kept." : settings2.providerManaged ? "Sign in to use AI. Your draft is kept." : "Choose an AI provider and sign in. Your draft is kept.",
+    setup: (p) => p === "Claude" ? "Set up your Claude API key in AI Options. Your draft is kept." : `StatsDirect needs to install the ${p} component before it can check your saved sign-in. Your draft is kept.`,
+    restoring: (p) => p === "Claude" ? "Checking your saved Claude API key. Your draft is kept." : `Checking your saved ${p} sign-in. Your draft is kept.`,
     signingIn: (p) => `Finish signing in to ${p} in your browser. Your draft is kept and is not sent.`,
-    offline: (p) => p === "Claude" ? "The Claude API key could not be checked. Choose Retry." : `StatsDirect could not reach ${p} to check your sign-in. Your draft is kept. Choose Retry.`,
+    offline: (p) => p === "Claude" ? "StatsDirect could not reach Claude to check your API key. Your draft is kept. Choose Retry." : `StatsDirect could not reach ${p} to check your sign-in. Your draft is kept. Choose Retry.`,
     disabled: () => "Online AI is disabled by your organisation. Local analysis, R, lessons and help remain available."
   };
   var words = (table, settings2) => (table[settings2.state] ?? table.signedOut)(providerName(settings2), settings2);
@@ -34087,7 +34087,7 @@ ${pack ? `<p><strong>${esc2(pack.title)}</strong></p><p class="small">${[
       [pack.documents.length, "document or page", "documents or pages"]
     ].filter(([count]) => count > 0).map(([count, singular, plural]) => count === 1 ? `1 ${singular}` : `${count} ${plural}`).join(" \xB7 ")}</p>` : "<p>Import lessons, practice questions or notes from your trainer.</p>"}
 <div class="actions"><button id="importCourse">${pack ? "Replace course pack\u2026" : "Import course pack\u2026"}</button><button id="exampleCourse" class="link-button">Try example course</button></div>
-<p class="small">Course packs add their own lessons and questions alongside StatsDirect\u2019s built-in ones. PDF, Markdown and text files supply notes. The tutor can send relevant extracts to your AI provider with your question. Import only material you have permission to share.</p>
+<p class="small">Course packs add their own lessons and questions alongside StatsDirect\u2019s built-in ones. PDF, Markdown and text files supply notes. The tutor can send relevant extracts to your selected AI provider with your question. Import only material you have permission to share.</p>
 ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map((d) => `<li>${esc2(d.title)}</li>`).join("")}</ul></details>` : ""}</div>
 <details class="option-details"><summary>Provider details and assessment conditions</summary>
 <div class="form-row"><div><label for="providerName">Provider or university</label><input id="providerName" maxlength="200" value="${esc2(t.providerName)}"></div><div><label for="courseVersion">Course version</label><input id="courseVersion" maxlength="80" value="${esc2(t.courseVersion)}"></div></div>
@@ -34425,7 +34425,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   function connect() {
     if (settings.state === "restoring") return;
     if (native) post({ action: "aiOptions", ...settings.state === "offline" ? { retry: true } : {} });
-    else notice(`Choose AI Options in ${words2().application} to sign in through your browser. No API key is needed.`);
+    else notice(`Choose AI Options in ${words2().application} to connect to your AI provider.`);
   }
   function openActivity(action) {
     if (independent()) return;
@@ -34888,7 +34888,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     } catch (error) {
       window.statsDirectLearn.loadError(error.message);
     }
-    notice(`Browser preview. Use ${words2().app} to sign in with your AI provider, analyses, R sessions and email drafts.`);
+    notice(`Browser preview. Use ${words2().app} to connect to your AI provider, run analyses and R sessions, and draft emails.`);
   }
 })();
 /*! Bundled license information:

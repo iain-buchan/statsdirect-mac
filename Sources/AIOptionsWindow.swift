@@ -45,8 +45,28 @@ import Cocoa
     /// The three paragraphs agreed with Windows on 12 December 2026, word for word and in Windows' order. Keyboard focus on Send shows
     /// its words in a note (AIFocusNoteButton), so the sentence on hover and keyboard focus holds on the Mac too.
     static let accountUse = "Sign in with your own account in your browser. No API key is needed. StatsDirect AI uses the Codex allowance on your ChatGPT plan, including Free. Usage limits and workspace settings still apply. Lessons, practice, local analysis, R and help are available without signing in."
-    static let sharing = "Signing in shares none of your work. To see which provider and account will receive your question, hover over Send or move keyboard focus to it. Send shares your question and usually recent messages from the same conversation. Learning also includes relevant learning options and course excerpts. You choose and confirm which documents to share. Worksheet AI automatically shares the unchanged public Example workbook, but asks before it first reads a report. After you switch providers or accounts, confirm sharing again. Leave out information that could identify anyone."
+    static let sharing = "Signing in shares none of your StatsDirect work. To see which provider and account will receive your question, hover over Send or move keyboard focus to it. Send shares your question and usually recent messages from the same conversation. Learning also includes relevant learning options and course excerpts. You choose and confirm which documents to share. Worksheet AI automatically shares the unchanged public Example workbook, but asks before it first reads a report. After you switch providers or accounts, confirm sharing again. Leave out information that could identify anyone."
     static let switching = "Your conversations and learning record stay on this computer when you switch provider or account or sign out. They are not sent to another account."
+
+    /// For Claude and Copilot, which have none of StatsDirect's tools: the same words as Windows (frmAIOptions).
+    static let claudeUse = "Claude uses a workspace API key. Anthropic bills API usage separately from Claude chat. Check credits and spending limits in Claude Console."
+    static let documentSharing = "Send includes your question and recent chat. Learning can add course material. You choose which documents to share. Workbook sharing includes selected cells and headings. Leave out identifying information."
+    static let documentPrivacy = "Worksheet AI shares the unchanged public Example workbook automatically and asks before reading a report. Switching account or provider clears sharing permissions and keeps previous messages local."
+    private static func notes(_ provider: AIProvider) -> [String] {
+        switch provider {
+        case .claude: return [claudeUse, documentSharing, documentPrivacy]
+        case .copilot: return [AIConnectionText.copilotContext, documentSharing, documentPrivacy]
+        default: return [accountUse, sharing, switching]
+        }
+    }
+    private func list(_ providers: [AIProvider]) {
+        guard providerPopup.itemArray.compactMap({ $0.representedObject as? String }) != providers.map(\.id) else { return }
+        providerPopup.removeAllItems()
+        for provider in providers {
+            providerPopup.addItem(withTitle: provider.optionTitle)
+            providerPopup.lastItem?.representedObject = provider.id
+        }
+    }
 
     init(viewer: Viewer) {
         self.viewer = viewer
@@ -71,10 +91,7 @@ import Cocoa
         headingRow.spacing = 8
         let providerLabel = NSTextField(labelWithString: "AI provider:")
         providerLabel.identifier = NSUserInterfaceItemIdentifier("ai-options-provider-label")
-        for provider in AIProvider.available {
-            providerPopup.addItem(withTitle: provider.optionTitle)
-            providerPopup.lastItem?.representedObject = provider.id
-        }
+        list(viewer.aiService.policy.offered)
         providerPopup.identifier = NSUserInterfaceItemIdentifier("ai-options-provider")
         providerPopup.target = self; providerPopup.action = #selector(providerChanged)
         providerPopup.toolTip = "The provider StatsDirect uses for AI Assist, Script AI, Report AI and Learning, now and when it next opens."
@@ -190,7 +207,7 @@ import Cocoa
         if !window.isVisible, !checkingOnOpen, reads?.pending != true {
             reads = nil
             // Set the state before the first draw. An opening never downloads a component or opens a browser.
-            if !TutorPolicy.disabled, !viewer.openingTutorConnection, tutor.loginID == nil,
+            if !TutorPolicy.disabled, !tutor.policy.needsChoice, !viewer.openingTutorConnection, tutor.loginID == nil,
                !tutor.isCheckingAccount, tutor.runtime?.isInstalled != false {
                 checkingOnOpen = true
                 Task { @MainActor [weak self] in
@@ -206,6 +223,7 @@ import Cocoa
         if !window.isVisible { window.center() }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if tutor.policy.needsChoice { window.makeFirstResponder(providerPopup) }
     }
 
     func refresh() {
@@ -216,17 +234,11 @@ import Cocoa
         let provider = snapshot.provider
         let policy = tutor.policy
         if window.attachedSheet != nil { claudeSetup.closeIfChanged(tutor.claude) }
-        if let index = providerPopup.itemArray.firstIndex(where: { $0.representedObject as? String == provider.id }) {
-            providerPopup.selectItem(at: index)
-        }
+        list(policy.offered)
+        providerPopup.selectItem(at: policy.needsChoice ? -1 : providerPopup.itemArray.firstIndex { $0.representedObject as? String == provider.id } ?? -1)
         providerPopup.isEnabled = !policy.locked && !policy.blocked && !viewer.openingTutorConnection
         providerPopup.setAccessibilityHelp(policy.explanation.isEmpty ? providerPopup.toolTip : policy.explanation)
-        paragraphs.first?.stringValue = provider == .copilot
-            ? "Use your Microsoft 365 work or school account. Copilot can use Microsoft 365 content you have access to. StatsDirect turns off web search for each question. Copilot receives approved snapshots, including one explicitly selected range, and cannot call StatsDirect tools."
-            : Self.accountUse
-        if provider == .claude {
-            paragraphs.first?.stringValue = ClaudeSetup.billing + " Use an API key for one approved workspace. Only approved snapshots are available to Claude. It cannot call StatsDirect tools."
-        }
+        for (paragraph, text) in zip(paragraphs, Self.notes(provider)) { paragraph.stringValue = text }
         detail.stringValue = ""
         primary.isHidden = false; secondary.isHidden = true
         primary.isEnabled = true; secondary.isEnabled = true
@@ -280,38 +292,28 @@ import Cocoa
             secondary.toolTip = "Signs out of \(provider.name) on this computer. Conversations and learning records stay here."
         }
         if let claude = tutor.claude, state != .disabled {
-            primary.title = claude.hasKey ? "Change API key…" : "Set up Claude…"
-            primary.toolTip = "Show how to create and verify a Claude workspace key."
-            primary.isHidden = false
+            primary.title = state == .offline ? AIConnectionText.retry : claude.hasKey ? "Change API key…" : "Set up Claude…"
+            primary.toolTip = AIConnectionText.controlHelp(snapshot)
+            primary.isHidden = state == .restoring
             primary.isEnabled = !claude.isBusy
-            secondary.isHidden = !claude.hasKey && state != .offline
+            secondary.isHidden = !claude.hasKey || state == .restoring
             secondary.title = "Remove key"
-            secondary.toolTip = "Remove the Claude API key from this Mac’s keychain."
+            secondary.toolTip = "Forget this key in StatsDirect. To revoke it, use Claude Console."
             secondary.isEnabled = !claude.isChecking
-            switch state {
-            case .connected:
-                status.stringValue = "Key verified"
-                detail.stringValue = "Connected to Claude using the saved API key."
-            case .restoring:
-                status.stringValue = "Checking Claude API key…"
-                detail.stringValue = ""
-            case .offline:
-                status.stringValue = "Unable to connect"
-                detail.stringValue = claude.failure?.localizedDescription ?? ClaudeFailure.connection.localizedDescription
-                primary.title = "Retry"
-                primary.toolTip = "Check the saved Claude API key again."
-                secondary.title = "Change API key…"
-                secondary.toolTip = "Set up a different Claude API key."
-            default:
-                status.stringValue = claude.hasKey ? "Check Claude API key" : "API key needed"
-                detail.stringValue = claude.failure?.localizedDescription ?? "Use a developer key from Claude Console. No subscription sign-in is required."
-            }
+            if state == .connected { status.stringValue = "Key verified" }
+            if state == .signedOut { status.stringValue = claude.hasKey ? "Key not verified" : "No API key" }
+            // Why, when a check failed, below what to do about it.
+            detail.stringValue = [AIConnectionText.controlHelp(snapshot), state == .connected || state == .restoring ? nil : claude.failure?.localizedDescription]
+                .compactMap { $0 }.joined(separator: "\n")
+        }
+        if policy.needsChoice {
+            detail.stringValue = AIProviderPolicy.copilotNotSetUp + " Choose a provider above."
+            primary.isHidden = true
         }
         if state != .disabled {
             var lines = [policy.explanation]
             if provider == .copilot {
-                if state == .signedOut { detail.stringValue = "Sign in with your Microsoft 365 work or school account. Your draft is kept." }
-                if policy.registration == .preview { lines.append("StatsDirect Ltd preview. Only accounts in this tenant can sign in.") }
+                if state == .signedOut { detail.stringValue = AIConnectionText.controlHelp(snapshot) }
                 if state == .signedOut || state == .offline, let error = tutor.connectionError { lines.append(error) }
             }
             lines.append(detail.stringValue)
@@ -333,6 +335,8 @@ import Cocoa
                 modelPopup.menu?.addItem(item)
             }
             modelPopup.selectItem(at:claude.models.firstIndex(where:{ $0.id == claude.selected?.id }) ?? -1)
+            modelNote.stringValue = claude.modelNotice ?? ""
+            modelNote.isHidden = modelNote.stringValue.isEmpty
         }
         var activity = [String]()
         if state == .restoring { activity.append(status.stringValue) }
@@ -341,7 +345,7 @@ import Cocoa
         showProgress(activity.joined(separator: " "))
         detail.isHidden = detail.stringValue.isEmpty
         message.isHidden = message.stringValue.isEmpty
-        for paragraph in paragraphs { paragraph.isHidden = snapshot.state == .disabled }
+        for paragraph in paragraphs { paragraph.isHidden = snapshot.state == .disabled || policy.needsChoice }
         done.title = snapshot.state == .disabled ? "Close" : "Done"
         status.setAccessibilityValue(status.stringValue)
         for button in [primary, secondary] {
@@ -484,7 +488,7 @@ import Cocoa
 
     @objc private func providerChanged() {
         guard let id = providerPopup.selectedItem?.representedObject as? String, let provider = AIProvider.named(id) else { return }
-        guard !tutor.policy.locked, !tutor.policy.blocked, !viewer.openingTutorConnection, provider != tutor.provider else {
+        guard !tutor.policy.locked, !tutor.policy.blocked, !viewer.openingTutorConnection, provider != tutor.provider || tutor.policy.needsChoice else {
             refresh()
             return
         }
@@ -519,25 +523,9 @@ import Cocoa
     @objc private func secondaryAction() {
         message.stringValue = ""
         if tutor.provider == .claude, let client = tutor.claude {
-            if tutor.snapshot().state == .offline { claudeSetup.present(for:client) }
-            else {
-                let alert = NSAlert()
-                let expected = client.observedVersion
-                alert.messageText = "Remove the Claude API key from this Mac?"
-                alert.informativeText = "The key stays active in Claude Console. You will need to enter a key to use Claude here again."
-                alert.addButton(withTitle:"Remove key")
-                alert.addButton(withTitle:"Cancel")
-                alert.beginSheetModal(for:window) { [weak self] result in
-                    guard let self, result == .alertFirstButtonReturn, self.tutor.claude === client else { return }
-                    guard client.observedVersion == expected else {
-                        self.message.stringValue = ClaudeFailure.changed.localizedDescription
-                        self.refresh()
-                        return
-                    }
-                    do { try client.remove() } catch { self.message.stringValue = error.localizedDescription }
-                    self.refresh()
-                }
-            }
+            do { try client.remove(); message.stringValue = "Claude API key removed from this computer." }
+            catch { message.stringValue = error.localizedDescription }
+            refresh()
             return
         }
         switch tutor.snapshot().state {
@@ -576,6 +564,7 @@ import Cocoa
     /// One attempt serves every pane and AI Options. Nothing is sent when it finishes.
     func connect(_ attempt: Attempt, showUnlessConnected: Bool = false) {
         guard !TutorPolicy.disabled, !viewer.openingTutorConnection else { return }
+        guard !tutor.policy.needsChoice else { show(); return }
         let selected = tutor.policy
         viewer.openingTutorConnection = true
         refresh()
@@ -638,7 +627,6 @@ import Cocoa
     /// A pane's connection control: Set up and Retry check the saved sign-in at once and open AI Options only if that check
     /// does not end connected; the other states open AI Options. Nothing is sent and no browser opens from here.
     func useMyAI() {
-        if aiService.provider == .claude { openAIOptions(); return }
         switch aiService.snapshot().state {
         case .setup, .offline: aiOptions.connect(.check, showUnlessConnected: true)
         case .restoring: break
@@ -657,8 +645,7 @@ import Cocoa
                 connectedAIRecipient = current; lastAIRecipient = current
                 if another { aiRecipientEnded() }
             }
-        } else if connectedAIRecipient != nil, aiService.snapshot().state == .signedOut ||
-                    (aiService.provider == .claude && aiService.snapshot().state == .setup) {
+        } else if connectedAIRecipient != nil, aiService.snapshot().state == .signedOut {
             connectedAIRecipient = nil
             aiRecipientEnded()
         }

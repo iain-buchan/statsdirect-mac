@@ -306,13 +306,19 @@ struct WorksheetAIRead: Codable, Equatable {
                 throw AIDataFailure.changed
             }
             selectionFingerprint = fingerprint
-            if area["blocked"] as? Bool == true { throw AIDataFailure.selection }
+            let provider = viewer.aiService.provider.name
+            switch area["blocked"] as? String {
+            case nil: break
+            case "hidden": throw AIDataFailure.hidden
+            case "cells": throw AIDataFailure.cells(provider)
+            default: throw AIDataFailure.selection(provider)
+            }
             if area["empty"] as? Bool != true {
                 guard let columns = area["columns"] as? [Int], (1...32).contains(columns.count),
                       let first = area["firstRow"] as? Int, let last = area["lastRow"] as? Int,
                       (1...1_048_576).contains(first), last >= first, last <= 1_048_576,
                       (last-first+1)*columns.count <= 4000, let index = area["sheetIndex"] as? Int else {
-                    throw AIDataFailure.selection
+                    throw AIDataFailure.selection(provider)
                 }
                 let args: [String:Any] = ["documentId":workbook.id,"sheetIndex":index,"columns":columns,"firstRow":first,"lastRow":last]
                 var data = try await call("statsdirect_read_data",args)

@@ -48,10 +48,10 @@ extension Viewer {
         let snapshot = aiService.snapshot(), provider = snapshot.provider.name, connected = snapshot.state == .connected
         func json(_ text: String?) -> Any { if let text { return text }; return NSNull() }
         let label: String = switch snapshot.state {
-            case .connected: snapshot.provider == .claude ? "Claude · Key verified" : "Connected to \(provider)"
+            case .connected: "Connected to \(provider)"
             case .restoring: "Connecting to \(provider)…"
             case .signingIn: "Finish signing in to \(provider) in your browser"
-            case .setup: snapshot.provider == .claude ? "Set up Claude…" : "\(provider) needs setting up"
+            case .setup: "\(provider) needs setting up"
             case .disabled: AIConnectionText.disabled
             case .signedOut, .offline: aiService.status
         }
@@ -59,9 +59,6 @@ extension Viewer {
         var settings: [String: Any] = ["state": snapshot.state.rawValue, "provider": ["id": snapshot.provider.id, "name": provider],
                                        "account": account, "recipient": connected ? json(snapshot.recipient) : NSNull(), "label": label]
         if aiService.policy.locked { settings["providerManaged"] = true }
-        if connected, snapshot.provider != .chatGPT {
-            settings["sharingRestriction"] = "Sending shares learning context and up to 40 recent messages with \(provider). Tutor context can include the focused document you confirm. For worksheet values choose one workbook and select a visible range. Leave out person identifiers."
-        }
         learningScript(doc,"settings",settings)
     }
     func handleLearning(_ message: WKScriptMessage) {

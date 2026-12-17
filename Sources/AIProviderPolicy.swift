@@ -6,8 +6,6 @@ struct CopilotRegistration: Equatable {
     let tenant: String
     let client: String
     var key: String { tenant + "/" + client }
-    static let preview = CopilotRegistration(tenant: "4d5f7035-0b78-4fdb-bb2c-8a910b300ffd",
-                                             client: "376eaaba-acfd-4e77-96ec-7daed7b236be")
 }
 
 /// The MDM keys are independent of the user's default. A lock never writes the
@@ -15,7 +13,10 @@ struct CopilotRegistration: Equatable {
 struct AIProviderPolicy: Equatable {
     let provider: AIProvider
     let locked: Bool
+    /// The organisation's own. StatsDirect supplies none, so without one nobody could sign in and Copilot is not offered.
     let registration: CopilotRegistration?
+    /// The saved choice is Copilot and no organisation has set it up here. Another provider is never started in its place.
+    let needsChoice: Bool
     let blocked: Bool
     let invalidConfiguration: Bool
 
@@ -41,11 +42,8 @@ struct AIProviderPolicy: Equatable {
         let forced = managed["AIProvider"]
         let lock = AIProvider.named((forced as? String)?.lowercased())
         locked = forced != nil
-        provider = lock ?? preferred
         if let tenant = guid("CopilotTenantId"), let client = guid("CopilotClientId") {
             registration = .init(tenant: tenant, client: client)
-        } else if !locked && managed["CopilotTenantId"] == nil && managed["CopilotClientId"] == nil {
-            registration = .preview
         } else {
             registration = nil
         }
@@ -53,10 +51,15 @@ struct AIProviderPolicy: Equatable {
         let badDisable = managed["DisableOnlineTutor"] != nil && !(managed["DisableOnlineTutor"] is Bool)
         invalidConfiguration = locked && lock == nil || badRegistration || badDisable
         blocked = disabled || (managed["DisableOnlineTutor"] as? Bool == true) || invalidConfiguration
+        needsChoice = !locked && !blocked && preferred == .copilot && registration == nil
+        provider = lock ?? (needsChoice ? .chatGPT : preferred)
     }
-    func allows(_ candidate: AIProvider) -> Bool { !blocked && candidate == provider }
+    static let copilotNotSetUp = "Microsoft Copilot is available only where your organisation has set it up."
+    func allows(_ candidate: AIProvider) -> Bool { !blocked && !needsChoice && candidate == provider }
+    /// The providers AI Options lists: Copilot only where it is set up, or where it is the provider in use.
+    var offered: [AIProvider] { AIProvider.available.filter { $0 != .copilot || registration != nil || provider == .copilot } }
     var explanation: String {
-        if invalidConfiguration { return "Online AI is unavailable. Ask your IT administrator to check the provider, tenant and application settings." }
+        if invalidConfiguration { return "AI settings are incomplete or invalid. Ask IT to check AIProvider, CopilotTenantId and CopilotClientId." }
         if blocked { return AIConnectionText.disabledHelp }
         if locked { return "Your organisation requires \(provider.name)." }
         return ""

@@ -26,8 +26,10 @@ import WebKit
     let view=NSView()
     let transcript: AIConversationView
     let input=AIComposerInput()
-    private let warning=NSTextField(wrappingLabelWithString:"Share reports, workbook data or scripts with ChatGPT for this app session? Confirm again after restarting or selecting a different data document. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text.")
-    private let reminder=NSTextField(wrappingLabelWithString:"Your question and recent conversation go to ChatGPT when you send. After you turn sharing off, earlier shared messages stay on this Mac.")
+    private static let warningText="Share reports, workbook data or scripts with ChatGPT for this app session? Confirm again after restarting or selecting a different data document. Do not share person-identifiable data: remove names, dates of birth, patient IDs and identifying free text."
+    private static let reminderText="Your question and recent conversation go to ChatGPT when you send. After you turn sharing off, earlier shared messages stay on this Mac."
+    private let warning=NSTextField(wrappingLabelWithString:ScriptAIPane.warningText)
+    private let reminder=NSTextField(wrappingLabelWithString:ScriptAIPane.reminderText)
     let heading=NSTextField(labelWithString:"AI assistance · ChatGPT")
     let sourceLabel=NSTextField(labelWithString:"")
     let notice=NSTextField(wrappingLabelWithString:"")
@@ -262,10 +264,8 @@ import WebKit
         heading.stringValue = (report ? "AI report help · " : "AI assistance · ") + name
         shareScript.title = (report ? Self.shareReportTitle : Self.shareScriptTitle).replacingOccurrences(of:"ChatGPT",with:name)
         shareWorkbook.title = "Share open workbook data with " + name
-        for field in [warning, reminder] {
-            for provider in AIProvider.available where provider.name != name {
-                field.stringValue = field.stringValue.replacingOccurrences(of:provider.name,with:name)
-            }
+        for (field, words) in [(warning, Self.warningText + AIConnectionText.snapshotSharing(snapshot.provider)), (reminder, Self.reminderText)] {
+            field.stringValue = words.replacingOccurrences(of:"ChatGPT",with:name)
         }
         connection.title=AIConnectionText.controlTitle(snapshot)
         connection.toolTip=AIConnectionText.controlHelp(snapshot)

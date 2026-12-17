@@ -67,6 +67,15 @@ enum AIConnectionText {
     static func finishSignIn(_ provider: AIProvider) -> String { "Finish \(provider.name) sign-in…" }
     static let retry = "Retry"
     static let disabled = "AI restricted by policy"
+    static let copilotContext = "Copilot may also use Microsoft 365 content you can access."
+    static let snapshotWorkbooks = "Sharing includes workbook names. With one workbook, Send includes the selected range, sheet name and row 1 headings. Select one visible rectangle of 2 to 4,000 cells in up to 32 columns."
+    static func snapshotDocuments(_ provider: AIProvider) -> String {
+        provider.name + " receives the shared document names and may receive excerpts of shared scripts, output and reports."
+    }
+    /// What a provider without StatsDirect's tools is sent, said wherever sharing is confirmed. Empty for ChatGPT.
+    static func snapshotSharing(_ provider: AIProvider) -> String {
+        provider == .chatGPT ? "" : " " + snapshotWorkbooks + (provider == .copilot ? " " + copilotContext : "")
+    }
     static let disabledHelp = "Online AI is disabled by your organisation. Local analysis, R, lessons and help remain available."
 
     /// "{A} ({W})", without the brackets when there is no workspace name; nil without an account to show.
@@ -105,18 +114,17 @@ enum AIConnectionText {
         let name = snapshot.provider.name
         if snapshot.provider == .claude {
             switch snapshot.state {
-            case .signedOut, .setup: return "Set up a Claude API key in AI Options. Your draft is kept."
-            case .restoring: return "Checking your Claude API key. Your draft is kept."
-            case .offline: return "The Claude API key could not be checked. Choose Retry. Your draft is kept."
+            case .signedOut, .setup: return "Set up your Claude API key in AI Options. Your draft is kept."
+            case .restoring: return "Checking your saved Claude API key. Your draft is kept."
+            case .offline: return "StatsDirect could not reach Claude to check your API key. Your draft is kept. Choose Retry."
             default: break
             }
         }
         switch snapshot.state {
         case .disabled: return disabledHelp
         case .signedOut:
-            guard AIProviderPolicy.current.locked else { return chooseProvider }
-            return snapshot.provider == .copilot ? "Sign in with your Microsoft 365 work or school account. Your draft is kept."
-                                                 : "Sign in to " + name + ". Your draft is kept."
+            if snapshot.provider == .copilot { return "Sign in with your Microsoft 365 work or school account. Your draft is kept." }
+            return AIProviderPolicy.current.locked ? "Sign in to use AI. Your draft is kept." : chooseProvider
         case .setup: return "StatsDirect needs to install the \(name) component before it can check your saved sign-in. Your draft is kept."
         case .restoring: return "Checking your saved \(name) sign-in. Your draft is kept."
         case .signingIn: return "Finish signing in to \(name) in your browser. Your draft is kept and is not sent."
@@ -143,7 +151,8 @@ enum AIConnectionText {
     }
     /// A reply stopped because the same account signed in again (host contract 2, the last row of its table).
     static func signedInAgain(_ provider: AIProvider) -> String {
-        "You signed in to \(provider.name) again, so the reply was stopped. Your question is back in the question box."
+        (provider == .claude ? "Your Claude connection changed" : "You signed in to \(provider.name) again")
+            + ", so the reply was stopped. Your question is back in the question box."
     }
     static func signInAgain(_ provider: AIProvider) -> String { "Sign in again…" }
 

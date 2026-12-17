@@ -199,12 +199,17 @@ test('identifier headings are withheld and their values cannot be read, includin
 test('Copilot never expands a cursor or multiple selections into a worksheet read',()=>{
   const w=book();
   for(const choice of [{},{range:{x:1,y:2,width:1,height:1}}]) assert.deepEqual(copilotSelection(w,0,choice),{empty:true});
-  for(const choice of [{multipleAreas:true},{rows:[0,1]},{columns:[0,1]},
-    {range:{x:0,y:0,width:2,height:1}},{range:{x:0,y:0,width:32,height:126}},
+  for(const choice of [{multipleAreas:true},{rows:[0,1]},{columns:[0,2]},
+    {range:{x:0,y:0,width:2,height:1}},
     {range:{x:0,y:0,width:33,height:2}},{range:{x:-1,y:0,width:3,height:2}}])
-    assert.deepEqual(copilotSelection(w,0,choice),{blocked:true});
+    assert.deepEqual(copilotSelection(w,0,choice),{blocked:'rectangle'});
+  assert.deepEqual(copilotSelection(w,0,{range:{x:0,y:0,width:32,height:126}}),{blocked:'cells'});
+  // Columns chosen by their headings run from row 1 to the last used row, in sheet order, as on Windows.
+  const whole=copilotSelection(w,0,{columns:[1,0]});
+  assert.deepEqual(whole,{columns:[0,1],firstRow:1,lastRow:10,sheetIndex:0});
+  assert.deepEqual(worksheetAIData(w,0,{columns:[1,0]},whole,{selectedOnly:true}).columns.map(c=>c.values),[a,b].map(v=>v.map(String)));
   const range={x:0,y:1,width:2,height:5};
-  assert.deepEqual(copilotSelection(w,1,{range}),{blocked:true});
+  assert.deepEqual(copilotSelection(w,1,{range}),{blocked:'rectangle'});
   const options=copilotSelection(w,0,{range});
   assert.deepEqual(options,{columns:[0,1],firstRow:2,lastRow:6,sheetIndex:0});
   const data=worksheetAIData(w,0,{range},options,{selectedOnly:true});
@@ -215,10 +220,11 @@ test('Copilot refuses hidden columns, filtered rows and hidden headers before an
   const w=book(),sheet=w.sheets[0];
   const take=(x,y,width,height)=>copilotSelection(w,0,{range:{x,y,width,height}});
   sheet.hiddenSpans=[{columns:true,first:2,last:2},{columns:false,first:2,last:3}];
-  assert.deepEqual(take(0,1,2,5),{blocked:true});
-  assert.deepEqual(take(1,4,2,2),{blocked:true});
+  assert.deepEqual(take(0,1,2,5),{blocked:'hidden'});
+  assert.deepEqual(copilotSelection(w,0,{columns:[0,1]}),{blocked:'hidden'});
+  assert.deepEqual(take(1,4,2,2),{blocked:'hidden'});
   assert.equal(take(0,4,2,2).firstRow,5);
   assert.equal(take(0,1,2,1).lastRow,2);
   sheet.hiddenSpans.push({columns:false,first:0,last:0});
-  assert.deepEqual(take(0,4,2,2),{blocked:true});
+  assert.deepEqual(take(0,4,2,2),{blocked:'hidden'});
 });

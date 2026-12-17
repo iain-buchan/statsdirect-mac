@@ -11,13 +11,14 @@ export const hostImports={name:'statsdirect-learning-host',setup(b){
     if(!path.startsWith(shared))return;
     const source=await readFile(path,'utf8');
     return {contents:source
-      .replace('send relevant extracts to OpenAI with your question','send relevant extracts to your AI provider with your question')
-      .replace('to sign in with ChatGPT, analyses','to sign in with your AI provider, analyses')
+      .replace('send relevant extracts to OpenAI with your question','send relevant extracts to your selected AI provider with your question')
+      .replace('to sign in with ChatGPT, analyses, R sessions and email drafts.','to connect to your AI provider, run analyses and R sessions, and draft emails.')
+      .replace('to sign in through your browser. No API key is needed.','to connect to your AI provider.')
       .replace("signedOut:()=>'Choose an AI provider and sign in. Your draft is kept.'",
-               "signedOut:(_,settings)=>settings.providerManaged?(settings.provider.id==='microsoftcopilot'?'Sign in with your Microsoft 365 work or school account. Your draft is kept.':'Sign in to use AI. Your draft is kept.'):'Choose an AI provider and sign in. Your draft is kept.'")
-      .replace("setup:p=>`StatsDirect needs to install", "setup:p=>p==='Claude'?'Set up a Claude API key in AI Options. Your draft is kept.':`StatsDirect needs to install")
-      .replace("restoring:p=>`Checking your saved", "restoring:p=>p==='Claude'?'Checking your Claude API key. Your draft is kept.':`Checking your saved")
-      .replace("offline:p=>`StatsDirect could not reach", "offline:p=>p==='Claude'?'The Claude API key could not be checked. Choose Retry.':`StatsDirect could not reach")
+               "signedOut:(_,settings)=>settings.provider?.id==='claude'?'Set up your Claude API key in AI Options. Your draft is kept.':settings.provider?.id==='microsoftcopilot'?'Sign in with your Microsoft 365 work or school account. Your draft is kept.':settings.providerManaged?'Sign in to use AI. Your draft is kept.':'Choose an AI provider and sign in. Your draft is kept.'")
+      .replace("setup:p=>`StatsDirect needs to install", "setup:p=>p==='Claude'?'Set up your Claude API key in AI Options. Your draft is kept.':`StatsDirect needs to install")
+      .replace("restoring:p=>`Checking your saved", "restoring:p=>p==='Claude'?'Checking your saved Claude API key. Your draft is kept.':`Checking your saved")
+      .replace("offline:p=>`StatsDirect could not reach", "offline:p=>p==='Claude'?'StatsDirect could not reach Claude to check your API key. Your draft is kept. Choose Retry.':`StatsDirect could not reach")
       .replace('const name=accountName(settings);return name?', "if(settings.provider?.id==='claude')return start+' using the saved API key.';const name=accountName(settings);return name?")
       .replace('table.signedOut)(providerName(settings))','table.signedOut)(providerName(settings),settings)')};
   });

@@ -24,8 +24,7 @@ import Foundation
     }
     var account: ChatGPTTutor.Account? {
         guard let identity, recipient != nil else { return nil }
-        return .init(email:identity.display,plan:"",userID:identity.grant.user,accountID:registration.key,
-                     workspace:registration == .preview ? "StatsDirect Ltd preview" : "")
+        return .init(email:identity.display,plan:"",userID:identity.grant.user,accountID:registration.key)
     }
     init(registration: CopilotRegistration, secret: Data, credentials: CopilotCredentials, http: AIProviderHTTP,
          permitted: @escaping () -> Bool) {

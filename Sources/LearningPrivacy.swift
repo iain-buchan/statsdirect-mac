@@ -29,7 +29,7 @@ extension Viewer {
         alert.messageText = "Share document context with \(aiService.provider.name)?"
         alert.informativeText = "Allow sharing across Report, Script and Learning for this app session. Confirmation is requested again after restarting StatsDirect or selecting a different data document. Only your selected context is sent with each question. Check worksheet, report and R content for person identifiers.\n\nRemove names, dates of birth, postcodes, NHS or hospital numbers, contact details and identifying free-text notes. Heading checks cannot guarantee anonymity. Previously shared content can remain in the learning conversation."
         if !aiService.isChatGPT {
-            alert.informativeText = "Allow sharing across Report, Script and Learning for this app session. The tutor receives a snapshot of the focused report or script, or the visible worksheet range you select and its headings. Changing provider, account or data document requires new confirmation. Remove names, dates of birth, postcodes, NHS or hospital numbers, contact details and identifying free text."
+            alert.informativeText = "Allow sharing across Report, Script and Learning for this app session. " + AIConnectionText.snapshotDocuments(aiService.provider) + AIConnectionText.snapshotSharing(aiService.provider) + " Changing provider, account or data document requires new confirmation. Remove names, dates of birth, postcodes, NHS or hospital numbers, contact details and identifying free text."
         }
         alert.addButton(withTitle:"Share for This Session")
         alert.addButton(withTitle:"Use Lessons Only")

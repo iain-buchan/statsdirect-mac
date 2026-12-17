@@ -97,7 +97,7 @@ import Cocoa
         if isChatGPT { return chat.status }
         if let error = claude?.failure { return error.localizedDescription }
         if let error = copilot?.failure { return error.localizedDescription }
-        return current.blocked ? current.explanation : "Not connected"
+        return current.blocked ? current.explanation : current.needsChoice ? AIProviderPolicy.copilotNotSetUp : "Not connected"
     }
     var connectionError: String? { isChatGPT ? nil : copilot?.failure?.localizedDescription }
 
@@ -105,10 +105,11 @@ import Cocoa
         if isChatGPT { return chat.snapshot(checking:checking) }
         if let claude { return claude.snapshot(checking:checking) }
         return copilot?.snapshot(checking:checking)
-            ?? .init(provider:current.provider,state:.disabled,account:nil,workspace:nil,recipient:nil)
+            ?? .init(provider:current.provider,state:current.needsChoice ? .signedOut : .disabled,account:nil,workspace:nil,recipient:nil)
     }
     func select(_ provider: AIProvider) {
-        guard !policy.blocked, !current.locked, provider != current.provider else { return }
+        guard !policy.blocked, !current.locked, provider != current.provider || current.needsChoice,
+              current.offered.contains(provider) else { return }
         AIProviderPreference.defaultProvider = provider
         synchronise()
     }
@@ -116,7 +117,7 @@ import Cocoa
         if isChatGPT { try await chat.refreshAccount() }
         else if let claude { try await claude.verify() }
         else if let copilot { try await copilot.refreshAccount() }
-        else { throw ChatGPTTutor.Failure(message:current.explanation) }
+        else { throw ChatGPTTutor.Failure(message:current.needsChoice ? "Choose an AI provider in AI Options to reconnect." : current.explanation) }
     }
     func signIn() async throws -> URL {
         if isChatGPT { return try await chat.signIn() }

@@ -14,8 +14,7 @@ import Cocoa
     static let pasteAndConnect = "Paste key and connect", connect = "Connect"
     static let noKeyCopied = "No Claude API key has been copied. Create a key in Claude Console, copy it, then choose Paste key and connect."
     static let clipboardRefused = "macOS did not let StatsDirect read what you copied. Click in the box, press ⌘V, then choose Connect."
-    /// AI Options says this beside the connection.
-    static let billing = "Claude API use draws on Console credits. Some plans include credits. Check your balance and billing before sending."
+    static let refusedKey = "Claude did not accept this key. Create a new key in Claude Console, copy it, then try again."
     let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:510,height:400),styleMask:[.titled],backing:.buffered,defer:false)
     let field = NSSecureTextField()
     let keysButton = NSButton(title:"Open Claude Console",target:nil,action:nil)
@@ -143,7 +142,7 @@ import Cocoa
     @objc private func openCredits() { open(Self.credits) }
     @discardableResult private func open(_ url: URL) -> Bool {
         guard let client, options.viewer.aiService.policy.allows(.claude), options.viewer.aiService.claude === client else { dismiss(); return false }
-        guard options.openBrowser(url) else { say("The browser could not open. Try again."); return false }
+        guard options.openBrowser(url) else { say("The browser could not open this page. Check your default browser and try again."); return false }
         return true
     }
     private func setBusy(_ busy: Bool) {
@@ -187,7 +186,7 @@ import Cocoa
             return
         }
         setBusy(true)
-        say("Checking the available Claude models…")
+        say("Verifying Claude API key…")
         operation = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled else { return }
             do {
@@ -200,7 +199,7 @@ import Cocoa
                 guard !Task.isCancelled, self.client === client else { return }
                 self.operation = nil
                 self.setBusy(false)
-                self.say((error as? ClaudeFailure ?? .connection).localizedDescription)
+                self.say(error as? ClaudeFailure == .denied ? Self.refusedKey : (error as? ClaudeFailure ?? .connection).localizedDescription)
                 self.panel.makeFirstResponder(self.field)
             }
         }

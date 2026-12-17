@@ -2,6 +2,11 @@ import Cocoa
 import WebKit
 import CryptoKit
 
+/// What an organisation deploys. StatsDirect supplies no registration of its own.
+extension CopilotRegistration {
+    static let organisation = CopilotRegistration(tenant:"11111111-2222-4333-8444-555555555555",client:"66666666-7777-4888-8999-aaaaaaaaaaaa")
+}
+
 /// Native tests with a fresh bundle ID, in-memory credentials and a synthetic
 /// Entra/Work IQ transport. The browser callback goes only to 127.0.0.1.
 @MainActor final class FixtureCredentials: CopilotCredentials {
@@ -14,7 +19,7 @@ import CryptoKit
 }
 
 @MainActor final class FixtureHTTP: AIProviderHTTP {
-    let config = CopilotRegistration.preview
+    let config = CopilotRegistration.organisation
     var user = "00000000-0000-4000-9000-000000000001"
     var returnedTenant: String?
     var nonce: String?
@@ -130,13 +135,20 @@ import CryptoKit
     }
 
     static func protocolTests() async throws {
-        let config = CopilotRegistration.preview
+        let config = CopilotRegistration.organisation
         let locked = ["AIProvider":"MicrosoftCopilot","CopilotTenantId":config.tenant,"CopilotClientId":config.client]
         let policy = AIProviderPolicy(managed:locked,preferred:.chatGPT)
         try check(policy.locked && policy.allows(.copilot) && !policy.allows(.chatGPT),"Copilot only overrides a saved ChatGPT choice")
         try check(AIProviderPolicy(managed:locked,preferred:.copilot,disabled:true).blocked,"DisableOnlineTutor has priority")
         try check(AIProviderPolicy(managed:["AIProvider":"ChatGPT"],preferred:.copilot).allows(.chatGPT),"managed ChatGPT only")
-        try check(AIProviderPolicy(managed:[:],preferred:.copilot).registration == .preview,"unmanaged preview registration")
+        let none = AIProviderPolicy(managed:[:],preferred:.copilot)
+        try check(none.registration == nil && none.needsChoice && !none.blocked && none.offered == [.chatGPT,.claude] &&
+                  !AIProvider.available.contains(where:none.allows),"without an organisation's set-up a saved Copilot choice starts no provider")
+        let own = AIProviderPolicy(managed:["CopilotTenantId":config.tenant,"CopilotClientId":config.client],preferred:.copilot)
+        try check(!own.locked && !own.needsChoice && own.allows(.copilot) && own.registration == config && own.offered == AIProvider.available,
+                  "an organisation's own registration offers Copilot beside the others")
+        try check(!AIProviderPolicy(managed:[:],preferred:.chatGPT).offered.contains(.copilot) && AIProviderPolicy(managed:[:],preferred:.claude).allows(.claude),
+                  "Copilot is not listed where no organisation has set it up, and the others are unaffected")
         try check(!AIProviderPolicy(managed:[:],preferred:.chatGPT).locked,"unmanaged user can choose")
         for key in ["CopilotTenantId","CopilotClientId"] {
             for bad in [nil, "", "not-a-guid", "00000000-0000-0000-0000-000000000000"] as [String?] {
@@ -221,7 +233,7 @@ import CryptoKit
         do { _ = try await ask(); throw CopilotFailure.invalidReply }
         catch let change as AIRecipientChanged { try check(change.sent && sent == total+1,"change after dispatch retains the receipt and discards the reply") }
         permitted = true
-        for (status,reason) in [(403,CopilotFailure.denied),(429,.busy),(500,.connection)] {
+        for (status,reason) in [(403,CopilotFailure.denied),(429,.busy),(500,.unavailable)] {
             mock.chatStatus = status
             do { _ = try await ask(); throw CopilotFailure.invalidReply }
             catch let e as CopilotFailure { try check(e == reason && !e.localizedDescription.contains("PRIVATE_BODY"),"safe HTTP \(status) error, no fallback") }
@@ -248,7 +260,8 @@ import CryptoKit
 
     static func integration(_ v: Viewer,scratch: URL) async throws {
         let store = FixtureCredentials(), mock = FixtureHTTP()
-        var managed = [String:Any]()
+        let organisation = ["CopilotTenantId":mock.config.tenant,"CopilotClientId":mock.config.client]
+        var managed: [String:Any] = organisation
         v.aiService = AIService(v,credentials:store,http:mock,policy:{
             AIProviderPolicy(managed:managed,preferred:AIProviderPreference.defaultProvider,disabled:TutorPolicy.disabled)
         })
@@ -265,8 +278,9 @@ import CryptoKit
         try choose(label)
         v.openAIOptions()
         try await wait("provider choice") { !v.openingTutorConnection && options.primary.title == "Sign in to Microsoft Copilot…" && options.primary.isEnabled }
-        try check(options.providerPopup.isEnabled && options.providerPopup.titleOfSelectedItem == label && options.detail.stringValue.contains("StatsDirect Ltd preview"),
-                  "exact provider label and preview organisation in AI Options")
+        try check(options.providerPopup.isEnabled && options.providerPopup.titleOfSelectedItem == label && !options.detail.stringValue.contains("StatsDirect Ltd") &&
+                  options.detail.stringValue == "Sign in with your Microsoft 365 work or school account. Your draft is kept.",
+                  "exact provider label, and the sign-in asks for a work or school account")
         try ClaudeChecks.render(options.window,"copilot")
         try check(options.status.stringValue == "Not signed in" && mock.requests.isEmpty && signIn == nil,"choosing Copilot restores passively")
         options.primary.performClick(nil)
@@ -430,9 +444,22 @@ import CryptoKit
         v.aiService.synchronise()
         v.openAIOptions()
         try check(v.aiService.snapshot().state == .disabled && !v.aiSharing.accepted && options.primary.isHidden && !options.providerPopup.isEnabled &&
-                  options.detail.stringValue.contains("IT administrator"),"invalid managed tenant disables AI and revokes approval")
+                  options.detail.stringValue.contains("Ask IT to check AIProvider, CopilotTenantId and CopilotClientId"),"invalid managed tenant disables AI and revokes approval")
         try check(mock.requests.count == last,"no provider traffic on invalid policy")
         managed.removeAll()
+        v.aiService.synchronise()
+        v.openAIOptions()
+        try check(options.providerPopup.itemTitles == ["ChatGPT, from OpenAI","Claude (API key)"] && options.providerPopup.indexOfSelectedItem == -1 &&
+                  options.providerPopup.isEnabled && options.primary.isHidden && options.secondary.isHidden &&
+                  options.detail.stringValue == "Microsoft Copilot is available only where your organisation has set it up. Choose a provider above." &&
+                  options.paragraphs.allSatisfy(\.isHidden),"Copilot no longer set up: it is not listed and another provider is asked for")
+        try ClaudeChecks.render(options.window,"copilot-not-set-up")
+        v.aiService.select(.copilot)
+        try await Task.sleep(nanoseconds:400_000_000)
+        try check(v.aiService.policy.needsChoice && v.aiService.recipient == nil && v.aiService.snapshot().state == .signedOut &&
+                  v.aiService.runtime == nil && !v.openingTutorConnection && mock.requests.count == last,
+                  "nothing is contacted and no other provider starts until one is chosen")
+        managed = organisation
         v.aiService.synchronise()
         try await v.aiService.refreshAccount()
         v.aiSharing.approve()

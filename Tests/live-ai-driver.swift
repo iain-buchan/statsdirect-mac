@@ -111,7 +111,7 @@ import WebKit
                 let known = Set(v.documents.map(\.id))
                 let open = "(()=>{const b=[...document.querySelectorAll('article.assistant')].at(-1)?.querySelectorAll('button')??[];const r=[...b].filter(x=>x.textContent.trim()==='Open in R');r.at(-1)?.click();return r.length})()"
                 var buttons = 0
-                try await wait("R code in the reply",seconds:10) { buttons = try await pane.transcript.web.evaluateJavaScript(open) as? Int ?? 0; return buttons > 0 }
+                try await wait("R code in the reply (ChatGPT may offer a decision card first)",seconds:10) { buttons = try await pane.transcript.web.evaluateJavaScript(open) as? Int ?? 0; return buttons > 0 }
                 var script: Document?
                 try await wait("the R script",seconds:20) {
                     script = v.documents.first { !known.contains($0.id) }

@@ -3576,3 +3576,4 @@ Where nobody has set up Copilot and the choice of provider is the user's, AI Opt
 - The Help topic `basics/copilot_setup.htm` is shared with Windows and is not in this build. The Copilot suite fails without it unless `STATSDIRECT_TEST_HELP_PENDING=1` is set, so this branch cannot pass the hosted check before the topic arrives.
 - The app suites this change can affect passed at `28fe06e5` on this Mac, with simulated providers: copilot (335), use-my-ai (713), worksheet-ai (597), script-ai (112), report-ai (86), tutor-setup (16), provider-learning (9) and learning-workspace (6).
 - Not checked: VoiceOver itself, a real email app, a managed Mac, and an administrator following the guide.
+- Recent chat sent to Claude or Copilot now stops at 60,000 characters with the question, as on Windows. Before, only the length of each message and the whole request were limited. The Copilot suite covers it: 193 checks passed, with simulated replies.

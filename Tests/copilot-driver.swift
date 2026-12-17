@@ -156,7 +156,21 @@ extension CopilotRegistration {
             try check(joined(same) == same,"valid R, strings, comments, other languages and unfinished blocks are left alone")
         }
     }
+    static func recentChatTest() throws {
+        let long = (1...60).map { ["role":$0 % 2 == 1 ? "user" : "assistant","text":"M\($0) " + String(repeating:"x",count:9000)] }
+        let json = try ApprovedAIContext.prompt(provider:.claude,question:"Last question",purpose:.learning,messages:long + [["role":"user","text":"Last question"]],
+                                                instructions:"",reference:"",notes:[],snapshots:[]).json
+        let sent = (try JSONSerialization.jsonObject(with:Data(json.utf8)) as? [String:Any])?["earlierMessages"] as? [[String:String]] ?? []
+        let size = sent.reduce(0) { $0 + ($1["text"]?.count ?? 0) }
+        try check(size + "Last question".count == 60_000 && sent.count == 8 && sent.last?["text"]?.hasPrefix("M60 ") == true && sent.first?["text"]?.hasPrefix("M53 ") == true,
+                  "recent chat stops at 60,000 characters with the question, as on Windows, and keeps the newest in order")
+        let short = (1...60).map { ["role":"user","text":"M\($0)"] }
+        let few = try ApprovedAIContext.prompt(provider:.copilot,question:"Q",purpose:.learning,messages:short + [["role":"user","text":"Q"]],
+                                               instructions:"",reference:"",notes:[],snapshots:[]).json
+        try check(few.contains("\"M60\"") && few.contains("\"M22\"") && !few.contains("\"M21\""),"at most 40 messages are sent, the question included")
+    }
     static func protocolTests() async throws {
+        try recentChatTest()
         try splitBracketTests()
         let config = CopilotRegistration.organisation
         let locked = ["AIProvider":"MicrosoftCopilot","CopilotTenantId":config.tenant,"CopilotClientId":config.client]

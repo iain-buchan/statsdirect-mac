@@ -58,6 +58,8 @@ struct AIProviderPolicy: Equatable {
     func allows(_ candidate: AIProvider) -> Bool { !blocked && !needsChoice && candidate == provider }
     /// The providers AI Options lists: Copilot only where it is set up, or where it is the provider in use.
     var offered: [AIProvider] { AIProvider.available.filter { $0 != .copilot || registration != nil || provider == .copilot } }
+    /// Nobody has set up Copilot here and the choice of provider is the user's, so AI Options helps them ask their IT team for it.
+    var canRequestCopilot: Bool { registration == nil && !locked && !blocked }
     var explanation: String {
         if invalidConfiguration { return "AI settings are incomplete or invalid. Ask IT to check AIProvider, CopilotTenantId and CopilotClientId." }
         if blocked { return AIConnectionText.disabledHelp }

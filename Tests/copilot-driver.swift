@@ -100,7 +100,9 @@ extension CopilotRegistration {
             catch { print("FAIL: synthetic Keychain restart"); exit(1) }
         }
         let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
+        // STATSDIRECT_TEST_HIDDEN=1 with --request-only: nothing appears on the screen or takes the keyboard.
+        let hidden = ProcessInfo.processInfo.environment["STATSDIRECT_TEST_HIDDEN"] == "1"
+        app.setActivationPolicy(hidden ? .prohibited : .regular)
         UserDefaults.standard.set(false,forKey:"automaticUpdateChecks")
         UserDefaults.standard.set(false,forKey:"DisableOnlineTutor")
         AIProviderPreference.defaultProvider = .chatGPT
@@ -114,10 +116,13 @@ extension CopilotRegistration {
         DispatchQueue.main.asyncAfter(deadline:.now() + 0.6) {
             Task { @MainActor in
                 do {
+                    if hidden { v.window.alphaValue = 0; v.window.ignoresMouseEvents = true; v.window.setFrameOrigin(NSPoint(x: -6000, y: -6000)) }
+                    if CommandLine.arguments.contains("--request-only") { try await requestChecks(v, scratch: scratch); print("PASS: \(count) request checks complete"); v.closeApproved = true; app.terminate(nil); return }
                     try await protocolTests()
                     try await integration(v, scratch:scratch)
                     try check(!FileManager.default.fileExists(atPath:scratch.appendingPathComponent("ChatGPT").path),
                               "no ChatGPT runtime started or profile created under Copilot")
+                    try await requestChecks(v, scratch: scratch)
                     print("PASS: \(count) Copilot checks complete"); fflush(stdout)
                     let initial = count
                     if ProcessInfo.processInfo.environment["STATSDIRECT_TEST_PROVIDER_KEYCHAIN"] == "1" {

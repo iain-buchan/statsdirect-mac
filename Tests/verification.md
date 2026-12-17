@@ -3567,3 +3567,11 @@ Compared with the Windows branch `release/5.4.0` at `7ae541f7`. The engine, Wind
 - The key and the sign-in were removed from the copy afterwards. No key, token or account was found in the saved results.
 - ChatGPT, with the installed app's sign-in and the instructions of 1.1.31: four of the six scripts ran. For the paired t test it offered the decision card and said that R code would follow the card. For the long format its own `reshape` call was wrong, and R stopped. Neither comes from this change. Its Wilcoxon P (0.0092) used the normal approximation; the exact value is 0.0039.
 - Not checked with the real Claude or Copilot: the Script, Report and Learning assistants. Not checked at all: the message shown when macOS refuses a paste, and a managed Mac.
+
+## Asking IT for Microsoft Copilot · local branch · 17 December 2026
+
+Where nobody has set up Copilot and the choice of provider is the user's, AI Options now shows how to ask for it: Email IT…, Copy request and IT setup guide. Incomplete or invalid settings offer the guide only. The contents of the window scroll on a short screen, with Done always in view.
+
+- Simulated settings, email app, clipboard and Microsoft service, in a copy of the app that is not shown on the screen: 77 checks. They cover 16 states applied while the window is open, a button pressed before the window has caught up, the decoded draft against the copied words, no email app, no clipboard, four widths, a window too short for its contents, the order of the Tab key, and markers in a script, its name and an unsent question that must not reach the request. No provider was called, and the provider, question and sharing choices were unchanged. The 114 earlier Copilot checks passed in the same run.
+- The Help topic `basics/copilot_setup.htm` is shared with Windows and is not in this build. The Copilot suite fails without it unless `STATSDIRECT_TEST_HELP_PENDING=1` is set, so this branch cannot pass the hosted check before the topic arrives.
+- Not checked: VoiceOver itself, a real email app, a managed Mac, an administrator following the guide, and the other app suites with this change.

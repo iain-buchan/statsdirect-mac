@@ -331,6 +331,8 @@ struct WorksheetAIRead: Codable, Equatable {
                 if data.removeValue(forKey:"rowCoverage") != nil {
                     data["rCode"] = try ConversationRScript.dataset(data)
                 }
+                // Without headings the titles are only positions ("Column A"). A real Copilot guessed which one was "After".
+                if data["headerRow"] as? Bool == false { data["columnTitles"] = Self.positionTitles }
                 records.append(data)
                 read = data
             }
@@ -355,6 +357,8 @@ struct WorksheetAIRead: Codable, Equatable {
             if let read { delivered("statsdirect_read_data",read) }
         })
     }
+
+    static let positionTitles = "These titles are column positions, not the worksheet's headings, which were not supplied because First row has column names is not ticked. If the question asks about one column by a name that is not a title here, do not guess which it is: name the columns supplied, ask which one is meant, and say that ticking First row has column names supplies the headings."
 
     func context() async throws -> String {
         if report != nil { _ = try await readReport() }

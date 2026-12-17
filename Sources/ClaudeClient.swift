@@ -244,6 +244,10 @@ struct ClaudeCredential: Codable, Equatable {
         }
         observedVersion = saved?.revision
         hasKey = saved != nil
+        // As on Windows (ChatGPTTutor.Claude.cs, RestoreClaudeAsync): a key that is already connected and still the saved one
+        // is not checked again each time a pane opens. The check used to take the connection away for as long as it ran, and
+        // a question sent meanwhile came back as "Claude is no longer connected" (a real Claude test, 17 December 2026).
+        if key == nil, let active, active == saved, selected != nil { return }
         let task = Task { @MainActor in
             try self.check(version)
             guard let value = key ?? saved?.key else {

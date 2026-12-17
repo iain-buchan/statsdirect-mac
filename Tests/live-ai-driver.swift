@@ -97,9 +97,9 @@ import WebKit
         if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
         if pane.share.state == .off { pane.share.performClick(nil) }
         if pane.confirm.state == .off { pane.confirm.performClick(nil) }
-        let part = ProcessInfo.processInfo.environment["STATSDIRECT_LIVE_PART"] ?? ""
+        let part = ProcessInfo.processInfo.environment["STATSDIRECT_LIVE_PART"] ?? ""   // "stop" asks only about a stopped lesson reply
         var failed = 0
-        for (i,question) in questions.enumerated() where part != "panes" {
+        for (i,question) in questions.enumerated() where part != "panes" && part != "stop" {
             let here = folder.appendingPathComponent(String(i + 1))
             try FileManager.default.createDirectory(at:here,withIntermediateDirectories:true)
             do {
@@ -131,7 +131,7 @@ import WebKit
             } catch { failed += 1; print("FAIL: question \(i + 1): \(error.localizedDescription)") }
             fflush(stdout)
         }
-        if part != "panes" { print("LIVE \(provider.name): \(questions.count) questions, \(failed) failed, \(http.split) replies with split brackets repaired") }
+        if part != "panes" && part != "stop" { print("LIVE \(provider.name): \(questions.count) questions, \(failed) failed, \(http.split) replies with split brackets repaired") }
         if part != "scripts" { failed += try await otherPanes(v,provider,sheet,pane,folder) }
         return failed
     }
@@ -141,6 +141,7 @@ import WebKit
         let here = folder.appendingPathComponent("panes"), recall = "What did my previous message in this conversation say? If you cannot see a previous message, reply only with the word NONE."
         try FileManager.default.createDirectory(at:here,withIntermediateDirectories:true)
         var failed = 0, asked = 0
+        let onlyStop = ProcessInfo.processInfo.environment["STATSDIRECT_LIVE_PART"] == "stop"
         func expect(_ name: String,_ wanted: String,without unwanted: [String] = [],_ ask: () async throws -> String) async {
             asked += 1
             do {
@@ -159,7 +160,20 @@ import WebKit
             guard pane.conversationMessages.count > shown, let last = pane.conversationMessages.last, last["role"] == "assistant" else { throw Fault(errorDescription:"No reply. The pane says: \(note(pane))") }
             return last["text"] ?? ""
         }
+        if !onlyStop { try await documents() }
+        try await lessons()
+
+        func documents() async throws {
         v.tabs.selectTabViewItem(sheet.item); v.openWorksheetAI(sheet)
+        if provider != .chatGPT {   // ChatGPT can read row 1 for itself; the others have only the selected cells
+            await expect("worksheet: without headings it asks which column is meant","olumn") {
+                let reply = try await worksheet("What is the largest value in the After column?")
+                guard reply.contains("?") || reply.localizedCaseInsensitiveContains("which column") else { throw Fault(errorDescription:"it did not ask. The reply was: " + reply.prefix(300)) }
+                return reply
+            }
+        }
+        _ = try await sheet.web.evaluateJavaScript("(()=>{const b=document.querySelector('.worksheet-options input[type=checkbox]');if(!b.checked)b.click();return true})()")
+        try await Task.sleep(nanoseconds:500_000_000)
         await expect("worksheet: a value that only the selected cells supply","371") { try await worksheet("What is the largest value in the After column? Reply with the number only.") }
         if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
         if pane.share.state == .on { pane.share.performClick(nil) }
@@ -198,7 +212,8 @@ import WebKit
         share(report)
         await expect("Report AI: a figure from the report","63.4172") { try await document("What is the mean of the differences in this report? Reply with the number only.") }
         ai.hide()
-
+        }
+        func lessons() async throws {
         v.openLearning()
         guard let learning = v.documents.first(where:{ $0.kind == "learn" }) else { throw Fault(errorDescription:"No Learning tab") }
         try await wait("Learning",seconds:30) { learning.learningRendererReady }
@@ -215,18 +230,28 @@ import WebKit
             guard let last = entries().last, last["role"] as? String == "assistant" else { throw Fault(errorDescription:"No reply") }
             return last["text"] as? String ?? ""
         }
-        await expect("Learning, lessons only","9") { try await lesson("What is the median of 3, 9, 4, 28 and 11? Reply with the number only.") }
+        if !onlyStop { await expect("Learning, lessons only","9") { try await lesson("What is the median of 3, 9, 4, 28 and 11? Reply with the number only.") } }
         // A reply about the worksheet, stopped part-way or before it came, stays on this Mac once lessons only is chosen.
         await expect("Learning: a stopped reply about a worksheet stays here","NONE",without:["310","242","340","391","401","287"]) {
             v.aiSharing.approve([sheet.id])
             let shown = entries().count
-            try await put("List every value in the Before column of my worksheet, one to a line, with a sentence about each.",about:sheet.id)
+            try await put("Go through my worksheet row by row, one row to a line: give both values and then two sentences about that pair.",about:sheet.id)
             try await wait("the question to be sent",seconds:60) { learning.learningTask != nil }
-            let end = Date().addingTimeInterval(12)
-            while learning.learningTask != nil && Date() < end { try await Task.sleep(nanoseconds:200_000_000) }
-            _ = try await v.learningJavaScript(learning,"({ok:(document.getElementById('stop').click(),true)})")
+            // Stop as soon as the reply begins to show, or soon after sending where the service answers in one piece.
+            let end = Date().addingTimeInterval(provider == .chatGPT ? 60 : 1)
+            while learning.learningTask != nil && Date() < end {
+                let page = try? await learning.web.evaluateJavaScript("document.body.innerText") as? String
+                if page?.contains("310") == true { break }
+                try await Task.sleep(nanoseconds:50_000_000)
+            }
+            let stopped = try await v.learningJavaScript(learning,"(()=>{const b=document.getElementById('stop');b?.click();return {ok:!!b}})()")
             try await wait("Stop",seconds:30) { learning.learningTask == nil && entries().count > shown }
+            let kept = entries().last?["text"] as? String ?? ""
+            guard (stopped as? [String:Any])?["ok"] as? Bool == true, kept.contains("Reply stopped") || entries().last?["role"] as? String == "user" else {
+                throw Fault(errorDescription:"The reply finished before it could be stopped") }
+            print("  stopped with \(kept.count) characters of the reply kept on this Mac"); fflush(stdout)
             return try await lesson("Which values from my worksheet can you see in this conversation? List them. If you cannot see any, reply only with the word NONE.")
+        }
         }
         print("LIVE \(provider.name), other assistants: \(asked) checks, \(failed) failed")
         return failed

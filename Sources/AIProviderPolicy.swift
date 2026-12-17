@@ -49,8 +49,10 @@ struct AIProviderPolicy: Equatable {
         }
         let badRegistration = registration == nil && (lock == .copilot || managed["CopilotTenantId"] != nil || managed["CopilotClientId"] != nil)
         let badDisable = managed["DisableOnlineTutor"] != nil && !(managed["DisableOnlineTutor"] is Bool)
-        invalidConfiguration = locked && lock == nil || badRegistration || badDisable
-        blocked = disabled || (managed["DisableOnlineTutor"] as? Bool == true) || invalidConfiguration
+        // Turned off comes first, as on Windows: then there is nothing for IT to put right.
+        let off = disabled || managed["DisableOnlineTutor"] as? Bool == true
+        invalidConfiguration = !off && (locked && lock == nil || badRegistration || badDisable)
+        blocked = off || invalidConfiguration
         needsChoice = !locked && !blocked && preferred == .copilot && registration == nil
         provider = lock ?? (needsChoice ? .chatGPT : preferred)
     }

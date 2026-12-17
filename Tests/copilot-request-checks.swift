@@ -56,6 +56,8 @@ extension CopilotChecks {
             ("Claude required", ["AIProvider": "Claude"], .copilot, false, .neither),
             ("online AI turned off", [:], .chatGPT, true, .neither),
             ("online AI turned off by IT", ["DisableOnlineTutor": true], .chatGPT, false, .neither),
+            ("online AI turned off by IT, with half of the Copilot settings", ["DisableOnlineTutor": true, "CopilotTenantId": CopilotRegistration.organisation.tenant], .copilot, false, .neither),
+            ("online AI turned off by IT, with Copilot required", ["DisableOnlineTutor": true, "AIProvider": "MicrosoftCopilot"], .chatGPT, false, .neither),
             ("only the tenant ID", ["CopilotTenantId": CopilotRegistration.organisation.tenant], .chatGPT, false, .guide),
             ("only the client ID", ["CopilotClientId": CopilotRegistration.organisation.client], .chatGPT, false, .guide),
             ("an ID that is not a GUID", ["CopilotTenantId": "trust.example", "CopilotClientId": CopilotRegistration.organisation.client], .chatGPT, false, .guide),
@@ -83,6 +85,10 @@ extension CopilotChecks {
             if expected == .guide {
                 try check(!shown(options.primary) && !shown(options.secondary) && !options.providerPopup.isEnabled && options.detail.stringValue.contains("Ask IT to check"),
                           "\(name): online AI stays blocked, with the explanation for IT")
+            }
+            if off || keys["DisableOnlineTutor"] != nil {
+                try check(options.detail.stringValue.contains(AIConnectionText.disabledHelp) && !options.detail.stringValue.contains("Ask IT to check") && v.aiService.policy.blocked,
+                          "\(name): AI Options says it is turned off, and nothing else")
             }
             if name == "a saved Copilot choice that has lost its setup" {
                 try check(options.providerPopup.indexOfSelectedItem == -1 && options.detail.stringValue.hasSuffix("Choose a provider above.") && v.aiService.recipient == nil,
@@ -168,8 +174,16 @@ extension CopilotChecks {
             try await wait("the setup guide") { !v.helpPane.web.isLoading && v.helpPane.web.url?.path.hasSuffix("/basics/copilot_setup.htm") == true }
             let heading = try await v.helpPane.web.evaluateJavaScript("document.querySelector('h1')?.textContent.trim() ?? document.title") as? String
             try check(heading == CopilotSetupRequest.guideTitle && v.helpPane.notice.stringValue.isEmpty, "IT setup guide opens the topic from the app's own Help")
-            let loaded = try await v.helpPane.web.evaluateJavaScript("performance.getEntriesByType('resource').map(e => e.name)") as? [String] ?? []
-            try check(loaded.allSatisfy { $0.hasPrefix(HelpResources.origin.absoluteString) }, "the guide loads nothing from the internet (\(loaded.count) files, all in the app)")
+            // Read from the page itself: WebKit's own list of loaded files leaves out the app's address.
+            let loaded = try await v.helpPane.web.evaluateJavaScript("[...document.querySelectorAll('script[src],link[href],img[src],iframe[src]')].map(e => e.src || e.href)") as? [String] ?? []
+            try check(!loaded.isEmpty && loaded.allSatisfy { $0.hasPrefix(HelpResources.origin.absoluteString) || $0.hasPrefix("data:") },
+                      "the guide needs nothing from the internet (\(loaded.count) files, all in the app)")
+            if let folder = ProcessInfo.processInfo.environment["STATSDIRECT_TEST_RENDER_DIR"] {
+                let picture = try await v.helpPane.web.takeSnapshot(configuration: nil)
+                if let tiff = picture.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                    try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("copilot-guide.png"))
+                }
+            }
         } else {
             // The shared topic comes with the Help publication. Until then the branch must not pass as finished.
             try check(ProcessInfo.processInfo.environment["STATSDIRECT_TEST_HELP_PENDING"] == "1" && v.helpPane.notice.stringValue == HelpPane.unavailableTopicMessage,

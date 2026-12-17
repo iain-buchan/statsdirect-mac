@@ -27236,14 +27236,27 @@ Teaching rationale: ${item.explanation}` : "";
     disabled: () => "AI restricted by policy"
   };
   var help = {
-    signedOut: (_, settings2) => settings2.provider?.id === "claude" ? "Set up your Claude API key in AI Options. Your draft is kept." : settings2.provider?.id === "microsoftcopilot" ? "Sign in with your Microsoft 365 work or school account. Your draft is kept." : settings2.providerManaged ? "Sign in to use AI. Your draft is kept." : "Choose an AI provider and sign in. Your draft is kept.",
-    setup: (p) => p === "Claude" ? "Set up your Claude API key in AI Options. Your draft is kept." : `StatsDirect needs to install the ${p} component before it can check your saved sign-in. Your draft is kept.`,
-    restoring: (p) => p === "Claude" ? "Checking your saved Claude API key. Your draft is kept." : `Checking your saved ${p} sign-in. Your draft is kept.`,
+    signedOut: (p, settings2) => settings2.providerManaged ? "Sign in to use AI. Your draft is kept." : "Choose an AI provider and sign in. Your draft is kept.",
+    setup: (p) => `StatsDirect needs to install the ${p} component before it can check your saved sign-in. Your draft is kept.`,
+    restoring: (p) => `Checking your saved ${p} sign-in. Your draft is kept.`,
     signingIn: (p) => `Finish signing in to ${p} in your browser. Your draft is kept and is not sent.`,
-    offline: (p) => p === "Claude" ? "StatsDirect could not reach Claude to check your API key. Your draft is kept. Choose Retry." : `StatsDirect could not reach ${p} to check your sign-in. Your draft is kept. Choose Retry.`,
+    offline: (p) => `StatsDirect could not reach ${p} to check your sign-in. Your draft is kept. Choose Retry.`,
     disabled: () => "Online AI is disabled by your organisation. Local analysis, R, lessons and help remain available."
   };
+  var own = {
+    claude: {
+      signedOut: () => "Set up your Claude API key in AI Options. Your draft is kept.",
+      setup: () => "Set up your Claude API key in AI Options. Your draft is kept.",
+      restoring: () => "Checking your saved Claude API key. Your draft is kept.",
+      offline: () => "StatsDirect could not reach Claude to check your API key. Your draft is kept. Choose Retry."
+    },
+    microsoftcopilot: { signedOut: () => "Sign in with your Microsoft 365 work or school account. Your draft is kept." }
+  };
   var words = (table, settings2) => (table[settings2.state] ?? table.signedOut)(providerName(settings2), settings2);
+  var helpWords = (settings2) => {
+    const state2 = Object.hasOwn(help, settings2.state) ? settings2.state : "signedOut", mine = own[settings2.provider?.id]?.[state2];
+    return mine ? mine() : words(help, settings2);
+  };
   var sendButton = (settings2) => settings2.state === "connected" ? "Send" : words(buttons, settings2);
   var connectionButton = (settings2) => settings2.state === "connected" ? providerName(settings2) : words(buttons, settings2);
   var withAccount = (start, settings2) => {
@@ -27251,9 +27264,9 @@ Teaching rationale: ${item.explanation}` : "";
     const name = accountName(settings2);
     return name ? `${start} as ${name}.` : `${start}. ${noDetails}`;
   };
-  var sendHelp = (settings2) => settings2.state === "connected" ? withAccount(`Send to ${providerName(settings2)}`, settings2) : words(help, settings2);
-  var connectionHelp = (settings2) => settings2.state === "connected" ? withAccount(`Connected to ${providerName(settings2)}`, settings2) : words(help, settings2);
-  var sharingNote = (settings2) => settings2.state === "connected" ? settings2.sharingRestriction?.trim() || `Sending shares learning context and up to 40 recent messages with ${providerName(settings2)}. Use Tutor context to choose which open StatsDirect documents to share. Earlier shared content can remain in the conversation. Do not include person identifiers.` : words(help, settings2);
+  var sendHelp = (settings2) => settings2.state === "connected" ? withAccount(`Send to ${providerName(settings2)}`, settings2) : helpWords(settings2);
+  var connectionHelp = (settings2) => settings2.state === "connected" ? withAccount(`Connected to ${providerName(settings2)}`, settings2) : helpWords(settings2);
+  var sharingNote = (settings2) => settings2.state === "connected" ? settings2.sharingRestriction?.trim() || `Sending shares learning context and up to 40 recent messages with ${providerName(settings2)}. Use Tutor context to choose which open StatsDirect documents to share. Earlier shared content can remain in the conversation. Do not include person identifiers.` : helpWords(settings2);
   var bundled = (entry) => entry.role === "assistant" && entry.source === "Study guide";
   function currentFrom(entries2, recipient) {
     const account = recipient || entries2.findLast((entry) => !bundled(entry))?.recipient;

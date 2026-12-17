@@ -143,7 +143,10 @@ enum InteractiveRConsole {
                     deliver(replay)
                 }
             }
-            document.web.evaluateJavaScript("window.StatsDirectRConsole?.setMode('\(desiredMode)')")
+            // WebKit gives the page the keyboard when a script focuses one of its fields. A page that has just loaded must not
+            // take it from someone who is already typing elsewhere in the window, as in Script AI's question box.
+            let typing = document.web.window?.firstResponder is NSText
+            document.web.evaluateJavaScript("window.StatsDirectRConsole?.setMode('\(desiredMode)',\(!typing))")
             return
         }
         guard body["sessionId"] as? String == session.sessionId, body["generation"] as? Int == session.generation else {

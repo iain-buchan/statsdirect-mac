@@ -322,6 +322,22 @@ extension RConsoleIntegrationTests {
         ai.open(doc)
         try check(ai.acknowledgement.state == .off && !ai.contextPanel.isHidden && !ai.sendButton.isEnabled,
                   "selecting a new workbook requires fresh console AI sharing confirmation")
+        // A new script page that finishes loading leaves the keyboard with someone typing in Script AI. Otherwise it takes it.
+        for typing in [true, false] {
+            if !typing { ai.hide() }
+            let late = viewer.makeRScript(script: "late <- 1", saved: true)
+            if typing { ai.open(late); viewer.window.makeFirstResponder(ai.input) }
+            try await wait("the new script page") {
+                (try? await evaluate(late, "window.StatsDirectRConsole?.snapshot().mode === 'script'")) as? Bool == true
+            }
+            _ = try await evaluate(late, "true")
+            try await Task.sleep(nanoseconds: 300_000_000)
+            let holder: NSResponder? = viewer.window.firstResponder, expected: NSResponder = typing ? ai.input : late.web
+            try check(holder === expected, typing ? "a script page that finishes loading leaves the keyboard in Script AI's question box"
+                      : "a new script takes the keyboard when nobody is typing elsewhere")
+            try await ready(late)
+            if let directory = late.rConsolePane?.session.workingDirectory { createdDirectories.append(directory) }
+        }
         completed = true
         return createdDirectories
     }

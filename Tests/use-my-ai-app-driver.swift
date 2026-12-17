@@ -299,7 +299,7 @@ enum SimulatedKeyboardNavigation {
                                                 context: nil, characters: characters, charactersIgnoringModifiers: characters,
                                                 isARepeat: false, keyCode: 48) { NSApp.postEvent(event, atStart: false) }
             }
-            // Until the app has taken every event posted before this one. A fixed 0.3 s was too short once on the hosted runner.
+            // Until the app has taken every event posted before this one.
             var taken = false
             let monitor = NSEvent.addLocalMonitorForEvents(matching: .applicationDefined) { event in
                 guard event.data1 == 0x5AB else { return event }

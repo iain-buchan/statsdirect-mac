@@ -1,6 +1,10 @@
 # AI providers on managed Macs
 
-Open **Help → AI Options…** or **StatsDirect → Settings…**. ChatGPT is the initial selection on an unmanaged Mac. Changing provider keeps each service’s credentials separate and withdraws sharing permissions. Confirm sharing again for the new recipient.\n\n## Microsoft Copilot\n\nChoose **Microsoft Copilot (work or school)** and sign in with a Microsoft 365 organisational account. StatsDirect checks the saved connection when the assistant opens. Sign-in alone sends no StatsDirect documents. Copilot uses a separate connection from ChatGPT.
+Open **Help → AI Options…** or **StatsDirect → Settings…**. ChatGPT is the initial selection on an unmanaged Mac. Changing provider keeps each service’s credentials separate and withdraws sharing permissions. Confirm sharing again for the new recipient.
+
+## Microsoft Copilot
+
+Choose **Microsoft Copilot (work or school)** and sign in with a Microsoft 365 organisational account. StatsDirect checks the saved connection when the assistant opens. Sign-in alone sends no StatsDirect documents. Copilot uses a separate connection from ChatGPT.
 
 ## Deployment for an NHS trust or another organisation
 

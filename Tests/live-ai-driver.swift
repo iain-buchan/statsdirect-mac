@@ -1,7 +1,7 @@
 import Cocoa
 import WebKit
 
-/// Asks the real Claude or Microsoft Copilot for R about made-up figures, through the worksheet pane, opens each reply with Open in R
+/// Asks the real ChatGPT, Claude or Microsoft Copilot for R about made-up figures, through the worksheet pane, opens each reply with Open in R
 /// and runs that script in R. As on Windows (tests/Learning/LiveAI.cs). The person connects in AI Options: this driver never
 /// enters or prints a key or an account. Requests are not kept. Replies and scripts go to STATSDIRECT_LIVE_RESULTS.
 @MainActor final class LiveHTTP: AIProviderHTTP {
@@ -40,13 +40,15 @@ import WebKit
         let app = NSApplication.shared, environment = ProcessInfo.processInfo.environment
         app.setActivationPolicy(.regular)
         UserDefaults.standard.set(false,forKey:"automaticUpdateChecks")
-        guard let name = environment["STATSDIRECT_LIVE_PROVIDER"], let provider = name == "claude" ? AIProvider.claude : name == "copilot" ? .copilot : nil,
+        guard let name = environment["STATSDIRECT_LIVE_PROVIDER"], let provider = name == "claude" ? AIProvider.claude : name == "copilot" ? .copilot : name == "chatgpt" ? .chatGPT : nil,
               let results = environment["STATSDIRECT_LIVE_RESULTS"] else { print("FAIL: set STATSDIRECT_LIVE_PROVIDER and STATSDIRECT_LIVE_RESULTS"); exit(1) }
         AIProviderPreference.defaultProvider = provider
         let v = Viewer(), folder = URL(fileURLWithPath:results).appendingPathComponent(name), scratch = folder.appendingPathComponent("app")
         try? FileManager.default.createDirectory(at:scratch,withIntermediateDirectories:true)
         v.learningStorageOverride = scratch.appendingPathComponent("Learning")
-        v.chatGPTTutor = ChatGPTTutor(executable:scratch.appendingPathComponent("no-chatgpt"),storage:scratch.appendingPathComponent("ChatGPT"),
+        // ChatGPT uses the connection of the installed app, whose folder the script names and puts back afterwards.
+        v.chatGPTTutor = ChatGPTTutor(executable:environment["STATSDIRECT_LIVE_CHATGPT"].map { URL(fileURLWithPath:$0) } ?? scratch.appendingPathComponent("no-chatgpt"),
+                                     storage:environment["STATSDIRECT_LIVE_CHATGPT_STORAGE"].map { URL(fileURLWithPath:$0) } ?? scratch.appendingPathComponent("ChatGPT"),
                                      resources:v.root.appendingPathComponent("Tutor"))
         v.chatGPTTutor.changed = { [weak v] in v?.connectionChanged() }
         let http = LiveHTTP(provider)
@@ -100,10 +102,11 @@ import WebKit
             do {
                 v.tabs.selectTabViewItem(sheet.item)
                 try await wait("the worksheet's own pane",seconds:20) { v.active === sheet && pane.workbookID == sheet.id && pane.sendButton.isEnabled }
-                let asked = http.answers
+                let asked = http.answers, shown = try await replies(pane)
                 pane.input.string = question; pane.send()
                 try await wait("the reply",seconds:620) { !pane.isBusy }
-                guard http.answers == asked + 1 else { throw Fault(errorDescription:"No reply (HTTP \(http.statuses.last ?? 0)). The pane says: \(note(pane))") }
+                guard provider == .chatGPT ? try await replies(pane) == shown + 1 : http.answers == asked + 1 else { throw Fault(errorDescription:"No reply (HTTP \(http.statuses.last ?? 0)). The pane says: \(note(pane))") }
+                if provider == .chatGPT { http.body = try await pane.transcript.web.evaluateJavaScript("[...document.querySelectorAll('article.assistant')].at(-1)?.innerText") as? String ?? "" }
                 try http.body.write(to:here.appendingPathComponent("reply.md"),atomically:true,encoding:.utf8)
                 let known = Set(v.documents.map(\.id))
                 let open = "(()=>{const b=[...document.querySelectorAll('article.assistant')].at(-1)?.querySelectorAll('button')??[];const r=[...b].filter(x=>x.textContent.trim()==='Open in R');r.at(-1)?.click();return r.length})()"
@@ -127,6 +130,9 @@ import WebKit
         }
         print("LIVE \(provider.name): \(questions.count) questions, \(failed) failed, \(http.split) replies with split brackets repaired")
         return failed
+    }
+    static func replies(_ pane: WorksheetAIPane) async throws -> Int {
+        try await pane.transcript.web.evaluateJavaScript("document.querySelectorAll('article.assistant').length") as? Int ?? 0
     }
     static func note(_ pane: WorksheetAIPane) -> String {
         func find(_ view: NSView) -> NSTextField? {

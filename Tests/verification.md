@@ -3553,4 +3553,14 @@ Compared with the Windows branch `release/5.4.0` at `7ae541f7`. The engine, Wind
   - At `103a6fd9`: the engine, worksheet and JavaScript checks (`test.sh`) passed, with 315 JavaScript tests, and rebuilding the web bundles changed nothing. These 19 suites passed with no failure: copilot, script-ai, report-ai, worksheet-ai (597), use-my-ai, ai-sharing, learning-workspace, learning-recovery, conversation-r, tutor-protocol, tutor-setup, unified-toolbar, grid-selection, mac-parity, r-console-integration, r-chart-export-render, help-pane, provider-learning and analysis-workflow.
   - At `3ebf6946`, which adds Retry for a busy service: copilot, use-my-ai, worksheet-ai, script-ai, report-ai, ai-sharing and provider-learning passed again. The provider run gave 104 Copilot and 146 Claude checks, six of them with two synthetic entries in the real Keychain across two processes. Both entries were removed.
 - Same as Windows, by design: with one filled cell in a column, choosing the whole column sends that one cell, although the sharing text speaks of 2 to 4,000 cells. A click on a single cell sends none.
-- Not checked: a real Claude key, a real Microsoft work sign-in, the macOS question before a paste, and a managed Mac.
+- The hosted check of `2dbc7dba` failed in one keyboard test: Option-Tab in the Script AI question box, read 0.3 s after the key press. The test now waits until the app has taken the key press. It passed here normally and with the Mac kept busy.
+
+### Real Claude and Microsoft Copilot · 17 December 2026
+
+`Scripts/test-live-ai.sh` builds a separate copy of the app with its own Keychain entries. Iain connected both services in AI Options. The copy asked six questions about nine made-up pairs in the worksheet pane, opened each reply with Open in R and ran the script in R 4.6.1.
+
+- Claude (Sonnet 5.5): six replies, and all six scripts ran. Microsoft Copilot, with the StatsDirect Ltd registration supplied at run time: six replies, and all six scripts ran. The paired t test (t = 4.4235, 95% CI 26.86 to 85.36) and the Wilcoxon test (V = 45, P = 0.0039) from both agreed with a separate calculation in R.
+- The first attempt found a fault that the simulated tests had missed. With AI Options or the Claude set-up in front, Command-V pasted the copied key into the workbook behind. Edit commands now go to the window that has the keyboard, and a test covers Cut and Paste for both windows. Iain then pasted the key with Command-V, and macOS asked nothing.
+- The real Copilot had split the two opening brackets of a data lookup in the Windows test. The Mac now joins them, as Windows 5.4.1 does. Copilot split none in these six replies, so only the simulated reply has exercised the repair on the Mac.
+- The key and the sign-in were removed from the copy afterwards. No key, token or account was found in the saved results.
+- Not checked with the real Claude or Copilot: the Script, Report and Learning assistants. Not checked at all: the message shown when macOS refuses a paste, and a managed Mac.

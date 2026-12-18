@@ -51,6 +51,21 @@ struct ClaudeCredential: Codable, Equatable {
 @MainActor protocol ClaudeCredentials {
     func load() throws -> ClaudeCredential?
     func store(_ value: ClaudeCredential?, replacing expected: UUID?) throws
+    /// The model last chosen, under the opaque recipient key of the key it was chosen with and nothing of the key itself.
+    /// It outlives Remove key, so the same key added again opens at that model; a level is not kept. As Windows keeps
+    /// claude-model.json (ChatGPTTutor.Claude.cs, 5.4.4).
+    func pinnedModel() -> (recipient: String, model: String)?
+    func pinModel(recipient: String, model: String)
+}
+extension ClaudeCredentials {
+    func pinnedModel() -> (recipient: String, model: String)? {
+        guard let value = UserDefaults.standard.dictionary(forKey:"claudeModel") as? [String:String],
+              let recipient = value["recipient"], let model = value["model"] else { return nil }
+        return (recipient,model)
+    }
+    func pinModel(recipient: String, model: String) {
+        UserDefaults.standard.set(["recipient":recipient,"model":model],forKey:"claudeModel")
+    }
 }
 @MainActor struct ClaudeKeychain: ClaudeCredentials {
     private let entry = ProviderKeychainItem(service:"Claude",account:"workspace-api")
@@ -155,9 +170,12 @@ struct ClaudeCredential: Codable, Equatable {
     }
     var recipient: String? {
         guard permitted(), !isChecking, let active, selected != nil else { return nil }
-        // The HMAC secret is local. No key fragment or account identifier goes
-        // into records, tooltips, logs, the question, or the conversation.
-        return AIRecipient.key(provider:AIProvider.claude.id,userID:active.key,accountID:"api.anthropic.com",secret:secret)
+        return recipientKey(for:active.key)
+    }
+    // The HMAC secret is local. No key fragment or account identifier goes
+    // into records, tooltips, logs, the question, or the conversation.
+    private func recipientKey(for key: String) -> String? {
+        AIRecipient.key(provider:AIProvider.claude.id,userID:key,accountID:"api.anthropic.com",secret:secret)
     }
     init(store: ClaudeCredentials, http: AIProviderHTTP, secret: Data, permitted: @escaping () -> Bool) {
         self.store=store
@@ -320,7 +338,10 @@ struct ClaudeCredential: Codable, Equatable {
             if let saved, saved.key == value {
                 choice = saved
             } else {
-                choice = ClaudeCredential(key:value,model:offered[0].id)
+                // A key added again opens at the model last chosen with it, or says that model is unavailable, as on Windows.
+                let pinned = self.store.pinnedModel()
+                let model = pinned.flatMap { $0.recipient == self.recipientKey(for:value) ? $0.model : nil } ?? offered[0].id
+                choice = ClaudeCredential(key:value,model:model)
                 try self.store.store(choice,replacing:saved?.revision)
             }
             self.hasKey = true
@@ -373,6 +394,7 @@ struct ClaudeCredential: Codable, Equatable {
         let value = ClaudeCredential(key:active.key,model:id,effort:id == active.model ? selectedEffort : nil)
         do { try store.store(value,replacing:active.revision) }
         catch ClaudeFailure.changed { invalidateCredential(); throw ClaudeFailure.changed }
+        if let pin = recipientKey(for:active.key) { store.pinModel(recipient:pin,model:id) }
         observedVersion = value.revision
         self.active = value
         failure = nil
@@ -386,6 +408,7 @@ struct ClaudeCredential: Codable, Equatable {
         let value = ClaudeCredential(key:active.key,model:model.id,effort:level)
         do { try store.store(value,replacing:active.revision) }
         catch ClaudeFailure.changed { invalidateCredential(); throw ClaudeFailure.changed }
+        if let pin = recipientKey(for:active.key) { store.pinModel(recipient:pin,model:model.id) }
         observedVersion = value.revision
         self.active = value
         failure = nil

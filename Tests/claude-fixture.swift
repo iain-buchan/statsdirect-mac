@@ -20,6 +20,9 @@ import WebKit
         self.value = value
         writes += 1
     }
+    var pin: (recipient: String, model: String)?
+    func pinnedModel() -> (recipient: String, model: String)? { pin }
+    func pinModel(recipient: String, model: String) { pin = (recipient,model) }
 }
 
 @MainActor final class ClaudeTestTransport: AIProviderHTTP {
@@ -457,7 +460,9 @@ import WebKit
         try restarted.chooseEffort("low")
         try restarted.remove()
         try await restarted.verify(Fixture.a)
-        try check(store.value?.effort == nil && restarted.selectedEffort == nil,"removing the key forgets its level, as signing out of ChatGPT does")
+        try check(store.value?.model == "claude-haiku-x" && store.value?.effort == nil && restarted.selectedEffort == nil &&
+                  restarted.modelNotice == nil && store.pin?.recipient == restarted.recipient && !(store.pin?.recipient.contains(Fixture.a) ?? true),
+                  "removing the key keeps its model, under the key's opaque recipient alone, but not its level, as on Windows")
         try restarted.chooseEffort("low")
         try await restarted.verify(Fixture.b)
         body = try await sent(restarted)
@@ -469,6 +474,14 @@ import WebKit
         let chosen = ClaudeCredential(key:Fixture.a,model:"claude-haiku-x",effort:"high")
         let back = try JSONDecoder().decode(ClaudeCredential.self,from:JSONEncoder().encode(chosen))
         try check(old.effort == nil && old.model == "claude-haiku-x" && back == chosen,"a key saved before this version opens at Model default")
+        // The second key chose nothing, so the model kept is still the first key's. Once the list no longer offers it, the
+        // first key added again opens at the first model and says so, as on Windows.
+        try restarted.remove()
+        service.extraModels = try entries(windowsList).filter { $0["id"] as? String != "claude-haiku-x" }
+        try await restarted.verify(Fixture.a)
+        try check(store.pin?.model == "claude-haiku-x" && restarted.selected?.id == "claude-sonnet-y" &&
+                  restarted.modelNotice == "Your previous Claude model is unavailable. The current choice is Claude Sonnet Y.",
+                  "a key added again whose model is no longer offered opens at the first model, and says so")
         service.extraModels = []
         try restarted.remove()
     }

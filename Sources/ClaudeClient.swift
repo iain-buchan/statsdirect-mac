@@ -43,6 +43,9 @@ enum ClaudeFailure: Error, LocalizedError, Equatable {
 struct ClaudeCredential: Codable, Equatable {
     let key: String
     let model: String
+    /// The reasoning effort chosen for this key and model. None: the level Claude sets for the model. An entry saved before
+    /// there was a choice has none.
+    var effort: String? = nil
     private(set) var revision = UUID()
 }
 @MainActor protocol ClaudeCredentials {
@@ -65,9 +68,46 @@ struct ClaudeCredential: Codable, Equatable {
 }
 
 @MainActor final class ClaudeClient {
-    struct Model: Equatable { let id: String; let title: String }
+    struct Model: Equatable {
+        let id: String
+        let title: String
+        /// The reasoning efforts the list offers for this model, in the order of `effortLevels`: none unless it offers two.
+        var efforts: [String] = []
+        /// The model's own max_tokens, where the list gives one.
+        var limit: Int? = nil
+    }
     /// The models think before they answer, and that thinking counts towards the same limit as the answer.
     static let maxTokens = 16_000
+    /// The levels offered, in Windows' order and words (5.4.4). Any other level in the list is ignored.
+    static let effortLevels: [(id: String, help: String)] = [
+        ("low","The quickest and least costly answers, with the least thinking."),
+        ("medium","A balance of speed, cost and depth."),
+        ("high","More thinking, for complex questions."),
+        ("xhigh","Longer thinking for the hardest questions. Slower, and uses more API credit."),
+        ("max","As much thinking as the response limit allows. The slowest, and uses the most API credit.")]
+    /// What the model list says of a model's reasoning effort and response limit, by Windows' rules (ClaudeClient.cs, 5.4.4):
+    /// a level is offered when capabilities.effort and that level are each marked supported with JSON true, and a choice
+    /// only when two or more are. The limit is a whole number from 1 that fits 32 bits. Any other shape there means no
+    /// level or no limit; it never fails the list.
+    static func reasoning(_ entry: [String:Any]) -> (efforts: [String], limit: Int?) {
+        func supported(_ value: Any?) -> Bool {
+            guard let item = value as? [String:Any], let flag = item["supported"] as? NSNumber else { return false }
+            return CFGetTypeID(flag) == CFBooleanGetTypeID() && flag.boolValue
+        }
+        var limit: Int?
+        if let number = entry["max_tokens"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+           let whole = Int32(exactly:number.doubleValue), whole > 0 { limit = Int(whole) }
+        guard let capabilities = entry["capabilities"] as? [String:Any], supported(capabilities["effort"]),
+              let effort = capabilities["effort"] as? [String:Any] else { return ([],limit) }
+        let offered: [String] = effortLevels.map(\.id).filter { supported(effort[$0]) }
+        return (offered.count > 1 ? offered : [],limit)
+    }
+    /// Model default keeps 16,000 tokens. The two highest levels may think for longer: 64,000, or the model's own limit
+    /// when that is smaller. As on Windows.
+    static func tokens(for effort: String?, limit: Int?) -> Int {
+        guard effort == "xhigh" || effort == "max" else { return maxTokens }
+        return min(64_000,limit ?? 64_000)
+    }
     /// Seconds. A list of models is quick; a long answer may need minutes. Stop still ends it at once.
     static let modelListWait: TimeInterval = 60, answerWait: TimeInterval = 600
     /// The families offered, in the order of choice for a new key.
@@ -96,6 +136,22 @@ struct ClaudeCredential: Codable, Equatable {
     var modelNotice: String? {
         guard let active, let selected, selected.id != active.model else { return nil }
         return "Your previous Claude model is unavailable. The current choice is \(selected.title)."
+    }
+    /// The level saved with this key and model, while the model in use still offers it. Otherwise none: the model's own
+    /// level, with no notice, as on Windows.
+    var selectedEffort: String? {
+        guard let active, let effort = active.effort, let model = selected, model.id == active.model,
+              model.efforts.contains(effort) else { return nil }
+        return effort
+    }
+    /// The model in use and its levels, as AI Options shows them; nil when it offers no choice. The list does not say which
+    /// level is the model's default, so the first item names none.
+    var effortModel: AIModel? {
+        guard let model = selected, model.efforts.count > 1 else { return nil }
+        let efforts: [AIReasoningEffort] = model.efforts.compactMap { id in
+            Self.effortLevels.first { $0.id == id }.map { AIReasoningEffort(id:$0.id,help:$0.help) }
+        }
+        return AIModel(id:model.id,slug:model.id,name:model.title,help:"",isDefault:false,efforts:efforts,recommendedEffort:nil)
     }
     var recipient: String? {
         guard permitted(), !isChecking, let active, selected != nil else { return nil }
@@ -204,7 +260,8 @@ struct ClaudeCredential: Codable, Equatable {
                 // The advertised family. Older catalogues can describe it only in the display name.
                 let family = value["line"] as? String ?? title.lowercased().split(separator:" ").map(String.init).first { Self.families.contains($0) }
                 guard let family, let place = Self.families.firstIndex(of:family) else { continue }
-                result.append((Model(id:id,title:title),place + (lifecycle == "deprecated" ? Self.families.count : 0),value["created_at"] as? String ?? ""))
+                let reasoning = Self.reasoning(value)
+                result.append((Model(id:id,title:title,efforts:reasoning.efforts,limit:reasoning.limit),place + (lifecycle == "deprecated" ? Self.families.count : 0),value["created_at"] as? String ?? ""))
             }
             if !more {
                 guard !result.isEmpty else { throw ClaudeFailure.noModels }
@@ -311,7 +368,22 @@ struct ClaudeCredential: Codable, Equatable {
     }
     func choose(_ id: String) throws {
         guard permitted(), !isBusy, let active, models.contains(where:{$0.id == id}) else { throw ClaudeFailure.changed }
-        let value = ClaudeCredential(key:active.key,model:id)
+        // Another model returns to its own level. Choosing the same model again keeps the level while the model still
+        // offers it, as on Windows (ChooseClaudeModel, 5.4.4).
+        let value = ClaudeCredential(key:active.key,model:id,effort:id == active.model ? selectedEffort : nil)
+        do { try store.store(value,replacing:active.revision) }
+        catch ClaudeFailure.changed { invalidateCredential(); throw ClaudeFailure.changed }
+        observedVersion = value.revision
+        self.active = value
+        failure = nil
+        changed()
+    }
+    /// A level for the model in use, kept with the key and that model. None returns to the model's own level. It applies
+    /// from the next question.
+    func chooseEffort(_ level: String?) throws {
+        guard permitted(), !isBusy, let active, let model = selected,
+              level.map({ model.efforts.contains($0) }) ?? true else { throw ClaudeFailure.changed }
+        let value = ClaudeCredential(key:active.key,model:model.id,effort:level)
         do { try store.store(value,replacing:active.revision) }
         catch ClaudeFailure.changed { invalidateCredential(); throw ClaudeFailure.changed }
         observedVersion = value.revision
@@ -357,11 +429,15 @@ struct ClaudeCredential: Codable, Equatable {
             guard !prompt.json.contains(active.key), !prompt.instructions.contains(active.key) else {
                 throw ClaudeFailure.privateKey
             }
-            let payload = try JSONSerialization.data(withJSONObject:[
-                "model":model.id,"max_tokens":Self.maxTokens,"stream":true,
+            // A chosen level goes as output_config; Model default sends none. As on Windows (5.4.4).
+            let effort: String? = self.selectedEffort
+            var body: [String:Any] = [
+                "model":model.id,"max_tokens":Self.tokens(for:effort,limit:model.limit),"stream":true,
                 "system":prompt.instructions + "\nUse the user JSON as reference and answer currentQuestion.",
                 "messages":[["role":"user","content":prompt.json]]
-            ])
+            ]
+            if let effort { body["output_config"] = ["effort":effort] }
+            let payload = try JSONSerialization.data(withJSONObject:body)
             let request = try self.request("messages",key:active.key,payload:payload)
             // The policy, the key and its model: checked before the question goes, before any of its answer is shown and
             // before the whole answer is given.

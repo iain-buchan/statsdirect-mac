@@ -438,6 +438,11 @@ import Cocoa
             modelNote.stringValue = claude.modelNotice ?? ""
             modelNote.isHidden = modelNote.stringValue.isEmpty
         }
+        // Claude's levels come with its model list: Advanced is shown only for a model that offers two or more, as on Windows.
+        if let claude = tutor.claude {
+            refreshEffort(state == .connected && !claude.isChecking ? claude.effortModel : nil, selected: claude.selectedEffort,
+                          loading: false, enabled: !claude.isBusy, defaultHelp: "Use the level Claude sets for this model, even if it changes.")
+        }
         var activity = [String]()
         if state == .restoring { activity.append(status.stringValue) }
         if reads?.modelsPending == true { activity.append(modelLoading.stringValue) }
@@ -486,7 +491,10 @@ import Cocoa
         allowance.setAccessibilityValue(allowance.stringValue)
         modelNote.stringValue = connected ? chatGPT.modelNotice ?? "" : ""
         modelNote.isHidden = modelNote.stringValue.isEmpty
-        refreshEffort(connected: connected, loading: loadingModels)
+        if tutor.claude == nil {
+            refreshEffort(connected && !loadingModels ? chatGPT.effortModel : nil, selected: chatGPT.selectedEffort, loading: loadingModels,
+                          defaultHelp: "Follow the model’s recommended reasoning effort, even if it changes.")
+        }
         guard connected, !loadingModels else { return }
         let provider = snapshot.provider, chosen = AIModelPreference.chosen, listed = chatGPT.models
         // Items go into the menu themselves: NSPopUpButton's addItem(withTitle:) drops an earlier item of the same title,
@@ -551,8 +559,8 @@ import Cocoa
         refresh()
     }
 
-    private func refreshEffort(connected: Bool, loading: Bool) {
-        let model = connected && !loading ? chatGPT.effortModel : nil
+    /// Advanced and its Reasoning effort, for the model in use: ChatGPT's levels or Claude's.
+    private func refreshEffort(_ model: AIModel?, selected: String?, loading: Bool, enabled: Bool = true, defaultHelp: String) {
         let available = (model?.efforts.count ?? 0) > 1
         if !available { expanded = false }
         advancedSlot.isHidden = !available && !loading
@@ -561,12 +569,11 @@ import Cocoa
         advanced.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
         advanced.setAccessibilityExpanded(expanded)
         effortRow.isHidden = !expanded
-        effortPopup.isEnabled = expanded
+        effortPopup.isEnabled = expanded && enabled
         effortPopup.removeAllItems()
         guard expanded, let model else { return }
-        let selected = chatGPT.selectedEffort
         effortPopup.addItem(withTitle: model.defaultEffortTitle)
-        effortPopup.lastItem?.toolTip = "Follow the model’s recommended reasoning effort, even if it changes."
+        effortPopup.lastItem?.toolTip = defaultHelp
         for option in model.efforts {
             let item = NSMenuItem(title: option.title, action: nil, keyEquivalent: "")
             item.representedObject = option.id
@@ -585,8 +592,16 @@ import Cocoa
     }
 
     @objc private func effortChanged() {
-        guard effortPopup.isEnabled, reads?.recipient == tutor.recipient else { return }
-        chatGPT.chooseEffort(effortPopup.selectedItem?.representedObject as? String)
+        guard effortPopup.isEnabled else { return }
+        let level = effortPopup.selectedItem?.representedObject as? String
+        if let client = tutor.claude {
+            do { try client.chooseEffort(level); message.stringValue = "" }
+            catch { message.stringValue = error.localizedDescription }
+            refresh()
+            return
+        }
+        guard reads?.recipient == tutor.recipient else { return }
+        chatGPT.chooseEffort(level)
         refresh()
     }
 

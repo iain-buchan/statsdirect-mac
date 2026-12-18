@@ -96,6 +96,33 @@ import Foundation
         }
         try check(clicks.count>=28 && clicks.contains { $0["before"] != nil } && wrong.isEmpty,
                   "a click is matched to a block as the shared examples say for all \(clicks.count) clicks" + (wrong.isEmpty ? "" : "; wrong: " + wrong.joined(separator:" | ")))
+        // A reply that stopped: what this reader adds before the notice is what the shared examples say. The readers then
+        // gain the block the reply ended inside, nothing else changes, and nothing more is left to close.
+        let stopped=examples["stopped"] as! [[String:Any]]
+        wrong=[]
+        var closedBlocks=0, afterBreak=0
+        for item in stopped {
+            let reply=item["markdown"] as! String, closing=item["closing"] as! String
+            let added=ConversationRScript.closingFence(reply)
+            let before=ConversationRScript.readBlocks(reply), after=ConversationRScript.readBlocks(reply+added)
+            let gained: Int=closing.isEmpty ? 0 : 1
+            var same: Bool=after.count==before.count+gained
+            for (old,new) in zip(before,after) {
+                let shown: Bool=units(old.shown)==units(new.shown)
+                let text: Bool=units(old.text)==units(new.text)
+                if old.r != new.r || !shown || !text { same=false }
+            }
+            let nothingMore: Bool=ConversationRScript.closingFence(reply+added).isEmpty
+            let exact: Bool=units(added)==units(closing)
+            if !exact || !same || !nothingMore { wrong.append(item["name"] as! String) }
+            if !closing.isEmpty { closedBlocks+=1 }
+            if !closing.isEmpty && !closing.hasPrefix("\n") { afterBreak+=1 }
+        }
+        let stoppedNames: String=wrong.isEmpty ? "" : "; wrong: " + wrong.joined(separator:" | ")
+        try check(stopped.count>=18 && closedBlocks>=12 && afterBreak>=3 && wrong.isEmpty,
+                  "a reply that stopped has its open block closed as the shared examples say for all \(stopped.count) replies" + stoppedNames)
+        try check(ConversationRScript.closingFence("").isEmpty && ConversationRScript.closingFence("Use:\n\n```r\nx <- 1\n```\n").isEmpty,
+                  "an empty reply and a reply whose blocks are all closed have nothing added")
         let tabbed=ConversationRScript.readBlocks("```r\nf <- function(x) {\n\tx + 1\n}\n```")
         try check(tabbed.count==1 && tabbed[0].shown=="f <- function(x) {\n    x + 1\n}" && tabbed[0].text=="f <- function(x) {\n\tx + 1\n}"
                   && ConversationRScript.blocks("```r\nf <- function(x) {\n\tx + 1\n}\n```").map(\.code)==[tabbed[0].text],

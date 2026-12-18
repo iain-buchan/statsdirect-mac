@@ -1932,7 +1932,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                 if !partial.isEmpty {
                     // An incomplete reply: its completed code can still be copied, or opened in R for review, as on Windows
                     // (ScriptAIPane.cs). It keeps the worksheet values read for it, which that code may use.
-                    var row = ["id": replyID, "role": "assistant", "text": partial + "\n[Reply stopped before completion.]",
+                    var row = ["id": replyID, "role": "assistant", "text": partial + ConversationRScript.closingFence(partial) + "\n[Reply stopped before completion.]",
                                "incomplete": "true", "reads": reads]
                     if !answeringModel.isEmpty { row["model"] = answeringModel }
                     context.attachWorksheetInputs(to: &row)

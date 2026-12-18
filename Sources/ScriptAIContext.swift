@@ -353,7 +353,7 @@ struct WorksheetAIRead: Codable, Equatable {
                 try checkReport(worksheetReport)
                 guard worksheetReportAllowed?(worksheetReport) == true else { throw AIDataFailure.changed }
             }
-        }, delivered: { [self] in
+        }, check: { [self] in try check() }, delivered: { [self] in
             if let read { delivered("statsdirect_read_data",read) }
         })
     }

@@ -174,7 +174,9 @@ import WebKit
         guard ["r","report"].contains(doc.kind) else { return }
         viewer.worksheetAI?.hide()
         if scriptID != doc.id {
-            saveChoices();stop();scriptID=doc.id
+            // Another document takes the pane: the reply on its way is stopped and none of it is kept, in the conversation
+            // left behind or in this one, as on Windows (ScriptAIPane.cs, Open: Stop() and partial = "").
+            saveChoices();endReply(keepingPartial:false);scriptID=doc.id
             if conversations[doc.id]==nil { conversations[doc.id]=Conversation() }
             input.string=conversation!.draft
         }
@@ -444,14 +446,15 @@ import WebKit
         input.string=question;chat.draft=question
         return true
     }
-    @objc func stop() {
-        savePartialReply()
+    @objc func stop() { endReply(keepingPartial:true) }
+    private func endReply(keepingPartial: Bool) {
+        if keepingPartial { savePartialReply() }
         task?.cancel();task=nil;requestID=nil;activeContext=nil;partial="";render();updateConnection()
     }
     private func savePartialReply() {
         guard let chat=conversation, !partial.isEmpty else { return }
         var row=["id":replyID,"rData":activeContext?.rData ?? "","role":"assistant",
-                 "text":partial+"\n[Reply stopped before completion.]","incomplete":"true"]
+                 "text":partial+ConversationRScript.closingFence(partial)+"\n[Reply stopped before completion.]","incomplete":"true"]
         if !answeringModel.isEmpty { row["model"]=answeringModel }
         chat.messages.append(row)
     }

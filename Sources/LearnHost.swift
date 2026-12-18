@@ -158,6 +158,7 @@ extension Viewer {
         default: learningScript(doc,"notice","StatsDirect does not understand the Learning page's request \"\(action)\". The Learning package and this StatsDirect may be out of step.")
         }
     }
+    static let replyStillArriving = "This reply is still arriving. Wait until it is complete, then open its code in R."
     func learningRScript(_ doc: Document,messageID: String,lessonID: String,blockIndex: Int,shown: String? = nil,before: [String]? = nil) throws -> String {
         let rows=(doc.learningState?["conversation"] as? [[String:Any]] ?? []).filter{$0["lessonId"] as? String == lessonID || ($0["lessonId"] == nil && lessonID == "epidemiology")}
         let messages: [[String:String]]=rows.map { row in
@@ -168,7 +169,12 @@ extension Viewer {
             if let context=doc.learningRContexts[result["id"] ?? ""] { result["rData"]=context["rData"] }
             return result
         }
-        guard let index=messages.firstIndex(where:{$0["id"]==messageID}) else { throw ConversationRScript.Failure(message:"That conversation has changed. Select its R code again.") }
+        guard let index=messages.firstIndex(where:{$0["id"]==messageID}) else {
+            // The shared page leaves Open in R on a reply that is still arriving, which is not in the record yet. Windows'
+            // host answers with the same sentence.
+            if doc.learningTask != nil, doc.learningRequestID == messageID { throw ConversationRScript.Failure(message:Self.replyStillArriving) }
+            throw ConversationRScript.Failure(message:"That conversation has changed. Select its R code again.")
+        }
         var block=blockIndex
         if let shown {
             block=ConversationRScript.findBlock(ConversationRScript.readBlocks(messages[index]["text"] ?? ""),position:blockIndex,shown:shown,before:before)

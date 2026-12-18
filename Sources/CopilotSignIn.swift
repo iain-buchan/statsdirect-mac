@@ -6,10 +6,11 @@ import Darwin
 /// Only the public-client authorisation code returns to localhost. Tokens come
 /// directly from the tenant's HTTPS token endpoint. No web view sees either.
 enum CopilotFailure: Error, LocalizedError, Equatable {
-    case connection, timeout, unavailable, expired, denied, busy, invalidReply, invalidAccount, signIn, storage, size, selection, changed
+    case connection, interrupted, timeout, unavailable, expired, denied, busy, invalidReply, invalidAccount, signIn, storage, size, selection, changed
     var errorDescription: String? {
         switch self {
         case .connection: return "Could not reach Microsoft Copilot. Check your connection and try again."
+        case .interrupted: return "The connection to Microsoft Copilot was lost before the reply was complete. Try again."
         case .timeout: return "Microsoft Copilot took too long to respond. Try again later."
         case .unavailable: return "Microsoft Copilot could not complete this request. Try again later."
         case .expired: return "Sign in to Microsoft Copilot again in AI Options."

@@ -115,11 +115,19 @@ import Darwin
         let saved = try String(contentsOf:v.learningFolder.appendingPathComponent("portfolio.json"),encoding:.utf8)
         try check(!saved.contains("PRIVATE_SENTINEL") && saved.contains("event: other notification"),"Private protocol text reached persistent portfolio diagnostics")
         print("PASS: completion during renderer failure replays once; later protocol streaming and safe persistent diagnostics work")
-        begin(v,d,"close-after-crash","Retain this partial when the failed tab is closed.")
+        // The text that had come ends inside R code. The block is closed before the notice, as the page and Windows close it
+        // (closingFence in the shared package), so that the notice is not shown as code.
+        let cut = "Retain this partial when the failed tab is closed.\n\n```r\nkept_code <- 1"
+        begin(v,d,"close-after-crash",cut)
         _ = try await crash(v,d); v.remove(d); v.openLearning()
         let reopened = v.documents.first{$0.kind == "learn"}!
         try await wait("closed failed tab restored") { (reopened.learningState?["conversation"] as? [[String:Any]])?.contains{($0["text"] as? String)?.contains("Retain this partial") == true} == true }
+        let texts = (reopened.learningState?["conversation"] as? [[String:Any]])?.compactMap { $0["text"] as? String } ?? []
+        let kept: String = texts.first { $0.contains("Retain this partial") } ?? ""
+        let wanted: String = cut + "\n```\n\n[Reply stopped before completion.]"
+        let closed: Bool = kept == wanted
+        try check(closed, "A reply cut inside R code was kept without its block closed before the notice")
         try check(reopened.learningSourceID == "__none__", "Reopening granted document sharing")
-        print("PASS: closing and reopening a failed tab retains received text without restoring sharing consent")
+        print("PASS: closing and reopening a failed tab retains received text, with its R block closed before the notice, without restoring sharing consent")
     }
 }

@@ -11,3 +11,5 @@ Content/learning-source-manifest.json -text -whitespace
 # The Learning page shell and stylesheet are copies of the pinned package (Learn/import_upstream.py); keep their bytes.
 Content/Learn/index.html -text -whitespace
 Content/Learn/learn.css -text -whitespace
+# Streams shared with StatsDirect for Windows are read as its bytes (Tests/Fixtures/Streams/README.md).
+Tests/Fixtures/Streams/streams.json -text -whitespace

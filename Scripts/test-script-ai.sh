@@ -17,7 +17,7 @@ SOURCES=()
 for source in Sources/*.swift; do
   if [[ "$source" != 'Sources/main.swift' ]]; then SOURCES+=("$source"); fi
 done
-if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == "Tests/copilot-driver.swift" ]]; then SOURCES+=(Tests/claude-fixture.swift Tests/copilot-request-checks.swift); fi
+if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == "Tests/copilot-driver.swift" ]]; then SOURCES+=(Tests/claude-fixture.swift Tests/copilot-request-checks.swift Tests/ai-streaming-checks.swift); fi
 swiftc "${STATSDIRECT_SWIFT_FLAGS[@]}" -emit-executable -module-name StatsDirectTest -emit-module-path "$TEST_WORK/StatsDirectTest.swiftmodule" -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache "${SOURCES[@]}" "$TEST_WORK/Viewer.swift" "${STATSDIRECT_AI_TEST_DRIVER:-Tests/script-ai-driver.swift}" -o "$TEST_WORK/driver" -framework Cocoa -framework WebKit -framework PDFKit -framework Security
 cp -cR "$BASE" "$TEST_APP"
 EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$TEST_APP/Contents/Info.plist")"
@@ -43,4 +43,10 @@ if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == 'Tests/worksheet-ai-driver.swift' && 
   "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --inline-worksheet-only
   "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --clarification-progress-only
 fi
+# The streams shared with StatsDirect for Windows, for the session that checks streamed replies.
+export STATSDIRECT_TEST_STREAMS="$ROOT/Tests/Fixtures/Streams/streams.json"
 "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests "${@:2}"
+# Streamed replies from Claude and Microsoft Copilot are checked in an app session of their own.
+if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == 'Tests/copilot-driver.swift' && "$#" -lt 2 ]]; then
+  "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --streaming-only
+fi

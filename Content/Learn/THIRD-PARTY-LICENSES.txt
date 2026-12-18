@@ -603,7 +603,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-highlight.js 11.12.0
+highlight.js 11.13.0
 BSD 3-Clause License
 
 Copyright (c) 2006, Ivan Sagalaev.

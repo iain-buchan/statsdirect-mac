@@ -68,16 +68,71 @@ extension CopilotRegistration {
             guard body.isEmpty else { throw CopilotFailure.invalidReply }
             opened += 1
             if let hook = beforeChat { beforeChat = nil; try await hook() }
-            return (createStatus,Data("{\"id\":\"session-\(opened)\"}".utf8))
+            return (createStatus,try JSONSerialization.data(withJSONObject:["id":conversation ?? "session-\(opened)"]))
         }
-        guard url.path == "/rest/conversations/session-\(opened)/chat" else { throw CopilotFailure.invalidReply }
+        // A question no longer comes this way: its answer is a stream of events.
+        throw CopilotFailure.invalidReply
+    }
+
+    /// The id that the service gives its conversation, where a check needs one of its own: otherwise session-1, session-2…
+    var conversation: String?
+    /// The stream in place of the usual one, for a check of one rule: whole events, as `event(_:)` writes them.
+    var events: ((_ conversation: String, _ prompt: String) -> [String])?
+    /// Where the body is cut into the pieces that arrive: by default unevenly, through lines, events and characters.
+    var cut: (Data) -> [Data] = SyntheticStream.uneven
+    /// Runs before each piece, and once more at the end of the stream: a delay, a wait for the check, or a failed connection.
+    var beforePiece: ((Int) async throws -> Void)?
+    /// A 200 reply that is not a stream of events.
+    var whole: Data?
+    /// A network layer that goes on handing pieces over after Stop.
+    var late = false
+    /// The streams on their way.
+    var active = 0
+    /// One event as Work IQ sent it in a real exchange (Windows, 18 December 2026): a single data line and a blank line, with
+    /// CRLF line ends and no id or event line.
+    static func event(_ conversation: [String:Any]) -> String {
+        "data: " + String(decoding:try! JSONSerialization.data(withJSONObject:conversation,options:[.sortedKeys]),as:UTF8.self) + "\r\n\r\n"
+    }
+    static func message(_ text: String, id: String) -> [String:Any] {
+        ["@odata.type":"#microsoft.graph.copilotConversationResponseMessage","id":id,"text":text,"createdDateTime":"2026-12-18T12:24:00Z",
+         "adaptiveCards":[Any](),"attributions":[Any](),"references":[Any](),"sensitivityLabel":NSNull()]
+    }
+    /// An update on the way: no turn counted, an empty name, and one message, the answer so far.
+    static func update(_ conversation: String, _ text: String) -> String {
+        event(["@odata.context":"https://example.invalid/$metadata#conversation","id":conversation,"createdDateTime":"2026-12-18T12:24:00Z",
+               "displayName":"","state":"active","turnCount":0,"messages":[message(text,id:"answer-1")]])
+    }
+    /// The last event: the turn counted, the question and then the answer.
+    static func last(_ conversation: String, prompt: String, _ text: String, turns: Int = 1) -> String {
+        event(["@odata.context":"https://example.invalid/$metadata#conversation","id":conversation,"createdDateTime":"2026-12-18T12:24:00Z",
+               "displayName":String(prompt.prefix(40)),"state":"active","turnCount":turns,
+               "messages":[message(prompt,id:"question-1"),message(text,id:"answer-1")]])
+    }
+    /// The answer as Work IQ sends it: every update repeats the text so far, and the last event has the whole conversation.
+    static func usual(_ conversation: String, prompt: String, answer: String) -> [String] {
+        var so = "", out = [String]()
+        for part in SyntheticStream.parts(answer,of:max(24,answer.count / 6)) { so += part; out.append(update(conversation,so)) }
+        return out + [last(conversation,prompt:prompt,answer)]
+    }
+    func stream(_ request: URLRequest, dispatched: () -> Void, piece: @MainActor (Data) throws -> Bool) async throws -> (Int,Data)? {
+        guard request.httpMethod == "POST", let url = request.url else { throw CopilotFailure.invalidReply }
+        requests.append(request)
+        dispatched()
+        active += 1
+        defer { active -= 1 }
+        let id = conversation ?? "session-\(opened)"
+        guard url.host == "workiq.svc.cloud.microsoft", request.value(forHTTPHeaderField:"Authorization") == "Bearer synthetic-access",
+              let content = request.httpBody, let body = try JSONSerialization.jsonObject(with:content) as? [String:Any],
+              url.path == "/rest/conversations/\(id)/chatOverStream" else { throw CopilotFailure.invalidReply }
         chats.append(body)
         if let hook = duringChat { duringChat = nil; try await hook() }
         if chatStatus != 200 { return (chatStatus,Data("PRIVATE_BODY".utf8)) }
         let reply = nextAnswer ?? answer?() ?? "Reply from Copilot \(chats.count)"
         nextAnswer = nil
-        return (200,try JSONSerialization.data(withJSONObject:["id":"session-\(opened)",
-                        "messages":[["text":latest],["text":reply]]]))
+        if let whole { return (200,whole) }
+        let stream: [String] = events?(id,latest) ?? Self.usual(id,prompt:latest,answer:reply)
+        let text: String = stream.joined()
+        return try await SyntheticStream.send(Data(text.utf8),cut:cut,before:beforePiece,late:late,to:piece)
     }
 }
 
@@ -109,7 +164,8 @@ extension CopilotRegistration {
         UserDefaults.standard.set(false,forKey:"DisableOnlineTutor")
         AIProviderPreference.defaultProvider = .chatGPT
         let v = Viewer()
-        let scratch = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("copilot-tests")
+        let scratch = Bundle.main.bundleURL.deletingLastPathComponent()
+            .appendingPathComponent(CommandLine.arguments.contains("--streaming-only") ? "streaming-tests" : "copilot-tests")
         v.learningStorageOverride = scratch.appendingPathComponent("Learning")
         v.chatGPTTutor = ChatGPTTutor(executable:scratch.appendingPathComponent("no-chatgpt"),
                                      storage:scratch.appendingPathComponent("ChatGPT"),resources:v.root.appendingPathComponent("Tutor"))
@@ -119,6 +175,13 @@ extension CopilotRegistration {
             Task { @MainActor in
                 do {
                     if hidden { v.window.alphaValue = 0; v.window.ignoresMouseEvents = true; v.window.setFrameOrigin(NSPoint(x: -6000, y: -6000)) }
+                    if CommandLine.arguments.contains("--streaming-only") {
+                        try await StreamingChecks.run(v)
+                        print("PASS: \(count) streaming checks complete"); fflush(stdout)
+                        v.closeApproved = true
+                        app.terminate(nil)
+                        return
+                    }
                     if CommandLine.arguments.contains("--request-only") { try await requestChecks(v, scratch: scratch); try await requestAccountChecks(v, scratch: scratch); print("PASS: \(count) request checks complete"); v.closeApproved = true; app.terminate(nil); return }
                     try await protocolTests()
                     try await integration(v, scratch:scratch)
@@ -139,7 +202,9 @@ extension CopilotRegistration {
                 } catch { print("FAIL: \(error.localizedDescription)"); exit(1) }
             }
         }
-        DispatchQueue.global().asyncAfter(deadline:.now()+180) { print("FAIL: Copilot tests timed out"); exit(1) }
+        // The streamed replies are held and released many times over, in four places for two providers.
+        let allowed: Double = CommandLine.arguments.contains("--streaming-only") ? 420 : 180
+        DispatchQueue.global().asyncAfter(deadline:.now()+allowed) { print("FAIL: Copilot tests timed out"); exit(1) }
         app.run()
     }
 

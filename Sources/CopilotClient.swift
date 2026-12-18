@@ -201,7 +201,9 @@ import Foundation
         return bytes
     }
 
-    func ask(expected: String, question: String, body: Data, context: ApprovedAIContext) async throws -> String {
+    /// `progress` is given the answer so far each time Copilot has written more: the whole of it, never a piece to add.
+    func ask(expected: String, question: String, body: Data, context: ApprovedAIContext,
+             progress: ChatGPTTutor.ProgressHandler? = nil) async throws -> String {
         guard operation == nil else { throw ChatGPTTutor.Failure(message:"Please wait for the current reply or stop it first.") }
         let version = revision
         dispatched = false
@@ -230,15 +232,28 @@ import Foundation
             let current = try verify()
             used = current.grant
             let request = try CopilotRequest.workIQ(current.access,conversation:id,body:body)
-            let reply = try await self.http.send(request) {
+            let sent = (try JSONSerialization.jsonObject(with:body) as? [String:Any])?["message"] as? [String:String]
+            var reply = CopilotReplyStream(conversation:id,prompt:sent?["text"] ?? question), shown = ""
+            let other = try await self.http.stream(request,dispatched:{
                 self.dispatched = true
                 context.delivered()
+            }) { piece in
+                // Nothing that arrives after Stop is read, whatever the network layer hands on.
+                try Task.checkCancellation()
+                // What had to hold before the question went must hold before any of its answer is shown. A change stops the
+                // reply at that moment, and nothing that comes later is shown.
+                _ = try verify()
+                try context.check()
+                try reply.take(piece)
+                let text = reply.text
+                if text != shown { shown = text; progress?(text) }
+                return false
             }
             _ = try verify()
-            let sent = (try JSONSerialization.jsonObject(with:body) as? [String:Any])?["message"] as? [String:String]
-            let answer = try CopilotRequest.answer(reply,conversation:id,question:sent?["text"] ?? question)
-            guard answer != question else { throw CopilotFailure.invalidReply }
-            return answer
+            try context.check()
+            // Anything but a stream of events is an error with its status, or is no answer.
+            if let other { _ = try CopilotRequest.result(other,creating:false); throw CopilotFailure.invalidReply }
+            return try reply.finish()
         }
         operation = task
         defer { operation = nil }

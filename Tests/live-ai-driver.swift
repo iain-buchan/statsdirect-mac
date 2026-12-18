@@ -21,6 +21,35 @@ import WebKit
         if ConversationRScript.joinSplitBrackets(body) != body { split += 1 }
         return result
     }
+    /// Each streamed answer: how many reads of the network brought it, the seconds to the first of them and to the last.
+    var streams = [(reads: Int, bytes: Int, first: Double, whole: Double)]()
+    func stream(_ request: URLRequest, dispatched: () -> Void, piece: @MainActor (Data) throws -> Bool) async throws -> (Int,Data)? {
+        var raw = Data(), reads = 0, first = 0.0
+        let began = Date()
+        let other = try await real.stream(request,dispatched:dispatched) { data in
+            if reads == 0 { first = Date().timeIntervalSince(began) }
+            reads += 1
+            raw.append(data)
+            return try piece(data)
+        }
+        statuses.append(other?.0 ?? 200)
+        guard other == nil else { return other }
+        streams.append((reads,raw.count,first,Date().timeIntervalSince(began)))
+        // The service's own text, read here apart from the app's readers: Claude's pieces of text joined in their blocks,
+        // or the answer in Work IQ's last event.
+        var blocks = [Int:String](), last: String?
+        for line in String(decoding:raw,as:UTF8.self).components(separatedBy:.newlines) where line.hasPrefix("data:") {
+            guard let value = try? JSONSerialization.jsonObject(with:Data(line.dropFirst(5).utf8)) as? [String:Any] else { continue }
+            if let index = value["index"] as? Int {
+                if (value["content_block"] as? [String:Any])?["type"] as? String == "text" { blocks[index] = "" }
+                if let delta = value["delta"] as? [String:Any], delta["type"] as? String == "text_delta" { blocks[index, default:""] += delta["text"] as? String ?? "" }
+            } else if let text = (value["messages"] as? [[String:Any]])?.last?["text"] as? String { last = text }
+        }
+        body = last ?? blocks.keys.sorted().compactMap { blocks[$0] }.joined(separator:"\n\n").trimmingCharacters(in:.whitespacesAndNewlines)
+        answers += 1
+        if ConversationRScript.joinSplitBrackets(body) != body { split += 1 }
+        return nil
+    }
 }
 
 @main @MainActor struct LiveAI {

@@ -165,10 +165,18 @@ import Cocoa
         var instructions = try String(contentsOf:chat.resources.appendingPathComponent(purpose.instructionsFile),encoding:.utf8)
         if let worksheetScope { instructions += "\n" + worksheetScope.instructions }
         let notes = questionNotes.filter { $0 != AIQuestionNotes.dataAvailable && $0 != AIQuestionNotes.reportReadable }
+        // The answer is shown as it is written, through the path that shows ChatGPT's: each time the newest whole text,
+        // read as the finished reply will be. Nothing is shown once the provider or the account is another.
+        let shown: ChatGPTTutor.ProgressHandler? = progress.map { show in
+            { [weak self] text in
+                guard let self, !self.ended, self.recipient == expected else { return }
+                show(ConversationRScript.joinSplitBrackets(text))
+            }
+        }
         if let claude {
             let prompt = try ApprovedAIContext.prompt(provider:.claude,question:question,purpose:purpose,messages:messages,
                                                        instructions:instructions,reference:context,notes:notes,snapshots:approved.records)
-            let reply = try await claude.ask(expected:expected,context:approved,prompt:prompt)
+            let reply = try await claude.ask(expected:expected,context:approved,prompt:prompt,progress:shown)
             guard self.claude === claude, recipient == expected else {
                 throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:true),sent:true)
             }
@@ -179,7 +187,7 @@ import Cocoa
         let body = try CopilotClient.body(question:question,purpose:purpose,messages:messages,instructions:instructions,
                                           reference:context,notes:notes,
                                           snapshots:approved.records)
-        let text = try await copilot.ask(expected:expected,question:question,body:body,context:approved)
+        let text = try await copilot.ask(expected:expected,question:question,body:body,context:approved,progress:shown)
         guard self.copilot === copilot, recipient == expected else {
             throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:true),sent:true)
         }

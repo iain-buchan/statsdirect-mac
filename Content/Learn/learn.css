@@ -23,11 +23,9 @@ body.study-mode{height:100vh;height:100dvh;display:flex;flex-direction:column;ov
 /* Size containment keeps long replies inside their own scroller. The chat's
    minimum includes its controls and a readable viewport, even on short screens. */
 .study-mode .messages{flex:1;min-height:130px;max-height:none;overflow-y:auto}
-/* Host variants, by the host-<platform> class the page sets on the document element: the Mac keeps size containment
-   for the scroller; the Windows host keeps its taller chat with no minimum for the scroller. */
-.host-mac .study-mode .messages{contain:size}
-.host-windows .study-mode .chat{min-height:230px}
-.host-windows .study-mode .messages{min-height:0}
+/* Both hosts, by the host-<platform> class the page sets on the document element, contain the scroller's size: in a
+   short window the page scrolls rather than squeezing the conversation below its minimum (Windows: not side by side). */
+.host-mac .study-mode .messages,.host-windows .study-mode .messages{contain:size}
 .study-mode .composer{padding:9px 14px}
 .study-mode .composer textarea{max-height:140px}
 .study-mode #chatStatus:empty{display:none}
@@ -91,6 +89,8 @@ select:disabled{opacity:.58}
   .study-mode:not(.conversation-focus) .lesson-material{min-height:0;overflow:auto;padding-right:4px}
   .study-mode:not(.conversation-focus) .lesson-guide[open]{max-height:none;overflow:visible}
   .study-mode:not(.conversation-focus) .chat{margin-top:0;min-height:0}
+  /* Side by side the page does not scroll: the Windows conversation gives way first, so that the composer is never cut off. */
+  .host-windows .study-mode:not(.conversation-focus) .messages{min-height:0;contain:none}
 }
 @media (max-width:760px){
   .learning-footer{align-items:flex-start;flex-direction:column;gap:5px}

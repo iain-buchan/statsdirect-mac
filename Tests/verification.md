@@ -3688,3 +3688,13 @@ The same branch. Windows pushed release/5.4.4 at `293714d4`; the rule is its com
   - `Scripts/test-learning-workspace.sh`, `Scripts/test-worksheet-ai.sh` and `Scripts/test-copilot.sh`: no failure. New: "Learning's worksheet read says when its titles are only column positions, as the AI panes do" and "a Worksheet AI Assist read whose columns all have headings has no sentence about titles".
   - `Scripts/test-script-ai.sh`: 116 checks and no failure, four of them new: the rule itself, and a ChatGPT read of a worksheet of its own without headings, with one heading cell empty, and with both headings. The new worksheet is made last, because it changes the documents that the accepted sharing covered.
   - The real-AI driver compiles (`STATSDIRECT_TEST_BUILD_ONLY=1`).
+
+## Learning learning-v2.1.2 and Help publication 767414e7, as Windows 5.4.4 · 18 December 2026
+
+The same branch. Iain's word in the Mac session, 18 December 2026 at about 23:05 UTC: "yes", to moving the Mac to Learning 2.1.2 and the latest shared Help, testing them here and pushing them to the pull request. statisticalhelp pull requests 54 and 55 were merged on his word in the Windows session (master `341f1d5c`); I checked the tag, the merges and master on GitHub.
+
+- Learning: `learning-v2.1.2` = statisticalhelp `676f4442` (tag object `5c5b1f5b`), imported with `Learn/import_upstream.py --write` and `--verify`. The Mac's own rule in `learn.css` is unchanged (`.host-mac .study-mode .messages{contain:size}`, now shared with Windows); the other new rules name only `.host-windows`, so the Mac's computed styles do not change. `HOST-CONTRACT.md`: wording.
+- Help: `Scripts/prepare-content-build.py --mode latest` resolved master `341f1d5c`, publication `767414e7`: 406 topics, 405 contexts, 880 desktop help files. Only `basics/script_ai.htm` changes in what a reader sees: its Reasoning effort paragraph now covers Claude, and says what returns a level to Model default, which matches the Mac. Tutor content is unchanged (37 lessons, 108 questions); its publication records move, and so does the Learning bundle's record of them (`Content/Learn/app.js`).
+- Tests on these sources, Apple silicon, 18 December 2026, with the app rebuilt (`build.sh`, content mode offline) and in a window in front:
+  - `Scripts/check-content-imports.py`: verified, 767414e7.
+  - `Scripts/test-help-pane.sh`, `Scripts/test-provider-learning.sh` and `Scripts/test-learning-workspace.sh`: 255 checks and no failure.

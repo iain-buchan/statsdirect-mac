@@ -108,6 +108,8 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
         var failure: URLError.Code?
         /// The failure comes before any status: the service was never reached.
         var unreached = false
+        /// The end, or the failure, is not sent until the check calls `letEnd`: after the parts have reached the reader.
+        var heldEnd = false
     }
     struct Record {
         var started = 0
@@ -118,7 +120,9 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var script = Script()
     nonisolated(unsafe) private static var record = Record()
-    static func prepare(_ next: Script) { lock.withLock { script = next; record = Record() } }
+    nonisolated(unsafe) private static var endAllowed = false
+    static func prepare(_ next: Script) { lock.withLock { script = next; record = Record(); endAllowed = false } }
+    static func letEnd() { lock.withLock { endAllowed = true } }
     static var seen: Record { lock.withLock { record } }
     private static func note(_ change: (inout Record) -> Void) { lock.withLock { change(&record) } }
     private var live = true
@@ -144,12 +148,15 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
                 self.client?.urlProtocol(self,didLoad:part.bytes)
             }
         }
-        queue.asyncAfter(deadline:.now() + delay + 0.02) {
-            guard self.isLive else { return }
-            Self.note { $0.finished = Date() }
-            if let failure = script.failure { self.client?.urlProtocol(self,didFailWithError:URLError(failure)) }
-            else { self.client?.urlProtocolDidFinishLoading(self) }
-        }
+        queue.asyncAfter(deadline:.now() + delay + 0.02) { self.finish(script,on:queue) }
+    }
+    private func finish(_ script: Script, on queue: DispatchQueue) {
+        guard isLive else { return }
+        let allowed: Bool = !script.heldEnd || Self.lock.withLock { Self.endAllowed }
+        guard allowed else { queue.asyncAfter(deadline:.now() + 0.02) { self.finish(script,on:queue) }; return }
+        Self.note { $0.finished = Date() }
+        if let failure = script.failure { client?.urlProtocol(self,didFailWithError:URLError(failure)) }
+        else { client?.urlProtocolDidFinishLoading(self) }
     }
     override func stopLoading() {
         Self.lock.withLock { live = false }
@@ -550,12 +557,21 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
         try await Task.sleep(nanoseconds:1_600_000_000)   // longer than the rest would have taken
         seen = StreamStub.seen
         try check(got.count == 1 && seen.sent.count == 1 && seen.stopped != nil,"network: nothing is sent or read after Stop")
-        // Failures part-way.
+        // Failures part-way. The failure is sent once the part has reached the reader. A failure that follows its data at
+        // once can overtake it inside the system's own layer: on the hosted macOS 15 runner the failure then came alone.
+        // What is checked here is the name the failure is given after text has come.
         for (code, failure) in [(URLError.Code.networkConnectionLost,CopilotFailure.interrupted),(.timedOut,.timeout)] {
-            StreamStub.prepare(.init(parts:[part("data: one\n\n",0.05)],failure:code))
+            StreamStub.prepare(.init(parts:[part("data: one\n\n",0.05)],failure:code,heldEnd:true))
             got = []
-            do { _ = try await network.stream(request,dispatched:{}) { data in got.append(data); return false }; try check(false,"network: a failure part-way is a failure") }
-            catch let error as CopilotFailure { try check(error == failure && got.count == 1,"network: a stream that fails part-way (\(code.rawValue)) is \(failure), after the part that came") }
+            let failing = Task { @MainActor in try await network.stream(request,dispatched:{}) { data in got.append(data); return false } }
+            try await wait("the part before the failure") { !got.isEmpty }
+            StreamStub.letEnd()
+            do { _ = try await failing.value; try check(false,"network: a failure part-way is a failure") }
+            catch let error as CopilotFailure {
+                let named: Bool = error == failure
+                let once: Bool = got.count == 1
+                try check(named && once,"network: a stream that fails part-way (\(code.rawValue)) is \(failure), after the part that came")
+            }
         }
         // A service that was never reached is another matter from a reply that was lost on its way.
         for (code, failure) in [(URLError.Code.cannotConnectToHost,CopilotFailure.connection),(.timedOut,.timeout)] {

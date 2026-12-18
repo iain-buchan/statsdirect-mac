@@ -84,6 +84,15 @@ jobs:
           swiftc -g -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache Sources/UpdateService.swift Sources/UpdateDownload.swift Sources/UpdateInstaller.swift Tests/update-installer-test.swift -o .build/update-installer-test
           .build/update-installer-test
           bash Scripts/test-update-host.sh
+      # The provider suite, with the streamed answers, and the conversation and recovery suites come before the long
+      # suites: they hold the checks that change most often, and a failure there is then known about 20 minutes into
+      # the run and not 90. They need only the built application, Swift, Python and R.
+      - name: Use my AI, the model choice and the allowance
+        run: Scripts/test-use-my-ai.sh "$PWD/StatsDirect.app"
+      - name: Conversation R replay and Learning recovery
+        run: |
+          RSCRIPT="$(command -v Rscript)" bash Scripts/test-conversation-r.sh
+          bash Scripts/test-learning-recovery.sh
       - name: Engine and R comparison tests
         run: ./test.sh
       - name: Worksheet column selection gestures
@@ -167,14 +176,8 @@ jobs:
           Scripts/test-script-ai.sh
           Scripts/test-report-ai.sh
           Scripts/test-worksheet-ai.sh
-      - name: Use my AI, the model choice and the allowance
-        run: Scripts/test-use-my-ai.sh "$PWD/StatsDirect.app"
       - name: Learning reads of approved documents
         run: bash Scripts/test-learning-workspace.sh "$PWD/StatsDirect.app"
-      - name: Conversation R replay and Learning recovery
-        run: |
-          RSCRIPT="$(command -v Rscript)" bash Scripts/test-conversation-r.sh
-          bash Scripts/test-learning-recovery.sh
       - name: First-use AI installation and protocol
         run: |
           Scripts/test-tutor-runtime.sh

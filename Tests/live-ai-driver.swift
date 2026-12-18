@@ -192,10 +192,30 @@ import WebKit
         if !onlyStop { try await documents() }
         try await lessons()
 
+        /// New conversation from the pane's More menu, as a person starts one. It turns sharing off, so sharing is turned on
+        /// and confirmed again, as at the start.
+        func newConversation() throws {
+            func more(_ view: NSView) -> NSPopUpButton? {
+                if view.identifier?.rawValue == "worksheet-ai-more", let button = view as? NSPopUpButton { return button }
+                for child in view.subviews { if let button = more(child) { return button } }
+                return nil
+            }
+            guard let menu = more(pane.view)?.menu, let index = menu.items.firstIndex(where:{ $0.title == "New conversation" }),
+                  menu.items[index].isEnabled else { throw Fault(errorDescription:"New conversation is unavailable in More") }
+            menu.performActionForItem(at:index)
+            guard pane.conversationMessages.isEmpty else { throw Fault(errorDescription:"New conversation kept earlier messages") }
+            if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+            if pane.share.state == .off { pane.share.performClick(nil) }
+            if pane.confirm.state == .off { pane.confirm.performClick(nil) }
+        }
+
         func documents() async throws {
         v.tabs.selectTabViewItem(sheet.item); v.openWorksheetAI(sheet)
         if provider != .chatGPT {   // ChatGPT can read row 1 for itself; the others have only the selected cells
-            await expect("worksheet: without headings it asks which column is meant","olumn") {
+            // Asked in a new conversation, as on Windows: an answer earlier in the same conversation may already have said
+            // which column it took for "After" (Copilot did in the 1.2.1 round), and then it rightly does not ask again.
+            await expect("worksheet: without headings it asks which column is meant, in a new conversation","olumn") {
+                try newConversation()
                 let reply = try await worksheet("What is the largest value in the After column?")
                 guard reply.contains("?") || reply.localizedCaseInsensitiveContains("which column") else { throw Fault(errorDescription:"it did not ask. The reply was: " + reply.prefix(300)) }
                 return reply

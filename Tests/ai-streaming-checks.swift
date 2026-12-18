@@ -1031,16 +1031,27 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
         """
     /// A kept reply that ended inside its R code. The block is closed before the mark, as the Learning page and Windows
     /// close it (the shared examples' "stopped" cases), so the mark is shown outside the code and this program's reader
-    /// returns the cut block.
+    /// returns the cut block. A blank line comes before the mark in every place, as in Learning.
     static func closedBeforeMark(_ s: Surface, _ text: String, _ line: String) async -> Bool {
-        let gap: String = s.dock ? "\n" : "\n\n"
-        let ending: String = "\n\(fence)\(gap)\(stoppedMark)"
+        let ending: String = "\n\(fence)\n\n\(stoppedMark)"
         let fenced: Bool = text.hasSuffix(ending)
         let blocks = ConversationRScript.readBlocks(text)
         let code: String = blocks.last?.text ?? ""
         let readBack: Bool = blocks.count == 1 && code.contains(line) && !code.contains("Reply stopped")
         let outside: Bool = await s.flag(markOutsideCode)
         return fenced && readBack && outside
+    }
+    /// The mark is the paragraph right after the paragraph or list where the reply stopped, and in no list item.
+    static func markAfter(_ selector: String, _ words: String) -> String {
+        """
+        (()=>{const c=document.getElementById('messages');if(!c)return false;
+        const mark='\(stoppedMark)';
+        const at=[...c.querySelectorAll('\(selector)')].filter(e=>e.textContent.includes('\(words)'));
+        if(at.length!==1||at[0].textContent.includes(mark))return false;
+        const block=at[0].closest('ul,ol')||at[0],next=block.nextElementSibling;
+        const inItem=[...c.querySelectorAll('li')].some(e=>e.textContent.includes(mark));
+        return !!next&&next.tagName==='P'&&next.textContent.trim()===mark&&!inItem;})()
+        """
     }
     /// The stream is held before this event, and these words are on the page.
     static func onPage(_ s: Surface, _ p: Service, _ events: Int, _ words: String, _ what: String) async throws {
@@ -1165,6 +1176,27 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
                 let notRun: Bool = s.lastReply?["incomplete"] == "true"
                 try check(notRun,"\(who): the code that was cut off when the reply \(what) is folded with Copy, and cannot be run")
             }
+        }
+        // Stop part-way through a paragraph, and part-way through a list item: the mark follows a blank line, so it is a
+        // paragraph of its own after that paragraph or list, as in Learning and on Windows.
+        let cuts: [(String, String, String, String, String)] = [
+            ("p","a paragraph","PARA_\(tag)g first words with \(unicode)"," and the rest of the sentence.\n\n","PARA_\(tag)g"),
+            ("li","a list","LIST_\(tag)h steps:\n\n- ITEM1_\(tag)h first step\n- ITEM2_\(tag)h second st","ep\n- ITEM3_\(tag)h third step\n\n","ITEM2_\(tag)h")]
+        for (selector, place, opening, rest, shown) in cuts {
+            words = [opening,rest,"TAIL_\(shown) closing words."]
+            after = p.prepare(words,.whole,9)
+            p.hold(after[0])
+            try await s.ask(asking(p,"stopped in \(place)"))
+            try await held(after[0],shown)
+            try await s.stop()
+            try await settled("Stop in \(place)")
+            p.gate.open()
+            try await wait("\(who): the reply stopped in \(place) saved") { s.lastReply?["text"]?.hasSuffix(stoppedMark) == true }
+            let wanted: String = opening + "\n\n" + stoppedMark
+            let kept: Bool = s.lastReply?["text"] == wanted
+            try check(kept,"\(who): a reply stopped part-way through \(place) is kept with a blank line before the mark")
+            try await wait("\(who): the mark after \(place)") { await s.flag(markAfter(selector,shown)) }
+            try check(true,"\(who): a reply stopped part-way through \(place) shows the mark as a paragraph of its own after it")
         }
     }
 

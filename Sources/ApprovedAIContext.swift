@@ -18,6 +18,9 @@ enum AIDataFailure: Error, LocalizedError {
 @MainActor struct ApprovedAIContext {
     var records: [[String:Any]] = []
     var validate: () async throws -> Void = {}
+    /// What must still hold while the reply is shown: the pane's own check of its policy, sharing choice and documents,
+    /// the one it makes again when the whole reply has come. It asks nothing of a page, so it runs before every update.
+    var check: () throws -> Void = {}
     var delivered: () -> Void = {}
 
     // These providers cannot request a tool. Only a question about the foreground

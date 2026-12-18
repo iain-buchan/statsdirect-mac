@@ -20040,11 +20040,19 @@ Please report this to https://github.com/markedjs/marked.`;
   var generation = null;
   var lastUserID = null;
   var lastFollowedTop = null;
-  function rememberBottom() {
-    if (messages.scrollHeight - messages.clientHeight - messages.scrollTop < 3) lastFollowedTop = messages.scrollTop;
+  var atEnd = () => messages.scrollTop + messages.clientHeight >= messages.scrollHeight - 4;
+  function follows(top) {
+    lastFollowedTop = top;
+    messages.style.overflowAnchor = top === null ? "" : "none";
   }
-  messages.addEventListener("scroll", rememberBottom);
-  new ResizeObserver(rememberBottom).observe(messages);
+  function heardScroll() {
+    if (atEnd()) {
+      const selection = messages.ownerDocument.defaultView.getSelection();
+      if (lastFollowedTop !== null || !selection || selection.isCollapsed) follows(messages.scrollTop);
+    } else if (lastFollowedTop !== null && Math.abs(messages.scrollTop - lastFollowedTop) >= 1) follows(null);
+  }
+  messages.addEventListener("scroll", heardScroll);
+  new ResizeObserver(heardScroll).observe(messages);
   var post = (value) => window.webkit?.messageHandlers.statsDirectAI.postMessage(value);
   var copyInHost = (value) => {
     const handler2 = window.webkit?.messageHandlers.statsDirectAICopy;
@@ -20220,7 +20228,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const reading = state.generation === generation && latestUser === lastUserID ? conversationReading(messages) : null;
     const selection = messages.ownerDocument.defaultView.getSelection();
     const hasSelection = selection && !selection.isCollapsed;
-    if (reading && lastFollowedTop !== null && Math.abs(reading.top - lastFollowedTop) < 3 && !hasSelection) reading.follow = true;
+    if (reading) reading.follow = !hasSelection && (atEnd() || lastFollowedTop !== null && Math.abs(reading.top - lastFollowedTop) < 1);
     lastUserID = latestUser;
     const expanded = state.generation === generation && state.collapseR ? new Set(Array.from(messages.querySelectorAll("details[data-r-block][open]"), (block) => block.dataset.rBlock)) : /* @__PURE__ */ new Set();
     const opened = state.generation === generation ? new Set(Array.from(messages.querySelectorAll("article>details[data-receipt][open]"), (block) => block.dataset.receipt)) : /* @__PURE__ */ new Set();
@@ -20273,6 +20281,7 @@ Please report this to https://github.com/markedjs/marked.`;
     if (state.worksheetStarters) fragment.append(worksheetStarters(state.generation));
     messages.replaceChildren(fragment);
     restoreConversationReading(messages, reading);
+    const followedTop = !reading || reading.follow ? messages.scrollTop : null;
     if (focusedCard !== void 0 && !hasSelection) focusWorksheetAction(focusedCard, focused.dataset.worksheetAction);
     if (codeFocusIndex >= 0 && !hasSelection) {
       const disclosure = Array.from(messages.querySelectorAll("details[data-r-block]")).find((item) => item.dataset.rBlock === focusedCode.dataset.rBlock);
@@ -20285,7 +20294,7 @@ Please report this to https://github.com/markedjs/marked.`;
     }
     startersShown = !!state.worksheetStarters;
     actionsShown = !!state.worksheetActions?.length;
-    lastFollowedTop = !reading || reading.follow ? Math.max(0, messages.scrollHeight - messages.clientHeight) : null;
+    follows(followedTop);
   }
   window.StatsDirectAIConversation = { render: render3, worksheetStarters, worksheetActions, focusWorksheetAction, decision };
   post({ action: "ready" });

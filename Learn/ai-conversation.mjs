@@ -7,12 +7,25 @@ const messages=document.getElementById('messages');
 let generation=null;
 let lastUserID=null;
 let lastFollowedTop=null;
-function rememberBottom(){
- if(messages.scrollHeight-messages.clientHeight-messages.scrollTop<3)lastFollowedTop=messages.scrollTop;
+// The end of the conversation, as on Windows (Learning/conversation.mjs): within 4 CSS pixels of it.
+const atEnd=()=>messages.scrollTop+messages.clientHeight>=messages.scrollHeight-4;
+// While the view follows a reply, the browser's own scroll anchoring is off, as on Windows. A change of width wraps the
+// lines again; anchoring would then move the view by itself, and that would be taken for the reader scrolling back.
+// A reader who did scroll back has anchoring again, which keeps their lines in view through the same change.
+function follows(top){
+ lastFollowedTop=top;
+ messages.style.overflowAnchor=top===null?'':'none';
+}
+function heardScroll(){
+ if(atEnd()){
+  // Back at the end. Selected text still holds the view, as it does in render.
+  const selection=messages.ownerDocument.defaultView.getSelection();
+  if(lastFollowedTop!==null||!selection||selection.isCollapsed)follows(messages.scrollTop);
+ }else if(lastFollowedTop!==null&&Math.abs(messages.scrollTop-lastFollowedTop)>=1)follows(null);
 }
 // WebKit can finish scrolling or laying out the native pane after render returns.
-messages.addEventListener('scroll',rememberBottom);
-new ResizeObserver(rememberBottom).observe(messages);
+messages.addEventListener('scroll',heardScroll);
+new ResizeObserver(heardScroll).observe(messages);
 const post=value=>window.webkit?.messageHandlers.statsDirectAI.postMessage(value);
 // Copy answers: the host copies its own text for the block shown, or says that it could not match it.
 const copyInHost=value=>{const handler=window.webkit?.messageHandlers.statsDirectAICopy;return handler?handler.postMessage(value).then(copied=>copied===true,()=>false):false;};
@@ -189,10 +202,13 @@ function render(state){
  // A newly sent question resets the reading position; streaming then follows while at the foot.
  const latestUser=state.messages.findLast(row=>row.role==='user')?.id??null;
  const reading=state.generation===generation&&latestUser===lastUserID?conversationReading(messages):null;
- // A status change can shrink the transcript without the reader having scrolled back.
  const selection=messages.ownerDocument.defaultView.getSelection();
  const hasSelection=selection&&!selection.isCollapsed;
- if(reading&&lastFollowedTop!==null&&Math.abs(reading.top-lastFollowedTop)<3&&!hasSelection)reading.follow=true;
+ // Windows' rule (Learning/conversation.mjs): the view follows a growing reply only from the end, or from where it was
+ // last left following, which a status change can put further from the end without the reader having scrolled back.
+ // A scroll back of 5 pixels or more keeps its place. The shared reading still keeps the place and the selected text;
+ // its wider margin of 80 pixels is Learning's and is not used here.
+ if(reading)reading.follow=!hasSelection&&(atEnd()||(lastFollowedTop!==null&&Math.abs(reading.top-lastFollowedTop)<1));
  lastUserID=latestUser;
  const expanded=state.generation===generation&&state.collapseR
   ?new Set(Array.from(messages.querySelectorAll('details[data-r-block][open]'),block=>block.dataset.rBlock))
@@ -230,6 +246,8 @@ function render(state){
  if(state.worksheetStarters)fragment.append(worksheetStarters(state.generation));
  messages.replaceChildren(fragment);
  restoreConversationReading(messages,reading);
+ // Where the view was left when it followed, read back from the page: the place a later status change is measured from.
+ const followedTop=(!reading||reading.follow)?messages.scrollTop:null;
  // Focusing a card button can collapse the reader's selected reply text in WebKit.
  if(focusedCard!==undefined&&!hasSelection)focusWorksheetAction(focusedCard,focused.dataset.worksheetAction);
  if(codeFocusIndex>=0&&!hasSelection){
@@ -245,7 +263,7 @@ function render(state){
  }
  startersShown=!!state.worksheetStarters;
  actionsShown=!!state.worksheetActions?.length;
- lastFollowedTop=(!reading||reading.follow)?Math.max(0,messages.scrollHeight-messages.clientHeight):null;
+ follows(followedTop);
 }
 window.StatsDirectAIConversation={render,worksheetStarters,worksheetActions,focusWorksheetAction,decision};
 post({action:'ready'});

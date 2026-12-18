@@ -114,14 +114,14 @@ import WebKit
         rSource = ""
         let focus = allowed.count == 1 ? allowed.first : sourceID
         guard let sourceID = focus, allowed.contains(sourceID) else {
-            return ApprovedAIContext(validate:{ [self] in try check() })
+            return ApprovedAIContext(validate:{ [self] in try check() },check:{ [self] in try check() })
         }
         let doc = try document(sourceID)
         if doc.kind == "grid", candidates.filter({ $0.kind == "grid" && allowed.contains($0.id) }).count != 1 {
             throw ChatGPTTutor.Failure(message:"In Tutor context, choose one workbook and select a visible range for " + viewer.aiService.provider.name + ".")
         }
         guard ["grid","r","report"].contains(doc.kind) else {
-            return ApprovedAIContext(validate:{ [self] in try check() })
+            return ApprovedAIContext(validate:{ [self] in try check() },check:{ [self] in try check() })
         }
         let source = ScriptAIContext(viewer:viewer,script:doc.kind == "r" ? doc : nil,
             workbook:doc.kind == "grid" ? doc : nil, report:doc.kind == "report" ? doc : nil,
@@ -130,6 +130,9 @@ import WebKit
         try check()
         return ApprovedAIContext(records:snapshot.records,validate:{ [self] in
             try await snapshot.validate()
+            _ = try document(sourceID)
+        },check:{ [self] in
+            try snapshot.check()
             _ = try document(sourceID)
         },delivered:{ [self] in
             snapshot.delivered()

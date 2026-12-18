@@ -65,7 +65,8 @@ struct CopilotRequest {
             guard (1...1024).contains(conversation.utf8.count), ![".",".."].contains(conversation),
                   conversation.rangeOfCharacter(from:.controlCharacters) == nil,
                   let component = conversation.addingPercentEncoding(withAllowedCharacters:allowed) else { throw CopilotFailure.invalidReply }
-            endpoint += "/" + component + "/chat"
+            // The answer comes as server-sent events, each with the conversation as it then stands.
+            endpoint += "/" + component + "/chatOverStream"
         }
         var request = URLRequest(url: URL(string:endpoint)!,timeoutInterval:150)
         request.httpMethod = "POST"
@@ -87,11 +88,74 @@ struct CopilotRequest {
         guard let object = try? JSONSerialization.jsonObject(with: response.1) as? [String:Any] else { throw CopilotFailure.invalidReply }
         return object
     }
-    static func answer(_ response: (Int,Data), conversation: String, question: String) throws -> String {
-        let object = try result(response, creating: false)
-        guard object["id"] as? String == conversation, let messages = object["messages"] as? [[String:Any]],
-              messages.count >= 2, let text = messages.last?["text"] as? String, text.utf8.count <= 1_000_000,
-              text != question, !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw CopilotFailure.invalidReply }
-        return text
+}
+
+/// A reply from Work IQ's chatOverStream as it arrives. Microsoft's page ("copilotConversation: chatOverStream", read
+/// 18 December 2026) and a real exchange (Windows, 18 December 2026) agree on what matters here: the data of every event
+/// is the whole conversation as it then stands, never a piece to add. While Copilot writes, an event counts no turn and
+/// holds one message, the answer so far; the last event counts the turn and holds the question and then the answer. So
+/// the newest answer replaces the one shown and nothing is added to it, and the question that comes back is never shown.
+/// The stream has no mark of its own for its end: a reply is whole only when the stream ended with no error and its
+/// last event is that last kind.
+/// Every rule here is the one StatsDirect for Windows applies to the same stream (CopilotClient.Chat.cs, StreamAsync and
+/// Answer), so that one stream gives one result on both.
+struct CopilotReplyStream {
+    private struct Conversation {
+        var turns: Int?
+        /// The text of each message, where it has one.
+        var texts: [String?]?
+    }
+    let conversation: String
+    /// What was sent: the guidance, the material and the question, as UTF-16 units, which is how Windows compares it.
+    private let prompt: [UInt16]
+    // Every update repeats the text so far, so a stream is far larger than its answer: about 500 times, for an answer of
+    // 2,600 characters. The time allowed, not this size, is what ends a long answer.
+    private var events = ServerSentEvents(streamLimit:1_073_741_824,eventLimit:4_194_304)
+    private var newest: Conversation?
+    /// The answer so far.
+    private(set) var text = ""
+
+    init(conversation: String, prompt: String) {
+        self.conversation = conversation
+        self.prompt = Array(prompt.utf16)
+    }
+    /// Takes the next piece of the body. Of the events that it completed, the newest alone says what the answer now is.
+    mutating func take(_ piece: Data) throws {
+        do {
+            let arrived = try events.take(piece)
+            for event in arrived { newest = try read(event) }
+            if !arrived.isEmpty, let newest, let answer = answer(newest,complete:false) { text = answer }
+        }
+        catch is ServerSentEventsFailure { throw CopilotFailure.invalidReply }
+        catch is StreamJSON.Mismatch { throw CopilotFailure.invalidReply }
+    }
+    /// The body ended with no error from the network: the whole answer, or the reason there is none. The stream has no
+    /// closing event. A turn is complete when the stream ends after the event that counts the turn, which holds the
+    /// question and then the answer; one that ends on an update was cut short, and what it showed is not an answer.
+    func finish() throws -> String {
+        guard let newest, newest.turns == 1 else { throw CopilotFailure.interrupted }
+        guard let texts = newest.texts, texts.count >= 2, let answer = answer(newest,complete:true) else { throw CopilotFailure.invalidReply }
+        return answer
+    }
+    /// Work IQ can label both the question that comes back and the answer as a response message. The answer is the last
+    /// message. The question is never an answer: not whole, not as the service may have reworded its line ends, and, while
+    /// the answer is still arriving, not a beginning of it either.
+    private func answer(_ conversation: Conversation, complete: Bool) -> String? {
+        guard let text = conversation.texts?.last ?? nil, !StreamText.isBlank(text) else { return nil }
+        let units = Array(text.utf16)
+        if units == prompt || units.starts(with:prompt.prefix(64)) { return nil }
+        return !complete && prompt.starts(with:units) ? nil : text
+    }
+    private func read(_ event: ServerSentEvent) throws -> Conversation {
+        guard let value = try? JSONSerialization.jsonObject(with:event.data) as? [String:Any] else { throw CopilotFailure.invalidReply }
+        let id = try StreamJSON.string(value,"id"), turns = try StreamJSON.integer(value,"turnCount")
+        let texts = try StreamJSON.list(value,"messages")?.map { message -> String? in
+            if message is NSNull { return nil }
+            guard let message = message as? [String:Any] else { throw StreamJSON.Mismatch() }
+            return try StreamJSON.string(message,"text")
+        }
+        // Each question has its own conversation, and its turn is the first: any other id or count is not this reply.
+        guard id == conversation, turns == nil || turns == 0 || turns == 1 else { throw CopilotFailure.invalidReply }
+        return Conversation(turns:turns,texts:texts)
     }
 }

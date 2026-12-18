@@ -2,9 +2,9 @@ import Foundation
 
 enum ClaudeFailure: Error, LocalizedError, Equatable {
     case key, notDeveloperKey, shortenedKey, extraText, privateKey, denied, savedKeyDenied, permission, billing, request, storage, checking, rate, busy,
-         timeout, connection, unavailable, large, noModels, model, limit, refused, incomplete, changed
+         timeout, connection, interrupted, unavailable, large, noModels, model, limit, refused, incomplete, changed
     /// Claude was out of reach, busy or failing. That says nothing about the key: a saved key is offered Retry, as on Windows.
-    var serviceUnavailable: Bool { [.connection,.timeout,.rate,.busy,.unavailable].contains(self) }
+    var serviceUnavailable: Bool { [.connection,.interrupted,.timeout,.rate,.busy,.unavailable].contains(self) }
     private static let balance = "Check the Claude API credit balance and spending limit in the Claude Console."
     var errorDescription: String? {
         switch self {
@@ -25,6 +25,7 @@ enum ClaudeFailure: Error, LocalizedError, Equatable {
         case .busy: return "Claude is busy. Try again later."
         case .timeout: return "Claude took too long to respond. Try again later."
         case .connection: return "Could not reach Claude. Check your connection and try again."
+        case .interrupted: return "The connection to Claude was lost before the reply was complete. Try again."
         case .unavailable: return "Claude could not complete the request. Try again later."
         case .large: return "The question and its context are too long for Claude. Share less material."
         case .noModels: return "No supported Claude text models are available for this API key."
@@ -291,7 +292,13 @@ struct ClaudeCredential: Codable, Equatable {
         }
     }
     private static func reason(_ error: Error) -> ClaudeFailure {
-        error as? ClaudeFailure ?? ((error as? CopilotFailure) == .timeout ? .timeout : .connection)
+        if let reason = error as? ClaudeFailure { return reason }
+        switch error as? CopilotFailure {
+        case .timeout?: return .timeout
+        // The reply had begun when the connection went: it was not one that could not be made.
+        case .interrupted?: return .interrupted
+        default: return .connection
+        }
     }
     private func invalidateCredential() {
         let latest = try? store.load()
@@ -338,7 +345,9 @@ struct ClaudeCredential: Codable, Equatable {
         reset()
         changed()
     }
-    func ask(expected: String, context: ApprovedAIContext, prompt: (instructions:String,json:String)) async throws -> ChatGPTTutor.Reply {
+    /// `progress` is given the text so far each time more of the answer has come: the whole of it, never a piece to add.
+    func ask(expected: String, context: ApprovedAIContext, prompt: (instructions:String,json:String),
+             progress: ChatGPTTutor.ProgressHandler? = nil) async throws -> ChatGPTTutor.Reply {
         guard !isBusy else { throw ClaudeFailure.checking }
         let version = revision
         dispatched = false
@@ -349,40 +358,44 @@ struct ClaudeCredential: Codable, Equatable {
                 throw ClaudeFailure.privateKey
             }
             let payload = try JSONSerialization.data(withJSONObject:[
-                "model":model.id,"max_tokens":Self.maxTokens,
+                "model":model.id,"max_tokens":Self.maxTokens,"stream":true,
                 "system":prompt.instructions + "\nUse the user JSON as reference and answer currentQuestion.",
                 "messages":[["role":"user","content":prompt.json]]
             ])
             let request = try self.request("messages",key:active.key,payload:payload)
+            // The policy, the key and its model: checked before the question goes, before any of its answer is shown and
+            // before the whole answer is given.
+            @MainActor func current() throws {
+                try self.check(version)
+                guard self.recipient == expected, try self.store.load() == active else { throw ClaudeFailure.changed }
+            }
             try await context.validate()
-            try self.check(version)
-            guard self.recipient == expected, try self.store.load() == active else { throw ClaudeFailure.changed }
-            let response = try await self.http.send(request) {
+            try current()
+            var reply = ClaudeReplyStream(), shown = ""
+            let other = try await self.http.stream(request,dispatched:{
                 self.dispatched = true
                 context.delivered()
+            }) { piece in
+                // Nothing that arrives after Stop is read, whatever the network layer hands on.
+                try Task.checkCancellation()
+                // What had to hold before the question went must hold before any of its answer is shown. A change stops
+                // the reply at that moment, and nothing that comes later is shown.
+                try current()
+                try context.check()
+                let ended = try reply.take(piece)
+                // What a declined message had begun to say is taken back. Any other shows all that came before it is
+                // judged, so that one cut short at a limit keeps its last words. As on Windows (ClaudeClient.cs).
+                let text = ended && reply.refused ? "" : try reply.shown(without:active.key)
+                if text != shown { shown = text; progress?(text) }
+                return ended
             }
-            try self.check(version)
-            guard self.recipient == expected, try self.store.load() == active else { throw ClaudeFailure.changed }
-            let reply = try self.object(response)
-            // Part of an answer is never shown as a whole one, nor offered as R code to run.
-            if ["max_tokens","model_context_window_exceeded"].contains(reply["stop_reason"] as? String) { throw ClaudeFailure.limit }
-            if reply["stop_reason"] as? String == "refusal" { throw ClaudeFailure.refused }
-            guard reply["type"] as? String == "message", reply["role"] as? String == "assistant",
-                  ["end_turn","stop_sequence"].contains(reply["stop_reason"] as? String),
-                  let blocks = reply["content"] as? [[String:Any]], !blocks.isEmpty else { throw ClaudeFailure.incomplete }
-            var texts = [String]()
-            for block in blocks {
-                switch block["type"] as? String {
-                case "text":
-                    guard let text = block["text"] as? String else { throw ClaudeFailure.incomplete }
-                    texts.append(text)
-                case "thinking","redacted_thinking": continue
-                default: throw ClaudeFailure.incomplete
-                }
-            }
-            let text = texts.joined(separator:"\n\n").trimmingCharacters(in:.whitespacesAndNewlines)
-            guard !text.isEmpty, text.utf8.count <= 1_000_000, !text.contains(active.key) else { throw ClaudeFailure.incomplete }
-            return text
+            try current()
+            try context.check()
+            // Anything but a stream of events is an error with its status, or is no answer.
+            if let other { _ = try self.object(other); throw ClaudeFailure.incomplete }
+            // A stream that ended before the message's own end was cut off, whatever it had shown.
+            guard reply.stopped else { throw ClaudeFailure.interrupted }
+            return try reply.complete(without:active.key)
         }
         operation = task
         changed()
@@ -399,6 +412,8 @@ struct ClaudeCredential: Codable, Equatable {
             }
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
             if let reason = error as? AIDataFailure { throw reason }
+            // The pane's own check of its documents stopped the reply: its sentence says what changed.
+            if let reason = error as? ChatGPTTutor.Failure { throw reason }
             let reason = Self.reason(error)
             if reason == .denied { active = nil; models = []; failure = .savedKeyDenied }
             throw reason

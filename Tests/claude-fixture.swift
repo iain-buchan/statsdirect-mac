@@ -63,12 +63,73 @@ import WebKit
             data += [["id":"claude-sonnet-retired","type":"model","lifecycle":"retired"],["id":"other-model","type":"model"]]
             return (200,try JSONSerialization.data(withJSONObject:["data":data,"has_more":first,"last_id":"next"]))
         }
+        // A question no longer comes this way: its answer is a stream of events.
+        throw ClaudeFailure.incomplete
+    }
+
+    /// The stream in place of the usual one, for a check of one rule: whole events, as `event(_:_:)` writes them.
+    var events: [String]?
+    /// Where the body is cut into the pieces that arrive: by default unevenly, through lines, events and characters.
+    var cut: (Data) -> [Data] = SyntheticStream.uneven
+    /// Runs before each piece, and once more at the end of the stream: a delay, a wait for the check, or a failed connection.
+    var beforePiece: ((Int) async throws -> Void)?
+    /// A 200 reply that is not a stream of events.
+    var whole: Data?
+    /// A network layer that goes on handing pieces over after Stop.
+    var late = false
+    /// The streams on their way.
+    var active = 0
+    static func event(_ type: String, _ fields: [String:Any] = [:], name: String? = nil) -> String {
+        var object = fields
+        object["type"] = type
+        let json = String(decoding:try! JSONSerialization.data(withJSONObject:object,options:[.sortedKeys]),as:UTF8.self)
+        return "event: \(name ?? type)\ndata: \(json)\n\n"
+    }
+    static func delta(_ text: String, index: Int = 1) -> String {
+        event("content_block_delta",["index":index,"delta":["type":"text_delta","text":text]])
+    }
+    static let start = event("message_start",["message":["id":"msg_fixture","type":"message","role":"assistant","content":[Any](),
+        "model":"claude-fixture","stop_reason":NSNull(),"stop_sequence":NSNull(),"usage":["input_tokens":25,"output_tokens":1]] as [String:Any]])
+    /// The thinking that a real reply opens with (Windows' exchange of 18 December 2026): never text for the reader.
+    static let thinking = [event("content_block_start",["index":0,"content_block":["type":"thinking","thinking":"","signature":""]]),
+        event("ping"),
+        event("content_block_delta",["index":0,"delta":["type":"thinking_delta","thinking":"PRIVATE_THOUGHT"]]),
+        event("content_block_delta",["index":0,"delta":["type":"signature_delta","signature":"PRIVATE_SIGNATURE"]]),
+        event("content_block_stop",["index":0])]
+    static func end(_ reason: String) -> [String] {
+        [event("message_delta",["delta":["stop_reason":reason,"stop_sequence":NSNull()] as [String:Any],"usage":["output_tokens":15]]),event("message_stop")]
+    }
+    /// The answer as Claude sends it: thinking first, then the text a few characters at a time, then the reason it stopped.
+    var usual: [String] {
+        var out = [Self.start] + Self.thinking
+        if blockType == "text" {
+            out.append(Self.event("content_block_start",["index":1,"content_block":["type":"text","text":""]]))
+            out += SyntheticStream.parts(response,of:14).map { Self.delta($0) }
+        } else {
+            out.append(Self.event("content_block_start",["index":1,"content_block":["type":blockType,"id":"toolu_fixture","name":"fixture","input":[String:Any]()] as [String:Any]]))
+        }
+        return out + [Self.event("content_block_stop",["index":1])] + Self.end(reason)
+    }
+    func stream(_ request: URLRequest, dispatched: () -> Void, piece: @MainActor (Data) throws -> Bool) async throws -> (Int,Data)? {
+        guard let url = request.url, url.host == "api.anthropic.com",url.scheme == "https",
+              request.value(forHTTPHeaderField:"anthropic-version") == "2026-10-21",
+              ["Bearer "+Self.a,"Bearer "+Self.b].contains(request.value(forHTTPHeaderField:"Authorization")),
+              !url.absoluteString.contains("sk-ant") else { throw ClaudeFailure.denied }
+        requests.append(request)
+        dispatched()
+        active += 1
+        defer { active -= 1 }
+        if let run = hook { hook = nil; try await run() }
+        if status != 200 {
+            return (status,try JSONSerialization.data(withJSONObject:["error":["message":"PRIVATE_CLAUDE_DETAIL "+Self.a]]))
+        }
         guard url.path == "/v1/messages", request.httpMethod == "POST", let bytes = request.httpBody,
-              let input = try JSONSerialization.jsonObject(with:bytes) as? [String:Any],
+              let input = try JSONSerialization.jsonObject(with:bytes) as? [String:Any], input["stream"] as? Bool == true,
               !String(decoding:bytes,as:UTF8.self).contains("sk-ant-") else { throw ClaudeFailure.incomplete }
         messages.append(input)
-        return (200,try JSONSerialization.data(withJSONObject:["role":"assistant","type":"message","stop_reason":reason,
-            "content":[["type":"thinking","thinking":"PRIVATE_THOUGHT"],["type":blockType,"text":response]]]))
+        if let whole { return (200,whole) }
+        let text: String = (events ?? usual).joined()
+        return try await SyntheticStream.send(Data(text.utf8),cut:cut,before:beforePiece,late:late,to:piece)
     }
 }
 

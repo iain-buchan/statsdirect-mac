@@ -969,8 +969,10 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
         var web: () -> WKWebView? = { nil }
         /// Keeps a picture of the conversation as it stands, where the run was given a folder for pictures.
         func keep(_ name: String) async {
-            guard let folder = ProcessInfo.processInfo.environment["STATSDIRECT_TEST_RENDER_DIR"], let web = web(),
-                  let picture = try? await web.takeSnapshot(configuration:nil), let tiff = picture.tiffRepresentation,
+            guard let folder = ProcessInfo.processInfo.environment["STATSDIRECT_TEST_RENDER_DIR"], let web = web() else { return }
+            // A picture shows the last frame WebKit drew, so let it draw the page as the script has just left it.
+            try? await Task.sleep(nanoseconds:250_000_000)
+            guard let picture = try? await web.takeSnapshot(configuration:nil), let tiff = picture.tiffRepresentation,
                   let png = NSBitmapImageRep(data:tiff)?.representation(using:.png,properties:[:]) else { return }
             let file = name.lowercased().replacingOccurrences(of:" ",with:"-") + ".png"
             try? png.write(to:URL(fileURLWithPath:folder).appendingPathComponent(file))
@@ -1025,6 +1027,9 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
         var words = steps(tag + "a")
         var after = p.prepare(words,.whole,9)
         p.hold(after[1])
+        // Learning keeps the shared page's own rule on both platforms: it follows a question that is asked within 80 px of
+        // the end, so the question is asked from the end. The dock follows a new question from anywhere.
+        if !s.dock { _ = await s.page("(()=>{const c=document.getElementById('messages');c.scrollTop=c.scrollHeight;return true})()") }
         try await s.ask(asking(p,"one"))
         try await held(after[1],"value_\(tag)a <- 41")
         var part = await s.text()
@@ -1035,6 +1040,11 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
         if s.dock {
             try check(await s.flag(foldedAndOff),"\(who): the unfinished R code is folded under Suggested R code, and its buttons are off")
         }
+        // A new question brings the view to the end, and the first words of its reply are followed there.
+        let fromEnd: Double = await s.number("(()=>{const c=document.getElementById('messages');return c.scrollHeight-c.clientHeight-c.scrollTop})()")
+        let distance: Int = Int(fromEnd.rounded())
+        let asked: String = s.dock ? "a new question" : "a new question asked at the end"
+        try check(fromEnd > -1 && fromEnd < 1.5,"\(who): \(asked) and the first words of its reply are followed to the end (\(distance) px from it)")
         // The page as it is at this moment, with the rest of the reply not yet sent.
         await s.keep("streaming-\(p.name)-\(s.name)")
         p.gate.open()

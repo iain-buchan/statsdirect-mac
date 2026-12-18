@@ -1,9 +1,52 @@
-// Mac AI dock: reuse Learning's sanitized rich output and streaming selection logic.
+// Mac AI dock: reuse Learning's sanitized rich output.
 import {richText,bindRichText} from './Upstream/Learning/rich-text.mjs';
-import {conversationReading,restoreConversationReading} from './Upstream/Learning/conversation-view.mjs';
 // The paired card's plot is Windows' own module (Learning/paired-difference-plot.mjs at v5.3.49), copied whole.
 import {pairedDifferencePlot} from './paired-difference-plot.mjs';
 const messages=document.getElementById('messages');
+// The reading place and the selected text across a re-render of the whole conversation. These four functions are the
+// Learning package's conversation-view.mjs as it stood at learning-v2.1.0, kept here as the dock's own. From
+// learning-v2.1.1 that module also follows the box it restores, by Learning's own rule of 80 pixels, and here that
+// moved a reader who had scrolled back 5 pixels. The dock follows by Windows' dock rule, below, and Windows' dock page
+// does not use that module either.
+// Selection endpoints are stored one by one: a Range alone loses a backwards selection. Message ids survive re-renders.
+function endpoint(container,node,offset){
+ const element=node?.nodeType===1?node:node?.parentElement;
+ const body=element?.closest('.message-body'),message=body?.closest('[data-message-id]');
+ if(!body||!message||!container.contains(message))return null;
+ const range=container.ownerDocument.createRange();
+ range.selectNodeContents(body);range.setEnd(node,offset);
+ // The end of one node and the start of the next have the same text offset, but WebKit can copy an extra paragraph
+ // break for the former. Keep which side of the boundary was selected.
+ const end=node.nodeType===3?node.length:node.childNodes.length;
+ return {id:message.dataset.messageId,offset:range.toString().length,backward:offset===end};
+}
+function resolve(container,point){
+ if(!point)return null;
+ const message=Array.from(container.querySelectorAll('[data-message-id]')).find(x=>x.dataset.messageId===point.id);
+ const body=message?.querySelector('.message-body');if(!body)return null;
+ const walker=container.ownerDocument.createTreeWalker(body,4); // SHOW_TEXT; offsets are DOM UTF-16 offsets.
+ let remaining=point.offset,last=null,node;
+ while((node=walker.nextNode())){
+  if(remaining<node.length||(remaining===node.length&&point.backward))return [node,remaining];
+  remaining-=node.length;last=node;
+ }
+ return last?[last,last.length]:[body,0];
+}
+// `follow` is set by render, by the dock's rule.
+function conversationReading(container){
+ const selection=container.ownerDocument.defaultView.getSelection();
+ return {top:container.scrollTop,left:container.scrollLeft,follow:false,
+  anchor:endpoint(container,selection?.anchorNode,selection?.anchorOffset),
+  focus:endpoint(container,selection?.focusNode,selection?.focusOffset)};
+}
+function restoreConversationReading(container,reading){
+ if(reading){
+  const anchor=resolve(container,reading.anchor),focus=resolve(container,reading.focus);
+  if(anchor&&focus)container.ownerDocument.defaultView.getSelection().setBaseAndExtent(...anchor,...focus);
+  container.scrollLeft=reading.left;
+  container.scrollTop=reading.follow?container.scrollHeight:reading.top;
+ }else container.scrollTop=container.scrollHeight; // First display, another conversation or a new question.
+}
 let generation=null;
 let lastUserID=null;
 let lastFollowedTop=null;

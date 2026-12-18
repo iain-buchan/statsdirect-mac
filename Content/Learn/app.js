@@ -33,29 +33,9 @@
     mod
   ));
 
-  // Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/lib/core.js
+  // Learn/node_modules/.pnpm/highlight.js@11.13.0/node_modules/highlight.js/lib/core.js
   var require_core = __commonJS({
-    "Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/lib/core.js"(exports, module) {
-      function deepFreeze(obj) {
-        if (obj instanceof Map) {
-          obj.clear = obj.delete = obj.set = function() {
-            throw new Error("map is read-only");
-          };
-        } else if (obj instanceof Set) {
-          obj.add = obj.clear = obj.delete = function() {
-            throw new Error("set is read-only");
-          };
-        }
-        Object.freeze(obj);
-        Object.getOwnPropertyNames(obj).forEach((name) => {
-          const prop = obj[name];
-          const type = typeof prop;
-          if ((type === "object" || type === "function") && !Object.isFrozen(prop)) {
-            deepFreeze(prop);
-          }
-        });
-        return obj;
-      }
+    "Learn/node_modules/.pnpm/highlight.js@11.13.0/node_modules/highlight.js/lib/core.js"(exports, module) {
       var Response = class {
         /**
          * @param {CompiledMode} mode
@@ -86,6 +66,16 @@
           /** @type {T} */
           result
         );
+      }
+      function deepFreeze(obj) {
+        if (obj === null || typeof obj !== "object" || Object.isFrozen(obj)) {
+          return obj;
+        }
+        Object.freeze(obj);
+        for (const name of Object.getOwnPropertyNames(obj)) {
+          deepFreeze(obj[name]);
+        }
+        return obj;
       }
       var SPAN_CLOSE = "</span>";
       var emitsWrappingTags = (node) => {
@@ -934,7 +924,7 @@
         }
         return mode;
       }
-      var version2 = "11.12.0";
+      var version2 = "11.13.0";
       var HTMLInjectionError = class extends Error {
         constructor(reason, html2) {
           super(reason);
@@ -1056,7 +1046,7 @@
                 return;
               }
               result2 = _highlight(top.subLanguage, modeBuffer, true, continuations[top.subLanguage]);
-              continuations[top.subLanguage] = /** @type {CompiledMode} */
+              continuations[top.subLanguage] = /** @type {CompiledMode[]} */
               result2._top;
             } else {
               result2 = highlightAuto(modeBuffer, top.subLanguage.length ? top.subLanguage : null);
@@ -1113,10 +1103,12 @@
                 modeBuffer = "";
               }
             }
-            top = Object.create(mode, { parent: { value: top } });
+            modeStack.push(mode);
+            top = mode;
             return top;
           }
-          function endOfMode(mode, match, matchPlusRemainder) {
+          function endOfMode(stackIndex, match, matchPlusRemainder) {
+            const mode = modeStack[stackIndex];
             let matched = startsWith(mode.endRe, matchPlusRemainder);
             if (matched) {
               if (mode["on:end"]) {
@@ -1125,15 +1117,16 @@
                 if (resp.isMatchIgnored) matched = false;
               }
               if (matched) {
-                while (mode.endsParent && mode.parent) {
-                  mode = mode.parent;
+                while (modeStack[stackIndex].endsParent && stackIndex > 0) {
+                  stackIndex--;
                 }
-                return mode;
+                return stackIndex;
               }
             }
-            if (mode.endsWithParent) {
-              return endOfMode(mode.parent, match, matchPlusRemainder);
+            if (mode.endsWithParent && stackIndex > 0) {
+              return endOfMode(stackIndex - 1, match, matchPlusRemainder);
             }
+            return null;
           }
           function doIgnore(lexeme) {
             if (top.matcher.regexIndex === 0) {
@@ -1171,10 +1164,11 @@
           function doEndMatch(match) {
             const lexeme = match[0];
             const matchPlusRemainder = codeToHighlight.substring(match.index);
-            const endMode = endOfMode(top, match, matchPlusRemainder);
-            if (!endMode) {
+            const endIndex = endOfMode(modeStack.length - 1, match, matchPlusRemainder);
+            if (endIndex === null) {
               return NO_MATCH;
             }
+            const endMode = modeStack[endIndex];
             const origin = top;
             if (top.endScope && top.endScope._wrap) {
               processBuffer();
@@ -1193,28 +1187,28 @@
                 modeBuffer = lexeme;
               }
             }
-            do {
+            while (modeStack.length > endIndex) {
               if (top.scope) {
                 emitter.closeNode();
               }
               if (!top.skip && !top.subLanguage) {
                 relevance += top.relevance;
               }
-              top = top.parent;
-            } while (top !== endMode.parent);
+              modeStack.pop();
+              top = modeStack[modeStack.length - 1];
+            }
             if (endMode.starts) {
               startNewMode(endMode.starts, match);
             }
             return origin.returnEnd ? 0 : lexeme.length;
           }
           function processContinuations() {
-            const list = [];
-            for (let current = top; current !== language; current = current.parent) {
-              if (current.scope) {
-                list.unshift(current.scope);
+            for (let i2 = 1; i2 < modeStack.length; i2++) {
+              const scope = modeStack[i2].scope;
+              if (scope) {
+                emitter.openNode(scope);
               }
             }
-            list.forEach((item) => emitter.openNode(item));
           }
           let lastMatch = {};
           function processLexeme(textBeforeMatch, match) {
@@ -1268,7 +1262,8 @@
           }
           const md = compileLanguage(language);
           let result = "";
-          let top = continuation || md;
+          const modeStack = continuation ? continuation.slice() : [md];
+          let top = modeStack[modeStack.length - 1];
           const continuations = {};
           const emitter = new options.__emitter(options);
           processContinuations();
@@ -1306,7 +1301,7 @@
               relevance,
               illegal: false,
               _emitter: emitter,
-              _top: top
+              _top: modeStack
             };
           } catch (err) {
             if (err.message && err.message.includes("Illegal")) {
@@ -1332,7 +1327,7 @@
                 relevance: 0,
                 errorRaised: err,
                 _emitter: emitter,
-                _top: top
+                _top: modeStack
               };
             } else {
               throw err;
@@ -1344,7 +1339,7 @@
             value: escape2(code),
             illegal: false,
             relevance: 0,
-            _top: PLAINTEXT_LANGUAGE,
+            _top: [PLAINTEXT_LANGUAGE],
             _emitter: new options.__emitter(options)
           };
           result._emitter.addText(code);
@@ -1437,18 +1432,19 @@
           deprecated("10.6.0", "initHighlightingOnLoad() deprecated.  Use highlightAll() now.");
         }
         let wantsHighlight = false;
-        function highlightAll() {
+        function highlightAll(userOptions) {
+          const root = userOptions && userOptions.root || document;
           function boot() {
-            highlightAll();
+            highlightAll(userOptions);
           }
-          if (document.readyState === "loading") {
+          if (root === document && document.readyState === "loading") {
             if (!wantsHighlight) {
               window.addEventListener("DOMContentLoaded", boot, false);
             }
             wantsHighlight = true;
             return;
           }
-          const blocks = document.querySelectorAll(options.cssSelector);
+          const blocks = root.querySelectorAll(options.cssSelector);
           blocks.forEach(highlightElement);
         }
         function registerLanguage(languageName, languageDefinition) {
@@ -13701,15 +13697,15 @@ Please report this to https://github.com/markedjs/marked.`;
         outrow.cells[c] = elt;
       }
       var rowGap = group.rowGaps[r2];
-      var gap = 0;
+      var gap2 = 0;
       if (rowGap) {
-        gap = calculateSize(rowGap, options);
-        if (gap > 0) {
-          gap += arstrutDepth;
-          if (depth < gap) {
-            depth = gap;
+        gap2 = calculateSize(rowGap, options);
+        if (gap2 > 0) {
+          gap2 += arstrutDepth;
+          if (depth < gap2) {
+            depth = gap2;
           }
-          gap = 0;
+          gap2 = 0;
         }
       }
       if (group.addJot && r2 < group.body.length - 1) {
@@ -13719,7 +13715,7 @@ Please report this to https://github.com/markedjs/marked.`;
       outrow.depth = depth;
       totalHeight += height;
       outrow.pos = totalHeight;
-      totalHeight += depth + gap;
+      totalHeight += depth + gap2;
       body[r2] = outrow;
       setHLinePos(hLinesBeforeRow[r2 + 1]);
     }
@@ -13901,8 +13897,8 @@ Please report this to https://github.com/markedjs/marked.`;
       tbl.push(new MathNode("mtr", row));
     }
     var table = new MathNode("mtable", tbl);
-    var gap = group.arraystretch === 0.5 ? 0.1 : 0.16 + group.arraystretch - 1 + (group.addJot ? 0.09 : 0);
-    table.setAttribute("rowspacing", makeEm(gap));
+    var gap2 = group.arraystretch === 0.5 ? 0.1 : 0.16 + group.arraystretch - 1 + (group.addJot ? 0.09 : 0);
+    table.setAttribute("rowspacing", makeEm(gap2));
     var menclose = "";
     var align = "";
     if (group.cols && group.cols.length > 0) {
@@ -19619,11 +19615,11 @@ Please report this to https://github.com/markedjs/marked.`;
     __domTree
   };
 
-  // Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/es/core.js
+  // Learn/node_modules/.pnpm/highlight.js@11.13.0/node_modules/highlight.js/es/core.js
   var import_core = __toESM(require_core(), 1);
   var core_default = import_core.default;
 
-  // Learn/node_modules/.pnpm/highlight.js@11.12.0/node_modules/highlight.js/es/languages/r.js
+  // Learn/node_modules/.pnpm/highlight.js@11.13.0/node_modules/highlight.js/es/languages/r.js
   function r(hljs) {
     const regex = hljs.regex;
     const IDENT_RE = /(?:(?:[a-zA-Z]|\.[._a-zA-Z])[._a-zA-Z0-9]*)|\.(?!\d)/;
@@ -19690,7 +19686,7 @@ Please report this to https://github.com/markedjs/marked.`;
                   scope: "variable",
                   variants: [
                     { match: IDENT_RE },
-                    { match: /`(?:\\.|[^`\\])+`/ }
+                    { match: /`(?:\\.|[^`\\]){1,1024}`/ }
                   ],
                   endsParent: true
                 }
@@ -19943,19 +19939,55 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     }
     return last ? [last, last.length] : [body, 0];
   }
+  var END = 80;
+  var box = null;
+  var place = null;
+  var sizes = null;
+  var gap = (container) => container.scrollHeight - container.clientHeight - container.scrollTop;
+  var unselected = (container) => {
+    const selection = container.ownerDocument.defaultView.getSelection();
+    return !selection || selection.isCollapsed;
+  };
+  var follows = (container) => unselected(container) && (gap(container) < END || container === box && place !== null && Math.abs(container.scrollTop - place) < 1);
+  function keep(container, following) {
+    place = following ? container.scrollTop : null;
+    if (container.style) container.style.overflowAnchor = following ? "none" : "";
+  }
+  function watch(container) {
+    if (container === box) return;
+    sizes?.disconnect();
+    box = container;
+    place = null;
+    container.addEventListener?.("scroll", () => {
+      if (container !== box) return;
+      if (gap(container) < END) {
+        if (unselected(container)) keep(container, true);
+      } else if (place !== null && Math.abs(container.scrollTop - place) >= 1) keep(container, false);
+    }, { passive: true });
+    const Observer = container.ownerDocument.defaultView.ResizeObserver;
+    sizes = Observer ? new Observer(() => {
+      if (container === box && follows(container)) {
+        container.scrollTop = container.scrollHeight;
+        keep(container, true);
+      }
+    }) : null;
+    sizes?.observe(container);
+  }
   function conversationReading(container) {
     if (!container) return null;
     const selection = container.ownerDocument.defaultView.getSelection();
     return {
       top: container.scrollTop,
       left: container.scrollLeft,
-      follow: (!selection || selection.isCollapsed) && container.scrollHeight - container.clientHeight - container.scrollTop < 80,
+      follow: follows(container),
       anchor: endpoint(container, selection?.anchorNode, selection?.anchorOffset),
       focus: endpoint(container, selection?.focusNode, selection?.focusOffset)
     };
   }
+  var readingToEnd = (reading) => reading && { ...reading, follow: true };
   function restoreConversationReading(container, reading) {
     if (!container) return;
+    watch(container);
     if (reading) {
       const anchor = resolve(container, reading.anchor), focus = resolve(container, reading.focus);
       if (anchor && focus) {
@@ -19965,6 +19997,58 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
       container.scrollLeft = reading.left;
       container.scrollTop = reading.follow ? container.scrollHeight : reading.top;
     } else container.scrollTop = container.scrollHeight;
+    keep(container, !reading || reading.follow);
+  }
+
+  // Learn/Upstream/Learning/code-blocks.mjs
+  var expandTabs = (line) => line.replace(/^( *)(\t+)/, (_, spaces, tabs) => spaces + "    ".repeat(tabs.length));
+  function unquote(line, limit = Infinity) {
+    let depth = 0, marker;
+    while (depth < limit && (marker = /^ *>[ \t]?/.exec(line))) {
+      line = line.slice(marker[0].length);
+      depth++;
+    }
+    return { line, depth };
+  }
+  function opener(line) {
+    const m = /^( *(?:(?:[-*+]|\d{1,9}[.)]) {1,4})?)(`{3,}|~{3,})([^\n]*)$/.exec(line);
+    if (!m || m[2][0] === "`" && m[3].includes("`")) return null;
+    return { indent: m[1].length, fence: m[2], language: m[3].trim().split(/[ \t]+/, 1)[0].toLowerCase() };
+  }
+  function closes(line, open2) {
+    const spaces = line.search(/[^ ]|$/), body = line.slice(spaces);
+    return spaces <= open2.indent + 3 && body.startsWith(open2.fence) && /^[`~]* *$/.test(body.slice(open2.fence.length));
+  }
+  function read(markdown) {
+    const original = String(markdown ?? "").replace(/\r\n|\r/g, "\n").split("\n");
+    const lines = original.map(expandTabs);
+    const blocks = [];
+    for (let i2 = 0; i2 < lines.length; i2++) {
+      const quoted = unquote(lines[i2]);
+      const open2 = opener(quoted.line);
+      if (!open2) continue;
+      const shown = [], text3 = [];
+      let closed = false;
+      while (++i2 < lines.length) {
+        const rest = unquote(lines[i2], quoted.depth).line;
+        if (closes(rest, open2)) {
+          closed = true;
+          break;
+        }
+        const code = rest.startsWith(" ".repeat(open2.indent)) ? rest.slice(open2.indent) : rest;
+        const removed = lines[i2].length - code.length;
+        shown.push(code);
+        text3.push(original[i2].startsWith(lines[i2].slice(0, removed)) ? original[i2].slice(removed) : code);
+      }
+      if (closed) blocks.push({ r: open2.language === "r" || open2.language === "rscript", shown: shown.join("\n"), text: text3.join("\n") });
+      else return { blocks, unclosed: { ...open2, depth: quoted.depth } };
+    }
+    return { blocks, unclosed: null };
+  }
+  function closingFence(markdown) {
+    const text3 = String(markdown ?? ""), { unclosed } = read(text3);
+    if (!unclosed) return "";
+    return (/[\r\n]$/.test(text3) ? "" : "\n") + "> ".repeat(unclosed.depth) + " ".repeat(unclosed.indent) + unclosed.fence;
   }
 
   // Learn/bank.mjs
@@ -34164,6 +34248,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   var streamedText = "";
   var streamTimer = null;
   var renderedStudy = null;
+  var asked = false;
   var workspace = { choice: "__none__", choices: [], label: "Lessons only \xB7 open documents are not shared" };
   var host = bridge(window);
   var native = Boolean(host);
@@ -34270,7 +34355,8 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   function renderStudy() {
     const l3 = lesson();
     if (ensureLessonPrompt(state, allLessons())) save();
-    const key = state.id + ":" + l3.id, reading = renderedStudy === key ? conversationReading($2("messages")) : null;
+    const key = state.id + ":" + l3.id, was = renderedStudy === key ? conversationReading($2("messages")) : null, reading = asked ? readingToEnd(was) : was;
+    asked = false;
     const previousMaterial = renderedStudy === key ? document.querySelector(".lesson-material") : null;
     renderedStudy = key;
     const materialScroll = previousMaterial?.scrollTop ?? 0;
@@ -34416,6 +34502,9 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     }
     article.innerHTML = '<div class="message-label">TUTOR \xB7 REPLYING</div><div class="message-body">' + richText(streamedText || "Thinking\u2026") + "</div>";
     bindConversation();
+    article.querySelectorAll(".code-block>.code-actions>button[data-code]").forEach((button) => {
+      button.disabled = true;
+    });
     if (preserve) restoreConversationReading($2("messages"), reading);
   }
   function refreshEvidenceChoices() {
@@ -34464,6 +34553,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     if (prompt === void 0) state.draft = "";
     pending = crypto.randomUUID();
     streamedText = "";
+    asked = true;
     save();
     render3();
     post({ action: "ask", id: pending, recipient, userMessageID: entry.id, lesson: lesson().id, profile: tracks[state.profile].title, stage: stages[state.stage], practiceContext: practiceContext(state), learningGoals: state.learning, messages: conversationForTutor(state, recipient) });
@@ -34846,7 +34936,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       pending = null;
       if (streamedText && id) {
         state.conversation = state.conversation.filter((c) => c.id !== id);
-        transcriptEntry(state, "assistant", streamedText + "\n\n[Reply stopped before completion.]", "StatsDirect AI tutor", { id, lessonId: lesson().id, lessonTitle: lesson().title, recipient: question?.recipient });
+        transcriptEntry(state, "assistant", streamedText + closingFence(streamedText) + "\n\n[Reply stopped before completion.]", "StatsDirect AI tutor", { id, lessonId: lesson().id, lessonTitle: lesson().title, recipient: question?.recipient });
       }
       if (id && question && value.reason === "recipientChanged") {
         state.draft = state.draft.trim() ? question.text + "\n\n" + state.draft : question.text;

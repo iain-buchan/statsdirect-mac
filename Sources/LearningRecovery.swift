@@ -89,7 +89,7 @@ extension Viewer {
         var rows = state["conversation"] as? [[String:Any]] ?? []
         guard !rows.contains(where:{$0["id"] as? String == id}) else { return }
         var entry: [String:Any] = ["id":id,"at":ISO8601DateFormatter().string(from:Date()),"role":"assistant",
-            "text":text + (complete ? "" : "\n\n[Reply stopped before completion.]"),"source":"StatsDirect AI tutor","lessonId":state["lesson"] as? String ?? ""]
+            "text":text + (complete ? "" : ConversationRScript.closingFence(text) + "\n\n[Reply stopped before completion.]"),"source":"StatsDirect AI tutor","lessonId":state["lesson"] as? String ?? ""]
         for key in ["model","responseID","promptVersion","courseSources","workspaceSources","diagnostics"] { if let item = value[key] { entry[key] = item } }
         rows.append(entry); state["conversation"] = rows
         do { try persistLearningState(doc,state) }

@@ -79,9 +79,9 @@ enum ConversationRScript {
         while i < line.count && line[i] == space { i += 1 }
         return i == line.count
     }
-    /// The completed fenced blocks of a reply, in order. A block with no closing fence is not returned:
-    /// an unfinished streamed block is never offered as complete code.
-    static func readBlocks(_ markdown: String) -> [CodeBlock] {
+    /// The completed blocks of a reply and, when the reply ends inside a block with no closing fence, that block's opener
+    /// with the number of quote markers before it.
+    private static func read(_ markdown: String) -> (blocks: [CodeBlock], unclosed: (open: Opener, depth: Int)?) {
         let original = splitLines(markdown)
         let lines = original.map(expandTabs)
         var blocks: [CodeBlock] = [], i = 0
@@ -105,10 +105,28 @@ enum ConversationRScript {
                 i += 1
             }
             let join: ([Units]) -> String = { $0.map { String(decoding:$0,as:UTF16.self) }.joined(separator:"\n") }
-            if closed { blocks.append(CodeBlock(r:open.language == "r" || open.language == "rscript",shown:join(shown),text:join(text),firstLine:firstLine)) }
+            guard closed else { return (blocks,(open,quoted.depth)) }
+            blocks.append(CodeBlock(r:open.language == "r" || open.language == "rscript",shown:join(shown),text:join(text),firstLine:firstLine))
             i += 1
         }
-        return blocks
+        return (blocks,nil)
+    }
+    /// The completed fenced blocks of a reply, in order. A block with no closing fence is not returned:
+    /// an unfinished streamed block is never offered as complete code.
+    static func readBlocks(_ markdown: String) -> [CodeBlock] { read(markdown).blocks }
+    /// What to add to a reply that stopped, before the notice that it stopped: nothing when the reply ends outside any
+    /// block, and otherwise the line that closes the block it ends inside, so that the notice is not read as code. The line
+    /// has "> " for each quote marker of the opener, the opener's indent and the opener's own fence; a line break comes
+    /// first unless the reply already ends with one. The Learning page and Windows add the same characters, and the block
+    /// then counts as completed. As closingFence in the shared reference; the examples' "stopped" list holds the cases.
+    static func closingFence(_ markdown: String) -> String {
+        guard let unclosed = read(markdown).unclosed else { return "" }
+        let last: UInt16? = markdown.utf16.last
+        var closing: String = last == 10 || last == 13 ? "" : "\n"
+        closing += String(repeating:"> ",count:unclosed.depth)
+        closing += String(repeating:" ",count:unclosed.open.indent)
+        closing += String(decoding:unclosed.open.fence,as:UTF16.self)
+        return closing
     }
     private static func splitLines(_ markdown: String) -> [Units] {
         // Lines end at CR LF, CR or LF, found unit by unit as the reference finds them. Foundation's own replacing and

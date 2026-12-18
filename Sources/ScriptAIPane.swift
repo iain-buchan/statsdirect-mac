@@ -454,7 +454,7 @@ import WebKit
     private func savePartialReply() {
         guard let chat=conversation, !partial.isEmpty else { return }
         var row=["id":replyID,"rData":activeContext?.rData ?? "","role":"assistant",
-                 "text":partial+"\n[Reply stopped before completion.]","incomplete":"true"]
+                 "text":partial+ConversationRScript.closingFence(partial)+"\n[Reply stopped before completion.]","incomplete":"true"]
         if !answeringModel.isEmpty { row["model"]=answeringModel }
         chat.messages.append(row)
     }

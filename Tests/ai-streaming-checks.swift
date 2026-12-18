@@ -1005,6 +1005,27 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
         return r.textContent.startsWith('Run')?(\(run ? "true" : "false")||r.disabled):!r.disabled;})()
         """
     }
+    /// No code on the page holds the stopped mark, and the mark has a paragraph to itself.
+    static let markOutsideCode = """
+        (()=>{const c=document.getElementById('messages');if(!c)return false;
+        const mark='[Reply stopped before completion.]';
+        const inCode=[...c.querySelectorAll('pre,code')].some(e=>e.textContent.includes(mark));
+        const own=[...c.querySelectorAll('p')].filter(e=>e.textContent.trim()===mark).length;
+        return !inCode&&own>0;})()
+        """
+    /// A kept reply that ended inside its R code. The block is closed before the mark, as the Learning page and Windows
+    /// close it (the shared examples' "stopped" cases), so the mark is shown outside the code and this program's reader
+    /// returns the cut block.
+    static func closedBeforeMark(_ s: Surface, _ text: String, _ line: String) async -> Bool {
+        let gap: String = s.dock ? "\n" : "\n\n"
+        let ending: String = "\n\(fence)\(gap)\(stoppedMark)"
+        let fenced: Bool = text.hasSuffix(ending)
+        let blocks = ConversationRScript.readBlocks(text)
+        let code: String = blocks.last?.text ?? ""
+        let readBack: Bool = blocks.count == 1 && code.contains(line) && !code.contains("Reply stopped")
+        let outside: Bool = await s.flag(markOutsideCode)
+        return fenced && readBack && outside
+    }
     /// The stream is held before this event, and these words are on the page.
     static func onPage(_ s: Surface, _ p: Service, _ events: Int, _ words: String, _ what: String) async throws {
         try await wait(what) {
@@ -1027,9 +1048,6 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
         var words = steps(tag + "a")
         var after = p.prepare(words,.whole,9)
         p.hold(after[1])
-        // Learning keeps the shared page's own rule on both platforms: it follows a question that is asked within 80 px of
-        // the end, so the question is asked from the end. The dock follows a new question from anywhere.
-        if !s.dock { _ = await s.page("(()=>{const c=document.getElementById('messages');c.scrollTop=c.scrollHeight;return true})()") }
         try await s.ask(asking(p,"one"))
         try await held(after[1],"value_\(tag)a <- 41")
         var part = await s.text()
@@ -1043,8 +1061,7 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
         // A new question brings the view to the end, and the first words of its reply are followed there.
         let fromEnd: Double = await s.number("(()=>{const c=document.getElementById('messages');return c.scrollHeight-c.clientHeight-c.scrollTop})()")
         let distance: Int = Int(fromEnd.rounded())
-        let asked: String = s.dock ? "a new question" : "a new question asked at the end"
-        try check(fromEnd > -1 && fromEnd < 1.5,"\(who): \(asked) and the first words of its reply are followed to the end (\(distance) px from it)")
+        try check(fromEnd > -1 && fromEnd < 1.5,"\(who): a new question and the first words of its reply are followed to the end (\(distance) px from it)")
         // The page as it is at this moment, with the rest of the reply not yet sent.
         await s.keep("streaming-\(p.name)-\(s.name)")
         p.gate.open()
@@ -1086,6 +1103,14 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
                 try check(kept && clean && took < 3,"\(who): Stop ends the reply at once (\(milliseconds) ms) and keeps what was shown, marked as stopped")
             }
             if s.dock { try check(saved?["incomplete"] == "true","\(who): the stopped reply is saved as incomplete\(late ? ", whatever came after Stop" : "")") }
+            let closedStop: Bool = await closedBeforeMark(s,text,"value_\(mark) <- 41")
+            try check(closedStop,"\(who): a reply stopped inside its R code has the block closed before the mark, which is shown outside the code")
+            if s.dock {
+                // The block that was closed now counts as code of the reply. The reply is incomplete, so it is not run.
+                try await wait("\(who): the buttons of the code that was cut off") { await s.flag(codeActions(run:false)) }
+                let notRun: Bool = saved?["incomplete"] == "true"
+                try check(notRun,"\(who): the code that was cut off by Stop is folded with Copy, and cannot be run")
+            }
         }
         p.late(false)
         // Stop after the R block is whole: its code can be copied or opened for review, not run.
@@ -1117,6 +1142,13 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
             let named = said.contains(what == "fails" ? p.failureWords : "was lost before the reply was complete")
             try check(kept && named && !leaked(said),"\(who): a reply that \(what) part-way keeps its text as incomplete and says: \(said)")
             if s.dock { try check(s.lastReply?["incomplete"] == "true","\(who): the reply that \(what) is saved as incomplete, so it cannot be run") }
+            let closedEnd: Bool = await closedBeforeMark(s,text,"value_\(mark) <- 41")
+            try check(closedEnd,"\(who): a reply that \(what) inside its R code has the block closed before the mark, which is shown outside the code")
+            if s.dock {
+                try await wait("\(who): the buttons of the code that was cut off") { await s.flag(codeActions(run:false)) }
+                let notRun: Bool = s.lastReply?["incomplete"] == "true"
+                try check(notRun,"\(who): the code that was cut off when the reply \(what) is folded with Copy, and cannot be run")
+            }
         }
     }
 
@@ -1258,7 +1290,8 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
         try await wait("\(who): the new reply") { !s.busy() && p.idle() }
     }
 
-    /// Learning's page is the shared one, unchanged on both platforms: it follows a growing reply from within 80 pixels.
+    /// Learning's page is the shared one on both platforms: it follows a growing reply from within 80 pixels, and brings a
+    /// question that is sent to the end from anywhere.
     static func learningScrollChecks(_ s: Surface, _ p: Service, _ tag: String) async throws {
         let who = "\(p.name) in \(s.name)"
         func name(_ step: Int) -> String { String(format:"L%02d_",step) + tag }
@@ -1291,6 +1324,18 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
         _ = await back(0)
         p.gate.open()
         try await wait("\(who): the long reply") { !s.busy() && p.idle() }
+        // A question sent from the top of the conversation brings the view to its end, as in the dock: the shared page does
+        // this from learning-v2.1.1. Before it, only a question asked within 80 px of the end was followed.
+        let again = p.prepare(steps(tag + "n"),.whole,9)
+        p.hold(again[0])
+        let above: Double = await s.number("(()=>{\(chat)c.scrollTop=0;return c.scrollHeight-c.clientHeight})()")
+        try await s.ask(asking(p,"after scrolling up"))
+        try await onPage(s,p,again[0],"HEAD_\(tag)n","\(who): the new reply on the page")
+        let ended: Double = await gap()
+        let started: Int = Int(above.rounded()), stood: Int = Int(ended.rounded())
+        try check(above > 200 && ended < 1.5,"\(who): a question sent from the top, \(started) px above the end, brings the view to the end (\(stood) px from it)")
+        p.gate.open()
+        try await wait("\(who): the new reply") { !s.busy() && p.idle() }
     }
 
     static func label(_ view: NSView, _ id: String) -> String {
@@ -1481,7 +1526,11 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
             try await lesson.ask(asking(p,"open in R"))
             try await onPage(lesson,p,after[2],"mean_\(tag)lo","\(p.name) in Learning: the R block on the page")
             _ = await inLesson("(()=>{document.getElementById('notice').textContent='';return true})()")
-            let clicked = await lesson.flag("(()=>{const b=document.querySelector('#streamedReply button[data-code=r]');if(!b)return false;b.click();return true})()")
+            // From learning-v2.1.1 the page turns Copy and Open in R off in a reply that is still coming.
+            let off = await lesson.flag("(()=>{const b=[...document.querySelectorAll('#streamedReply .code-actions button[data-code]')];return b.length>1&&b.every(x=>x.disabled)})()")
+            try check(off,"\(p.name) in Learning: Copy and Open in R are off in a reply still coming")
+            // Asked all the same, as an earlier page asked: the app refuses.
+            let clicked = await lesson.flag("(()=>{const b=document.querySelector('#streamedReply button[data-code=r]');if(!b)return false;b.disabled=false;b.click();return true})()")
             try await wait("\(p.name) in Learning: the refusal") { !(await lesson.notice()).isEmpty }
             let refusal = await lesson.notice()
             let opened = v.documents.filter { $0.kind == "r" }.count - scripts

@@ -363,6 +363,8 @@ import WebKit
             return (try? await doc.web.evaluateJavaScript("!!window.statsDirectGrid && statsDirectGrid.csvData().includes('PEFR')")) as? Bool==true
         }
         try check(true,"Help opens the bundled example workbook with its PEFR data")
+        // Last, because a worksheet of its own changes the documents that the accepted sharing covered.
+        try await checkColumnTitleNotes(v)
         if CommandLine.arguments.contains("--stay-open") { v.window.setContentSize(NSSize(width:1200,height:850));ai.open(large) }
     }
     @MainActor static func checkRReplay(_ v: Viewer,_ first: Document,_ workbook: Document) async throws {
@@ -433,6 +435,39 @@ import WebKit
         let context=ScriptAIContext(viewer:v,script:nil,workbook:workbook,active:{true})
         let read=try await context.call("statsdirect_read_data",["documentId":workbook.id,"columns":[0,1],"firstRow":2,"lastRow":4])
         try check((read["rCode"] as? String)?.contains("column_1")==true && context.rData.contains("10, 20, 30"),"read_data supplies explicit R bindings from the exact bounded worksheet read")
+    }
+
+    /// As on Windows 5.4.4 (64ba2c31): a worksheet read whose titles are only column positions says so, ChatGPT's own reads
+    /// included. With First row has column names not ticked the Mac's sentence names the box; with it ticked, a column whose
+    /// heading cell is empty is titled by its letter and the read carries Windows' sentence.
+    @MainActor static func checkColumnTitleNotes(_ v: Viewer) async throws {
+        let unticked = ScriptAIContext.titleNote(["headerRow":false,"columns":[["index":0,"title":"Before"]]])
+        let empty = ScriptAIContext.titleNote(["headerRow":true,"columns":[["index":0,"title":"Before"],["index":27,"title":"Column AB"]]])
+        let headed = ScriptAIContext.titleNote(["headerRow":true,"columns":[["index":0,"title":"Before"],["index":2,"title":"Column B"]]])
+        try check(unticked == ScriptAIContext.positionTitles && empty == ScriptAIContext.emptyHeadingTitles && headed == nil,
+                  "titles are called positions only when they are: all of them without headings, and with headings a column titled by its own letter")
+        let book=v.newDocument(kind:"grid",title:"TITLES_WORKBOOK",url:v.root.appendingPathComponent("Grid/index.html"))
+        try await wait { (try? await book.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool==true }
+        func read(headerRow: Bool, headings: [String]) async throws -> [String:Any] {
+            let cells = headings.enumerated().filter { !$0.element.isEmpty }.map { "{col:\($0.offset),row:0,text:'\($0.element)',kind:'text'}" } +
+                ["...[10,20,30].map((n,i)=>({col:0,row:i+1,text:String(n),kind:'number'}))",
+                 "...[8,17,25].map((n,i)=>({col:1,row:i+1,text:String(n),kind:'number'}))"]
+            _=try await book.web.callAsyncJavaScript("""
+            await statsDirectGrid.loadWorkbook({name:'TITLES_WORKBOOK',sheets:[{name:'Fictional',rows:10,columns:2,headerRow:\(headerRow),cells:[\(cells.joined(separator:","))]}]});return true;
+            """,arguments:[:],in:nil,contentWorld:.page)
+            let context=ScriptAIContext(viewer:v,script:nil,workbook:book,active:{true})
+            return try await context.call("statsdirect_read_data",["documentId":book.id,"columns":[0,1],"firstRow":2,"lastRow":4])
+        }
+        func titles(_ read: [String:Any]) -> [String] { (read["columns"] as? [[String:Any]] ?? []).compactMap { $0["title"] as? String } }
+        let none = try await read(headerRow:false,headings:[])
+        try check(titles(none) == ["Column A","Column B"] && none["columnTitles"] as? String == ScriptAIContext.positionTitles,
+                  "a ChatGPT read without headings says that its titles are column positions, naming the box")
+        let one = try await read(headerRow:true,headings:["Before",""])
+        try check(titles(one) == ["Before","Column B"] && one["columnTitles"] as? String == ScriptAIContext.emptyHeadingTitles,
+                  "with headings, a column whose heading cell is empty is titled by its letter, and the read says so in Windows' words")
+        let both = try await read(headerRow:true,headings:["Before","After"])
+        try check(titles(both) == ["Before","After"] && both["columnTitles"] == nil,"a read whose columns all have headings has no such sentence")
+        v.remove(book)
     }
 
     @MainActor static func checkFenceLanguageReplay(_ v:Viewer,_ first:Document) async throws {

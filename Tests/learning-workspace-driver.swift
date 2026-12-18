@@ -116,6 +116,17 @@ import Cocoa
         for _ in 0..<40 where report.web.isLoading {try await Task.sleep(nanoseconds:100_000_000)}
         let reportRead=try await current.call("statsdirect_read_document",["documentId":report.id]);precondition((reportRead["text"] as? String ?? "").contains("56.111111"))
         let help=try await current.call("statsdirect_method_help",["operation":"TPaired"]);precondition((help["text"] as? String ?? "").lowercased().contains("paired"))
+        // As on Windows 5.4.4: Learning's own read says when its titles are only column positions, and not otherwise.
+        precondition(data["columnTitles"] == nil,"a read whose columns all have headings has no sentence about titles")
+        let box="(()=>{document.querySelector('.worksheet-options input[type=checkbox]').click();return {ok:true}})()"
+        _=try await v.learningJavaScript(grid,box)
+        let unticked=LearningWorkspace(v,learn,"native-fixture")
+        try await unticked.authorize {_ in .share}
+        let untitled=try await unticked.call("statsdirect_read_data",["documentId":grid.id,"sheetIndex":sheet["index"]!,"columns":columns])
+        _=try await v.learningJavaScript(grid,box)
+        precondition(untitled["headerRow"] as? Bool==false && untitled["columnTitles"] as? String==ScriptAIContext.positionTitles,
+                     "Learning's read without headings says that its titles are column positions")
+        print("PASS: Learning's worksheet read says when its titles are only column positions, as the AI panes do")
         let declined=LearningWorkspace(v,learn,"native-fixture")
         try await declined.authorize {_ in .lessonsOnly}
         precondition(declined.allowed.isEmpty && learn.learningSourceID == "__none__")

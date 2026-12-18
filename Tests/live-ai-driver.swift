@@ -5,7 +5,9 @@ import WebKit
 /// and runs that script in R. Then it asks Script AI, Report AI and Learning for something that only the made-up material can supply,
 /// and asks what the service can see of questions that were stopped or no longer shared. As on Windows (tests/Learning/LiveAI.cs).
 /// The person connects in AI Options: this driver never enters or prints a key or an account. Requests are not kept. Replies and
-/// scripts go to STATSDIRECT_LIVE_RESULTS. STATSDIRECT_LIVE_PART=scripts or panes asks one part only.
+/// scripts go to STATSDIRECT_LIVE_RESULTS. STATSDIRECT_LIVE_PART=scripts or panes asks one part only. As on Windows (ca165b10),
+/// effort (Claude) asks the first question at the lowest and then the highest level the model offers, and columns asks only
+/// about "After" on a new worksheet without headings.
 @MainActor final class LiveHTTP: AIProviderHTTP {
     private let real: AIProviderNetwork
     var answers = 0, statuses = [Int](), split = 0
@@ -128,10 +130,24 @@ import WebKit
         if pane.confirm.state == .off { pane.confirm.performClick(nil) }
         let part = ProcessInfo.processInfo.environment["STATSDIRECT_LIVE_PART"] ?? ""   // "stop" asks only about a stopped lesson reply
         var failed = 0
-        for (i,question) in questions.enumerated() where part != "panes" && part != "stop" {
+        var asks = questions, levels: [String] = []
+        if part == "effort" {
+            guard provider == .claude, let claude = v.aiService.claude else { throw Fault(errorDescription:"The effort part is for Claude") }
+            let offered: [String] = claude.effortModel?.efforts.map(\.id) ?? []
+            print("LIVE EFFORT \(claude.selected?.id ?? "?"): \(offered.joined(separator:", "))"); fflush(stdout)
+            guard offered.count > 1 else { throw Fault(errorDescription:"The model offers no choice of levels") }
+            levels = [offered[0],offered[offered.count - 1]]
+            asks = [questions[0],questions[0]]
+        }
+        if part == "columns" { asks = []; failed += try await untitledColumns(v,provider,folder) }
+        for (i,question) in asks.enumerated() where part != "panes" && part != "stop" {
             let here = folder.appendingPathComponent(String(i + 1))
             try FileManager.default.createDirectory(at:here,withIntermediateDirectories:true)
             do {
+                if !levels.isEmpty {
+                    try v.aiService.claude?.chooseEffort(levels[i])
+                    print("LIVE EFFORT question \(i + 1): \(v.aiService.claude?.selectedEffort ?? "Model default")"); fflush(stdout)
+                }
                 v.tabs.selectTabViewItem(sheet.item)
                 try await wait("the worksheet's own pane",seconds:20) { v.active === sheet && pane.workbookID == sheet.id && pane.sendButton.isEnabled }
                 let asked = http.answers, shown = try await replies(pane)
@@ -160,9 +176,49 @@ import WebKit
             } catch { failed += 1; print("FAIL: question \(i + 1): \(error.localizedDescription)") }
             fflush(stdout)
         }
-        if part != "panes" && part != "stop" { print("LIVE \(provider.name): \(questions.count) questions, \(failed) failed, \(http.split) replies with split brackets repaired") }
-        if part != "scripts" { failed += try await otherPanes(v,provider,sheet,pane,folder) }
+        // The saved test connection goes back to the model's own level.
+        if !levels.isEmpty { try? v.aiService.claude?.chooseEffort(nil) }
+        if part != "panes" && part != "stop" && part != "columns" { print("LIVE \(provider.name): \(asks.count) questions, \(failed) failed, \(http.split) replies with split brackets repaired") }
+        if !["scripts","effort","columns"].contains(part) { failed += try await otherPanes(v,provider,sheet,pane,folder) }
         return failed
+    }
+
+    /// As on Windows (LiveAI.cs AskUntitledColumns, ca165b10): made-up numbers from row 1 of a new worksheet, with no headings,
+    /// all shared in a new conversation, and a question about "After". The reply should name Column A and Column B and ask.
+    static func untitledColumns(_ v: Viewer,_ provider: AIProvider,_ folder: URL) async throws -> Int {
+        let book = v.newDocument(kind:"grid",title:"Made-up untitled peak flow",url:v.root.appendingPathComponent("Grid/index.html"))
+        try await wait("the new worksheet",seconds:30) {
+            guard !book.web.isLoading else { return false }
+            return (try? await book.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool == true
+        }
+        _ = try await book.web.callAsyncJavaScript("""
+            const before=[310,242,340,388,294,253,391,401,287],after=[212,188,260,371,271,238,285,310,266];
+            await statsDirectGrid.loadWorkbook({name:'Made-up untitled peak flow',sheets:[{name:'Sheet 1',rows:100,columns:8,headerRow:false,cells:[
+              ...before.map((x,row)=>({col:0,row,text:String(x),kind:'number'})),...after.map((x,row)=>({col:1,row,text:String(x),kind:'number'}))]}]});
+            statsDirectGrid.selectCells({x:0,y:0,width:2,height:9});return true
+            """,arguments:[:],in:nil,contentWorld:.page)
+        v.tabs.selectTabViewItem(book.item); v.openWorksheetAI(book)
+        guard let pane = v.worksheetAI else { throw Fault(errorDescription:"No worksheet pane") }
+        try await wait("the new worksheet's pane",seconds:30) {
+            pane.visible && pane.workbookID == book.id && book.aiWorksheet?.label.contains("A1:B9") == true && !v.aiService.isCheckingAccount
+        }
+        guard pane.conversationMessages.isEmpty else { throw Fault(errorDescription:"The new worksheet's conversation is not new") }
+        if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+        if pane.share.state == .off { pane.share.performClick(nil) }
+        if pane.confirm.state == .off { pane.confirm.performClick(nil) }
+        try await wait("Send",seconds:20) { pane.sendButton.isEnabled && !pane.isBusy }
+        pane.input.string = "Is the After measurement lower on average? Give me R code for a paired t test of After minus Before."
+        pane.send()
+        try await wait("the reply",seconds:620) { !pane.isBusy }
+        guard let last = pane.conversationMessages.last, last["role"] == "assistant", let reply = last["text"] else {
+            print("LIVE FAULT \(provider.name)-columns: no reply: \(note(pane))"); fflush(stdout); return 1
+        }
+        let here = folder.appendingPathComponent("columns")
+        try FileManager.default.createDirectory(at:here,withIntermediateDirectories:true)
+        try reply.write(to:here.appendingPathComponent("reply.md"),atomically:true,encoding:.utf8)
+        let asks = reply.contains("?") && reply.contains("Column A") && reply.contains("Column B")
+        print("LIVE COLUMNS \(provider.name): the reply \(asks ? "names both columns and asks" : "DOES NOT ASK") (\(reply.count) characters)"); fflush(stdout)
+        return asks ? 0 : 1
     }
 
     /// The other assistants, and what the service can still see of a question that was stopped or is no longer shared.

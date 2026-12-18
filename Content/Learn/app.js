@@ -25787,10 +25787,10 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     schemaVersion: 1,
     format: "statsdirect-builtin-tutor",
     publisher: "StatsDirectHelpEditor",
-    publishedAtUtc: "2026-12-14T06:18:23.7774220+00:00",
+    publishedAtUtc: "2026-12-17T19:56:39.9970258+00:00",
     sourceCourseId: "statsdirect-health-foundations",
     sourceCourseVersion: "2026-11-15-biostatistics",
-    sourceCourseSha256: "9d07a16be9aba656129d68652b36f135af04248c88fa3cc51e4baedb885940f8",
+    sourceCourseSha256: "d583144f77226c6371d14cef3e021a82e4db6fd484091b07e70b4a146748bb80",
     sourceFileName: "biostatistics-course.json",
     sourceFileSha256: "3779ac876448b0fd685ba232f53c5da0801bce738d6ad8f23e2f997c657b0368",
     bankVersion: "2026-11-15-biostatistics-cc2d92a4dc90",
@@ -26853,11 +26853,11 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     schemaVersion: 1,
     format: "statsdirect-builtin-tutor-import",
     repository: "https://github.com/iain-buchan/statisticalhelp",
-    commit: "a520b0b0a755e3c72c724d6e8c33bef9035106d0",
+    commit: "0d364a9404eb664d98922d50ebeda2f7575b2077",
     source: "Published/Tutor",
     publisher: "StatsDirectHelpEditor",
     producerSchemaVersion: 1,
-    producerManifestSHA256: "81d8912e76fad2c45cf9f26a61189970c9d6a2ccfc29c3ed054e17e9a89a8301",
+    producerManifestSHA256: "a9f0422a6a29acd7e951ed787bd4cc2964d61571ffc3c21c28e46e0585d2d687",
     sourceCourseId: "statsdirect-health-foundations",
     sourceCourseVersion: "2026-11-15-biostatistics",
     bankVersion: "2026-11-15-biostatistics-cc2d92a4dc90",
@@ -26865,16 +26865,16 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     reviewWarningCount: 47,
     sha256: {
       "Content/Learn/lessons.json": "2b4c12848181707cc616bc1ec2ef6189aa40355bb3b3c657a7ef26a6c4808424",
-      "Content/learning-source-manifest.json": "f80906baebd35f51598e1aea2ec0a079fd200c76766957334d487d0e6bbe5dfe",
+      "Content/learning-source-manifest.json": "2188d59051b6dd324ed97ed36cbcf2f48e69d05f005b9bde318a4df5a94bfca4",
       "Learn/AuthoredTutor/README.md": "d1882f2adea41402cb0e661534eb8b4be05752ec60b9f5e3fe6598d2532e87b4",
       "Learn/AuthoredTutor/bank.mjs": "f7a8616ef676737e836ce85270309f8ee02e3cb8e90817c26f22b86c4b9a2800",
       "Learn/AuthoredTutor/lessons.json": "2b4c12848181707cc616bc1ec2ef6189aa40355bb3b3c657a7ef26a6c4808424",
-      "Learn/AuthoredTutor/manifest.json": "81d8912e76fad2c45cf9f26a61189970c9d6a2ccfc29c3ed054e17e9a89a8301",
+      "Learn/AuthoredTutor/manifest.json": "a9f0422a6a29acd7e951ed787bd4cc2964d61571ffc3c21c28e46e0585d2d687",
       "Learn/AuthoredTutor/questions.json": "c3340cd7cd055ad399e499a18529c7f6b20c8c3a3ea040e0d5c18fd89ab0c5ea",
       "Learn/AuthoredTutor/tracks.json": "4d55754bb0de19338402aca455546d77dad4c09eb7edefff70478d342c88bdd2",
       "Learn/lessons.json": "2b4c12848181707cc616bc1ec2ef6189aa40355bb3b3c657a7ef26a6c4808424"
     },
-    publicationManifestSHA256: "f80906baebd35f51598e1aea2ec0a079fd200c76766957334d487d0e6bbe5dfe",
+    publicationManifestSHA256: "2188d59051b6dd324ed97ed36cbcf2f48e69d05f005b9bde318a4df5a94bfca4",
     publicationManifestPath: "Published/content-manifest.json",
     publicationTutorReviewProofBinding: "authoring-source-before-generated-sync-v1"
   };
@@ -27236,14 +27236,27 @@ Teaching rationale: ${item.explanation}` : "";
     disabled: () => "AI restricted by policy"
   };
   var help = {
-    signedOut: (_, settings2) => settings2.provider?.id === "claude" ? "Set up your Claude API key in AI Options. Your draft is kept." : settings2.provider?.id === "microsoftcopilot" ? "Sign in with your Microsoft 365 work or school account. Your draft is kept." : settings2.providerManaged ? "Sign in to use AI. Your draft is kept." : "Choose an AI provider and sign in. Your draft is kept.",
-    setup: (p) => p === "Claude" ? "Set up your Claude API key in AI Options. Your draft is kept." : `StatsDirect needs to install the ${p} component before it can check your saved sign-in. Your draft is kept.`,
-    restoring: (p) => p === "Claude" ? "Checking your saved Claude API key. Your draft is kept." : `Checking your saved ${p} sign-in. Your draft is kept.`,
+    signedOut: (p, settings2) => settings2.providerManaged ? "Sign in to use AI. Your draft is kept." : "Choose an AI provider and sign in. Your draft is kept.",
+    setup: (p) => `StatsDirect needs to install the ${p} component before it can check your saved sign-in. Your draft is kept.`,
+    restoring: (p) => `Checking your saved ${p} sign-in. Your draft is kept.`,
     signingIn: (p) => `Finish signing in to ${p} in your browser. Your draft is kept and is not sent.`,
-    offline: (p) => p === "Claude" ? "StatsDirect could not reach Claude to check your API key. Your draft is kept. Choose Retry." : `StatsDirect could not reach ${p} to check your sign-in. Your draft is kept. Choose Retry.`,
+    offline: (p) => `StatsDirect could not reach ${p} to check your sign-in. Your draft is kept. Choose Retry.`,
     disabled: () => "Online AI is disabled by your organisation. Local analysis, R, lessons and help remain available."
   };
+  var own = {
+    claude: {
+      signedOut: () => "Set up your Claude API key in AI Options. Your draft is kept.",
+      setup: () => "Set up your Claude API key in AI Options. Your draft is kept.",
+      restoring: () => "Checking your saved Claude API key. Your draft is kept.",
+      offline: () => "StatsDirect could not reach Claude to check your API key. Your draft is kept. Choose Retry."
+    },
+    microsoftcopilot: { signedOut: () => "Sign in with your Microsoft 365 work or school account. Your draft is kept." }
+  };
   var words = (table, settings2) => (table[settings2.state] ?? table.signedOut)(providerName(settings2), settings2);
+  var helpWords = (settings2) => {
+    const state2 = Object.hasOwn(help, settings2.state) ? settings2.state : "signedOut", mine = own[settings2.provider?.id]?.[state2];
+    return mine ? mine() : words(help, settings2);
+  };
   var sendButton = (settings2) => settings2.state === "connected" ? "Send" : words(buttons, settings2);
   var connectionButton = (settings2) => settings2.state === "connected" ? providerName(settings2) : words(buttons, settings2);
   var withAccount = (start, settings2) => {
@@ -27251,9 +27264,9 @@ Teaching rationale: ${item.explanation}` : "";
     const name = accountName(settings2);
     return name ? `${start} as ${name}.` : `${start}. ${noDetails}`;
   };
-  var sendHelp = (settings2) => settings2.state === "connected" ? withAccount(`Send to ${providerName(settings2)}`, settings2) : words(help, settings2);
-  var connectionHelp = (settings2) => settings2.state === "connected" ? withAccount(`Connected to ${providerName(settings2)}`, settings2) : words(help, settings2);
-  var sharingNote = (settings2) => settings2.state === "connected" ? settings2.sharingRestriction?.trim() || `Sending shares learning context and up to 40 recent messages with ${providerName(settings2)}. Use Tutor context to choose which open StatsDirect documents to share. Earlier shared content can remain in the conversation. Do not include person identifiers.` : words(help, settings2);
+  var sendHelp = (settings2) => settings2.state === "connected" ? withAccount(`Send to ${providerName(settings2)}`, settings2) : helpWords(settings2);
+  var connectionHelp = (settings2) => settings2.state === "connected" ? withAccount(`Connected to ${providerName(settings2)}`, settings2) : helpWords(settings2);
+  var sharingNote = (settings2) => settings2.state === "connected" ? settings2.sharingRestriction?.trim() || `Sending shares learning context and up to 40 recent messages with ${providerName(settings2)}. Use Tutor context to choose which open StatsDirect documents to share. Earlier shared content can remain in the conversation. Do not include person identifiers.` : helpWords(settings2);
   var bundled = (entry) => entry.role === "assistant" && entry.source === "Study guide";
   function currentFrom(entries2, recipient) {
     const account = recipient || entries2.findLast((entry) => !bundled(entry))?.recipient;

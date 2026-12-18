@@ -13,6 +13,7 @@ import Cocoa
     static let explanation = "StatsDirect checks the key with Anthropic, then saves it in your Mac keychain. This sends no question or document."
     static let pasteAndConnect = "Paste key and connect", connect = "Connect"
     static let noKeyCopied = "No Claude API key has been copied. Create a key in Claude Console, copy it, then choose Paste key and connect."
+    static let onlySpaces = "The box contained only spaces. Paste your Claude API key or choose Paste key and connect."
     static let clipboardRefused = "macOS did not let StatsDirect read what you copied. Click in the box, press ⌘V, then choose Connect."
     static let refusedKey = "Claude did not accept this key. Create a new key in Claude Console, copy it, then try again."
     let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:510,height:400),styleMask:[.titled],backing:.buffered,defer:false)
@@ -162,7 +163,8 @@ import Cocoa
     @objc private func verify() {
         guard let client, operation == nil, options.viewer.aiService.policy.allows(.claude),
               options.viewer.aiService.claude === client else { return }
-        var entered = field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+        // What the button says is what happens: only Paste key and connect, with nothing in the box, reads the clipboard.
+        var entered = field.stringValue
         clearKey()
         guard client.observedVersion == originalVersion else {
             say(ClaudeFailure.changed.localizedDescription)
@@ -177,6 +179,10 @@ import Cocoa
             // Anything else on the clipboard is left alone and is never shown or sent.
             guard copied.contains("sk-ant-") else { say(Self.noKeyCopied); return }
             entered = copied
+        } else if entered.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+            say(Self.onlySpaces)
+            panel.makeFirstResponder(field)
+            return
         }
         let key: String
         do { key = try ClaudeClient.developerKey(in:entered) }

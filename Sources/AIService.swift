@@ -147,7 +147,8 @@ import Cocoa
                   toolDelivered: ChatGPTTutor.ToolDelivery? = nil, guidanceRefusal: String? = nil,
                   worksheetScope: ChatGPTTutor.WorksheetScope? = nil, questionNotes: [String] = [],
                   recipient expected: String?, providerContext: ApprovedAIContext? = nil,
-                  modelReported: (@MainActor (String) -> Void)? = nil) async throws -> ChatGPTTutor.Reply {
+                  modelReported: (@MainActor (String) -> Void)? = nil,
+                  questionSent: (@MainActor () -> Void)? = nil) async throws -> ChatGPTTutor.Reply {
         guard let expected, recipient == expected else {
             throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:false),sent:false)
         }
@@ -155,10 +156,12 @@ import Cocoa
             return try await chat.converse(context:context,messages:messages,tools:tools,purpose:purpose,progress:progress,
                                            toolHandler:toolHandler,toolDelivered:toolDelivered,guidanceRefusal:guidanceRefusal,
                                            worksheetScope:worksheetScope,questionNotes:questionNotes,recipient:expected,
-                                           modelReported:modelReported)
+                                           modelReported:modelReported,questionSent:questionSent)
         }
-        guard let approved = providerContext, let last = messages.last,
+        guard var approved = providerContext, let last = messages.last,
               last["role"] == "user", let question = last["text"] else { throw AIDataFailure.changed }
+        let delivered = approved.delivered
+        approved.delivered = { delivered(); questionSent?() }
         var instructions = try String(contentsOf:chat.resources.appendingPathComponent(purpose.instructionsFile),encoding:.utf8)
         if let worksheetScope { instructions += "\n" + worksheetScope.instructions }
         let notes = questionNotes.filter { $0 != AIQuestionNotes.dataAvailable && $0 != AIQuestionNotes.reportReadable }

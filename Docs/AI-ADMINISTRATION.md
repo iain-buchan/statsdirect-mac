@@ -4,7 +4,11 @@ Open **Help → AI Options…** or **StatsDirect → Settings…**. ChatGPT is t
 
 ## Microsoft Copilot
 
-Microsoft Copilot is available only where an organisation has set it up. StatsDirect supplies no Microsoft registration of its own, so until an organisation deploys its two IDs (below), AI Options lists only ChatGPT and Claude. With the IDs in place, choose **Microsoft Copilot (work or school)** and sign in with a Microsoft 365 organisational account. StatsDirect checks the saved connection when the assistant opens. Sign-in alone sends no StatsDirect documents. Copilot uses a separate connection from ChatGPT.
+Microsoft Copilot is available only where an organisation has set it up. StatsDirect supplies no Microsoft registration of its own, so until an organisation deploys its two IDs (below), AI Options lists only ChatGPT and Claude as choices.
+
+Below those choices, people who may choose their own provider see how to ask for Copilot. **Email IT…** opens an email for them to address, check and send. **Copy request** copies the same words for a support ticket. **IT setup guide** opens the instructions in StatsDirect Help, without an internet connection. The request is fixed text, with nothing about the person, their work or their computer, and none of the three contacts an AI provider. It is not shown once Copilot is set up, where another provider is required or where online AI is turned off. If the settings are incomplete or invalid, online AI stays blocked and only the guide is offered.
+
+With the IDs in place, choose **Microsoft Copilot (work or school)** and sign in with a Microsoft 365 organisational account. StatsDirect checks the saved connection when the assistant opens. Sign-in alone sends no StatsDirect documents. Copilot uses a separate connection from ChatGPT.
 
 ## Deployment for an NHS trust or another organisation
 

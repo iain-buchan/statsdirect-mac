@@ -15,6 +15,8 @@ import Foundation
     private var revision = UUID()
     private var dispatched = false
     private(set) var failure: CopilotFailure?
+    /// The saved sign-in could not be checked, for a reason that may pass. It is kept, and AI Options offers Retry.
+    private var unchecked = false
     var changed: () -> Void = {}
     var loginURL: URL? { browser?.flow.url }
     var isChecking: Bool { restoring != nil || loginTask != nil }
@@ -40,7 +42,7 @@ import Foundation
         else if recipient != nil { state = .connected }
         else if browser != nil { state = .signingIn }
         else if checking || isChecking { state = .restoring }
-        else if failure == .connection || failure == .storage || failure == .busy { state = .offline }
+        else if unchecked { state = .offline }
         else { state = .signedOut }
         return .init(provider:.copilot, state:state, account:account?.email, workspace:account?.workspace, recipient:recipient)
     }
@@ -64,6 +66,7 @@ import Foundation
         guard try credentials.load(registration) == (replacing ?? prior) else { throw CopilotFailure.changed }
         try credentials.store(fresh.grant,for:registration,replacing:(replacing ?? prior)?.revision)
         failure = nil
+        unchecked = false
         identity = fresh
     }
     func signIn() throws -> URL {
@@ -121,6 +124,7 @@ import Foundation
             try self.check(version)
             guard let existing = try self.credentials.load(self.registration) else {
                 self.identity = nil
+                if self.unchecked { self.failure = nil; self.unchecked = false }
                 return
             }
             if let current = self.identity, current.grant == existing, current.expires.timeIntervalSinceNow > 120 { return }
@@ -150,6 +154,7 @@ import Foundation
             identity = nil
             let reason = error as? CopilotFailure ?? .connection
             failure = reason
+            unchecked = [.connection,.timeout,.storage,.busy].contains(reason)
             throw reason
         }
     }
@@ -166,6 +171,7 @@ import Foundation
         operation?.cancel()
         identity = nil
         failure = nil
+        unchecked = false
     }
     func signOut() throws {
         let signedIn = identity?.grant
@@ -199,6 +205,8 @@ import Foundation
         guard operation == nil else { throw ChatGPTTutor.Failure(message:"Please wait for the current reply or stop it first.") }
         let version = revision
         dispatched = false
+        // The sign-in that each request goes out with. Another may take its place while Microsoft is replying.
+        var used: CopilotGrant?
         let task = Task { @MainActor in
             try self.check(version)
             try await self.refreshAccount()
@@ -213,12 +221,14 @@ import Foundation
                 return who
             }
             let initial = try verify()
+            used = initial.grant
             let creation = try await self.http.send(CopilotRequest.workIQ(initial.access)) {}
             let started = try CopilotRequest.result(creation, creating:true)
             guard let id = started["id"] as? String else { throw CopilotFailure.invalidReply }
             try self.check(version)
             try await context.validate()
             let current = try verify()
+            used = current.grant
             let request = try CopilotRequest.workIQ(current.access,conversation:id,body:body)
             let reply = try await self.http.send(request) {
                 self.dispatched = true
@@ -240,8 +250,15 @@ import Foundation
                 throw AIRecipientChanged(message:AIConnectionText.destinationChanged(s,sent:dispatched),sent:dispatched,signedOut:identity == nil)
             }
             if (error as? CopilotFailure) == .expired {
-                if let grant = identity?.grant, (try? credentials.load(registration)) == grant {
-                    try? credentials.store(nil,for:registration,replacing:grant.revision)
+                // Only the sign-in that Microsoft refused ends. A newer one stays, even when it is the same person's, and the
+                // question is never sent again by itself.
+                if let used {
+                    guard identity?.grant == used else {
+                        throw ChatGPTTutor.Failure(message:"The Microsoft sign-in changed. Check AI Options and try again.")
+                    }
+                    if (try? credentials.load(registration)) == used {
+                        try? credentials.store(nil,for:registration,replacing:used.revision)
+                    }
                 }
                 identity = nil
                 failure = .expired

@@ -68,10 +68,14 @@ final class Document {
     var learningRequestID: String?
     // Document scope is local to each Learning window; session consent lives on Viewer.
     var learningSourceID = "__none__" {
-        didSet { if oldValue != learningSourceID { learningSharedReplies.removeAll() } }
+        didSet {
+            // Choosing every open document adds to what was shared. Any other change ends it.
+            guard oldValue != learningSourceID, !learningSourceID.isEmpty else { return }
+            learningSharedReplies = learningSharedReplies.filter { $0.value.documents.isEmpty }
+        }
     }
-    // Proof of this session's continuing permission. Never saved in a portfolio.
-    var learningSharedReplies: [String:(source: String, revision: Int)] = [:]
+    // The documents that each reply of this session could use: proof of continuing permission. Never saved in a portfolio.
+    var learningSharedReplies: [String:(documents: Set<String>, revision: Int)] = [:]
     var learningContextRevision = 0
     var learningState: [String: Any]?
     var learningRendererReady = false

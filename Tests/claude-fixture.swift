@@ -174,9 +174,18 @@ import WebKit
         try check(c.models.count == 5 && c.selected?.id == "claude-sonnet-new","newest Sonnet, even when a Haiku appears first")
         try check(!a.contains(Fixture.a) && !a.contains("fixture") && a.hasPrefix("claude:"),"opaque recipient key")
         try c.choose("claude-haiku-older")
-        let fresh = make()
+        var fresh = make()
         try await fresh.verify()
         try check(fresh.recipient == a && fresh.selected?.id == "claude-haiku-older","restores same key and per-key model")
+        // A real Claude test, 17 December 2026: a question sent as a pane opened came back as "Claude is no longer connected".
+        let connected = service.requests.count
+        var interruptions = 0
+        fresh.changed = { if fresh.isChecking || fresh.recipient != a { interruptions += 1 } }
+        async let opening: Void = fresh.verify()
+        try await opening
+        try check(service.requests.count == connected && interruptions == 0 && fresh.recipient == a && fresh.snapshot().state == .connected,
+                  "a connected key stays connected when a pane opens, with no request")
+        fresh.changed = {}
         service.loop = true
         do { try await fresh.verify(Fixture.b); throw ClaudeFailure.changed }
         catch ClaudeFailure.incomplete { try check(store.value?.key == Fixture.a && fresh.recipient == a,"invalid catalogue never replaces the working key") }
@@ -189,6 +198,7 @@ import WebKit
         }
         for (status,retry) in [(429,true),(500,true),(504,true),(529,true),(401,false),(402,false),(403,false)] {
             service.status = status
+            fresh = make()   // a restart: a connected key is not checked again
             do { try await fresh.verify(); throw ClaudeFailure.changed }
             catch let error as ClaudeFailure {
                 try check(error != .changed && fresh.snapshot().state == (retry ? .offline : .signedOut) && fresh.hasKey && fresh.recipient == nil &&
@@ -341,8 +351,9 @@ import WebKit
         catch ClaudeFailure.changed { try check(store.value == nil && client.recipient == nil,"stale model choice cannot restore a removed credential") }
         try await client.verify(Fixture.a)
         service.hook = { try store.store(other); throw URLError(.cannotConnectToHost) }
-        do { try await client.verify(); throw ClaudeFailure.incomplete }
-        catch ClaudeFailure.changed { try check(store.value == other && client.recipient == nil,"late restore failure keeps newer key and clears old recipient") }
+        let restarted = ClaudeClient(store:store,http:service,secret:secret,permitted:{true})
+        do { try await restarted.verify(); throw ClaudeFailure.incomplete }
+        catch ClaudeFailure.changed { try check(store.value == other && restarted.recipient == nil,"late restore failure keeps newer key and clears old recipient") }
         try await client.verify()
         store.unavailable = true
         do { try await client.verify(); throw ClaudeFailure.incomplete }
@@ -463,6 +474,16 @@ import WebKit
         try check(setup.save.title == "Connect" && setup.notice.stringValue.isEmpty,"with text in the box the button reads Connect and the message goes")
         type("")
         try check(setup.save.title == "Paste key and connect","an emptied box offers the paste again")
+        // Connect uses what is in the box and nothing else: a box of spaces never falls back to the clipboard.
+        copied = Fixture.a
+        for spaces in [" ", "   \t"] {
+            type(spaces)
+            try check(setup.save.title == "Connect","with only spaces in the box the button reads Connect")
+            setup.save.performClick(nil)
+            try check(reads == 3 && transport.requests.isEmpty && setup.notice.stringValue == ClaudeSetup.onlySpaces && setup.field.stringValue.isEmpty &&
+                      setup.save.title == "Paste key and connect" && setup.save.isEnabled,"spaces are refused without reading the clipboard or calling Claude")
+        }
+        copied = nil
         // Edit commands belong to the window in front. A probe takes the keyboard, so that no clipboard is read.
         final class EditProbe: NSView {
             var received = [String]()
@@ -533,12 +554,12 @@ import WebKit
         let requestsBeforeOpen = transport.requests.count
         v.openWorksheetAI(worksheet)
         guard let pane = v.worksheetAI else { throw ClaudeFailure.changed }
-        try await wait("worksheet after key change") {
-            pane.workbookID == worksheet.id && transport.requests.count > requestsBeforeOpen &&
-                !v.aiService.isCheckingAccount && pane.sendButton.isEnabled
-        }
+        // Sent the moment the pane opens, as a person can: the connected key is not checked again first.
+        try check(pane.workbookID == worksheet.id && pane.sendButton.isEnabled,"a question can be sent as soon as the pane opens")
         pane.input.string = "Ask Claude privately";pane.send()
         try await wait("private question") { !pane.isBusy }
+        try check(transport.requests.count == requestsBeforeOpen + 1 && transport.requests.last?.httpMethod == "POST",
+                  "a question sent as the pane opens goes to Claude, with no key check in its way")
         try check(transport.json["currentQuestion"] as? String == "Ask Claude privately" &&
                   (transport.json["approvedSnapshots"] as? [Any])?.isEmpty == true &&
                   (transport.json["earlierMessages"] as? [Any])?.isEmpty == true &&
@@ -553,6 +574,8 @@ import WebKit
         let read = (transport.json["approvedSnapshots"] as? [[String:Any]])?.first
         let values = (read?["columns"] as? [[String:Any]])?.first?["values"] as? [String]
         try check(values == ["26","53","68"] && read?["rCode"] != nil,"same explicit three-cell range and local R binding as Copilot")
+        try check((read?["headerRow"] as? Bool == false) == (read?["columnTitles"] as? String == ScriptAIContext.positionTitles),
+                  "without headings the request says that the titles are only column positions")
         try check(read?["rowCoverage"] == nil && !(read?["rCode"] as? String ?? "").contains("Data in these columns span"),
                   "bounds of unselected rows remain local")
         try CopilotChecks.verifyR(read,expected:49,count:3)
@@ -594,9 +617,7 @@ import WebKit
                   "revoked worksheet and report context stays local")
         for (source,marker) in [(script,"SYNTHETIC_SCRIPT_41"),(report,"QZVISIBLE_RESULT")] {
             v.tabs.selectTabViewItem(source.item)
-            let requestsBeforeOpen = transport.requests.count
-            v.scriptAI.open(source)
-            try await wait("assistant ready") { transport.requests.count > requestsBeforeOpen && !v.aiService.isCheckingAccount && !v.scriptAI.isBusy }
+            v.scriptAI.open(source)   // ready at once: a connected key is not checked again
             let ai=v.scriptAI
             ai.shareScript.state = .on;ai.shareWorkbook.state = .off;ai.sharingChanged()
             v.aiSharing.approve();ai.updateConnection()
@@ -707,6 +728,9 @@ import WebKit
         try check(options.providerPopup.titleOfSelectedItem == label && !options.providerPopup.isEnabled &&
                   v.aiService.recipient != nil && copilot.chats.isEmpty,"Claude-only policy cannot contact either other provider")
         transport.status = 529
+        try await v.aiService.refreshAccount()
+        try check(v.aiService.recipient != nil,"a busy service does not disconnect a connected key")
+        forced = [:]; v.aiService.synchronise(); forced = ["AIProvider":"Claude"]; v.aiService.synchronise()   // as after a restart
         do { try await v.aiService.refreshAccount(); throw ClaudeFailure.changed }
         catch ClaudeFailure.busy {}
         options.refresh()

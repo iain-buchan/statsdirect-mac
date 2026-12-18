@@ -1114,15 +1114,18 @@ final class ChatGPTTutor {
     /// `guidanceRefusal`: for a worksheet reply without workbook data, the text any failed call of one of Windows'
     /// worksheet tools gets, whether the tutor refuses it (a repeated call, the call limit, another turn, or a tool not offered) or
     /// it fails after (its handler, the result's size); a failed call of any other tool then gets Windows' help text.
+    /// `questionSent` is called as the question is written to ChatGPT. One that stops before then has not left this Mac.
     func converse(context: String, messages: [[String:String]], tools: [[String:Any]] = [], purpose: Purpose = .learning,
                   progress: ProgressHandler? = nil, toolHandler: ToolHandler? = nil, toolDelivered: ToolDelivery? = nil,
                   guidanceRefusal: String? = nil, worksheetScope: WorksheetScope? = nil, questionNotes: [String] = [],
-                  recipient expected: String? = nil, modelReported: (@MainActor (String) -> Void)? = nil) async throws -> Reply {
+                  recipient expected: String? = nil, modelReported: (@MainActor (String) -> Void)? = nil,
+                  questionSent: (@MainActor () -> Void)? = nil) async throws -> Reply {
         let sent = SentModel()
         do {
             return try await ask(context:context,messages:messages,tools:tools,purpose:purpose,progress:progress,toolHandler:toolHandler,
                                  toolDelivered:toolDelivered,guidanceRefusal:guidanceRefusal,worksheetScope:worksheetScope,
-                                 questionNotes:questionNotes,recipient:expected,sent:sent,modelReported:modelReported)
+                                 questionNotes:questionNotes,recipient:expected,sent:sent,modelReported:modelReported,
+                                 questionSent:questionSent)
         } catch let failure as Failure where failure.kind != nil {
             let model = sent.value, asked = sent.recipient
             // The account the question went to is no longer connected: its allowance and models are not this account's.
@@ -1164,7 +1167,8 @@ final class ChatGPTTutor {
     private func ask(context: String, messages: [[String:String]], tools: [[String:Any]], purpose: Purpose,
                      progress: ProgressHandler?, toolHandler: ToolHandler?, toolDelivered: ToolDelivery?,
                      guidanceRefusal: String?, worksheetScope: WorksheetScope?, questionNotes: [String],
-                     recipient expected: String?, sent: SentModel, modelReported: (@MainActor (String) -> Void)?) async throws -> Reply {
+                     recipient expected: String?, sent: SentModel, modelReported: (@MainActor (String) -> Void)?,
+                     questionSent: (@MainActor () -> Void)?) async throws -> Reply {
         guard !preparing, activeReply == nil else { throw Failure(message:"Please wait for the current reply or stop it first.") }
         preparing = true; defer { preparing = false }
         let prompt = try Self.prompt(context:context,messages:messages,purpose:purpose,notes:questionNotes)
@@ -1226,6 +1230,7 @@ final class ChatGPTTutor {
                     guard self.activeReply?.token == token else { return }
                     guard self.recipient == bound else { self.stopReplyForAnotherRecipient(); return }
                     self.activeReply?.dispatched = true
+                    questionSent?()
                     do {
                         var turnParams: [String:Any] = ["threadId":thread,"input":[["type":"text","text":prompt]],"environments":[],"sandboxPolicy":["type":"readOnly","networkAccess":false]]
                         // Keep the prepared question's choice. A later UI edit starts on the next question. Still

@@ -27,6 +27,17 @@ import Cocoa
     private var expanded = false
     let allowance = NSTextField(wrappingLabelWithString: "")
     private var modelRow = NSStackView(), allowanceRow = NSStackView()
+    private var focusWatch: NSKeyValueObservation?
+    /// Where nobody has set up Microsoft Copilot, how to ask for it (CopilotSetupRequest). Nothing here contacts a provider.
+    let requestBlock = NSStackView()
+    private let requestButtons = NSStackView()
+    let emailIT = NSButton(title: "Email IT…", target: nil, action: nil)
+    let copyRequest = NSButton(title: "Copy request", target: nil, action: nil)
+    let setupGuide = NSButton(title: "IT setup guide", target: nil, action: nil)
+    let requestResult = NSTextField(wrappingLabelWithString: "")
+    let requestText = NSTextField(wrappingLabelWithString: CopilotSetupRequest.text)
+    /// The same guide beside the explanation of an incomplete or invalid policy, where there is nothing to request.
+    let policyGuide = NSButton(title: "IT setup guide", target: nil, action: nil)
     /// One opening checks the saved sign-in first, then reads the confirmed account's two rows.
     /// Bringing the window forward (even closing and reopening during a read) shares that work.
     private var checkingOnOpen = false
@@ -114,7 +125,10 @@ import Cocoa
         done.bezelStyle = .rounded; done.keyEquivalent = "\r"
         done.target = self; done.action = #selector(closeWindow)
         done.identifier = NSUserInterfaceItemIdentifier("ai-options-done")
-        let actions = NSStackView(views: [primary, secondary])
+        policyGuide.bezelStyle = .rounded
+        policyGuide.identifier = NSUserInterfaceItemIdentifier("ai-options-policy-guide")
+        policyGuide.target = self; policyGuide.action = #selector(openSetupGuide)
+        let actions = NSStackView(views: [primary, secondary, policyGuide])
         actions.spacing = 8
 
         let modelLabel = NSTextField(labelWithString: "Model:")
@@ -170,24 +184,53 @@ import Cocoa
         let bottom = NSStackView(views: [NSView(), done])
         bottom.distribution = .fill
 
-        let stack = NSStackView(views: [headingRow, providerRow, status, detail, modelRow, modelNote, advancedSlot, effortRow,
-                                       allowanceRow, actions, message] + notes + [bottom])
+        buildRequestBlock()
+        let stack = NSStackView(views: [headingRow, providerRow, requestBlock, status, detail, modelRow, modelNote, advancedSlot, effortRow,
+                                       allowanceRow, actions, message] + notes)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
         stack.setCustomSpacing(16, after: providerRow)
+        stack.setCustomSpacing(16, after: requestBlock)
         stack.setCustomSpacing(16, after: message)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let content = NSView()
-        content.addSubview(stack)
+        // Done stays in view. The rest scrolls when the screen is too short for it, as with a display set to larger text.
+        let content = NSView(), page = AIOptionsPage(), scroll = NSScrollView()
+        page.addSubview(stack)
+        scroll.documentView = page
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        scroll.automaticallyAdjustsContentInsets = false
+        for view in [page, scroll, bottom] { view.translatesAutoresizingMaskIntoConstraints = false }
+        content.addSubview(scroll); content.addSubview(bottom)
         window.contentView = content
+        let whole = scroll.heightAnchor.constraint(equalTo: page.heightAnchor)
+        whole.priority = .init(NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 10)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -16),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: content.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottom.topAnchor, constant: -10),
+            bottom.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            bottom.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            bottom.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
+            page.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
+            page.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: page.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: page.topAnchor, constant: 18),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: page.bottomAnchor),
+            whole,
         ])
-        for view in [status, detail, modelNote, message, bottom] + notes {
+        focusWatch = window.observe(\.firstResponder) { [weak page] window, _ in
+            MainActor.assumeIsolated {
+                guard let page, let view = window.firstResponder as? NSView, view.isDescendant(of: page) else { return }
+                view.scrollToVisible(view.bounds.insetBy(dx: 0, dy: -6))
+            }
+        }
+        for view in [requestBlock, status, detail, modelNote, message] + notes {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         allowanceRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
@@ -198,10 +241,62 @@ import Cocoa
         for field in [status, detail, modelNote, allowance, message] + notes { field.setContentCompressionResistancePriority(.required, for: .vertical) }
     }
 
+    private func buildRequestBlock() {
+        let title = NSTextField(labelWithString: AIProvider.copilot.optionTitle)
+        title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+        let text = NSTextField(wrappingLabelWithString: "Your organisation needs to set up Microsoft Copilot for StatsDirect. You can send a request to your IT team or copy it into a support ticket.")
+        for (button, name, help, action) in [
+            (emailIT, "email", "Opens an email for you to address, check and send. StatsDirect sends nothing.", #selector(emailRequest)),
+            (copyRequest, "copy", "Copies the request, to paste into a support ticket.", #selector(copyRequestText)),
+            (setupGuide, "guide", "Opens the instructions for IT in StatsDirect Help.", #selector(openSetupGuide))
+        ] {
+            button.identifier = NSUserInterfaceItemIdentifier("ai-options-request-" + name)
+            button.bezelStyle = .rounded
+            button.target = self; button.action = action
+            button.toolTip = help
+            button.setAccessibilityHelp(help)
+            // A narrow window puts the buttons one below another (arrangeRequestButtons), so they must not hold it open.
+            button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            requestButtons.addArrangedSubview(button)
+        }
+        policyGuide.toolTip = setupGuide.toolTip
+        policyGuide.setAccessibilityHelp(setupGuide.toolTip)
+        requestButtons.spacing = 8
+        requestResult.identifier = NSUserInterfaceItemIdentifier("ai-options-request-result")
+        requestText.identifier = NSUserInterfaceItemIdentifier("ai-options-request-text")
+        requestText.isSelectable = true
+        requestText.setAccessibilityLabel("Request to IT")
+        requestResult.isHidden = true; requestText.isHidden = true
+        requestBlock.identifier = NSUserInterfaceItemIdentifier("ai-options-request")
+        requestBlock.orientation = .vertical
+        requestBlock.alignment = .leading
+        requestBlock.spacing = 6
+        requestBlock.setAccessibilityRole(.group)
+        requestBlock.setAccessibilityLabel(title.stringValue)
+        for view in [title, text, requestButtons, requestResult, requestText] { requestBlock.addArrangedSubview(view) }
+        for field in [text, requestResult, requestText] {
+            field.widthAnchor.constraint(equalTo: requestBlock.widthAnchor).isActive = true
+            field.setContentCompressionResistancePriority(.required, for: .vertical)
+        }
+        requestButtons.widthAnchor.constraint(lessThanOrEqualTo: requestBlock.widthAnchor).isActive = true
+    }
+
+    private func arrangeRequestButtons() {
+        let buttons = requestButtons.arrangedSubviews
+        let width = buttons.reduce(0) { $0 + $1.intrinsicContentSize.width } + requestButtons.spacing * CGFloat(buttons.count - 1)
+        let narrow = width > window.contentLayoutRect.width - 40
+        requestButtons.orientation = narrow ? .vertical : .horizontal
+        requestButtons.alignment = narrow ? .leading : .centerY
+    }
+    func windowDidResize(_ notification: Notification) { arrangeRequestButtons() }
+
     private var tutor: AIService { viewer.aiService }
     private var chatGPT: ChatGPTTutor { viewer.chatGPTTutor }
     /// Opens the provider's sign-in page in the user's browser. Tests record it instead, so that none opens a real page.
     var openBrowser: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    /// Hands the draft to the user's email app, and the request to the clipboard. Tests record them instead.
+    var openEmail: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    var copyText: (String) -> Bool = { NSPasteboard.general.clearContents(); return NSPasteboard.general.setString($0, forType: .string) }
 
     func show() {
         if !window.isVisible, !checkingOnOpen, reads?.pending != true {
@@ -239,6 +334,11 @@ import Cocoa
         providerPopup.isEnabled = !policy.locked && !policy.blocked && !viewer.openingTutorConnection
         providerPopup.setAccessibilityHelp(policy.explanation.isEmpty ? providerPopup.toolTip : policy.explanation)
         for (paragraph, text) in zip(paragraphs, Self.notes(provider)) { paragraph.stringValue = text }
+        requestBlock.isHidden = !policy.canRequestCopilot
+        if requestBlock.isHidden { requestResult.stringValue = ""; requestText.isHidden = true }
+        requestResult.isHidden = requestResult.stringValue.isEmpty
+        policyGuide.isHidden = !policy.invalidConfiguration
+        arrangeRequestButtons()
         detail.stringValue = ""
         primary.isHidden = false; secondary.isHidden = true
         primary.isEnabled = true; secondary.isEnabled = true
@@ -354,8 +454,12 @@ import Cocoa
         }
         if let content = window.contentView, window.isVisible {
             content.layoutSubtreeIfNeeded()
-            let fitting = content.fittingSize
-            if fitting.height > content.frame.height { window.setContentSize(NSSize(width: content.frame.width, height: fitting.height)) }
+            let screen = window.screen?.visibleFrame
+            let height = min(content.fittingSize.height, screen.map { $0.height - (window.frame.height - content.frame.height) } ?? .infinity)
+            if height > content.frame.height {
+                window.setContentSize(NSSize(width: content.frame.width, height: height))
+                if let screen, window.frame.minY < screen.minY { window.setFrameOrigin(NSPoint(x: window.frame.minX, y: screen.minY)) }
+            }
         }
     }
 
@@ -542,6 +646,33 @@ import Cocoa
 
     @objc private func closeWindow() { window.performClose(nil) }
 
+    // Reading the policy again before each action also brings a window that is out of date up to date.
+    @objc private func emailRequest() {
+        guard tutor.policy.canRequestCopilot else { refresh(); return }
+        showRequestResult(openEmail(CopilotSetupRequest.draft) ? "" : "Couldn’t open your email app. Use Copy request to paste this into a support ticket.")
+    }
+
+    @objc private func copyRequestText() {
+        guard tutor.policy.canRequestCopilot else { refresh(); return }
+        let copied = copyText(CopilotSetupRequest.text)
+        showRequestResult(copied ? "Request copied" : "Couldn’t copy the request. Select the text below for your support ticket.", withText: !copied)
+    }
+
+    @objc private func openSetupGuide() {
+        let policy = tutor.policy
+        guard policy.canRequestCopilot || policy.invalidConfiguration else { refresh(); return }
+        viewer.openHelp(viewer.root.appendingPathComponent(CopilotSetupRequest.guide), title: CopilotSetupRequest.guideTitle)
+    }
+
+    private func showRequestResult(_ text: String, withText: Bool = false) {
+        requestResult.stringValue = text
+        requestText.isHidden = !withText
+        refresh()
+        guard !text.isEmpty else { return }
+        NSAccessibility.post(element: window, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
     private func checkAccount() async -> Bool {
         do { try await tutor.refreshAccount(); return true }
         catch {
@@ -618,8 +749,12 @@ import Cocoa
         expanded = false
         showProgress("")
         message.stringValue = ""; chatGPT.modelNotice = nil
+        requestResult.stringValue = ""; requestText.isHidden = true
     }
 }
+
+/// The scrolling part of AI Options, laid out from the top.
+private final class AIOptionsPage: NSView { override var isFlipped: Bool { true } }
 
 @MainActor extension Viewer {
     @objc func openAIOptions() { aiOptions.show() }

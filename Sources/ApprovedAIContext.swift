@@ -32,11 +32,14 @@ enum AIDataFailure: Error, LocalizedError {
         guard !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw ChatGPTTutor.Failure(message:"Enter a question.") }
         // No dynamic tools or remote conversation reuse. Do not serialise native row
         // dictionaries, which also hold private receipts, bindings and local IDs.
-        let history = messages.dropLast().suffix(39).compactMap { row -> [String:String]? in
+        // As on Windows: up to 40 messages with the question, and 60,000 characters in all, the newest first.
+        var remaining = 60_000 - question.count
+        let history = Array(messages.dropLast().suffix(39).reversed().compactMap { row -> [String:String]? in
             guard let role = row["role"], ["assistant","user"].contains(role), let text = row["text"],
-                  !text.isEmpty, row["local"] != "true", row["pendingDelivery"] != "true" else { return nil }
-            return ["role":role, "text":String(text.prefix(8000))]
-        }
+                  !text.isEmpty, row["local"] != "true", row["pendingDelivery"] != "true", remaining > 0 else { return nil }
+            let content = String(text.prefix(min(8000,remaining))); remaining -= content.count
+            return ["role":role, "text":content]
+        }.reversed())
         let context: [String: Any] = ["earlierMessages":history, "reference":reference, "approvedSnapshots":snapshots, "currentQuestion":question]
         let material = try JSONSerialization.data(withJSONObject:context, options:[.sortedKeys])
         let guidance = """

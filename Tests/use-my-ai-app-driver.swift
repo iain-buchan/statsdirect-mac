@@ -181,6 +181,17 @@ enum SimulatedKeyboardNavigation {
             }
             return sent().last ?? []
         }
+        /// A question with Tutor context on lessons only, whoever the account is: what went with it.
+        func answeredLessonsOnly(_ question: String) async throws -> [String] {
+            learning.learningSourceID = "__none__"; v.refreshLearningWorkspace(learning)
+            let count = sent().count
+            try await askOnPage(question)
+            try await wait("Learning's question was not answered: " + question) {
+                learning.learningTask == nil && sent().count == count + 1 && learned(question) != nil
+                    && learnedEntries().last?["role"] as? String == "assistant"
+            }
+            return sent().last ?? []
+        }
         let learningRecipientA = v.chatGPTTutor.recipient
         let toA = try await answered("LEARNING_FIRST_TO_A", by: "a")
         try check(has(toA, "LEARNING_FIRST_TO_A") && learningRecipientA != nil
@@ -663,6 +674,102 @@ enum SimulatedKeyboardNavigation {
         let toU2 = sent().last ?? []
         try check(has(toU2, "ASSIST_DRAFT_KEPT_FOR_U2") && !has(toU2, "_TO_U1") && !has(toU2, "account u1."),
                   "AI Assist sends the second account none of the conversation with the first")
+
+        // 9a. A question that never left this Mac (ChatGPT could not open the conversation, or Stop came first) is not part of
+        // the conversation: it waits in its box and no later question takes it along.
+        func neverSent(_ name: String, box: AIComposerInput, send: () -> Void, stop: () -> Void, busy: () -> Bool,
+                       messages: () -> [[String: String]], page: WKWebView, earlier: String) async throws {
+            let count = sent().count
+            for (how, marker) in [("error", "REFUSED_BEFORE_SENT"), ("hold", "STOPPED_BEFORE_SENT")] {
+                try write(["threadStart": how], "control.json")
+                let opened = calls("thread/start")
+                box.string = marker; send()
+                try await wait("\(name) did not try to open a conversation") { calls("thread/start") == opened + 1 }
+                if how == "hold" { stop() }
+                try await wait("\(name)'s question did not come back (\(how))") { !busy() && box.string == marker }
+                try await Task.sleep(nanoseconds: how == "hold" ? 1_800_000_000 : 200_000_000)   // the late answer has come by now
+                let shown = await transcript(page)
+                try check(sent().count == count && box.string == marker && !messages().contains { $0["text"] == marker } && !shown.contains(marker),
+                          "\(name): a question \(how == "hold" ? "stopped" : "that failed") before it was sent leaves the conversation and waits in its box")
+            }
+            try write([:], "control.json")
+            box.string = "ASKED_AFTERWARDS"; send()
+            try await wait("\(name)'s next question was not answered") { !busy() && sent().count == count + 1 }
+            let next = sent().last ?? []
+            try check(has(next, "ASKED_AFTERWARDS") && has(next, earlier) && !has(next, "BEFORE_SENT"),
+                      "\(name): the next question takes the earlier conversation along, without the two that were never sent")
+        }
+        try await neverSent("AI Assist", box: pane.input, send: { pane.send() }, stop: { pane.stop() }, busy: { pane.isBusy },
+                            messages: { pane.conversationMessages }, page: pane.transcript.web, earlier: "ASSIST_DRAFT_KEPT_FOR_U2")
+        // Once a workbook has been shared, turning sharing off leaves each question on its own, the second as well as the first.
+        openSharing()
+        if pane.share.state == .on { pane.share.performClick(nil) }
+        for question in ["FIRST_WITHOUT_SHARING", "SECOND_WITHOUT_SHARING"] {
+            before = sent().count; pane.input.string = question; pane.send()
+            try await wait("AI Assist's question without sharing was not answered") { !pane.isBusy && sent().count == before + 1 }
+            try check(sent().last == [question], "AI Assist: with sharing turned off, \(question) goes alone")
+        }
+
+        // Learning saves a question before its sharing is confirmed. Cancelled, it stays in the learning record only.
+        let learningCount = sent().count
+        learning.learningSourceID = workbook.id; v.refreshLearningWorkspace(learning)
+        v.aiSharing.revoke()
+        func sharingSheet(_ response: NSApplication.ModalResponse, share: Bool = false) async throws {
+            try await wait("Learning did not ask about sharing") { v.window.attachedSheet != nil }
+            guard let sheet = v.window.attachedSheet else { return }
+            func boxes(_ view: NSView) -> [NSButton] { ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(boxes) }
+            if share { boxes(sheet.contentView!).first { $0.title.contains("identif") || $0.title.contains("confirm") }?.performClick(nil) }
+            v.window.endSheet(sheet, returnCode: response)
+        }
+        _ = try await answeredLessonsOnly("LEARNING_BEFORE_CANCEL")
+        learning.learningSourceID = workbook.id; v.refreshLearningWorkspace(learning)
+        try await askOnPage("LEARNING_CANCELLED_SHARING")
+        try await sharingSheet(.alertThirdButtonReturn)
+        try await wait("Learning did not stop when sharing was cancelled") { learning.learningTask == nil && learned("LEARNING_CANCELLED_SHARING") != nil }
+        try check(sent().count == learningCount + 1, "Learning: cancelling the sharing question sends nothing")
+        let afterCancel = try await answeredLessonsOnly("LEARNING_AFTER_CANCEL")
+        try check(has(afterCancel, "LEARNING_AFTER_CANCEL") && has(afterCancel, "LEARNING_BEFORE_CANCEL") && !has(afterCancel, "LEARNING_CANCELLED_SHARING"),
+                  "Learning: the next question takes the answered ones along, without the one that was never sent")
+        // A reply stopped part-way through a question that shared a workbook may quote it. It names no documents, so the record
+        // of what was confirmed keeps it, and all before it, on this Mac once the workbook is no longer shared.
+        func stoppedReply(_ question: String) async throws {
+            learning.learningSourceID = workbook.id; v.refreshLearningWorkspace(learning)
+            let count = sent().count
+            try await askOnPage("HOLD_REPLY " + question)
+            if !v.aiSharing.accepts([workbook.id]) { try await sharingSheet(.alertFirstButtonReturn, share: true) }
+            try await wait("Learning's reply about the workbook did not begin") {
+                guard sent().count == count + 1 else { return false }; return (await pageText()).contains("EARLY_PART")
+            }
+            _ = try await v.learningJavaScript(learning, "({ok:(document.getElementById('stop').click(),true)})")
+            try await wait("Learning's reply did not stop") {
+                learning.learningTask == nil && (learnedEntries().last?["text"] as? String)?.contains("Reply stopped before completion") == true
+            }
+            try check((learnedEntries().last?["workspaceSources"] as? [String] ?? []).isEmpty, "a stopped reply names no documents itself")
+        }
+        try await stoppedReply("LEARNING_WITH_A_WORKBOOK")
+        let afterStop = try await answeredLessonsOnly("LEARNING_AFTER_STOP")
+        try check(has(afterStop, "LEARNING_AFTER_STOP") && !has(afterStop, "EARLY_PART") && !has(afterStop, "LEARNING_WITH_A_WORKBOOK"),
+                  "Learning: with lessons only again, a stopped reply that could quote the workbook stays on this Mac")
+        let afterThat = try await answeredLessonsOnly("LEARNING_FOLLOW_UP")
+        try check(has(afterThat, "LEARNING_FOLLOW_UP") && has(afterThat, "LEARNING_AFTER_STOP") && !has(afterThat, "EARLY_PART"),
+                  "Learning: later lessons-only questions stay together")
+        try await stoppedReply("LEARNING_BEFORE_A_RESTART")
+        learning.learningSharedReplies = [:]   // what a restart forgets
+        let afterRestart = try await answeredLessonsOnly("LEARNING_AFTER_A_RESTART")
+        try check(has(afterRestart, "LEARNING_AFTER_A_RESTART") && !has(afterRestart, "EARLY_PART") && !has(afterRestart, "LEARNING_BEFORE_A_RESTART"),
+                  "Learning: after a restart the record of what was confirmed still keeps that reply on this Mac")
+
+        // Script AI, the same two ways.
+        ai.open(script)
+        try await wait("Script AI did not open again") { ai.visible && !ai.isBusy && !v.chatGPTTutor.isCheckingAccount }
+        if ai.shareScript.state == .on { ai.shareScript.performClick(nil) }
+        if ai.shareWorkbook.state == .on { ai.shareWorkbook.performClick(nil) }
+        before = sent().count; ai.input.string = "SCRIPT_QUESTION_ANSWERED"; ai.send()
+        try await wait("Script AI's question to u2 was not answered") { !ai.isBusy && sent().count == before + 1 }
+        guard let scriptChat = ai.conversation else { throw NSError(domain: "UseMyAI", code: 3, userInfo: [NSLocalizedDescriptionKey: "Script AI has no conversation"]) }
+        try await neverSent("Script AI", box: ai.input, send: { ai.send() }, stop: { ai.stop() }, busy: { ai.isBusy },
+                            messages: { scriptChat.messages }, page: ai.transcript.web, earlier: "SCRIPT_QUESTION_ANSWERED")
+        v.aiSharing.revoke(); v.aiSharing.shareDocument = false; v.aiSharing.shareWorkbook = false   // Learning's approval above ends here
 
         // Report AI, the same pane on a report: its sharing controls at every window size, the minimum included.
         let report = v.makeReport()

@@ -27,6 +27,10 @@ extension CopilotChecks {
             v.aiService = original
         }
         func shown(_ view: NSView) -> Bool { view.window != nil && !view.isHiddenOrHasHiddenAncestor }
+        // On macOS 15 a push button's frame is larger than the rectangle Auto Layout places, by the margin round its bezel.
+        // Positions are measured on the rectangle that is placed: in the window's coordinates, and in the view's own.
+        func placed(_ view: NSView) -> NSRect { view.superview.map { $0.convert(view.alignmentRect(forFrame: view.frame), to: nil) } ?? view.convert(view.bounds, to: nil) }
+        func placedInside(_ view: NSView) -> NSRect { view.superview.map { view.convert(view.alignmentRect(forFrame: view.frame), from: $0) } ?? view.bounds }
         func settled() async throws { try await wait("AI Options to settle") { !v.openingTutorConnection && !v.aiService.isCheckingAccount && options.progress.isHidden }; options.window.layoutIfNeeded() }
 
         // Work that must not reach the request, and must still be there afterwards.
@@ -73,10 +77,10 @@ extension CopilotChecks {
             options.refresh()
             options.window.layoutIfNeeded()
             let controls = [options.emailIT, options.copyRequest, options.setupGuide], window = options.window.contentView!.bounds
-            let done = options.done.convert(options.done.bounds, to: nil)
+            let done = placed(options.done), doneFrame = options.done.convert(options.done.bounds, to: nil)
             let top = window.height - options.providerPopup.convert(options.providerPopup.bounds, to: nil).minY
             let gap = options.providerPopup.convert(options.providerPopup.bounds, to: nil).minY - options.status.convert(options.status.bounds, to: nil).maxY
-            try check(abs(done.minY - 16) < 4 && window.contains(done) && top < 80 && (expected == .request || gap < 30),
+            try check(abs(done.minY - 16) < 4 && window.contains(doneFrame) && top < 80 && (expected == .request || gap < 30),
                       "\(name): the controls keep together at the top and Done is at the foot (\(Int(top)), \(Int(gap)) of \(Int(window.height)) points)")
             try check(controls.allSatisfy { shown($0) == (expected == .request) } && shown(options.policyGuide) == (expected == .guide), "\(name): \(expected)")
             if let picture = ["Copilot set up and chosen": "copilot-configured", "Copilot required": "copilot-required", "only the tenant ID": "copilot-partial-setup"][name] {
@@ -154,7 +158,7 @@ extension CopilotChecks {
         // A screen too short for it all: Done stays in view and the keyboard brings the rest into view.
         options.window.setContentSize(NSSize(width: 340, height: 200)); options.window.contentView!.layoutSubtreeIfNeeded()
         let short = options.window.contentView!.bounds
-        func inView(_ view: NSView) -> Bool { view.visibleRect.height >= view.bounds.height - 1 && short.contains(view.convert(view.bounds, to: nil)) }
+        func inView(_ view: NSView) -> Bool { view.visibleRect.insetBy(dx: -0.5, dy: -0.5).contains(placedInside(view)) && short.contains(placed(view)) }
         try check(abs(short.height - 200) < 1 && inView(options.done) && !inView(options.setupGuide), "a window too short for everything keeps Done in view")
         try ClaudeChecks.render(options.window, "copilot-request-short")
         for control in [options.providerPopup, options.setupGuide, options.emailIT] {

@@ -3716,6 +3716,14 @@ Found in the walkthrough of the signed candidate `cd6fe1e`, 19 December at 00:08
 - `Tests/ai-streaming-checks.swift`: after Stop part-way through a reply, the status line must say that the reply stopped, for Claude and Microsoft Copilot in Worksheet AI Assist, Script AI and Report AI (6 new checks). Before the fix it said "Sending…" in Script AI and Report AI.
 - Tests on these sources, Apple silicon, 19 December 2026, app rebuilt: `Scripts/test-script-ai.sh` and `Scripts/test-copilot.sh`, 1,084 checks and no failure.
 
+## The hosted check's sheet-tab race, and R's home folder probe · 19 December 2026
+
+The hosted check on `4236c3ea` (run 50416879057) failed at 01:15 UTC in "Analysis selection and forms". `Tests/analysis-workflow-driver.swift` clicked the Example workbook's first sheet tab as soon as the page reported the workbook's sheets, before React had drawn the tab bar. The page state printed just after the failure shows all eleven tabs. The follow-on driver already waits for the tab for this reason, and this driver now does the same. The app is unchanged by this.
+
+Two local runs of the suite after that fix: the first passed (179 checks). In the second, the R console said "The installed R runtime did not provide a usable R home directory." and ended. Before it starts, the console asks R for its home folder and allowed 8 seconds. Timed by hand straight after that run, R took 8.5 seconds to answer the first time and 2.3 seconds afterwards. So on this Mac, R's first start can be cut short, and the person sees a misleading message. This has been so since the console's first version. `Sources/RConsoleSession.swift` now allows 30 seconds; an R that hangs still ends there. Mac only: Windows finds R another way.
+
+- Tests on these sources, Apple silicon, 19 December 2026, 01:26 to 01:31 UTC, app rebuilt: `Scripts/test-analysis-workflow.sh` twice, 179 checks each, and `Scripts/test-r-console-integration.sh`, 187 checks; no failure.
+
 ## Mac 1.2.2 (on Windows 5.3.41, beside Windows 5.4.4) · 18 December 2026
 
 Branch `mac-stop-line-paragraph`, from `7984b8f7` (main; `v1.2.1` is `5b2605b5`), pull request 74. Iain's words, typed in the Mac session on 18 December: "go ahead with the next release changes" (about 22:00 UTC); "Yes" to pushing the branch and opening a draft pull request (about 22:58); "yes" to Learning 2.1.2 and the new Help (about 23:05); "ready for the real AI test" (about 23:15); "yes, release it as 1.2.2" (23:44), answering a question that named merging into main, publishing as the Latest release, Homebrew and the Website session; and "i am going to bed - do everything needed to publish without me" (23:45). This version holds the sections from "AI panes: a stopped reply's mark" above and these changes.

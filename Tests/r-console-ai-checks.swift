@@ -32,7 +32,7 @@ extension RConsoleIntegrationTests {
             mock.changed = nil; mock.shutdown()
             viewer.chatGPTTutor = originalProvider
             for extra in viewer.documents.filter({ !originalDocumentIDs.contains($0.id) }) {
-                let directory = extra.rConsolePane?.session.workingDirectory
+                let directory = extra.rConsolePane?.session.sessionFolder
                 extra.rConsolePane?.shutdown(); extra.rPane?.shutdown(); viewer.remove(extra)
                 if !completed, let directory { try? FileManager.default.removeItem(at: directory) }
             }
@@ -299,7 +299,7 @@ extension RConsoleIntegrationTests {
 
         pane.session.restart()
         try await ready(doc)
-        if let directory = pane.session.workingDirectory { createdDirectories.append(directory) }
+        if let directory = pane.session.sessionFolder { createdDirectories.append(directory) }
         ai.runCode(generation:interactiveChat.generation,messageID:runnableID)
         try check(pane.session.sessionId != sessionId && !pane.isBusy && pane.sourceText == edited
                   && ai.notice.stringValue.contains("earlier R session"),
@@ -308,7 +308,7 @@ extension RConsoleIntegrationTests {
         let other = viewer.makeRConsole()
         try await makeConsoleVisible(viewer, other)
         try await ready(other)
-        if let directory = other.rConsolePane?.session.workingDirectory { createdDirectories.append(directory) }
+        if let directory = other.rConsolePane?.session.sessionFolder { createdDirectories.append(directory) }
         ai.open(other)
         try check(viewer.aiSharing.accepted && ai.acknowledgement.state == .on && ai.contextPanel.isHidden,
                   "opening another console AI dock reuses acceptance within the same data session")
@@ -336,7 +336,7 @@ extension RConsoleIntegrationTests {
             try check(holder === expected, typing ? "a script page that finishes loading leaves the keyboard in Script AI's question box"
                       : "a new script takes the keyboard when nobody is typing elsewhere")
             try await ready(late)
-            if let directory = late.rConsolePane?.session.workingDirectory { createdDirectories.append(directory) }
+            if let directory = late.rConsolePane?.session.sessionFolder { createdDirectories.append(directory) }
         }
         completed = true
         return createdDirectories

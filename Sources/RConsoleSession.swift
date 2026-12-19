@@ -47,7 +47,13 @@ import CoreFoundation
     private(set) var generation = 0
     private(set) var state = "stopped"
     private(set) var prompt = "> "
-    private(set) var workingDirectory: URL?
+    /// R's working directory: the user's home folder, where a file written from R without a folder stays (RSessionFolders).
+    let workingDirectory: URL
+    /// This console's own files, its charts: a private folder that goes when the console closes (RSessionFolders).
+    private(set) var sessionFolder: URL?
+    /// The chart files of the R started last, in a folder of their own in sessionFolder: each R numbers its charts from
+    /// one, so an R that Restart is retiring can never write over its successor's.
+    private(set) var plotsFolder: URL?
     private(set) var inputRequestId: String?
     private(set) var commandId: String?
     var isRunning: Bool { startup != nil || process?.isRunning == true }
@@ -55,7 +61,6 @@ import CoreFoundation
 
     private let worker: URL
     private let bootstrap: URL
-    private let workingRoot: URL
     private let rExecutable: () -> String?
     private let privateLibrary: URL?
     /// Where the worker's private folder is made: the user's temporary folder, where removeLeftoverPrivateFolders looks.
@@ -80,13 +85,13 @@ import CoreFoundation
     private var closing = false
     private let maximumEventBytes = 8 * 1024 * 1024
 
-    init(worker: URL, bootstrap: URL, workingRoot: URL,
+    init(worker: URL, bootstrap: URL, workingDirectory: URL = RSessionFolders.workingDirectory,
          privateLibrary: URL? = nil,
          rExecutable: @escaping () -> String? = { RRuntime.executable() },
          temporaryRoot: URL = FileManager.default.temporaryDirectory) {
         self.worker = worker
         self.bootstrap = bootstrap
-        self.workingRoot = workingRoot
+        self.workingDirectory = workingDirectory
         self.rExecutable = rExecutable
         self.privateLibrary = privateLibrary
         self.temporaryRoot = temporaryRoot
@@ -206,12 +211,19 @@ import CoreFoundation
 
     func shutdown() { shutdown(announce: true) }
 
+    /// The console is closing: R stops, and this console's own files go once it has.
+    func close() { shutdown(announce: true, close: true) }
+
     private func launch(rHome: String, token: UUID) throws {
         let fm = FileManager.default
-        try fm.createDirectory(at: workingRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let directory = workingRoot.appendingPathComponent("Session-" + sessionId, isDirectory: true)
-        try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        workingDirectory = directory
+        // One folder for the console's own files serves every R it starts, so a chart stays available after Restart.
+        if sessionFolder.map({ !fm.fileExists(atPath: $0.path) }) ?? true {
+            sessionFolder = try RSessionFolders.make(RSessionFolders.sessionPrefix, in: temporaryRoot)
+        }
+        guard let own = sessionFolder else { throw CocoaError(.fileNoSuchFile) }
+        let plots = own.appendingPathComponent("R-" + sessionId, isDirectory: true)
+        try fm.createDirectory(at: plots, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        plotsFolder = plots
         let ipc = temporaryRoot.appendingPathComponent(Self.privateFolderPrefix + UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: ipc, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         ipcDirectory = ipc
@@ -222,8 +234,8 @@ import CoreFoundation
         var users = RConsolePrivateFolderRecord(host: .current, worker: nil)
         try? JSONEncoder().encode(users).write(to: processes, options: .atomic)
         // R owns everything under this private temporary root. Retire it only
-        // after its worker exits; never sweep the persistent session folder,
-        // which can contain the user's charts, data and external-R scripts.
+        // after its worker exits. R works in the user's home folder, which is
+        // never swept: a file written there from R is the user's.
         let rTemporary = ipc.appendingPathComponent("Rtmp", isDirectory: true)
         try fm.createDirectory(at: rTemporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let fifo = ipc.appendingPathComponent("input"), events = ipc.appendingPathComponent("events.ndjson")
@@ -236,8 +248,8 @@ import CoreFoundation
         let task = Process(), stdout = Pipe(), stderr = Pipe()
         task.executableURL = worker
         task.arguments = ["--r-home", rHome, "--input", fifo.path, "--events", events.path,
-                          "--workdir", directory.path, "--bootstrap", bootstrap.path, "--session", sessionId]
-        task.currentDirectoryURL = directory
+                          "--workdir", workingDirectory.path, "--plots", plots.path, "--bootstrap", bootstrap.path, "--session", sessionId]
+        task.currentDirectoryURL = workingDirectory
         task.standardInput = FileHandle.nullDevice
         task.standardOutput = stdout; task.standardError = stderr
         var environment = ProcessInfo.processInfo.environment
@@ -346,7 +358,7 @@ import CoreFoundation
             forwarded["type"] = "notice"
             forwarded["text"] = event["reason"] as? String ?? "R did not accept that answer. Please try again."
         case "plot":
-            guard let path = event["path"] as? String, let directory = workingDirectory else { return }
+            guard let path = event["path"] as? String, let directory = plotsFolder else { return }
             let file = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
             let root = directory.resolvingSymlinksInPath().standardizedFileURL.path + "/"
             let extensionName = file.pathExtension.lowercased()
@@ -410,7 +422,7 @@ import CoreFoundation
         emit(["type": "exited", "status": child.terminationStatus, "expected": closing])
     }
 
-    private func shutdown(announce: Bool) {
+    private func shutdown(announce: Bool, close: Bool = false) {
         let child = process
         lifecycle = UUID(); startup?.cancel(); startup = nil
         if let probe = homeProbe {
@@ -422,7 +434,9 @@ import CoreFoundation
         // Keep the retired worker's input channel alive long enough to deliver
         // Q. Closing it in releaseIO would skip R's device/finalizer cleanup.
         let retiredChannel = channel, retiredIPC = ipcDirectory, retiredReaders = rawReaders
+        let retiredSession = close ? sessionFolder : nil
         channel = nil; ipcDirectory = nil
+        if close { sessionFolder = nil; plotsFolder = nil }
         // Native package exit finalizers can still write directly to stdout or
         // stderr. Drain those pipes until exit instead of causing SIGPIPE.
         rawReaders = []
@@ -449,12 +463,14 @@ import CoreFoundation
                 retiredChannel?.close()
                 retiredReaders.forEach { $0.finish() }
                 if let retiredIPC { try? FileManager.default.removeItem(at: retiredIPC) }
+                if let retiredSession { try? FileManager.default.removeItem(at: retiredSession) }
                 Self.deliverShutdownCompletion(retirement)
             }
         } else {
             retiredChannel?.close()
             retiredReaders.forEach { $0.finish() }
             if let retiredIPC { try? FileManager.default.removeItem(at: retiredIPC) }
+            if let retiredSession { try? FileManager.default.removeItem(at: retiredSession) }
         }
         if announce { emit(["type": "state", "state": "stopped"]) }
     }
@@ -630,7 +646,7 @@ struct RProcessIdentity: Codable, Equatable, Sendable {
     var isRunning: Bool { Self.of(pid) == self }
 
     /// Whether a process of this user runs an executable with this file name; true when that cannot be told.
-    static func anyRunning(named name: String) -> Bool {
+    static func anyRunning(named name: String, except: pid_t? = nil) -> Bool {
         let uid = UInt32(getuid()), stride = MemoryLayout<pid_t>.stride
         let needed = proc_listpids(UInt32(PROC_UID_ONLY), uid, nil, 0)
         guard needed > 0 else { return true }
@@ -638,7 +654,7 @@ struct RProcessIdentity: Codable, Equatable, Sendable {
         let listed = proc_listpids(UInt32(PROC_UID_ONLY), uid, &pids, Int32(pids.count * stride))
         guard listed > 0 else { return true }
         var path = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        for pid in pids.prefix(Int(listed) / stride) where pid > 0 {
+        for pid in pids.prefix(Int(listed) / stride) where pid > 0 && pid != except {
             let length = proc_pidpath(pid, &path, UInt32(path.count))
             guard length > 0 else { continue }
             if (String(decoding: path.prefix(Int(length)), as: UTF8.self) as NSString).lastPathComponent == name { return true }

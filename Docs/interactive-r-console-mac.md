@@ -86,11 +86,13 @@ The worker checks for a disappeared host while waiting for commands or answers.
 Interactive prompts publish their actual UTF-8 answer capacity. Rejected input
 restores the current prompt so the learner can shorten an answer and retry.
 
-Each session has its own working directory under Application Support/StatsDirect
-Console Prototype/R Sessions. User-created files and SVG chart assets remain there when
-a console closes; private temporary IPC files, whose event log holds each command's
-text and so any worksheet data, are removed then and when StatsDirect quits, and a
-crash's leftovers are removed at the next start or quit. A renderer reload
+R works in the user's home folder, as in R.app and RStudio, so a file the user
+writes from R without naming a folder is theirs and stays there. What StatsDirect
+writes for a session (its SVG chart files, and the private IPC files, whose event
+log holds each command's text and so any worksheet data) goes in private folders in
+the user's temporary folder. Under Iain's ruling of 19 December 2026 (R session data
+is temporary), they are removed when the console closes and when StatsDirect quits,
+and a crash's leftovers are removed at the next start or quit. A renderer reload
 replays retained output without executing R commands again. Visible output is
 bounded; this is not a complete disk-backed console log or saved R workspace.
 

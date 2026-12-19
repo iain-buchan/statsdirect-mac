@@ -9,6 +9,11 @@ struct RPaneChecks {
     @MainActor static func main() throws {
         setvbuf(stdout, nil, _IOLBF, 0)
         _ = NSApplication.shared
+        // R's working directory stands in for the user's home folder, which a test never writes in.
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("StatsDirect-R-work-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        setenv("STATSDIRECT_R_WORKING_FOLDER", work.path, 1)
+        defer { try? FileManager.default.removeItem(at: work) }
         let board = NSPasteboard.general
         let clipboard = board.pasteboardItems?.map { item in
             item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) { $0[$1] = item.data(forType: $1) }
@@ -25,7 +30,7 @@ struct RPaneChecks {
         let pane = RPane(resources: resources)
         pane.view.frame = NSRect(x: 0, y: 0, width: 900, height: 650)
         pane.view.layoutSubtreeIfNeeded()
-        defer { pane.shutdown() }
+        defer { pane.close() }
         precondition(pane.console.textLayoutManager == nil && pane.console.layoutManager != nil,
                      "Plot output uses the attachment-compatible text layout system before its first run")
         func images(_ target: RPane) -> [NSTextAttachment] {
@@ -104,7 +109,13 @@ struct RPaneChecks {
         print("PASS chart output scrolls after attaching, resizing and detaching an inactive tab")
         // Ordinary output is PDF even when svglite is installed. Every page is
         // displayed, with its original file as the caption's single link.
-        let sessionFolder = pane.outputFolder!
+        // Charts R draws without a file name go in the window's own folder, in the temporary folder, never where R works.
+        let sessionFolder = pane.runFolder!
+        let worked = try FileManager.default.contentsOfDirectory(atPath: work.path)
+        precondition(sessionFolder.deletingLastPathComponent().lastPathComponent.hasPrefix(RSessionFolders.sessionPrefix)
+                     && sessionFolder.path.hasPrefix(FileManager.default.temporaryDirectory.path)
+                     && worked.allSatisfy { !$0.hasPrefix("plots-") },
+                     "Automatic charts go in the window's own temporary folder: \(sessionFolder.path)")
         let charts = (try FileManager.default.contentsOfDirectory(atPath: sessionFolder.path)).filter { $0.hasPrefix("plots-") }.sorted()
         precondition(charts == ["plots-0001-001.pdf", "plots-0003-001.pdf", "plots-0004-001.pdf", "plots-0004-002.pdf", "plots-0005-001.pdf"], charts.description)
         let originals = try charts.map { name -> (URL, Data, Date) in
@@ -146,9 +157,10 @@ struct RPaneChecks {
         }
         precondition(links >= images(pane).count)
         print("PASS plot attachments fit a narrow output column and retain original file links")
-        // The files a run writes are listed as links (as the Windows script window lists them), and the Output folder button opens the session folder.
+        // The files a run writes are listed as links (as the Windows script window lists them), and the Output folder button opens
+        // R's working folder, where a file written without a folder goes.
         run("write.csv(data.frame(a = 1:3), 'table.csv', row.names = FALSE)\ncat('written\\n')", plots: 0)
-        let folder = pane.outputFolder!
+        let folder = work
         precondition(FileManager.default.fileExists(atPath: folder.appendingPathComponent("table.csv").path), folder.path)
         var listed = [String]()
         storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
@@ -165,7 +177,7 @@ struct RPaneChecks {
         func buttons(_ view: NSView) -> [NSButton] { view.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons($0) } }
         let folderButton = buttons(pane.view).first { $0.title == "Output folder" }
         precondition(folderButton?.isEnabled == true, "Output folder button")
-        print("PASS files a run writes are listed as links once, and the Output folder button is offered for the session folder")
+        print("PASS files a run writes are listed as links once, and the Output folder button is offered for R's working folder")
         run("svglite::svglite('explicit.svg', width=4, height=3); plot(1:3, main='Explicit SVG'); dev.off(); pdf('explicit.pdf', width=4, height=3); plot(1:3); plot(3:1); dev.off()", plots: 3)
         precondition(try String(contentsOf: folder.appendingPathComponent("explicit.svg"), encoding: .utf8).contains("<svg"), "Explicit R SVG output remains available")
         precondition(PDFDocument(url: folder.appendingPathComponent("explicit.pdf"))?.pageCount == 2, "Explicit PDF device retains both pages")
@@ -195,15 +207,15 @@ struct RPaneChecks {
         print("PASS explicit SVG and multipage PDF devices render, including an explicit device flushed after an R error")
 
         let other = RPane(resources: resources)
-        defer { other.shutdown() }
+        defer { other.close() }
         let beforeConcurrent = images(pane).count
         pane.editor.string = "Sys.sleep(0.5); plot(1:3, main='First session concurrent')"; pane.runScript()
         other.editor.string = "plot(3:1, main='Second session'); plot(1:5, main='Second session page 2')"; other.runScript()
         precondition(pane.isRunning && other.isRunning, "Both R tabs run independently")
         wait([pane, other])
         precondition(images(pane).count == beforeConcurrent + 1 && images(other).count == 2, "Concurrent runs show only their own pages")
-        precondition(other.outputFolder != pane.outputFolder, "Concurrent sessions have separate output folders")
-        let otherPDF = PDFDocument(url: other.outputFolder!.appendingPathComponent("plots-0001-001.pdf"))!
+        precondition(other.runFolder != pane.runFolder, "Concurrent sessions have separate output folders")
+        let otherPDF = PDFDocument(url: other.runFolder!.appendingPathComponent("plots-0001-001.pdf"))!
         precondition(otherPDF.pageCount == 2 && otherPDF.string!.contains("Second session"), "The second session retains its own first device")
         for (file, data, modified) in originals {
             precondition(try Data(contentsOf: file) == data && file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate == modified, "Reruns and other sessions cannot overwrite prior charts")
@@ -215,23 +227,27 @@ struct RPaneChecks {
         copyChart(removedChartMenu)
         precondition(NSPasteboard.general.string(forType: .string) == "chart removed", "A chart menu cannot act after its output is cleared")
         print("PASS cleared legacy chart context cannot copy a different attachment")
-        let beforeSplit = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
+        let plots = pane.runFolder!
+        let beforeSplit = Set(try FileManager.default.contentsOfDirectory(atPath: plots.path))
         run("dev.new(onefile=FALSE, width=4, height=3); plot(1:3); plot(3:1); dev.off()", plots: 2)
-        let splitFiles = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)).subtracting(beforeSplit).sorted()
+        let splitFiles = Set(try FileManager.default.contentsOfDirectory(atPath: plots.path)).subtracting(beforeSplit).sorted()
         precondition(splitFiles.count == 2 && splitFiles[0].hasSuffix("-001.pdf") && splitFiles[1].hasSuffix("-002.pdf"), "Explicit onefile=FALSE writes independent page files")
         precondition(splitFiles.allSatisfy { name in
-            let pdf = PDFDocument(url: folder.appendingPathComponent(name))
+            let pdf = PDFDocument(url: plots.appendingPathComponent(name))
             return pdf?.pageCount == 1 && pdf?.page(at: 0)?.bounds(for: .mediaBox).size == NSSize(width: 288, height: 216)
         }, "Explicit page mode and dimensions are preserved")
         print("PASS dev.new can request separate PDF pages and custom dimensions")
         run("dev.new(file='chosen.pdf', width=5, height=4); plot(1:3); dev.off()", plots: 1)
         precondition(PDFDocument(url: folder.appendingPathComponent("chosen.pdf"))?.page(at: 0)?.bounds(for: .mediaBox).size == NSSize(width: 360, height: 288), "dev.new honours an explicitly chosen filename and size")
         let beforeNull = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
+        let beforeNullPlots = Set(try FileManager.default.contentsOfDirectory(atPath: plots.path))
         run("dev.new(file=NULL); plot(1:3); dev.off()", plots: 0)
-        precondition(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) == beforeNull, "file=NULL must not create a PDF")
+        let afterNull = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
+        let afterNullPlots = Set(try FileManager.default.contentsOfDirectory(atPath: plots.path))
+        precondition(afterNull == beforeNull && afterNullPlots == beforeNullPlots, "file=NULL must not create a PDF")
         run("old <- pdf.options(width=6, height=4, onefile=FALSE); plot(1:3); plot(3:1); dev.off(); do.call(pdf.options, old)", plots: 2)
-        let optionFiles = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)).subtracting(beforeNull)
-        precondition(optionFiles.count == 2 && optionFiles.allSatisfy { PDFDocument(url: folder.appendingPathComponent($0))?.page(at: 0)?.bounds(for: .mediaBox).size == NSSize(width: 432, height: 288) }, "pdf.options controls automatic dimensions and page mode")
+        let optionFiles = Set(try FileManager.default.contentsOfDirectory(atPath: plots.path)).subtracting(beforeNullPlots)
+        precondition(optionFiles.count == 2 && optionFiles.allSatisfy { PDFDocument(url: plots.appendingPathComponent($0))?.page(at: 0)?.bounds(for: .mediaBox).size == NSSize(width: 432, height: 288) }, "pdf.options controls automatic dimensions and page mode")
         print("PASS dev.new filenames, file=NULL and pdf.options are honoured")
         // Run script while a run is going stops that run and runs the edited script (the Windows script window does the same).
         pane.editor.string = "Sys.sleep(20); cat('slow finished\\n')"; pane.runScript()
@@ -247,5 +263,14 @@ struct RPaneChecks {
         copyChart(stoppedChartMenu)
         precondition(NSPasteboard.general.string(forType: .string) == "session stopped", "A chart menu cannot act after its owning session is reset")
         print("PASS stopped legacy session invalidates pending chart menu actions")
+        // R's own temporary folder is in the window's folder, so that it goes with the window even if R is stopped.
+        run("cat('TEMPORARY', tempdir(), '\\n')", plots: 0)
+        let own = pane.runFolder!.deletingLastPathComponent()
+        precondition(pane.console.string.contains("TEMPORARY " + own.path + "/Rtmp"), "R's temporary folder: \(pane.console.string.suffix(300))")
+        pane.close()
+        precondition(!FileManager.default.fileExists(atPath: own.path) && pane.runFolder == nil
+                     && FileManager.default.fileExists(atPath: folder.appendingPathComponent("table.csv").path),
+                     "Closing the window removes its own folder and keeps the files R wrote in its working folder")
+        print("PASS closing a script window removes its own files and keeps the files R wrote")
     }
 }

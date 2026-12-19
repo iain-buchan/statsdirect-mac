@@ -17,18 +17,23 @@ import WebKit
     @MainActor static func buttons(_ view: NSView) -> [NSButton] {
         (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons)
     }
+    /// R's working directory, standing in for the user's home folder, which a test never writes in.
+    static let work=FileManager.default.temporaryDirectory.appendingPathComponent("StatsDirect-R-work-"+UUID().uuidString,isDirectory:true)
     @MainActor static func main() {
+        try? FileManager.default.createDirectory(at:work,withIntermediateDirectories:true)
+        setenv("STATSDIRECT_R_WORKING_FOLDER",work.path,1)
         let app=NSApplication.shared; app.setActivationPolicy(.regular)
         UserDefaults.standard.set(false,forKey:"automaticUpdateChecks")
         let viewer=Viewer(); app.delegate=viewer
         DispatchQueue.main.asyncAfter(deadline:.now()+0.5) {
             Task { @MainActor in
                 do { try await run(viewer); print("PASS: R integration checks completed"); fflush(stdout) }
-                catch { print("FAIL: \(error.localizedDescription)"); fflush(stdout); exit(1) }
+                catch { print("FAIL: \(error.localizedDescription)"); fflush(stdout); try? FileManager.default.removeItem(at:work); exit(1) }
+                try? FileManager.default.removeItem(at:work)
                 viewer.closeApproved=true; app.terminate(nil)
             }
         }
-        DispatchQueue.global().asyncAfter(deadline:.now()+120) { print("FAIL: R integration timed out"); fflush(stdout); exit(1) }
+        DispatchQueue.global().asyncAfter(deadline:.now()+120) { print("FAIL: R integration timed out"); fflush(stdout); try? FileManager.default.removeItem(at:work); exit(1) }
         app.run()
     }
     @MainActor static func run(_ v: Viewer) async throws {
@@ -83,7 +88,7 @@ import WebKit
         try check(v.window.performKeyEquivalent(with:key),"⌘Return reaches Run without an R menu")
         try await wait { !pane.isRunning && pane.console.string.contains("FIRST_SCRIPT 41") }
         try check(pane.console.textStorage!.containsAttachments,"R chart appears inline with output")
-        let ordinaryPlots = try FileManager.default.contentsOfDirectory(atPath: pane.outputFolder!.path).filter { $0.hasPrefix("plots-") }
+        let ordinaryPlots = try FileManager.default.contentsOfDirectory(atPath: pane.runFolder!.path).filter { $0.hasPrefix("plots-") }
         try check(ordinaryPlots == ["plots-0001-001.pdf"],"ordinary R output defaults to PDF inside the application")
         buttons(pane.view).first { $0.title=="Clear output" }!.performClick(nil)
         try check(pane.console.string.isEmpty,"Clear output removes text and charts")
@@ -99,7 +104,7 @@ import WebKit
         v.openRScriptURL(url)
         let second=v.active!, other=second.rPane!
         try check(second.title=="R Script 2: Example.R" && other.editor.string==source && !other.hasUnsavedChanges,"R file opens in a separate tab with its exact text")
-        try check(!other.isRunning && !FileManager.default.fileExists(atPath:marker.path) && other.outputFolder == nil && other.console.string.isEmpty,"opening a script does not execute it or start R")
+        try check(!other.isRunning && !FileManager.default.fileExists(atPath:marker.path) && other.runFolder == nil && other.console.string.isEmpty,"opening a script does not execute it or start R")
         let save=file.items.first { $0.action == #selector(Viewer.saveDocument) }!
         try check(v.validateMenuItem(save) && save.title=="Save R Script…","File Save targets the active R script")
         let copy=try other.writeExternalScript(), firstCopy=try pane.writeExternalScript()
@@ -174,12 +179,12 @@ import WebKit
         let continued=v.active!, r=continued.rPane!
         try await wait { !r.isRunning && r.console.string.contains("Paired t-test") }
         try check(r.editor.string==expectedScript && r.console.textStorage!.containsAttachments,"Continue in R opens and runs the exact report script, including its agreement chart")
-        let continuedPlots = try FileManager.default.contentsOfDirectory(atPath: r.outputFolder!.path).filter { $0.hasPrefix("plots-") }
+        let continuedPlots = try FileManager.default.contentsOfDirectory(atPath: r.runFolder!.path).filter { $0.hasPrefix("plots-") }
         try check(continuedPlots == ["plots-0001-001.pdf"],"Continue in R displays PDF while the original report retains SVG")
         // Exercise the real R startup lifecycle, not just the exported file.
         // Quotes, spaces and Unicode paths must survive the startup profile.
         let launchFolder=folder.appendingPathComponent("External R ' café")
-        let launch=try RExternalSession(script:try r.writeExternalScript(),directory:launchFolder)
+        let launch=try RExternalSession(script:try r.writeExternalScript(),directory:launchFolder,workingDirectory:folder)
         let config=launch.configuration()
         try check(config.createsNewApplicationInstance && config.environment["R_PROFILE_USER"]==launch.profile.path,"Open in R isolates existing R sessions and sets its own startup profile")
         let started=Process(), outputFile=folder.appendingPathComponent("external-output.txt")
@@ -193,7 +198,8 @@ import WebKit
         let externalOutput=try String(contentsOf:outputFile,encoding:.utf8)
         if started.terminationStatus != 0 || !externalOutput.contains("EXTERNAL_READY") {print(externalOutput);fflush(stdout)}
         try check(started.terminationStatus==0 && externalOutput.contains("EXTERNAL_READY") && externalOutput.components(separatedBy:"StatsDirect: running ").count==2 && externalOutput.contains("Paired t-test"),"external R startup runs the analysis once and retains its variables")
-        try check(FileManager.default.fileExists(atPath:launchFolder.appendingPathComponent("Rplots.pdf").path),"external R startup produces the agreement chart")
+        try check(FileManager.default.fileExists(atPath:folder.appendingPathComponent("Rplots.pdf").path),"external R startup produces the agreement chart, in R's working folder")
+        try check(!FileManager.default.fileExists(atPath:launchFolder.path),"when that R ends, StatsDirect's copy, start-up file and launch record go, and then their folder")
         try check(continued.operationName=="TPaired" && v.methodHelpPath(continued)==v.analysisCatalog["TPaired"]?["help"] as? String,"continued script retains context help for its analysis")
         try check(!r.hasUnsavedChanges,"an unchanged generated script closes without a save prompt, like Windows")
         r.editor.insertText("# Note\n",replacementRange:NSRange(location:0,length:0))
@@ -212,11 +218,15 @@ import WebKit
         let starter=try await scriptForRecord(String(decoding:try JSONSerialization.data(withJSONObject:unlisted),as:UTF8.self))
         try check(starter["hasRecipe"] as? Bool==false && (starter["text"] as? String ?? "").contains("# Add your analysis here."),"methods without an R recipe still provide an editable data/settings script")
         let missing=RPane(script:"cat('keep me')",saved:true,resources:v.root,executable:{nil})
-        defer { missing.shutdown() }
+        defer { missing.close() }
         try check(buttons(missing.view).contains { $0.title=="Install R…" && !$0.isHidden } && missing.editor.string=="cat('keep me')","missing R keeps the script and offers setup inside its window")
+        let ownFolders=[pane,other,r].compactMap { $0.runFolder?.deletingLastPathComponent() }
+        try check(ownFolders.count==3 && ownFolders.allSatisfy { FileManager.default.fileExists(atPath:$0.path) },"each script window has its own folder while it is open")
         v.remove(first); v.remove(second); v.remove(continued)
+        try check(!ownFolders.contains { FileManager.default.fileExists(atPath:$0.path) } && FileManager.default.fileExists(atPath:marker.path),
+                  "closing a script window removes its own folder, with its charts and copies; the files a script wrote stay")
         v.newRTab()
         try check(v.active!.title=="R Script 1","script numbering reuses closed numbers")
-        for doc in v.documents { doc.rPane?.shutdown() }
+        for doc in v.documents { doc.rPane?.close() }
     }
 }

@@ -33,7 +33,10 @@ local({
     cat(R.version.string, "\n", sep = "")
     cat("Working directory: ", getwd(), "\n", sep = "")
   }
-  session_directory <- getwd()
+  # Charts drawn without a file name go in the window's own folder, which StatsDirect removes when the window closes;
+  # R works in the user's home folder.
+  plots_folder <- Sys.getenv("STATSDIRECT_R_PLOTS")
+  session_directory <- if (nzchar(plots_folder)) plots_folder else getwd()
   input <- file("stdin", open = "r")
   run_number <- 0L
   repeat {

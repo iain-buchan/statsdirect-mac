@@ -23,8 +23,10 @@ import Darwin
         }
         let library = ProcessInfo.processInfo.environment["STATSDIRECT_CONSOLE_PRIVATE_LIBRARY"]
             ?? NSHomeDirectory() + "/Library/Application Support/StatsDirect Viewer/R Library"
-        session = RConsoleSession(worker: worker, bootstrap: bootstrap,
-                                  workingRoot: folder.appendingPathComponent("Sessions"),
+        // R's working directory stands in for the user's home folder, which a test never writes in.
+        let work = folder.appendingPathComponent("Work", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        session = RConsoleSession(worker: worker, bootstrap: bootstrap, workingDirectory: work,
                                   privateLibrary: URL(fileURLWithPath: library),
                                   rExecutable: executable ?? { RRuntime.executable() })
     }
@@ -45,13 +47,16 @@ import Darwin
         try await wait("ready") { session.state == "ready" }
     }
     private func rememberWorker() throws {
-        guard let directory = session.workingDirectory else { throw CocoaError(.fileNoSuchFile) }
+        let directory = session.workingDirectory
         let lines = try String(contentsOf: directory.appendingPathComponent("quit-info.txt"), encoding: .utf8).split(separator: "\n").map(String.init)
         guard lines.count == 2, let pid = Int32(lines[0]), pid > 0 else { throw CocoaError(.fileReadCorruptFile) }
         let temporary = URL(fileURLWithPath: lines[1]).resolvingSymlinksInPath()
-        workers.append(["pid": pid, "temporary": temporary.path,
-                        "ipc": temporary.deletingLastPathComponent().deletingLastPathComponent().path,
-                        "directory": directory.path])
+        var record: [String: Any] = ["pid": pid, "temporary": temporary.path,
+                                     "ipc": temporary.deletingLastPathComponent().deletingLastPathComponent().path,
+                                     "directory": directory.path]
+        // The console's own folder, which goes when the console closes.
+        if let own = session.sessionFolder { record["session"] = own.path }
+        workers.append(record)
     }
     private func prepare() async throws {
         session.start()
@@ -69,7 +74,7 @@ import Darwin
             case "idle": try await run("pdf('still-open.pdf'); plot(1:3)")
             case "busy", "restart-retired":
                 try require(session.submit(source: "writeLines('running', 'busy-ready.txt'); repeat Sys.sleep(0.02)"), "Busy command rejected")
-                let file = session.workingDirectory!.appendingPathComponent("busy-ready.txt")
+                let file = session.workingDirectory.appendingPathComponent("busy-ready.txt")
                 try await wait("busy R evaluation") { FileManager.default.fileExists(atPath: file.path) }
                 if kind == "restart-retired" {
                     session.restart()
@@ -99,7 +104,8 @@ import Darwin
         }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        session.shutdown()
+        // As StatsDirect's Quit closes each console (RConsolePane.shutdown).
+        session.close()
         guard RConsoleSession.hasPendingShutdowns else {
             log("FAIL: expected deferred termination"); return .terminateCancel
         }

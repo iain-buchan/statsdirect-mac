@@ -72,7 +72,7 @@ extension Viewer {
         if external {
             // No echo: R.app's console shows utils::str(worksheet_data) (rule 5.4), not the data being read.
             openScriptInExternalR(source, name: title.map { $0 + " Worksheet" } ?? "New R Session",
-                                  workingDirectory: InteractiveRConsole.supportFolder.appendingPathComponent("R Sessions"),
+                                  launchRoot: RExternalScript.launchRoot,
                                   document: document, echo: false)
         } else if InteractiveRConsole.enabled {
             makeRConsole(script: source, title: title, autoRun: !source.isEmpty)

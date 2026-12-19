@@ -28,7 +28,7 @@ WORKER="$(cd "$(dirname "$WORKER")" && pwd)/$(basename "$WORKER")"
 /bin/bash Scripts/prepare-r-console-svg.sh
 /usr/bin/swiftc -swift-version 6 -parse-as-library -target arm64-apple-macosx14.0 \
   -module-cache-path "$ROOT/.build/swift-cache" \
-  Sources/RConsoleSession.swift Sources/RInstallation.swift Tests/r-console-termination-checks.swift \
+  Sources/RConsoleSession.swift Sources/RSessionFolders.swift Sources/RInstallation.swift Tests/r-console-termination-checks.swift \
   -framework AppKit -o "$TEST_WORK/driver"
 python3 - "$TEST_WORK" "$WORKER" "$ROOT/Content/R/console-bootstrap.R" <<'PY'
 from pathlib import Path
@@ -69,6 +69,8 @@ for kind in ('idle', 'busy', 'readline', 'startup', 'restart-retired'):
             for key in ('temporary', 'ipc'):
                 if key in record:
                     assert not Path(record[key]).exists(), (kind, key, record[key])
+            if 'session' in record:
+                assert not Path(record['session']).exists(), (kind, 'the own folder of the console outlived Quit', record['session'])
             if 'directory' in record:
                 directory = Path(record['directory'])
                 assert (directory / 'user-file.txt').read_text().strip() == 'preserved user content', kind

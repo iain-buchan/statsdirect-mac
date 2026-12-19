@@ -318,16 +318,24 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         let requested = pendingOpenURLs; pendingOpenURLs = []
         openDocumentURLs(requested)
         // Data that R sessions which did not end normally left behind (rule 6.2): the files of R.app launches that
-        // have ended, and the private folders of console workers that have gone. Nothing a running R uses is touched.
+        // have ended, the private folders of console workers that have gone, and the R session folders of a StatsDirect
+        // that has ended. Nothing a running R uses is touched. Then what an earlier version left in its R Sessions
+        // folders (RSessionFolders.removeLegacySessionFiles), while no other StatsDirect or R console runs.
         let roots = externalRSessionRoots, scripts = RExternalScript.scriptsFolder
         DispatchQueue.global(qos: .utility).async {
             RExternalScript.removeLeftovers(in: roots)
             RExternalScript.removeStaleTemporaries(in: scripts)
             RConsoleSession.removeLeftoverPrivateFolders()
+            RSessionFolders.removeLeftovers(RSessionFolders.sessionPrefix)
+            RSessionFolders.removeLeftovers(RSessionFolders.dataPrefix)
+            RSessionFolders.removeLegacySessionFiles(in: roots) {
+                RProcessIdentity.anyRunning(named: "StatsDirect", except: getpid()) || RProcessIdentity.anyRunning(named: "RConsoleWorker")
+            }
         }
         if !InteractiveRConsolePrototype.enabled { startUpdateChecks() }
     }
-    /// The R Sessions folders that R.app launches use: the console's, and the script pane's when it differs.
+    /// The R Sessions folders: where R.app and RStudio launches get their folders (RExternalScript.launchRoot), and where
+    /// an earlier version's script windows had theirs, when that differs.
     var externalRSessionRoots: [URL] {
         [InteractiveRConsole.supportFolder,
          FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("StatsDirect Viewer")]
@@ -805,7 +813,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         doc.web.configuration.userContentController.removeScriptMessageHandler(forName: "statsDirectLearn")
         doc.learningRequestID = nil; doc.learningTask?.cancel(); doc.learningTask = nil
         doc.learningResourceTask?.cancel(); doc.learningResourceTask = nil
-        doc.rPane?.shutdown()
+        doc.rPane?.close()
         doc.rConsolePane?.shutdown()
         doc.web.stopLoading(); documents.removeAll { $0 === doc }
         scriptAI.documentClosed(doc)
@@ -999,12 +1007,15 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         aiService.shutdown()
         chatGPTTutor.runtime?.shutdown()
         chatGPTTutor.shutdown()
-        for doc in documents { doc.rPane?.shutdown(); doc.rConsolePane?.shutdown() }
+        for doc in documents { doc.rPane?.close(); doc.rConsolePane?.shutdown() }
         // Leftovers of R sessions that have ended without removing them (rule 6.2); a running R keeps its own. This
         // StatsDirect's consoles have already removed their private folders while Quit waited for them.
         RExternalScript.removeLeftovers(in: externalRSessionRoots)
         RExternalScript.removeStaleTemporaries(in: RExternalScript.scriptsFolder)
         RConsoleSession.removeLeftoverPrivateFolders()
+        // This StatsDirect's own R session folders, and those of any StatsDirect that ended without removing its own.
+        RSessionFolders.removeLeftovers(RSessionFolders.sessionPrefix, this: .current)
+        RSessionFolders.removeLeftovers(RSessionFolders.dataPrefix, this: .current)
         closeOpenWorkbooks()
         SnapshotStore.shared.shutdown()
         launchStagedUpdate()

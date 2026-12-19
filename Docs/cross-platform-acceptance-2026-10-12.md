@@ -82,6 +82,14 @@ accept the licenses for NPOI 2.8 and SixLabors.Fonts 2". So Mac 1.1.19 takes:
   The package's build check for the EULA (`build/NPOI.targets`) is not
   imported, because the package is downloaded rather than referenced.
   `AcceptNPOIOSMFLicense` in the project file records the acceptance.
+
+  19 December 2026 (Mac 1.2.3): NPOI 2.8.2 (published on NuGet at 23:25 UTC on
+  18 December, from commit e656cf0c). Its `LICENSE` and `OSMFEULA.txt` are
+  byte-identical to 2.8.1's, so the acceptance above covers it. NPOI.Core 2.8.2
+  references the same assemblies, at the same versions, as 2.8.1. The package
+  raises System.Security.Cryptography.Xml from 10.0.10 to 10.0.16 and adds
+  System.Security.Cryptography.Pkcs 10.0.16, which no NPOI assembly references
+  directly; both serve NPOI.OOXML's XML signing, which is not shipped.
 - SixLabors.Fonts 2.1.3, which only ClosedXML uses. It is under the Six Labors
   Split License, which licenses it under Apache-2.0 to software under an open
   source licence; StatsDirect is MIT-licensed. ClosedXML 0.105.1 accepts

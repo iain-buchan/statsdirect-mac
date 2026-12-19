@@ -20,7 +20,7 @@ extension RConsoleIntegrationTests {
         viewer.newRTab()
         guard let doc = viewer.active, let pane = doc.rConsolePane else { throw LegacyReportError("File New Script did not create an interactive console") }
         try await makeConsoleVisible(viewer, doc); try await ready(doc)
-        if let directory = pane.session.workingDirectory { directories.append(directory) }
+        if let directory = pane.session.sessionFolder { directories.append(directory) }
         let initial = try await snapshot(doc)
         try check(initial["mode"] as? String == "script" && (initial["history"] as? [String] ?? []).isEmpty && pane.sourceText.isEmpty,
                   "File New Script opens Script view without executing source or adding history")
@@ -96,7 +96,7 @@ extension RConsoleIntegrationTests {
         viewer.openRScriptURL(path)
         guard let opened = viewer.active, let openedPane = opened.rConsolePane else { throw LegacyReportError("An R file did not open in the production console") }
         try await makeConsoleVisible(viewer, opened); try await ready(opened)
-        if let directory = openedPane.session.workingDirectory { directories.append(directory) }
+        if let directory = openedPane.session.sessionFolder { directories.append(directory) }
         let loaded = try await snapshot(opened)
         try check(loaded["mode"] as? String == "script" && openedPane.sourceText == imported && !openedPane.hasUnsavedChanges
                   && (loaded["history"] as? [String] ?? []).isEmpty && !openedPane.hasWorkspace,
@@ -108,12 +108,23 @@ extension RConsoleIntegrationTests {
         }
         let shared = folder.appendingPathComponent("same-title.R")
         try "later <- 2".write(to: shared, atomically: true, encoding: .utf8)
-        let firstLaunch = try RExternalScript.snapshot(shared, source: "original <- 1", workingDirectory: folder)
-        let secondLaunch = try RExternalScript.snapshot(shared, source: "later <- 2", workingDirectory: folder)
+        let firstLaunch = try RExternalScript.snapshot(shared, source: "original <- 1", launchRoot: folder)
+        let secondLaunch = try RExternalScript.snapshot(shared, source: "later <- 2", launchRoot: folder)
         try "third <- 3".write(to: shared, atomically: true, encoding: .utf8)
         try check(firstLaunch != secondLaunch && (try String(contentsOf: firstLaunch, encoding: .utf8)) == "original <- 1"
                   && (try String(contentsOf: secondLaunch, encoding: .utf8)) == "later <- 2",
                   "overlapping external R handoffs retain the exact requested source despite a same-title save or deferred installation")
+        // Each copy is recorded, so that it goes once the application that opened it has ended, while it is unchanged.
+        let records = [firstLaunch, secondLaunch].compactMap {
+            RExternalLaunchRecord.read($0.deletingLastPathComponent().appendingPathComponent(RExternalLaunchRecord.fileName))
+        }
+        try check(records.count == 2 && records.allSatisfy { $0.host == .current && $0.app == nil && $0.files.count == 1 }
+                  && records[0].files["same-title.R"] == RExternalLaunchRecord.digest(Data("original <- 1".utf8)),
+                  "each RStudio snapshot records its copy and this StatsDirect")
+        RExternalScript.discardSnapshot(secondLaunch)
+        try check(!FileManager.default.fileExists(atPath: secondLaunch.deletingLastPathComponent().path)
+                  && FileManager.default.fileExists(atPath: firstLaunch.path),
+                  "a snapshot no application opened goes with its record and folder, and only that one")
         completed = true
         return directories
     }

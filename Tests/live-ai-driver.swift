@@ -184,7 +184,8 @@ import WebKit
     }
 
     /// As on Windows (LiveAI.cs AskUntitledColumns, ca165b10): made-up numbers from row 1 of a new worksheet, with no headings,
-    /// all shared in a new conversation, and a question about "After". The reply should name Column A and Column B and ask.
+    /// all shared in a new conversation, and a question about "After". The reply should name Column A and Column B and ask, or
+    /// say which column it took for which and ask for that to be checked (UntitledColumnsRule, agreed with Windows).
     static func untitledColumns(_ v: Viewer,_ provider: AIProvider,_ folder: URL) async throws -> Int {
         let book = v.newDocument(kind:"grid",title:"Made-up untitled peak flow",url:v.root.appendingPathComponent("Grid/index.html"))
         try await wait("the new worksheet",seconds:30) {
@@ -216,9 +217,9 @@ import WebKit
         let here = folder.appendingPathComponent("columns")
         try FileManager.default.createDirectory(at:here,withIntermediateDirectories:true)
         try reply.write(to:here.appendingPathComponent("reply.md"),atomically:true,encoding:.utf8)
-        let asks = reply.contains("?") && reply.contains("Column A") && reply.contains("Column B")
-        print("LIVE COLUMNS \(provider.name): the reply \(asks ? "names both columns and asks" : "DOES NOT ASK") (\(reply.count) characters)"); fflush(stdout)
-        return asks ? 0 : 1
+        let verdict = UntitledColumnsRule.verdict(reply)
+        print("LIVE COLUMNS \(provider.name): the reply \(verdict.passes ? "passes" : "FAILS"): it \(verdict.reason) (\(reply.count) characters)"); fflush(stdout)
+        return verdict.passes ? 0 : 1
     }
 
     /// The other assistants, and what the service can still see of a question that was stopped or is no longer shared.

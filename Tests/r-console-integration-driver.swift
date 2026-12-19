@@ -14,6 +14,8 @@ import WebKit
 /// worker together. Commands enter through the same controls as user input.
 @main struct RConsoleIntegrationTests {
     @MainActor static var sessionFolders: [URL] = []
+    /// R's working directory for this test, standing in for the user's home folder, which a test never writes in.
+    @MainActor static var workFolder: URL?
 
     @MainActor static func check(_ ok: Bool, _ message: String) throws {
         guard ok else { throw NSError(domain: "RConsoleIntegration", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
@@ -124,15 +126,20 @@ import WebKit
     }
     @MainActor static func cleanup(_ viewer: Viewer) async {
         let hadLegacyWorker = viewer.documents.contains { $0.rPane?.isRunning == true }
-        for doc in viewer.documents { doc.rConsolePane?.shutdown(); doc.rPane?.shutdown() }
-        // Session shutdown preserves user files. These directories were created
-        // solely by this test, so remove them after their workers have exited.
+        for doc in viewer.documents { doc.rConsolePane?.shutdown(); doc.rPane?.close() }
+        // Closing removes each console's own folder; R's working directory keeps what R wrote there. These folders were
+        // made solely by this test, so remove them after their workers have exited.
         await RConsoleSession.waitForPendingShutdowns()
         if hadLegacyWorker { try? await Task.sleep(nanoseconds: 1_000_000_000) }
         for url in sessionFolders { try? FileManager.default.removeItem(at: url) }
         sessionFolders = []
+        if let workFolder { try? FileManager.default.removeItem(at: workFolder) }
+        workFolder = nil
     }
     @MainActor static func main() {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("StatsDirect-R-work-" + UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        setenv("STATSDIRECT_R_WORKING_FOLDER", work.path, 1); workFolder = work
         let app = NSApplication.shared; app.setActivationPolicy(.regular)
         UserDefaults.standard.set(false, forKey: "automaticUpdateChecks")
         let viewer = Viewer(); app.delegate = viewer
@@ -159,7 +166,7 @@ import WebKit
                         let console = viewer.makeRConsole()
                         try await makeConsoleVisible(viewer, console)
                         try await ready(console)
-                        if let directory = console.rConsolePane?.session.workingDirectory { sessionFolders.append(directory) }
+                        if let directory = console.rConsolePane?.session.sessionFolder { sessionFolders.append(directory) }
                         sessionFolders += try await consoleAIChecks(viewer, console)
                     }
                     else if !CommandLine.arguments.contains("--startup-only") { try await run(viewer) }
@@ -190,7 +197,7 @@ import WebKit
         defer { pane.shutdown() }
         try await makeConsoleVisible(viewer, doc)
         try await ready(doc)
-        if let directory = pane.session.workingDirectory { sessionFolders.append(directory) }
+        if let directory = pane.session.sessionFolder { sessionFolders.append(directory) }
         try check((try await snapshot(doc))["sessionId"] as? String == pane.session.sessionId,
                   "WebKit and native transport agree on the active session")
 
@@ -352,7 +359,7 @@ import WebKit
             return board.data(forType: nativeSVGType)!
         }
         func retainedSVGURL(matching expected: Data) throws -> URL {
-            let files = try FileManager.default.contentsOfDirectory(at: pane.session.workingDirectory!, includingPropertiesForKeys: nil)
+            let files = try FileManager.default.contentsOfDirectory(at: pane.session.plotsFolder!, includingPropertiesForKeys: nil)
             guard let file = files.first(where: { $0.pathExtension == "svg" && (try? Data(contentsOf: $0)) == expected }) else {
                 throw NSError(domain: "RConsoleIntegration", code: 7, userInfo: [NSLocalizedDescriptionKey: "The original SVG asset was not retained in the R session"])
             }
@@ -390,7 +397,7 @@ import WebKit
 
         let guardBoard = NSPasteboard.withUniqueName()
         defer { guardBoard.releaseGlobally() }
-        let guardDirectory = pane.session.workingDirectory!.appendingPathComponent("clipboard-guards", isDirectory: true)
+        let guardDirectory = pane.session.sessionFolder!.appendingPathComponent("clipboard-guards", isDirectory: true)
         try FileManager.default.createDirectory(at: guardDirectory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: guardDirectory) }
         let invalidSVG = guardDirectory.appendingPathComponent("invalid.svg")
@@ -595,7 +602,7 @@ import WebKit
         pane.extendChartMenu(unknownMenu)
         try check(unknownMenu.items.map(\.title) == ["Standard text command"],
                   "unregistered image previews cannot create native chart commands or access a file")
-        let pointerGate = pane.session.workingDirectory!.appendingPathComponent("pointer-output-gate")
+        let pointerGate = pane.session.workingDirectory.appendingPathComponent("pointer-output-gate")
         try await console(doc, "cat('POINTER_READY\\n'); while (!file.exists('pointer-output-gate')) Sys.sleep(0.02); cat('POINTER_OUTPUT\\n')")
         try await wait("R waiting to emit output during a chart click") {
             (try await renderedOutput(doc)).contains("POINTER_READY\n")
@@ -772,7 +779,7 @@ import WebKit
         viewer.window.endSheet(viewer.window.attachedSheet!, returnCode: .alertFirstButtonReturn)
         try await wait("new R generation") { pane.session.generation > oldGeneration }
         try await ready(doc)
-        if let directory = pane.session.workingDirectory { sessionFolders.append(directory) }
+        if let directory = pane.session.sessionFolder { sessionFolders.append(directory) }
         let restartedScript = try await snapshot(doc)["script"] as? String
         try check(pane.session.sessionId != originalSession && pane.sourceText == scriptBeforeRestart
                   && restartedScript == scriptBeforeRestart,
@@ -813,14 +820,14 @@ import WebKit
         let count = try await rConsoleShutdownChecks(
             worker: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/RConsoleWorker"),
             bootstrap: viewer.root.appendingPathComponent("R/console-bootstrap.R"),
-            workingRoot: InteractiveRConsole.supportFolder.appendingPathComponent("R Sessions"),
+            workingRoot: FileManager.default.temporaryDirectory,
             privateLibrary: InteractiveRConsole.privateLibrary)
         try check(count > 0, "the real R session shutdown regression checks complete")
 
         let doc = viewer.makeRConsole(title: "App quit cleanup"), pane = doc.rConsolePane!
         try await makeConsoleVisible(viewer, doc)
         try await ready(doc)
-        if let folder = pane.session.workingDirectory { sessionFolders.append(folder) }
+        if let folder = pane.session.sessionFolder { sessionFolders.append(folder) }
         try await console(doc, "repeat Sys.sleep(0.02)")
         try await wait("the app-quit fixture's running worker") { pane.session.state == "busy" }
         var completed = false
@@ -900,7 +907,7 @@ import WebKit
         defer { pane.shutdown() }
         try await makeConsoleVisible(viewer, doc)
         try await expectOutput(doc, "HISTORY_CONTINUED_READY\n")
-        if let directory = pane.session.workingDirectory { sessionFolders.append(directory) }
+        if let directory = pane.session.sessionFolder { sessionFolders.append(directory) }
         func recall(_ expected: String) async throws -> Bool {
             try await doc.web.callAsyncJavaScript("""
             StatsDirectRConsole.setMode('console');
@@ -1129,7 +1136,7 @@ import WebKit
         defer { viewer.remove(doc); viewer.remove(destination); viewer.remove(other) }
         try await makeConsoleVisible(viewer, doc)
         try await ready(doc)
-        guard let directory = pane.session.workingDirectory else { throw CocoaError(.fileNoSuchFile) }
+        guard let directory = pane.session.sessionFolder else { throw CocoaError(.fileNoSuchFile) }
         sessionFolders.append(directory)
         try check(try await evaluate(doc, "document.getElementById('add-output-to-report').hidden && document.getElementById('report-run').hidden") as? Bool == true,
                   "worksheet AI review starts in Script with the report action and picker available only in Console")
@@ -1354,7 +1361,10 @@ import WebKit
             let output = try await renderedOutput(doc)
             return pane.session.isBusy && output.isEmpty
         }
-        try Data().write(to: directory.appendingPathComponent("continue-report-test"))
+        // R looks for the file in its working directory.
+        let gate = pane.session.workingDirectory.appendingPathComponent("continue-report-test")
+        try Data().write(to: gate)
+        defer { try? FileManager.default.removeItem(at: gate) }
         try await wait("output after clearing the live R run") {
             let output = try await renderedOutput(doc)
             return pane.session.isBusy && output.contains("AFTER_RUN_CLEAR")
@@ -1378,8 +1388,9 @@ import WebKit
         defer { pane.shutdown() }
         try await makeConsoleVisible(viewer, doc)
         try await ready(doc)
-        guard let directory = pane.session.workingDirectory else { throw CocoaError(.fileNoSuchFile) }
-        sessionFolders.append(directory)
+        // Files R names without a folder go in R's working directory; the console's own folder holds its chart files.
+        let directory = pane.session.workingDirectory
+        if let own = pane.session.sessionFolder { sessionFolders.append(own) }
         try await narrowConsoleChecks(viewer, doc)
 
         var command = 0

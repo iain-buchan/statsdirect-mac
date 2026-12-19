@@ -301,7 +301,7 @@ extension ReportExportTests {
             })
         }
         let pane = RPane(resources: v.root)
-        defer { pane.shutdown() }
+        defer { pane.close() }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 850, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.contentView = pane.view; window.makeKeyAndOrderFront(nil); pane.view.layoutSubtreeIfNeeded()
         defer { window.orderOut(nil) }
@@ -353,7 +353,11 @@ extension ReportExportTests {
         let vector = general.data(forType: ReportImageClipboard.svgTypes[0])
         try require(vector != nil && general.data(forType: .png) != nil, "R Copy Chart offers SVG plus Office PNG fallback: types=\(general.types ?? []), status=\(pane.state.stringValue), output=\(pane.console.string)")
         try require(NSBitmapImageRep(data: general.data(forType: .png)!) != nil)
-        try "<svg xmlns='http://www.w3.org/2000/svg'/>".write(to: pane.outputFolder!.appendingPathComponent("clipboard-vector.svg"), atomically: true, encoding: .utf8)
+        // R wrote the chart in its working directory; overwrite that file.
+        let written = RSessionFolders.workingDirectory.appendingPathComponent("clipboard-vector.svg")
+        try require(FileManager.default.fileExists(atPath: written.path), "R wrote clipboard-vector.svg in its working directory")
+        defer { try? FileManager.default.removeItem(at: written) }
+        try "<svg xmlns='http://www.w3.org/2000/svg'/>".write(to: written, atomically: true, encoding: .utf8)
         let beforeSelectionCopy = general.changeCount
         pane.console.setSelectedRange(NSRange(location: index, length: 1)); pane.console.copy(nil)
         try await vectorCopyCompleted(after: beforeSelectionCopy)

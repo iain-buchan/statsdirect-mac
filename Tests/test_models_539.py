@@ -803,11 +803,11 @@ if __name__ == '__main__':
     (ROOT / '.build').mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix='models-539-', dir=ROOT / '.build'))
     # LOESS is run by R: its run folders and package library are kept out of Application Support, as test_r_operations.py keeps them.
+    from r_runtime import test_r_library
+    shared_library = test_r_library()   # the tests' own package library (reliability audit T1), read before it is replaced
     r_folder = Path(tempfile.mkdtemp(prefix='models-539-r-'))
     os.environ['STATSDIRECT_R_FOLDER'] = str(r_folder)
-    shared_library = Path('~/Library/Application Support/StatsDirect Viewer/R Library').expanduser()
-    if shared_library.is_dir():
-        (r_folder / 'R Library').symlink_to(shared_library)
+    (r_folder / 'R Library').symlink_to(shared_library)
     session, writer = Session(), ScriptWriter()
     stopped = []
     try:

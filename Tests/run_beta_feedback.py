@@ -1,6 +1,6 @@
 """Native macOS integration checks. Add --live to test the signed-in ChatGPT account with bundled example data."""
 from pathlib import Path
-import argparse,os,subprocess,plistlib,uuid,shutil
+import argparse,os,subprocess,plistlib,uuid,shutil,sys
 root=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--app',type=Path,default=root/'StatsDirect.app',help='Use resources and engine from this app, including an extracted release ZIP')
@@ -58,8 +58,13 @@ subprocess.run(['codesign','--display','--verbose=2',str(app)],check=True)
 print('Testing app resources and engine:',source_app,flush=True)
 # R works in a stand-in for the user's home folder, where StatsDirect's R works, so that the test never writes there.
 r_work=root/'.build'/'R working folder'; r_work.mkdir(parents=True,exist_ok=True)
+sys.path.insert(0,str(root/'Tests'))
+from r_runtime import test_r_folder, test_r_library
+test_r_library(); r_folder=test_r_folder()
 try:
     subprocess.run([str(driver),str(root/'.build/beta-feedback-exports')]+(['--live'] if args.live else [])+(['--groups-only'] if args.groups_only else [])+(['--privacy-only'] if args.privacy_only else [])+(['--excel-only'] if args.excel_only else [])+(['--forms-only'] if args.forms_only else [])+(['--stay-open'] if args.stay_open else []),cwd=root,check=True,
-                   env={**os.environ,'STATSDIRECT_R_WORKING_FOLDER':os.environ.get('STATSDIRECT_R_WORKING_FOLDER') or str(r_work)})
+                   env={**os.environ,'STATSDIRECT_R_WORKING_FOLDER':os.environ.get('STATSDIRECT_R_WORKING_FOLDER') or str(r_work),
+                        # and keeps its run folders, session folders and packages in the tests' own R folder (reliability audit T1)
+                        'STATSDIRECT_R_FOLDER':str(r_folder)})
 finally:
     shutil.rmtree(bundle, ignore_errors=True)   # the copied app and driver are not kept; logs and exports stay in .build

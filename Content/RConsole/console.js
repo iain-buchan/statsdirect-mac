@@ -11,12 +11,17 @@
       this.mediaBudget = options.mediaBudget || 24 * 1024 * 1024;
       this.sessionId = null; this.generation = -1; this.seq = -1;
       this.state = 'starting'; this.prompt = '> '; this.requestId = null; this.requestKind = null;
-      this.script = ''; this.mode = 'console'; this.entries = []; this.history = [];
+      this.script = ''; this.scriptSeeded = false; this.mode = 'console'; this.entries = []; this.history = [];
       this.historyIndex = null; this.historyDraft = ''; this.trimmed = false;
       this.capabilities = {}; this.plotKeys = new Set(); this.restarting = false; this.questionSerial = 0;
       this.reportRuns = new Map(); this.omittedReportRuns = new Set(); this.addingReportOutput = false;
     }
     envelope(action, fields = {}) { return {protocolVersion: VERSION, action, sessionId: this.sessionId, generation: Math.max(0, this.generation), ...fields}; }
+    // The user's edit of the Script view, an empty one included.
+    edit(text) { this.script = text; this.scriptSeeded = true; }
+    // The script for the host, or null until the host's copy has arrived or the user has typed: an editor not yet filled
+    // must not replace the host's script (reliability audit R1).
+    currentScript() { return this.scriptSeeded ? this.script : null; }
     acceptsInput() { return ['ready', 'continuation'].includes(this.state) || this.state === 'input' && !!this.requestId; }
     receive(event) {
       if (!event || event.protocolVersion !== VERSION || typeof event.sessionId !== 'string' || !event.sessionId || !Number.isInteger(event.generation) || !Number.isInteger(event.seq)) return false;
@@ -35,7 +40,7 @@
         if (Array.isArray(event.events)) for (const item of event.events) this.receive(item);
         for (const id of Array.isArray(event.omittedReportRuns) ? event.omittedReportRuns : []) this.markReportOmitted(id);
         // A host replay already includes console commands in its saved script.
-        if (typeof event.script === 'string') this.script = event.script;
+        if (typeof event.script === 'string') { this.script = event.script; this.scriptSeeded = true; }
         // Native recall survives output clearing and bounded transcript replay.
         // Older hosts omit this seed and retain the echo-derived history above.
         if (Array.isArray(event.commandHistory)) {
@@ -440,13 +445,13 @@
       if (value !== null) { event.preventDefault(); input.value = value; input.setSelectionRange(value.length, value.length); sizeInput(); }
     }
   });
-  script.addEventListener('input', () => {if (renderingScript) return; model.script = script.value; send('scriptChanged', {source: model.script}); render();});
+  script.addEventListener('input', () => {if (renderingScript) return; model.edit(script.value); send('scriptChanged', {source: model.script}); render();});
   script.addEventListener('keydown', event => {if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing) {event.preventDefault(); run();}});
   byId('run').onclick = run;
   byId('stop').onclick = () => {const previous = model.state, request = model.interrupt(); if (request && !post(request)) showBridgeFailure(previous); render();};
   byId('restart').onclick = () => {const previous = model.state, request = model.restart(); if (request && !post(request)) {model.restarting = false; showBridgeFailure(previous);} render();};
-  byId('save').onclick = () => send('saveScript', {source: model.script});
-  byId('open-in-r').onclick = () => send('openInR');
+  byId('save').onclick = () => send('saveScript', model.scriptSeeded ? {source: model.script} : {});
+  byId('open-in-r').onclick = () => send('openInR', model.scriptSeeded ? {source: model.script} : {});
   const reportOutput = byId('add-output-to-report'), reportRun = byId('report-run');
   let offeredRuns = '', newestRun = '';
   function renderReportControls() {
@@ -516,6 +521,7 @@
       model.clearOutput(); transcriptDirty = true; resetTranscriptFollow(); render();
     },
     snapshot: () => model.snapshot(),
+    script: () => model.currentScript(),
     reportOutput: commandId => model.reportOutput(commandId),
     reportAddFinished() { model.reportAddFinished(); renderReportControls(); },
     focusInput() { if (model.mode !== 'console') mode('console'); if (!input.disabled) input.focus(); },

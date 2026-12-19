@@ -5,7 +5,7 @@ import Foundation
         guard aiSharing.selectDataDocument(id) else { return }
         scriptAI.sessionSharingChanged()
         for doc in documents where doc.kind == "learn" {
-            doc.learningTask?.cancel()
+            stopLearningReply(doc)
             refreshLearningWorkspace(doc)
         }
     }

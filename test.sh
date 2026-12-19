@@ -2,6 +2,9 @@
 # Full engine, R comparison and browser model regression suite.
 set -euo pipefail
 cd "$(dirname "$0")"
+# The tests' R folders and packages, in the build area (reliability audit T1).
+source Scripts/test-r-folders.sh
+bash Tests/test-r-folders.sh
 python3 -c 'import sys;sys.path.insert(0,"Tests");from r_runtime import rscript;print("R comparisons:",rscript())'
 clang++ -std=c++17 -arch arm64 Tests/bridge-driver.cpp -o Tests/bridge-driver
 clang++ -std=c++17 -arch arm64 Tests/operation-driver.cpp -o Tests/operation-driver

@@ -35,6 +35,10 @@ extension RExternalScript {
     private weak var document: Document?
     let session: RConsoleSession
     private(set) var sourceText: String
+    /// Counts the editor's reports, so that a read of the editor which a newer report overtook is not applied (reliability audit R1).
+    private var sourceRevision = 0
+    /// Tests hold the editor's answer to check the order of events; nil reads the page.
+    var editorReadOverride: ((@escaping @MainActor (Any?) -> Void) -> Void)?
     private(set) var outputText = ""
     var scriptName: String
     private var savedSource: String
@@ -187,10 +191,14 @@ extension RExternalScript {
                 else { self.load() } // Restore authoritative state after the cancelled restart.
             }
         case "scriptChanged":
-            if let text = body["source"] as? String, text.utf8.count <= 8 * 1024 * 1024 { sourceText = text }
+            // Every edit is kept, whatever its size: 8 MiB is R's limit for running a script, which the session applies when
+            // it is run (reliability audit R1).
+            if let text = body["source"] as? String { sourceText = text; sourceRevision += 1 }
         case "saveScript":
-            if let text = body["source"] as? String { sourceText = text }; saveScript()
-        case "openInR": viewer?.openConsoleInExternalR(document)
+            if let text = body["source"] as? String { sourceText = text; sourceRevision += 1 }; presentSavePanel()
+        case "openInR":
+            if let text = body["source"] as? String { sourceText = text; sourceRevision += 1 }
+            viewer?.openConsoleInExternalR(document)
         case "addOutputToReport":
             if let id = body["commandId"] as? String { addOutputToReport(id) } else { reportAddFinished() }
         case "clearOutput":
@@ -576,7 +584,21 @@ extension RExternalScript {
             return bitmap.representation(using: .png, properties: [:])
         }
     }
-    func saveScript() {
+    /// The editor's text as it is now: File Save and Close read it afresh, so that an edit whose message is still on its way
+    /// is included (reliability audit R1). Without a page to ask, the text last received stands.
+    func readSource(_ then: @escaping @MainActor () -> Void) {
+        let revision = sourceRevision
+        let apply: @MainActor (Any?) -> Void = { [weak self] value in
+            // A newer edit reported meanwhile stands, and an editor not yet filled from this pane answers null.
+            if let self, self.sourceRevision == revision, let text = value as? String { self.sourceText = text }
+            then()
+        }
+        if let editorReadOverride { editorReadOverride(apply); return }
+        guard let web = document?.web else { then(); return }
+        web.evaluateJavaScript("window.StatsDirectRConsole?.script()") { value, _ in apply(value) }
+    }
+    func saveScript() { readSource { [weak self] in self?.presentSavePanel() } }
+    private func presentSavePanel() {
         guard let viewer else { return }
         let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "r")!]
         let name = (scriptName as NSString).lastPathComponent

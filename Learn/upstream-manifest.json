@@ -1,13 +1,13 @@
 {
   "repository": "https://github.com/iain-buchan/statisticalhelp",
-  "commit": "676f444233d6866b9f14fb9ccbc40a04f88e96bf",
-  "tag": "learning-v2.1.2",
-  "hostContract": 2,
+  "commit": "764c0d472cdf81bcb77e4bb59f393568b09e3b28",
+  "tag": "learning-v3.0.0",
+  "hostContract": 3,
   "files": {
     ".gitattributes": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9",
-    "HOST-CONTRACT.md": "1a75998816c41d819a3526dd23f1a6ae9096fb71340636a3b1f82c1b4e722a7d",
+    "HOST-CONTRACT.md": "c484d584c0f2fa07ba9b06adbeee48438b328c4a2601957cf9baaf6f4977fc2e",
     "README.md": "574c9217d56092e6a77c242cd3520f18670a28457d35dee983502f848db9da32",
-    "app.mjs": "e2169545b269fc5c39b6ed1c40cce228a3626ce457e824a4ba5f520d5a54b60b",
+    "app.mjs": "9b38de355e8f6c37206689d096fa0d09e55d4c92bfff09036481fa001207e0dc",
     "code-block-examples.json": "f8499c2d1c2e2dda02ea0ba6a8144225ae5feac95f62d1b2c0b181e00ff4819e",
     "code-blocks.mjs": "2a46f05251a64421b2642fbbdd4004a3749abc0b70b49c09f105d4a244e1d259",
     "code-blocks.test.mjs": "ecd250173f8889805390bf07153f69629c0746234314c4e00af9d7e2d212c532",
@@ -18,7 +18,7 @@
     "conversation-view.test.mjs": "f17f6c3c80d05970bd2cd887568ba719c884226f58073732bb27949abf24c6fc",
     "course-ui.mjs": "507c5c334797e90457ae3c9566cfa5b7e47771db1f9eb02cc6dbee2aca309144",
     "exam-sources.mjs": "8fb560f60778e98c75198604f8583c705eedd088d17e92912442af532c158681",
-    "host-contract.json": "a1745ca29078eaa934590755abf9a5752ddb8a15da45d95a7aac141bad85cca0",
+    "host-contract.json": "f18ee07d36c2770d79fee91b66ef566caf2c627323f5358f1c0a082c91f9b0f7",
     "host.mjs": "cf045b77f2d3439bd8bbae21862f09d5d22d24a5424d8efe1942abd14a8ac9df",
     "host.test.mjs": "708ca745f2ca164e6719340d98c49967de410327fbd9a3eb815c7397194c19cf",
     "index.html": "d133f85a4565fa9dd66d9a306fb1a502597fefe91c58b32a1237eb57e85f7e04",
@@ -38,6 +38,8 @@
     "record-html.mjs": "785bc475fa88bcd13883b3cdb449e9f24d1f34260ee18b87c4959221377da2af",
     "rich-text.mjs": "a4c5fc0d8c6768bb9aaeff0732f78ad42a517deba8cfd354995b360992ec088c",
     "rich-text.test.mjs": "ba1b5d5c13c260b9c53041f04fe5e098089c625637062943cd1f3436c88e7404",
+    "save-status.mjs": "fd6f6f9eceed9404158ac9c571a4b84e479d52b772e14312f13a9c6549559f22",
+    "save-status.test.mjs": "d79047a33a892089fc98665fd06c4af9e79c011e28eec29e7c1e10d2d199655e",
     "test-config.mjs": "15cfbfa87380fde82d74d9af4bedc8e7dd1ae746a20ab3bc53693a4959c5440b"
   }
 }

@@ -219,7 +219,8 @@ enum UpdateInstaller {
             let folder = parent.appendingPathComponent(name, isDirectory: true)
             var info = stat()
             guard lstat(folder.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == geteuid(),
-                  now.timeIntervalSince1970 - TimeInterval(info.st_mtimespec.tv_sec) > age else { continue }
+                  now.timeIntervalSince1970 - TimeInterval(info.st_mtimespec.tv_sec) > age,
+                  !FileManager.default.fileExists(atPath: folder.appendingPathComponent(keptMarker).path) else { continue }
             try? FileManager.default.removeItem(at: folder)
         }
     }
@@ -296,15 +297,38 @@ enum UpdateInstaller {
     // The directories are on the same volume. A failed swap leaves the old app in place.
     // Keep the old app in staging until LaunchServices accepts the replacement.
     static func replace(_ target: URL, with candidate: URL, relaunch: () throws -> Void) throws {
-        try swap(target, candidate)
+        // Reliability audit U1 (Codex's retest): the staging folder is marked to be kept, and the marker checked, before the installed
+        // app is touched, so a previous app the updater cannot put back is never left where the clean-up of interrupted updates
+        // removes it. The marker goes once the new app opens or the previous one is back.
+        let marker = try markRecoveryCopy(candidate)
+        do { try swap(target, candidate) } catch { retire(marker); throw error }
         do {
             try relaunch()
         } catch {
             do { try swap(target, candidate) }
             catch { throw RestoreFailure(previousApp: candidate) }
+            retire(marker)
             throw error
         }
+        retire(marker)
     }
+
+    /// Reliability audit U1: the staging folder holding the previous app, when the updater could not put it back, is kept until the
+    /// user removes it, as the message names it; the clean-up of interrupted updates passes it by.
+    private static let keptMarker = "previous-app-kept"
+    private static func markRecoveryCopy(_ candidate: URL) throws -> URL? {
+        let folder = candidate.deletingLastPathComponent().deletingLastPathComponent()
+        guard folder.lastPathComponent.hasPrefix(stagingPrefix) else { return nil }
+        let marker = folder.appendingPathComponent(keptMarker)
+        guard FileManager.default.createFile(atPath: marker.path,
+                                             contents: Data("StatsDirect keeps this folder: it holds the app an update is replacing, or the previous app the updater could not put back.\n".utf8),
+                                             attributes: [.posixPermissions: 0o600]),
+              FileManager.default.fileExists(atPath: marker.path) else {
+            throw UpdateService.failure("StatsDirect could not prepare its update folder, so the installed app was not changed.")
+        }
+        return marker
+    }
+    private static func retire(_ marker: URL?) { if let marker { try? FileManager.default.removeItem(at: marker) } }
 
     private struct RestoreFailure: LocalizedError {
         let previousApp: URL

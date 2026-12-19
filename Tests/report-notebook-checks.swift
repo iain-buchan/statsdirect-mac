@@ -112,6 +112,16 @@ extension ReportExportTests {
         var changedFailure = false
         do { try await changing.value } catch { changedFailure = true }
         try require(changedFailure && (try Data(contentsOf: destination)) == sentinel, "a report changed during capture cannot replace an existing notebook")
+        // Pull request 77's second review: an export to a name that was free when it was accepted never replaces a file saved there
+        // while the report is captured.
+        let appeared = output.appendingPathComponent("appeared-during-capture.ipynb")
+        try? FileManager.default.removeItem(at: appeared)
+        let exporting = Task { @MainActor in try await v.writeReportNotebook(report, to: appeared, replacing: false) }
+        try sentinel.write(to: appeared)
+        var appearedFailure = ""
+        do { try await exporting.value } catch { appearedFailure = error.localizedDescription }
+        try require(appearedFailure.contains("appeared while it was being saved") && (try Data(contentsOf: appeared)) == sentinel,
+                    "a notebook export to a name that was free never replaces a file saved there during capture: " + appearedFailure)
         func refuse(_ record: String, _ label: String) async throws {
             report.reportEntries = [ReportEntry(id: "notebook-negative", title: label, operation: "TPaired", body: "<p>" + label + "</p>", record: record)]
             v.renderReport(report); try await settled(report); try sentinel.write(to: destination)

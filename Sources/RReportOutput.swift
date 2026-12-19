@@ -40,7 +40,7 @@ extension Viewer {
                 throw LegacyReportError("The R output could not be prepared for the report.")
             }
             let entry = ReportEntry(id: UUID().uuidString, title: title, operation: "", body: body, record: nil)
-            appendReport(entry, to: destination ?? makeReport())
+            try addResult(entry, to: destination ?? makeReport())
         } catch {
             guard isCurrent(), documents.contains(where: { $0 === source }) else { return }
             status.stringValue = error.localizedDescription

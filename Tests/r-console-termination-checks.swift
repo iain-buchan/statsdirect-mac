@@ -12,6 +12,13 @@ import Darwin
 
     init(kind: String, folder: URL, worker: URL, bootstrap: URL) throws {
         self.kind = kind; self.folder = folder
+        var bootstrap = bootstrap
+        if kind == "stalled" {
+            // Reliability audit R7: R starts but never becomes ready.
+            let stalled = folder.appendingPathComponent("stalled-bootstrap.R")
+            try Data(("Sys.sleep(60)\n" + (try String(contentsOf: bootstrap, encoding: .utf8))).utf8).write(to: stalled)
+            bootstrap = stalled
+        }
         var executable: (() -> String?)?
         if kind == "startup" {
             let script = folder.appendingPathComponent("held-r-probe")
@@ -21,8 +28,13 @@ import Darwin
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
             executable = { script.path }
         }
-        let library = ProcessInfo.processInfo.environment["STATSDIRECT_CONSOLE_PRIVATE_LIBRARY"]
-            ?? NSHomeDirectory() + "/Library/Application Support/StatsDirect Viewer/R Library"
+        // The tests' own R library, never StatsDirect's in this account (Scripts/test-r-folders.sh, reliability audit T1).
+        let environment = ProcessInfo.processInfo.environment
+        let library = environment["STATSDIRECT_CONSOLE_PRIVATE_LIBRARY"]
+            ?? (environment["STATSDIRECT_R_FOLDER"] ?? FileManager.default.currentDirectoryPath + "/.build/R data folder") + "/R Library"
+        let account = (NSHomeDirectory() + "/Library/Application Support/StatsDirect Viewer") as NSString
+        precondition(!((library as NSString).resolvingSymlinksInPath.lowercased() + "/").hasPrefix(account.resolvingSymlinksInPath.lowercased() + "/"),
+                     "A test may not use StatsDirect's own R library: \(library)")
         // R's working directory stands in for the user's home folder, which a test never writes in.
         let work = folder.appendingPathComponent("Work", isDirectory: true)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
@@ -58,7 +70,22 @@ import Darwin
         if let own = session.sessionFolder { record["session"] = own.path }
         workers.append(record)
     }
+    private var notices: [String] = []
+    private func collectNotices() {
+        session.onEvent = { [weak self] event in
+            if event["type"] as? String == "notice", let text = event["text"] as? String { self?.notices.append(text) }
+        }
+    }
     private func prepare() async throws {
+        if kind == "stalled" {
+            RConsoleSession.readyDeadline = 3
+            collectNotices(); session.start()
+            try await wait("the start-up deadline") { session.state == "stopped" && !session.isRunning && !RConsoleSession.hasPendingShutdowns }
+            try require(notices.contains { $0.contains("R did not become ready within 3 seconds") },
+                        "R7: no start-up deadline notice: " + notices.joined(separator: " | "))
+            log("PASS: reliability audit R7: a launched R that never becomes ready is stopped at its deadline, with a notice, through the ordinary shutdown")
+            exit(0)
+        }
         session.start()
         if kind == "startup" {
             let pidURL = folder.appendingPathComponent("probe-pid.txt")
@@ -82,6 +109,23 @@ import Darwin
                     // Quit immediately, while the predecessor is retiring and
                     // the replacement's asynchronous probe has not yet run.
                 }
+            case "large":
+                // Reliability audit R2: 2,080 comment lines of 999 tabs, which escape to six bytes each, then a command.
+                collectNotices()
+                let comment = "#" + String(repeating: "\t", count: 999) + "\n"
+                try await run(String(repeating: comment, count: 2080) + "x <- 246; writeLines(as.character(x), 'large-done.txt')\n")
+                let done = session.workingDirectory.appendingPathComponent("large-done.txt")
+                try require((try? String(contentsOf: done, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) == "246", "R2: the large command did not run")
+                try await run("writeLines('after', 'after-large.txt')")
+                try require(session.isRunning && notices.isEmpty, "R2: R stopped after a large command: " + notices.joined(separator: " | "))
+                log("PASS: reliability audit R2: a valid 2,082,136-byte command whose source escapes to over 12 MB completes, and the same R session runs the next command")
+            case "orphan":
+                // Reliability audit R6: the host ends abruptly while R is evaluating.
+                try require(session.submit(source: "writeLines(as.character(Sys.getpid()), 'orphan-pid.txt'); Sys.sleep(5); writeLines('late', 'late.txt')"), "Orphan command rejected")
+                let marker = session.workingDirectory.appendingPathComponent("orphan-pid.txt")
+                try await wait("the busy worker") { FileManager.default.fileExists(atPath: marker.path) }
+                log("ORPHANED: orphan")
+                _exit(0)
             case "readline":
                 try require(session.submit(source: "answer <- readline('Quit during this question? '); writeLines('wrong', 'after-question.txt')"), "Question rejected")
                 try await wait("readline") { session.state == "input" }

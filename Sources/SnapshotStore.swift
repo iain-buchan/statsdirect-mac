@@ -33,7 +33,7 @@ final class SnapshotStore: NSObject, WKURLSchemeHandler {
     func file(for id: String) -> URL? { files[id] }
     func url(for id: String) -> String { "\(Self.scheme)://blob/\(id)" }
     func forget(_ id: String) { if let file = files.removeValue(forKey: id) { try? FileManager.default.removeItem(at: file) } }
-    func shutdown() { files = [:]; try? FileManager.default.removeItem(at: directory) }
+    func shutdown() { files = [:]; active.removeAll(); try? FileManager.default.removeItem(at: directory) }
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         let key = ObjectIdentifier(task); active.insert(key)
@@ -57,6 +57,8 @@ final class SnapshotStore: NSObject, WKURLSchemeHandler {
             DispatchQueue.global(qos: .userInitiated).async {
                 let written = (try? body.write(to: file, options: .atomic)) != nil
                 DispatchQueue.main.async {
+                    // Reliability audit C4: a request the page stopped while its body was written leaves no file to be kept until quit.
+                    guard self.active.contains(key) else { if written { try? FileManager.default.removeItem(at: file) }; return }
                     guard written else { respond(500, text("The snapshot could not be stored."), "text/plain"); return }
                     let id = self.register(file)
                     respond(200, text("{\"id\":\"\(id)\",\"bytes\":\(body.count)}"), "application/json")

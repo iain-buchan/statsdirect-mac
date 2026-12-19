@@ -21,6 +21,19 @@ export function kindIndex(name) { return KIND_INDEX.get(name) ?? TEXT; }
 const LOADED = 1, MODIFIED = 2;
 // The snapshot extra the loader writes for a formula whose saved result is empty text, exactly as WorkbookIO.cs writes it.
 const SAVED_EMPTY_TEXT = '{"savedEmpty":true}', SAVED_EMPTY = Object.freeze({savedEmpty: true});
+// The largest CSV or TSV file StatsDirect opens (Sources/CSVFileIO.swift maximumBytes), counted with its byte-order mark.
+export const CSV_FILE_LIMIT = 50 * 1024 * 1024;
+// Bytes of a string in UTF-8: a surrogate pair is four bytes, two for each half.
+const NON_ASCII = /[^\x00-\x7f]/;
+export function utf8Length(text) {
+  if (!NON_ASCII.test(text)) return text.length;
+  let bytes = text.length;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0x800 && (code < 0xD800 || code > 0xDFFF)) bytes += 2; else if (code >= 0x80) bytes += 1;
+  }
+  return bytes;
+}
 const NO_FORMULA_SPANS = [];
 const UNDO_STEPS = 50,
   UNDO_BYTES = 256 * 1024 * 1024;
@@ -64,8 +77,10 @@ export function scanDelimited(text, delimiter, emit) {
       continue;
     }
     if (ch === '"') {
-      if (field === null || field === '') { quoted = true; field = field ?? ''; }
-      else field += ch;
+      // A quote opens a quoted field only at the field's start: within a field it is part of the text, so a label such as
+      // Group "A" is kept whole rather than shortened to A (reliability audit A8).
+      if (field === null ? i === start : field === '') { quoted = true; field = field ?? ''; }
+      else if (field !== null) field += ch;
     } else if (ch === delimiter) {
       finish(field ?? text.slice(start, i)); field = null; start = i + 1;
     } else if (ch === '\n' || ch === '\r') {
@@ -79,6 +94,15 @@ export function scanDelimited(text, delimiter, emit) {
   if (tail !== '' || c > 0) { finish(tail); r++; }
   else if (!any) r = 0;
   return {rows: r, cols};
+}
+// The text Copy puts on the clipboard: tab-separated fields, quoted where a field holds a tab, line break or quote, one line per
+// row. A last row with nothing in it is ended explicitly, so a paste of the text covers every copied row and clears the cells
+// under the empty one rather than leaving their old values (reliability audit A8).
+export function delimitedText(store, rows, cols) {
+  const quote = v => /[\t\n\r"]/.test(v) ? '"' + v.replaceAll('"', '""') + '"' : v;
+  const lines = rows.map(r => cols.map(c => quote(store.get(c, r))).join('\t'));
+  const text = lines.join('\n');
+  return lines.length && lines[lines.length - 1] === '' ? text + '\n' : text;
 }
 // The smallest index i below n for which after(i) holds, or n: a binary search over a condition that, once it holds, holds
 // for every later index.
@@ -136,8 +160,15 @@ export function deriveKind(text, original) {
   if (original?.kind === 'timespan' && TIMESPAN.test(text)) return KIND_INDEX.get('timespan');
   if (original?.kind === 'boolean' && BOOLEAN.test(text)) return KIND_INDEX.get('boolean');
   const trimmed = text.trim();
-  if (trimmed !== '' && NUMERIC.test(trimmed) && Number.isFinite(Number(trimmed)) && !LEADING_ZERO.test(trimmed)) return NUMBER;
+  if (trimmed !== '' && NUMERIC.test(trimmed) && Number.isFinite(Number(trimmed)) && !LEADING_ZERO.test(trimmed) && !longWholeNumber(trimmed)) return NUMBER;
   return TEXT;
+}
+// Whole-number digits beyond the integers a double holds exactly (above 9007199254740991 in size, such as a long identifier)
+// stay text when typed or pasted, as CSV import keeps them (csv.mjs csvKind). As numbers they would be saved and read back as
+// the double's shortest form, so 1000000000000000128 would return as 1000000000000000100, +9007199254740992 would lose its
+// sign and 1000000000000000000000 would become 1e+21 (reliability audit A6). Decimals and exponents are numbers as before.
+function longWholeNumber(text) {
+  return /^[+-]?\d+$/.test(text) && !Number.isSafeInteger(Number(text));
 }
 
 class Column {
@@ -431,7 +462,44 @@ export class GridStore {
   }
   // Typed column records for the given columns, as snapshot.mjs encodes them. Rows are shifted
   // by `rowOffset`; with `header`, the column titles become row 0. Formulas are not carried.
+  // The last row of column c, from row start, whose formula result cannot be used, or -1: the AI reads' range when no last
+  // row is given reaches it, as such a cell reads as empty text and the column's used rows can end above it.
+  // The rows (a count) down to the last formula or formula result cell, from row `start`, whose value cannot be used, and the
+  // columns holding one: such a cell reads as empty text, so the used range alone can stop above it (reliability audit A3).
+  unavailableExtent(start = 0) {
+    let rows = 0; const columns = [];
+    for (let c = 0; c < this.columns.length; c++) {
+      const r = this.lastUnavailableIn(c, start);
+      if (r >= 0) { rows = Math.max(rows, r + 1); columns.push(c); }
+    }
+    return {rows, columns};
+  }
+  lastUnavailableIn(c, start = 0) {
+    let last = -1;
+    for (const r of this.cols[c]?.formula.keys() ?? []) if (r >= start && r > last && this.formulaUnavailable(c, r)) last = r;
+    for (const {firstRow, lastRow} of this.formulaResultSpans(c)) {
+      const r = this.unavailableResultRow(c, Math.max(firstRow, start, last + 1), Math.min(lastRow, this.rows - 1), true);
+      if (r > last) last = r;
+    }
+    return last;
+  }
+  // The first cell of these columns, in rows start to end, whose formula result cannot be used, as [c, r], or null
+  // (firstUnavailableResult, for the columns and rows named).
+  firstUnavailableIn(columns, start = 0, end = Infinity) {
+    for (const c of columns) {
+      for (const r of this.cols[c]?.formula.keys() ?? []) if (r >= start && r <= end && this.formulaUnavailable(c, r)) return [c, r];
+      for (const {firstRow, lastRow} of this.formulaResultSpans(c)) {
+        const r = this.unavailableResultRow(c, Math.max(firstRow, start), Math.min(lastRow, end));
+        if (r >= 0) return [c, r];
+      }
+    }
+    return null;
+  }
+  // Copies become ordinary values, so a formula result that may be out of date or was never saved is refused rather than
+  // copied as if it were data.
   columnRecords(columns, rowOffset = 0, header = false) {
+    const unavailable = this.firstUnavailableIn(columns);
+    if (unavailable) throw new Error(`Cell ${columnName(unavailable[0])}${unavailable[1] + 1} holds a formula result that may be out of date or was never saved. Recalculate and save the workbook in Excel, then reopen it, to copy these columns.`);
     return columns.map(c => {
       const col = this.cols[c], rows = [], kinds = [], nums = [], texts = new Map();
       if (header) { rows.push(0); kinds.push(TEXT); nums.push(NaN); texts.set(0, this.columnTitle(c)); }
@@ -524,10 +592,13 @@ export class GridStore {
     if (!patches.length && rows === this.rows && cols === this.columns.length && !inserts.length) return false;
     const step = {patches, oldRows: this.rows, newRows: rows, oldCols: this.columns.length, newCols: cols, bytes, inserts: inserts.map(i => ({col: i.col, count: i.count}))};
     this.replay(step, true);
+    // undoBytes counts the steps held for undo and redo. A new edit discards the redo steps, which then no longer count before the
+    // budget is applied, so abandoned steps cannot push out ones that can still be undone (reliability audit A10).
+    for (const s of this.redoStack) this.undoBytes -= s.bytes;
+    this.redoStack = [];
     this.undoStack.push(step);
     this.undoBytes += bytes;
     while (this.undoStack.length > UNDO_STEPS || this.undoBytes > UNDO_BYTES && this.undoStack.length > 1) this.undoBytes -= this.undoStack.shift().bytes;
-    this.redoStack = [];
     return true;
   }
   shiftColumns(ins, forward) {
@@ -626,16 +697,34 @@ export class GridStore {
   columnTitle(c) {
     return this.excelRows ? this.headerRow ? this.get(c, 0) || `Column ${columnName(c)}` : `Column ${columnName(c)}` : this.columns[c];
   }
-  csv(delimiter = ',') {
+  // The worksheet as CSV or TSV text. With a limit (bytes of the file in UTF-8, with its byte-order mark), a worksheet whose
+  // file would be larger is refused before it is built, from the least it could be (a separator between each pair of columns
+  // and a line ending on every row), and then as the rows are written.
+  csv(delimiter = ',', limit = Infinity) {
     if (![',', '\t'].includes(delimiter)) throw new Error('Unsupported field separator.');
     const quote = s => s.includes(delimiter) || /["\r\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s;
+    const end = Math.max(this.csvRows, this.usedRows()), width = this.columns.length, separators = Math.max(width - 1, 0);
+    const tooLarge = () => new Error('Saved as CSV or TSV, this worksheet would be larger than 50 MB, the most StatsDirect can open again. Save it as an Excel workbook instead.');
+    // The byte-order mark, then every line's separators and line ending; each line's text is added as it is written.
+    let bytes = 3 + ((this.excelRows ? 0 : 1) + end) * (separators + 2);
+    if (bytes > limit) throw tooLarge();
     const rows = this.excelRows ? [] : [this.columns.map(quote).join(delimiter)];
-    const end = Math.max(this.csvRows, this.usedRows()), width = this.columns.length;
+    if (rows.length && limit !== Infinity && (bytes += utf8Length(rows[0]) - separators) > limit) throw tooLarge();
     for (let r = 0; r < end; r++) {
       const fields = new Array(width);
       for (let c = 0; c < width; c++) fields[c] = quote(this.get(c, r));
-      rows.push(fields.join(delimiter));
+      const line = fields.join(delimiter);
+      if (limit !== Infinity && (bytes += utf8Length(line) - separators) > limit) throw tooLarge();
+      rows.push(line);
     }
     return rows.length ? rows.join('\r\n') + '\r\n' : '';
+  }
+  // The text of a CSV or TSV file of this worksheet. A file holds values only, so a formula result that may be out of date
+  // or was never saved is refused rather than written as data, and a file StatsDirect could not open again is refused before
+  // it is built (the application checks the exact size again before writing).
+  csvFile(delimiter = ',') {
+    const unavailable = this.firstUnavailableResult();
+    if (unavailable) throw new Error(`Cell ${columnName(unavailable[0])}${unavailable[1] + 1} holds a formula result that may be out of date or was never saved. Recalculate and save the workbook in Excel, then reopen it, before saving it as CSV or TSV.`);
+    return this.csv(delimiter, CSV_FILE_LIMIT);
   }
 }

@@ -108,7 +108,12 @@ import Darwin
         try await wait("report AI dock again") { ai.visible && ai.scriptID==report.id }
         _=try await v.chatGPTTutor.signIn();try await v.chatGPTTutor.refreshAccount()
         ai.input.string="NO_SHARING";ai.sendButton.performClick(nil)
+        // Reliability audit D5 in Report AI, sharing off: the next question, typed while the first is on its way, stays in the box.
+        ai.input.string="NEXT_REPORT_DRAFT"
         try await wait("question only") { (await text(ai)).contains("confidence interval describes") }
+        try check(ai.input.string=="NEXT_REPORT_DRAFT","reliability audit D5: in Report AI without sharing, a next question typed while the first is sent stays in the box")
+        try check(requests().contains("NO_SHARING") && !requests().contains("NEXT_REPORT_DRAFT"),"reliability audit D5: only the question sent goes out, not the next draft (Report AI, sharing off)")
+        ai.input.string=""
         try check(!requests().contains("PRIVATE_REPORT"),"a question without sharing excludes report title, results and other documents")
         // Enter sends the question and Shift+Enter adds a line, as the Windows pane has it (914d325b) and the calculator's input already
         // does: through the view's own key handling, so the window need not hold focus
@@ -129,7 +134,12 @@ import Darwin
         ai.acknowledgement.performClick(nil)
         try check(ai.contextPanel.isHidden && ai.contextButton.title.contains("report") && ai.sendButton.isEnabled,"confirmed report sharing collapses into the compact summary")
         ai.sendButton.performClick(nil)
+        // Reliability audit D5 in Report AI, sharing on (Windows lost this draft in 8 of 8 trials).
+        ai.input.string="NEXT_SHARED_DRAFT"
         try await wait("report and method help reply") { (await text(ai)).contains("mean paired difference is about 56.1") }
+        try check(ai.input.string=="NEXT_SHARED_DRAFT","reliability audit D5: in Report AI with sharing, a next question typed while the report is read and sent stays in the box")
+        try check(requests().contains("REPORT_TEST") && !requests().contains("NEXT_SHARED_DRAFT"),"reliability audit D5: only the question sent goes out with the report, not the next draft (Report AI, sharing on)")
+        ai.input.string=""
         try check(requests().contains("statsdirect-report-assistant") && requests().contains("statsdirect_method_help"),"report-specific instructions, actual paired results and method-help tool work through the native provider bridge")
         try check(report.reportRevision==revision && report.reportEntries![0].body==original && unrelatedScript.rConsolePane != nil && unrelatedScript.rConsolePane?.hasWorkspace==false,"AI interpretation does not edit reports or execute R")
         try check(try await js(ai,"!!document.querySelector('.message-body strong') && !!document.querySelector('.message-body table') && !!document.querySelector('.katex')") as? Bool == true,"AI replies display formatted headings, tables and equations in a WebView")

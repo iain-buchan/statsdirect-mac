@@ -34141,7 +34141,7 @@ if (FALSE) {
   ];
 
   // Learn/Upstream/Learning/host-contract.json
-  var host_contract_default = { hostContract: 2 };
+  var host_contract_default = { hostContract: 3 };
 
   // Learn/Upstream/Learning/lesson-guide.mjs
   var difficulties = { beginner: "Beginner", intermediate: "Intermediate", advanced: "Advanced" };
@@ -34232,6 +34232,48 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     return "host-" + (typeof platform2 === "string" && /^[a-z]+$/.test(platform2) ? platform2 : "web");
   }
 
+  // Learn/Upstream/Learning/save-status.mjs
+  var savingText = "Saving\u2026";
+  var copyText = "Saved a separate copy. Export your record before closing.";
+  var failedText = "Not saved. Export your record before closing.";
+  function saveStatus(show, openedAt = Date.now()) {
+    let revision = openedAt * 1e3;
+    return {
+      get revision() {
+        return revision;
+      },
+      saving() {
+        revision++;
+        show(savingText);
+        return revision;
+      },
+      saved(value, computer) {
+        if (value !== revision) return false;
+        show(`Saved on ${computer}`);
+        return true;
+      },
+      failed(value) {
+        if (value == null || value.revision !== revision) return false;
+        show(value.copy === true ? copyText : failedText);
+        return true;
+      }
+    };
+  }
+  function saveNotices(setNotice, shownNotice) {
+    let reason = null;
+    return {
+      failed(message) {
+        if (typeof message !== "string" || !message) return;
+        reason = message;
+        setNotice(message);
+      },
+      saved() {
+        if (reason !== null && shownNotice() === reason) setNotice("");
+        reason = null;
+      }
+    };
+  }
+
   // Learn/Upstream/Learning/app.mjs
   var $2 = (id) => document.getElementById(id);
   var esc3 = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -34240,7 +34282,6 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   var settings = disconnected;
   var signingIn = false;
   var pending = null;
-  var revision = 0;
   var feedback = null;
   var reviewApproved = false;
   var coursePack = null;
@@ -34273,19 +34314,26 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     $2("noticeBanner").hidden = !text3;
   }
   $2("dismissNotice").onclick = () => notice("");
+  var saveStatusText = null;
+  function showSaveStatus(text3) {
+    saveStatusText = text3;
+    $2("saveStatus").textContent = text3;
+    if ($2("optionSaved")) $2("optionSaved").textContent = text3;
+  }
+  var saving = saveStatus(showSaveStatus);
+  var saveNotice = saveNotices(notice, () => $2("notice").textContent);
   function save() {
     if (!loaded) return;
     state.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-    revision++;
+    const revision = saving.saving();
     reviewApproved = false;
-    $2("saveStatus").textContent = "Saving\u2026";
     if (native) post({ action: "save", state: packPortfolio(state), revision });
     else {
       try {
         localStorage.setItem("statsdirect-learning-preview", JSON.stringify(packPortfolio(state)));
-        $2("saveStatus").textContent = "Saved in this browser";
+        showSaveStatus("Saved in this browser");
       } catch {
-        $2("saveStatus").textContent = "Not saved \u2014 export before closing";
+        showSaveStatus(failedText);
       }
     }
   }
@@ -34749,7 +34797,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   <p class="small">The tutor uses this date when you ask for a study plan.</p><p class="small">Epidemiology and causal inference are included in every pathway.</p><div class="focus-grid">${[["epidemiology", "Epidemiology and study design"], ["causal", "Causal inference and bias"], ["interpretation", "Interpreting results and uncertainty"], ["methods", "Choosing and checking statistical methods"], ["r", "R coding and reproducible analysis"], ["communication", "Explaining evidence to others"]].map(([id, title]) => `<label class="option"><input type="checkbox" name="focus" value="${id}" ${o.focus.includes(id) ? "checked" : ""} ${["epidemiology", "causal"].includes(id) ? "disabled" : ""}><span>${title}</span></label>`).join("")}</div>
   <label for="style">How would you like the tutor to help?</label><select id="style">${["Worked examples and questions", "Step-by-step explanations", "Exam-style questions with feedback", "Discuss my reasoning", "Connect StatsDirect to R"].map((t) => `<option ${o.style === t ? "selected" : ""}>${t}</option>`).join("")}</select></details></section>
   ${trainingHTML(state, coursePack)}
-  <div class="actions"><button id="applyOptions" class="primary">Return to learning</button><span id="optionSaved" class="small" role="status">Changes are saved as you edit.</span></div>`;
+  <div class="actions"><button id="applyOptions" class="primary">Return to learning</button><span id="optionSaved" class="small" role="status">${saveStatusText ?? "Changes are saved as you edit."}</span></div>`;
     for (const id of ["statisticalSkills", "qualifications", "needs", "priorKnowledge", "targetDate", "style"]) $2(id).oninput = () => {
       o[id] = $2(id).value;
       save();
@@ -34915,10 +34963,10 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       if (value.id === pending && $2("chatStatus")) $2("chatStatus").textContent = value.text;
     },
     saved(value) {
-      if (value === revision) {
-        $2("saveStatus").textContent = `Saved on ${words2().computer}`;
-        if ($2("optionSaved")) $2("optionSaved").textContent = `Saved on ${words2().computer}`;
-      }
+      if (saving.saved(value, words2().computer)) saveNotice.saved();
+    },
+    saveFailed(value) {
+      if (saving.failed(value)) saveNotice.failed(value.message);
     },
     notice,
     reply(value) {

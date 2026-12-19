@@ -278,7 +278,13 @@ import WebKit
         let ai = v.scriptAI
         ai.open(script)
         try await wait("Script AI did not open") { ai.visible && ai.view.window != nil && !v.chatGPTTutor.isCheckingAccount }
-        try await Task.sleep(nanoseconds: 1_500_000_000)   // the new script's editor takes the keyboard shortly after it opens
+        // Wait for the new script to settle, not for a fixed time (reliability audit T2). The classic script editor takes the keyboard
+        // shortly after it opens; the interactive console's page, once loaded, leaves it in Script AI's question box (27b55d72).
+        try await wait("the new script did not settle with the keyboard where it belongs") { () async throws -> Bool in
+            if let pane = script.rPane { return v.window.firstResponder === pane.editor }
+            let ready = (try? await script.web.evaluateJavaScript("document.readyState==='complete'&&!!window.StatsDirectRConsole")) as? Bool == true
+            return script.rConsolePane != nil && !script.web.isLoading && ready && v.window.firstResponder === ai.input
+        }
         func scriptReplies() async -> Int { (await transcript(ai.transcript.web)).components(separatedBy: "Reply from account a.").count - 1 }
         func askScript(_ question: String) async throws {
             let before = await scriptReplies()

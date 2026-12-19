@@ -1738,6 +1738,9 @@ extension WorksheetAIHarness {
             try await wait("AI Assist lost the original worksheet") { viewer.active === workbook && pane.workbookID == workbook.id }
         }
         try await checkSelectionScope(workbook)
+        try await checkUnavailableResults()
+        viewer.tabs.selectTabViewItem(workbook.item)
+        try await wait("AI Assist did not return to the original worksheet") { viewer.active === workbook && pane.workbookID == workbook.id }
         try await grid(workbook, "statsDirectGrid.clearSelection()")
         try await wait("The coverage fixture left a selection") { pane.selectionLabel.isHidden }
     }
@@ -1787,6 +1790,48 @@ extension WorksheetAIHarness {
         try await refused(scoped, "statsdirect_workspace", [:], "selection changed", "the metadata cannot silently adopt a changed selection")
         try await refused(scoped, "statsdirect_read_data", ["documentId":workbook.id], "selection changed",
                           "a changed selection cannot retarget the pending read or populate a binding")
+    }
+
+    /// Reliability audit A3 (Codex's retest of 19129e9a): Codex's sheet, A2 = 10, A3 = 20, A4 = B4*2, B4 = 15. A Worksheet AI Assist
+    /// read holding a formula result that may be out of date or was never saved is refused before any R input or receipt exists,
+    /// with a last row or without one, and after an edit makes A4's saved 30 stale; a shorter range and a valid result are read.
+    func checkUnavailableResults() async throws {
+        let book = viewer.newDocument(kind: "grid", title: "STALE_WORKBOOK", url: viewer.root.appendingPathComponent("Grid/index.html"))
+        try await wait("the stale-result worksheet") { (try? await book.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool == true }
+        func load(_ a4: String, edit: Bool = false) async throws { _ = try await book.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});" + (edit ? "statsDirectGrid.setCellText({col:1,row:3,text:'50'});" : "") + "true") }
+        func make() async throws -> ScriptAIContext {
+            let context = ScriptAIContext(viewer: viewer, script: nil, workbook: book, usesSessionConsent: false,
+                                          worksheetAssist: true, automaticExample: false) { true }
+            try await context.prepareWorksheetRead(for: "Please use all rows.")
+            return context
+        }
+        func values(_ read: [String:Any]) -> [String] { ((read["columns"] as? [[String:Any]])?.first?["values"] as? [Any] ?? []).compactMap { $0 as? String } }
+        let missing = "{col:0,row:3,text:'',kind:'blank',formula:'B4*2'}", cached = "{col:0,row:3,text:'30',kind:'number',formula:'B4*2'}"
+        let explicit: [String:Any] = ["documentId": book.id, "columns": [0], "firstRow": 2, "lastRow": 4]
+        let implicit: [String:Any] = ["documentId": book.id, "columns": [0], "firstRow": 2]
+        let cases: [(String, Bool, [String:Any], String)] = [(missing, false, explicit, "A2:A4 with A4's result never saved"),
+            (missing, false, implicit, "rows from 2 with no last row and A4's result never saved"),
+            (cached, true, explicit, "A2:A4 after an edit made A4's saved result stale"), (cached, true, implicit, "rows from 2 with no last row after the edit")]
+        for (a4, edited, args, what) in cases {
+            try await load(a4, edit: edited)
+            let context = try await make()
+            do { _ = try await context.call("statsdirect_read_data", args) }
+            catch let error as ChatGPTTutor.Failure {
+                try check(error.message.hasPrefix("Cell A4 holds a formula result that may be out of date or was never saved")
+                          && context.rData.isEmpty && context.reads.isEmpty, "A3: Worksheet AI Assist refuses " + what + " before any R input or receipt (\(error.message))")
+                continue
+            }
+            throw ChatGPTTutor.Failure(message: "A3: Worksheet AI Assist read allowed: " + what)
+        }
+        try await load(missing)
+        let shorter = try await make().call("statsdirect_read_data", ["documentId": book.id, "columns": [0], "firstRow": 2, "lastRow": 3])
+        try check(values(shorter) == ["10", "20"] && (shorter["rCode"] as? String)?.contains("c(10, 20)") == true,
+                  "A3 control: Worksheet AI Assist reads a deliberately shorter range above the missing result")
+        try await load(cached)
+        let valid = try await make().call("statsdirect_read_data", implicit)
+        try check(values(valid) == ["10", "20", "30"] && (valid["rCode"] as? String)?.contains("c(10, 20, 30)") == true && valid["unavailableCell"] == nil,
+                  "A3 control: Worksheet AI Assist reads a valid saved result with its R binding")
+        viewer.remove(book)
     }
 
     /// A user-approved report can legitimately analyse fewer than all rows. Exercise

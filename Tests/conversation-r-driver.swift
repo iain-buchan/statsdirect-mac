@@ -160,6 +160,15 @@ import Foundation
         let worksheet=try ConversationRScript.build([["role":"assistant","rData":rData,"text":"```r\nnumbers <- .statsdirect_data[['fixed-data']][['column_7']]\nwords <- .statsdirect_data[['fixed-data']][['column_2']]\n```"]],messageIndex:0)
         try runR(worksheet,"worksheet","stopifnot(identical(numbers,c(1.5,NA,-20)), identical(words[1]," + (try ConversationRScript.quote(special)) + "), is.na(words[2]), length(words)==3)")
         try check(!rData.contains("column_0"),"worksheet aliases retain their actual column indices")
+        // Reliability audit A4: a column the grid marks as holding text (rText) is character in the frozen binding, so text such
+        // as 01, 1 and 001 stays three categories, as the worksheet's own route to R keeps it; a number column stays numeric.
+        let categories:[String:Any]=["datasetId":"categories","columns":[["index":0,"rText":true,"values":["01","1",NSNull(),"001","A"]],["index":1,"values":["1","2","3","4","5"]]]]
+        let categoryData=try ConversationRScript.dataset(categories)
+        try runR(ConversationRScript.build([["role":"assistant","rData":categoryData,"text":"```r\ngroups <- table(.statsdirect_data[['categories']][['column_0']])\nvalues <- .statsdirect_data[['categories']][['column_1']]\nlabels <- .statsdirect_data[['categories']][['column_0']]\n```"]],messageIndex:0),
+                 "text-categories","stopifnot(length(groups)==4, all(groups==1), setequal(names(groups),c('01','1','001','A')), is.character(labels), is.na(labels[3]), identical(values,c(1,2,3,4,5)))")
+        var stripped=categories; ConversationRScript.removeLocalFields(&stripped)
+        try check((stripped["columns"] as? [[String:Any]])?.allSatisfy({ $0["rText"] == nil }) == true && (stripped["columns"] as? [[String:Any]])?.count == 2,
+                  "the binding's local type flag is removed before a read goes to a provider")
         let currentData=try ConversationRScript.dataset(["datasetId":"current-data","columns":[["index":0,"values":["3"]]]])
         let liveMessages=[
             ["role":"user","text":"```r\nstop('earlier user block')\n```","rSource":"stop('source snapshot')"],
@@ -196,7 +205,7 @@ import Foundation
         let long=String(repeating:"# full local source\n",count:1000) + source
         try runR(ConversationRScript.build([["role":"user","text":"Long source","rSource":long],["role":"assistant","text":"```r\nd <- before-after\n```"]],messageIndex:1),"full-local-source","stopifnot(length(d)==9)")
         try recipientBoundaries()
-        print("PASS: \(checks) conversation R checks, including twelve fresh real-R executions")
+        print("PASS: \(checks) conversation R checks, including thirteen fresh real-R executions")
     }
     static func recipientBoundaries() throws {
         func fence(_ code:String) -> String { "```r\n" + code + "\n```" }

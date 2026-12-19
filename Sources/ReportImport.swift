@@ -37,7 +37,7 @@ import WebKit
         let importer = try ReportImporter(resources: resources)
         importer.payload = ["entries": entries]
         importer.tail = "\nreturn await StatsDirectReportImport.notebook(payload);"
-        let value = try await withCheckedThrowingContinuation { importer.start($0) }
+        let value = try await withCheckedThrowingContinuation { importer.start($0, seconds: 45 + 0.015 * Double(entries.count)) }
         guard let result = value as? [String: Any], let converted = result["entries"] as? [[String: Any]],
               converted.count == entries.count, converted.allSatisfy({ $0["html"] is String }) else {
             throw LegacyReportError("The notebook's report content could not be converted.")
@@ -89,27 +89,59 @@ import WebKit
           for(const p of [...root.querySelectorAll('p')].reverse())
             if(!p.classList.length&&generatedHelpParagraph(p,helpPath)&&atResultTail(p,root))p.remove();
         }
+        // Each result is converted in a copy of the page's frame, the page without its result blocks and its results block, with only
+        // that result's block put back where it stood, so its styles resolve as they did on the page. The frame is made once: copying
+        // the whole page for each result took time in proportion to the square of the number of results (reliability audit D2).
+        // A page with a result block inside another keeps the earlier way, a copy of the whole page for each result.
+        const frame=page.cloneNode(true),places=new Map(),routes=new Map();
+        frame.getElementById('statsdirect-report-data')?.remove();
+        const framed=[...frame.querySelectorAll('article.report-entry')];
+        const nested=framed.some(a=>a.parentElement?.closest('article.report-entry'));
+        if(!nested){
+          const counted=new Map();
+          for(const a of framed){
+            const parent=a.parentNode;
+            if(!counted.has(parent)){let k=0;const at=new Map();for(const n of parent.childNodes){if(n.nodeType===1&&n.matches('article.report-entry'))at.set(n,k);else k++;}counted.set(parent,at);}
+            if(!places.has(a.id))places.set(a.id,{block:a,parent,before:counted.get(parent).get(a)});
+          }
+          for(const a of framed)a.remove();
+          for(const {parent} of places.values())if(!routes.has(parent)){
+            const steps=[];for(let n=parent;n.parentNode;n=n.parentNode)steps.push(Array.prototype.indexOf.call(n.parentNode.childNodes,n));
+            routes.set(parent,steps.reverse());
+          }
+        }
         for(const entry of payload.entries){
-          const clone=page.cloneNode(true),blocks=[...clone.querySelectorAll('article.report-entry')],id='result-'+entry.id;
-          let result=blocks.find(a=>a.id===id);
-          if(result){for(const a of blocks)if(a!==result)a.remove();}
-          else{clone.body.replaceChildren();result=clone.createElement('div');result.className='report-body';result.innerHTML=entry.html;clone.body.append(result);}
+          const id='result-'+entry.id;let doc,result;
+          if(nested){
+            doc=page.cloneNode(true);const blocks=[...doc.querySelectorAll('article.report-entry')];
+            result=blocks.find(a=>a.id===id);
+            if(result){for(const a of blocks)if(a!==result)a.remove();}
+          }else{
+            doc=frame.cloneNode(true);const place=places.get(id);
+            if(place){
+              let parent=doc;for(const i of routes.get(place.parent))parent=parent.childNodes[i];
+              result=place.block.cloneNode(true);parent.insertBefore(result,parent.childNodes[place.before]||null);
+            }
+          }
+          if(!result){doc.body.replaceChildren();result=doc.createElement('div');result.className='report-body';result.innerHTML=entry.html;doc.body.append(result);}
           removeGeneratedHelp(result,entry.helpPath);
-          out.push(JSON.parse(await StatsDirectReportImport.convert({html:'<!doctype html>'+clone.documentElement.outerHTML,pictures:[],legacy:false,tableRows:[]})));
+          out.push(JSON.parse(await StatsDirectReportImport.convert({html:'<!doctype html>'+doc.documentElement.outerHTML,pictures:[],legacy:false,tableRows:[]})));
         }
         return JSON.stringify(out);
         """
-        let value = try await withCheckedThrowingContinuation { importer.start($0) }
+        let value = try await withCheckedThrowingContinuation { importer.start($0, seconds: 45 + 0.015 * Double(entries.count)) }
         guard let results = value as? [[String: Any]], results.count == entries.count, results.allSatisfy({ $0["html"] is String }) else { throw LegacyReportError("The report's results could not be converted.") }
         return results
     }
-    private func start(_ continuation: CheckedContinuation<Any, Error>) {
+    /// `seconds`: how long the conversion may take, 45 seconds and, for a saved report's results or a notebook's sections, 15 ms more for each, as Windows
+    /// allows an open (reliability audit D2: 10,000 small results convert in about 20 seconds here).
+    private func start(_ continuation: CheckedContinuation<Any, Error>, seconds: Double = 45) {
         self.continuation = continuation; keepAlive = self
         let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
         web = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
         web.navigationDelegate = self
         let timer = DispatchWorkItem { [weak self] in self?.finish(.failure(LegacyReportError("Report conversion timed out. Try a smaller report."))) }
-        timeout = timer; DispatchQueue.main.asyncAfter(deadline: .now() + 45, execute: timer)
+        timeout = timer; DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: timer)
         web.loadHTMLString("<!doctype html><html><head><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\"><style>\(reportCSS)</style></head><body class='engine-report'></body></html>", baseURL: nil)
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -132,6 +164,12 @@ import WebKit
 
 extension Viewer {
     func openReportURL(_ url: URL) {
+        // Reliability audit D1: a report whose file is already open comes forward rather than opening twice, so that two windows
+        // cannot save over each other's work.
+        let file = url.standardizedFileURL.resolvingSymlinksInPath()
+        if let open = documents.first(where: { $0.kind == "report" && $0.reportFileURL?.standardizedFileURL.resolvingSymlinksInPath() == file }) {
+            tabs.selectTabViewItem(open.item); status.stringValue = url.lastPathComponent + " is already open."; return
+        }
         status.stringValue = "Opening \(url.lastPathComponent)…"
         Task { @MainActor in
             do { let doc = try await importReport(url); didOpenDocument(doc, url: url) }
@@ -142,9 +180,23 @@ extension Viewer {
     /// The results a saved report's metadata block describes (`statsdirect-report-data`, written by this program and by the Windows
     /// report alike), or nil when the page has no such block.
     static func savedReport(in html: String) -> (entries: [RunRecordR.SavedEntry], unreadableRecords: Int)? {
+        savedReportBlock(in: html).flatMap { RunRecordR.savedEntries(block: $0) }
+    }
+    /// The text of a page's StatsDirect results block, if it has one.
+    static func savedReportBlock(in html: String) -> String? {
         guard let pattern = try? NSRegularExpression(pattern: "<script\\s+type=\"application/json\"\\s+id=\"statsdirect-report-data\">(.*?)</script>", options: [.dotMatchesLineSeparators]),
               let match = pattern.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)), let range = Range(match.range(at: 1), in: html) else { return nil }
-        return RunRecordR.savedEntries(block: String(html[range]))
+        return String(html[range])
+    }
+    /// Reliability audit D2: why a page's StatsDirect results block cannot be read, when it has one. Such a page is not opened as
+    /// one plain result, which would drop its results and their records; Windows refuses it too.
+    static func savedReportProblem(in html: String) -> String? {
+        guard let block = savedReportBlock(in: html), RunRecordR.savedEntries(block: block) == nil else { return nil }
+        if let object = try? JSONSerialization.jsonObject(with: Data(block.utf8)) as? [String: Any], let list = object["entries"] as? [Any], list.count > RunRecordR.reportResultLimit {
+            // Windows' sentence (ReportEditor host.js, dc510bdd).
+            return "This report has \(RunRecordR.reportCount(list.count)) sections, more than the 10,000 StatsDirect can open. The file is unchanged: open it in a web browser to read or copy it."
+        }
+        return "Its StatsDirect results are damaged or from a newer version of StatsDirect."
     }
     /// Older report readers ignore this inert extension. Keep its JSON text as
     /// a string, so numbers and provenance survive without being reserialized.
@@ -188,6 +240,7 @@ extension Viewer {
         var metafiles = 0
         // A report saved by this program or by Windows carries its results in a metadata block: each is converted on its own and
         // keeps its title, help page and the record of its run, so Continue in R works after reopening. Any other page is one result.
+        if !legacy, let problem = Self.savedReportProblem(in: source.html) { throw LegacyReportError(problem) }
         if !legacy, let saved = Self.savedReport(in: source.html) {
             let converted = try await ReportImporter.convert(page: source.html, entries: saved.entries.map {
                 var payload = ["id": $0.id, "html": $0.html]
@@ -212,6 +265,7 @@ extension Viewer {
         let recipes = await recipesAvailable(for: results.map(\.record))
         let doc = newDocument(kind: "report", title: title)
         doc.reportSourceURL = url
+        if ["html", "htm"].contains(url.pathExtension.lowercased()) { doc.reportFileDigest = Self.reportDigest(data) }
         if !legacy { doc.notebookImportProvenance = Self.savedNotebookProvenance(in: source.html) }
         doc.reportImportNotice = legacy ? "Imported from RTF. Save a copy as HTML, PDF or Word; the original RTF is unchanged." : nil
         if metafiles > 0 {

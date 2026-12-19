@@ -446,9 +446,34 @@ import PDFKit
         print("PASS: semantic HTML containers retain all tables/charts through native HTML/PDF export and import; DOCX structures checked separately")
     }
 
-    @MainActor static func settled(_ doc: Document) async throws {
-        for _ in 0..<150 where doc.web.isLoading { try await Task.sleep(nanoseconds: 100_000_000) }
+    /// Waits until the report page has loaded and its editor is ready, and until what the editor has sent has reached the host: a
+    /// script run in the page answers only after the messages the page sent before it (reliability audit T2). At the deadline it
+    /// fails, saying what it found, rather than going on as if the page were ready.
+    @MainActor static func settled(_ doc: Document, line: Int = #line) async throws {
+        struct NotSettled: LocalizedError { let errorDescription: String? }
+        let deadline = Date().addingTimeInterval(15)
+        while doc.web.isLoading {
+            guard Date() < deadline else { throw NotSettled(errorDescription: "Line \(line): the report page was still loading after 15 seconds (host revision \(doc.reportRevision), \(doc.reportEntries?.count ?? 0) results)") }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        // Readiness is asked again until the deadline, so that a page whose editor comes a moment later is waited for (Codex's retest).
+        while try await doc.web.evaluateJavaScript("document.readyState==='complete'&&" + (doc.kind == "report" ? "!!window.StatsDirectReportEditor" : "true")) as? Bool != true {
+            guard Date() < deadline else { throw NotSettled(errorDescription: "Line \(line): the report editor was not ready after 15 seconds (expected a complete page with its editor; host revision \(doc.reportRevision))") }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
         try await Task.sleep(nanoseconds: 100_000_000)
+    }
+    /// Waits, at most 15 seconds, until the host has a newer revision than `revision` whose last result's edited text is as expected,
+    /// then fails saying what it expected and what it found (reliability audit T2, Codex's retest): a missing or wrong edit never passes.
+    @MainActor static func hostEdit(_ doc: Document, after revision: Int, line: Int = #line, _ expected: String, _ matches: (String?) -> Bool) async throws {
+        struct NoEdit: LocalizedError { let errorDescription: String? }
+        let deadline = Date().addingTimeInterval(15)
+        while !(doc.reportRevision > revision && matches(doc.reportEntries?.last?.editedBody)) {
+            guard Date() < deadline else {
+                throw NoEdit(errorDescription: "Line \(line): expected \(expected) after host revision \(revision); found revision \(doc.reportRevision) with edited text \(doc.reportEntries?.last?.editedBody.map { String($0.prefix(400)) } ?? "nil")")
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
     }
     @MainActor static func editing(_ v: Viewer, report: Document, output: URL) async throws {
         let id=UUID().uuidString
@@ -459,25 +484,36 @@ import PDFKit
         }
         v.appendReport(ReportEntry(id:id,title:"Editing checks",operation:"",body:"<p id='edit-note'>Original interpretation</p><p id='edit-align'>Aligned note</p><p id='edit-heading'>Editable heading</p><p id='edit-bullet'>Interpretation bullet</p><p id='edit-number'>Interpretation step</p><p id='edit-font'>Formatting sample</p><p id='edit-super'>Superscript sample</p><p id='edit-sub'>Subscript sample</p><p id='edit-clear'>Clear sample</p><p id='edit-typing'>Typing: </p><p id='edit-indent'>Indented interpretation</p><p id='edit-nested'>Nested bullet</p><table><tr><th>Measure</th><th>Value</th></tr><tr><td>Estimate</td><td>12.5</td></tr></table>",record:nil))
         try await settled(report)
+        var edits = report.reportRevision
         try await report.web.evaluateJavaScript("StatsDirectReportEditor.setEditing(true);let p=document.getElementById('edit-note');document.getElementById('report-results').focus();window.getSelection().selectAllChildren(p);document.execCommand('insertText',false,'Edited interpretation');")
         try await settled(report)
-        precondition(report.reportEntries!.last!.editedBody!.contains("Edited interpretation") && report.reportDirty)
+        try await hostEdit(report, after: edits, "the edited interpretation") { $0?.contains("Edited interpretation") == true }
+        precondition(report.reportDirty)
+        edits = report.reportRevision
         try await report.web.evaluateJavaScript("window.getSelection().selectAllChildren(document.getElementById('edit-note'));StatsDirectReportEditor.command('bold');StatsDirectReportEditor.command('underline');")
         try await settled(report)
+        try await hostEdit(report, after: edits, "the edited interpretation in bold and underlined") { body in
+            guard let body else { return false }
+            return body.contains("Edited interpretation") && (body.contains("<b>") || body.contains("bold")) && (body.contains("<u>") || body.contains("underline"))
+        }
         let formatted=report.reportEntries!.last!.editedBody!
-        precondition(formatted.contains("Edited interpretation") && (formatted.contains("<b>") || formatted.contains("bold")) && (formatted.contains("<u>") || formatted.contains("underline")))
+        edits = report.reportRevision
         try await report.web.evaluateJavaScript("StatsDirectReportEditor.command('undo');")
         try await settled(report)
-        precondition(report.reportEntries!.last!.editedBody != formatted)
+        try await hostEdit(report, after: edits, "the formatting undone") { $0 != formatted }
+        edits = report.reportRevision
         try await report.web.evaluateJavaScript("StatsDirectReportEditor.command('redo');")
         try await settled(report)
-        precondition(report.reportEntries!.last!.editedBody == formatted)
+        try await hostEdit(report, after: edits, "the formatting redone") { $0 == formatted }
         try await report.web.evaluateJavaScript("window.getSelection().selectAllChildren(document.getElementById('edit-align'));StatsDirectReportEditor.command('justifyCenter');")
         try await settled(report)
+        edits = report.reportRevision
         try await report.web.evaluateJavaScript("window.getSelection().selectAllChildren(document.getElementById('edit-heading'));StatsDirectReportEditor.command('formatBlock','h2');window.getSelection().selectAllChildren(document.getElementById('edit-bullet'));StatsDirectReportEditor.command('insertUnorderedList');window.getSelection().selectAllChildren(document.getElementById('edit-number'));StatsDirectReportEditor.command('insertOrderedList');")
         try await settled(report)
-        let structure=report.reportEntries!.last!.editedBody!
-        precondition(structure.contains("<h2") && structure.contains("<ul") && structure.contains("<ol"))
+        try await hostEdit(report, after: edits, "a heading, a bulleted list and a numbered list") { body in
+            guard let body else { return false }
+            return body.contains("<h2") && body.contains("<ul") && body.contains("<ol")
+        }
         // Exercise the real focus change into font controls, not only direct commands.
         let controls=try await report.web.evaluateJavaScript("""
         (()=>{
@@ -495,13 +531,19 @@ import PDFKit
         precondition((controls["font"] as! String).contains("Times New Roman") && abs(Double((controls["size"] as! String).replacingOccurrences(of:"px",with:""))!-24.6667)<0.02)
         precondition(controls["color"] as! String=="rgb(192, 0, 0)" && controls["background"] as! String=="rgb(255, 255, 0)" && controls["line"] as! String=="2" && controls["selection"] as! String=="Formatting sample")
         try await settled(report)
+        try await hostEdit(report, after: edits, "the sample in Times New Roman with double line spacing") { body in
+            guard let body else { return false }
+            return body.contains("Times New Roman") && body.contains("line-height")
+        }
         let sized=report.reportEntries!.last!.editedBody!
+        edits = report.reportRevision
         try await report.web.evaluateJavaScript("StatsDirectReportEditor.command('undo');")
         try await settled(report)
-        precondition(report.reportEntries!.last!.editedBody != sized)
+        try await hostEdit(report, after: edits, "the last formatting undone") { $0 != sized }
+        edits = report.reportRevision
         try await report.web.evaluateJavaScript("StatsDirectReportEditor.command('redo');")
         try await settled(report)
-        precondition(report.reportEntries!.last!.editedBody == sized)
+        try await hostEdit(report, after: edits, "the last formatting redone") { $0 == sized }
         try await stage("sized undo/redo")
         try await report.web.evaluateJavaScript("""
         (()=>{
@@ -1113,6 +1155,40 @@ extension ReportExportTests {
         r=try await continueInR(report,id:wrong.id)
         try check(r.text.contains("could not be read (the workbook renamed.xlsx is not open and was not found at /no/such/renamed.xlsx): put the values in by hand.") && r.status=="R script opened, but its data could not be read from the workbook: see the head of the script","a record pointing at a missing file: \(headLines(r.text)) · \(r.status)")
         print("PASS: with the grid closed, the saved workbook is read through the engine and its snapshots cleaned up; an unsaved or moved workbook is reported as not found");fflush(stdout)
+        // Reliability audit A5: an open workbook of the same name in another folder is never taken for the recorded one, by Continue
+        // in R or by the AI pane's offer of the result's workbook; the recorded file is read instead, and with both open its path wins.
+        let otherFolder=output.appendingPathComponent("other-study"); try FileManager.default.createDirectory(at:otherFolder,withIntermediateDirectories:true)
+        let other=otherFolder.appendingPathComponent("renamed.xlsx"); try? FileManager.default.removeItem(at:other)
+        v.newWorksheet()
+        let twin=v.documents.last{$0.kind=="grid"}!
+        try await wait("the second worksheet") { (try? await js(twin,"({ok:!!window.statsDirectGrid})"))?["ok"] as? Bool == true }
+        _=try await asyncJS(twin,"await statsDirectGrid.loadWorkbook({name:'Twin',sheets:[{name:'Sheet1',columns:2,rows:4,headerRow:true,cells:[{col:0,row:0,text:'x',kind:'text'},{col:1,row:0,text:'y',kind:'text'},{col:0,row:1,text:'90',kind:'number'},{col:0,row:2,text:'75',kind:'number'},{col:0,row:3,text:'81',kind:'number'},{col:1,row:1,text:'40',kind:'number'},{col:1,row:2,text:'45',kind:'number'},{col:1,row:3,text:'33',kind:'number'}]}]})")
+        v.saveExcel(twin,to:other)
+        try await wait("the other file saved", timeout:60) { !twin.fileBusy && twin.workbookName=="renamed.xlsx" }
+        try check(twin.workbookSourceURL?.path==other.resolvingSymlinksInPath().path && RunRecordR.openWorkbook(path:renamedPath,file:"renamed.xlsx",in:v.documents)==nil
+                  && RunRecordR.resultWorkbook(r3,in:v.documents)==nil,"A5: the open file of the same name in another folder is not the recorded workbook")
+        r=try await continueInR(report,id:saved.id)
+        try check(r.text.contains("# Data: \"renamed.xlsx\", sheet \"Sheet1\", read on ") && !r.text.contains("# NOTE:") && !r.text.contains("could not be read")
+                  && r.text.contains("\nbefore <- c(100, ") && !r.text.contains("before <- c(90"),"A5, the recorded file read with only the same-named one open: \(headLines(r.text)) · \(r.status)")
+        v.openExcelURL(renamed)
+        try await wait("the recorded file open again", timeout:60) { v.documents.contains { $0.kind=="grid" && $0.workbookSourceURL?.path==renamedPath && !$0.fileBusy } }
+        let reopened=v.documents.first{$0.kind=="grid" && $0.workbookSourceURL?.path==renamedPath}!
+        try await wait("the reopened grid") { (try? await js(reopened,"({ok:statsDirectGrid.analysisSource().columns?.length===2})"))?["ok"] as? Bool == true }
+        try check(RunRecordR.openWorkbook(path:renamedPath,file:"renamed.xlsx",in:v.documents) === reopened && RunRecordR.resultWorkbook(r3,in:v.documents) === reopened,"A5: with both open, the recorded path is the one found")
+        r=try await continueInR(report,id:saved.id)
+        try check(!r.text.contains("# NOTE:") && !r.text.contains("could not be read") && r.text.contains("\nbefore <- c(100, ") && !r.text.contains("before <- c(90"),"A5, with both open: \(headLines(r.text)) · \(r.status)")
+        v.remove(reopened); v.remove(twin)
+        // A workbook never saved is found by its name only when one open workbook never saved has that name.
+        v.newWorksheet(); let firstNamesake=v.documents.last{$0.kind=="grid"}!
+        v.newWorksheet(); let secondNamesake=v.documents.last{$0.kind=="grid"}!
+        firstNamesake.workbookName=unsavedName; secondNamesake.workbookName=unsavedName
+        try check(RunRecordR.openWorkbook(path:unsavedName,file:unsavedName,in:v.documents)==nil,"A5: two open unsaved workbooks of the recorded name are not guessed between")
+        r=try await continueInR(report,id:unsaved.id)
+        try check(r.text.contains("could not be read (more than one open workbook is called \(unsavedName); close the others to read it)"),"A5, two unsaved namesakes: \(headLines(r.text))")
+        v.remove(secondNamesake)
+        try check(RunRecordR.openWorkbook(path:unsavedName,file:unsavedName,in:v.documents) === firstNamesake,"A5: one open unsaved workbook of the recorded name is found by it")
+        v.remove(firstNamesake)
+        print("PASS: reliability audit A5: a same-named workbook in another folder is never read or offered for the recorded one, the recorded path wins when both are open, and an unsaved workbook is found by name only when its name is unique");fflush(stdout)
         // 6. The menus follow the recipe flag: a record for a method without a recipe offers the data and settings.
         let bare=ReportEntry(id:UUID().uuidString,title:"Some method",operation:"NoSuchMethod",body:"<p>No recipe</p>",record:"{\"version\":1,\"operation\":\"NoSuchMethod\",\"title\":\"Some method\",\"run\":\"2026-10-11T03:00:00+01:00\",\"inputs\":[{\"name\":\"data\",\"prompt\":\"Select data\",\"kind\":\"entered\",\"columns\":[{\"title\":\"Peak flow (1st)\",\"values\":[1,null,3]}]}],\"parameters\":{\"k\":2},\"values\":{}}",recipe:false)
         report.reportEntries!.append(bare); report.reportRevision += 1; v.renderReport(report)

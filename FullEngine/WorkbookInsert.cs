@@ -173,7 +173,7 @@ public static partial class WorkbookIO {
         foreach (var entry in source.Entries) {
             if (entry.FullName.EndsWith('/') || entry.FullName == chainPart) continue;
             using var into = output.CreateEntry(entry.FullName, CompressionLevel.Optimal).Open();
-            if (replaced.TryGetValue(entry.FullName, out var doc)) { doc.Save(into); continue; }
+            if (replaced.TryGetValue(entry.FullName, out var doc)) { SavePart(doc, into); continue; }
             if (sheetParts.TryGetValue(entry.FullName, out var sheet)) InsertSheet(entry, into, sheet.Name, refs, headers.GetValueOrDefault(sheet.Name));
             else { using var from = entry.Open(); from.CopyTo(into); }
         }
@@ -247,7 +247,7 @@ public static partial class WorkbookIO {
         }
         using var from = entry.Open();
         using var reader = XmlReader.Create(from, new XmlReaderSettings { IgnoreWhitespace = false });
-        using var writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = new UTF8Encoding(false) });
+        using var writer = XmlWriter.Create(output, PartSettings());
         bool more = reader.Read();
         int rowNumber = 0;
         while (more) {

@@ -12,6 +12,9 @@ public static partial class WorkbookIO {
         if (!string.IsNullOrEmpty(request.Id) && dataCopies.TryGetValue(request.Id, out var source) &&
             string.Equals(Path.GetFullPath(request.Path), source, StringComparison.OrdinalIgnoreCase))
             throw new Exception("Choose a new filename to keep the original workbook intact.");
+        // Whether the copy may replace a file is settled as its name is accepted, as Save does (WorkbookIO.cs).
+        bool replaceAllowed = request.Existing ?? lstat(Path.GetFullPath(request.Path), new byte[256]) == 0;
+        TestPause("accepted");
         System.Collections.Generic.List<SheetData> sheets;
         if (request.Snapshot != null) { using var stream = File.OpenRead(request.Snapshot); sheets = ReadSnapshot(stream); }
         else sheets = (request.Sheets ?? new()).Select(p => FromCells(p.Name, p.Cells ?? new())).ToList();
@@ -41,9 +44,28 @@ public static partial class WorkbookIO {
                 }
             }
         }
-        var temporary = request.Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try { using (var output = File.Create(temporary)) book.Write(output, true); File.Move(temporary, request.Path, true); }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        // Written behind an owner-only staging folder and put in place as a saved workbook is (reliability audit R5, Codex 12:18
+        // UTC): a replaced file keeps its mode, access list and group, a new file gets what its folder passes on, and a copy of an
+        // opened workbook is no more open than the workbook (InstallWorkbook).
+        var destination = Path.GetFullPath(request.Path);
+        var parent = Path.GetDirectoryName(destination);
+        if (!Directory.Exists(parent)) throw new DirectoryNotFoundException("The export destination folder was not found.");
+        var staging = Path.Combine(parent, ".statsdirect-save-" + Guid.NewGuid().ToString("N"));
+        var temporary = Path.Combine(staging, "workbook.xls");
+        string opened = !string.IsNullOrEmpty(request.Id) && originals.TryGetValue(request.Id, out var original) && File.Exists(original.path) ? original.path : null;
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(staging);
+        else Directory.CreateDirectory(staging, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try {
+            if (OperatingSystem.IsMacOS()) RemoveStagingAcl(staging);
+            using (var output = File.Create(temporary)) book.Write(output, true);
+            if (OperatingSystem.IsMacOS()) InstallWorkbook(temporary, opened, destination, replaceAllowed);
+            else {
+                if (!OperatingSystem.IsWindows()) SetSavedWorkbookPermissions(temporary, opened, destination);
+                File.Move(temporary, destination, true);
+            }
+        } finally {
+            try { Directory.Delete(staging, recursive: true); } catch (Exception) when (Directory.Exists(staging)) { }
+        }
         return new { ok = true, sheets = sheets.Count, dataCopy = true };
     }
 }

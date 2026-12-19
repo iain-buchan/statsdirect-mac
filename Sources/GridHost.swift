@@ -184,16 +184,17 @@ extension Viewer: WKScriptMessageHandler {
         panel.nameFieldStringValue = doc.csvSaveName ?? (doc.workbookName as NSString).deletingPathExtension + ".csv"
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url, !doc.gridUnavailable, !doc.fileBusy else { return }
-            let version = doc.gridVersion; doc.fileBusy = true
+            // Whether the file may be replaced is settled as its name is accepted (pull request 77's second review).
+            let version = doc.gridVersion, replacing = FileReplacement.isTaken(url); doc.fileBusy = true
             // Read after the dialog closes so the snapshot includes the latest edits.
             doc.web.evaluateJavaScript("window.statsDirectGrid.csvSnapshot(\(self.jsString(url.pathExtension.lowercased() == "tsv" ? "\t" : ",")))") { value, error in
                 guard !self.discardUnavailableWorksheetSave(doc) else { return }
                 guard error == nil, let snapshot = value as? [String: Any], let csv = snapshot["text"] as? String else {
-                    doc.fileBusy = false; self.showError("The grid could not be saved as CSV. " + (error?.localizedDescription ?? "The worksheet is still loading."), worksheetReadFor: doc); return
+                    doc.fileBusy = false; self.showError("The grid could not be saved as CSV. " + (error.map(self.javaScriptMessage) ?? "The worksheet is still loading."), worksheetReadFor: doc); return
                 }
                 let completeDocument = snapshot["canSaveDocument"] as? Bool == true && doc.workbookID == nil
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let result = Result { try CSVFileIO.write(csv, to: url) }
+                    let result = Result { try CSVFileIO.write(csv, to: url, replacing: replacing) }
                     DispatchQueue.main.async {
                         doc.fileBusy = false
                         switch result {

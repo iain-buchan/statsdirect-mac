@@ -10,9 +10,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "Content/R/console-setup.R"
 RSCRIPT = os.environ.get("R_SCRIPT") or shutil.which("Rscript")
-PRIVATE_LIBRARY = Path(os.environ.get(
-    "STATSDIRECT_CONSOLE_R_LIBRARY",
-    str(Path.home() / "Library/Application Support/StatsDirect Viewer/R Library")))
+import sys
+sys.path.insert(0, str(ROOT / "Tests"))
+from r_runtime import own_r_library, test_r_library
+# The tests' own library, as Scripts/prepare-r-console-svg.sh prepares it (reliability audit T1).
+PRIVATE_LIBRARY = own_r_library(os.environ["STATSDIRECT_CONSOLE_R_LIBRARY"]) if os.environ.get("STATSDIRECT_CONSOLE_R_LIBRARY") else test_r_library()
 
 
 @unittest.skipUnless(RSCRIPT, "Rscript is not installed")

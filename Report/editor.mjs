@@ -349,20 +349,36 @@ export function replace(id,html) {
   old.replaceWith(replacement);protect();remeasure(replacement);savedRange=null;
   if(editing&&hadFocus){const range=document.createRange();range.selectNodeContents(replacement);range.collapse(false);selectRange(range);window.scrollTo(0,scroll);}
 }
+// The first result at or (with self false) after a node among the region's children.
+function nextEntry(node,self=false){if(node&&!self)node=node.nextElementSibling;while(node&&!node.matches(entrySelector))node=node.nextElementSibling;return node;}
 export function replaceEntries(list,order=null) {
   const scroll=window.scrollY,root=region();
   const focused=entryOf(document.activeElement)||entryOf(window.getSelection()?.anchorNode),index=focused?entries().indexOf(focused):0;
   const refocus=document.activeElement===root||!!focused;
   if(order){
-    for(const entry of entries())if(!order.includes(entry.dataset.resultId))entry.remove();
-    for(const id of [...snapshots.keys()])if(!order.includes(id))snapshots.delete(id);
+    const wanted=new Set(order);
+    for(const entry of entries())if(!wanted.has(entry.dataset.resultId))entry.remove();
+    for(const id of [...snapshots.keys()])if(!wanted.has(id))snapshots.delete(id);
   }
-  for(const {id,html} of list) {
+  // A whole report (opened, or drawn again into an empty region) is added in one step, protected once, and each result is then
+  // measured once. Protecting the whole region after every result made a report of thousands of results take minutes to open.
+  const added=new Map();
+  if(!entries().length){
+    const fragment=document.createDocumentFragment();
+    for(const {id,html} of list){const block=parse(html),earlier=added.get(id);if(earlier)earlier.replaceWith(block);else fragment.append(block);added.set(id,block);}
+    root.append(fragment);
+  }
+  else for(const {id,html} of list) {
     if(entryById(id))replace(id,html);
     else {const block=parse(html);root.append(block);protect();remeasure(block);}
   }
-  if(order)order.forEach((id,position)=>{const entry=entryById(id);const current=entries();if(entry&&current[position]!==entry)root.insertBefore(entry,current[position]||null);});
+  // In one pass: each result in the given order goes before the first result not yet in its place.
+  if(order){
+    let next=nextEntry(root.firstElementChild,true);
+    for(const id of order){const entry=entryById(id);if(!entry)continue;if(entry===next){next=nextEntry(entry);continue;}root.insertBefore(entry,next);}
+  }
   protect();
+  for(const block of added.values())remeasure(block);
   if(refocus&&!inRegion(document.activeElement)&&!inRegion(window.getSelection()?.anchorNode)) {
     const current=entries(),target=current[Math.min(index,current.length-1)];
     if(target){const range=document.createRange();range.selectNodeContents(target);range.collapse(true);selectRange(range);}

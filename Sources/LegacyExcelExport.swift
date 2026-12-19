@@ -15,15 +15,16 @@ extension Viewer {
     }
     func exportLegacyExcel(_ doc: Document, to url: URL) {
         guard !doc.gridUnavailable, !doc.fileBusy else { return }
-        // Whether the copy may replace a file is settled now, as its name is accepted (pull request 77's second review).
-        let replacing = FileReplacement.isTaken(url)
+        // What the copy may replace is settled now, as its name is accepted (pull request 77's second review; Windows 5.4.8).
+        let chosen = ChosenName(url)
         doc.fileBusy = true
         doc.web.callAsyncJavaScript("return window.statsDirectGrid.excelSnapshot(true)", arguments: [:], in: nil, in: .page) { result in
             guard !self.discardUnavailableWorksheetSave(doc, snapshot: try? result.get()) else { return }
             guard case .success(let value) = result, let info = value as? [String: Any], let id = info["id"] as? String, let file = SnapshotStore.shared.file(for: id) else {
                 doc.fileBusy = false; self.showError("The worksheet could not be read for XLS export.", worksheetReadFor: doc); return
             }
-            var request: [String: Any] = ["action": "exportXls", "path": url.path, "snapshot": file.path, "existing": replacing]
+            var request: [String: Any] = ["action": "exportXls", "path": url.path, "snapshot": file.path, "existing": chosen.taken]
+            if let version = chosen.engineRequest { request["chosen"] = version }
             if let workbook = doc.workbookID { request["id"] = workbook }
             self.workbookRequest(request) { result in
                 SnapshotStore.shared.forget(id); doc.fileBusy = false

@@ -316,6 +316,10 @@ import Darwin
             let script = rString(denied.script.path), directory = rString(denied.directory.path)
             let alias = denied.directory.appendingPathComponent("denied worksheet.r")
             let target = variant == "case-alias" ? alias : denied.script
+            var info = stat()
+            guard lstat(denied.script.path, &info) == 0 else { throw Failure(description: "could not read the test copy's mode") }
+            let mode = info.st_mode & 0o777
+            let recordBefore = try Data(contentsOf: denied.record)
             var setup = ""
             if variant == "listing-denied" {
                 setup = """
@@ -334,6 +338,8 @@ import Darwin
             // failed three runs in four at first). So the setup waits, up to 30 seconds, until R really cannot read the copy (and,
             // in that case, cannot list its folder). Whether R can still see the copy's details depends on the platform: that is
             // reported, not required. StatsDirect must keep the copy and its launch record, and remove its start-up file, either way.
+            // The ACL alone can leave a previously opened file readable. Also deny reads by mode on this test copy
+            // and check an actual read in the same R process that will run the exit hook.
             let deny = """
             until_denied <- function(done, what) {
               started <- Sys.time()
@@ -341,8 +347,11 @@ import Darwin
               if (!done()) stop("The test could not set up its case: ", what, " 30 seconds after the rule was added.")
             }
             """ + "\n" + setup + "\n" + """
-            stopifnot(system2("/bin/chmod", c("+a", shQuote("user:\(NSUserName()) deny read,readattr,readextattr"), shQuote(\(rString(target.path))))) == 0L)
-            until_denied(function() file.access(\(rString(target.path)), 4L) == -1L, "R could still read the copy")
+            target <- \(rString(target.path))
+            stopifnot(length(readBin(target, "raw", 1L)) == 1L, Sys.chmod(target, "000", use_umask = FALSE))
+            stopifnot(system2("/bin/chmod", c("+a", shQuote("user:\(NSUserName()) deny read,readattr,readextattr"), shQuote(target))) == 0L)
+            until_denied(function() file.access(target, 4L) == -1L, "R could still read the copy")
+            stopifnot(suppressWarnings(tryCatch({ readBin(target, "raw", 1L); FALSE }, error = function(e) TRUE)))
             cat(if (file.exists(\(script))) "COPY_DETAILS_VISIBLE" else "COPY_DETAILS_HIDDEN", "\n")
             """
             let deniedRun = try runR(rscript, try checks(work, "denied-" + variant, deny), in: empty, home: empty, session: denied)
@@ -352,10 +361,20 @@ import Darwin
                 try allow.run(); allow.waitUntilExit()
                 try check(allow.terminationStatus == 0, "the test ACL is cleared after the \(variant) case")
             }
+            // As in present(), allow for the ACL removal to reach lstat.
+            let deadline = Date().addingTimeInterval(30)
+            var restored = false
+            repeat {
+                restored = chmod(target.path, mode) == 0 && lstat(target.path, &info) == 0 && info.st_mode & 0o777 == mode
+                if !restored { Thread.sleep(forTimeInterval: 0.1) }
+            } while !restored && Date() < deadline
+            try check(restored,
+                      "the test copy's original permissions are restored after the \(variant) case")
             let details = deniedRun.output.contains("COPY_DETAILS_HIDDEN") ? "its details hidden from R"
                 : deniedRun.output.contains("COPY_DETAILS_VISIBLE") ? "its details still visible to R here" : "R did not say"
             try check(deniedRun.status == 0 && deniedRun.output.contains("PARENT_CHECKS_PASSED")
-                      && present(target) && present(denied.record) && absent(denied.profile),
+                      && present(target) && present(denied.record) && fm.contents(atPath: denied.record.path) == recordBefore
+                      && absent(denied.profile),
                       "a copy R may not read keeps its launch record (\(variant); \(details))", deniedRun.output)
         }
 
@@ -660,7 +679,39 @@ import Darwin
 
     // MARK: R+ file names
 
+    // A script saved under its own name and the console fallback must respect access rules just as the Save panel does.
+    @MainActor static func namedScriptAccess(in folder: URL) throws {
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        func denyRead(_ file: URL, inherit: Bool = false) throws {
+            let chmod = Process()
+            chmod.executableURL = URL(fileURLWithPath: "/bin/chmod")
+            chmod.arguments = ["+a", "user:nobody deny read" + (inherit ? ",file_inherit" : ""), file.path]
+            try chmod.run(); chmod.waitUntilExit()
+            guard chmod.terminationStatus == 0 else { throw Failure(description: "Cannot set script test permissions") }
+        }
+        func rules(_ file: URL) throws -> String {
+            guard let acl = acl_get_file(file.path, ACL_TYPE_EXTENDED) else { return "" }
+            defer { acl_free(UnsafeMutableRawPointer(acl)) }
+            guard let text = acl_to_text(acl, nil) else { throw Failure(description: "Cannot read script test permissions") }
+            defer { acl_free(UnsafeMutableRawPointer(text)) }
+            return String(cString: text)
+        }
+        let old = try RExternalScript.save("old\n", name: "Existing", in: folder)
+        try denyRead(old)
+        let original = try rules(old)
+        let saved = try RExternalScript.saveFallback("new\n", name: "Existing", echo: true, in: folder)
+        let after = try rules(saved)
+        try check(original.contains(":deny:read") && after == original && saved == old && text(saved) == "new\n",
+                  "the console's named fallback keeps the replaced script's read denial")
+        try denyRead(folder, inherit: true)
+        let fresh = try RExternalScript.save("fresh\n", name: "New", in: folder)
+        let inherited = try rules(fresh)
+        try check(inherited.contains("inherited") && inherited.contains("read") && text(fresh) == "fresh\n",
+                  "a new named script inherits the folder's read denial")
+    }
+
     @MainActor static func fileNames(work: URL) throws {
+        try namedScriptAccess(in: work.appendingPathComponent("named-access", isDirectory: true))
         try check(RExternalScript.fileName("Sheet1 Worksheet") == "Sheet1 Worksheet.R"
                   && RExternalScript.fileName("Tutor/replay: X.R") == "Tutor_replay_ X.R"
                   && RExternalScript.fileName("analysis.r") == "analysis.r"
@@ -744,7 +795,7 @@ import Darwin
                       && asked == 3
                       && saved == ["Sheet1 Worksheet 2026-11-21 101530.R": mode + "first <- 1\n",
                                                   "Sheet1 Worksheet 2026-11-21 101530 2.R": mode + "second <- 2\n",
-                                                  "Sheet1 Worksheet 2026-11-21 101530 3.R": "file 644 # the user's\n",
+                                                  "Sheet1 Worksheet 2026-11-21 101530 3.R": "file \(String(0o644 & ~mask, radix: 8)) # the user's\n",
                                                   "Sheet1 Worksheet 2026-11-21 101530 4.R": mode + "fourth <- 4\n"],
                       "on a disk that cannot rename without replacing (\(label)), each import is written to the next free name, with no private file left",
                       "\(saved) after \(asked) renames")
@@ -1391,9 +1442,13 @@ import Darwin
         let written = session.workingDirectory.appendingPathComponent("host-info.txt")
         try await wait("its command") { session.state == "ready" && exists(written) }
         let lines = try String(contentsOf: written, encoding: .utf8).split(separator: "\n").map(String.init)
+        // The parent takes this name as the ready signal. Foundation can expose an empty file at a new
+        // destination during an atomic write. Publish the completed file with one rename in the same folder.
+        let staging = info.appendingPathExtension("tmp")
         try JSONSerialization.data(withJSONObject: ["pid": Int(lines[0]) ?? 0, "temporary": lines[1], "directory": session.workingDirectory.path,
                                                     "session": session.sessionFolder?.path ?? ""])
-            .write(to: info, options: .atomic)
+            .write(to: staging)
+        guard rename(staging.path, info.path) == 0 else { throw Failure(description: "could not publish host information: errno \(errno)") }
         while true { try await Task.sleep(nanoseconds: 1_000_000_000) }
     }
 

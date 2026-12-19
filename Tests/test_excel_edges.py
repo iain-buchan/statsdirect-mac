@@ -2,7 +2,7 @@
 
 Run with Python + openpyxl: python3 Tests/test_excel_edges.py <workbook-driver> <node>
 """
-import datetime, getpass, json, os, random, re, select, string, struct, subprocess, sys, tempfile, time, zipfile
+import datetime, getpass, hashlib, json, os, random, re, select, string, struct, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
 import openpyxl
 from openpyxl.utils.datetime import CALENDAR_MAC_1904
@@ -335,6 +335,98 @@ try:
         (folder/'local-race').mkdir()
         assert exclusive_move(folder/'local-race') and not path_taken(folder/'local-race'), "this Mac's own disk did not move a new workbook into place exclusively"
         races(folder/'local-race', ('accepted', 'placing'))
+        # Windows 5.4.8's Save As rule (FullEngine/WorkbookIO.cs, ChosenName): a workbook the user agreed to replace is replaced
+        # only while it is the version that was there as its name was chosen, whether the app sends that version, as it does when
+        # its save panel closes ("existing" and "chosen": Sources/FileReplacement.swift, ChosenName.engineRequest), or the engine
+        # looks as the request starts. The save stops just after that look ('accepted'); meanwhile another program saves new
+        # contents, changes only the time, changes a large file's time, or removes the file.
+        def chosen_of(path):
+            info = path.stat()
+            return {'size': info.st_size, 'seconds': info.st_mtime_ns // 1_000_000_000, 'nanoseconds': info.st_mtime_ns % 1_000_000_000,
+                    'sha256': hashlib.sha256(path.read_bytes()).hexdigest() if info.st_size <= 8 << 20 else None}
+        def chosen_case(case, sent):
+            target = folder/'local-race'/f'chosen-{case}-{"sent" if sent else "looked"}.xlsx'
+            if case == 'large': target.write_bytes(os.urandom(9 << 20))
+            else: assert request(action='save', path=str(target), sheets=one('1')).get('ok'), (case, sent)
+            payload = {'action': 'save', 'path': str(target), 'sheets': one('2')}
+            if sent: payload.update(existing=True, chosen=chosen_of(target))
+            pause = Path(tempfile.mkdtemp(dir=folder))
+            for other in ('placing', 'created'): (pause/f'{other}.go').touch()
+            engine = paused_engine(pause, payload); wait_at(engine, pause, 'accepted', target)
+            later = time.time() + 60
+            if case == 'contents': assert request(action='save', path=str(target), sheets=one('3')).get('ok'), (case, sent)
+            elif case in ('time', 'large'): os.utime(target, (later, later))
+            elif case == 'removed': target.unlink()
+            (pause/'accepted.go').touch(); reply = finished(engine)
+            value = openpyxl.load_workbook(target).active['A1'].value if target.exists() and case != 'large' else None
+            return reply, target, value
+        for sent in (True, False):
+            reply, target, value = chosen_case('same', sent)
+            assert reply.get('ok') and float(value) == 2, ('same', sent, reply, value)
+            reply, target, value = chosen_case('contents', sent)
+            assert not reply.get('ok') and 'because that file changed while it was being saved. The changed file is kept.' in reply.get('error', '') and float(value) == 3, ('contents', sent, reply, value)
+            reply, target, value = chosen_case('time', sent)
+            assert reply.get('ok') and float(value) == 2, ('time', sent, reply, value)
+            reply, target, value = chosen_case('large', sent)
+            assert not reply.get('ok') and 'changed while it was being saved' in reply.get('error', '') and target.stat().st_size == 9 << 20, ('large', sent, reply)
+            reply, target, value = chosen_case('removed', sent)
+            assert reply.get('ok') and float(value) == 2, ('removed', sent, reply, value)
+            for case in ('same', 'contents', 'time', 'large', 'removed'): (folder/'local-race'/f'chosen-{case}-{"sent" if sent else "looked"}.xlsx').unlink(missing_ok=True)
+        assert not [p.name for p in (folder/'local-race').iterdir() if p.name.startswith('.statsdirect-')], sorted(p.name for p in (folder/'local-race').iterdir())
+        print('PASS: Windows 5.4.8 Save As rule (workbooks): a workbook changed while it is saved over is kept, by its contents or, over 8 MB, its size and time; one whose time alone changed is replaced, and one removed meanwhile is added, whether the app sends the version chosen or the engine looks')
+        # Windows 5.4.8 (e96e8ed0): on a shared drive that lets you change files but not who may open them, a workbook save goes on
+        # where nothing needs copying, and a workbook with rules of its own is left as it is with the message to use Save As
+        # (FullEngine/WorkbookIO.cs, RulesSettled). STATSDIRECT_TEST_FIXED_PERMISSIONS refuses every change of a mode or list, as such
+        # a drive would, which this Mac cannot otherwise make.
+        def fixed(payload):
+            engine = subprocess.Popen([sys.argv[1], str(ROOT/'FullEngine/publish/StatsDirectEngine.dylib')], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      text=True, env=dict(os.environ, TZ='Asia/Kolkata', STATSDIRECT_TEST_FIXED_PERMISSIONS='1'))
+            engine.stdin.write(json.dumps(payload) + '\n'); engine.stdin.flush()
+            return finished(engine)
+        def first(path): return float(openpyxl.load_workbook(path).active['A1'].value)
+        share = folder/'fixed-share'; share.mkdir()
+        add_acl(share, 'user:nobody deny read,file_inherit,directory_inherit')
+        reply = fixed({'action': 'save', 'path': str(share/'added.xlsx'), 'sheets': one('1')})
+        assert reply.get('ok') and first(share/'added.xlsx') == 1 and acl(share/'added.xlsx') == [INHERITED_DENY], (reply, acl(share/'added.xlsx'))
+        assert request(action='save', path=str(share/'inherited.xlsx'), sheets=one('1')).get('ok') and acl(share/'inherited.xlsx') == [INHERITED_DENY]
+        reply = fixed({'action': 'save', 'path': str(share/'inherited.xlsx'), 'sheets': one('2')})
+        assert reply.get('ok') and first(share/'inherited.xlsx') == 2 and acl(share/'inherited.xlsx') == [INHERITED_DENY], (reply, acl(share/'inherited.xlsx'))
+        assert request(action='save', path=str(share/'own.xlsx'), sheets=one('1')).get('ok')
+        add_acl(share/'own.xlsx', DENY); before = acl(share/'own.xlsx')
+        reply = fixed({'action': 'save', 'path': str(share/'own.xlsx'), 'sheets': one('2')})
+        assert not reply.get('ok') and "because the drive does not let you give the new version that file's own permissions. The file is unchanged. Use Save As" in reply.get('error', '') \
+            and first(share/'own.xlsx') == 1 and acl(share/'own.xlsx') == before, (reply, acl(share/'own.xlsx'))
+        assert not [p.name for p in share.iterdir() if p.name.startswith('.statsdirect-')], sorted(p.name for p in share.iterdir())
+        print("PASS: Windows 5.4.8 shared drives (workbooks): where the drive does not let you change permissions, a new workbook and one with only its folder's rules are saved with the folder's, and one with rules of its own is left as it is, with the message to use Save As")
+        # The same folder lock in the engine (Codex, 19 December 2026; see Tests/test_data_files.py): held here, by the folder itself
+        # or by the file on this Mac named for a folder that cannot be locked, a workbook save over a file waits and then leaves it.
+        import fcntl
+        def once(payload, **extra):
+            engine = subprocess.Popen([sys.argv[1], str(ROOT/'FullEngine/publish/StatsDirectEngine.dylib')], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      text=True, env=dict(os.environ, TZ='Asia/Kolkata', **extra))
+            engine.stdin.write(json.dumps(payload) + '\n'); engine.stdin.flush()
+            return finished(engine)
+        held_in = folder/'held'; held_in.mkdir()
+        info = os.stat(held_in)
+        lock_file = os.path.join(os.environ.get('TMPDIR') or '/tmp', f'StatsDirect-folder-{info.st_dev}-{info.st_ino}.lock')
+        for kind in ('folder', 'file'):
+            extra = {'STATSDIRECT_TEST_NO_FOLDER_LOCKS': '1'} if kind == 'file' else {}
+            target = held_in/f'{kind}.xlsx'
+            assert request(action='save', path=str(target), sheets=one('1')).get('ok')
+            held = os.open(held_in, os.O_RDONLY) if kind == 'folder' else os.open(lock_file, os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(held, fcntl.LOCK_EX)
+            try:
+                started = time.time()
+                reply = once({'action': 'save', 'path': str(target), 'sheets': one('2')}, **extra)
+                assert not reply.get('ok') and 'Another save in the same folder has not finished, so nothing was replaced.' in reply.get('error', '') \
+                    and first(target) == 1 and time.time() - started >= 4.5, (kind, reply)
+                reply = once({'action': 'save', 'path': str(held_in/f'{kind}-new.xlsx'), 'sheets': one('3')}, **extra)
+                assert reply.get('ok') and first(held_in/f'{kind}-new.xlsx') == 3, (kind, reply)
+            finally:
+                fcntl.flock(held, fcntl.LOCK_UN); os.close(held)
+            reply = once({'action': 'save', 'path': str(target), 'sheets': one('2')}, **extra)
+            assert reply.get('ok') and first(target) == 2, (kind, reply)
+        print("PASS: two workbook saves over one file: the engine holds the same folder lock as the app, or on a drive that cannot lock a folder (SMB) the same file on this Mac, waits for another save and then leaves the workbook as it is; a new name needs no lock")
         words = [{'name': 'Data', 'cells': [{'col': c, 'row': r, 'text': ''.join(random.choices(string.ascii_letters, k=100)), 'kind': 'text'} for r in range(1000) for c in range(5)]}]
         assert request(action='save', path=str(folder/'size-probe.xlsx'), sheets=words).get('ok')
         size = (folder/'size-probe.xlsx').stat().st_size

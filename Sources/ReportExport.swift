@@ -83,15 +83,16 @@ extension Viewer {
         panel.beginSheetModal(for:window) { [picker] response in
             guard response == .OK, let url=panel.url else { return }
             guard url.pathExtension.lowercased() != "rtf" else { self.showError("Legacy RTF reports can only be read. Choose HTML, PDF or Word for the saved copy."); return }
-            self.writeReport(doc,to:url,format:picker.format,replacing:FileReplacement.isTaken(url),completion:completion)
+            self.writeReport(doc,to:url,format:picker.format,chosen:ChosenName(url),completion:completion)
         }
     }
-    func writeReport(_ doc: Document, to url: URL, format: ReportFormat, ownFile: Bool = false, replacing: Bool? = nil, completion: (() -> Void)? = nil) {
-        // The report as Save was chosen: its revision and results (reliability audit D3). Whether a copy may replace a file is settled
-        // then too, as its name is accepted and before the report is captured: a name that was free is only ever added (pull request
-        // 77's second review). Save replaces the report's own file only as the checks below allow. Every copy is written as the data
-        // files are (FileReplacement), keeping a replaced file's access.
-        let revision=doc.reportRevision, entries=doc.reportEntries ?? [], replacing=ownFile || (replacing ?? FileReplacement.isTaken(url))
+    func writeReport(_ doc: Document, to url: URL, format: ReportFormat, ownFile: Bool = false, chosen: ChosenName? = nil, completion: (() -> Void)? = nil) {
+        // The report as Save was chosen: its revision and results (reliability audit D3). What a copy may replace is settled then
+        // too, as its name is accepted and before the report is captured: a name that was free is only ever added (pull request 77's
+        // second review), and a file only while it is the version that was there (Windows 5.4.8). Save replaces the report's own
+        // file only as the checks below allow. Every copy is written as the data files are (FileReplacement), keeping a replaced
+        // file's access.
+        let revision=doc.reportRevision, entries=doc.reportEntries ?? [], chosen=ownFile ? ChosenName.own : (chosen ?? ChosenName(url))
         doc.fileBusy=true; self.status.stringValue="Saving \(format.rawValue.uppercased()) report…"
         Task { @MainActor in
             defer { doc.fileBusy=false }
@@ -106,14 +107,14 @@ extension Viewer {
                     do {
                         state = try await FolderLock.holding(folderOf: url) { () throws -> ReportFileState in
                             let state = self.reportFileState(doc, at: url)
-                            if state == .unchanged { try FileReplacement.write(data, to: url, replacing: true) }
+                            if state == .unchanged { try FileReplacement.write(data, to: url, chosen: .own) }
                             return state
                         }
                     } catch is FolderLock.Unavailable { state = .unlockable }
                     guard state == .unchanged else {
                         self.status.stringValue="Report not saved"; self.reportFileConflict(doc,at:url,state:state,completion:completion); return
                     }
-                } else { try FileReplacement.write(data, to: url, replacing: replacing) }
+                } else { try FileReplacement.write(data, to: url, chosen: chosen) }
                 if format == .html {
                     self.noteRecentDocument(url); self.noteDocumentSaved(doc,at:url)
                     doc.reportSavedRevision=revision; doc.reportFileDigest=Self.reportDigest(data)
@@ -306,7 +307,8 @@ func recordsInserted(_ block: String, _ records: [String: String]) -> String {
 /// An advisory lock on a folder, which every copy of StatsDirect takes before it checks a file there and replaces it: a report saved
 /// over its own file (reliability audit D1) and the Learning record (D4). The folder, unlike the file, is the same before and after
 /// the replacement. It is opened for search alone, so a folder that may be written but not listed is locked too. A folder that cannot
-/// be locked is not written without the lock: Unavailable is thrown instead (Codex's retest).
+/// be locked is not written without the lock: Unavailable is thrown instead (Codex's retest). On a drive that cannot lock a folder,
+/// such as an SMB share, the lock is a file on this Mac named for the folder (FileReplacement.folderLock).
 enum FolderLock {
     struct Unavailable: LocalizedError {
         var errorDescription: String? { "StatsDirect could not lock the folder it saves in, so nothing there was replaced." }
@@ -314,7 +316,7 @@ enum FolderLock {
     /// Tests make every folder unlockable, as on a volume without such locks.
     static var unavailableForTesting = false
     private static func openFolder(_ folder: URL) throws -> Int32 {
-        let descriptor = unavailableForTesting ? -1 : open(folder.path, O_SEARCH | O_CLOEXEC)
+        let descriptor = unavailableForTesting ? -1 : FileReplacement.folderLock(folder)
         guard descriptor >= 0 else { throw Unavailable() }
         return descriptor
     }

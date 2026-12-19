@@ -64,7 +64,7 @@ import CryptoKit
         let folder = folder ?? scriptsFolder
         let url = folder.appendingPathComponent(fileName(name))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try source.write(to: url, atomically: true, encoding: .utf8)
+        try FileReplacement.write(Data(source.utf8), to: url, chosen: ChosenName(url))
         return url
     }
 

@@ -277,7 +277,7 @@ private final class RChartWebView: WKWebView {
             panel.beginSheetModal(for: owner) { [weak self, weak owner] response in
                 guard let self, let owner, !self.closed, self.window === owner, self.saveRequest == request, owner.isVisible,
                       response == .OK, let target = panel.url else { return }
-                do { try data.write(to: target, options: .atomic) }
+                do { try FileReplacement.write(data, to: target, chosen: ChosenName(target)) }
                 catch {
                     let alert = NSAlert(error: error)
                     alert.messageText = "The chart could not be saved."

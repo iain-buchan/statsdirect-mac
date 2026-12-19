@@ -59,6 +59,15 @@ public static partial class RScriptIO {
                 return frame.Values;
             }
             string notebook = StatsDirect.UI.WebReports.ReportNotebook.Write(snapshot.RootElement, title, ReadResolved, version);
+            // A notebook StatsDirect could not open again is not saved (Codex, 19 December 2026): the reader's limit is on distinct
+            // worksheets, not report sections, so the finished notebook is read as StatsDirect opens one before Swift writes it.
+            try { _ = StatsDirect.UI.WebReports.ReportNotebookImport.Read(notebook, title); }
+            catch (InvalidOperationException ex) {
+                const string opening = "Cannot open this StatsDirect notebook: ", advice = ". Re-export it from StatsDirect";
+                int end = ex.Message.IndexOf(advice, StringComparison.Ordinal);
+                string reason = ex.Message.StartsWith(opening, StringComparison.Ordinal) && end > opening.Length ? " (" + ex.Message[opening.Length..end] + ")" : "";
+                throw new InvalidDataException("No notebook was saved, because StatsDirect could not open it again" + reason + ". Try exporting fewer analyses together.", ex);
+            }
             return JsonSerializer.Serialize(new { notebook }, json);
         }
     }

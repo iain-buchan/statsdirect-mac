@@ -11,7 +11,7 @@ extension Viewer {
             panel.nameFieldStringValue = "Agreement plot.svg"
             panel.beginSheetModal(for: self.window) { response in
                 guard response == .OK, let url = panel.url else { return }
-                do { try svg.write(to: url, atomically: true, encoding: .utf8); self.status.stringValue = "Saved vector chart to " + url.lastPathComponent }
+                do { try FileReplacement.write(Data(svg.utf8), to: url, chosen: ChosenName(url)); self.status.stringValue = "Saved vector chart to " + url.lastPathComponent }
                 catch { self.showError(error.localizedDescription) }
             }
         }

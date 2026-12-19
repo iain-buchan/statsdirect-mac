@@ -2,10 +2,11 @@
 
 Run with Python + openpyxl: python3 Tests/test_excel_edges.py <workbook-driver> <node>
 """
-import datetime, getpass, json, os, random, re, string, struct, subprocess, sys, tempfile, time, zipfile
+import datetime, getpass, json, os, random, re, select, string, struct, subprocess, sys, tempfile, time, zipfile
 from pathlib import Path
 import openpyxl
 from openpyxl.utils.datetime import CALENDAR_MAC_1904
+from save_volumes import exclusive_move, small_image
 
 ROOT = Path(__file__).resolve().parents[1]
 # A time zone away from UTC, with no daylight saving, so that a date-time moved by the Mac's own zone would show.
@@ -280,7 +281,8 @@ try:
         finally:
             subprocess.run(['chmod', '-R', '-N', str(folder)], check=False)   # so that the folder can be removed
         print('PASS: reliability audit R5: new, small-patch and streaming workbook saves, and Excel 97-2003 exports of new data or an opened workbook, keep explicit and inherited read denials, add no grant to a file without a list, give a new workbook what its folder passes on, keep the group, and replace nothing (leaving no staged copy) when the group or a deletion denial cannot be honoured or the folder refuses new files')
-        # A USB stick or memory card (exFAT or FAT) has no exclusive move: a new workbook is still saved there, and an existing one
+        # A USB stick or memory card (exFAT or FAT) may have no exclusive move (none on macOS 27; the hosted runner's FAT has one): a
+        # new workbook is still saved there, and an existing one
         # replaced (pull request 77's review: the R5 install refused both there, as the move it used is not supported).
         # Two saves of one new workbook name at once (pull request 77's second review). A second engine, whose save
         # STATSDIRECT_SAVE_PAUSE stops at a point (FullEngine/WorkbookIO.cs, TestPause; the points as in Tests/test_data_files.py),
@@ -295,16 +297,34 @@ try:
             return reply
         def one(value):
             return [{'name': 'Data', 'cells': [{'col': 0, 'row': 0, 'text': value, 'kind': 'number'}]}]
+        def wait_at(engine, pause, point, where):
+            # The save stopped at the point. The driver lives on after it answers, so an answer, not its exit, shows that the
+            # save ended without stopping there; the answer is given in full.
+            for _ in range(3000):
+                if (pause/point).exists(): return
+                if engine.poll() is not None or select.select([engine.stdout], [], [], 0)[0]:
+                    answer = engine.stdout.readline(); engine.stdin.close(); engine.wait(timeout=60)
+                    raise AssertionError((str(where), point, 'the save ended without stopping there', answer, sorted(p.name for p in pause.iterdir())))
+                time.sleep(0.02)
+            engine.kill(); raise AssertionError((str(where), point, 'no stop and no answer after a minute', sorted(p.name for p in pause.iterdir())))
+        def path_taken(where):
+            # A new workbook saved there with every point passed at once: 'placing' is reached either way, 'created' only by an
+            # exclusive create (Tests/save_volumes.py).
+            pause = Path(tempfile.mkdtemp(dir=folder))
+            for point in ('accepted', 'placing', 'created'): (pause/f'{point}.go').touch()
+            reply = finished(paused_engine(pause, {'action': 'save', 'path': str(where/'path.xlsx'), 'sheets': one('5')}))
+            saved = openpyxl.load_workbook(where/'path.xlsx').active['A1'].value if reply.get('ok') else None
+            assert saved is not None and float(saved) == 5, (str(where), reply, saved)
+            (where/'path.xlsx').unlink(); marks = {p.name for p in pause.iterdir()}
+            assert 'placing' in marks, (str(where), sorted(marks))
+            return 'created' in marks
         def races(where, points):
             race = where/'race.xlsx'
             for point in points:
                 pause = Path(tempfile.mkdtemp(dir=folder))
                 for other in {'accepted', 'placing', 'created'} - {point}: (pause/f'{other}.go').touch()
                 first = paused_engine(pause, {'action': 'save', 'path': str(race), 'sheets': one('7')})
-                for _ in range(3000):
-                    if first.poll() is not None or (pause/point).exists(): break
-                    time.sleep(0.02)
-                assert (pause/point).exists(), (where, point, first.poll())
+                wait_at(first, pause, point, where)
                 assert request(action='save', path=str(race), sheets=one('8')).get('ok'), (where, point)
                 (pause/f'{point}.go').touch()
                 reply = finished(first); kept = openpyxl.load_workbook(race).active['A1'].value
@@ -312,16 +332,20 @@ try:
                 assert not reply.get('ok') and expected in reply.get('error', '') and float(kept) == 8, (where, point, reply, kept)
                 assert not [p.name for p in where.iterdir() if p.name.startswith('.statsdirect-')], (where, point, sorted(p.name for p in where.iterdir()))
                 race.unlink()
-        (folder/'local-race').mkdir(); races(folder/'local-race', ('accepted', 'placing'))
+        (folder/'local-race').mkdir()
+        assert exclusive_move(folder/'local-race') and not path_taken(folder/'local-race'), "this Mac's own disk did not move a new workbook into place exclusively"
+        races(folder/'local-race', ('accepted', 'placing'))
         words = [{'name': 'Data', 'cells': [{'col': c, 'row': r, 'text': ''.join(random.choices(string.ascii_letters, k=100)), 'kind': 'text'} for r in range(1000) for c in range(5)]}]
         assert request(action='save', path=str(folder/'size-probe.xlsx'), sheets=words).get('ok')
         size = (folder/'size-probe.xlsx').stat().st_size
+        paths = {}
         for fs in ('ExFAT', 'MS-DOS'):
             image, mount = folder/f'stick-{fs}.dmg', folder/f'stick-{fs}'
             mount.mkdir()
             subprocess.run(['hdiutil', 'create', '-quiet', '-size', '20m', '-fs', fs, '-volname', 'SDSTICK', '-o', str(image)], check=True)
             subprocess.run(['hdiutil', 'attach', '-quiet', '-nobrowse', '-mountpoint', str(mount), str(image)], check=True)
             try:
+                small_image(mount); moves = exclusive_move(mount)
                 target = mount/'stick.xlsx'
                 for value in ('1', '2'):
                     result = request(action='save', path=str(target), sheets=[{'name': 'Data', 'cells': [{'col': 0, 'row': 0, 'text': value, 'kind': 'number'}]}])
@@ -329,20 +353,28 @@ try:
                     saved = openpyxl.load_workbook(target).active['A1'].value
                     assert saved is not None and float(saved) == float(value), (fs, value, saved)
                     assert not [p.name for p in mount.iterdir() if p.name.startswith('.statsdirect-')], (fs, sorted(p.name for p in mount.iterdir()))
-                races(mount, ('accepted', 'placing', 'created'))
-                # A write that fails part-way, here because the drive is full, removes the incomplete workbook the save created
-                # ('created' was reached), and the save fails.
-                pause = Path(tempfile.mkdtemp(dir=folder))
-                for point in ('accepted', 'placing', 'created'): (pause/f'{point}.go').touch()
-                space = os.statvfs(mount); (mount/'filler').write_bytes(bytes(space.f_bavail*space.f_frsize - size - size//2))
-                reply = finished(paused_engine(pause, {'action': 'save', 'path': str(mount/'full.xlsx'), 'sheets': words}))
-                assert not reply.get('ok') and (pause/'created').exists() and not (mount/'full.xlsx').exists(), (fs, reply, sorted(p.name for p in mount.iterdir()))
-                assert not [p.name for p in mount.iterdir() if p.name.startswith('.statsdirect-')], (fs, sorted(p.name for p in mount.iterdir()))
-                (mount/'filler').unlink()
+                # Which way a new workbook is placed there, as the drive itself says (Tests/save_volumes.py): the save must take it.
+                created = path_taken(mount); assert created != moves, (fs, moves, created)
+                paths[fs] = 'exclusive create' if created else 'exclusive move'
+                races(mount, ('accepted', 'placing', 'created') if created else ('accepted', 'placing'))
+                if created:
+                    # A write that fails part-way, here because the drive is full, removes the incomplete workbook the save
+                    # created ('created' was reached), and the save fails.
+                    pause = Path(tempfile.mkdtemp(dir=folder))
+                    for point in ('accepted', 'placing', 'created'): (pause/f'{point}.go').touch()
+                    small_image(mount); space = os.statvfs(mount); (mount/'filler').write_bytes(bytes(space.f_bavail*space.f_frsize - size - size//2))
+                    reply = finished(paused_engine(pause, {'action': 'save', 'path': str(mount/'full.xlsx'), 'sheets': words}))
+                    assert not reply.get('ok') and (pause/'created').exists() and not (mount/'full.xlsx').exists(), (fs, reply, sorted(p.name for p in mount.iterdir()))
+                    assert not [p.name for p in mount.iterdir() if p.name.startswith('.statsdirect-')], (fs, sorted(p.name for p in mount.iterdir()))
+                    (mount/'filler').unlink()
             finally:
                 if subprocess.run(['hdiutil', 'detach', '-quiet', str(mount)]).returncode: subprocess.run(['hdiutil', 'detach', '-force', '-quiet', str(mount)])
+        # The exclusive create is tested on at least one drive: on macOS 27 both need it; on the hosted runner's macOS, exFAT does.
+        assert 'exclusive create' in paths.values(), ('neither drive needed the exclusive create, so it was not tested here', paths)
+        print('Drives here: ' + ', '.join(f'{fs} {how}' for fs, how in paths.items()))
+        print("PASS: pull request 77 checks: each drive is asked whether it moves a file exclusively (Tests/save_volumes.py), and a new workbook takes that way: this Mac's disk moves it exclusively, and the exclusive create, where a drive needs it, is tested on at least one drive")
         print('PASS: pull request 77 review: a new workbook is saved to an exFAT or FAT drive (a USB stick or memory card), and saved over there; no staging folder is left')
-        print('PASS: pull request 77 second review: a workbook name that was free when the save was accepted is only ever added: a workbook saved there meanwhile (after the name was accepted, just before the move, or, on an exFAT or FAT drive, while the new file is written) is kept and the later save refused; a save that fails part-way on such a drive removes the incomplete file it created')
+        print('PASS: pull request 77 second review: a workbook name that was free when the save was accepted is only ever added: a workbook saved there meanwhile (after the name was accepted, just before the move, or, on a drive without an exclusive move, while the new file is written) is kept and the later save refused; a save that fails part-way on such a drive removes the incomplete file it created')
         # 7. A workbook whose later sheet part is missing leaves no snapshot files behind.
         broken = folder/'broken.xlsx'; book = grid(broken, [[1]]); book.create_sheet('Second'); book.save(broken)
         with zipfile.ZipFile(broken) as src, zipfile.ZipFile(folder/'broken2.xlsx', 'w') as dst:

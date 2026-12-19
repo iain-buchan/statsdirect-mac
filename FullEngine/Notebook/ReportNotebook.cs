@@ -18,8 +18,8 @@ namespace StatsDirect.UI.WebReports;
 /// </summary>
 internal static class ReportNotebook
 {
-    private const int MaximumEntries = 1000;
-    private const int MaximumCells = 20000;
+    private const int MaximumEntries = 10000;   // as many sections as a report holds (host.js)
+    private const int MaximumCells = 40000;     // a heading, then each section's report cell and its R cell or note, with room for more notes
     private const int MaximumInputs = 20000;
     private const int MaximumColumns = 20000;
     private const int MaximumCharacters = 90_000_000;

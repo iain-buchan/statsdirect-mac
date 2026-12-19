@@ -262,6 +262,8 @@ import Darwin
         try check(carried && noticeRule, "A failed save's reason did not come in saveFailed's message, or a separate notice was sent: \(failed), \(notices.count) notices")
         print("PASS: Learning host contract 3: a save that keeps another window's record sends saveFailed with its revision, copy true and the reason as its message, and no separate notice")
         let keptOther = try Data(contentsOf:record) == otherData, first = copies()
+        // Read the copy now: this window's later save rewrites it, and the copies are removed before the checks.
+        let firstText = first.first.map(text) ?? ""
         // Later changes in this window replace only its own copy; another portfolio gets a copy of its own.
         mine["reliabilityD4"] = "This window's later change"; try await post(mine, 1_734_567_890_123_003)
         let reused = copies().count == 1 && text(copies()[0]).contains("later change")
@@ -271,7 +273,7 @@ import Darwin
         for copy in copies() { try? FileManager.default.removeItem(at:copy) }
         try before.write(to:record,options:.atomic)
         try check(unchanged, "A save that changes only updatedAt rewrote the Learning record")
-        try check(keptOther && stillOther && first.count == 1 && text(first[0]).contains("This window's change") && reused && separate,
+        try check(keptOther && stillOther && first.count == 1 && firstText.contains("This window's change") && reused && separate,
                   "Another window's Learning record was replaced, or this window's was not saved separately: kept \(keptOther) \(stillOther), copies \(first.count), reused \(reused), separate \(separate)")
         // The page's own saves (host contract 3, learning-v3.0.0). The page's diagnostics callback makes it save its record under its
         // own latest revision. A save that would replace another window's record shows that a separate copy was saved, with the reason
@@ -287,14 +289,14 @@ import Darwin
         let reasonShown = "document.body.innerText.includes('changed in another window') && document.body.innerText.includes('portfolio-conflict-')"
         try otherData.write(to:record,options:.atomic)
         try await pageSave("PAGE_CONFLICT")
-        let pageKept = try Data(contentsOf:record) == otherData, pageCopies = copies()
+        let pageKept = try Data(contentsOf:record) == otherData, pageCopies = copies(), pageCopyText = pageCopies.first.map(text) ?? ""
         let copyStatus = try await saveStatus(), shown = await yes(v,d,reasonShown)
         try before.write(to:record,options:.atomic)
         try await pageSave("PAGE_SAVED")
         let savedStatus = try await saveStatus(), cleared = await yes(v,d,"!(" + reasonShown + ")"), written = text(record).contains("PAGE_SAVED")
         for copy in copies() { try? FileManager.default.removeItem(at:copy) }
         try await pageSave(nil)
-        try check(pageKept && pageCopies.count == 1 && text(pageCopies[0]).contains("PAGE_CONFLICT") && copyStatus == "Saved a separate copy. Export your record before closing." && shown,
+        try check(pageKept && pageCopies.count == 1 && pageCopyText.contains("PAGE_CONFLICT") && copyStatus == "Saved a separate copy. Export your record before closing." && shown,
                   "The page's own save over another window's record did not keep that record, save one copy and show why: kept \(pageKept), copies \(pageCopies.count), status '\(copyStatus)', reason shown \(shown)")
         try check(written && savedStatus == "Saved on this Mac" && cleared,
                   "The page's next successful save was not written, shown as saved on this Mac, or did not clear the reason: written \(written), status '\(savedStatus)', reason cleared \(cleared)")

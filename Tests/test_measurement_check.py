@@ -1,4 +1,4 @@
-"""The local check behind AI Assist's distribution cards (Windows 5.3.24), through the built
+"""The local check behind AI Assist's distribution cards (Windows 5.4.8), through the built
 statsdirect_measurement_check entry (FullEngine/MeasurementChecks.cs) and the line driver.
 
 - Codex's base-R fixtures (Tests/Fixtures/distribution: 26 paired and 5 independent cases), each sent as the pane sends it. The count,
@@ -92,7 +92,7 @@ def independent(first, second, separate):
     sample = lambda values: {'count': len(values), 'values': values if len(values) <= 100 else []}
     return {'design': 'independent', 'culture': 'en-GB', 'separateSamples': separate, 'read': {'samples': [sample(first), sample(second)]}}
 def snapshot(path, differences):
-    """The differences as the grid posts them: a snapshot (FullEngine/WorkbookIO.cs:83-95) of one sheet with one column of numbers."""
+    """The differences as the grid posts them: a snapshot (FullEngine/WorkbookIO.cs:88-98) of one sheet with one column of numbers."""
     pad = lambda data, size: data + b'\0' * (-len(data) % size)
     name, n = b'Differences', len(differences)
     data = pad(struct.pack('<5I', 0x4C4F4353, 1, 1, 0, len(name)) + name, 4) + struct.pack('<5I', 1, 0, n, 0, 0)
@@ -119,7 +119,7 @@ def allowed(reply):
     return {'large', 'non-normal'} if reply['largeSample'] else {'normal', 'non-normal'}
 
 # The card's text rendered from the reply's values, as Windows' AddDetails, NormalityInference and SuggestPairedBranch write it
-# (ScriptAIPane.WorksheetAnalysis.cs:121-204), in the invariant number format.
+# (ScriptAIPane.WorksheetAnalysis.cs:210-297), in the invariant number format.
 def g(x, digits):
     """.NET's G3 and G4 for these values: C's %G, the shorter of fixed and E notation with at least two exponent digits."""
     return '%.*G' % (digits, x)
@@ -127,7 +127,7 @@ def paired_lines(v):
     n, large = v['count'], v['count'] > 100
     line = 'Local check found 1 complete pair' if n == 1 else 'Local check found %d complete pairs' % n
     if v['w'] is not None and v['p'] is not None: line += '. Shapiro–Wilk W = %s, P = %s.' % (g(v['w'], 4), g(v['p'], 4))
-    elif not large:  # PairedDifferenceDiagnostics.ShapiroWilkUnavailable (frmSpreadsheetGear.MeasurementDiagnostics.cs:25-27)
+    elif not large:  # PairedDifferenceDiagnostics.ShapiroWilkUnavailable (frmSpreadsheetGear.MeasurementDiagnostics.cs:27-29)
         line += ('. Shapiro–Wilk could not be calculated for these differences.' if n >= 3 and v['hasVariation']
                  else '. Shapiro–Wilk needs at least three finite differences with some variation.')
     lines, shape = [line], v['shape']
@@ -171,7 +171,7 @@ def recommendation(v):
     if v['p'] < 0.05: return 'non-normal', 'Evidence against a normal distribution of the differences.'
     return 'normal', NORMAL
 def quartile(ordered, fraction):
-    """InterpolatedQuartile (frmSpreadsheetGear.MeasurementDiagnostics.cs:162-173), R's type 6."""
+    """InterpolatedQuartile (frmSpreadsheetGear.MeasurementDiagnostics.cs:219-230), R's type 6."""
     position = min(max(fraction * (len(ordered) + 1) - 1.0, 0.0), len(ordered) - 1)
     lower = int(position); remainder = position - lower
     return ordered[lower] if remainder == 0.0 else ordered[lower] + remainder * (ordered[lower + 1] - ordered[lower])
@@ -338,7 +338,8 @@ members = ('record MeasurementDistributionDiagnostics(', 'record IndependentSamp
            'record IntervalDecision(', 'bool? ShownLargeSample', 'string PairingQuestion', 'string ShapiroWilkUnavailable', 'string NormalityInference(',
            'string Method(string branch)', 'string Advice(string branch)', 'string Conflict(bool large)',
            'void AddDetails(JsonObject card)', 'SuggestPairedBranch(PairedDifferenceDiagnostics pairs)', 'string NormalityText(',
-           'IntervalDecision.SuggestPairedBranch(pairs);', 'if (RunRecord.Missing(difference))')
+           'IntervalDecision.SuggestPairedBranch(pairs);', 'card["recommendation"] = reason;', 'if (RunRecord.Missing(difference))',
+           'min = Math.Min(min, difference);', 'max = Math.Max(max, difference);')
 check(all(member in inside for member in members), 'the records, summaries, row check and card logic the entry runs are all inside copied blocks')
 check((FIXTURES / 'paired-outlier-fence.csv').read_bytes() == (UPSTREAM / 'tests/Learning/paired-outlier-fence.csv').read_bytes(),
       'the oracle\'s fence table is the pinned Windows tests/Learning/paired-outlier-fence.csv')
@@ -356,14 +357,20 @@ MIRRORS = {
                 internal const int LargeSampleThreshold = 100;
             }
             '''),
-        ('CheckSelectedPairedDifferences',
+        ('CheckSelectedPairedDifferences and ReadPairedDifferences',
          'Grid/measurement-columns.mjs measurementColumns (paired: the rows with both values, the first column minus the '
          'second, the overflow refusal) with SELECTION.paired and TOO_LARGE, and FullEngine/MeasurementChecks.cs '
          'MeasurementDiagnostics.CheckPairedDifferences', r'''
             internal PairedDifferenceDiagnostics CheckSelectedPairedDifferences()
             {
+                var (differences, min, max) = ReadPairedDifferences();
+                return SummarizePaired(differences, min, max);
+            }
+
+            private (List<double> Values, double Min, double Max) ReadPairedDifferences()
+            {
                 var differences = new List<double>();
-                double minimum = double.PositiveInfinity, maximum = double.NegativeInfinity;
+                double min = double.PositiveInfinity, max = double.NegativeInfinity;
                 ReadSelectedMeasurementRows("Select two adjacent, visible columns of matched measurements in one worksheet range.", (before, after) =>
                 {
                     if (RunRecord.Missing(before) || RunRecord.Missing(after)) return;
@@ -371,10 +378,50 @@ MIRRORS = {
                     if (RunRecord.Missing(difference))
                         throw new InvalidOperationException("A paired difference is too large to check. Rescale the measurements and try again.");
                     differences.Add(difference);
-                    minimum = Math.Min(minimum, difference);
-                    maximum = Math.Max(maximum, difference);
+                    min = Math.Min(min, difference);
+                    max = Math.Max(max, difference);
                 });
-                return SummarizePaired(differences, minimum, maximum);
+                return (differences, min, max);
+            }
+            '''),
+        ('SelectedPairedDifferencePlot',
+         'Grid/measurement-columns.mjs pairedDifferencePlot, including the 100-pair limit, bins and name disambiguation', r'''
+            internal JsonObject SelectedPairedDifferencePlot()
+            {
+                var (values, min, max) = ReadPairedDifferences();
+                if (values.Count == 0) throw new InvalidOperationException("Select at least one complete pair to plot.");
+                var selection = workbookView.RangeSelection;
+                string Title(int column)
+                {
+                    var selected = new CellColumnSelection(this) { ColumnIndex = column, RowIndex = selection.Row, RowCount = 1 };
+                    string title = selected.ColumnTitle;
+                    return title == ((IGetCells)this).GetColumnTitle(column) ? Utilities.Formatting.ToExcelColumnName(column) : title;
+                }
+                string first = Title(selection.Column), second = Title(selection.Column + 1);
+                if (string.Equals(first, second, StringComparison.OrdinalIgnoreCase))
+                {
+                    first += " (" + Utilities.Formatting.ToExcelColumnName(selection.Column) + ")";
+                    second += " (" + Utilities.Formatting.ToExcelColumnName(selection.Column + 1) + ")";
+                }
+                var plot = new JsonObject {
+                    ["first"] = first, ["second"] = second,
+                    ["count"] = values.Count, ["min"] = min, ["max"] = max
+                };
+                if (values.Count <= MeasurementDistributionDiagnostics.LargeSampleThreshold)
+                    plot["values"] = new JsonArray(values.Select(v => (JsonNode)JsonValue.Create(v)).ToArray());
+                else
+                {
+                    var bins = new int[min == max ? 1 : 16];
+                    double span = max - min;
+                    foreach (double value in values)
+                    {
+                        double fraction = min == max ? 0 : double.IsInfinity(span)
+                            ? (value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5) : (value - min) / span;
+                        bins[Math.Clamp((int)(fraction * bins.Length), 0, bins.Length - 1)]++;
+                    }
+                    plot["bins"] = new JsonArray(bins.Select(n => (JsonNode)JsonValue.Create(n)).ToArray());
+                }
+                return plot;
             }
             '''),
         ('CheckSelectedIndependentSamples',
@@ -514,9 +561,28 @@ MIRRORS = {
                 return this with { Columns = read, SeparateSamples = confirmSeparateSamples || SeparateSamples || read.First.Count != read.Second.Count };
             }
             '''),
+        ('WorksheetAction.DecisionRecord',
+         'Sources/WorksheetAIPane.swift WorksheetAIDistribution.decisionRecord and continueAnalysis (local transcript only)', r'''
+            // Local transcript details are separate from the role/text history sent with a later question.
+            internal JsonObject DecisionRecord()
+            {
+                string selection = Source.WorksheetName + " · " + Source.Selection.Replace("$", "", StringComparison.Ordinal);
+                string reason = Interval?.Advice(IntervalBranch);
+                if (Interval?.Pairs is { } pairs)
+                {
+                    selection += pairs.Count == 1 ? " · 1 complete pair" : $" · {pairs.Count} complete pairs";
+                    var suggestion = IntervalDecision.SuggestPairedBranch(pairs);
+                    if (suggestion.Branch == IntervalBranch || suggestion.Branch == null)
+                        reason = suggestion.Reason + " " + reason;
+                }
+                else if (Interval?.Columns is { } groups)
+                    selection += $" · Group sizes {groups.First.Count} and {groups.Second.Count}";
+                return new JsonObject { ["method"] = Proposal.MethodName, ["selection"] = selection, ["reason"] = reason };
+            }
+            '''),
         ('WorksheetAction.Display up to the feedback',
          'FullEngine/MeasurementChecks.cs IntervalCard.Display (the card without its token, which the pane keeps), and '
-         'Sources/WorksheetAIPane.swift drawDistribution (the feedback) and WorksheetAIClarification', r'''
+         'Sources/WorksheetAIPane.swift WorksheetAIDistribution.canPlot, drawDistribution (plot and feedback) and WorksheetAIClarification', r'''
             internal JsonObject Display()
             {
                 var card = new JsonObject { ["token"] = Token, ["kind"] = Kind };
@@ -535,6 +601,8 @@ MIRRORS = {
                     var (branch, reason) = IntervalDecision.SuggestPairedBranch(pairs);
                     card["suggestedBranch"] = branch;
                     card["recommendation"] = reason;
+                    card["canPlot"] = pairs.Count > 0;
+                    if (Plot != null) card["plot"] = Plot.DeepClone();
                 }
                 if (Feedback != null) card["feedback"] = Feedback;
             '''),
@@ -613,7 +681,7 @@ MIRRORS = {
             '''),
         ('WithCurrentWorksheetSelection',
          'Sources/WorksheetAIPane.swift worksheetStateChanged and issueGuidanceToken (the card refresh: a new token, no '
-         'feedback, an interval card read again)', r'''
+         'feedback or plot, an interval card read again)', r'''
             private static WorksheetAction WithCurrentWorksheetSelection(WorksheetAction action, bool newCard = false)
             {
                 // Guidance is still a question. A specific proposal keeps the cells and version the user saw. The question about a
@@ -626,7 +694,7 @@ MIRRORS = {
 
                 if (!newCard && current == action.Source) return action;
                 // A delayed click belongs to the selection and evidence the user saw.
-                var updated = action with { Source = current, Feedback = null, Token = Guid.NewGuid().ToString("N") };
+                var updated = action with { Source = current, Feedback = null, Plot = null, Token = Guid.NewGuid().ToString("N") };
                 if (action.Interval == null) return updated;
 
                 var interval = new IntervalDecision(action.Interval.Paired);
@@ -669,6 +737,14 @@ MIRRORS = {
                 var interval = new IntervalDecision(choice == "paired");
                 worksheetAction = WithCurrentWorksheetSelection(
                     new WorksheetAction(interval.Kind, action.Source, Interval: interval), newCard: true);
+                break;
+            '''),
+        ('ApplyWorksheetAction paired plot',
+         'Sources/WorksheetAIPane.swift answerCard (plot, including selection validation and token renewal)', r'''
+            case ("paired-interval", "plot") when action.Interval?.Pairs?.Count > 0:
+                grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
+                worksheetAction = action with { Plot = action.Plot == null ? grid.SelectedPairedDifferencePlot() : null,
+                    Token = Guid.NewGuid().ToString("N") };
                 break;
             '''),
         ("ChooseWorksheetAction's check case", 'Sources/WorksheetAIPane.swift answerCard (check) and readCard', r'''
@@ -773,15 +849,15 @@ MIRRORS = {
                     // is retired and is not shown again in this method selection. The question box keeps its draft and
                     // takes the focus. Nothing is sent until the user sends their description, which then goes with the
                     // Help's Statistical Method Selection page. With no account connected the question says that a
-                    // connection is needed to send the reply, and the usual connection dialog opens as well.
+                    // connection is needed to send the reply, and AI Options opens as well.
                     chat.MethodAnswers = answers;
                     chat.AwaitsMethodDetail = false;
                     chat.AwaitsStudyDescription = true;
-                    AddLocalExchange(answer.Answer, service.Tutor.Email == null ? DescribeStudyQuestion + ConnectToSendReply : DescribeStudyQuestion);
+                    AddLocalExchange(answer.Answer, service.Tutor.Connected ? DescribeStudyQuestion : DescribeStudyQuestion + ConnectToSendReply);
                     ClearWorksheetAnalysis();
                     Render();
                     Composer.Focus();
-                    _ = ConnectIfSignedOutAsync();
+                    _ = service.ConnectAsync(view);
                     return;
                 }
                 // "I'm not sure" on the scale card takes the relevant page of the Help's Statistical Method Selection with
@@ -828,7 +904,8 @@ MIRRORS = {
                 JsonObject[] opened = opening == null ? [] :
                 [
                     new() { ["role"] = "user", ["text"] = "Continue to analysis." },
-                    new() { ["role"] = "assistant", ["text"] = action.Proposal.OpenedNotice, ["worksheetReads"] = new JsonArray() }
+                    new() { ["role"] = "assistant", ["text"] = action.Proposal.OpenedNotice, ["worksheetReads"] = new JsonArray(),
+                        ["worksheetDecision"] = action.DecisionRecord() }
                 ];
                 foreach (var message in opened) opening.Messages.Add(message);
                 Render();
@@ -895,7 +972,7 @@ MIRRORS = {
         ("Open's switch to another document", 'Sources/WorksheetAIPane.swift select (another workbook clears the card; the same one keeps it)', r'''
             if (script != document)
             {
-                SaveDraft(); Stop(); ClearWorksheetAnalysis(); status.Text = "";
+                SaveDraft(); Stop(); ClearWorksheetAnalysis(); status.Text = ""; connectionShown = default;
             '''),
         ("Open's refresh of the card", 'Sources/WorksheetAIPane.swift open and refreshWorksheetState', r'''
             RefreshWorksheetContents();
@@ -1040,12 +1117,12 @@ MIRRORS = {
             When using statsdirect_clarify_worksheet_analysis to ask for the measurement scale, include design if the user already stated the comparison is paired or independent. Do not infer a design from the worksheet or ask the user to repeat one they stated. Wait for the scale answer so StatsDirect can continue the guide locally. When an interval or ratio scale is established for a comparison of two groups or two sets of measurements and matching is unclear, use statsdirect_choose_worksheet_t_test without arguments to offer Same people or units and Separate groups. If the user asks which method to choose and the design is clear, as for a comparison of two independent groups or of response of a group under different conditions, set design to independent or paired for the corresponding decision card when size or distribution remains uncertain. Go straight to that card even if the goal, scale and pairing were established in separate turns. The card checks the two selected columns on the user's computer, with a Shapiro–Wilk test of normality for smaller samples, and suggests a branch: offer that check, and do not ask the user whether the data are normally distributed. It does not share workbook data or results. If the user seeks inference about the mean, explain that a rank-based method addresses a different question. The usual signed-rank location interpretation assumes symmetric differences. If the outcome scale or comparison goal is still unclear, follow the clarification instructions.
             '''),
         ("ToolCallAsync's gate, inside the try",
-         "Sources/ChatGPTTutor.swift toolCall (the gate's conditions; in a question-only reply, reject answers its refusals "
+         "Sources/ChatGPTTutor.swift toolCall (including the recipient check; in a question-only reply, reject answers its refusals "
          "through guidanceOnlyText: the reply's text for the worksheet tools, Windows' help text for any other)", r'''
             try
             {
                 string name = args.S("tool"), call = args.S("callId");
-                if (current == null || current.Token.IsCancellationRequested || args.S("threadId") != current.Thread || current.Turn != null && args.S("turnId") != current.Turn || args["namespace"] != null || !current.Tools.Contains(name) || call.Length == 0 || current.Calls.Count >= 16 || !current.Calls.Add(call) || args["arguments"] is not JsonObject arguments)
+                if (current == null || current.RecipientLost || current.Token.IsCancellationRequested || args.S("threadId") != current.Thread || current.Turn != null && args.S("turnId") != current.Turn || args["namespace"] != null || !current.Tools.Contains(name) || call.Length == 0 || current.Calls.Count >= 16 || !current.Calls.Add(call) || args["arguments"] is not JsonObject arguments)
                     throw new InvalidOperationException("This request is not available for this question.");
             '''),
         ("ToolCallAsync's text for a guidance-only error",
@@ -1076,6 +1153,7 @@ MIRRORS = {
         ("updateWorksheetAction's focus inside the old card",
          'Sources/WorksheetAIPane.swift drawDistribution (focus on a card drawn again stays on the card)', r'''
             const transferFocus = worksheetActionElement?.contains(document.activeElement);
+            const focusedChoice = transferFocus ? document.activeElement.dataset.choice : null;
             '''),
         ("the cards' aria labels", 'Sources/WorksheetAIPane.swift WorksheetAIDistribution.accessibilityLabel and renderGuidance', r'''
             section.setAttribute('aria-label', action.kind === 'confirm' ? 'Proposed worksheet method'
@@ -1131,7 +1209,13 @@ MIRRORS = {
                   paragraph('Select one:');
                 }
                 // The user is told to look at plots as well. Without counts there is no result to add to.
-                paragraph(action.plotAdvice || 'Look at plots of the data before you choose.');
+                if (paired && action.canPlot) {
+                  const toggle = button(action.plot ? 'Hide paired differences' : 'Plot paired differences', 'plot');
+                  toggle.setAttribute('aria-expanded', String(!!action.plot));
+                  if (action.plot) section.append(pairedDifferencePlot(action.plot));
+                } else if (!paired || !diagnostics.length) {
+                  paragraph(action.plotAdvice || 'Look at plots of the data before you choose.');
+                }
                 showFeedback();
                 if (action.canCheck) button(paired ? 'Check selected pairs' : 'Check two sample columns', 'check');
                 // The Help's three choices, in its words; only those that fit the counts shown are offered. Without counts all are.
@@ -1160,9 +1244,12 @@ MIRRORS = {
             section.append(actions);
             container.append(section);
             '''),
-        ("updateWorksheetAction's focus on the new card's first button",
+        ("updateWorksheetAction's focus on the same choice when available, else the first",
          'Sources/WorksheetAIPane.swift drawDistribution (focus on a card drawn again stays on the card)', r'''
-            if (transferFocus) actions.querySelector('button')?.focus({ preventScroll: true });
+            if (transferFocus) {
+              const target = [...actions.querySelectorAll('button')].find(option => option.dataset.choice === focusedChoice);
+              (target ?? actions.querySelector('button'))?.focus({ preventScroll: true });
+            }
             '''),
     ),
     'StatsDirectUI/UI/Learning/WorksheetAnalysisProposal.cs': (

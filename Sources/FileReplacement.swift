@@ -411,9 +411,16 @@ enum FileReplacement {
         }
         var info = stat()
         guard stat(folder.path, &info) == 0 else { return -1 }
-        let temporary = ProcessInfo.processInfo.environment["TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "/tmp"
-        return open((temporary as NSString).appendingPathComponent("StatsDirect-folder-\(info.st_dev)-\(info.st_ino).lock"),
-                    O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        // A second launch can have a different TMPDIR. Use one local name per user and folder,
+        // and only lock a private regular file owned by this user, never a link or device.
+        let user = geteuid()
+        let path = "/private/tmp/StatsDirect-folder-\(user)-\(info.st_dev)-\(info.st_ino).lock"
+        let fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
+        guard fd >= 0 else { return -1 }
+        var lock = stat()
+        guard fstat(fd, &lock) == 0, lock.st_uid == user, lock.st_nlink == 1,
+              lock.st_mode & S_IFMT == S_IFREG, lock.st_mode & 0o077 == 0 else { close(fd); return -1 }
+        return fd
     }
     private static func refusal(_ destination: URL) -> NSError {
         NSError(domain: "StatsDirect.FileReplacement", code: 1, userInfo: [NSLocalizedDescriptionKey:

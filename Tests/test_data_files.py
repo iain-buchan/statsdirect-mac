@@ -305,12 +305,12 @@ stopifnot(identical(levels(replaced$levels_na$o),c("mild",NA,"severe")),identica
  # refused with nothing replaced, while a save to a free name goes on; released, the save goes on.
  import fcntl
  held_in=d/'held';held_in.mkdir();(d/'lock.txt').write_text('a,b\nnew,1\n')
- info=os.stat(held_in);lock_file=os.path.join(os.environ.get('TMPDIR') or '/tmp',f'StatsDirect-folder-{info.st_dev}-{info.st_ino}.lock')
+ info=os.stat(held_in);lock_file=f'/private/tmp/StatsDirect-folder-{os.geteuid()}-{info.st_dev}-{info.st_ino}.lock'
  for kind in ('folder','file'):
   env=dict(os.environ,**({'STATSDIRECT_TEST_NO_FOLDER_LOCKS':'1'} if kind=='file' else {}))
   def save(target):return subprocess.run([str(driver),'write-csv',str(d/'lock.txt'),str(target)],capture_output=True,text=True,env=env)
   target=held_in/f'{kind}.csv';target.write_text('old\n')
-  held=os.open(held_in,os.O_RDONLY) if kind=='folder' else os.open(lock_file,os.O_RDWR|os.O_CREAT,0o600)
+  held=os.open(held_in,os.O_RDONLY) if kind=='folder' else os.open(lock_file,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
   fcntl.flock(held,fcntl.LOCK_EX)
   try:
    started=time.time();p=save(target)
@@ -318,6 +318,7 @@ stopifnot(identical(levels(replaced$levels_na$o),c("mild",NA,"severe")),identica
    p=save(held_in/f'{kind}-new.csv');assert p.returncode==0 and (held_in/f'{kind}-new.csv').exists(),(kind,p.stderr)
   finally:fcntl.flock(held,fcntl.LOCK_UN);os.close(held)
   p=save(target);assert p.returncode==0 and target.read_text(encoding='utf-8-sig').startswith('a,b'),(kind,p.stderr)
+ if os.path.exists(lock_file):os.unlink(lock_file)
  print('PASS: two saves over one file: a save holds its folder\'s lock, or on a drive that cannot lock a folder (SMB) a file on this Mac named for it, waits for another save and then leaves the file as it is; a new name needs no lock')
  paths={}
  for fs in ('ExFAT','MS-DOS'):

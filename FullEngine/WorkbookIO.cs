@@ -394,15 +394,28 @@ public static partial class WorkbookIO {
         if (handle == null) {
             var info = new byte[256];
             if (stat(folder, info) != 0) throw LockUnavailable();
-            string temporary = Environment.GetEnvironmentVariable("TMPDIR") is { Length: > 0 } set ? set : "/tmp";
-            string path = Path.Combine(temporary, $"StatsDirect-folder-{BitConverter.ToInt32(info, 0)}-{BitConverter.ToUInt64(info, 8)}.lock");
+            // A second launch can have a different TMPDIR. Use the same per-user name as FileReplacement.folderLock.
+            uint user = geteuid();
+            string path = FormattableString.Invariant($"/private/tmp/StatsDirect-folder-{user}-{BitConverter.ToInt32(info, 0)}-{BitConverter.ToUInt64(info, 8)}.lock");
             // Made here by .NET, which gives it a mode: open with O_CREAT takes its mode as a variadic argument, which a binding
             // cannot pass on Apple silicon. An existing file is kept.
-            try { File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete).Dispose(); }
+            try {
+                using var created = new FileStream(path, new FileStreamOptions {
+                    Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.ReadWrite | FileShare.Delete,
+                    UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+                });
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            int fd = open(path, readWrite | closeOnExec | noFollow);
+            const int nonBlockingOpen = 4;
+            int fd = open(path, readWrite | closeOnExec | noFollow | nonBlockingOpen);
             if (fd < 0) throw LockUnavailable();
             handle = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)fd, ownsHandle: true);
+            // Darwin stat: st_uid 16, st_nlink 6, st_mode 4. Require a private regular file with one link.
+            if (fstat(fd, info) != 0 || BitConverter.ToUInt32(info, 16) != user || BitConverter.ToUInt16(info, 6) != 1
+                || (BitConverter.ToUInt16(info, 4) & 0xF03F) != 0x8000) {
+                handle.Dispose();
+                throw LockUnavailable();
+            }
         }
         var deadline = DateTime.UtcNow.AddSeconds(5);
         while (flock(handle, exclusive | nonBlocking) != 0) {
@@ -417,6 +430,8 @@ public static partial class WorkbookIO {
     static IOException LockUnavailable() => new("StatsDirect could not lock the folder it saves in, so nothing there was replaced.");
     [DllImport("libSystem.B.dylib", SetLastError = true)]
     static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+    [DllImport("libSystem.B.dylib")]
+    static extern uint geteuid();
     [DllImport("libSystem.B.dylib", SetLastError = true)]
     static extern int flock(Microsoft.Win32.SafeHandles.SafeFileHandle fd, int operation);
 

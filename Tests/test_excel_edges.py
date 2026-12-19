@@ -408,12 +408,12 @@ try:
             return finished(engine)
         held_in = folder/'held'; held_in.mkdir()
         info = os.stat(held_in)
-        lock_file = os.path.join(os.environ.get('TMPDIR') or '/tmp', f'StatsDirect-folder-{info.st_dev}-{info.st_ino}.lock')
+        lock_file = f'/private/tmp/StatsDirect-folder-{os.geteuid()}-{info.st_dev}-{info.st_ino}.lock'
         for kind in ('folder', 'file'):
             extra = {'STATSDIRECT_TEST_NO_FOLDER_LOCKS': '1'} if kind == 'file' else {}
             target = held_in/f'{kind}.xlsx'
             assert request(action='save', path=str(target), sheets=one('1')).get('ok')
-            held = os.open(held_in, os.O_RDONLY) if kind == 'folder' else os.open(lock_file, os.O_RDWR | os.O_CREAT, 0o600)
+            held = os.open(held_in, os.O_RDONLY) if kind == 'folder' else os.open(lock_file, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             fcntl.flock(held, fcntl.LOCK_EX)
             try:
                 started = time.time()
@@ -426,6 +426,7 @@ try:
                 fcntl.flock(held, fcntl.LOCK_UN); os.close(held)
             reply = once({'action': 'save', 'path': str(target), 'sheets': one('2')}, **extra)
             assert reply.get('ok') and first(target) == 2, (kind, reply)
+        if os.path.exists(lock_file): os.unlink(lock_file)
         print("PASS: two workbook saves over one file: the engine holds the same folder lock as the app, or on a drive that cannot lock a folder (SMB) the same file on this Mac, waits for another save and then leaves the workbook as it is; a new name needs no lock")
         words = [{'name': 'Data', 'cells': [{'col': c, 'row': r, 'text': ''.join(random.choices(string.ascii_letters, k=100)), 'kind': 'text'} for r in range(1000) for c in range(5)]}]
         assert request(action='save', path=str(folder/'size-probe.xlsx'), sheets=words).get('ok')

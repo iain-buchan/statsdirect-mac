@@ -56,7 +56,10 @@ subprocess.run(['codesign','--force','--sign','-',str(app)],check=True)
 subprocess.run(['codesign','--verify','--deep','--strict',str(app)],check=True)
 subprocess.run(['codesign','--display','--verbose=2',str(app)],check=True)
 print('Testing app resources and engine:',source_app,flush=True)
+# R works in a stand-in for the user's home folder, where StatsDirect's R works, so that the test never writes there.
+r_work=root/'.build'/'R working folder'; r_work.mkdir(parents=True,exist_ok=True)
 try:
-    subprocess.run([str(driver),str(root/'.build/beta-feedback-exports')]+(['--live'] if args.live else [])+(['--groups-only'] if args.groups_only else [])+(['--privacy-only'] if args.privacy_only else [])+(['--excel-only'] if args.excel_only else [])+(['--forms-only'] if args.forms_only else [])+(['--stay-open'] if args.stay_open else []),cwd=root,check=True)
+    subprocess.run([str(driver),str(root/'.build/beta-feedback-exports')]+(['--live'] if args.live else [])+(['--groups-only'] if args.groups_only else [])+(['--privacy-only'] if args.privacy_only else [])+(['--excel-only'] if args.excel_only else [])+(['--forms-only'] if args.forms_only else [])+(['--stay-open'] if args.stay_open else []),cwd=root,check=True,
+                   env={**os.environ,'STATSDIRECT_R_WORKING_FOLDER':os.environ.get('STATSDIRECT_R_WORKING_FOLDER') or str(r_work)})
 finally:
     shutil.rmtree(bundle, ignore_errors=True)   # the copied app and driver are not kept; logs and exports stay in .build

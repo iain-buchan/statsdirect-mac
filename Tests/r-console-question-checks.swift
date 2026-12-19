@@ -19,7 +19,7 @@ extension RConsoleIntegrationTests {
         let doc = viewer.makeRConsole(script: "# Authored source stays separate from question data.\n", saved: true)
         guard let pane = doc.rConsolePane else { throw LegacyReportError("The question fixture did not create an R console") }
         try await makeConsoleVisible(viewer, doc); try await ready(doc)
-        if let directory = pane.session.workingDirectory { directories.append(directory) }
+        if let directory = pane.session.sessionFolder { directories.append(directory) }
         let sessionID = pane.session.sessionId, generation = pane.session.generation
         func questions(_ state: [String: Any]) -> [[String: Any]] {
             (state["transcript"] as? [[String: Any]] ?? []).filter { $0["kind"] as? String == "question" }

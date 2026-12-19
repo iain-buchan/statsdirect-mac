@@ -32,6 +32,6 @@ if [[ ! -x "$WORKER" ]]; then printf 'Missing R worker: %s\n' "$WORKER" >&2; exi
 WORKER="$(cd "$(dirname "$WORKER")" && pwd)/$(basename "$WORKER")"
 /bin/bash Scripts/prepare-r-console-svg.sh
 /usr/bin/swiftc -target arm64-apple-macosx14.0 -module-cache-path "$ROOT/.build/swift-cache" \
-  Sources/RInstallation.swift Sources/RConsoleSession.swift Sources/RExternalSession.swift Tests/r-delivery-driver.swift \
+  Sources/RInstallation.swift Sources/RConsoleSession.swift Sources/RSessionFolders.swift Sources/RExternalSession.swift Tests/r-delivery-driver.swift \
   -o "$TEST_WORK/driver"
 "$TEST_WORK/driver" "$R_SCRIPT" "$TEST_WORK" "$WORKER" "$ROOT/Content/R/console-bootstrap.R"

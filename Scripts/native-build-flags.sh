@@ -23,6 +23,13 @@ STATSDIRECT_NATIVE_FLAGS+=(-mmacosx-version-min=14.0)
 # assertion text), so that neither the app nor its published symbols name the build Mac's folders or account. Debug builds
 # keep full paths for lldb.
 STATSDIRECT_SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# StatsDirect's R works in the user's home folder (RSessionFolders.workingDirectory). A test host's R works in this
+# stand-in in the build area instead, so that no test writes in the home folder. Drivers that check R's folder set their own.
+if [[ -z "${STATSDIRECT_R_WORKING_FOLDER:-}" ]]; then
+  STATSDIRECT_R_WORKING_FOLDER="$STATSDIRECT_SOURCE_ROOT/.build/R working folder"
+  mkdir -p "$STATSDIRECT_R_WORKING_FOLDER"
+fi
+export STATSDIRECT_R_WORKING_FOLDER
 if [[ "$STATSDIRECT_CONFIGURATION" == Release ]]; then
   statsdirect_map_path() {
     STATSDIRECT_SWIFT_FLAGS+=(-file-prefix-map "$1=$2")

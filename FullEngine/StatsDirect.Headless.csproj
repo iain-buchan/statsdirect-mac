@@ -45,8 +45,8 @@
          Download the core assembly, then declare its writer dependencies explicitly. NPOI's source is Apache-2.0; its NuGet binaries
          from 2.8 are under the OSMF EULA, which Iain accepted on 5 December 2026. A downloaded package's build file is not imported,
          so AcceptNPOIOSMFLicense above only records that acceptance. -->
-    <PackageDownload Include="NPOI" Version="[2.8.1]" />
-    <Reference Include="NPOI.Core"><HintPath>$(NuGetPackageRoot)/npoi/2.8.1/lib/net10.0/NPOI.Core.dll</HintPath></Reference>
+    <PackageDownload Include="NPOI" Version="[2.8.2]" />
+    <Reference Include="NPOI.Core"><HintPath>$(NuGetPackageRoot)/npoi/2.8.2/lib/net10.0/NPOI.Core.dll</HintPath></Reference>
     <PackageReference Include="Enums.NET" Version="5.0.0" />
     <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" Version="4.0.1" />
     <PackageReference Include="SharpZipLib" Version="1.4.2" />

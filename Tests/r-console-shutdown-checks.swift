@@ -8,8 +8,9 @@ import Darwin
     let fm = FileManager.default
     let root = workingRoot.appendingPathComponent("Shutdown-checks-" + UUID().uuidString, isDirectory: true)
     try fm.createDirectory(at: root, withIntermediateDirectories: true)
-    let session = RConsoleSession(worker: worker, bootstrap: bootstrap, workingRoot: root, privateLibrary: privateLibrary)
-    defer { session.shutdown() }
+    // R's working directory is this fixture's folder, standing in for the user's home folder.
+    let session = RConsoleSession(worker: worker, bootstrap: bootstrap, workingDirectory: root, privateLibrary: privateLibrary)
+    defer { session.close() }
     var events: [[String: Any]] = [], passed = 0
     session.onEvent = { events.append($0) }
     func check(_ condition: Bool, _ message: String) throws {
@@ -35,7 +36,7 @@ import Darwin
                                             userInfo: [NSLocalizedDescriptionKey: "The shutdown fixture command was rejected."]) }
     }
     func record() throws -> ShutdownWorkerRecord {
-        guard let directory = session.workingDirectory else { throw CocoaError(.fileNoSuchFile) }
+        let directory = session.workingDirectory
         let lines = try String(contentsOf: directory.appendingPathComponent("shutdown-info.txt"), encoding: .utf8).split(separator: "\n").map(String.init)
         guard lines.count == 2, let pid = Int32(lines[0]), pid > 0 else { throw CocoaError(.fileReadCorruptFile) }
         let temporary = URL(fileURLWithPath: lines[1], isDirectory: true).resolvingSymlinksInPath()
@@ -65,7 +66,9 @@ import Darwin
               && idle.temporary.deletingLastPathComponent().lastPathComponent == "Rtmp",
               "each real R worker owns a private temporary root inside its IPC directory")
     try await run("shutdownFinalizer <- new.env(); reg.finalizer(shutdownFinalizer, function(e) { status <- system('printf FINALIZER_RAW_STDOUT; printf FINALIZER_RAW_STDERR >&2'); writeLines(as.character(status), 'shutdown-finalized.txt') }, onexit=TRUE); pdf('shutdown-open.pdf'); plot(1:3)")
-    let chart = try fm.contentsOfDirectory(at: idle.directory, includingPropertiesForKeys: nil).first { $0.lastPathComponent.hasPrefix("console-plot-") && $0.pathExtension == "svg" }
+    // The console's chart files are in its own folder, not in R's working directory.
+    guard let plots = session.plotsFolder else { throw CocoaError(.fileNoSuchFile) }
+    let chart = try fm.contentsOfDirectory(at: plots, includingPropertiesForKeys: nil).first { $0.lastPathComponent.hasPrefix("console-plot-") && $0.pathExtension == "svg" }
     guard let chart else { throw CocoaError(.fileNoSuchFile) }
     let svg = try Data(contentsOf: chart)
     let external = idle.directory.appendingPathComponent("External R-retained", isDirectory: true)
@@ -118,6 +121,15 @@ import Darwin
     try check(fm.fileExists(atPath: crashed.directory.appendingPathComponent("user-file.txt").path)
               && !fm.fileExists(atPath: crashed.temporary.path),
               "unexpected worker failure reaps the worker and cleans internal temporary files without removing session content")
+    // The console's own folder (its chart files) serves each R it starts, and goes only when the console closes.
+    let own = session.sessionFolder
+    try check(own.map { fm.fileExists(atPath: $0.path) } == true && own?.path.hasPrefix(fm.temporaryDirectory.path) == true,
+              "the console's own folder is in the temporary folder and outlives a failed or restarted R")
+    let closedFiles = crashed.directory.appendingPathComponent("user-file.txt")
+    session.close()
+    await RConsoleSession.waitForPendingShutdowns()
+    try check(own.map { !fm.fileExists(atPath: $0.path) } == true && session.sessionFolder == nil && fm.fileExists(atPath: closedFiles.path),
+              "closing the console removes its own folder and keeps the files R wrote in its working directory")
 
     // An app can quit before its asynchronous R-home probe completes. Its
     // retirement must participate in the same application-termination drain.
@@ -125,7 +137,7 @@ import Darwin
     let quotedPID = "'" + probePID.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     try Data(("#!/bin/sh\nprintf '%s\\n' \"$$\" > " + quotedPID + "\nexec /bin/sleep 60\n").utf8).write(to: probeScript)
     try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: probeScript.path)
-    let starting = RConsoleSession(worker: worker, bootstrap: bootstrap, workingRoot: root,
+    let starting = RConsoleSession(worker: worker, bootstrap: bootstrap, workingDirectory: root,
                                    privateLibrary: privateLibrary, rExecutable: { probeScript.path })
     starting.start()
     // The shell creates the file before it writes the number, so wait for the number: a read between the two found the

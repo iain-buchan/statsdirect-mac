@@ -21,6 +21,15 @@ import Darwin
     static let profileName = ".statsdirect-startup.R", recordName = ".statsdirect-launch.json"
 
     @MainActor static func main() async {
+        // R's working directory stands in for the user's home folder, which a test never writes in. The host this driver
+        // starts, and kills, has the same one, which this process removes.
+        let standIn: URL? = getenv("STATSDIRECT_R_WORKING_FOLDER") == nil
+            ? fm.temporaryDirectory.appendingPathComponent("StatsDirect-R-work-" + UUID().uuidString, isDirectory: true) : nil
+        if let standIn {
+            try? fm.createDirectory(at: standIn, withIntermediateDirectories: true)
+            setenv("STATSDIRECT_R_WORKING_FOLDER", standIn.path, 1)
+        }
+        defer { if let standIn { try? fm.removeItem(at: standIn) } }
         do {
             let arguments = CommandLine.arguments
             if arguments.count == 3, arguments[1] == "file-names" {
@@ -45,11 +54,13 @@ import Darwin
             try processIdentity()
             try launchRecords(work: work.appendingPathComponent("launches", isDirectory: true))
             try privateFolders(work: work.appendingPathComponent("private", isDirectory: true))
+            try sessionFolders(work: work.appendingPathComponent("session folders", isDirectory: true))
             try await crashedHost(work: work.appendingPathComponent("crash", isDirectory: true),
                                   worker: URL(fileURLWithPath: arguments[3]), bootstrap: URL(fileURLWithPath: arguments[4]))
             print("PASS: R+ delivery, all checks")
         } catch {
             print("FAIL: \(error)")
+            if let standIn { try? fm.removeItem(at: standIn) }
             exit(1)
         }
     }
@@ -149,6 +160,8 @@ import Darwin
         let root = try folder(work.appendingPathComponent("R Sessions ' \" \\ café \u{202E}x", isDirectory: true))
         let home = try folder(work.appendingPathComponent("home", isDirectory: true))
         let start = try folder(work.appendingPathComponent("start", isDirectory: true))
+        // R's working directory, standing in for the user's home folder, with the same awkward characters.
+        let workplace = try folder(work.appendingPathComponent("R works ' \" \\ café \u{202E}x", isDirectory: true))
         try write(#"""
         cat("USER_PROFILE_RAN\n")
         options(statsdirect.test.profile = "home")
@@ -156,7 +169,8 @@ import Darwin
 
         """#, to: home.appendingPathComponent(".Rprofile"))
         func session(_ name: String = "Sheet1 café Worksheet.R") throws -> RExternalSession {
-            try RExternalSession(data: Data(worksheetScript.utf8), name: name, directory: RExternalScript.launchFolder(in: root))
+            try RExternalSession(data: Data(worksheetScript.utf8), name: name, directory: RExternalScript.launchFolder(in: root),
+                                 workingDirectory: workplace)
         }
 
         // The launch record comes with the files, naming this StatsDirect and no R.app yet, with a digest for each file.
@@ -175,7 +189,7 @@ import Darwin
         // each path in it is written as its UTF-8 bytes, and the id, which needs none, as a plain literal. Neither the bidi
         // control nor the accented letter appears as a character (Foundation may give é decomposed, as e and U+0301).
         try check(String(data: profileData, encoding: .utf8) != nil
-                  && [main.directory.path, main.script.path, main.profile.path, main.record.path].allSatisfy { profileText.contains(rBytes($0)) }
+                  && [main.workingDirectory.path, main.script.path, main.profile.path, main.record.path].allSatisfy { profileText.contains(rBytes($0)) }
                   && record.map { profileText.contains("\"\($0.id)\"") } == true
                   && !profileText.unicodeScalars.contains { $0.value == 0x202E || $0.value == 0xE9 || $0.value == 0x301 }
                   && !profileText.contains("\\u") && !profileText.unicodeScalars.contains { $0.value < 32 && $0.value != 10 } && !profileText.contains("unlink("),
@@ -188,7 +202,7 @@ import Darwin
         let first = try runR(rscript, try checks(work, "main", """
             stopifnot(identical(getOption("statsdirect.test.profile"), "home"), identical(getOption("statsdirect.test.first"), "home"))
             stopifnot(is.na(Sys.getenv("R_PROFILE_USER", unset = NA)), is.na(Sys.getenv("\(RExternalSession.userProfileVariable)", unset = NA)), \(expectedData))
-            stopifnot(identical(normalizePath(getwd()), normalizePath(\(rString(main.directory.path)))))
+            stopifnot(identical(normalizePath(getwd()), normalizePath(\(rString(main.workingDirectory.path)))))
             child <- system2(file.path(R.home("bin"), "Rscript"), shQuote(\(rString(child.path))), stdout = TRUE, stderr = TRUE)
             writeLines(paste("CHILD:", child))
             stopifnot("CHILD_STATE UNSET FALSE TRUE home" %in% child, !any(grepl("StatsDirect", child)))
@@ -200,9 +214,9 @@ import Darwin
         try check(at("USER_PROFILE_RAN") >= 0 && at("USER_PROFILE_RAN") < at("USER_FIRST_RAN") && at("USER_FIRST_RAN") < at("StatsDirect: running Sheet1 café Worksheet.R")
                   && first.count("StatsDirect: running ") == 1 && output.contains("'data.frame':\t2 obs. of  1 variable:"),
                   "the profile, then the user's .First, then the script once, with its str() output", output)
-        try check(!exists(main.script) && !exists(main.profile) && !exists(main.record)
-                  && exists(main.directory.appendingPathComponent("user-output.txt")) && exists(main.directory),
-                  "when R ends, the script copy, \(profileName) and the launch record go; R's working folder and the user's files stay")
+        try check(!exists(main.script) && !exists(main.profile) && !exists(main.record) && !exists(main.directory)
+                  && exists(main.workingDirectory.appendingPathComponent("user-output.txt")),
+                  "when R ends, the script copy, \(profileName), the launch record and then their folder go; the user's file stays in R's working folder, the home folder")
 
         // ./.Rprofile in the folder R starts in is used instead of ~/.Rprofile, as R would.
         let local = try folder(work.appendingPathComponent("start with profile", isDirectory: true))
@@ -239,14 +253,14 @@ import Darwin
             + "worksheet_data <- structure(list(c(\"caf\u{e9}\", \"x\")), names = c(\"Name\"), row.names = c(NA_integer_, -2L), class = \"data.frame\")\n"
             + "utils::str(worksheet_data)\n"
         let cSession = try RExternalSession(data: Data(unicodeScript.utf8), name: "Sheet1 caf\u{e9} Worksheet.R",
-                                            directory: RExternalScript.launchFolder(in: plain), echo: false)
+                                            directory: RExternalScript.launchFolder(in: plain), echo: false, workingDirectory: plain)
         let cProfile = String(decoding: fm.contents(atPath: cSession.profile.path) ?? Data(), as: UTF8.self)
         let cLocale = try runR(rscript, try checks(work, "clocale",
                                                    "stopifnot(identical(charToRaw(worksheet_data$Name[1]), as.raw(c(0x63, 0x61, 0x66, 0xc3, 0xa9))))"),
                                in: empty, home: empty, session: cSession, extra: ["LC_ALL": "C", "LANG": "C"])
         try check(cLocale.status == 0 && cLocale.output.contains("PARENT_CHECKS_PASSED") && !exists(cSession.script),
                   "in the C locale an accented launch folder and a script with curly quotes and accented data still run the import exactly, and the copy goes when R ends", cLocale.output)
-        try check(cProfile.contains("\"" + cSession.script.path + "\"") && cProfile.contains("\"" + cSession.directory.path + "\"") && !cProfile.contains("rawToChar"),
+        try check(cProfile.contains("\"" + cSession.script.path + "\"") && cProfile.contains("\"" + cSession.workingDirectory.path + "\"") && !cProfile.contains("rawToChar"),
                   "a path that needs no escape, an accented one among them, is written as a plain UTF-8 literal", cProfile)
         // In the C locale R cannot translate a \u escape into the native encoding ("unable to translate ... to native
         // encoding"), so a launch folder or a script name holding a character a literal must escape would fail there: here a
@@ -254,15 +268,15 @@ import Darwin
         // Written as raw bytes, R hands them to the file system unchanged, and the import runs and its copies go.
         let awkward = try folder(work.appendingPathComponent("C locale \u{202E}x \" \\ \u{85} caf\u{e9}", isDirectory: true))
         let bidi = try RExternalSession(data: Data(unicodeScript.utf8), name: "Sheet1 \u{202E}x Worksheet.R",
-                                        directory: RExternalScript.launchFolder(in: awkward), echo: false)
+                                        directory: RExternalScript.launchFolder(in: awkward), echo: false, workingDirectory: awkward)
         let bidiProfile = String(decoding: fm.contents(atPath: bidi.profile.path) ?? Data(), as: UTF8.self)
         let bidiRun = try runR(rscript, try checks(work, "clocale-bidi", """
             stopifnot(identical(charToRaw(worksheet_data$Name[1]), as.raw(c(0x63, 0x61, 0x66, 0xc3, 0xa9))))
-            stopifnot(identical(basename(getwd()), "\(bidi.directory.lastPathComponent)"), file.exists(\(rBytes(bidi.script.path))))
+            stopifnot(identical(charToRaw(basename(getwd())), charToRaw(\(rBytes(awkward.lastPathComponent)))), file.exists(\(rBytes(bidi.script.path))))
             """), in: empty, home: empty, session: bidi, extra: ["LC_ALL": "C", "LANG": "C"])
         try check(bidiRun.status == 0 && bidiRun.output.contains("PARENT_CHECKS_PASSED") && bidiRun.output.contains("StatsDirect: running Sheet1 ")
                   && !bidiRun.output.contains("unable to translate") && !exists(bidi.script) && !exists(bidi.profile) && !exists(bidi.record)
-                  && bidiProfile.contains(rBytes(bidi.script.path)) && bidiProfile.contains(rBytes(bidi.directory.path)),
+                  && bidiProfile.contains(rBytes(bidi.script.path)) && bidiProfile.contains(rBytes(bidi.workingDirectory.path)),
                   "in the C locale a launch folder and a script name holding a bidirectional-text control are written as raw bytes, so the import runs in that folder and its copies go when R ends", bidiRun.output)
         // Echoed code is still the script's own text, comments included.
         let echoed = try RExternalSession(data: Data(unicodeScript.utf8), name: "Echoed Worksheet.R",
@@ -345,20 +359,21 @@ import Darwin
         let edited = try session()
         let fifth = try runR(rscript, try checks(work, "edited", "cat(\"# my own edit\\n\", file = \(rString(edited.script.path)), append = TRUE)"),
                              in: start, home: home, session: edited)
-        try check(fifth.status == 0 && text(edited.script) == worksheetScript + "# my own edit\n" && !exists(edited.profile) && !exists(edited.record),
-                  "a script copy saved with changes stays when R ends; \(profileName) and the launch record go", fifth.output)
+        try check(fifth.status == 0 && text(edited.script) == worksheetScript + "# my own edit\n" && !exists(edited.profile) && !exists(edited.record)
+                  && exists(edited.directory),
+                  "a script copy saved with changes stays when R ends, in its folder; \(profileName) and the launch record go", fifth.output)
 
-        // Quitting with the workspace saved keeps it, and the user's files, in R's folder; the copies still go.
+        // Quitting with the workspace saved keeps it, and the user's files, in R's working folder; the copies and their folder go.
         let saving = try session()
         let sixth = try runR(rscript, try checks(work, "saving", "writeLines('kept', 'user-file.txt'); cat('PARENT_CHECKS_PASSED\\n'); q('yes')"),
                              in: start, home: home, session: saving)
-        try check(sixth.status == 0 && sixth.output.contains("PARENT_CHECKS_PASSED") && exists(saving.directory.appendingPathComponent(".RData"))
-                  && exists(saving.directory.appendingPathComponent("user-file.txt")) && !exists(saving.script) && !exists(saving.profile)
-                  && !exists(saving.record),
-                  "q(\"yes\") saves the workspace in R's folder, which stays with the user's files, and the copies still go", sixth.output)
+        try check(sixth.status == 0 && sixth.output.contains("PARENT_CHECKS_PASSED") && exists(saving.workingDirectory.appendingPathComponent(".RData"))
+                  && exists(saving.workingDirectory.appendingPathComponent("user-file.txt")) && !exists(saving.script) && !exists(saving.profile)
+                  && !exists(saving.record) && !exists(saving.directory),
+                  "q(\"yes\") saves the workspace in R's working folder, with the user's files, and the copies and their folder still go", sixth.output)
 
         // recordLaunch adds R.app's process; it never brings back a record R has already removed. discard removes all
-        // three files when R.app did not start, and keeps the folder.
+        // three files when R.app did not start, then the folder.
         let recorded = try session()
         let me = RProcessIdentity.current!
         let before = RExternalLaunchRecord.read(recorded.record)
@@ -369,8 +384,8 @@ import Darwin
         try fm.removeItem(at: recorded.record); recorded.recordLaunch(me)
         try check(!exists(recorded.record), "a launch record that R removed is not written again")
         recorded.discard()
-        try check(!exists(recorded.script) && !exists(recorded.profile) && exists(recorded.directory),
-                  "a launch whose R.app did not start leaves no files, and its folder")
+        try check(!exists(recorded.script) && !exists(recorded.profile) && !exists(recorded.directory),
+                  "a launch whose R.app did not start leaves no files, nor its folder")
     }
 
     // MARK: 6.1, the user's own R_PROFILE_USER
@@ -546,9 +561,9 @@ import Darwin
             let launch = try RExternalSession(data: Data(worksheetScript.utf8), name: name, directory: RExternalScript.launchFolder(in: root), echo: false)
             let users = launch.directory.appendingPathComponent(other)
             try write("# the user's own\n", to: users)
-            // R works in the launch folder: there the copy's name, read as a pattern, matches the user's file.
+            // The copy's path, read as a pattern, matches the user's file beside it.
             let run = try runR(rscript, try checks(work, "pattern \(index)", """
-                stopifnot(\(expectedData), \(rString(other)) %in% Sys.glob(\(rString(name))))
+                stopifnot(\(expectedData), \(rString(users.path)) %in% Sys.glob(\(rString(launch.script.path))))
                 """), in: home, home: home, session: launch)
             try check(run.status == 0 && run.output.contains("PARENT_CHECKS_PASSED") && !exists(launch.script) && !exists(launch.profile)
                       && !exists(launch.record) && text(users) == "# the user's own\n",
@@ -560,7 +575,7 @@ import Darwin
         // start-up file itself once the user has replaced it. Only what StatsDirect wrote, unchanged, goes.
         let launch = try RExternalSession(data: Data(worksheetScript.utf8), name: "Sheet1 Worksheet.R", directory: RExternalScript.launchFolder(in: root), echo: false)
         let run = try runR(rscript, try checks(work, "own files", """
-            writeLines("# my own set-up", "startup.R")
+            writeLines("# my own set-up", \(rString(launch.directory.appendingPathComponent("startup.R").path)))
             writeLines("# my own, in StatsDirect's place", \(rString(launch.profile.path)))
             stopifnot(\(expectedData))
             """), in: home, home: home, session: launch)
@@ -1157,6 +1172,101 @@ import Darwin
         try check(paths(removedOnceAllowed) == paths([aclDenied.script, aclDenied.record])
                   && !exists(aclDenied.script) && !exists(aclDenied.record),
                   "after access is restored, the unchanged script and its launch record go")
+
+        // A launch folder its clean-up leaves empty goes too, and an empty folder without a record once it is ten minutes old,
+        // too old to be one a launch is still filling. A young one, and any folder holding the user's file, stay.
+        let emptied = try RExternalSession(data: Data("x <- 1\n".utf8), name: "Sheet1 Worksheet.R", directory: RExternalScript.launchFolder(in: root))
+        var emptiedRecord = RExternalLaunchRecord.read(emptied.record)!
+        emptiedRecord.app = ended; emptiedRecord.host = nil
+        try emptiedRecord.write(to: emptied.record)
+        let oldEmpty = try folder(RExternalScript.launchFolder(in: root)), youngEmpty = try folder(RExternalScript.launchFolder(in: root))
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: oldEmpty.path)
+        let removedFolders = RExternalScript.removeLeftovers(in: [root], rAppRunning: { false })
+        try check(paths(removedFolders) == paths([emptied.script, emptied.profile, emptied.record, emptied.directory, oldEmpty])
+                  && exists(youngEmpty) && exists(unknown.appendingPathComponent("startup.R")) && exists(changed.script)
+                  && exists(endedApp.directory.appendingPathComponent("user.csv")),
+                  "a launch folder its clean-up empties goes, and an empty unrecorded one ten minutes old; a young one, and any holding the user's file, stay",
+                  removedFolders.map(\.path).joined(separator: "\n"))
+    }
+
+    // MARK: R session folders (Iain's ruling of 19 December 2026: R session data is temporary)
+
+    static func sessionFolders(work: URL) throws {
+        let temporary = try folder(work.appendingPathComponent("T", isDirectory: true))
+        let ended = try endedProcess(), me = RProcessIdentity.current!
+        let other = try spawnSleep()
+        defer { stop(other) }
+        guard let otherHost = RProcessIdentity.of(other.processIdentifier) else { throw Failure(description: "no identity for a child process") }
+        func owner(_ folder: URL) -> RConsolePrivateFolderRecord? {
+            (try? Data(contentsOf: folder.appendingPathComponent(RSessionFolders.recordName)))
+                .flatMap { try? JSONDecoder().decode(RConsolePrivateFolderRecord.self, from: $0) }
+        }
+        func made(_ host: RProcessIdentity?, _ prefix: String = RSessionFolders.sessionPrefix) throws -> URL {
+            let made = try RSessionFolders.make(prefix, in: temporary)
+            try JSONEncoder().encode(RConsolePrivateFolderRecord(host: host, worker: nil)).write(to: made.appendingPathComponent(RSessionFolders.recordName))
+            let inner = try folder(made.appendingPathComponent("R-" + UUID().uuidString, isDirectory: true))
+            try Data("chart".utf8).write(to: inner.appendingPathComponent("plots-0001-001.pdf"))
+            return made
+        }
+        let mine = try RSessionFolders.make(RSessionFolders.sessionPrefix, in: temporary)
+        var info = stat()
+        try check(owner(mine)?.host == me && owner(mine)?.worker == nil && lstat(mine.path, &info) == 0 && info.st_mode & 0o777 == 0o700
+                  && mine.lastPathComponent.hasPrefix(RSessionFolders.sessionPrefix),
+                  "a window's own R folder is private, in the temporary folder, and names this StatsDirect")
+        let endedFolder = try made(ended), otherFolder = try made(otherHost), endedData = try made(ended, RSessionFolders.dataPrefix)
+        let youngBare = try folder(temporary.appendingPathComponent(RSessionFolders.sessionPrefix + UUID().uuidString, isDirectory: true))
+        let oldBare = try folder(temporary.appendingPathComponent(RSessionFolders.sessionPrefix + UUID().uuidString, isDirectory: true))
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -7200)], ofItemAtPath: oldBare.path)
+        let misnamed = try folder(temporary.appendingPathComponent(RSessionFolders.sessionPrefix + "notes", isDirectory: true))
+        let link = temporary.appendingPathComponent(RSessionFolders.sessionPrefix + UUID().uuidString)
+        try fm.createSymbolicLink(at: link, withDestinationURL: otherFolder)
+        try check(RSessionFolders.removeLeftovers(RSessionFolders.sessionPrefix, in: temporary, owner: getuid() + 1).isEmpty,
+                  "only this user's R folders are looked at")
+        let atStart = RSessionFolders.removeLeftovers(RSessionFolders.sessionPrefix, in: temporary)
+        try check(paths(atStart) == paths([endedFolder, oldBare]) && exists(mine) && exists(otherFolder) && exists(youngBare) && exists(misnamed)
+                  && exists(link) && exists(endedData),
+                  "at start, the R folders of a StatsDirect that has ended go, whole, with an unrecorded one an hour old; a running StatsDirect's, a young unrecorded one, other names and links stay",
+                  atStart.map(\.path).joined(separator: "\n"))
+        try check(paths(RSessionFolders.removeLeftovers(RSessionFolders.dataPrefix, in: temporary)) == paths([endedData]),
+                  "an exchange folder for R data files left by a StatsDirect that has ended goes too")
+        let atQuit = RSessionFolders.removeLeftovers(RSessionFolders.sessionPrefix, in: temporary, this: me)
+        try check(paths(atQuit) == paths([mine]) && exists(otherFolder),
+                  "at quit, this StatsDirect's own R folders go; another running StatsDirect's stay")
+        stop(other)
+        try check(paths(RSessionFolders.removeLeftovers(RSessionFolders.sessionPrefix, in: temporary)) == paths([otherFolder]) && exists(link),
+                  "once that StatsDirect has gone, its R folders go too; a link with such a name is never followed")
+
+        // An earlier version's R Sessions folders lose only what StatsDirect wrote there, then any folder left empty.
+        let consoleRoot = try folder(work.appendingPathComponent("Console R Sessions", isDirectory: true))
+        let paneRoot = try folder(work.appendingPathComponent("Viewer R Sessions", isDirectory: true))
+        func filled(_ root: URL, _ name: String, _ files: [String]) throws -> URL {
+            let made = try folder(root.appendingPathComponent(name, isDirectory: true))
+            for file in files { try Data(file.utf8).write(to: made.appendingPathComponent(file)) }
+            return made
+        }
+        let run = "run-" + UUID().uuidString + ".R"
+        let consoleOld = try filled(consoleRoot, "Session-" + UUID().uuidString, ["console-plot-000001.svg", ".console-device-000001.pdf", ".DS_Store"])
+        let consoleUser = try filled(consoleRoot, "Session-" + UUID().uuidString, ["console-plot-000002.svg", "results.csv", "plots-0001-001.pdf"])
+        let paneOld = try filled(paneRoot, UUID().uuidString, ["plots-0001-001.pdf", "plots-0002-001-001.pdf", run])
+        let paneUser = try filled(paneRoot, UUID().uuidString, ["plots-0001-001.pdf", "plots-final.pdf", "analysis.R", "console-plot-000001.svg",
+                                                                 "run-" + UUID().uuidString.lowercased() + ".R"])
+        let notes = try filled(paneRoot, "Notes", ["plots-0001-001.pdf"])
+        let lowercase = try filled(paneRoot, UUID().uuidString.lowercased(), ["plots-0001-001.pdf"])
+        let launch = try folder(RExternalScript.launchFolder(in: consoleRoot))
+        try check(RSessionFolders.removeLegacySessionFiles(in: [consoleRoot, paneRoot], othersRunning: { true }).isEmpty
+                  && exists(consoleOld.appendingPathComponent("console-plot-000001.svg")) && exists(paneOld.appendingPathComponent(run)),
+                  "nothing an earlier version left goes while another StatsDirect or an R console runs")
+        let legacy = RSessionFolders.removeLegacySessionFiles(in: [consoleRoot, paneRoot, consoleRoot], othersRunning: { false })
+        try check(!exists(consoleOld) && !exists(paneOld) && paths(legacy).count == legacy.count
+                  && exists(consoleUser.appendingPathComponent("results.csv")) && exists(consoleUser.appendingPathComponent("plots-0001-001.pdf"))
+                  && !exists(consoleUser.appendingPathComponent("console-plot-000002.svg"))
+                  && !exists(paneUser.appendingPathComponent("plots-0001-001.pdf")) && exists(paneUser.appendingPathComponent("plots-final.pdf"))
+                  && exists(paneUser.appendingPathComponent("analysis.R")) && exists(paneUser.appendingPathComponent("console-plot-000001.svg"))
+                  && (try fm.contentsOfDirectory(atPath: paneUser.path)).count == 4
+                  && exists(notes.appendingPathComponent("plots-0001-001.pdf")) && exists(lowercase.appendingPathComponent("plots-0001-001.pdf"))
+                  && exists(launch),
+                  "an earlier version's session folders lose StatsDirect's own charts and run scripts, then go if empty; the user's files, other names and launch folders stay",
+                  legacy.map(\.path).joined(separator: "\n"))
     }
 
     // MARK: Console private folders (6.2, at start)
@@ -1229,7 +1339,7 @@ import Darwin
 
     /// The killed host: a real console session that has run a command with data, then waits to be killed.
     @MainActor static func host(worker: URL, bootstrap: URL, sessions: URL, temporary: URL, info: URL) async throws {
-        let session = RConsoleSession(worker: worker, bootstrap: bootstrap, workingRoot: sessions, temporaryRoot: temporary)
+        let session = RConsoleSession(worker: worker, bootstrap: bootstrap, workingDirectory: sessions, temporaryRoot: temporary)
         var notices: [String] = []
         session.onEvent = { event in if event["type"] as? String == "notice", let text = event["text"] as? String { notices.append(text) } }
         func wait(_ what: String, _ condition: () -> Bool) async throws {
@@ -1247,10 +1357,11 @@ import Darwin
         guard session.submit(source: "secret <- 'worksheet data 12345'; writeLines(c(Sys.getpid(), tempdir()), 'host-info.txt')") else {
             throw Failure(description: "the host's command was refused")
         }
-        let written = session.workingDirectory!.appendingPathComponent("host-info.txt")
+        let written = session.workingDirectory.appendingPathComponent("host-info.txt")
         try await wait("its command") { session.state == "ready" && exists(written) }
         let lines = try String(contentsOf: written, encoding: .utf8).split(separator: "\n").map(String.init)
-        try JSONSerialization.data(withJSONObject: ["pid": Int(lines[0]) ?? 0, "temporary": lines[1], "directory": session.workingDirectory!.path])
+        try JSONSerialization.data(withJSONObject: ["pid": Int(lines[0]) ?? 0, "temporary": lines[1], "directory": session.workingDirectory.path,
+                                                    "session": session.sessionFolder?.path ?? ""])
             .write(to: info, options: .atomic)
         while true { try await Task.sleep(nanoseconds: 1_000_000_000) }
     }
@@ -1284,6 +1395,7 @@ import Darwin
         }
         let details = try JSONSerialization.jsonObject(with: Data(contentsOf: info)) as! [String: Any]
         let pid = Int32(details["pid"] as! Int), directory = URL(fileURLWithPath: details["directory"] as! String)
+        let own = URL(fileURLWithPath: details["session"] as! String, isDirectory: true)
         let ipc = URL(fileURLWithPath: details["temporary"] as! String).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
         let record = try? JSONDecoder().decode(RConsolePrivateFolderRecord.self,
                                                from: Data(contentsOf: ipc.appendingPathComponent(RConsoleSession.processRecordName)))
@@ -1296,6 +1408,9 @@ import Darwin
         try check(events().contains("worksheet data 12345"), "the private event log holds the command's data, which is why a leftover matters")
         try check(RConsoleSession.removeLeftoverPrivateFolders(in: temporary).isEmpty && exists(ipc),
                   "start-up keeps the private folder of a StatsDirect and worker that are still running")
+        try check(own.lastPathComponent.hasPrefix(RSessionFolders.sessionPrefix) && exists(own)
+                  && RSessionFolders.removeLeftovers(RSessionFolders.sessionPrefix, in: temporary).isEmpty && exists(own),
+                  "start-up keeps the console's own folder while its StatsDirect runs", own.path)
 
         kill(host.processIdentifier, SIGKILL); host.waitUntilExit()
         let gone = Date().addingTimeInterval(20)
@@ -1305,6 +1420,9 @@ import Darwin
         let removed = RConsoleSession.removeLeftoverPrivateFolders(in: temporary)
         try check(removed.map(\.lastPathComponent) == [ipc.lastPathComponent] && !exists(ipc)
                   && exists(directory.appendingPathComponent("host-info.txt")),
-                  "the next start removes that private folder, and leaves the session's own folder and files")
+                  "the next start removes that private folder, and leaves the files R wrote in its working folder")
+        let removedOwn = RSessionFolders.removeLeftovers(RSessionFolders.sessionPrefix, in: temporary)
+        try check(removedOwn.map(\.lastPathComponent) == [own.lastPathComponent] && !exists(own) && exists(directory.appendingPathComponent("host-info.txt")),
+                  "the next start removes the killed StatsDirect's console folder, with its charts, and keeps the files R wrote")
     }
 }

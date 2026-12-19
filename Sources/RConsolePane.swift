@@ -23,6 +23,12 @@ enum InteractiveRConsole {
     static var privateLibrary: URL { supportFolder.appendingPathComponent("R Library", isDirectory: true) }
 }
 
+extension RExternalScript {
+    /// Where each R.app or RStudio launch gets its "External R-<UUID>" folder, for StatsDirect's copy of the script and its
+    /// start-up file, which go when that R has finished with them. R itself works in the user's home folder.
+    static var launchRoot: URL { InteractiveRConsole.supportFolder.appendingPathComponent("R Sessions", isDirectory: true) }
+}
+
 /// A presentation layer only: R executes in its own worker, never in WebKit.
 @MainActor final class RConsolePane: NSObject, WKScriptMessageHandler {
     private weak var viewer: Viewer?
@@ -75,7 +81,6 @@ enum InteractiveRConsole {
         savedSource = saved ? script : ""; self.autoRun = autoRun; scriptName = document.title
         session = RConsoleSession(worker: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/RConsoleWorker"),
                                   bootstrap: viewer.root.appendingPathComponent("R/console-bootstrap.R"),
-                                  workingRoot: InteractiveRConsole.supportFolder.appendingPathComponent("R Sessions"),
                                   privateLibrary: InteractiveRConsole.privateLibrary)
         super.init()
         session.onEvent = { [weak self] event in self?.receive(event) }
@@ -113,7 +118,7 @@ enum InteractiveRConsole {
     func shutdown() {
         closed = true
         if let setupRequest { RConsoleSetup.shared.cancel(setupRequest); self.setupRequest = nil }
-        session.onEvent = nil; session.shutdown()
+        session.onEvent = nil; session.close()
         let windows = Array(pdfWindows.values); pdfWindows.removeAll()
         for window in windows { window.onClose = nil; window.close() }
         let vectorWindows = Array(svgWindows.values); svgWindows.removeAll()
@@ -523,7 +528,7 @@ enum InteractiveRConsole {
         func noteOmission() {
             if let commandID { reportRuns[commandID]?.outputOmitted = true }
         }
-        guard let path = event["path"] as? String, let directory = session.workingDirectory else { noteOmission(); return }
+        guard let path = event["path"] as? String, let directory = session.plotsFolder else { noteOmission(); return }
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
         guard url.path.hasPrefix(directory.resolvingSymlinksInPath().path + "/"),
               let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size < 64 * 1024 * 1024 else { noteOmission(); return }
@@ -590,12 +595,11 @@ enum InteractiveRConsole {
 extension Viewer {
     @discardableResult func openConsoleInExternalR(_ doc: Document) -> URL? {
         guard documents.contains(where: { $0 === doc }), let pane = doc.rConsolePane else { return nil }
-        let folder = pane.session.workingDirectory ?? InteractiveRConsole.supportFolder.appendingPathComponent("R Sessions")
-        return openScriptInExternalR(pane.sourceText, name: pane.scriptName, workingDirectory: folder, document: doc)
+        return openScriptInExternalR(pane.sourceText, name: pane.scriptName, launchRoot: RExternalScript.launchRoot, document: doc)
     }
     /// R+ and the console's Open in R (rule 6.2): RStudio gets one new file in R Scripts, R.app runs a copy that goes
     /// when R ends, and with neither the script is saved in R Scripts. Returns the script file written now, if any.
-    @discardableResult func openScriptInExternalR(_ source: String, name: String, workingDirectory: URL,
+    @discardableResult func openScriptInExternalR(_ source: String, name: String, launchRoot: URL,
                                                    document: Document, echo: Bool = true) -> URL? {
         let save: (Viewer, String) -> URL? = { viewer, note in
             do {
@@ -606,7 +610,7 @@ extension Viewer {
         guard RExternalScript.opensExternally else { return save(self, "") }
         let open: () -> URL? = { [weak self, weak document] in
             guard let self, let document, self.documents.contains(where: { $0 === document }) else { return nil }
-            return RExternalScript.open(source, name: name, workingDirectory: workingDirectory, echo: echo) { [weak self, weak document] text in
+            return RExternalScript.open(source, name: name, launchRoot: launchRoot, echo: echo) { [weak self, weak document] text in
                 guard let self, let document, self.documents.contains(where: { $0 === document }) else { return }
                 self.status.stringValue = text
             }

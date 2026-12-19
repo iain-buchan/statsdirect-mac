@@ -95,7 +95,14 @@ final class RPane: NSObject, NSTextViewDelegate {
     private var process: Process?
     private var input: Pipe?
     private var output: Pipe?
-    private var directory: URL?
+    /// R's working directory: the user's home folder, where a file a script writes without naming a folder stays.
+    private let workingDirectory = RSessionFolders.workingDirectory
+    /// This window's own files (the charts R draws without a file name, and the script each run reads): a private folder
+    /// that goes when the window closes (RSessionFolders).
+    private var sessionFolder: URL?
+    /// The files of the R started last, in a folder of their own in sessionFolder: each R numbers its charts from one, so
+    /// an R that is stopping can never write over its successor's.
+    private(set) var runFolder: URL?
     private var pending = Data()
     private var generation = UUID()
     private var plotCopyRequest = UUID()
@@ -133,7 +140,6 @@ final class RPane: NSObject, NSTextViewDelegate {
     }
     private var plotsBefore: [URL: PlotStamp] = [:]
     private var filesBefore: [URL: PlotStamp] = [:]
-    var outputFolder: URL? { directory }
     var hasUnsavedChanges: Bool { editor.string != savedScript }
     var isRunning: Bool { busy }
 
@@ -318,14 +324,20 @@ final class RPane: NSObject, NSTextViewDelegate {
         view.needsLayout = true
         let token = UUID(); generation = token; marker = "STATSDIRECT_R_DONE_" + token.uuidString
         do {
-            let folder = try workingDirectory(fresh: true)
+            let folder = try runFolderURL(fresh: true)
             let script = resources.appendingPathComponent("R/session.R")
             guard FileManager.default.isReadableFile(atPath: script.path) else { throw CocoaError(.fileReadNoSuchFile) }
             let child = Process(), incoming = Pipe(), outgoing = Pipe()
             child.executableURL = URL(fileURLWithPath: executable); child.arguments = ["--vanilla", script.path, marker]
             if allowReportOutput { child.arguments?.append("results-only") }
             if prepareAIScriptPackages { child.arguments?.append("prepare-ai-packages") }
-            child.currentDirectoryURL = folder
+            child.currentDirectoryURL = workingDirectory
+            var environment = ProcessInfo.processInfo.environment
+            environment["STATSDIRECT_R_PLOTS"] = folder.path
+            // R's own temporary folder goes in the window's folder too, so that it goes with the window even when this R
+            // is stopped before it can remove it.
+            environment["TMPDIR"] = folder.deletingLastPathComponent().path
+            child.environment = environment
             child.standardInput = incoming; child.standardOutput = outgoing; child.standardError = outgoing
             outgoing.fileHandleForReading.readabilityHandler = { [weak self] handle in
                 let data = handle.availableData
@@ -342,10 +354,10 @@ final class RPane: NSObject, NSTextViewDelegate {
                     if !self.pending.isEmpty { self.append(String(decoding: self.pending, as: UTF8.self)); self.pending.removeAll() }
                     self.showNewPlots(); self.listWrittenFiles()
                 }
-                // Retain files the user's R scripts create in the session working directory.
+                // Files the user's R scripts write in the working directory are theirs, and stay.
             }
             try child.run()
-            process = child; input = incoming; output = outgoing; directory = folder
+            process = child; input = incoming; output = outgoing
             stopButton.isEnabled = true; folderButton.isEnabled = true; state.stringValue = "Ready · \(executable)"
         } catch {
             state.stringValue = "Could not start R: \(error.localizedDescription)"
@@ -398,13 +410,20 @@ final class RPane: NSObject, NSTextViewDelegate {
         console.layoutManager?.invalidateLayout(forCharacterRange: NSRange(location: 0, length: storage.length), actualCharacterRange: nil)
         console.needsDisplay = true
     }
-    // Every file in the session folder with its stamp; the scripts the pane writes for each run are not the user's files.
+    // Every file in this window's own folder and at the top of R's working directory, with its stamp: what a run wrote is
+    // what changed. The script the pane writes for each run is not the user's file. Of the working directory, the user's
+    // home folder, only the top is looked at, never the folders in it.
     private func sessionFiles() -> [URL: PlotStamp] {
-        guard let directory, let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey], options: [.skipsHiddenFiles]) else { return [:] }
+        guard let runFolder else { return [:] }
+        let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
+        var urls: [URL] = []
+        if let files = FileManager.default.enumerator(at: runFolder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) {
+            for case let url as URL in files where !(url.lastPathComponent.hasPrefix("run-") && url.pathExtension == "R") { urls.append(url) }
+        }
+        urls += (try? FileManager.default.contentsOfDirectory(at: workingDirectory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
         var result: [URL: PlotStamp] = [:]
-        for case let url as URL in files {
-            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]), values.isRegularFile == true,
-                  !(url.lastPathComponent.hasPrefix("run-") && url.pathExtension == "R") else { continue }
+        for url in urls {
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
             result[url] = PlotStamp(modified: values.contentModificationDate ?? .distantPast, size: values.fileSize ?? 0)
         }
         return result
@@ -424,10 +443,7 @@ final class RPane: NSObject, NSTextViewDelegate {
         for url in written { storage.append(NSAttributedString(string: url.lastPathComponent + "\n", attributes: [.link: url, .font: NSFont.systemFont(ofSize: 12)])) }
         console.scrollToEndOfDocument(nil)
     }
-    @objc private func openOutputFolder() {
-        guard let directory else { return }
-        NSWorkspace.shared.open(directory)
-    }
+    @objc private func openOutputFolder() { NSWorkspace.shared.open(workingDirectory) }
     private func showNewPlots() {
         let files = plotFiles()
         let changed = files.keys.filter { files[$0] != plotsBefore[$0] }.sorted {
@@ -576,10 +592,10 @@ final class RPane: NSObject, NSTextViewDelegate {
         if busy { shutdown(); append("\nRun stopped; the edited script runs in a fresh R session.\n") }
         if executable() == nil { requestInstallation(run: true); return }
         if process == nil { startSession() }
-        guard let process, process.isRunning, let input, let directory else { return }
+        guard let process, process.isRunning, let input, let folder = runFolder else { return }
         do {
             filesBefore = sessionFiles(); plotsBefore = plotFiles()
-            let script = directory.appendingPathComponent("run-" + UUID().uuidString + ".R")
+            let script = folder.appendingPathComponent("run-" + UUID().uuidString + ".R")
             try editor.string.write(to: script, atomically: true, encoding: .utf8)
             busy = true; state.stringValue = "Running R script… Run script again stops this run and runs the edited script"; append("\n── Run script ──\n")
             try input.fileHandleForWriting.write(contentsOf: Data((script.path + "\n").utf8))
@@ -594,7 +610,7 @@ final class RPane: NSObject, NSTextViewDelegate {
         if language != "R", busy { cancelManagedScript?() }
         generation = UUID(); output?.fileHandleForReading.readabilityHandler = nil
         requestingInstallation = false; runAfterInstallation = false; openExternallyAfterInstallation = false; installButton.isEnabled = true
-        // Keep this tab's files accessible through Output folder after Reset.
+        // This window's own folder stays until the window closes, so its charts stay available after Reset.
         let child = process; process = nil
         try? input?.fileHandleForWriting.close(); input = nil; output = nil; pending.removeAll()
         if let child, child.isRunning { child.terminate() }
@@ -638,17 +654,29 @@ final class RPane: NSObject, NSTextViewDelegate {
             }
         } catch { state.stringValue = error.localizedDescription }
     }
-    private func workingDirectory(fresh: Bool = false) throws -> URL {
-        if let directory, !fresh { return directory }
-        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("StatsDirect Viewer/R Sessions/" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        directory = folder
+    /// The window is closing: R stops, and this window's own files go.
+    func close() {
+        shutdown()
+        if let sessionFolder { try? FileManager.default.removeItem(at: sessionFolder) }
+        sessionFolder = nil; runFolder = nil
+    }
+    /// The current R's folder in this window's own folder, which is made with the first and kept until the window closes.
+    /// A fresh one for each R started; Reset keeps the last until then.
+    private func runFolderURL(fresh: Bool = false) throws -> URL {
+        let fm = FileManager.default
+        if let runFolder, !fresh, fm.fileExists(atPath: runFolder.path) { return runFolder }
+        let own: URL
+        if let sessionFolder, fm.fileExists(atPath: sessionFolder.path) { own = sessionFolder }
+        else { own = try RSessionFolders.make(RSessionFolders.sessionPrefix); sessionFolder = own }
+        let folder = own.appendingPathComponent("R-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        runFolder = folder
         return folder
     }
-    /// This copy lives beside this session's output; it never overwrites a user's
+    /// This copy lives in this window's own folder; it never overwrites a user's
     /// opened file or another tab's script and does not mark unsaved edits saved.
     func writeExternalScript() throws -> URL {
-        let url = try workingDirectory().appendingPathComponent(scriptFileName)
+        let url = try runFolderURL().appendingPathComponent(scriptFileName)
         try editor.string.write(to: url, atomically: true, encoding: .utf8)
         return url
     }
@@ -663,9 +691,7 @@ final class RPane: NSObject, NSTextViewDelegate {
         } catch { state.stringValue = "Open in R failed: \(error.localizedDescription)"; return nil }
         guard Self.opensExternally else { state.stringValue = "Saved \(url.lastPathComponent) in R Scripts"; return url }
         guard executable() != nil else { requestInstallation(run: false, openExternally: true); return url }
-        do {
-            RExternalScript.launch(url, workingDirectory: try workingDirectory()) { [weak self] text in self?.state.stringValue = text }
-        } catch { state.stringValue = "Open in R failed: \(error.localizedDescription)" }
+        RExternalScript.launch(url, launchRoot: RExternalScript.launchRoot) { [weak self] text in self?.state.stringValue = text }
         return url
     }
     @objc private func changeLanguage() {

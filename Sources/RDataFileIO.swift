@@ -184,10 +184,8 @@ enum RDataFileIO {
         let text = rows.map { row in row.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: ",") }.joined(separator: "\r\n") + "\r\n"
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
-    private static func temporaryFolder() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("StatsDirect-R-data-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true); return url
-    }
+    /// A private folder for one exchange with R: removed when the exchange is done, and after a crash by RSessionFolders.
+    private static func temporaryFolder() throws -> URL { try RSessionFolders.make(RSessionFolders.dataPrefix) }
     private static func run(_ script: URL, arguments: [String], folder: URL) throws {
         guard let executable = RRuntime.executable() else { throw error("R is not available. Choose File → New Script, then Install R to open and save R data files.") }
         let log = folder.appendingPathComponent("R-output.txt")

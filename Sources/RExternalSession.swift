@@ -5,11 +5,11 @@ import CryptoKit
 /// only where R needs it (rule 6.2 of the worksheet R rules):
 /// - RStudio opens a script for the user to run when they choose, so R+ gives it one uniquely named file per import in
 ///   R Scripts: the user's own file, and the only copy.
-/// - R.app is started to run a copy in "External R-<UUID>", which is also R's working directory, and shows that copy in
-///   its editor. When R ends, StatsDirect's start-up file removes the copy and itself, each only while it is unchanged
-///   (a copy the user has saved changes to is theirs). A launch record beside them lets StatsDirect do the same for an
-///   R.app that did not end normally, when StatsDirect quits or next starts. The folder always stays: users save files
-///   there.
+/// - R.app is started to run a copy in "External R-<UUID>" and shows that copy in its editor. R works in the user's home
+///   folder (RSessionFolders). When R ends, StatsDirect's start-up file removes the copy and itself, each only while it is
+///   unchanged (a copy the user has saved changes to is theirs), then the folder if that leaves it empty. A launch record
+///   beside them lets StatsDirect do the same for an R.app that did not end normally, when StatsDirect quits or next
+///   starts. The script pane's Open in R with RStudio leaves its copy in the same way, until RStudio has ended.
 /// - With neither installed, a worksheet import gets a new file in R Scripts; a console script keeps its own name.
 @MainActor enum RExternalScript {
     nonisolated(unsafe) static var opensExternally = true
@@ -208,31 +208,53 @@ import CryptoKit
     }
 
     /// Each external window receives immutable source, even when another tab
-    /// saves the same title while installation or application launch is pending.
-    static func snapshot(_ url: URL, source: String? = nil, workingDirectory: URL) throws -> URL {
-        let directory = launchFolder(in: workingDirectory)
+    /// saves the same title while installation or application launch is pending. Like an R.app launch's copy, it goes
+    /// once the application that opened it has ended, while it is unchanged (removeLeftovers).
+    static func snapshot(_ url: URL, source: String? = nil, launchRoot: URL) throws -> URL {
+        let directory = launchFolder(in: launchRoot)
         let copy = directory.appendingPathComponent(url.lastPathComponent)
         let data = try source.map { Data($0.utf8) } ?? Data(contentsOf: url)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // The record comes first, so that whatever a crash interrupts can still be found and removed.
+        try RExternalLaunchRecord(id: UUID().uuidString, files: [copy.lastPathComponent: RExternalLaunchRecord.digest(data)],
+                                  host: .current, app: nil).write(to: directory.appendingPathComponent(RExternalLaunchRecord.fileName))
         try data.write(to: copy, options: .atomic)
         return copy
     }
 
-    nonisolated static func launchFolder(in workingDirectory: URL) -> URL {
-        workingDirectory.appendingPathComponent("External R-" + UUID().uuidString, isDirectory: true)
+    /// The application that opened a snapshot: the copy stays while it runs.
+    static func recordSnapshotApp(_ app: RProcessIdentity, for copy: URL) {
+        let url = copy.deletingLastPathComponent().appendingPathComponent(RExternalLaunchRecord.fileName)
+        guard var launch = RExternalLaunchRecord.read(url) else { return }
+        launch.app = app
+        try? launch.write(to: url)
+    }
+
+    /// A snapshot no application opened: the copy, its record and then its folder go.
+    static func discardSnapshot(_ copy: URL) {
+        let folder = copy.deletingLastPathComponent()
+        for file in [copy, folder.appendingPathComponent(RExternalLaunchRecord.fileName)] { try? FileManager.default.removeItem(at: file) }
+        rmdir(folder.path)
+    }
+
+    nonisolated static func launchFolder(in launchRoot: URL) -> URL {
+        launchRoot.appendingPathComponent("External R-" + UUID().uuidString, isDirectory: true)
     }
 
     /// The script pane's Open in R, which has already saved `url` in R Scripts as the user's file.
-    static func launch(_ url: URL, source: String? = nil, workingDirectory: URL, status: @escaping @MainActor (String) -> Void) {
+    static func launch(_ url: URL, source: String? = nil, launchRoot: URL, status: @escaping @MainActor (String) -> Void) {
         let workspace = NSWorkspace.shared
         if let rstudio {
             let script: URL
-            do { script = try snapshot(url, source: source, workingDirectory: workingDirectory) }
+            do { script = try snapshot(url, source: source, launchRoot: launchRoot) }
             catch { status("Open in R failed: \(error.localizedDescription)"); return }
             status("Opening script in RStudio…")
             workspace.open([script], withApplicationAt: rstudio, configuration: NSWorkspace.OpenConfiguration()) { application, error in
                 let name = application?.localizedName, reason = error?.localizedDescription
+                let opened = application.flatMap { RProcessIdentity.of($0.processIdentifier) }, started = application != nil
                 DispatchQueue.main.async {
+                    if let opened { recordSnapshotApp(opened, for: script) }
+                    if !started { discardSnapshot(script) }
                     if let reason { status("Open in R failed: \(reason). Your script is saved in R Scripts.") }
                     else { status("Opened \(url.lastPathComponent) in \(name ?? "R")") }
                 }
@@ -240,14 +262,14 @@ import CryptoKit
         } else if let r = workspace.urlForApplication(withBundleIdentifier: rAppIdentifier) {
             do {
                 let data = try source.map { Data($0.utf8) } ?? Data(contentsOf: url)
-                let session = try RExternalSession(data: data, name: url.lastPathComponent, directory: launchFolder(in: workingDirectory))
+                let session = try RExternalSession(data: data, name: url.lastPathComponent, directory: launchFolder(in: launchRoot))
                 start(session, with: r, status: status) { reason in status("Open in R failed: \(reason). Your script is saved in R Scripts.") }
             } catch { status("Open in R failed: \(error.localizedDescription)") }
         } else { status("Saved \(url.lastPathComponent) in R Scripts; install RStudio or R to open it") }
     }
 
     /// R+ from the worksheet, and Open in R from the console. Returns the script file written, if any.
-    @discardableResult static func open(_ source: String, name: String, workingDirectory: URL, echo: Bool = true,
+    @discardableResult static func open(_ source: String, name: String, launchRoot: URL, echo: Bool = true,
                                          status: @escaping @MainActor (String) -> Void) -> URL? {
         do {
             if let rstudio, source.isEmpty {
@@ -272,7 +294,7 @@ import CryptoKit
                 return file
             }
             if let r = NSWorkspace.shared.urlForApplication(withBundleIdentifier: rAppIdentifier) {
-                let session = try RExternalSession(data: Data(source.utf8), name: fileName(name), directory: launchFolder(in: workingDirectory), echo: echo)
+                let session = try RExternalSession(data: Data(source.utf8), name: fileName(name), directory: launchFolder(in: launchRoot), echo: echo)
                 start(session, with: r, status: status) { reason in
                     // R.app did not start: keep the script for the user, as when no R application is installed.
                     do {
@@ -298,7 +320,8 @@ import CryptoKit
     static func start(_ session: RExternalSession, with r: URL, status: @escaping @MainActor (String) -> Void,
                       failed: @escaping @MainActor (String) -> Void) {
         status("Starting R and running the script…")
-        NSWorkspace.shared.open([session.directory], withApplicationAt: r, configuration: session.configuration()) { application, error in
+        // R.app makes a folder it is asked to open its working directory: the user's home folder.
+        NSWorkspace.shared.open([session.workingDirectory], withApplicationAt: r, configuration: session.configuration()) { application, error in
             let launched = application.flatMap { RProcessIdentity.of($0.processIdentifier) }
             let started = application != nil, name = application?.localizedName, reason = error?.localizedDescription
             DispatchQueue.main.async {
@@ -317,8 +340,9 @@ import CryptoKit
     /// still what the launch wrote, and then the record itself, unless a listed file could not be read or removed, when the
     /// record stays for a later run. A launch made by another StatsDirect that is still running
     /// is that StatsDirect's own, whether or not its R.app has started, and keeps everything; so does a launch whose R.app
-    /// is still running, or may be, and a folder without a record (an earlier version's, or RStudio's). Folders always
-    /// stay. `this` is the StatsDirect calling. Returns the files removed.
+    /// is still running, or may be, and a folder without a record (an earlier version's). A folder goes when that leaves it
+    /// empty, or, without a record, when it is empty and ten minutes old; one holding the user's file stays. `this` is the
+    /// StatsDirect calling. Returns the files and folders removed.
     @discardableResult nonisolated static func removeLeftovers(
         in roots: [URL], this: RProcessIdentity? = .current, isRunning: (RProcessIdentity) -> Bool = { $0.isRunning },
         rAppRunning: () -> Bool = { !NSRunningApplication.runningApplications(withBundleIdentifier: rAppIdentifier).isEmpty }) -> [URL] {
@@ -347,7 +371,13 @@ import CryptoKit
         var removed: [URL] = [], rApp: Bool?
         for folder in folders where isFolder(folder) {
             let recordURL = folder.appendingPathComponent(RExternalLaunchRecord.fileName)
-            guard let launch = RExternalLaunchRecord.read(recordURL) else { continue }
+            guard let launch = RExternalLaunchRecord.read(recordURL) else {
+                // An empty folder an earlier version left, once it is too old to be one a launch is still filling.
+                var info = stat()
+                if lstat(folder.path, &info) == 0, Date().timeIntervalSince1970 - TimeInterval(info.st_mtimespec.tv_sec) > 600,
+                   rmdir(folder.path) == 0 { removed.append(folder) }
+                continue
+            }
             // Another StatsDirect that is still running looks after its own launches, even one still starting.
             if let host = launch.host, host != this, isRunning(host) { continue }
             if let app = launch.app {
@@ -375,8 +405,12 @@ import CryptoKit
                 guard RExternalLaunchRecord.digest(contents) == digest else { continue }
                 if unlink(file.path) == 0 { removed.append(file) } else { kept = true }
             }
-            // The record goes once what it lists is gone or the user's, so that a later run can retry the rest.
-            if !kept, unlink(recordURL.path) == 0 { removed.append(recordURL) }
+            // The record goes once what it lists is gone or the user's, so that a later run can retry the rest; then
+            // the folder, when nothing of the user's is left in it (rmdir removes only an empty folder).
+            if !kept, unlink(recordURL.path) == 0 {
+                removed.append(recordURL)
+                if rmdir(folder.path) == 0 { removed.append(folder) }
+            }
         }
         return removed
     }
@@ -419,12 +453,14 @@ struct RExternalLaunchRecord: Codable, Equatable {
 /// in R.app opens its editor; the profile also runs it, as the Windows host does.
 /// Never change the user's .Rprofile or replace an existing R workspace.
 struct RExternalSession {
-    /// StatsDirect's start-up file in the launch folder, which is R's working directory: a reserved hidden name, which
-    /// no script copy takes and a user is unlikely to choose.
+    /// StatsDirect's start-up file in the launch folder: a reserved hidden name, which no script copy takes and a user is
+    /// unlikely to choose.
     static let profileName = ".statsdirect-startup.R"
     /// Where the user's own R_PROFILE_USER, when StatsDirect has one, reaches the start-up file (rule 6.1).
     static let userProfileVariable = "STATSDIRECT_USER_R_PROFILE"
     let directory: URL
+    /// R's working directory: the user's home folder (RSessionFolders).
+    let workingDirectory: URL
     let script: URL
     let profile: URL
     var record: URL { directory.appendingPathComponent(RExternalLaunchRecord.fileName) }
@@ -453,14 +489,15 @@ struct RExternalSession {
         return "rawToChar(as.raw(c(" + value.utf8.map { String(format: "0x%02x", $0) }.joined(separator: ", ") + ")))"
     }
 
-    init(script source: URL, directory: URL) throws {
-        try self.init(data: try Data(contentsOf: source), name: source.lastPathComponent, directory: directory)
+    init(script source: URL, directory: URL, workingDirectory: URL = RSessionFolders.workingDirectory) throws {
+        try self.init(data: try Data(contentsOf: source), name: source.lastPathComponent, directory: directory, workingDirectory: workingDirectory)
     }
 
     /// `echo` shows each command in R.app's console as the script runs: wanted for a console or script pane's own code,
     /// not for a worksheet import, whose data would fill the console before str() (rule 5.4).
-    init(data: Data, name: String, directory: URL, echo: Bool = true) throws {
+    init(data: Data, name: String, directory: URL, echo: Bool = true, workingDirectory: URL = RSessionFolders.workingDirectory) throws {
         self.directory = directory
+        self.workingDirectory = workingDirectory
         script = directory.appendingPathComponent(Self.scriptName(name))
         profile = directory.appendingPathComponent(Self.profileName)
         let id = UUID().uuidString
@@ -469,8 +506,8 @@ struct RExternalSession {
         # Only this R process uses the StatsDirect start-up file.
         Sys.unsetenv("R_PROFILE_USER")
         # When R ends, remove the script copy and this file, each only while it is unchanged (a copy the user has saved
-        # changes to is theirs), then the launch record. Exact paths, never patterns: R's unlink would read [ ], * and ?
-        # in a name as a pattern. The folder stays: it is R's working directory.
+        # changes to is theirs), then the launch record, then the folder if nothing is left in it. Exact paths, never
+        # patterns: R's unlink would read [ ], * and ? in a name as a pattern. R works in the user's home folder.
         invisible(try(local({
           files <- c(\(literal(script.path)), \(literal(profile.path)))
           record <- \(literal(record.path))
@@ -496,8 +533,10 @@ struct RExternalSession {
             listed <- key(base) %in% key(names)
             listed[plain] <- fold(base[plain]) %in% plainNames
             gone <- fold(basename(record)) %in% plainNames & !file.exists(files) & !listed & file.access(files, 0) != 0
-            if (all(gone | changed) && length(grepRaw(\(literal(id)), readBin(record, "raw", 65536L), fixed = TRUE)))
-              suppressWarnings(file.remove(record))
+            if (all(gone | changed) && length(grepRaw(\(literal(id)), readBin(record, "raw", 65536L), fixed = TRUE)) &&
+                suppressWarnings(file.remove(record)))
+              # file.remove removes a folder only when it is empty.
+              suppressWarnings(file.remove(dirname(record)))
           }, silent = TRUE), onexit = TRUE)
         }), silent = TRUE))
         # The user's own start-up file, as R itself would have run it: the file the user's own R_PROFILE_USER names, when
@@ -534,7 +573,7 @@ struct RExternalSession {
             folder <- Sys.getenv("STATSDIRECT_R_FOLDER", unset = path.expand("~/Library/Application Support/StatsDirect Viewer"))
             library <- file.path(folder, "R Library")
             if (dir.exists(library)) .libPaths(c(library, .libPaths()))
-            setwd(\(literal(directory.path)))
+            setwd(\(literal(workingDirectory.path)))
             file <- \(literal(script.path))
             cat("\\nStatsDirect: running ", basename(file), "\\n", sep = "")
             # The script is UTF-8, whatever the locale or the user's options(encoding): its lines are read as they are, marked
@@ -585,8 +624,9 @@ struct RExternalSession {
         try? launch.write(to: record)
     }
 
-    /// R.app did not start, so nothing will read these files.
+    /// R.app did not start, so nothing will read these files, nor their folder once it is empty.
     func discard() {
         for file in [script, profile, record] { try? FileManager.default.removeItem(at: file) }
+        rmdir(directory.path)
     }
 }

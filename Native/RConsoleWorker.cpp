@@ -358,11 +358,14 @@ void loadBootstrap(void *data) {
 int main(int argc, char **argv) {
     try {
         ownerPID = getppid();
-        std::string home, input, events, directory, bootstrap;
+        // --workdir is R's working directory (the user's home folder); --plots, the console's own folder for chart
+        // files, which StatsDirect removes when the console closes. Without --plots, charts go in the working directory.
+        std::string home, input, events, directory, plots, bootstrap;
         for (int i=1;i+1<argc;i+=2) {
             std::string key = argv[i], value = argv[i+1];
             if (key == "--r-home") home=value; else if (key == "--input") input=value;
             else if (key == "--events") events=value; else if (key == "--workdir") directory=value;
+            else if (key == "--plots") plots=value;
             else if (key == "--bootstrap") bootstrap=value; else if (key == "--session") sessionID=value;
             else throw std::runtime_error("Unknown console worker argument: " + key);
         }
@@ -375,7 +378,8 @@ int main(int argc, char **argv) {
         if (fstat(eventFD,&eventInfo)||!S_ISREG(eventInfo.st_mode)||eventInfo.st_uid!=getuid()||fchmod(eventFD,0600)) throw std::runtime_error("Events must be a private regular file owned by the current user.");
         inputFD = open(input.c_str(),O_RDWR|O_NOFOLLOW);
         if (inputFD<0||chdir(directory.c_str())) throw std::runtime_error("Could not open the console working directory or input FIFO.");
-        setenv("R_HOME",home.c_str(),1); setenv("STATSDIRECT_CONSOLE_PLOTS",directory.c_str(),1);
+        if (plots.empty()) plots=directory;
+        setenv("R_HOME",home.c_str(),1); setenv("STATSDIRECT_CONSOLE_PLOTS",plots.c_str(),1);
         std::setlocale(LC_ALL,"");
         RAPI api(home); r=&api; *r->signalHandlers=0;
         std::string program="StatsDirectRConsole";

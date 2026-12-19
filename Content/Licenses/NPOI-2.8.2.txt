@@ -177,7 +177,7 @@ the same "printed page" as the copyright notice for easier identification within
 third-party archives.
 
 
-NPOI 2.8.1 binary release
+NPOI 2.8.2 binary release
 The NuGet package also carries the following agreement (OSMFEULA.txt). It covers the binary release; the source code stays
 under the Apache License 2.0 above.
 

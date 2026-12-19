@@ -1354,7 +1354,9 @@ import Darwin
         }
         session.start()
         try await wait("ready") { session.state == "ready" }
-        guard session.submit(source: "secret <- 'worksheet data 12345'; writeLines(c(Sys.getpid(), tempdir()), 'host-info.txt')") else {
+        // The command prints its data: since reliability audit R2 a completion names its command by ID and does not repeat its source,
+        // so the private event log holds a command's data through its output.
+        guard session.submit(source: "secret <- 'worksheet data 12345'; cat(secret, '\\n'); writeLines(c(Sys.getpid(), tempdir()), 'host-info.txt')") else {
             throw Failure(description: "the host's command was refused")
         }
         let written = session.workingDirectory.appendingPathComponent("host-info.txt")
@@ -1405,7 +1407,9 @@ import Darwin
                   && record?.host?.pid == host.processIdentifier && record?.host?.isRunning == true,
                   "a console session records its StatsDirect's identity and its worker's in its private folder", ipc.path)
         let events = { text(ipc.appendingPathComponent("events.ndjson")) ?? "" }
-        try check(events().contains("worksheet data 12345"), "the private event log holds the command's data, which is why a leftover matters")
+        let logged = Date().addingTimeInterval(10)
+        while !events().contains("worksheet data 12345") && Date() < logged { try await Task.sleep(nanoseconds: 50_000_000) }
+        try check(events().contains("worksheet data 12345"), "the private event log holds the command's output data, which is why a leftover matters")
         try check(RConsoleSession.removeLeftoverPrivateFolders(in: temporary).isEmpty && exists(ipc),
                   "start-up keeps the private folder of a StatsDirect and worker that are still running")
         try check(own.lastPathComponent.hasPrefix(RSessionFolders.sessionPrefix) && exists(own)

@@ -293,6 +293,20 @@ private final class WorksheetMenuProbe: NSObject {
         let id = SnapshotStore.shared.register(staged)
         try check(viewer.discardUnavailableWorksheetSave(grid,snapshot:["id":id]) && SnapshotStore.shared.file(for:id) == nil && !FileManager.default.fileExists(atPath:staged.path),
                   "a snapshot that arrives after termination is released without writing the destination")
+        // Reliability audit C4: an upload the page stops while its body is being written leaves no file; one not stopped is kept.
+        let snapshots = { Set((try? FileManager.default.contentsOfDirectory(atPath: SnapshotStore.shared.directory.path)) ?? []) }
+        let beforeUploads = snapshots()
+        let stopped = StandInSnapshotUpload(body: Data(repeating: 7, count: 4_000_000))
+        SnapshotStore.shared.webView(waitingForm.web, start: stopped); SnapshotStore.shared.webView(waitingForm.web, stop: stopped)
+        let kept = StandInSnapshotUpload(body: Data(repeating: 8, count: 1_000))
+        SnapshotStore.shared.webView(waitingForm.web, start: kept)
+        try await wait { kept.events.contains("finish") }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let keptID = (try? JSONSerialization.jsonObject(with: kept.data) as? [String: Any])?["id"] as? String
+        let keptFile = keptID.flatMap { SnapshotStore.shared.file(for: $0) }
+        try check(stopped.events.isEmpty && keptFile != nil && snapshots().subtracting(beforeUploads) == [keptFile!.lastPathComponent],
+                  "reliability audit C4: an upload the page stops while it is written leaves no snapshot file, and one not stopped is stored")
+        SnapshotStore.shared.forget(keptID!)
         try await wait { try await yes(waitingForm,"document.body.innerText.includes('The source worksheet stopped')") }
         try check(waitingForm.operationSourceSnapshot == nil,"an analysis waiting for the stopped worksheet invalidates its input and tells the user")
         // The engine may deliver progress after the worksheet's termination notification.
@@ -1341,4 +1355,20 @@ extension AnalysisWorkflowTests {
         }
         try check(try Data(contentsOf: workbook) == saved, "Apply Function did not alter the saved XLSX before Save")
     }
+}
+
+/// A snapshot upload as the page makes one, for reliability audit C4.
+final class StandInSnapshotUpload: NSObject, WKURLSchemeTask {
+    let request: URLRequest
+    var events: [String] = []
+    var data = Data()
+    init(body: Data) {
+        var request = URLRequest(url: URL(string: SnapshotStore.scheme + "://blob/")!)
+        request.httpMethod = "POST"; request.httpBody = body
+        self.request = request
+    }
+    func didReceive(_ response: URLResponse) { events.append("response") }
+    func didReceive(_ data: Data) { events.append("data"); self.data.append(data) }
+    func didFinish() { events.append("finish") }
+    func didFailWithError(_ error: Error) { events.append("fail") }
 }

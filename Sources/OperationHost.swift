@@ -151,12 +151,17 @@ extension Viewer {
                 value = answer
             }
             operationRequest(["action": "answer", "id": id, "token": token, "value": value], doc: doc, id: id)
-        case "cancel":
-            guard let id = doc.analysisJobID else { return }
-            doc.analysisCancelled = true
-            operationRequest(["action": "cancel", "id": id], doc: doc, id: id)
+        case "cancel": cancelOperation(doc)
         default: break
         }
+    }
+    /// The form's Cancel. Reliability audit C3: a cancel that comes before the engine has registered the job waits for Start's
+    /// answer, as Close does; the job is then cancelled and released.
+    func cancelOperation(_ doc: Document) {
+        guard let id = doc.analysisJobID else { return }
+        doc.analysisCancelled = true
+        guard !doc.operationStarting else { return }
+        operationRequest(["action": "cancel", "id": id], doc: doc, id: id)
     }
     func startOperation(_ doc: Document) {
         dismissWorksheetRangePicker(for: doc)
@@ -384,9 +389,17 @@ extension Viewer {
                     // The form was told the run had started; give it a terminal state so it offers Run again.
                     self.operationScript(doc, "update", ["state": "failed", "error": error.localizedDescription, "history": []])
                     if doc.operationClosing { self.remove(doc) }
+                } else if request["action"] as? String == "cancel" {
+                    // A cancel the engine refuses still ends the run here, and the job is released if the engine has it, so that
+                    // neither the form nor Close waits for an answer that will not come (reliability audit C3).
+                    doc.analysisJobID = nil
+                    self.analysisRequest(["action": "release", "id": id], entry: "statsdirect_operation") { _ in }
+                    self.operationScript(doc, "update", ["state": "failed", "error": error.localizedDescription, "history": []])
+                    if let owner = doc.scriptOwner { owner.rPane?.finishManagedScript("", error: error.localizedDescription, cancelled: true); self.remove(doc) }
+                    else if doc.operationClosing { self.remove(doc) }
                 }
             case .success(let output):
-                if starting && doc.operationClosing { self.operationRequest(["action": "cancel", "id": id], doc: doc, id: id); return }
+                if starting && (doc.operationClosing || doc.analysisCancelled) { self.operationRequest(["action": "cancel", "id": id], doc: doc, id: id); return }
                 doc.operationHasSliceInput = output["usesSliceInput"] as? Bool == true
                 self.operationScript(doc, "update", output)
                 switch output["state"] as? String {

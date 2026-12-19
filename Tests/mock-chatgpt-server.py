@@ -9,6 +9,10 @@ signed_in = False
 sequence = 0
 tool_pending = {}
 tool_modes = {}
+# Reliability audit C1: threads whose thread/start was held until Sign Out asked for account/logout. A turn/start for one is a
+# question that reached the connector after Sign Out was chosen, and is recorded for the driver.
+race_threads = set()
+home = Path(os.environ['CODEX_HOME'])
 # The allowance may be read once after each failure for a used-up allowance, and at no other time.
 allowance_reads_due = 0
 # The tutor's refusals: its own texts, and the two a question-only worksheet reply gives every failed call, as Windows' guidance-only
@@ -103,7 +107,28 @@ for line in sys.stdin:
             assert params['dynamicTools'][0]['type'] == 'function'
             assert params['dynamicTools'][0]['inputSchema']['additionalProperties'] is False
         sequence += 1; result = {'thread':{'id':str(sequence)},'model':'fixture-model'}
+        race_file = home/'signout-race.json'
+        if race_file.exists():
+            # Hold the thread until the logout request arrives, then answer the two in the order the driver chose, the logout
+            # succeeding or failing.
+            race = json.loads(race_file.read_text()); race_file.unlink()
+            race_threads.add(str(sequence))
+            (home/'signout-race-held').write_text(str(sequence))
+            if 'release' in race:
+                time.sleep(race['release']); send({'id':request['id'],'result':result}); continue
+            while True:
+                other = json.loads(sys.stdin.readline())
+                if other.get('method') == 'account/logout': break
+                if 'id' in other and other.get('method'): send({'id':other['id'],'result':{}})
+            if race['logout'] == 'ok':
+                signed_in = False; logout_reply = {'id':other['id'],'result':{}}
+            else: logout_reply = {'id':other['id'],'error':{'code':-32000,'message':'Synthetic logout failure'}}
+            thread_reply = {'id':request['id'],'result':result}
+            first, second = (thread_reply, logout_reply) if race['order'] == 'thread-first' else (logout_reply, thread_reply)
+            send(first); time.sleep(.15); send(second)
+            continue
     elif method == 'turn/start':
+        if params['threadId'] in race_threads: (home/'signout-race-leak').write_text(params['threadId'])
         assert signed_in
         assert params['environments'] == []
         assert params['sandboxPolicy'] == {'type':'readOnly','networkAccess':False}

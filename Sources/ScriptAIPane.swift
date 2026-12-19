@@ -235,11 +235,8 @@ import WebKit
         guard doc.kind == "report" else { return }
         let entry = resultID != nil ? doc.reportEntries?.first(where:{$0.id==resultID}) : doc.lastRecordEntry
         guard let record=entry?.record, let object=(try? JSONSerialization.jsonObject(with:Data(record.utf8))) as? [String:Any] else { return }
-        var names: [String] = []
-        for input in object["inputs"] as? [[String:Any]] ?? [] { for key in ["path","file"] { if let name=input[key] as? String, !name.isEmpty { names.append(name) } } }
-        if let source=object["source"] as? [String:Any] { for key in ["path","file"] { if let name=source[key] as? String, !name.isEmpty { names.append(name) } } }
-        let grids=viewer.documents.filter{$0.kind=="grid"}
-        guard let workbook=names.lazy.compactMap({ name in grids.first(where:{ $0.workbookSourceURL?.path==name || $0.workbookName==name }) }).first,
+        // A saved workbook by its full path alone, so another open file of the same name is never offered (reliability audit A5).
+        guard let workbook=RunRecordR.resultWorkbook(object, in: viewer.documents),
               workbookPicker.selectedItem?.representedObject as? String != workbook.id else { return }
         viewer.selectAIDataDocument(workbook.id)
         if let index=workbookPicker.itemArray.firstIndex(where:{$0.representedObject as? String==workbook.id}) { workbookPicker.selectItem(at:index) }
@@ -358,7 +355,8 @@ import WebKit
     func showNotice(_ text: String) { notice.stringValue=text }
     @objc func send() {
         guard !isBusy, let chat=conversation, let source=viewer.documents.first(where:{$0.id==scriptID}), !TutorPolicy.disabled else { return }
-        let question=input.string.trimmingCharacters(in:.whitespacesAndNewlines)
+        // The box's text exactly as sent: only it leaves the box once the question goes (reliability audit D5).
+        let submitted=input.string, question=submitted.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !question.isEmpty else { showNotice("Enter a question for AI.");return }
         guard question.count<=8000 else { showNotice("Please shorten this question to 8,000 characters.");return }
         guard viewer.aiService.account != nil else {
@@ -411,7 +409,13 @@ import WebKit
                 let reference = approved == nil ? try await context.context() : ""
                 try context.check()
                 // This conversation's history is bounded by the existing provider client.
-                chat.messages.append(questionRow);input.string="";chat.draft="";render()
+                chat.messages.append(questionRow)
+                // Reliability audit D5: only the text that was sent leaves the box. Anything typed while the shared content was
+                // being read stays, even a line break or a space after the question (failure and Stop already put the question back
+                // only into an empty box).
+                if conversation === chat, input.string == submitted { input.string="" }
+                if chat.draft == submitted { chat.draft="" }
+                render()
                 let reply=try await viewer.aiService.converse(context:reference,messages:messages,tools:context.tools,purpose:reportMode ? .report:.script,progress:{[weak self] text in
                     guard let self,self.requestID==token else { return };self.partial=text;self.render()
                 },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes,recipient:recipient,providerContext:approved,

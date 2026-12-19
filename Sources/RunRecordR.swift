@@ -8,6 +8,34 @@ import WebKit
 // read through the engine, else the reason they could not be read. Which recipe a record has is the engine's to say, from its copy of
 // the shared manifest (the completed snapshot's flag, and Viewer.recipesAvailable for records read back from files).
 enum RunRecordR {
+    /// The open worksheet a record's input names, found as the Windows reader finds it (frmMain.FindOrOpenGrid with
+    /// WindowInformation.IsFile): a saved workbook by its full path alone, so another open file of the same name is never taken
+    /// for it and the file itself is read instead (reliability audit A5); a workbook that had never been saved by its name,
+    /// among the open workbooks never saved, and only when one alone has that name.
+    @MainActor static func openWorkbook(path: String, file: String, in documents: [Document]) -> Document? {
+        let grids = documents.filter { $0.kind == "grid" }
+        if path.contains("/") {
+            let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+            return grids.first { grid in
+                guard let url = grid.workbookSourceURL else { return false }
+                return url.path == path || url.resolvingSymlinksInPath().path == resolved
+            }
+        }
+        let name = path.isEmpty ? file : path
+        let named = grids.filter { $0.workbookSourceURL == nil && !name.isEmpty && $0.workbookName == name }
+        return named.count == 1 ? named[0] : nil
+    }
+    /// The open worksheet a result's record names, its inputs first and then its source, by the same rule (the AI pane's offer of
+    /// the result's workbook).
+    @MainActor static func resultWorkbook(_ record: [String: Any], in documents: [Document]) -> Document? {
+        var places = record["inputs"] as? [[String: Any]] ?? []
+        if let source = record["source"] as? [String: Any] { places.append(source) }
+        for place in places {
+            let file = place["file"] as? String ?? "", path = place["path"] as? String ?? ""
+            if let grid = openWorkbook(path: path.isEmpty ? file : path, file: file, in: documents) { return grid }
+        }
+        return nil
+    }
     struct Failure: LocalizedError { let message: String; var errorDescription: String? { message } }
     static let maxColumn = 16384, maxRow = 1_048_576
     /// The most cells one frame, and a record's frames together, may point to: a record read from a file could otherwise ask the open
@@ -251,11 +279,15 @@ enum RunRecordR {
         var html: String
         var record: String?
     }
+    /// The most results a StatsDirect report file holds and opens again: 10,000, as on Windows since 5.4.7 (reliability audit D2).
+    static let reportResultLimit = 10_000
+    /// A count as report messages give it, with a thousands separator (10,001), as Windows gives it (dc510bdd).
+    static func reportCount(_ count: Int) -> String { count.formatted(.number.locale(Locale(identifier: "en_GB"))) }
     /// The results a saved report's block holds, with their records as the raw JSON text (validated), and how many records could
-    /// not be read; nil when the block is not a version 1 block of at most 1,000 entries.
+    /// not be read; nil when the block is not a version 1 block of at most `reportResultLimit` entries.
     static func savedEntries(block: String) -> (entries: [SavedEntry], unreadableRecords: Int)? {
         guard let object = try? JSONSerialization.jsonObject(with: Data(block.utf8)) as? [String: Any], integer(object["version"]) == 1,
-              let list = object["entries"] as? [Any], list.count <= 1000 else { return nil }
+              let list = object["entries"] as? [Any], list.count <= reportResultLimit else { return nil }
         let raw = recordTexts(inBlock: block) ?? []
         var entries: [SavedEntry] = []
         var unreadable = 0
@@ -474,5 +506,36 @@ final class EngineWorkbookReader {
         }
         sheets = []; id = nil; decoded = [:]
         return notes
+    }
+}
+
+/// A report that already holds the most sections StatsDirect saves and opens again refuses a further result or text section, with
+/// Windows' words (reliability audit D2; ReportEditor host.js FULL in 5.4.7).
+struct ReportFull: LocalizedError {
+    static let message = "This report holds 10,000 sections, the most StatsDirect can save and open again. Save it and start a new report for further results."
+    var errorDescription: String? { Self.message }
+    @MainActor static func holdsMost(_ report: Document) -> Bool { (report.reportEntries?.count ?? 0) >= RunRecordR.reportResultLimit }
+    /// Reliability audit D2 (Codex's retest of Windows dc510bdd; as Windows 6b0f75f7): why an Undo or Redo is refused, when the sections
+    /// it would bring back take the report past the most StatsDirect can save and open again; nil when the step may be taken. It counts
+    /// what the step would do: the sections it removes that are present, and those it brings back that are not.
+    @MainActor static func stepRefusal(_ report: Document, _ change: ReportChange, undo: Bool) -> String? {
+        let entries = report.reportEntries ?? [], present = Set(entries.map(\.id))
+        let removing = Set((undo ? change.added : change.removed).map(\.entry.id)).intersection(present)
+        let restoring = Set((undo ? change.removed : change.added).map(\.entry.id)).subtracting(present)
+        let after = entries.count - removing.count + restoring.count
+        guard !restoring.isEmpty, after > RunRecordR.reportResultLimit else { return nil }
+        return stepRefused(undo: undo, sections: restoring.count, after: after)
+    }
+    /// Windows' sentence for an Undo (host.js undoRefused). Results added after a step are outside the edit history, so on the Mac a Redo
+    /// can bring back a text section too (Add Text, Undo, then results); Windows' Redo never adds one.
+    static func stepRefused(undo: Bool, sections: Int, after: Int) -> String {
+        let what = undo ? (sections == 1 ? "bringing back the deleted section" : "bringing back \(RunRecordR.reportCount(sections)) deleted sections")
+                        : (sections == 1 ? "adding the text section again" : "adding \(RunRecordR.reportCount(sections)) text sections again")
+        return "Nothing was \(undo ? "undone" : "redone"): \(what) would take this report to \(RunRecordR.reportCount(after)) sections, more than the 10,000 StatsDirect can save and open again."
+    }
+    /// Windows' sentence for an HTML or notebook save of more sections than StatsDirect opens again (host.js savable, 6b0f75f7): such a
+    /// file is never written.
+    static func notSaved(_ count: Int) -> String {
+        "This report has \(RunRecordR.reportCount(count)) sections, more than the 10,000 StatsDirect can open again, so it was not saved. Delete sections, then save it again."
     }
 }

@@ -53,11 +53,13 @@ read_doubles <- function(path, n) {
   if (length(x) != n) fail(paste('Short exchange file', basename(path))); x
 }
 write_bytes <- function(x, path) { con <- file(path, 'wb'); on.exit(close(con)); writeBin(as.raw(as.integer(x)), con) }
-read_bytes <- function(path, n) {
-  if (!file.exists(path)) return(rep(FALSE, n))
+# Flags: 0 a value, 1 missing, 2 a member of a factor's NA level (R prints it as <NA> too, but it is a level, not missing).
+read_flags <- function(path, n) {
+  if (!file.exists(path)) return(integer(n))
   con <- file(path, 'rb'); on.exit(close(con)); x <- readBin(con, 'raw', n=n)
-  if (length(x) != n) fail(paste('Short exchange file', basename(path))); x == as.raw(1)
+  if (length(x) != n) fail(paste('Short exchange file', basename(path))); as.integer(x)
 }
+read_bytes <- function(path, n) read_flags(path, n) == 1L
 read_files <- function(path, folder) {
   if (tolower(tools::file_ext(path)) == 'rds') {
     objects <- list(readRDS(path)); names(objects) <- tools::file_path_sans_ext(basename(path))
@@ -69,18 +71,35 @@ read_files <- function(path, folder) {
   for (object_name in names(objects)) {
     x <- objects[[object_name]]
     object_type <- if (is.matrix(x)) 'matrix' else 'data.frame'
+    # Anything outside the exchange schema must stay in the original workspace.
+    extra <- if (is.matrix(x)) {
+      length(setdiff(names(attributes(x)), c('dim', 'dimnames'))) > 0L ||
+        !is.null(names(dimnames(x))) || is.null(colnames(x))
+    } else if (is.data.frame(x)) {
+      !identical(class(x), 'data.frame') ||
+        length(setdiff(names(attributes(x)), c('names', 'class', 'row.names'))) > 0L
+    } else FALSE
     if (is.matrix(x) && (is.numeric(x) || is.character(x) || is.logical(x))) x <- as.data.frame(x, stringsAsFactors=FALSE, optional=TRUE)
     if (!is.data.frame(x)) { skipped <- c(skipped, paste0(object_name, ' (not a data frame or matrix)')); next }
     types <- vapply(x, column_type, character(1))
     if (anyNA(types) || ncol(x) == 0L) { skipped <- c(skipped, paste0(object_name, ' (unsupported or empty columns)')); next }
+    extra_column <- function(column) {
+      allowed <- if (is.factor(column)) c('levels', 'class') else if (inherits(column, 'Date')) 'class' else if (inherits(column, 'POSIXct')) c('class','tzone') else character()
+      length(setdiff(names(attributes(column)), allowed)) > 0L ||
+        (is.factor(column) && !identical(class(column), if (is.ordered(column)) c('ordered','factor') else 'factor')) ||
+        (inherits(column, 'Date') && !identical(class(column), 'Date')) ||
+        (inherits(column, 'POSIXct') && (!identical(class(column), c('POSIXct','POSIXt')) || length(attr(column,'tzone')) != 1L))
+    }
+    if (extra || any(vapply(x, extra_column, logical(1))))
+      skipped <- c(skipped, paste0(object_name, ' (attributes outside the worksheet format)'))
     n <- nrow(x)
     if (n+1L > 1048576L || ncol(x) > 16384L) fail(paste('Table exceeds Excel dimensions:', object_name))
     columns <- vector('list', ncol(x))
     for (c in seq_along(x)) {
       column <- x[[c]]; type <- types[c]
       tz <- attr(column, 'tzone'); if (is.null(tz) || !length(tz)) tz <- ''
-      lev <- levels(column)
-      columns[[c]] <- list(name=names(x)[c], type=type, levels=unname(as.list(lev[!is.na(lev)])), naLevel=anyNA(lev), ordered=is.ordered(column), tzone=tz[1])
+      lev <- levels(column)   # naLevel: the place of R's NA level among the levels, 0 for none
+      columns[[c]] <- list(name=names(x)[c], type=type, levels=unname(as.list(lev[!is.na(lev)])), naLevel=match(NA_character_, lev, nomatch=0L), ordered=is.ordered(column), tzone=tz[1])
       nan <- if (is.double(column)) is.nan(column) else rep(FALSE, n)
       missing <- is.na(column) & !nan
       base <- file.path(folder, sprintf('col-%d-%d', t, c-1L))
@@ -104,9 +123,11 @@ read_files <- function(path, folder) {
         raw <- ifelse(!missing & (!is.finite(num) | is.na(back) | back != num), num, NaN)
         if (any(!is.nan(raw))) write_doubles(raw, paste0(base, '.raw'))
       } else {
-        text <- as.character(column); missing <- missing | is.na(text)   # a factor's NA level is missing too
-        kinds <- ifelse(missing, 0L, 2L); text[missing] <- ''
-        write_bytes(missing, paste0(base, '.missing'))
+        # A member of a factor's NA level has no text either, so it shows as an empty cell; its kind (6) and flag (2) keep it
+        # apart from a missing value, so that an unedited table is saved with the same codes.
+        text <- as.character(column); in_na <- !missing & is.na(text); missing <- missing | in_na
+        kinds <- ifelse(in_na, 6L, ifelse(missing, 0L, 2L)); text[missing] <- ''
+        write_bytes(ifelse(in_na, 2L, as.integer(missing)), paste0(base, '.missing'))
       }
       write_bytes(kinds, paste0(base, '.kinds'))
       write_lines(text, paste0(base, '.txt'))
@@ -142,9 +163,21 @@ write_files <- function(folder, destination, format) {
         invalid(!(toupper(text) %in% c('TRUE','FALSE','T','F','1','0','')))
         value <- toupper(text) %in% c('TRUE','T','1'); missing <- missing | text == ''
       } else if (type == 'factor') {
+        # The recorded levels keep their order, with R's NA level, if there was one, back in its place (naLevel: its place, 0 for
+        # none, 'true' from earlier versions for last); labels typed since come after them. The codes are set directly, so a
+        # missing value stays missing and a member of the NA level stays a member.
         lev <- read_lines(file.path(folder, paste0('levels-', table, '-', m$column, '.txt')))
-        value <- factor(text, levels=unique(c(lev, text[!missing])), ordered=m$ordered == 'true')
-        if (identical(m$naLevel, 'true')) value <- addNA(value)
+        in_na <- read_flags(paste0(base, '.missing'), n) == 2L
+        na_at <- if (identical(m$naLevel, 'true')) length(lev) + 1L else suppressWarnings(as.integer(m$naLevel))
+        if (is.na(na_at)) na_at <- 0L
+        if (na_at < 0L || na_at > length(lev) + 1L || (na_at == 0L && any(in_na))) fail(paste0('The NA level of ', m$object, ' / ', m$name, ' cannot be kept.'))
+        present <- !missing & !in_na
+        full <- unique(c(lev, text[present])); codes <- match(text, full); codes[!present] <- NA_integer_
+        if (na_at > 0L) {
+          later <- !is.na(codes) & codes >= na_at; codes[later] <- codes[later] + 1L
+          full <- append(full, NA_character_, after=na_at - 1L); codes[in_na] <- na_at
+        }
+        value <- structure(codes, levels=full, class=if (m$ordered == 'true') c('ordered','factor') else 'factor')
       } else if (type %in% c('Date','POSIXct')) {
         missing <- missing | text == ''; rawText <- read_lines(paste0(base, '.raw'), n)
         nonfinite <- !nzchar(rawText) & text %in% c('Inf', '-Inf', 'NaN'); rawText[nonfinite] <- text[nonfinite]
@@ -166,7 +199,7 @@ write_files <- function(folder, destination, format) {
         }
         invalid(is.na(value) & !(has_raw & rawText == 'NaN'))
       } else value <- text
-      value[missing] <- NA
+      if (!is.factor(value)) value[missing] <- NA   # a factor's codes are set: NA assigned to one with an NA level would join it
       columns[[i]] <- value
     }
     names(columns) <- column_names

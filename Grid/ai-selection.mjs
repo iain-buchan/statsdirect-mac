@@ -100,7 +100,8 @@ export function worksheetAISelection(workbook, sheetIndex, selection) {
 export function headingCells(workbook, sheetIndex, columns) {
   const store = workbook.sheets[sheetIndex]?.store;
   if (!store?.headerRow || !Array.isArray(columns)) return [];
-  return columns.filter(c => Number.isInteger(c) && c >= 0 && c < store.columns.length && store.get(c, 0) !== '');
+  // A heading that is a formula result which may be out of date travels as the column letter, not as a heading (tutor-data.mjs).
+  return columns.filter(c => Number.isInteger(c) && c >= 0 && c < store.columns.length && store.get(c, 0) !== '' && !store.formulaUnavailable(c, 0));
 }
 
 export function aiWorksheetState(workbook, sheetIndex, selection) {

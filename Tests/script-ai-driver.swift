@@ -154,11 +154,18 @@ import WebKit
         try check(turns()==0 && !requests().contains{$0["method"] as? String=="thread/start"},"opening the dock sends no question, document metadata or data")
         _=try await v.chatGPTTutor.signIn();try await v.chatGPTTutor.refreshAccount()
         ai.input.string="NO_SHARING";ai.sendButton.performClick(nil)
+        // Reliability audit D5: the next question, typed while the first is on its way, stays in the box.
+        ai.input.string="NEXT_DRAFT"
         try await wait { (await text(ai)).contains("General R guidance") }
+        try check(ai.input.string=="NEXT_DRAFT","reliability audit D5: a next question typed while the first is being sent stays in the box (Script and Report AI share this send)")
+        // The local draft and the question sent are checked apart: the draft is never sent with the first question.
+        func sentText() -> String { requests().filter{$0["method"] as? String=="turn/start"}.map{String(describing:$0)}.joined() }
+        try check(sentText().contains("NO_SHARING") && !sentText().contains("NEXT_DRAFT"),"reliability audit D5: only the question sent goes out, not the next draft (Script AI, sharing off)")
+        ai.input.string=""
         try check(turns()==1,"question-only round trip excludes script and workbook names/content")
         ai.shareScript.performClick(nil);ai.shareWorkbook.performClick(nil)
         try check(!ai.sendButton.isEnabled && !ai.acknowledgement.isHidden,"sharing requires a separate no-identifiers confirmation")
-        ai.input.string="DATA_TEST";ai.send()
+        ai.input.string="  DATA_TEST \n";ai.send()
         try check(turns()==1 && !ai.isBusy,"native Send also refuses document sharing without confirmation")
         v.window.contentView!.layoutSubtreeIfNeeded()
         try captureLayout("sharing-expanded")
@@ -179,6 +186,7 @@ import WebKit
         ai.sendButton.performClick(nil)
         try await wait { (await text(ai)).contains("three approved worksheet rows") }
         try check(turns()==2 && ai.acknowledgement.state == .on && ai.sendButton.isEnabled,"session acceptance remains valid for follow-up questions")
+        try check(ai.input.string.isEmpty,"reliability audit D5: a question sent as typed leaves the box, with the spaces and line breaks around it")
         try check(ai.contextPanel.isHidden && ai.contextButton.title.contains("Sharing:"),"reply keeps the session sharing controls collapsed")
         ai.contextButton.performClick(nil)
         try check(!ai.contextPanel.isHidden && ai.acknowledgement.state == .on,"compact review preserves the session acceptance")
@@ -324,7 +332,7 @@ import WebKit
         _ = try await v.chatGPTTutor.signIn()
         try await v.chatGPTTutor.refreshAccount()
         ai.updateConnection()
-        try await checkRReplay(v,first,workbook)
+        try await checkRReplay(v,first,workbook,sentText)
         try await checkFenceLanguageReplay(v,first)
         try await checkCodeBlockMatching(v,first)
         try await checkCutBlockClicks(v,first)
@@ -365,14 +373,17 @@ import WebKit
         try check(true,"Help opens the bundled example workbook with its PEFR data")
         // Last, because a worksheet of its own changes the documents that the accepted sharing covered.
         try await checkColumnTitleNotes(v)
+        try await checkUnavailableResults(v)
         if CommandLine.arguments.contains("--stay-open") { v.window.setContentSize(NSSize(width:1200,height:850));ai.open(large) }
     }
-    @MainActor static func checkRReplay(_ v: Viewer,_ first: Document,_ workbook: Document) async throws {
+    @MainActor static func checkRReplay(_ v: Viewer,_ first: Document,_ workbook: Document,_ sentText: () -> String) async throws {
         let ai=v.scriptAI
         ai.newConversation()
         first.rPane!.editor.string="before <- c(312,242,340,388,296,254,391,402,290)\nafter <- c(300,201,232,312,220,256,328,330,231)"
         ai.shareScript.state = .on;ai.sharingChanged();if !v.aiSharing.accepted { ai.acknowledgement.performClick(nil) }
         ai.input.string="PEFR_CONTEXT";ai.sendButton.performClick(nil)
+        // Reliability audit D5 (Codex's retest): a line break and spaces typed after the question while it is sent begin the next one.
+        ai.input.string="PEFR_CONTEXT\n  "
         try check(ai.isBusy,"the question is sent and its reply is being written")
         let latest="document.querySelector('article.assistant:last-of-type')"
         let section=latest+".querySelector('details[data-r-block]')"
@@ -411,6 +422,8 @@ import WebKit
         ai.openCode(generation:generation,messageID:reply["id"]!,blockIndex:1)
         try check(v.active!.rPane!.editor.string==full && !v.active!.rPane!.isRunning,"per-block Open in R includes the earlier definition block and source")
         ai.open(first);ai.shareScript.state = .off;ai.shareWorkbook.state = .off;ai.sharingChanged()
+        try check(ai.input.string=="PEFR_CONTEXT\n  ","reliability audit D5: a line break and spaces typed after a question while it is sent stay in the box")
+        try check(sentText().contains("PEFR_CONTEXT") && !sentText().contains("PEFR_CONTEXT\\n"),"reliability audit D5: the shared question went out as typed, without what was typed after it (Script AI, sharing on)")
         ai.input.string="PEFR_FOLLOWUP";ai.sendButton.performClick(nil)
         try await wait { (try? await js(ai,"!!\(section)?.querySelector('code')?.textContent.includes('length(d)==9')")) as? Bool == true }
         let single=try await js(ai,"(()=>{const d=\(section);return !d.open && !d.querySelector('[data-reply-code]') && d.querySelectorAll('[data-code]').length===2;})()") as? Bool
@@ -435,6 +448,37 @@ import WebKit
         let context=ScriptAIContext(viewer:v,script:nil,workbook:workbook,active:{true})
         let read=try await context.call("statsdirect_read_data",["documentId":workbook.id,"columns":[0,1],"firstRow":2,"lastRow":4])
         try check((read["rCode"] as? String)?.contains("column_1")==true && context.rData.contains("10, 20, 30"),"read_data supplies explicit R bindings from the exact bounded worksheet read")
+    }
+
+    /// Reliability audit A3 (Codex's retest of 19129e9a): Codex's sheet, A2 = 10, A3 = 20, A4 = B4*2, B4 = 15. A Script AI read
+    /// holding a formula result that may be out of date or was never saved is refused before any R data exists, with a last row or
+    /// without one, and after an edit makes A4's saved 30 stale; a deliberately shorter range and a valid saved result are read.
+    @MainActor static func checkUnavailableResults(_ v: Viewer) async throws {
+        let book=v.newDocument(kind:"grid",title:"STALE_WORKBOOK",url:v.root.appendingPathComponent("Grid/index.html"))
+        try await wait { (try? await book.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool==true }
+        func load(_ a4: String, edit: Bool = false) async throws { _=try await book.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});" + (edit ? "statsDirectGrid.setCellText({col:1,row:3,text:'50'});" : "") + "true") }
+        func values(_ read: [String:Any]) -> [String] { ((read["columns"] as? [[String:Any]])?.first?["values"] as? [Any] ?? []).compactMap { $0 as? String } }
+        let missing="{col:0,row:3,text:'',kind:'blank',formula:'B4*2'}", cached="{col:0,row:3,text:'30',kind:'number',formula:'B4*2'}"
+        let explicit:[String:Any]=["documentId":book.id,"columns":[0],"firstRow":2,"lastRow":4], implicit:[String:Any]=["documentId":book.id,"columns":[0],"firstRow":2]
+        let cases:[(String,Bool,[String:Any],String)]=[(missing,false,explicit,"A2:A4 with A4's result never saved"),(missing,false,implicit,"rows from 2 with no last row and A4's result never saved"),
+                                                       (cached,true,explicit,"A2:A4 after an edit made A4's saved result stale"),(cached,true,implicit,"rows from 2 with no last row after the edit")]
+        for (a4,edited,args,what) in cases {
+            try await load(a4,edit:edited)
+            let context=ScriptAIContext(viewer:v,script:nil,workbook:book,active:{true})
+            do { _=try await context.call("statsdirect_read_data",args); throw NSError(domain:"ScriptAI",code:1,userInfo:[NSLocalizedDescriptionKey:"A3: Script AI read allowed: "+what]) }
+            catch let error as ChatGPTTutor.Failure {
+                try check(error.message.hasPrefix("Cell A4 holds a formula result that may be out of date or was never saved") && context.rData.isEmpty,"A3: Script AI refuses "+what+" before any R data (\(error.message))")
+            }
+        }
+        try await load(missing)
+        let shortContext=ScriptAIContext(viewer:v,script:nil,workbook:book,active:{true})
+        let shorter=try await shortContext.call("statsdirect_read_data",["documentId":book.id,"columns":[0],"firstRow":2,"lastRow":3])
+        try check(values(shorter)==["10","20"] && shortContext.rData.contains("c(10, 20)"),"A3 control: Script AI reads a deliberately shorter range above the missing result")
+        try await load(cached)
+        let validContext=ScriptAIContext(viewer:v,script:nil,workbook:book,active:{true})
+        let valid=try await validContext.call("statsdirect_read_data",implicit)
+        try check(values(valid)==["10","20","30"] && validContext.rData.contains("c(10, 20, 30)") && valid["unavailableCell"]==nil,"A3 control: Script AI reads a valid saved result with its R binding")
+        v.remove(book)
     }
 
     /// As on Windows 5.4.4 (64ba2c31): a worksheet read whose titles are only column positions says so, ChatGPT's own reads

@@ -179,12 +179,14 @@ import WebKit
             var data = try await viewer.learningJavaScript(doc,"window.statsDirectGrid.tutorData(\(json))")
             try check()
             guard doc.gridVersion == version else { throw ChatGPTTutor.Failure(message:"The worksheet changed while reading it. Read the range again.") }
+            try ScriptAIContext.refuseUnavailable(data)
             // Titles that are only column positions are named as such, as in the AI panes and on Windows (5.4.4).
             if let note = ScriptAIContext.titleNote(data) { data["columnTitles"] = note }
             let id = UUID().uuidString
             data["datasetId"] = id; data["documentId"] = doc.id
             let code = try ConversationRScript.dataset(data)
             data["rCode"] = code; rData += code + "\n"
+            ConversationRScript.removeLocalFields(&data)
             datasets[id] = (doc.id,version,data)
             let source = "\(data["workbook"] ?? doc.title) · \(data["sheet"] ?? "") · \(data["range"] ?? "") · \(data["rowCount"] ?? 0) rows"
             remember(source)
@@ -231,7 +233,7 @@ import WebKit
             let title = record.flatMap(RunRecordR.title(of:)) ?? viewer.analysisCatalog[operation]?["title"] as? String ?? operation
             let id = UUID().uuidString, html = output["html"] as? String ?? ""
             let previous = viewer.learningLastDocumentID
-            let report = viewer.appendReport(ReportEntry(id:id,title:title,operation:operation,body:html,record:record,recipe:output["recipe"] as? Bool ?? false,helpPath:viewer.analysisCatalog[operation]?["help"] as? String))
+            let report = try viewer.addResult(ReportEntry(id:id,title:title,operation:operation,body:html,record:record,recipe:output["recipe"] as? Bool ?? false,helpPath:viewer.analysisCatalog[operation]?["help"] as? String))
             viewer.learningLastDocumentID = previous
             if let learner { viewer.tabs.selectTabViewItem(learner.item) }
             let result: [String:Any] = ["state":"complete","operation":operation,"engineVersion":viewer.engineVersion,"datasetId":datasetID,"report":report.title,"reportId":report.id,"resultId":id,"text":Self.plain(html),"inputHistory":output["history"] ?? [],"values":output["values"] ?? [:],"hasSVG":html.contains("<svg")]

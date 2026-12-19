@@ -53,7 +53,8 @@ extension Viewer {
         panel.message = format == "rds" ? "Save the current worksheet as one R table." : "Save all worksheets as named R tables."
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url, !doc.gridUnavailable, !doc.fileBusy else { return }
-            let version = doc.gridVersion; doc.fileBusy = true
+            // Whether the file may be replaced is settled as its name is accepted (pull request 77's second review).
+            let version = doc.gridVersion, replacing = FileReplacement.isTaken(url); doc.fileBusy = true
             // The grid stores the cells as a typed snapshot and returns the table manifest.
             doc.web.callAsyncJavaScript("return window.statsDirectGrid.rDataSnapshot(single)", arguments: ["single": format == "rds"], in: nil, in: .page) { result in
                 guard !self.discardUnavailableWorksheetSave(doc, snapshot: try? result.get()) else { return }
@@ -66,7 +67,7 @@ extension Viewer {
                 }
                 let script = self.root.appendingPathComponent("R/data-files.R")
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let result = Result { try RDataFileIO.write(snapshot: file, tables: tables, to: url, format: format.lowercased(), script: script) }
+                    let result = Result { try RDataFileIO.write(snapshot: file, tables: tables, to: url, format: format.lowercased(), script: script, replacing: replacing) }
                     DispatchQueue.main.async {
                         SnapshotStore.shared.forget(snapshotID)
                         doc.fileBusy = false

@@ -10,14 +10,14 @@ import {worksheetCommands} from './worksheet-commands.mjs';
 import {worksheetRImport} from './worksheet-r.mjs';
 import type {WorksheetCommand} from './WorksheetAnalysis';
 import {findCell} from './find.mjs';
-import { columnName, MAX_ROWS, MAX_COLS } from './store.mjs';
+import { columnName, delimitedText, MAX_ROWS, MAX_COLS } from './store.mjs';
 import { rDataTables } from './r-data.mjs';
 import { csvWorkbook } from './csv.mjs';
 import { tutorInfo, tutorData, worksheetAIData, copilotSelection } from './tutor-data.mjs';
 import { aiWorksheetState, selectionAddress, selectionFingerprint, headingCells, worksheetAISelection } from './ai-selection.mjs';
 import { measurementColumns, measurementTransfer, pairedDifferencePlot } from './measurement-columns.mjs';
 import { decodeSnapshot, encodeSnapshot } from './snapshot.mjs';
-import {analysisMetadata, pickedGroupRanges, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision} from './analysis-source.mjs';
+import {analysisMetadata, pickedGroupRanges, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision, requireReadSheet, readRevision} from './analysis-source.mjs';
 import {planWriteBack} from './write-back.mjs';
 import { WorkbookStore, cellKind } from './workbook.mjs';
 import { selectAdjacentCell, cellMovement, makeArrowKeyEditor } from './navigation';
@@ -41,6 +41,11 @@ function prepareWriteFrames(request: any, sheetIndex: number) {
     if (request.placement !== 'AfterSelection' || !Number.isInteger(x) || !Number.isInteger(width)
         || x < 0 || width < 1 || width > target.columns.length - x) throw new Error('Refresh worksheet to choose the output location.');
     range = {columns: Array.from({length: width}, (_, i) => x + i)};
+  } else if (request?.revision) {
+    // One range: the sheet must be the one the analysis read, its cells unchanged, or the results would sit beside (or
+    // replace) values they were not computed from.
+    try { requireReadSheet(workbook, sheet, request.revision); }
+    catch { throw new Error('the worksheet changed after the analysis read it'); }
   }
   const plan = planWriteBack(target, request?.frames, request?.placement, range,
     {backed: workbook.backed, startAtTop: !!sliceTarget});
@@ -261,8 +266,7 @@ function App() {
   };
   const copy = () => {
     const {rows,cols} = editableCells('copy');
-    const quote = (v: string) => /[\t\n\r"]/.test(v) ? '"' + v.replaceAll('"', '""') + '"' : v;
-    return rows.map(r => cols.map(c => quote(store.get(c, r))).join('\t')).join('\n');
+    return delimitedText(store, rows, cols);
   };
   const paste = (text: string) => {
     attempt(() => {
@@ -418,7 +422,8 @@ function App() {
         if (shown && applied && plan.written.length) setSelection({...empty, current: {cell: [plan.written[0].x, plan.written[0].y], range: plan.written[0], rangeStack: []}});
         const where = sheet.name ? ` in worksheet ${sheet.name}` : '';
         setMessage(plan.message + where + (applied ? (shown ? ' · Undo restores the previous cells' : ' · show that worksheet to undo') : ''));
-        return {message: plan.message + where, written: plan.written};
+        // The revision after the write: a follow-on of this analysis writes beside these results only while it holds.
+        return {message: plan.message + where, written: plan.written, revision: readRevision(workbook, sheet)};
       },
       clearSelection: () => { selectionRef.current = empty; setSelection(empty); },
       printHTML: () => {
@@ -430,7 +435,7 @@ function App() {
       csvData: () => store.csv(),
       csvSnapshot: (delimiter = ',') => {
         commitForRead();
-        return {text: store.csv(delimiter), canSaveDocument: !workbook.backed && workbook.sheets.length === 1 && !workbook.formulaCount && !workbook.sheets.some((s:any) => s.rColumns)};
+        return {text: store.csvFile(delimiter), canSaveDocument: !workbook.backed && workbook.sheets.length === 1 && !workbook.formulaCount && !workbook.sheets.some((s:any) => s.rColumns)};
       },
       // R tables: the manifest travels as JSON, the cells as a typed snapshot stored with the application.
       rDataSnapshot: async (currentOnly: boolean) => {

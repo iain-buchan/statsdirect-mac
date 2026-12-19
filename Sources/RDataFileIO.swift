@@ -6,6 +6,13 @@ import Darwin
 // folder of one file per column: percent-escaped text lines, raw flag bytes and
 // little-endian doubles, which R reads and writes in bulk. Nothing is serialised per cell.
 enum RDataFileIO {
+    /// A double as hexadecimal text that R reads back exactly. Below 2^-1022 R reads "%a" text such as 0x1p-1074 as zero,
+    /// so a subnormal is written with its 13 fraction digits in full, as 0x0.…p-1022 (all 10,110 subnormals tried read back).
+    static func rHexadecimal(_ value: Double) -> String {
+        guard value.isSubnormal else { return String(format: "%a", value) }
+        let digits = String(value.significandBitPattern, radix: 16)
+        return (value.sign == .minus ? "-" : "") + "0x0." + String(repeating: "0", count: 13 - digits.count) + digits + "p-1022"
+    }
     static let kinds: [String: UInt8] = ["blank": 0, "number": 1, "text": 2, "datetime": 3, "timespan": 4, "boolean": 5, "error": 6]
     // Reads an R data file into a workbook description whose sheets name snapshot files in
     // `snapshots` (one per table) instead of listing cells.
@@ -22,6 +29,9 @@ enum RDataFileIO {
             for (t, table) in tables.enumerated() {
                 guard let name = table["name"] as? String, let rows = table["rows"] as? Int, let columns = table["columns"] as? [[String: Any]] else { throw error("R returned an invalid table.") }
                 var sheet = SnapshotSheet(name: name, columns: [])
+                // As on Windows (RDataFiles.cs), a table with members of a factor's NA level or with timestamps that look identical
+                // but differ beyond displayed precision is saved back only while unchanged (Grid/r-data.mjs).
+                var naLevelMembers = false, ambiguousDates = false
                 for (c, column) in columns.enumerated() {
                     let type = column["type"] as? String ?? "character"
                     let base = folder.appendingPathComponent("col-\(t)-\(c)")
@@ -34,16 +44,27 @@ enum RDataFileIO {
                     var record = SnapshotColumn(col: c)
                     record.rows.reserveCapacity(rows + 1); record.kinds.reserveCapacity(rows + 1); record.nums.reserveCapacity(rows + 1)
                     record.rows.append(0); record.kinds.append(2); record.nums.append(.nan); record.texts[0] = column["name"] as? String ?? "Column \(c + 1)"
+                    var exactDates: [String: Double] = [:], ordinaryDates = Set<String>()
                     for i in 0..<rows {
-                        let kind = kinds[i]
+                        // Kind 6 and missing flag 2: a member of a factor's NA level, shown as an empty cell but kept apart from a
+                        // missing value (shared data-files.R, Windows bbcd5856).
+                        let naLevel = kinds[i] == 6 || missing?[i] == 2, kind = kinds[i] == 6 ? 0 : kinds[i]
                         let ordinal = record.rows.count
                         record.rows.append(UInt32(i + 1)); record.kinds.append(kind)
                         if kind == 1, let nums { record.nums.append(nums[i]) } else { record.nums.append(.nan); if kind != 0 && !text[i].isEmpty { record.texts[ordinal] = text[i] } }
                         var extra: [String] = []
-                        if let missing, missing[i] != 0 { extra.append("\"rMissing\":true") }
-                        if let raw, !raw[i].isNaN { extra.append("\"rRaw\":\"\(String(format: "%.17g", raw[i]))\"") }
+                        if naLevel { extra.append("\"rNaLevel\":true"); naLevelMembers = true }
+                        else if let missing, missing[i] != 0 { extra.append("\"rMissing\":true") }
+                        if let raw, !raw[i].isNaN {
+                            // In hexadecimal, which R reads back exactly: R's reading of decimal text is out by one unit in the
+                            // last place for about one value in six, 17 digits or the shortest form alike (19 December 2026).
+                            extra.append("\"rRaw\":\"\(rHexadecimal(raw[i]))\"")
+                            if let previous = exactDates[text[i]], previous != raw[i] { ambiguousDates = true }
+                            exactDates[text[i]] = raw[i]
+                        } else if raw != nil && kind != 0 { ordinaryDates.insert(text[i]) }
                         if !extra.isEmpty { record.extras[ordinal] = "{" + extra.joined(separator: ",") + "}" }
                     }
+                    if exactDates.keys.contains(where: ordinaryDates.contains) { ambiguousDates = true }
                     sheet.columns.append(record)
                 }
                 let file = snapshots.appendingPathComponent("\(id)-\(t).sdcol")
@@ -51,8 +72,9 @@ enum RDataFileIO {
                 var rowNames: [String] = []
                 if table["rowNames"] as? Bool == true { rowNames = try lines(folder.appendingPathComponent("rows-\(t).txt"), count: rows) }
                 sheets.append(["name": name, "hidden": false, "headerRow": true, "rows": rows + 1, "csvRows": rows + 1, "columns": max(1, columns.count), "cells": [], "snapshot": file.path,
-                               "rColumns": columns.map { ["type": $0["type"] ?? "character", "levels": $0["levels"] ?? [], "naLevel": $0["naLevel"] ?? false, "ordered": $0["ordered"] ?? false, "tzone": $0["tzone"] ?? ""] },
-                               "rRowNames": rowNames, "rRowNamesType": table["rowNamesType"] ?? "character", "rObjectName": table["object"] ?? name, "rObjectType": table["shape"] ?? "data.frame"])
+                               "rColumns": columns.map { ["type": $0["type"] ?? "character", "levels": $0["levels"] ?? [], "naLevel": $0["naLevel"] ?? 0, "ordered": $0["ordered"] ?? false, "tzone": $0["tzone"] ?? ""] },
+                               "rRowNames": rowNames, "rRowNamesType": table["rowNamesType"] ?? "character", "rObjectName": table["object"] ?? name, "rObjectType": table["shape"] ?? "data.frame",
+                               "rNaLevelMembers": naLevelMembers, "rAmbiguousDates": ambiguousDates])
             }
         } catch { for file in written { try? FileManager.default.removeItem(at: file) }; throw error }
         return ["name": manifest["name"] ?? url.lastPathComponent, "formulaCount": 0, "sheets": sheets, "warnings": manifest["warnings"] ?? []]
@@ -61,7 +83,7 @@ enum RDataFileIO {
     // Writes the grid's snapshot (one sheet per table; extras carry the original R `rMissing`
     // and `rRaw` markers) with the table manifest the grid built (name, shape, row names and
     // column name, type, levels, ordered, tzone) to an .rds or .RData file.
-    static func write(snapshot: URL, tables: [[String: Any]], to url: URL, format: String, script: URL) throws {
+    static func write(snapshot: URL, tables: [[String: Any]], to url: URL, format: String, script: URL, replacing: Bool) throws {
         guard !tables.isEmpty else { throw error("There are no tables to save.") }
         let sheets = try Snapshot.decode(try Data(contentsOf: snapshot))
         guard sheets.count == tables.count else { throw error("The R tables do not match the worksheet snapshot.") }
@@ -72,12 +94,18 @@ enum RDataFileIO {
             let name = table["name"] as? String ?? "Data"
             guard objectNames.insert(name).inserted else { throw error("Give each worksheet a different name before saving all tables to RData.") }
             guard let columns = table["columns"] as? [[String: Any]], !columns.isEmpty, let rows = table["rows"] as? Int else { throw error("Every R table needs at least one column.") }
+            // Row names are written only for the rows they came with (the grid refuses an edited table that has them, as Windows
+            // does); a count that no longer matches would give them to the wrong rows, or lose them (reliability audit R3).
+            let rowNames = table["rowNames"] as? [String] ?? []
+            guard rowNames.isEmpty || rowNames.count == rows else {
+                throw error("\(name) has \(rowNames.count) row names for \(rows) rows, so it was not saved. Save the edited data as Excel, or export a copy with automatic row names.")
+            }
             let records = Dictionary(uniqueKeysWithValues: sheets[t].columns.map { ($0.col, $0) })
             // Column names travel as escaped lines (a CSV field would turn a carriage return into a line feed).
             try writeLines(columns.enumerated().map { $1["name"] as? String ?? "Column \($0 + 1)" }, to: folder.appendingPathComponent("names-\(t).txt"), where: "column names of \(name)")
             for (c, column) in columns.enumerated() {
                 let type = column["type"] as? String ?? "character"
-                manifest.append([String(t), name, table["shape"] as? String ?? "data.frame", String(rows), String(c), type, column["ordered"] as? Bool == true ? "true" : "false", column["tzone"] as? String ?? "UTC", column["naLevel"] as? Bool == true ? "true" : "false", table["rowNamesType"] as? String ?? "character"])
+                manifest.append([String(t), name, table["shape"] as? String ?? "data.frame", String(rows), String(c), type, column["ordered"] as? Bool == true ? "true" : "false", column["tzone"] as? String ?? "UTC", naLevelPlace(column["naLevel"]), table["rowNamesType"] as? String ?? "character"])
                 let record = records[c] ?? SnapshotColumn(col: c)
                 var text = [String](repeating: "", count: rows), raw = [String](repeating: "", count: rows)
                 var missing = [UInt8](repeating: 0, count: rows), nums = [Double](repeating: .nan, count: rows)
@@ -86,7 +114,7 @@ enum RDataFileIO {
                     if record.kinds[i] == 1 && !record.nums[i].isNaN { nums[r] = record.nums[i]; text[r] = Snapshot.jsNumber(record.nums[i]) }
                     else { text[r] = record.texts[i] ?? "" }
                     if let extra = record.extras[i], let object = try? JSONSerialization.jsonObject(with: Data(extra.utf8)) as? [String: Any] {
-                        if object["rMissing"] as? Bool == true { missing[r] = 1 }
+                        if object["rNaLevel"] as? Bool == true { missing[r] = 2 } else if object["rMissing"] as? Bool == true { missing[r] = 1 }
                         if let value = object["rRaw"] as? String { raw[r] = value }
                     }
                 }
@@ -99,14 +127,25 @@ enum RDataFileIO {
                 try writeDoubles(nums, to: base.appendingPathExtension("nums"))
                 try writeLines(column["levels"] as? [String] ?? [], to: folder.appendingPathComponent("levels-\(t)-\(c).txt"), where: "levels of \(place)")
             }
-            try writeLines(table["rowNames"] as? [String] ?? [], to: folder.appendingPathComponent("rows-\(t).txt"), where: "row names of \(name)")
+            try writeLines(rowNames, to: folder.appendingPathComponent("rows-\(t).txt"), where: "row names of \(name)")
         }
         try csv(manifest, to: folder.appendingPathComponent("manifest.csv"))
-        let output = url.deletingLastPathComponent().appendingPathComponent(".statsdirect-" + UUID().uuidString + ".tmp")
-        defer { try? FileManager.default.removeItem(at: output) }
+        // R writes into a private folder beside the destination, so no one else can open the file while it is written; the file
+        // then takes the old file's access (its mode, access-control list and group), or what a new file there would inherit,
+        // before the atomic move into place (FileReplacement, reliability audit R5).
+        let staging = try FileReplacement.stagingFolder(beside: url)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let output = staging.appendingPathComponent("data.tmp")
         try run(script, arguments: ["write", folder.path, output.path, format], folder: folder)
-        // The temporary file is beside the destination, so replacement is atomic.
-        guard rename(output.path, url.path) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        try FileReplacement.install(output, at: url, replacing: replacing)
+    }
+
+    // The manifest's naLevel: the place of R's NA level among a factor's levels, 0 for none (shared data-files.R). A true or
+    // false from an earlier reader stays as it was: R takes true as the last place.
+    static func naLevelPlace(_ value: Any?) -> String {
+        guard let number = value as? NSNumber else { return "0" }
+        if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
+        return String(number.intValue)
     }
 
     // Text lines: one per value, with %, newline and carriage return percent-encoded and a

@@ -207,6 +207,31 @@ private final class WorksheetMenuProbe: NSObject {
         try check(clipboard.string(forType:.string)==expectedCopy, "native Cut copies every cell before clearing the selection")
         _ = try await js(grid,"statsDirectGrid.undo();true")
         try await wait { try await js(grid,"statsDirectGrid.copyText()") as? String == expectedCopy }
+        // Reliability audit A8 (19 Dec 2026): Edit → Copy puts a field holding a quote in quotes and ends an empty last row, so that
+        // Edit → Paste of the copy clears that row instead of leaving what was there. (A draft's Copy threw: Codex's probe.)
+        guard let editMenu = NSApp.mainMenu, let copyItem = item(editMenu, "copy"), let pasteItem = item(editMenu, "paste") else {
+            throw NSError(domain: "AnalysisWorkflow", code: 1, userInfo: [NSLocalizedDescriptionKey: "Edit → Copy or Paste missing"])
+        }
+        func values(_ column: Int) async throws -> String {
+            try await js(grid, "statsDirectGrid.columnValues({columns:[\(column)],first:1,last:2}).columns[0].values.join('|')") as? String ?? "?"
+        }
+        _ = clipboard.clearContents(); _ = clipboard.setString("Group \"A\"\n\n", forType: .string)
+        try await selectForMenu(["x": 0, "y": 0, "width": 1, "height": 2])
+        viewer.editCommand(pasteItem)
+        try await wait { try await values(0) == "Group \"A\"|" }
+        try await selectForMenu(["x": 0, "y": 0, "width": 1, "height": 2])
+        _ = clipboard.clearContents()
+        viewer.editCommand(copyItem)
+        try await wait { clipboard.string(forType: .string) == "\"Group \"\"A\"\"\"\n\n" }
+        let before = try await values(1)
+        try check(!before.hasSuffix("|"), "the paste target's second row holds a value before the paste")
+        try await selectForMenu(["x": 1, "y": 0, "width": 1, "height": 2])
+        viewer.editCommand(pasteItem)
+        try await wait { try await values(1) == "Group \"A\"|" }
+        try check(true, "Edit → Copy quotes a field holding a quote and ends an empty last row; Edit → Paste of it reads the quote back and clears that row (audit A8)")
+        _ = try await js(grid, "statsDirectGrid.undo();statsDirectGrid.undo();true")
+        try await selectForMenu(twoByTwo)
+        try await wait { try await js(grid,"statsDirectGrid.copyText()") as? String == expectedCopy }
         _ = clipboard.setString("context reload canary",forType:.string)
         let controlMenu = try await nativeClick(down:.leftMouseDown,up:.leftMouseUp,flags:.control)
         try check(try await yes(grid,"window.trustedWorksheetMenu && "+hasTwoByTwo), "Control-click opens the native editing menu on the highlighted cells")
@@ -268,6 +293,20 @@ private final class WorksheetMenuProbe: NSObject {
         let id = SnapshotStore.shared.register(staged)
         try check(viewer.discardUnavailableWorksheetSave(grid,snapshot:["id":id]) && SnapshotStore.shared.file(for:id) == nil && !FileManager.default.fileExists(atPath:staged.path),
                   "a snapshot that arrives after termination is released without writing the destination")
+        // Reliability audit C4: an upload the page stops while its body is being written leaves no file; one not stopped is kept.
+        let snapshots = { Set((try? FileManager.default.contentsOfDirectory(atPath: SnapshotStore.shared.directory.path)) ?? []) }
+        let beforeUploads = snapshots()
+        let stopped = StandInSnapshotUpload(body: Data(repeating: 7, count: 4_000_000))
+        SnapshotStore.shared.webView(waitingForm.web, start: stopped); SnapshotStore.shared.webView(waitingForm.web, stop: stopped)
+        let kept = StandInSnapshotUpload(body: Data(repeating: 8, count: 1_000))
+        SnapshotStore.shared.webView(waitingForm.web, start: kept)
+        try await wait { kept.events.contains("finish") }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let keptID = (try? JSONSerialization.jsonObject(with: kept.data) as? [String: Any])?["id"] as? String
+        let keptFile = keptID.flatMap { SnapshotStore.shared.file(for: $0) }
+        try check(stopped.events.isEmpty && keptFile != nil && snapshots().subtracting(beforeUploads) == [keptFile!.lastPathComponent],
+                  "reliability audit C4: an upload the page stops while it is written leaves no snapshot file, and one not stopped is stored")
+        SnapshotStore.shared.forget(keptID!)
         try await wait { try await yes(waitingForm,"document.body.innerText.includes('The source worksheet stopped')") }
         try check(waitingForm.operationSourceSnapshot == nil,"an analysis waiting for the stopped worksheet invalidates its input and tells the user")
         // The engine may deliver progress after the worksheet's termination notification.
@@ -1141,8 +1180,8 @@ extension AnalysisWorkflowTests {
             }
         }
 
-        for scenario in ["forward", "reverse", "new", "changed", "single"] {
-            let reverse = scenario == "reverse", single = scenario == "single"
+        for scenario in ["forward", "reverse", "new", "changed", "single", "single-changed"] {
+            let reverse = scenario == "reverse", single = scenario.hasPrefix("single")
             let first = reverse ? d : a, last = reverse ? a : d
             _ = try await grid.web.callAsyncJavaScript("""
             statsDirectGrid.selectCells({...last,stack:single?[]:[first]});return true;
@@ -1182,6 +1221,12 @@ extension AnalysisWorkflowTests {
                 _ = try await js(grid, "statsDirectGrid.setCellText({col:6,row:10,text:'edited sentinel'});true")
                 try await wait { try await yes(grid, "statsDirectGrid.csvData().includes('edited sentinel')") }
             }
+            if scenario == "single-changed" {
+                // Reliability audit A1: D7 changes from 3 to 30 after the form read D6:D9, so results computed from 3 must not
+                // be written beside 30, nor the original columns copied beside them.
+                _ = try await js(grid, "statsDirectGrid.setCellText({col:3,row:6,text:'30'});true")
+                try await wait { try await yes(grid, "statsDirectGrid.columnValues({columns:[3],first:7,last:7}).columns[0].values[0]==='30'") }
+            }
             let sourceBeforeOutput = try await js(grid, "statsDirectGrid.csvData()") as? String
             try await submit(form)
             try await text(form, "new_column_name", "New column name", "Paired difference")
@@ -1202,6 +1247,20 @@ extension AnalysisWorkflowTests {
                     try check(report.reportEntries?.last?.body.contains("The worksheet has changed") == true,
                               "an edit after acquisition explains why Apply Function opened a new worksheet")
                 }
+            } else if scenario == "single-changed" {
+                guard let results = viewer.documents.first(where: { $0.kind == "grid" && !docsBefore.contains($0.id) }) else {
+                    try check(false, "Apply Function opened its results in a new worksheet when the source changed after the read"); return
+                }
+                defer { viewer.remove(results) }
+                try await wait { try await yes(results, "window.statsDirectGrid?.analysisSource().columns.includes('Paired difference')===true") }
+                let values = try await js(results, "statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')") as? String
+                let width = try await js(results, "statsDirectGrid.analysisSource().columns.length") as? Int
+                let sourceUnchanged = try await js(grid, "statsDirectGrid.csvData()") as? String == sourceBeforeOutput
+                let body = report.reportEntries?.last?.body ?? ""
+                let explained = body.contains("(the worksheet changed after the analysis read it)") && body.contains("without the original columns.")
+                try check(values == "2,6,14,18" && width == 1 && sourceUnchanged && explained,
+                          "an edit after the one-range read leaves the worksheet as edited and opens the results alone, with the reason (values \(values ?? "none"), width \(width.map(String.init) ?? "none"), unchanged \(sourceUnchanged), explained \(explained))")
+                print("PASS: one-range Apply Function refuses to write or copy beside a cell edited after its read (audit A1)")
             } else if single {
                 let values = try await js(grid, "statsDirectGrid.columnValues({columns:[4],first:1,last:9}).columns[0].values.join(',')") as? String
                 try check(values == ",,,,,2,6,14,18", "one-range Apply Function still writes beside the original data rows on an unheaded worksheet")
@@ -1227,6 +1286,140 @@ extension AnalysisWorkflowTests {
                 try check(true, "one native Undo restores the worksheet, including every shifted cell (\(scenario))")
             }
         }
+        // Reliability audit A1, Codex's retest of 19 Dec 2026: Start another run refreshes the form's source while a run is under
+        // way. The run read First; the form then shows Second, unedited like First (the same version in the same workbook
+        // revision). The results belong to First: written beside First's Weight column, Second left alone. In a new worksheet
+        // they open alone, as the form's source no longer describes the sheet read. Unswitched (the control), the new worksheet
+        // holds the original column beside the results.
+        for run in ["after", "new-switched", "new-control"] {
+            let switched = run != "new-control", toNew = run != "after"
+            let two = viewer.newDocument(kind: "grid", title: "Two sheets", url: viewer.root.appendingPathComponent("Grid/index.html"))
+            defer { viewer.remove(two) }
+            try await wait { try await yes(two, "!!window.statsDirectGrid") }
+            _ = try await two.web.callAsyncJavaScript("""
+            const weights = values => [{col:0,row:0,text:'Weight',kind:'text'}, ...values.map((v,i)=>({col:0,row:i+1,text:String(v),kind:'number'}))];
+            await statsDirectGrid.loadWorkbook({name:'Two sheets',sheets:[{name:'First',rows:4,columns:2,headerRow:true,cells:weights([2,5,3])},{name:'Second',rows:4,columns:2,headerRow:true,cells:weights([9,8,7])}]});
+            return true;
+            """, arguments: [:], in: nil, contentWorld: .page)
+            try await wait { try await yes(two, "statsDirectGrid.analysisSource().sheetName==='First' && document.querySelectorAll('.sheetbar [role=tab]').length===2") }
+            viewer.tabs.selectTabViewItem(two.item)
+            _ = try await js(two, "statsDirectGrid.selectCells({x:0,y:1,width:1,height:3,stack:[]});true")
+            viewer.openAnalysisOperation("ApplyFunction", label: "Apply Function", sourceID: two.id)
+            guard let form = viewer.active, form.kind == "operation" else { try check(false, "Apply Function opens on First (\(run))"); return }
+            defer { form.repeatAnalysis = false; viewer.remove(form) }
+            if toNew {
+                try await wait { try await yes(form, "!!document.querySelector('select[name=output-placement] option[value=new]')") }
+                _ = try await js(form, """
+                (()=>{const select=document.querySelector('select[name=output-placement]');select.value='new';
+                  select.dispatchEvent(new Event('change',{bubbles:true}));return true;})()
+                """)
+                try await wait { form.outputPlacement == "new" }
+            }
+            let docsBefore = Set(viewer.documents.filter { $0.kind == "grid" }.map(\.id))
+            let reportsBefore = report.reportEntries?.count ?? 0
+            try await text(form, "expression", "Enter an expression", "X1*2")
+            if switched {
+                // As a user would: tick Start another run, show Second with its own Weight cells selected, return to the form.
+                form.repeatAnalysis = true
+                viewer.tabs.selectTabViewItem(two.item)
+                _ = try await js(two, "document.querySelectorAll('.sheetbar [role=tab]')[1].click();true")
+                try await wait { try await yes(two, "statsDirectGrid.analysisSource().sheetName==='Second'") }
+                _ = try await js(two, "statsDirectGrid.selectCells({x:0,y:1,width:1,height:3,stack:[]});true")
+                viewer.tabs.selectTabViewItem(form.item)
+                try await wait { form.operationSourceSnapshot?["sheetName"] as? String == "Second" }
+            }
+            try await submit(form)
+            try await text(form, "new_column_name", "New column name", "Double")
+            try await submit(form)
+            try await wait { report.reportEntries?.count == reportsBefore + 1 }
+            form.repeatAnalysis = false
+            let sheets = try await js(two, "[0,1].map(i=>statsDirectGrid.columnValues({sheet:i,sheetName:['First','Second'][i],columns:[0,1],first:1,last:4}).columns.map(c=>c.values.join(',')).join(' | ')).join(' || ')") as? String ?? ""
+            let body = report.reportEntries?.last?.body ?? ""
+            if toNew {
+                guard let results = viewer.documents.first(where: { $0.kind == "grid" && !docsBefore.contains($0.id) }) else {
+                    try check(false, "Apply Function opened its results in a new worksheet (\(run))"); return
+                }
+                defer { viewer.remove(results) }
+                try await wait { try await yes(results, "window.statsDirectGrid?.analysisSource().columns.includes('Double')===true") }
+                let opened = try await js(results, "(()=>{const s=statsDirectGrid.analysisSource();return s.columns.map((t,i)=>statsDirectGrid.columnValues({columns:[i],first:1,last:4}).columns[0].values.join(',')).join(' | ');})()") as? String ?? ""
+                let alone = run == "new-switched"
+                let expected = alone ? "Double,4,10,6" : "Weight,2,5,3 | Double,4,10,6"
+                let reason = !alone || body.contains("without the original columns. The form now shows a different worksheet from the one the analysis read.")
+                try check(opened == expected && sheets == "Weight,2,5,3 | ,,, || Weight,9,8,7 | ,,," && reason,
+                          "Apply Function's new worksheet after a read of First (\(run)): opened \(opened), sheets \(sheets), reason given \(reason)")
+            } else {
+                try check(sheets == "Weight,2,5,3 | Double,4,10,6 || Weight,9,8,7 | ,,," && body.contains("in worksheet First"),
+                          "Apply Function writes First's results into First after the form moved to Second (sheets \(sheets))")
+            }
+            print("PASS: Apply Function keeps a run's results with the sheet it read when Start another run refreshes the form (audit A1, \(run))")
+        }
+        // Reliability audit D2, Codex's retest of 690c4451: a result that a full report refuses ends the run there. Start another run does
+        // not begin again, and the source worksheet keeps its selection; with room, the result goes in and the next run begins as before.
+        do {
+            let source = viewer.newDocument(kind: "grid", title: "Full report source", url: viewer.root.appendingPathComponent("Grid/index.html"))
+            defer { viewer.remove(source) }
+            try await wait { try await yes(source, "!!window.statsDirectGrid") }
+            _ = try await source.web.callAsyncJavaScript("""
+            await statsDirectGrid.loadWorkbook({name:'Full report source',sheets:[{name:'Data',rows:4,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Weight',kind:'text'},{col:0,row:1,text:'2',kind:'number'},{col:0,row:2,text:'5',kind:'number'},{col:0,row:3,text:'3',kind:'number'}]}]});
+            return true;
+            """, arguments: [:], in: nil, contentWorld: .page)
+            try await wait { try await yes(source, "statsDirectGrid.analysisSource().sheetName==='Data'") }
+            viewer.tabs.selectTabViewItem(source.item)
+            _ = try await js(source, "statsDirectGrid.selectCells({x:0,y:1,width:1,height:3,stack:[]});true")
+            // The grid draws again after a selection and installs statsDirectGrid afresh, so these checks read the grid's own state
+            // (Codex's note on round 10): A2:A4 is one rectangle, column 0 with rows 2 to 4; cleared, there is no selection or slice.
+            let selected = "(()=>{const s=statsDirectGrid.analysisSource();return s.selection.length===1&&s.selection[0]===0&&s.range?.first===2&&s.range?.last===4;})()"
+            let cleared = "(()=>{const s=statsDirectGrid.analysisSource();return !s.slices&&!s.selection.length;})()"
+            try await wait { try await yes(source, selected) }
+            viewer.openAnalysisOperation("ApplyFunction", label: "Apply Function", sourceID: source.id)
+            guard let form = viewer.active, form.kind == "operation" else { try check(false, "Apply Function opens for the full-report check"); return }
+            defer { form.repeatAnalysis = false; viewer.remove(form) }
+            try await wait { try await yes(form, "!!document.querySelector('select[name=output-placement]')") }
+            let kept = report.reportEntries ?? []
+            defer { report.reportEntries = kept; viewer.renderReport(report) }
+            func filler(_ count: Int) -> [ReportEntry] {
+                (0..<count).map { ReportEntry(id: "d2-repeat-filler-\($0)", title: "Filler", operation: "", body: "<p>Filler</p>", record: nil) }
+            }
+            report.reportEntries = kept + filler(10_000 - kept.count)
+            viewer.activeReportID = report.id
+            form.repeatAnalysis = true
+            viewer.finishOperationReport(form, ["html": "<p>Refused result</p>"], frames: [], note: nil)
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            let keptSelection = try await yes(source, selected)
+            try check(report.reportEntries?.count == 10_000 && !(report.reportEntries ?? []).contains { $0.body.contains("Refused result") } && keptSelection
+                      && form.repeatAnalysis && viewer.active === form,
+                      "A result a full report refuses ends the run, with no further run and the source's selection (A2:A4) kept: \(report.reportEntries?.count ?? 0) sections, selection kept \(keptSelection)")
+            report.reportEntries = kept + filler(9_999 - kept.count)
+            viewer.finishOperationReport(form, ["html": "<p>Accepted result</p>"], frames: [], note: nil)
+            // Start another run clears the source's selection for the next run and brings the form to the front. Bounded, and on a
+            // timeout the check says what was in front and what the grid held.
+            var repeated = false
+            for _ in 0..<200 where !repeated {
+                repeated = try await yes(source, cleared) && viewer.active === form
+                if !repeated { try await Task.sleep(nanoseconds: 100_000_000) }
+            }
+            form.repeatAnalysis = false
+            let gridState = try await js(source, "JSON.stringify(statsDirectGrid.analysisSource())") as? String ?? ""
+            try check(repeated && report.reportEntries?.count == 10_000 && report.reportEntries?.last?.body.contains("Accepted result") == true,
+                      "With room for one more, the result goes in and Start another run goes on to the next run: \(report.reportEntries?.count ?? 0) sections, in front \(viewer.active?.kind ?? "nothing") '\(viewer.active?.title ?? "")', form in front \(viewer.active === form), grid \(gridState.prefix(400))")
+            print("PASS: reliability audit D2 (Codex's retest of 690c4451): a result a full report refuses ends the run there, with no further run and the source worksheet's selection kept; with room, the result goes in and Start another run begins the next run")
+        }
         try check(try Data(contentsOf: workbook) == saved, "Apply Function did not alter the saved XLSX before Save")
     }
+}
+
+/// A snapshot upload as the page makes one, for reliability audit C4.
+final class StandInSnapshotUpload: NSObject, WKURLSchemeTask {
+    let request: URLRequest
+    var events: [String] = []
+    var data = Data()
+    init(body: Data) {
+        var request = URLRequest(url: URL(string: SnapshotStore.scheme + "://blob/")!)
+        request.httpMethod = "POST"; request.httpBody = body
+        self.request = request
+    }
+    func didReceive(_ response: URLResponse) { events.append("response") }
+    func didReceive(_ data: Data) { events.append("data"); self.data.append(data) }
+    func didFinish() { events.append("finish") }
+    func didFailWithError(_ error: Error) { events.append("fail") }
 }

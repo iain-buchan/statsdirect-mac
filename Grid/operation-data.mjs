@@ -183,6 +183,8 @@ export function screenSelection(source, prompt) {
   if (input.lazy) throw new Error('The selected rectangle is too large for this contingency table.');
   return Array.from({length:input.columns[0].values.length},(_,r)=>input.columns.map(c=>String(c.values[r]??'')));
 }
+// The worksheet revision a read reported, for the application, which takes it out of the answer before the engine sees it.
+const revisionOf = data => data?.revision ? {worksheetRevision: data.revision} : {};
 // Builds the input from the values a lazy request returned ({columns:[{title,values}], errors, uncached}).
 export function worksheetInputFrom(pending, data) {
   if (!data || !Array.isArray(data.columns)) throw new Error('The worksheet did not return the selected columns. Refresh the worksheet.');
@@ -231,7 +233,7 @@ export function worksheetInputFrom(pending, data) {
     const outcomes = pending.layout.outcomes ? read.slice(1+pending.layout.identifiers+block.length) : [];
     // The application replaces `columns` with the pivoted groups, so the raw cells of every column read
     // (data, identifiers, block, outcomes, in that order) travel with the provenance.
-    return {source:pending.source+' · groups by identifier', range:{firstRow:first,lastRow:last,columns}, preserveRows:true, layout:'long', roles:pending.layout, columns:[read[0]], groupIdentifiers:ids, ...(block.length?{blockIdentifiers:block}:{}), ...(outcomes.length?{outcomeColumns:outcomes}:{}), worksheet:{...worksheet, cells:read.map(c=>c.values)}};
+    return {source:pending.source+' · groups by identifier', range:{firstRow:first,lastRow:last,columns}, preserveRows:true, layout:'long', roles:pending.layout, columns:[read[0]], groupIdentifiers:ids, ...(block.length?{blockIdentifiers:block}:{}), ...(outcomes.length?{outcomeColumns:outcomes}:{}), worksheet:{...worksheet, cells:read.map(c=>c.values)}, ...revisionOf(data)};
   }
-  return {source:pending.source, range:{firstRow:first,lastRow:last,columns}, preserveRows:true, columns:read, worksheet};
+  return {source:pending.source, range:{firstRow:first,lastRow:last,columns}, preserveRows:true, columns:read, worksheet, ...revisionOf(data)};
 }

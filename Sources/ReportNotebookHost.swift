@@ -21,12 +21,13 @@ extension Viewer {
         if let folder = doc.reportFileURL?.deletingLastPathComponent() { panel.directoryURL = folder }
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url, !doc.fileBusy else { return }
+            let replacing = FileReplacement.isTaken(url)
             doc.fileBusy = true
             self.status.stringValue = "Preparing Jupyter notebook…"
             Task { @MainActor in
                 defer { doc.fileBusy = false }
                 do {
-                    try await self.writeReportNotebook(doc, to: url)
+                    try await self.writeReportNotebook(doc, to: url, replacing: replacing)
                     self.status.stringValue = "Exported " + url.lastPathComponent
                 } catch {
                     self.showError("The notebook could not be exported: " + error.localizedDescription)
@@ -37,13 +38,16 @@ extension Viewer {
 
     /// Everything that can fail (report capture, complete input recovery,
     /// validation and serialization) finishes before replacing a destination.
-    func writeReportNotebook(_ doc: Document, to url: URL) async throws {
+    /// Whether it may replace a file is settled as its name is accepted, before the report is captured (pull request 77's second
+    /// review): `replacing` is FileReplacement.isTaken(url) then, and a name that was free is only ever added.
+    func writeReportNotebook(_ doc: Document, to url: URL, replacing: Bool? = nil) async throws {
+        let replacing = replacing ?? FileReplacement.isTaken(url)
         let revision = doc.reportRevision
         let entries = doc.reportEntries ?? []
         let title = doc.title
         let data = try await notebookExportData(doc)
         try notebookUnchanged(doc, revision: revision, title: title, entries: entries)
-        try data.write(to: url, options: .atomic)
+        try FileReplacement.write(data, to: url, replacing: replacing)
     }
 
     func notebookExportData(_ doc: Document) async throws -> Data {
@@ -52,6 +56,8 @@ extension Viewer {
         }
         let revision = doc.reportRevision
         let entries = doc.reportEntries ?? []
+        // Reliability audit D2, as Windows 6b0f75f7: a notebook of more sections than StatsDirect opens again is never written.
+        guard entries.count <= RunRecordR.reportResultLimit else { throw ReportNotebook.Failure(message: ReportFull.notSaved(entries.count)) }
         let title = doc.title
         let ids = entries.map(\.id)
         try notebookInputPreflight(entries)

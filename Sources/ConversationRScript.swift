@@ -294,6 +294,11 @@ enum ConversationRScript {
         }
         return result + "\""
     }
+    /// Removes what a worksheet read carries for the local R binding only (each column's rText) before it goes to an AI provider.
+    static func removeLocalFields(_ data: inout [String:Any]) {
+        guard let columns = data["columns"] as? [[String:Any]] else { return }
+        data["columns"] = columns.map { column in var column = column; column.removeValue(forKey: "rText"); return column }
+    }
     static func literal(_ value: Any) throws -> String {
         if value is NSNull { return "NA" }
         let text = value as? String ?? String(describing:value)
@@ -308,7 +313,10 @@ enum ConversationRScript {
         var values: [String] = [], names: [String] = []
         for column in columns {
             guard let index = column["index"] as? Int, let cells = column["values"] as? [Any] else { throw Failure(message:"The worksheet snapshot is incomplete.") }
-            values.append("  c(" + (try cells.map(literal)).joined(separator:", ") + ")")
+            // A column with any cell that is not a number is character, every value quoted, as the worksheet's own route to R
+            // makes it: text such as 01, 1 and 001 stays three categories (Grid/tutor-data.mjs rText).
+            let text = column["rText"] as? Bool == true
+            values.append("  c(" + (try cells.map { text && !($0 is NSNull) ? try quote($0 as? String ?? String(describing: $0)) : try literal($0) }).joined(separator:", ") + ")")
             names.append(try quote("column_\(index)"))
         }
         return "if (!exists(\".statsdirect_data\", inherits = FALSE)) .statsdirect_data <- list()\n.statsdirect_data[[" + (try quote(id)) + "]] <- setNames(list(\n" + values.joined(separator:",\n") + "\n), c(" + names.joined(separator:", ") + "))\n"

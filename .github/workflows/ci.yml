@@ -106,7 +106,7 @@ jobs:
       - name: Excel and data file tests
         run: |
           clang++ -std=c++17 -arch arm64 Tests/workbook-driver.cpp -o .build/workbook-driver
-          swiftc Sources/RInstallation.swift Sources/RConsoleSession.swift Sources/RSessionFolders.swift Sources/RDataFileIO.swift Sources/CSVFileIO.swift Sources/Snapshot.swift Tests/data-file-driver.swift -o .build/data-file-driver
+          swiftc Sources/RInstallation.swift Sources/RConsoleSession.swift Sources/RSessionFolders.swift Sources/RDataFileIO.swift Sources/CSVFileIO.swift Sources/FileReplacement.swift Sources/Snapshot.swift Tests/data-file-driver.swift -o .build/data-file-driver
           python3 Tests/test_xls_export.py .build/workbook-driver
           python3 Tests/test_excel.py .build/workbook-driver "$(command -v node)"
           python3 Tests/test_excel_edges.py .build/workbook-driver "$(command -v node)"

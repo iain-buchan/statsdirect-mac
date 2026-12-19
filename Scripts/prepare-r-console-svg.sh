@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 R_SCRIPT="${R_SCRIPT:-/usr/local/bin/Rscript}"
-CONSOLE_LIBRARY="${STATSDIRECT_CONSOLE_R_LIBRARY:-${STATSDIRECT_R_FOLDER:-$HOME/Library/Application Support/StatsDirect Viewer}/R Library}"
+# The tests' own R library, never StatsDirect's in this account (Scripts/test-r-folders.sh, reliability audit T1).
+source Scripts/test-r-folders.sh
+CONSOLE_LIBRARY="${STATSDIRECT_CONSOLE_R_LIBRARY:-$STATSDIRECT_R_FOLDER/R Library}"
 "$R_SCRIPT" --vanilla - "$CONSOLE_LIBRARY" <<'RSCRIPT'
 library_path <- commandArgs(trailingOnly = TRUE)[1L]
 dir.create(library_path, recursive = TRUE, showWarnings = FALSE)

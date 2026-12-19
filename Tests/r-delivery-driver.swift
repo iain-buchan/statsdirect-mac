@@ -70,6 +70,20 @@ import Darwin
         print("PASS: " + label)
     }
     static func exists(_ url: URL) -> Bool { var info = stat(); return lstat(url.path, &info) == 0 }
+    /// Whether a file is there once a test's access rule has been taken away again. macOS may go on applying the rule for a
+    /// moment, so this waits up to 30 seconds, and also accepts the file's name in its folder's listing.
+    static func present(_ url: URL) -> Bool {
+        let deadline = Date().addingTimeInterval(30)
+        repeat {
+            if exists(url) { return true }
+            if let names = try? FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path),
+               names.contains(url.lastPathComponent) { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while Date() < deadline
+        return false
+    }
+    /// Whether a file is gone: its name is not found, as opposed to its details being refused.
+    static func absent(_ url: URL) -> Bool { var info = stat(); return lstat(url.path, &info) != 0 && errno == ENOENT }
     static func folder(_ url: URL) throws -> URL { try fm.createDirectory(at: url, withIntermediateDirectories: true); return url }
     static func text(_ url: URL) -> String? { try? String(contentsOf: url, encoding: .utf8) }
     /// Paths compared as the clean-up reports them: standardized, so that a doubled slash in the work folder does not matter.
@@ -306,7 +320,7 @@ import Darwin
             if variant == "listing-denied" {
                 setup = """
                 stopifnot(system2("/bin/chmod", c("+a", shQuote("user:\(NSUserName()) deny list"), shQuote(\(directory)))) == 0L)
-                stopifnot(length(list.files(\(directory), all.files = TRUE, no.. = TRUE)) == 0L)
+                until_denied(function() length(list.files(\(directory), all.files = TRUE, no.. = TRUE)) == 0L, "R could still list the folder")
                 """
             } else if variant == "case-alias" {
                 setup = """
@@ -315,8 +329,21 @@ import Darwin
                 stopifnot(basename(\(rString(alias.path))) %in% list.files(\(directory)))
                 """
             }
-            let deny = setup + "\n" + """
-            stopifnot(system2("/bin/chmod", c("+a", shQuote("user:\(NSUserName()) deny read,readattr,readextattr"), shQuote(\(rString(target.path))))) == 0L, !file.exists(\(script)))
+            // macOS applies a new rule to a file R has just used unevenly. For a while R may still read the copy, list its folder
+            // or see the copy's details; and a rule taken away may still hold for a moment (Codex saw each of these, and this Mac
+            // failed three runs in four at first). So the setup waits, up to 30 seconds, until R really cannot read the copy (and,
+            // in that case, cannot list its folder). Whether R can still see the copy's details depends on the platform: that is
+            // reported, not required. StatsDirect must keep the copy and its launch record, and remove its start-up file, either way.
+            let deny = """
+            until_denied <- function(done, what) {
+              started <- Sys.time()
+              while (!done() && as.numeric(difftime(Sys.time(), started, units = "secs")) < 30) Sys.sleep(0.1)
+              if (!done()) stop("The test could not set up its case: ", what, " 30 seconds after the rule was added.")
+            }
+            """ + "\n" + setup + "\n" + """
+            stopifnot(system2("/bin/chmod", c("+a", shQuote("user:\(NSUserName()) deny read,readattr,readextattr"), shQuote(\(rString(target.path))))) == 0L)
+            until_denied(function() file.access(\(rString(target.path)), 4L) == -1L, "R could still read the copy")
+            cat(if (file.exists(\(script))) "COPY_DETAILS_VISIBLE" else "COPY_DETAILS_HIDDEN", "\n")
             """
             let deniedRun = try runR(rscript, try checks(work, "denied-" + variant, deny), in: empty, home: empty, session: denied)
             let restore = variant == "listing-denied" ? [denied.directory, target] : [target]
@@ -325,9 +352,11 @@ import Darwin
                 try allow.run(); allow.waitUntilExit()
                 try check(allow.terminationStatus == 0, "the test ACL is cleared after the \(variant) case")
             }
+            let details = deniedRun.output.contains("COPY_DETAILS_HIDDEN") ? "its details hidden from R"
+                : deniedRun.output.contains("COPY_DETAILS_VISIBLE") ? "its details still visible to R here" : "R did not say"
             try check(deniedRun.status == 0 && deniedRun.output.contains("PARENT_CHECKS_PASSED")
-                      && exists(target) && exists(denied.record) && !exists(denied.profile),
-                      "a copy whose attributes R may not read keeps its launch record (\(variant))", deniedRun.output)
+                      && present(target) && present(denied.record) && absent(denied.profile),
+                      "a copy R may not read keeps its launch record (\(variant); \(details))", deniedRun.output)
         }
 
         // A StatsDirect start-up file passed on through an inherited R_PROFILE_USER is never taken for the user's own.
@@ -1354,7 +1383,9 @@ import Darwin
         }
         session.start()
         try await wait("ready") { session.state == "ready" }
-        guard session.submit(source: "secret <- 'worksheet data 12345'; writeLines(c(Sys.getpid(), tempdir()), 'host-info.txt')") else {
+        // The command prints its data: since reliability audit R2 a completion names its command by ID and does not repeat its source,
+        // so the private event log holds a command's data through its output.
+        guard session.submit(source: "secret <- 'worksheet data 12345'; cat(secret, '\\n'); writeLines(c(Sys.getpid(), tempdir()), 'host-info.txt')") else {
             throw Failure(description: "the host's command was refused")
         }
         let written = session.workingDirectory.appendingPathComponent("host-info.txt")
@@ -1405,7 +1436,9 @@ import Darwin
                   && record?.host?.pid == host.processIdentifier && record?.host?.isRunning == true,
                   "a console session records its StatsDirect's identity and its worker's in its private folder", ipc.path)
         let events = { text(ipc.appendingPathComponent("events.ndjson")) ?? "" }
-        try check(events().contains("worksheet data 12345"), "the private event log holds the command's data, which is why a leftover matters")
+        let logged = Date().addingTimeInterval(10)
+        while !events().contains("worksheet data 12345") && Date() < logged { try await Task.sleep(nanoseconds: 50_000_000) }
+        try check(events().contains("worksheet data 12345"), "the private event log holds the command's output data, which is why a leftover matters")
         try check(RConsoleSession.removeLeftoverPrivateFolders(in: temporary).isEmpty && exists(ipc),
                   "start-up keeps the private folder of a StatsDirect and worker that are still running")
         try check(own.lastPathComponent.hasPrefix(RSessionFolders.sessionPrefix) && exists(own)

@@ -37,6 +37,19 @@ struct FormContractTests {
             guard result["ok"] as? Bool == true else {throw ChatGPTTutor.Failure(message:message+": "+String(describing:result))}
         }
         try await load("[[1,2,3,4],[3,4,5,6],[6,7,8,9]]")
+        // Reliability audit C3: Cancel before the engine has registered the job waits for Start's answer, as Close does; the job is
+        // then cancelled and released, and Close afterwards closes the form at once.
+        let early=v.newDocument(kind:"operation",title:"Cancel before start fixture",url:v.root.appendingPathComponent("Grid/operation.html"))
+        early.operationSourceID=grid.id
+        try await ProviderLearningTests.wait {early.operationReady && early.operationSourceSnapshot != nil}
+        early.operationName="TPaired";v.startOperation(early)
+        let queued=early.operationStarting && early.analysisJobID != nil
+        v.cancelOperation(early)
+        try await ProviderLearningTests.wait {early.analysisJobID == nil && !early.operationStarting}
+        guard queued && early.analysisCancelled && early.completedJobID == nil else {throw ChatGPTTutor.Failure(message:"reliability audit C3: a cancel before the engine registered the job did not end the run")}
+        v.closeDocument(early)
+        guard !v.documents.contains(where:{$0 === early}) else {throw ChatGPTTutor.Failure(message:"reliability audit C3: Close after a cancelled start did not close the form")}
+        print("PASS: reliability audit C3: Cancel before the engine has registered the job waits for Start's answer, then cancels and releases it, and Close then closes the form at once");fflush(stdout)
         let cuzick=try await open("Cuzick")
         defer {v.remove(cuzick)}
         do {

@@ -244,13 +244,28 @@ export function columnValues(workbook, sheetIndex, request) {
     }
     return {title: store.columnTitle(c), values, kinds};
   });
-  return {name: workbook.name + ' / ' + sheet.name, columns: out, errors, uncached, first, last};
+  // The revision and sheet the cells were read at go with them: write-back and the copy of the original columns check them,
+  // so an edit made while the form was open is neither overwritten nor paired with results computed from the old value.
+  return {name: workbook.name + ' / ' + sheet.name, columns: out, errors, uncached, first, last, revision: readRevision(workbook, sheet)};
+}
+// The revision of a read and the sheet it read, which a later write or copy relying on the read must find unchanged.
+export function readRevision(workbook, sheet) {
+  return {workbook: workbook.revision, sheet: sheet.store.version, headerRow: !!sheet.store.headerRow,
+    sheetIndex: workbook.sheets.indexOf(sheet), sheetName: sheet.name};
+}
+// A write or copy relying on a read must reach the very sheet read, whichever sheet the form's source shows now (Start
+// another run refreshes it while a run is under way, and two unedited sheets have the same version), and find it unchanged.
+export function requireReadSheet(workbook, sheet, revision) {
+  const changed = () => new Error('The worksheet changed after the analysis read it.');
+  if (!Number.isInteger(revision?.sheetIndex) || workbook.sheets[revision.sheetIndex] !== sheet || sheet.name !== revision.sheetName) throw changed();
+  try { requireWorksheetRevision(workbook, sheet.store, revision); } catch { throw changed(); }
 }
 
 // Typed column records of the given columns for a snapshot (derived worksheets copy the
 // source columns beside the engine's output).
 export function snapshotColumns(workbook, sheetIndex, request) {
-  const store = requestedSheet(workbook, sheetIndex, request).store;
+  const sheet = requestedSheet(workbook, sheetIndex, request), store = sheet.store;
+  if (request?.revision) requireReadSheet(workbook, sheet, request.revision);
   const columns = request?.columns, rowOffset = request?.rowOffset ?? 0, header = !!request?.header;
   if (!Array.isArray(columns) || !columns.every(c => Number.isInteger(c) && c >= 0 && c < store.columns.length)) throw new Error('That column is no longer available.');
   if (!Number.isInteger(rowOffset) || rowOffset < 0 || store.usedRows() + rowOffset > MAX_ROWS) throw new Error('The derived worksheet would exceed the Excel worksheet dimensions.');

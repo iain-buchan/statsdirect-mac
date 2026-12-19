@@ -12,6 +12,8 @@ import Foundation
         try checkAttributes(in: folder)
         checkSupportedSystem()
         try checkStaleStaging(in: folder)
+        try checkKeptPreviousApp(in: folder)
+        try checkRecoveryMarker(in: folder)
         if CommandLine.arguments.count == 3 {
             try checkSignedReleases(in: folder, installedZip: CommandLine.arguments[1], updateZip: CommandLine.arguments[2])
         }
@@ -151,6 +153,82 @@ import Foundation
         precondition(manager.fileExists(atPath: other.path))
         precondition(manager.fileExists(atPath: app.path))
         print("PASS: a staging folder left by an interrupted update is removed after a day; recent ones and other folders are kept")
+    }
+
+    // Reliability audit U1: when the updater cannot put the previous app back, the copy its message names is kept, not removed
+    // with the staging folders of interrupted updates a day later.
+    /// Codex's retest of U1: when the rollback and any later write in the stage are both refused, the marker is already there; when
+    /// it cannot be written, the installed app is not touched; an update that opens or is put back leaves no marker.
+    private static func checkRecoveryMarker(in folder: URL) throws {
+        let manager = FileManager.default
+        func mode(_ url: URL, _ value: Int) throws { try manager.setAttributes([.posixPermissions: value], ofItemAtPath: url.path) }
+        func setUp(_ name: String) throws -> (target: URL, staging: URL, candidate: URL) {
+            let applications = folder.appendingPathComponent(name)
+            let target = applications.appendingPathComponent("StatsDirect.app")
+            let staging = applications.appendingPathComponent(".StatsDirect-update-" + UUID().uuidString)
+            let candidate = staging.appendingPathComponent("extracted/StatsDirect.app")
+            for item in [target, candidate] { try manager.createDirectory(at: item, withIntermediateDirectories: true) }
+            try Data().write(to: target.appendingPathComponent("old")); try Data().write(to: candidate.appendingPathComponent("new"))
+            return (target, staging, candidate)
+        }
+        let refused = try setUp("RefusedApplications"), extracted = refused.candidate.deletingLastPathComponent()
+        var message = ""
+        do {
+            try UpdateInstaller.replace(refused.target, with: refused.candidate) {
+                try mode(extracted, 0o500); try mode(refused.staging, 0o500)   // the exchange back and any write in the stage are refused
+                throw UpdateService.failure("Simulated relaunch failure")
+            }
+        } catch { message = error.localizedDescription }
+        try mode(extracted, 0o700); try mode(refused.staging, 0o700)
+        try manager.setAttributes([.modificationDate: Date().addingTimeInterval(-90_000)], ofItemAtPath: refused.staging.path)
+        UpdateInstaller.removeStaleStaging(beside: refused.target)
+        precondition(message.contains(refused.candidate.path) && manager.fileExists(atPath: refused.candidate.appendingPathComponent("old").path),
+                     "With the stage unwritable, the previous app the message names is kept: \(message)")
+        let unmarked = try setUp("UnmarkedApplications")
+        try mode(unmarked.staging, 0o500)
+        var relaunched = false
+        reject { try UpdateInstaller.replace(unmarked.target, with: unmarked.candidate) { relaunched = true } }
+        try mode(unmarked.staging, 0o700)
+        precondition(!relaunched && manager.fileExists(atPath: unmarked.target.appendingPathComponent("old").path)
+                     && manager.fileExists(atPath: unmarked.candidate.appendingPathComponent("new").path),
+                     "An update whose stage cannot be marked leaves the installed app as it was")
+        let opened = try setUp("OpenedApplications"), rolledBack = try setUp("RolledBackApplications")
+        try UpdateInstaller.replace(opened.target, with: opened.candidate) {}
+        reject { try UpdateInstaller.replace(rolledBack.target, with: rolledBack.candidate) { throw UpdateService.failure("Simulated relaunch failure") } }
+        let markers = [opened.staging, rolledBack.staging].filter { manager.fileExists(atPath: $0.appendingPathComponent("previous-app-kept").path) }
+        precondition(markers.isEmpty && manager.fileExists(atPath: opened.target.appendingPathComponent("new").path)
+                     && manager.fileExists(atPath: rolledBack.target.appendingPathComponent("old").path), "A marker outlived an update that opened or was put back: \(markers)")
+        print("PASS: reliability audit U1 (Codex's retest): the stage is marked before the installed app is touched, so the previous app survives the clean-up even when the rollback and any later write in the stage are refused; a stage that cannot be marked stops the update; an update that opens or is put back leaves no marker")
+    }
+
+    private static func checkKeptPreviousApp(in folder: URL) throws {
+        let manager = FileManager.default
+        let applications = folder.appendingPathComponent("KeptApplications")
+        let target = applications.appendingPathComponent("StatsDirect.app")
+        let staging = applications.appendingPathComponent(".StatsDirect-update-" + UUID().uuidString)
+        let candidate = staging.appendingPathComponent("extracted/StatsDirect.app")
+        let abandoned = applications.appendingPathComponent(".StatsDirect-update-" + UUID().uuidString)
+        for item in [target, candidate, abandoned.appendingPathComponent("extracted")] { try manager.createDirectory(at: item, withIntermediateDirectories: true) }
+        try Data().write(to: target.appendingPathComponent("old"))
+        try Data().write(to: candidate.appendingPathComponent("new"))
+        func mode(_ url: URL, _ value: Int) throws { try manager.setAttributes([.posixPermissions: value], ofItemAtPath: url.path) }
+        defer { try? mode(applications, 0o755) }
+        var message = ""
+        do {
+            try UpdateInstaller.replace(target, with: candidate) {
+                try mode(applications, 0o555)        // from here the exchange back is refused
+                throw UpdateService.failure("Simulated relaunch failure")
+            }
+        } catch { message = error.localizedDescription }
+        try mode(applications, 0o755)
+        precondition(message.contains(candidate.path) && manager.fileExists(atPath: candidate.appendingPathComponent("old").path),
+                     "The message names where the previous app is: \(message)")
+        let dayAgo = Date().addingTimeInterval(-90_000)
+        for item in [staging, abandoned] { try manager.setAttributes([.modificationDate: dayAgo], ofItemAtPath: item.path) }
+        UpdateInstaller.removeStaleStaging(beside: target)
+        precondition(manager.fileExists(atPath: candidate.appendingPathComponent("old").path), "The previous app the message names is kept")
+        precondition(!manager.fileExists(atPath: abandoned.path), "The staging folder of an interrupted update is still removed")
+        print("PASS: reliability audit U1: when the updater cannot put the previous app back, the copy its message names is kept, while other staging folders left a day are removed")
     }
 
     // An account that may change the folder the app is in, but not the app itself, cannot exchange it: the position of an

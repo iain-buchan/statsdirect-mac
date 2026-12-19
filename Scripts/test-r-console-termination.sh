@@ -25,6 +25,8 @@ else
 fi
 if [[ ! -x "$WORKER" ]]; then printf 'Missing R worker: %s\n' "$WORKER" >&2; exit 1; fi
 WORKER="$(cd "$(dirname "$WORKER")" && pwd)/$(basename "$WORKER")"
+# The checks' R uses the tests' R folder and library, as the preparation does (reliability audit T1).
+source Scripts/test-r-folders.sh
 /bin/bash Scripts/prepare-r-console-svg.sh
 /usr/bin/swiftc -swift-version 6 -parse-as-library -target arm64-apple-macosx14.0 \
   -module-cache-path "$ROOT/.build/swift-cache" \
@@ -40,7 +42,7 @@ import sys
 import time
 
 root, worker, bootstrap = map(Path, sys.argv[1:])
-for kind in ('idle', 'busy', 'readline', 'startup', 'restart-retired'):
+for kind in ('idle', 'busy', 'readline', 'startup', 'restart-retired', 'large'):
     folder = root / kind
     folder.mkdir()
     child = subprocess.Popen([str(root / 'driver'), kind, str(folder), str(worker), str(bootstrap)],
@@ -88,5 +90,56 @@ for kind in ('idle', 'busy', 'readline', 'startup', 'restart-retired'):
             os.killpg(child.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-print('PASS: all five real NSApplication termination cases')
+print('PASS: all six real NSApplication termination cases')
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+# Reliability audit R6: a host that ends abruptly while R is evaluating takes its worker with it.
+folder = root / 'orphan'
+folder.mkdir()
+child = subprocess.Popen([str(root / 'driver'), 'orphan', str(folder), str(worker), str(bootstrap)],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+try:
+    output, _ = child.communicate(timeout=60)
+    print(output.decode(errors='replace'), end='', flush=True)
+    assert child.returncode == 0 and b'ORPHANED: orphan' in output, (child.returncode, output)
+    marker = folder / 'Work' / 'orphan-pid.txt'
+    pid, written = int(marker.read_text().strip()), marker.stat().st_mtime
+    deadline = time.time() + 3
+    while alive(pid) and time.time() < deadline:
+        time.sleep(0.05)
+    assert not alive(pid), 'R6: the worker outlived its host by three seconds'
+    time.sleep(max(0.0, written + 6.5 - time.time()))
+    assert not (folder / 'Work' / 'late.txt').exists(), 'R6: the worker went on evaluating after its host had gone'
+finally:
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+print('PASS: reliability audit R6: a worker whose host ends abruptly while R is evaluating stops within three seconds and runs no more of the command', flush=True)
+
+# Reliability audit R7: a launched worker whose R never becomes ready is stopped at its deadline.
+folder = root / 'stalled'
+folder.mkdir()
+child = subprocess.Popen([str(root / 'driver'), 'stalled', str(folder), str(worker), str(bootstrap)],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+try:
+    output, _ = child.communicate(timeout=60)
+    text = output.decode(errors='replace')
+    print(text, end='', flush=True)
+    assert child.returncode == 0 and 'PASS: reliability audit R7' in text, (child.returncode, text)
+    leftover = subprocess.run(['pgrep', '-f', str(folder)], capture_output=True, text=True).stdout.split()
+    assert not leftover, ('R7: a worker outlived the start-up deadline', leftover)
+finally:
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 PY

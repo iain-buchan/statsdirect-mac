@@ -111,6 +111,7 @@ extension Viewer {
         case "answer":
             guard let id = doc.analysisJobID, let token = body["token"], var value = body["value"] else { return }
             if var input=value as? [String:Any], input["columns"] != nil {
+                if input["worksheetRevision"] != nil { takeWorksheetRevision(&input, doc); value = input }
                 let slices = input["slices"] is [[String: Any]]
                 if doc.operationName == "ApplyFunction" {
                     // Keep the geometry from the submitted worksheet read, independent of subsequent selection changes.
@@ -135,7 +136,10 @@ extension Viewer {
             }
             if var answer = value as? [String: Any], var fields = answer["values"] as? [String: Any] {
                 for (name, candidate) in fields {
-                    guard var input = candidate as? [String: Any], input["slices"] is [[String: Any]],
+                    if var input = candidate as? [String: Any], input["worksheetRevision"] != nil {
+                        takeWorksheetRevision(&input, doc); fields[name] = input
+                    }
+                    guard var input = fields[name] as? [String: Any], input["slices"] is [[String: Any]],
                           var worksheet = input["worksheet"] as? [String: Any],
                           let source = documents.first(where: { $0.id == doc.operationSnapshotSourceID }), source.kind == "grid" else { continue }
                     worksheet["workbook"] = source.workbookName
@@ -147,12 +151,17 @@ extension Viewer {
                 value = answer
             }
             operationRequest(["action": "answer", "id": id, "token": token, "value": value], doc: doc, id: id)
-        case "cancel":
-            guard let id = doc.analysisJobID else { return }
-            doc.analysisCancelled = true
-            operationRequest(["action": "cancel", "id": id], doc: doc, id: id)
+        case "cancel": cancelOperation(doc)
         default: break
         }
+    }
+    /// The form's Cancel. Reliability audit C3: a cancel that comes before the engine has registered the job waits for Start's
+    /// answer, as Close does; the job is then cancelled and released.
+    func cancelOperation(_ doc: Document) {
+        guard let id = doc.analysisJobID else { return }
+        doc.analysisCancelled = true
+        guard !doc.operationStarting else { return }
+        operationRequest(["action": "cancel", "id": id], doc: doc, id: id)
     }
     func startOperation(_ doc: Document) {
         dismissWorksheetRangePicker(for: doc)
@@ -161,7 +170,7 @@ extension Viewer {
         // A completed run stays open in the engine for follow-ons; a rerun replaces it.
         if let previous = doc.completedJobID { doc.completedJobID = nil; analysisRequest(["action": "release", "id": previous], entry: "statsdirect_operation") { _ in } }
         doc.operationInputRange = nil; doc.operationInputEntered = false; doc.operationHasSliceInput = false
-        doc.operationSliceOutput = nil
+        doc.operationSliceOutput = nil; doc.operationInputRevision = nil
         let id = UUID().uuidString; doc.analysisJobID = id; doc.analysisCancelled = false; doc.operationStarting = true
         operationScript(doc, "update", ["state": "running", "progress": "Opening input form…"])
         var request: [String: Any] = ["action": "start", "id": id, "operation": operation, "interactiveForms": true]
@@ -174,6 +183,7 @@ extension Viewer {
                 // whichever sheet or selection happens to be active now. Entered
                 // data must continue to produce a new worksheet by default.
                 doc.operationInputRange = parent.operationInputRange
+                doc.operationInputRevision = parent.operationInputRevision
                 doc.operationHasSliceInput = parent.operationHasSliceInput
                 doc.operationInputEntered = parent.operationInputEntered
                 doc.operationSourceSnapshot = parent.operationSourceSnapshot
@@ -232,6 +242,18 @@ extension Viewer {
         doc.web.evaluateJavaScript("window.\(bridge)?.\(method)(\(String(decoding: data, as: UTF8.self)))")
     }
     func operationError(_ doc: Document, _ text: String) { operationScript(doc, "error", text) }
+    // A message thrown in a page as the page wrote it (WebKit gives an Error as "Error: <message>").
+    func pageMessage(_ error: Error) -> String {
+        var message = javaScriptMessage(error)
+        if (error as NSError).domain == WKError.errorDomain && message.hasPrefix("Error: ") { message.removeFirst(7) }
+        return message
+    }
+    // Takes the worksheet revision a column read carries out of an answer (the engine does not use it) and keeps the run's
+    // first, which write-back and the copy of the original columns check.
+    func takeWorksheetRevision(_ input: inout [String: Any], _ doc: Document) {
+        guard let revision = input.removeValue(forKey: "worksheetRevision") as? [String: Any] else { return }
+        if doc.operationInputRevision == nil { doc.operationInputRevision = revision }
+    }
     static let stoppedWorksheetMessage = "The source worksheet stopped. Reopen the workbook and start the analysis again to use its cells."
     func invalidateOperationSource(_ doc: Document, _ reason: String) {
         doc.operationSourceSnapshot = nil
@@ -343,7 +365,11 @@ extension Viewer {
             if source.gridUnavailable { self.operationScript(doc, "columnData", ["token": token, "error": stopped]) }
             else if !self.documents.contains(where: { $0 === source }) { self.operationScript(doc, "columnData", ["token": token, "error": "The source worksheet is no longer open."]) }
             else if let error { self.operationScript(doc, "columnData", ["token": token, "error": self.javaScriptMessage(error)]) }
-            else if var result = value as? [String: Any] { result["token"] = token; self.operationScript(doc, "columnData", result) }
+            else if var result = value as? [String: Any] {
+                result["token"] = token
+                if var revision = result["revision"] as? [String: Any] { revision["document"] = source.id; result["revision"] = revision }
+                self.operationScript(doc, "columnData", result)
+            }
             else { self.operationScript(doc, "columnData", ["token": token, "error": "The worksheet is still loading. Use Refresh worksheet when it is ready."]) }
         }
     }
@@ -363,9 +389,17 @@ extension Viewer {
                     // The form was told the run had started; give it a terminal state so it offers Run again.
                     self.operationScript(doc, "update", ["state": "failed", "error": error.localizedDescription, "history": []])
                     if doc.operationClosing { self.remove(doc) }
+                } else if request["action"] as? String == "cancel" {
+                    // A cancel the engine refuses still ends the run here, and the job is released if the engine has it, so that
+                    // neither the form nor Close waits for an answer that will not come (reliability audit C3).
+                    doc.analysisJobID = nil
+                    self.analysisRequest(["action": "release", "id": id], entry: "statsdirect_operation") { _ in }
+                    self.operationScript(doc, "update", ["state": "failed", "error": error.localizedDescription, "history": []])
+                    if let owner = doc.scriptOwner { owner.rPane?.finishManagedScript("", error: error.localizedDescription, cancelled: true); self.remove(doc) }
+                    else if doc.operationClosing { self.remove(doc) }
                 }
             case .success(let output):
-                if starting && doc.operationClosing { self.operationRequest(["action": "cancel", "id": id], doc: doc, id: id); return }
+                if starting && (doc.operationClosing || doc.analysisCancelled) { self.operationRequest(["action": "cancel", "id": id], doc: doc, id: id); return }
                 doc.operationHasSliceInput = output["usesSliceInput"] as? Bool == true
                 self.operationScript(doc, "update", output)
                 switch output["state"] as? String {
@@ -413,24 +447,33 @@ extension Viewer {
         let live = doc.operationSourceSnapshot?["lazy"] as? Bool == true && !doc.operationInputEntered
         let instant = doc.operationName.flatMap({ analysisCatalog[$0]?["instant"] as? Bool }) == true
         let sliceOutput = doc.operationHasSliceInput ? doc.operationSliceOutput : nil
+        // One range: the results belong to the document and sheet the analysis read, whichever the form shows now.
+        let read = sliceOutput == nil ? doc.operationInputRevision : nil
         let placement: String
         if instant || doc.operationReportDestination != nil { placement = "new" }
         else if doc.operationHasSliceInput { placement = sliceOutput != nil && doc.outputPlacement != "new" ? "AfterSelection" : "new" }
         else { placement = doc.outputPlacement ?? (live ? (output["placement"] as? String ?? "new") : "new") }
-        let sourceID = sliceOutput?.documentID ?? doc.operationSourceID ?? doc.operationSnapshotSourceID
+        let sourceID = sliceOutput?.documentID ?? (read?["document"] as? String) ?? doc.operationSourceID ?? doc.operationSnapshotSourceID
         if placement != "new", !frames.isEmpty, let source = documents.first(where: { $0.id == sourceID }), source.kind == "grid" {
             var request: [String: Any] = ["frames": frames, "placement": placement]
             if let sliceOutput {
                 request["sliceTarget"] = sliceOutput.target
             } else {
                 if let range = doc.operationInputRange { request["range"] = range }
-                if let sheet = doc.operationSourceSnapshot?["sheet"] { request["sheet"] = sheet }
-                if let name = doc.operationSourceSnapshot?["sheetName"] { request["sheetName"] = name }
+                if let read {
+                    request["revision"] = read; request["sheet"] = read["sheetIndex"]; request["sheetName"] = read["sheetName"]
+                } else {
+                    if let sheet = doc.operationSourceSnapshot?["sheet"] { request["sheet"] = sheet }
+                    if let name = doc.operationSourceSnapshot?["sheetName"] { request["sheetName"] = name }
+                }
             }
             self.writeAnalysisFrames(request, to: source) { result in
                 switch result {
                 case .success(let value):
                     let message = (value as? [String: Any])?["message"] as? String ?? "The results were written into the worksheet."
+                    if sliceOutput == nil, var revision = (value as? [String: Any])?["revision"] as? [String: Any] {
+                        revision["document"] = source.id; doc.operationInputRevision = revision
+                    }
                     // The worksheet's columns may have moved: the form's snapshot is refreshed so a rerun sees them. The record of
                     // the run was written at the report step, before this write-back, so when the output was inserted before the
                     // analysed columns its pointers name those columns where they were. Windows does the same (frmSpreadsheetGear
@@ -444,20 +487,30 @@ extension Viewer {
                         self.refreshOperationSource(doc) { self.finishOperationReport(doc, output, frames: [], note: message) }
                     }
                 case .failure(let error):
-                    let reason = ((error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String) ?? error.localizedDescription
-                    self.openOutputDocuments(doc, frames)
-                    self.finishOperationReport(doc, output, frames: frames, note: "The results could not be written into the worksheet (\(reason)). They were opened in a new document instead.")
+                    let reason = self.pageMessage(error)
+                    self.openOutputDocuments(doc, frames) { refusal in
+                        let copy = refusal.map { $0.hasPrefix("The worksheet changed after the analysis read it") ? ", without the original columns." : ", without the original columns. " + $0 } ?? "."
+                        self.finishOperationReport(doc, output, frames: frames, note: "The results could not be written into the worksheet (\(reason)). They were opened in a new document instead" + copy)
+                    }
                 }
             }
             return
         }
-        openOutputDocuments(doc, frames)
-        finishOperationReport(doc, output, frames: frames, note: nil)
+        // A worksheet to write into that is no longer open (the one the analysis read was closed): the results open alone.
+        let gone = placement != "new" && !frames.isEmpty && live
+        openOutputDocuments(doc, frames) { refusal in
+            var notes: [String] = []
+            if gone { notes.append("The worksheet the analysis read is no longer open, so the results opened in a new document.") }
+            if let refusal { notes.append("The results opened in a new worksheet without the original columns. " + refusal) }
+            self.finishOperationReport(doc, output, frames: frames, note: notes.isEmpty ? nil : notes.joined(separator: " "))
+        }
     }
     // The operation's output frames open side by side in one new worksheet document, as Windows holds them in the one sheet
     // the user picked (with the source columns beside them when the operation derives columns).
-    func openOutputDocuments(_ doc: Document, _ frames: [[String: Any]]) {
-        guard let frame = combinedOutputFrame(frames) else { return }
+    // `copied` gets nil when the source columns were copied beside the results or none were to be, otherwise why the results
+    // opened alone.
+    func openOutputDocuments(_ doc: Document, _ frames: [[String: Any]], copied: ((String?) -> Void)? = nil) {
+        guard let frame = combinedOutputFrame(frames) else { copied?(nil); return }
         let title = "\(doc.title) · Data"
         // The source columns go beside the results only when every frame has one value per selected row (frames of unequal
         // length would otherwise be aligned by the longest); the operations that derive columns write one frame.
@@ -471,12 +524,29 @@ extension Viewer {
             dataDoc.workbookName = "\(doc.title).xlsx"; dataDoc.gridDirty = true
         }
         // The source worksheet's columns are copied beside the result through a typed snapshot.
-        if let plan, let columns = plan.sourceColumns, let source = documents.first(where: { $0.id == (doc.operationSourceID ?? analysisSourceID) }), source.kind == "grid" {
-            source.web.callAsyncJavaScript("return window.statsDirectGrid.snapshotColumns(request)", arguments: ["request": columns], in: nil, in: .page) { result in
-                if case .success(let value) = result, let info = value as? [String: Any], let id = info["id"] as? String { open(plan.sheet, snapshotID: id) }
-                else { open(frame, snapshotID: nil) }
+        // They come from the document and sheet the analysis read, unchanged since (the grid checks), and only while the form's
+        // source still describes that sheet, whose layout the plan follows. A column holding a formula result that may be out of
+        // date or was never saved is not copied either (the grid refuses it). Otherwise the results open alone.
+        if let plan, var columns = plan.sourceColumns {
+            let read = doc.operationInputRevision
+            guard let source = documents.first(where: { $0.id == (read?["document"] as? String ?? doc.operationSourceID ?? analysisSourceID) }), source.kind == "grid" else {
+                open(frame, snapshotID: nil); copied?("The worksheet the analysis read is no longer open."); return
             }
-        } else { open(plan?.sheet ?? frame, snapshotID: nil) }
+            if let read {
+                guard doc.operationSnapshotSourceID == source.id, doc.operationSourceSnapshot?["sheet"] as? Int == read["sheetIndex"] as? Int,
+                      doc.operationSourceSnapshot?["sheetName"] as? String == read["sheetName"] as? String else {
+                    open(frame, snapshotID: nil); copied?("The form now shows a different worksheet from the one the analysis read."); return
+                }
+                columns["revision"] = read; columns["sheet"] = read["sheetIndex"]; columns["sheetName"] = read["sheetName"]
+            }
+            source.web.callAsyncJavaScript("return window.statsDirectGrid.snapshotColumns(request)", arguments: ["request": columns], in: nil, in: .page) { result in
+                if case .success(let value) = result, let info = value as? [String: Any], let id = info["id"] as? String { open(plan.sheet, snapshotID: id); copied?(nil) }
+                else {
+                    open(frame, snapshotID: nil)
+                    if case .failure(let error) = result { copied?(self.pageMessage(error)) } else { copied?(nil) }
+                }
+            }
+        } else { open(plan?.sheet ?? frame, snapshotID: nil); copied?(nil) }
     }
     func finishOperationReport(_ doc: Document, _ output: [String: Any], frames: [[String: Any]], note: String?) {
         let resultID = UUID().uuidString
@@ -492,7 +562,10 @@ extension Viewer {
         let record = output["record"] as? String
         let entry = ReportEntry(id: resultID, title: record.flatMap(RunRecordR.title(of:)) ?? recordTitle(doc), operation: operation, body: body,
                                 record: record, recipe: output["recipe"] as? Bool ?? false, helpPath: methodHelpPath(doc))
-        if instant { previewResult(entry, in: doc) } else { appendOperationReport(entry, from: doc) }
+        if instant { previewResult(entry, in: doc) }
+        // Reliability audit D2 (Codex's retest of 690c4451): a result that could not be placed, as when the report is full, ends the run
+        // there. Start another run does not begin again with nothing delivered, and the source worksheet keeps its selection.
+        else if appendOperationReport(entry, from: doc) == nil { return }
         if doc.repeatAnalysis, !instant, doc.parentDocumentID == nil, !doc.analysisCancelled {
             // Start a fresh acquisition after the report/write-back has finished.
             // Clearing selection prevents automatic input from replaying forever.

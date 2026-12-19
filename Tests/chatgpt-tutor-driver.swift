@@ -546,6 +546,44 @@ import Foundation
         do { _ = try await cancelled.value; fatalError("Cancellation ignored") } catch is CancellationError {} catch { throw error }
         let afterCancel = try await tutor.converse(context:"",messages:[["role":"user","text":"Explain pairing again"]])
         precondition(afterCancel.text == "Analyse within-person differences.")
+        // Reliability audit C1: Sign Out chosen while a question waits for its thread. Whichever answer comes first, and whether
+        // the logout succeeds or fails, the question never goes out: it fails as signed out and not sent, and the connector sees no
+        // turn/start for it. The next question goes out.
+        let race = folder.appendingPathComponent("signout-race.json"), held = folder.appendingPathComponent("signout-race-held")
+        let leak = folder.appendingPathComponent("signout-race-leak")
+        for order in ["thread-first","logout-first"] { for logout in ["ok","fail"] {
+            try? FileManager.default.removeItem(at:held)
+            try JSONSerialization.data(withJSONObject:["order":order,"logout":logout]).write(to:race)
+            let question = Task { try await tutor.converse(context:"",messages:[["role":"user","text":"SIGNOUT_RACE"]]) }
+            for _ in 0..<300 where !FileManager.default.fileExists(atPath:held.path) { try await Task.sleep(nanoseconds:10_000_000) }
+            precondition(FileManager.default.fileExists(atPath:held.path),"C1: the question did not reach thread/start (\(order), logout \(logout))")
+            var failed = false
+            do { try await tutor.signOut() } catch { failed = true }
+            precondition(failed == (logout == "fail"),"C1: the logout outcome (\(order), logout \(logout))")
+            do { _ = try await question.value; fatalError("C1: a question went out after Sign Out (\(order), logout \(logout))") }
+            catch let error as AIRecipientChanged { precondition(error.signedOut && !error.sent,"C1: \(order), logout \(logout): \(error.message)") }
+            precondition(!FileManager.default.fileExists(atPath:leak.path),"C1: turn/start reached the connector (\(order), logout \(logout))")
+            if logout == "ok" {
+                precondition(tutor.account == nil)
+                _ = try await tutor.signIn()
+                for _ in 0..<30 where tutor.account == nil { try await Task.sleep(nanoseconds:100_000_000) }
+            }
+            precondition(tutor.account != nil,"C1: signed in after (\(order), logout \(logout))")
+            let next = try await tutor.converse(context:"",messages:[["role":"user","text":"Explain pairing again"]])
+            precondition(next.text == "Analyse within-person differences.","C1: the next question after (\(order), logout \(logout))")
+        } }
+        // Chosen before the sign-out starts (AI Options' button): a question already prepared is retired at once.
+        try? FileManager.default.removeItem(at:held)
+        try JSONSerialization.data(withJSONObject:["release":0.5]).write(to:race)
+        let early = Task { try await tutor.converse(context:"",messages:[["role":"user","text":"SIGNOUT_RACE"]]) }
+        for _ in 0..<300 where !FileManager.default.fileExists(atPath:held.path) { try await Task.sleep(nanoseconds:10_000_000) }
+        tutor.signOutChosen()
+        do { _ = try await early.value; fatalError("C1: a question went out after Sign Out was chosen") }
+        catch let error as AIRecipientChanged { precondition(error.signedOut && !error.sent) }
+        precondition(!FileManager.default.fileExists(atPath:leak.path),"C1: turn/start reached the connector after Sign Out was chosen")
+        let later = try await tutor.converse(context:"",messages:[["role":"user","text":"Explain pairing again"]])
+        precondition(later.text == "Analyse within-person differences.")
+        print("PASS: reliability audit C1: a question waiting for its thread when Sign Out is chosen never reaches the connector, the thread or the logout answered first, the logout succeeding or failing; the next question goes out")
         try await tutor.signOut(); precondition(tutor.account == nil)
         do { _ = try await tutor.converse(context:"",messages:[["role":"user","text":"Not signed in"]]); fatalError("Unsigned request sent") }
         catch { precondition(error.localizedDescription.contains("signing in")) }

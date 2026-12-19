@@ -93,6 +93,7 @@ extension Viewer {
         for key in ["model","responseID","promptVersion","courseSources","workspaceSources","diagnostics"] { if let item = value[key] { entry[key] = item } }
         rows.append(entry); state["conversation"] = rows
         do { try persistLearningState(doc,state) }
+        catch let conflict as LearningSaveConflict { status.stringValue = conflict.localizedDescription }
         catch { status.stringValue = "The received reply is kept in memory but could not be saved." }
     }
 

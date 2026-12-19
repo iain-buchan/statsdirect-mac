@@ -4,8 +4,9 @@ import { kindIndex } from './store.mjs';
 // and each column's name, type, factor levels, ordering and time zone) and typed column
 // records for snapshot.mjs holding every data row's text or number, with `extras` carrying
 // the R markers of cells loaded from an R file and not edited since: `rMissing` (an NA, as
-// distinct from an empty string) and `rRaw` (the original Date or time number when its
-// formatted text does not reproduce it exactly). The application turns the snapshot into
+// distinct from an empty string), `rNaLevel` (a member of a factor's NA level, which shows as an
+// empty cell too but is a level, not a missing value) and `rRaw` (the original Date or time
+// number when its formatted text does not reproduce it exactly). The application turns the snapshot into
 // R's bulk exchange files; nothing is serialised per cell, so a table of Excel's full
 // height costs only its data.
 //
@@ -13,9 +14,43 @@ import { kindIndex } from './store.mjs';
 // calendar does not have, is missing: an NA, marked rMissing so that a character column holds NA
 // rather than empty text. R cannot read that date, and the worksheet R import makes it NA too.
 const NONEXISTENT_DAY = '1900-02-29', MISSING = JSON.stringify({rMissing: true});
+
+// As on Windows (RDataFiles.cs), an R table with explicit row names, members of a factor's NA level (which look the same as
+// missing values here) or timestamps that look identical but differ beyond displayed precision is saved as R data only while
+// it is unchanged since it was opened: once edited, its row names could go to the wrong rows (an appended row lost them all),
+// and the other two could not be told apart. Such a table is fingerprinted when opened (workbook.mjs) and an edited one is
+// refused, with the reason, before anything is written (reliability audit R3 and R4).
+export function rTableGuarded(sheet) {
+  return !!(sheet.rRowNames?.length || sheet.rNaLevelMembers || sheet.rAmbiguousDates);
+}
+// A digest of the table as rDataTables reads it: its size and every cell's kind and text, the headings included.
+export function rTableFingerprint(store) {
+  const start = store.headerRow ? 1 : 0, end = Math.max(store.csvRows, store.usedRows()), width = store.columns.length;
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  const add = text => {
+    for (let i = 0; i < text.length; i++) {
+      const ch = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+  };
+  add(`${start},${end},${width};`);
+  for (let c = 0; c < width; c++) for (let r = 0; r < end; r++) { const text = store.get(c, r); add(`${store.kind(c, r)}:${text.length}:${text}`); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507); h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507); h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
+function refuseEdited(sheet) {
+  if (!rTableGuarded(sheet)) return;
+  if (sheet.rFingerprint !== undefined && rTableFingerprint(sheet.store) === sheet.rFingerprint) return;
+  if (sheet.rRowNames?.length) throw new Error('This R table has explicit row names. To avoid assigning them to the wrong rows after editing or sorting, save the edited data as Excel, or export a copy with automatic row names.');
+  if (sheet.rAmbiguousDates) throw new Error('This R table has timestamps that look identical but differ beyond displayed precision. Save the edited data as Excel, or edit these values in R to preserve their exact timestamps.');
+  throw new Error("This R table has values in a factor's NA level, which look the same as missing values here. Save the edited data as Excel, or edit these values in R to keep them apart.");
+}
+
 export function rDataTables(workbook, currentSheet) {
   const sheets = currentSheet === undefined ? workbook.sheets : [workbook.sheets[currentSheet]];
   const tables = [], records = [];
+  for (const sheet of sheets) refuseEdited(sheet);
   for (const sheet of sheets) {
     const store = sheet.store, start = store.headerRow ? 1 : 0;
     const end = Math.max(store.csvRows, store.usedRows());
@@ -42,9 +77,10 @@ export function rDataTables(workbook, currentSheet) {
         if (nonexistent) extras.set(i, MISSING);
         else if (markers) {
           const original = store.loaded(c, r);
-          if (original && original.text === text && (original.rMissing === true || original.rRaw)) {
+          if (original && original.text === text && (original.rMissing === true || original.rNaLevel === true || original.rRaw)) {
             const extra = {};
-            if (original.rMissing === true) extra.rMissing = true;
+            if (original.rNaLevel === true) extra.rNaLevel = true;
+            else if (original.rMissing === true) extra.rMissing = true;
             if (original.rRaw) extra.rRaw = original.rRaw;
             extras.set(i, JSON.stringify(extra));
           }
@@ -53,7 +89,7 @@ export function rDataTables(workbook, currentSheet) {
       const inferred = seen.size === 1 && seen.has('number') ? 'double' : seen.size === 1 && seen.has('boolean') ? 'logical'
         : seen.size === 1 && seen.has('datetime') ? (hasTime ? 'POSIXct' : 'Date') : 'character';
       const metadata = store.headerRow ? col?.rMetadata : undefined;
-      columns.push({name: store.columnTitle(c), type: metadata?.type ?? inferred, levels: metadata?.levels ?? [], naLevel: metadata?.naLevel ?? false, ordered: metadata?.ordered ?? false, tzone: metadata?.tzone ?? 'UTC'});
+      columns.push({name: store.columnTitle(c), type: metadata?.type ?? inferred, levels: metadata?.levels ?? [], naLevel: metadata?.naLevel ?? 0, ordered: metadata?.ordered ?? false, tzone: metadata?.tzone ?? 'UTC'});
       data.push({col: c, rows, kinds, nums, texts, formulas: new Map(), extras});
     });
     tables.push({name: sheet.rObjectName ?? sheet.name, shape: sheet.rObjectType ?? 'data.frame', rowNames: sheet.rRowNames ?? [], rowNamesType: sheet.rRowNamesType ?? 'character', rows: n, columns});

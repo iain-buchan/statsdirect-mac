@@ -228,18 +228,23 @@ extension Viewer {
     }
 
     private func placeOperationReport(_ entry: ReportEntry, from analysis: Document) -> Document? {
-        switch analysis.operationReportDestination {
-        case nil: return appendReport(entry)
-        case .new:
-            let report = makeReport()
-            analysis.operationReportDestination = .existing(id: report.id, title: report.title)
-            return appendReport(entry, to: report)
-        case .existing(let id, _):
-            guard let report = documents.first(where: { $0.id == id && $0.reportEntries != nil }) else {
-                operationError(analysis, "The confirmed report was closed. Choose the analysis again to select a report.")
-                return nil
+        do {
+            switch analysis.operationReportDestination {
+            case nil: return try addResult(entry)
+            case .new:
+                let report = makeReport()
+                analysis.operationReportDestination = .existing(id: report.id, title: report.title)
+                return try addResult(entry, to: report)
+            case .existing(let id, _):
+                guard let report = documents.first(where: { $0.id == id && $0.reportEntries != nil }) else {
+                    operationError(analysis, "The confirmed report was closed. Choose the analysis again to select a report.")
+                    return nil
+                }
+                return try addResult(entry, to: report)
             }
-            return appendReport(entry, to: report)
+        } catch {
+            // A full report (reliability audit D2): the analysis says why, and keeps its result for another report.
+            operationError(analysis, error.localizedDescription); return nil
         }
     }
 }

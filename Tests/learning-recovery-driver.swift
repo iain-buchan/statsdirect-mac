@@ -152,8 +152,12 @@ import Darwin
         try await Task.sleep(nanoseconds: 400_000_000)
         let keptEvent = reopened.learningReplyEvent, keptMessage = (keptEvent?["value"] as? [String:Any])?["message"] as? String ?? ""
         let lateShown = await yes(v,reopened,"document.body.innerText.includes('LATE_FRAGMENT')")
-        try check(keptEvent?["action"] as? String == "tutorError" && keptMessage.contains("No further document content") && !lateShown,
-                  "A queued fragment or Stop changed a reply that had ended: \(keptEvent?["action"] ?? "none"), \(keptMessage), shown \(lateShown)")
+        // The event kept for recovery is the switch's end, or none once the page has saved that end in its record (the save case
+        // clears it then); either way the late fragment and Stop changed nothing.
+        let savedEnd = (reopened.learningState?["conversation"] as? [[String:Any]])?.contains { $0["id"] as? String == "workbook-switch" && ($0["text"] as? String)?.contains("[Reply stopped before completion.]") == true } == true
+        let keptOrSaved = keptEvent == nil ? savedEnd : keptEvent?["action"] as? String == "tutorError" && keptMessage.contains("No further document content")
+        try check(keptOrSaved && !lateShown,
+                  "A queued fragment or Stop changed a reply that had ended: \(keptEvent?["action"] ?? "none"), \(keptMessage), saved end \(savedEnd), shown \(lateShown)")
         begin(v,reopened,"after-switch","NEW_QUESTION_PARTIAL after the switch.")
         try await wait("the next question's reply shown") { await yes(v,reopened,"document.getElementById('streamedReply')?.textContent.includes('NEW_QUESTION_PARTIAL')") }
         v.learningScript(reopened,"partial",["id":"workbook-switch","text":"LATE_FRAGMENT again."])
@@ -167,8 +171,9 @@ import Darwin
         // Codex's second retest (C2-early): a question refused before it becomes a request (another account, practice under way, the
         // tutor turned off) still gets its refusal on the page and in recovery, without another question's partial reply; and Stop
         // without the running question's id stops nothing.
-        let earlierPartial = reopened.learningReplyEvent?["partial"] as? String ?? ""
-        try check(!earlierPartial.isEmpty, "The earlier reply's partial text is kept before the refusal")
+        // An earlier question's partial reply, kept for recovery. It is set here, as a save by the page may already have cleared the
+        // event of the last question.
+        reopened.learningReplyEvent = ["action":"partial","value":["id":"earlier-question","text":"EARLIER_PARTIAL"],"partial":"EARLIER_PARTIAL"]
         _ = try await v.learningJavaScript(reopened,"(()=>{const l=window.statsDirectLearn;window.__refusals=[];l.__tutorError=l.tutorError;l.tutorError=x=>{window.__refusals.push(x);return l.__tutorError(x)};return {ok:true}})()")
         func ask(_ id: String) async throws {
             _ = try await v.learningJavaScript(reopened,"(()=>{window.webkit.messageHandlers.statsDirectLearn.postMessage({action:'ask',id:'\(id)',recipient:'stale-recipient@example.invalid',lesson:'none',messages:[],profile:'Test',stage:'Test'});return {ok:true}})()")

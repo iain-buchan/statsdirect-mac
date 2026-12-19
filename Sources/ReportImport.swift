@@ -37,7 +37,7 @@ import WebKit
         let importer = try ReportImporter(resources: resources)
         importer.payload = ["entries": entries]
         importer.tail = "\nreturn await StatsDirectReportImport.notebook(payload);"
-        let value = try await withCheckedThrowingContinuation { importer.start($0) }
+        let value = try await withCheckedThrowingContinuation { importer.start($0, seconds: 45 + 0.015 * Double(entries.count)) }
         guard let result = value as? [String: Any], let converted = result["entries"] as? [[String: Any]],
               converted.count == entries.count, converted.allSatisfy({ $0["html"] is String }) else {
             throw LegacyReportError("The notebook's report content could not be converted.")
@@ -129,17 +129,19 @@ import WebKit
         }
         return JSON.stringify(out);
         """
-        let value = try await withCheckedThrowingContinuation { importer.start($0) }
+        let value = try await withCheckedThrowingContinuation { importer.start($0, seconds: 45 + 0.015 * Double(entries.count)) }
         guard let results = value as? [[String: Any]], results.count == entries.count, results.allSatisfy({ $0["html"] is String }) else { throw LegacyReportError("The report's results could not be converted.") }
         return results
     }
-    private func start(_ continuation: CheckedContinuation<Any, Error>) {
+    /// `seconds`: how long the conversion may take, 45 seconds and, for a saved report's results or a notebook's sections, 15 ms more for each, as Windows
+    /// allows an open (reliability audit D2: 10,000 small results convert in about 20 seconds here).
+    private func start(_ continuation: CheckedContinuation<Any, Error>, seconds: Double = 45) {
         self.continuation = continuation; keepAlive = self
         let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
         web = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
         web.navigationDelegate = self
         let timer = DispatchWorkItem { [weak self] in self?.finish(.failure(LegacyReportError("Report conversion timed out. Try a smaller report."))) }
-        timeout = timer; DispatchQueue.main.asyncAfter(deadline: .now() + 45, execute: timer)
+        timeout = timer; DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: timer)
         web.loadHTMLString("<!doctype html><html><head><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\"><style>\(reportCSS)</style></head><body class='engine-report'></body></html>", baseURL: nil)
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

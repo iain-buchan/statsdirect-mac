@@ -444,13 +444,13 @@ export class GridStore {
   }
   // Typed column records for the given columns, as snapshot.mjs encodes them. Rows are shifted
   // by `rowOffset`; with `header`, the column titles become row 0. Formulas are not carried.
-  // The first cell of these columns whose formula result cannot be used, as [c, r], or null (firstUnavailableResult, for
-  // the columns named).
-  firstUnavailableIn(columns, start = 0) {
+  // The first cell of these columns, in rows start to end, whose formula result cannot be used, as [c, r], or null
+  // (firstUnavailableResult, for the columns and rows named).
+  firstUnavailableIn(columns, start = 0, end = Infinity) {
     for (const c of columns) {
-      for (const r of this.cols[c]?.formula.keys() ?? []) if (r >= start && this.formulaUnavailable(c, r)) return [c, r];
+      for (const r of this.cols[c]?.formula.keys() ?? []) if (r >= start && r <= end && this.formulaUnavailable(c, r)) return [c, r];
       for (const {firstRow, lastRow} of this.formulaResultSpans(c)) {
-        const r = this.unavailableResultRow(c, Math.max(firstRow, start), lastRow);
+        const r = this.unavailableResultRow(c, Math.max(firstRow, start), Math.min(lastRow, end));
         if (r >= 0) return [c, r];
       }
     }

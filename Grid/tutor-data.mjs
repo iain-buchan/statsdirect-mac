@@ -125,20 +125,29 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   // (WorksheetContext.LearningRead, 5.3.24): a request that runs past the data otherwise brings rows of blanks, and each
   // becomes NA in the R code written from the read. The 4,000 cell limit applies to the cells returned.
   const requestedLast=lastRow;
+  let hasStaleFormulas=false;
   if(Number.isInteger(firstRow)&&Number.isInteger(lastRow)&&firstRow>=1&&lastRow<=1048576&&lastRow>=firstRow){
+    // A formula result that may be out of date or was never saved reads as empty text: every requested cell, and every row
+    // of a result range it covers, is checked before blank rows at the end are left out, and such a cell is not a blank
+    // row. A saved empty text result, like a cell with nothing in it, is a blank.
+    if(store.firstUnavailableIn(columns,firstRow-1,Math.min(requestedLast,store.rows)-1))hasStaleFormulas=true;
     lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow));
-    while(lastRow>firstRow&&columns.every(c=>store.get(c,lastRow-1)===''))lastRow--;
+    while(lastRow>firstRow&&columns.every(c=>store.get(c,lastRow-1)===''&&!store.formulaUnavailable(c,lastRow-1)))lastRow--;
   }
   if(!Number.isInteger(firstRow)||!Number.isInteger(lastRow)||firstRow<firstDataRow||lastRow<firstRow||lastRow>store.rows)throw Error('Choose a nonempty data range using worksheet row numbers (excluding column headings).');
   const rowCount=lastRow-firstRow+1;
   if(rowCount*columns.length>4000)throw Error('This range is too large for the tutor. Select or request at most 4,000 cells. It has not been sampled or truncated.');
-  let characters=0,hasErrors=false,hasStaleFormulas=false;
-  const data=columns.map(c=>({index:c,title:store.columnTitle(c),values:Array.from({length:rowCount},(_,i)=>{
-    const r=firstRow+i-1,text=store.get(c,r);
-    characters+=text.length;if(cellKind(store,c,r)==='error')hasErrors=true;
+  let characters=0,hasErrors=false;
+  // rText marks a column holding any cell that is not a number (text such as 01, 1 and 001, categories, dates, logicals).
+  // It is for the local R binding only (ConversationRScript.dataset), which makes such a column character, as the
+  // worksheet's own route to R does, and is removed before a read goes to an AI provider.
+  const data=columns.map(c=>{let text=false;const values=Array.from({length:rowCount},(_,i)=>{
+    const r=firstRow+i-1,value=store.get(c,r),kind=cellKind(store,c,r);
+    characters+=value.length;if(kind==='error')hasErrors=true;
     if(store.formulaUnavailable(c,r))hasStaleFormulas=true;
-    return text===''?null:text;
-  })}));
+    if(value!==''&&kind!=='number')text=true;
+    return value===''?null:value;
+  });return {index:c,title:store.columnTitle(c),values,...(text?{rText:true}:{})};});
   if(characters>50000)throw Error('The selected text is too large for the tutor. Choose a smaller range.');
   const columnLabel=columns.map(c=>columnName(c)).join(', ');
   return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}`,complete:true,hasErrors,hasStaleFormulas,

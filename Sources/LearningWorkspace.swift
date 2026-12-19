@@ -185,6 +185,7 @@ import WebKit
             data["datasetId"] = id; data["documentId"] = doc.id
             let code = try ConversationRScript.dataset(data)
             data["rCode"] = code; rData += code + "\n"
+            ConversationRScript.removeLocalFields(&data)
             datasets[id] = (doc.id,version,data)
             let source = "\(data["workbook"] ?? doc.title) · \(data["sheet"] ?? "") · \(data["range"] ?? "") · \(data["rowCount"] ?? 0) rows"
             remember(source)

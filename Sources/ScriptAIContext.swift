@@ -328,9 +328,13 @@ struct WorksheetAIRead: Codable, Equatable {
                 // Coverage and the subset warning describe other rows. They
                 // belong to the local receipt and exported R script. Only the
                 // selected cells and their usable binding go to this provider.
-                if data.removeValue(forKey:"rowCoverage") != nil {
-                    data["rCode"] = try ConversationRScript.dataset(data)
+                // The binding the read built for the exported script (with each column's type, kept local) begins with the
+                // subset comment when there is one; the provider gets the binding alone.
+                if data.removeValue(forKey:"rowCoverage") != nil, let code = data["rCode"] as? String, code.hasPrefix("# "),
+                   let end = code.firstIndex(of: "\n") {
+                    data["rCode"] = String(code[code.index(after: end)...])
                 }
+                ConversationRScript.removeLocalFields(&data)
                 // Without headings, or with an empty heading cell, a title is only a position ("Column A"). A real Copilot
                 // guessed which one was "After". `call` has already said so, as it does for ChatGPT's reads.
                 if let note = Self.titleNote(data) { data["columnTitles"] = note }
@@ -458,6 +462,7 @@ struct WorksheetAIRead: Codable, Equatable {
                 result["datasetId"]=UUID().uuidString
                 let code=try ConversationRScript.dataset(result)
                 result["rCode"]=code; rData += code + "\n"
+                ConversationRScript.removeLocalFields(&result)
                 if let note = Self.titleNote(result) { result["columnTitles"] = note }
                 return result
             }
@@ -488,6 +493,7 @@ struct WorksheetAIRead: Codable, Equatable {
             let subset = Self.subsetDescription(result)
             let code = (subset.map { "# " + $0 + "\n" } ?? "") + (try ConversationRScript.dataset(result))
             result["rCode"]=code
+            ConversationRScript.removeLocalFields(&result)
             // Held until ChatGPTTutor reports the result sent (as Windows does, pull request 44): a result it refuses as
             // larger than 200,000 bytes, or holds back because Stop came first, adds neither R data nor a receipt line.
             let receipt = Self.receipt(result, used: evaluated["used"] as? [String:Any], headings: evaluated["headings"] as? [Int] ?? [],

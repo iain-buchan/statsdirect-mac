@@ -1365,7 +1365,12 @@ extension AnalysisWorkflowTests {
             """, arguments: [:], in: nil, contentWorld: .page)
             try await wait { try await yes(source, "statsDirectGrid.analysisSource().sheetName==='Data'") }
             viewer.tabs.selectTabViewItem(source.item)
-            _ = try await js(source, "(()=>{statsDirectGrid.selectCells({x:0,y:1,width:1,height:3,stack:[]});window.__cleared=0;const clear=statsDirectGrid.clearSelection;statsDirectGrid.clearSelection=function(){window.__cleared++;return clear.apply(this,arguments)};return true})()")
+            _ = try await js(source, "statsDirectGrid.selectCells({x:0,y:1,width:1,height:3,stack:[]});true")
+            // The grid draws again after a selection and installs statsDirectGrid afresh, so these checks read the grid's own state
+            // (Codex's note on round 10): A2:A4 is one rectangle, column 0 with rows 2 to 4; cleared, there is no selection or slice.
+            let selected = "(()=>{const s=statsDirectGrid.analysisSource();return s.selection.length===1&&s.selection[0]===0&&s.range?.first===2&&s.range?.last===4;})()"
+            let cleared = "(()=>{const s=statsDirectGrid.analysisSource();return !s.slices&&!s.selection.length;})()"
+            try await wait { try await yes(source, selected) }
             viewer.openAnalysisOperation("ApplyFunction", label: "Apply Function", sourceID: source.id)
             guard let form = viewer.active, form.kind == "operation" else { try check(false, "Apply Function opens for the full-report check"); return }
             defer { form.repeatAnalysis = false; viewer.remove(form) }
@@ -1380,18 +1385,23 @@ extension AnalysisWorkflowTests {
             form.repeatAnalysis = true
             viewer.finishOperationReport(form, ["html": "<p>Refused result</p>"], frames: [], note: nil)
             try await Task.sleep(nanoseconds: 1_000_000_000)
-            let clearedAfterRefusal = try await js(source, "window.__cleared") as? Int ?? -1
-            try check(report.reportEntries?.count == 10_000 && !(report.reportEntries ?? []).contains { $0.body.contains("Refused result") } && clearedAfterRefusal == 0
+            let keptSelection = try await yes(source, selected)
+            try check(report.reportEntries?.count == 10_000 && !(report.reportEntries ?? []).contains { $0.body.contains("Refused result") } && keptSelection
                       && form.repeatAnalysis && viewer.active === form,
-                      "A result a full report refuses ends the run, with no further run and the source's selection kept: \(report.reportEntries?.count ?? 0) sections, selection cleared \(clearedAfterRefusal) times")
+                      "A result a full report refuses ends the run, with no further run and the source's selection (A2:A4) kept: \(report.reportEntries?.count ?? 0) sections, selection kept \(keptSelection)")
             report.reportEntries = kept + filler(9_999 - kept.count)
             viewer.finishOperationReport(form, ["html": "<p>Accepted result</p>"], frames: [], note: nil)
-            // Start another run begins by clearing the source's selection for the next run (which tab is in front then depends on
-            // the report page and the form, so it is not the sign).
-            try await wait { ((try? await js(source, "window.__cleared") as? Int) ?? 0) >= 1 }
+            // Start another run clears the source's selection for the next run and brings the form to the front. Bounded, and on a
+            // timeout the check says what was in front and what the grid held.
+            var repeated = false
+            for _ in 0..<200 where !repeated {
+                repeated = try await yes(source, cleared) && viewer.active === form
+                if !repeated { try await Task.sleep(nanoseconds: 100_000_000) }
+            }
             form.repeatAnalysis = false
-            try check(report.reportEntries?.count == 10_000 && report.reportEntries?.last?.body.contains("Accepted result") == true,
-                      "With room for one more, the result goes in and Start another run goes on to the next run")
+            let gridState = try await js(source, "JSON.stringify(statsDirectGrid.analysisSource())") as? String ?? ""
+            try check(repeated && report.reportEntries?.count == 10_000 && report.reportEntries?.last?.body.contains("Accepted result") == true,
+                      "With room for one more, the result goes in and Start another run goes on to the next run: \(report.reportEntries?.count ?? 0) sections, in front \(viewer.active?.kind ?? "nothing") '\(viewer.active?.title ?? "")', form in front \(viewer.active === form), grid \(gridState.prefix(400))")
             print("PASS: reliability audit D2 (Codex's retest of 690c4451): a result a full report refuses ends the run there, with no further run and the source worksheet's selection kept; with room, the result goes in and Start another run begins the next run")
         }
         try check(try Data(contentsOf: workbook) == saved, "Apply Function did not alter the saved XLSX before Save")

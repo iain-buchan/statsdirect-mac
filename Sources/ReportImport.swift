@@ -193,7 +193,8 @@ extension Viewer {
     static func savedReportProblem(in html: String) -> String? {
         guard let block = savedReportBlock(in: html), RunRecordR.savedEntries(block: block) == nil else { return nil }
         if let object = try? JSONSerialization.jsonObject(with: Data(block.utf8)) as? [String: Any], let list = object["entries"] as? [Any], list.count > RunRecordR.reportResultLimit {
-            return "It holds \(list.count) results, and a StatsDirect report holds at most 10,000."
+            // Windows' sentence (ReportEditor host.js, dc510bdd).
+            return "This report has \(RunRecordR.reportCount(list.count)) sections, more than the 10,000 StatsDirect can open. The file is unchanged: open it in a web browser to read or copy it."
         }
         return "Its StatsDirect results are damaged or from a newer version of StatsDirect."
     }

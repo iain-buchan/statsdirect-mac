@@ -220,7 +220,7 @@ extension ReportExportTests {
                 // One result more is refused before anything is written.
                 var refused = ""
                 do { _ = try await v.reportExportData(large, format: .html, entries: d2Results(10_001, tables: false)) } catch { refused = error.localizedDescription }
-                precondition(refused.contains("at most 10,000") && refused.contains("10001"), "A report of 10,001 results is refused as HTML: \(refused)")
+                precondition(refused == "This report has 10,001 sections, more than the 10,000 StatsDirect can open again, so it was not saved. Delete sections, then save it again.", "A report of 10,001 results is refused as HTML, with Windows' sentence: \(refused)")
             }
             v.remove(large)
             let file = output.appendingPathComponent("d2-\(count)-results.html")
@@ -260,6 +260,62 @@ extension ReportExportTests {
                 let accepted = try v.addResult(one("d2-into-room"), to: reopened)
                 precondition(accepted === reopened && reopened.reportEntries?.count == 10_000 && reopened.reportEntries?.last?.id == "d2-into-room" && reopened.reportRevision > revision,
                              "A report with room for one more section takes a result")
+                // Codex's retest of Windows dc510bdd (Windows 6b0f75f7): Undo after a deletion and new results would make more than 10,000.
+                // It is refused before anything changes, and the step stays next; an Undo that fits works as before.
+                let all = reopened.reportEntries ?? []
+                let gone = [all[5].id, all[6].id]
+                v.editReport(reopened, ["action": "editBodies", "edits": [[String: String]](), "remove": gone])
+                precondition(reopened.reportEntries?.count == 9_998 && reopened.reportUndo.last?.removed.map(\.entry.id) == gone, "The page deletes two sections as one step")
+                for id in ["d2-after-delete-1", "d2-after-delete-2"] { _ = try v.addResult(one(id), to: reopened) }
+                struct Held: Equatable { let count: Int, revision: Int, dirty: Bool, undo: Int, redo: Int, undoRemoved: [String], redoAdded: [String] }
+                func held() -> Held {
+                    Held(count: reopened.reportEntries?.count ?? 0, revision: reopened.reportRevision, dirty: reopened.reportDirty, undo: reopened.reportUndo.count,
+                         redo: reopened.reportRedo.count, undoRemoved: reopened.reportUndo.last?.removed.map(\.entry.id) ?? [],
+                         redoAdded: reopened.reportRedo.last?.added.map(\.entry.id) ?? [])
+                }
+                reopened.reportSavedRevision = reopened.reportRevision
+                var before = held()
+                v.editReport(reopened, ["action": "undoText"])
+                precondition(held() == before && before.count == 10_000 && !before.dirty && before.undoRemoved == gone && v.status.stringValue ==
+                             "Nothing was undone: bringing back 2 deleted sections would take this report to 10,002 sections, more than the 10,000 StatsDirect can save and open again.",
+                             "Undo that would bring back two deleted sections into a full report changes nothing, and says why: \(held()), \(v.status.stringValue)")
+                precondition(ReportFull.stepRefused(undo: true, sections: 1, after: 10_001) ==
+                             "Nothing was undone: bringing back the deleted section would take this report to 10,001 sections, more than the 10,000 StatsDirect can save and open again.",
+                             "One deleted section is named as Windows names it")
+                reopened.reportEntries?.removeAll { $0.id == "d2-after-delete-2" }
+                before = held()
+                v.editReport(reopened, ["action": "undoText"])
+                precondition(held() == before && v.status.stringValue.contains("bringing back 2 deleted sections would take this report to 10,001 sections"),
+                             "With room for one of two deleted sections, Undo still changes nothing: \(held()), \(v.status.stringValue)")
+                reopened.reportEntries?.removeAll { $0.id == "d2-after-delete-1" }
+                v.editReport(reopened, ["action": "undoText"])
+                precondition(reopened.reportEntries?.count == 10_000 && reopened.reportEntries?[5].id == gone[0] && reopened.reportEntries?[6].id == gone[1]
+                             && reopened.reportRedo.last?.removed.map(\.entry.id) == gone, "With room, Undo brings the deleted sections back in their places")
+                // On the Mac a Redo can bring a text section back after results were added; it is refused the same way.
+                reopened.reportEntries?.removeLast()
+                v.editReport(reopened, ["action": "addText"])
+                let text = reopened.reportEntries?.last?.id ?? ""
+                v.editReport(reopened, ["action": "undoText"])
+                _ = try v.addResult(one("d2-after-undo"), to: reopened)
+                reopened.reportSavedRevision = reopened.reportRevision
+                before = held()
+                v.editReport(reopened, ["action": "redoText"])
+                precondition(held() == before && before.count == 10_000 && !before.dirty && before.redoAdded == [text] && v.status.stringValue ==
+                             "Nothing was redone: adding the text section again would take this report to 10,001 sections, more than the 10,000 StatsDirect can save and open again.",
+                             "Redo that would add a text section to a full report changes nothing, and says why: \(held()), \(v.status.stringValue)")
+                reopened.reportEntries?.removeAll { $0.id == "d2-after-undo" }
+                v.editReport(reopened, ["action": "redoText"])
+                precondition(reopened.reportEntries?.count == 10_000 && reopened.reportEntries?.last?.id == text, "With room, Redo brings the text section back")
+                // As a defence, a notebook of more than 10,000 sections is never written (an HTML file is checked above). Add Text drew the
+                // page again, so wait for it first.
+                try await d2Ready(reopened, within: 180, "The report after Add Text, Undo and Redo")
+                reopened.reportEntries?.append(one("d2-over"))
+                var notebookRefusal = ""
+                do { _ = try await v.notebookExportData(reopened) } catch { notebookRefusal = error.localizedDescription }
+                precondition(notebookRefusal == ReportFull.notSaved(10_001) && notebookRefusal.hasPrefix("This report has 10,001 sections"),
+                             "A notebook of 10,001 sections is not written: \(notebookRefusal)")
+                reopened.reportEntries?.removeLast()
+                print("PASS: reliability audit D2 (Codex's retest of Windows dc510bdd; Windows 6b0f75f7): at 10,000 sections, an Undo that would bring back deleted sections, and a Redo that would add a text section again, change nothing (sections, revision, unsaved state and both histories) and say why with Windows' sentence; with room, each works as before; a notebook of 10,001 sections is not written"); fflush(stdout)
                 print("PASS: reliability audit D2 (Windows 4f303b25): a report holding 10,000 sections refuses a further result, whether named or the current report, and Add Text, without being marked changed and saying why in the status line; with room for one more it takes a result"); fflush(stdout)
             }
             v.remove(reopened)
@@ -275,7 +331,7 @@ extension ReportExportTests {
         precondition(limitPage.components(separatedBy: "\"entries\":[").count == 2, "The results block has one entry list")
         let over = limitPage.replacingOccurrences(of: "\"entries\":[", with: "\"entries\":[{\"id\":\"extra\",\"title\":\"Extra\",\"operation\":\"\",\"html\":\"\"},")
         let overMessage = try await opening(over, "over-limit.html")
-        precondition(overMessage.contains("10001 results") && overMessage.contains("at most 10,000"), "A file of 10,001 results is refused with the reason: \(overMessage)")
+        precondition(overMessage.contains("This report has 10,001 sections, more than the 10,000 StatsDirect can open. The file is unchanged"), "A file of 10,001 results is refused with the reason: \(overMessage)")
         // The block's own version is its first or last member; each run record inside it has a version of its own.
         let blockStart = "id=\"statsdirect-report-data\">"
         guard let open = limitPage.range(of: blockStart), let close = limitPage.range(of: "</script>", range: open.upperBound..<limitPage.endIndex) else { preconditionFailure("The saved page has its results block") }

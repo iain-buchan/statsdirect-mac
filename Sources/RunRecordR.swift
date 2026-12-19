@@ -281,6 +281,8 @@ enum RunRecordR {
     }
     /// The most results a StatsDirect report file holds and opens again: 10,000, as on Windows since 5.4.7 (reliability audit D2).
     static let reportResultLimit = 10_000
+    /// A count as report messages give it, with a thousands separator (10,001), as Windows gives it (dc510bdd).
+    static func reportCount(_ count: Int) -> String { count.formatted(.number.locale(Locale(identifier: "en_GB"))) }
     /// The results a saved report's block holds, with their records as the raw JSON text (validated), and how many records could
     /// not be read; nil when the block is not a version 1 block of at most `reportResultLimit` entries.
     static func savedEntries(block: String) -> (entries: [SavedEntry], unreadableRecords: Int)? {
@@ -513,4 +515,27 @@ struct ReportFull: LocalizedError {
     static let message = "This report holds 10,000 sections, the most StatsDirect can save and open again. Save it and start a new report for further results."
     var errorDescription: String? { Self.message }
     @MainActor static func holdsMost(_ report: Document) -> Bool { (report.reportEntries?.count ?? 0) >= RunRecordR.reportResultLimit }
+    /// Reliability audit D2 (Codex's retest of Windows dc510bdd; as Windows 6b0f75f7): why an Undo or Redo is refused, when the sections
+    /// it would bring back take the report past the most StatsDirect can save and open again; nil when the step may be taken. It counts
+    /// what the step would do: the sections it removes that are present, and those it brings back that are not.
+    @MainActor static func stepRefusal(_ report: Document, _ change: ReportChange, undo: Bool) -> String? {
+        let entries = report.reportEntries ?? [], present = Set(entries.map(\.id))
+        let removing = Set((undo ? change.added : change.removed).map(\.entry.id)).intersection(present)
+        let restoring = Set((undo ? change.removed : change.added).map(\.entry.id)).subtracting(present)
+        let after = entries.count - removing.count + restoring.count
+        guard !restoring.isEmpty, after > RunRecordR.reportResultLimit else { return nil }
+        return stepRefused(undo: undo, sections: restoring.count, after: after)
+    }
+    /// Windows' sentence for an Undo (host.js undoRefused). Results added after a step are outside the edit history, so on the Mac a Redo
+    /// can bring back a text section too (Add Text, Undo, then results); Windows' Redo never adds one.
+    static func stepRefused(undo: Bool, sections: Int, after: Int) -> String {
+        let what = undo ? (sections == 1 ? "bringing back the deleted section" : "bringing back \(RunRecordR.reportCount(sections)) deleted sections")
+                        : (sections == 1 ? "adding the text section again" : "adding \(RunRecordR.reportCount(sections)) text sections again")
+        return "Nothing was \(undo ? "undone" : "redone"): \(what) would take this report to \(RunRecordR.reportCount(after)) sections, more than the 10,000 StatsDirect can save and open again."
+    }
+    /// Windows' sentence for an HTML or notebook save of more sections than StatsDirect opens again (host.js savable, 6b0f75f7): such a
+    /// file is never written.
+    static func notSaved(_ count: Int) -> String {
+        "This report has \(RunRecordR.reportCount(count)) sections, more than the 10,000 StatsDirect can open again, so it was not saved. Delete sections, then save it again."
+    }
 }

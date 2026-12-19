@@ -153,9 +153,10 @@ extension Viewer {
     /// The report in a format. An HTML file stores `entries`, the report's results as Save was chosen, with the page.
     func reportExportData(_ doc: Document, format: ReportFormat, entries: [ReportEntry]) async throws -> Data {
         guard doc.kind=="report", !doc.web.isLoading else { throw ReportExportError("Wait for the report to finish loading, then try again.") }
-        // Reliability audit D2: a report file holds at most 10,000 results, the most StatsDirect opens again, here and on Windows.
+        // Reliability audit D2: a report file holds at most 10,000 sections, the most StatsDirect opens again, here and on Windows. A report
+        // cannot grow past that (ReportFull), so this is a defence: such a file is never written (Windows 6b0f75f7).
         if format == .html, entries.count > RunRecordR.reportResultLimit {
-            throw ReportExportError("A StatsDirect report file holds at most 10,000 results, and this report has \(entries.count). Remove some results to save it as HTML; PDF and Word copies have no such limit.")
+            throw ReportExportError(ReportFull.notSaved(entries.count))
         }
         // An isolated JS world prevents imported HTML from replacing the export code or receiving native messages.
         guard let value=try await reportScript(doc,method:"capture",format:format == .docx ? "docx":"html") else { throw ReportExportError("The report returned no exportable content.") }

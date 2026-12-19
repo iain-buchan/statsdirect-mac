@@ -122,6 +122,12 @@ extension Viewer {
         }
         if action == "undoText" || action == "redoText" {
             let undo = action == "undoText"
+            // Reliability audit D2 (Codex's retest of Windows dc510bdd; as Windows 6b0f75f7): a step whose sections no longer fit is refused
+            // before it is taken, so the report, both histories, the revision and the unsaved state stay as they were, and the status line
+            // says why. The step stays next, for when there is room.
+            if let next = undo ? doc.reportUndo.last : doc.reportRedo.last, let refusal = ReportFull.stepRefusal(doc, next, undo: undo) {
+                status.stringValue = refusal; return
+            }
             guard var change = undo ? doc.reportUndo.popLast() : doc.reportRedo.popLast() else { return }
             // Notes have their own text-field undo. Keep their latest value if
             // a restored entry is removed again by Redo (or added text by Undo).

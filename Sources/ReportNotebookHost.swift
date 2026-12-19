@@ -52,6 +52,8 @@ extension Viewer {
         }
         let revision = doc.reportRevision
         let entries = doc.reportEntries ?? []
+        // Reliability audit D2, as Windows 6b0f75f7: a notebook of more sections than StatsDirect opens again is never written.
+        guard entries.count <= RunRecordR.reportResultLimit else { throw ReportNotebook.Failure(message: ReportFull.notSaved(entries.count)) }
         let title = doc.title
         let ids = entries.map(\.id)
         try notebookInputPreflight(entries)

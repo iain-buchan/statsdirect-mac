@@ -1931,8 +1931,9 @@ final class WorksheetAIPlotLabel: NSTextField {
                 let reads = Self.encode(context.reads)
                 if !partial.isEmpty {
                     // An incomplete reply: its completed code can still be copied, or opened in R for review, as on Windows
-                    // (ScriptAIPane.cs). It keeps the worksheet values read for it, which that code may use.
-                    var row = ["id": replyID, "role": "assistant", "text": partial + ConversationRScript.closingFence(partial) + "\n[Reply stopped before completion.]",
+                    // (ScriptAIPane.cs). It keeps the worksheet values read for it, which that code may use. A blank line puts
+                    // the mark in a paragraph of its own, as Learning and Windows do, wherever the reply stopped.
+                    var row = ["id": replyID, "role": "assistant", "text": partial + ConversationRScript.closingFence(partial) + "\n\n[Reply stopped before completion.]",
                                "incomplete": "true", "reads": reads]
                     if !answeringModel.isEmpty { row["model"] = answeringModel }
                     context.attachWorksheetInputs(to: &row)

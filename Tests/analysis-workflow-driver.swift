@@ -94,6 +94,9 @@ private final class WorksheetMenuProbe: NSObject {
         defer { viewer.worksheetPasteboard = originalClipboard; clipboard.releaseGlobally() }
         viewer.window.makeKeyAndOrderFront(nil)
         viewer.window.contentView?.layoutSubtreeIfNeeded()
+        // The page reports the loaded workbook's sheets before React has drawn their tabs (as in the follow-on driver):
+        // wait for the first tab, then click it.
+        try await wait { try await yes(grid, "!!document.querySelector('[role=tablist] [role=tab]')") }
         _ = try await js(grid, "document.querySelector('[role=tablist] [role=tab]').click();true")
         try await wait { try await yes(grid,"!!document.querySelector('.canvas canvas')") }
         let probe = WorksheetMenuProbe()

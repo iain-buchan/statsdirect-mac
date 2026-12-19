@@ -1778,6 +1778,8 @@ extension WorksheetAIHarness {
         let five = try await scoped.call("statsdirect_read_data", headed)
         try check(five["rowCount"] as? Int == 5 && five["firstRow"] as? Int == 2 && five["headingsOmitted"] != nil,
                   "requesting headings with the selected five rows sends exactly five observations")
+        try check(five["headerRow"] as? Bool == true && five["columnTitles"] == nil,
+                  "a Worksheet AI Assist read whose columns all have headings has no sentence about titles")
         let full = try await make("Please use all rows.")
         let nine = try await full.call("statsdirect_read_data", wide)
         try check(nine["rowCount"] as? Int == 9, "an explicit full-data question can still read all nine pairs")

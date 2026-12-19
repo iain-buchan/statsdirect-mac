@@ -510,8 +510,10 @@ import CoreFoundation
         task.standardInput = FileHandle.nullDevice; task.standardOutput = pipe; task.standardError = FileHandle.nullDevice
         do {
             guard try probe.start(task) else { return .failure(HomeFailure(message: "R startup was cancelled.")) }
+            // R's first start after login or an update can take longer than 8 seconds (8.5 s on an Apple silicon Mac on
+            // 19 December 2026), and a probe cut short reads as an R without a usable home. A hung R still ends here.
             let timeout = DispatchWorkItem { probe.cancel() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 8, execute: timeout)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: timeout)
             let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
             task.waitUntilExit(); timeout.cancel()
             let (home, version) = parseHomeProbe(String(decoding: bytes, as: UTF8.self))

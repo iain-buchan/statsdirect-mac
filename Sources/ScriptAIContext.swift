@@ -331,8 +331,9 @@ struct WorksheetAIRead: Codable, Equatable {
                 if data.removeValue(forKey:"rowCoverage") != nil {
                     data["rCode"] = try ConversationRScript.dataset(data)
                 }
-                // Without headings the titles are only positions ("Column A"). A real Copilot guessed which one was "After".
-                if data["headerRow"] as? Bool == false { data["columnTitles"] = Self.positionTitles }
+                // Without headings, or with an empty heading cell, a title is only a position ("Column A"). A real Copilot
+                // guessed which one was "After". `call` has already said so, as it does for ChatGPT's reads.
+                if let note = Self.titleNote(data) { data["columnTitles"] = note }
                 records.append(data)
                 read = data
             }
@@ -358,6 +359,22 @@ struct WorksheetAIRead: Codable, Equatable {
         })
     }
 
+    /// Windows' words (5.4.4) for a read with headings in which a column's heading cell is empty, so that its title is its
+    /// letter. Row 1 is then the heading row, as it always is on Windows.
+    static let emptyHeadingTitles = "Titles of the form \"Column A\" are column positions, not headings: row 1 of those columns holds no text. If the question asks about one column by a name that is not a title here, do not guess which it is: name the columns supplied, ask which one is meant, and say that typing a heading in row 1 names the column."
+    /// The sentence a worksheet read carries when any of its titles is only a column position, as on Windows (5.4.4): every
+    /// read, whether ChatGPT asks for it or it goes with the selection to Claude or Copilot. Without headings every title is
+    /// a position, and the Mac's own sentence names the box; with them, only a column whose heading cell is empty, titled
+    /// "Column " and its letter. None when every title is a heading.
+    static func titleNote(_ read: [String:Any]) -> String? {
+        if read["headerRow"] as? Bool == false { return positionTitles }
+        let columns = read["columns"] as? [[String:Any]] ?? []
+        let positions = columns.contains { column in
+            guard let index = column["index"] as? Int else { return false }
+            return column["title"] as? String == "Column " + WorksheetAIRead.columnName(index)
+        }
+        return positions ? emptyHeadingTitles : nil
+    }
     static let positionTitles = "These titles are column positions, not the worksheet's headings, which were not supplied because First row has column names is not ticked. If the question asks about one column by a name that is not a title here, do not guess which it is: name the columns supplied, ask which one is meant, and say that ticking First row has column names supplies the headings."
 
     func context() async throws -> String {
@@ -441,6 +458,7 @@ struct WorksheetAIRead: Codable, Equatable {
                 result["datasetId"]=UUID().uuidString
                 let code=try ConversationRScript.dataset(result)
                 result["rCode"]=code; rData += code + "\n"
+                if let note = Self.titleNote(result) { result["columnTitles"] = note }
                 return result
             }
             var scope: [String:Any] = ["selectedOnly":rowRequest == .selection, "allRows":rowRequest == .all]
@@ -481,6 +499,7 @@ struct WorksheetAIRead: Codable, Equatable {
             } ?? false
             pendingReads[id] = WorksheetInput(id: id, code: code, receipt: receipt, subset: subset,
                                               selected: evaluated["selectedRows"] as? Bool == true, matchesReport: matchesReport)
+            if let note = Self.titleNote(result) { result["columnTitles"] = note }
             return result
         case "statsdirect_method_help":
             guard let operation=arguments["operation"] as? String, let path=viewer.analysisCatalog[operation]?["help"] as? String else { throw ChatGPTTutor.Failure(message:"Choose a documented StatsDirect method.") }

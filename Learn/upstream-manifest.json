@@ -1,11 +1,11 @@
 {
   "repository": "https://github.com/iain-buchan/statisticalhelp",
-  "commit": "5cd491cb4b582364dd5cf62092658301dc8ddc7a",
-  "tag": "learning-v2.1.1",
+  "commit": "676f444233d6866b9f14fb9ccbc40a04f88e96bf",
+  "tag": "learning-v2.1.2",
   "hostContract": 2,
   "files": {
     ".gitattributes": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9",
-    "HOST-CONTRACT.md": "8ab776a36dca9ff36a1c6493b622d1079ebf246fe6bc104819aeafde936e95d1",
+    "HOST-CONTRACT.md": "1a75998816c41d819a3526dd23f1a6ae9096fb71340636a3b1f82c1b4e722a7d",
     "README.md": "574c9217d56092e6a77c242cd3520f18670a28457d35dee983502f848db9da32",
     "app.mjs": "e2169545b269fc5c39b6ed1c40cce228a3626ce457e824a4ba5f520d5a54b60b",
     "code-block-examples.json": "f8499c2d1c2e2dda02ea0ba6a8144225ae5feac95f62d1b2c0b181e00ff4819e",
@@ -22,7 +22,7 @@
     "host.mjs": "cf045b77f2d3439bd8bbae21862f09d5d22d24a5424d8efe1942abd14a8ac9df",
     "host.test.mjs": "708ca745f2ca164e6719340d98c49967de410327fbd9a3eb815c7397194c19cf",
     "index.html": "d133f85a4565fa9dd66d9a306fb1a502597fefe91c58b32a1237eb57e85f7e04",
-    "learn.css": "4b10d7056a343ad393ef7670526d9e407b3df84433b0029dfcd223b5ac71ffac",
+    "learn.css": "9ed7c21a010602c333719fc79eba598b25ef0b3ec8fa7f0197d41bbef9530d6b",
     "learning.test.mjs": "12fbb1c85b4694ffb662adb53733a5fed1848bfa760a6b870d262f6ef98f24a9",
     "lesson-checks.mjs": "26c2954435ff0973a3031599633fab10772f916fb8f7a6d4215f8ced89388d48",
     "lesson-context.mjs": "72847fd68416482721c8effd07fa3d081c82a4fcde272fd991ed247f99ae7dc6",

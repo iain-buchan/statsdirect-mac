@@ -51,6 +51,8 @@ import WebKit
     private(set) var scriptID: String?
     private(set) var conversations: [String:Conversation]=[:]
     private(set) var requestID: UUID?
+    /// The request that the person's Stop ended, so that its task can say so when it ends.
+    private var stoppedRequest: UUID?
     private var task: Task<Void,Never>?
     private var partial=""
     /// The model writing the reply now in progress, as ChatGPT named it when the reply began: a stopped reply keeps it.
@@ -305,7 +307,7 @@ import WebKit
         saveChoices();updateControls()
     }
     func sessionSharingChanged() {
-        if isBusy { stop() }
+        if isBusy { endReply(keepingPartial:true) }
         refreshWorkbooks();setContextExpanded(!viewer.aiSharing.accepted);updateControls()
     }
     private func saveChoices() {
@@ -424,6 +426,16 @@ import WebKit
                 showNotice(viewer.aiService.takeAllowanceWarning(for:recipient) ?? (reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R."))
             } catch {
                 let returned = !sent && takeBack(question,id:questionRow["id"],in:chat)
+                if stoppedRequest==token {
+                    // Stop has kept the part that came. As on Windows and in Worksheet AI Assist, the question waits in its box
+                    // unless something else was typed since, and the status line says so, unless a newer question is on its way.
+                    stoppedRequest=nil
+                    guard requestID==nil else { return }
+                    var back=returned
+                    if !back, conversation===chat, input.string.isEmpty { input.string=question;chat.draft=question;back=true }
+                    showNotice(back ? "Reply stopped. Your question is kept here." : "Reply stopped.")
+                    return
+                }
                 guard requestID==token else { return }
                 savePartialReply();partial=""
                 // The allowance and busy sentences say that the question is back only when it has been put back.
@@ -446,27 +458,28 @@ import WebKit
         input.string=question;chat.draft=question
         return true
     }
-    @objc func stop() { endReply(keepingPartial:true) }
+    @objc func stop() { stoppedRequest=requestID;endReply(keepingPartial:true) }
     private func endReply(keepingPartial: Bool) {
         if keepingPartial { savePartialReply() }
         task?.cancel();task=nil;requestID=nil;activeContext=nil;partial="";render();updateConnection()
     }
     private func savePartialReply() {
         guard let chat=conversation, !partial.isEmpty else { return }
+        // A blank line puts the mark in a paragraph of its own, as Learning and Windows do, wherever the reply stopped.
         var row=["id":replyID,"rData":activeContext?.rData ?? "","role":"assistant",
-                 "text":partial+ConversationRScript.closingFence(partial)+"\n[Reply stopped before completion.]","incomplete":"true"]
+                 "text":partial+ConversationRScript.closingFence(partial)+"\n\n[Reply stopped before completion.]","incomplete":"true"]
         if !answeringModel.isEmpty { row["model"]=answeringModel }
         chat.messages.append(row)
     }
     @objc func hide() {
-        guard visible else { return };saveChoices();stop();dockWidth=view.frame.width;visible=false
+        guard visible else { return };saveChoices();endReply(keepingPartial:true);dockWidth=view.frame.width;visible=false
         view.removeFromSuperview();viewer.workspaceSplit.adjustSubviews()
         if let doc=viewer.active, let pane=doc.rConsolePane { pane.focusInput() }
         else if let doc=viewer.active, let pane=doc.rPane { viewer.window.makeFirstResponder(pane.editor) }
         else if let doc=viewer.active, doc.kind=="report" { viewer.window.makeFirstResponder(doc.web) }
     }
     @objc func newConversation() {
-        guard let id=scriptID else { return };stop();conversations[id]=Conversation();input.string=""
+        guard let id=scriptID else { return };endReply(keepingPartial:true);conversations[id]=Conversation();input.string=""
         refreshWorkbooks();setContextExpanded(!viewer.aiSharing.accepted);render();showNotice("New conversation: earlier questions and replies are cleared. Your session sharing choice is unchanged.")
     }
     func documentClosed(_ doc: Document) {

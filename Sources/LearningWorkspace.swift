@@ -179,6 +179,8 @@ import WebKit
             var data = try await viewer.learningJavaScript(doc,"window.statsDirectGrid.tutorData(\(json))")
             try check()
             guard doc.gridVersion == version else { throw ChatGPTTutor.Failure(message:"The worksheet changed while reading it. Read the range again.") }
+            // Titles that are only column positions are named as such, as in the AI panes and on Windows (5.4.4).
+            if let note = ScriptAIContext.titleNote(data) { data["columnTitles"] = note }
             let id = UUID().uuidString
             data["datasetId"] = id; data["documentId"] = doc.id
             let code = try ConversationRScript.dataset(data)

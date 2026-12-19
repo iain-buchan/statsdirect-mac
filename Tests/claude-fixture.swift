@@ -20,6 +20,9 @@ import WebKit
         self.value = value
         writes += 1
     }
+    var pin: (recipient: String, model: String)?
+    func pinnedModel() -> (recipient: String, model: String)? { pin }
+    func pinModel(recipient: String, model: String) { pin = (recipient,model) }
 }
 
 @MainActor final class ClaudeTestTransport: AIProviderHTTP {
@@ -30,7 +33,7 @@ import WebKit
     var status = 200
     var reason = "end_turn"
     var catalogue = ["claude-opus-fixture","claude-sonnet-new","claude-haiku-older","claude-sonnet-old"]
-    var extraModels: [[String:String]] = []
+    var extraModels: [[String:Any]] = []
     var page = false
     var loop = false
     var hook: (() async throws -> Void)?
@@ -58,7 +61,9 @@ import WebKit
             }
             let first = page && (loop || url.query?.contains("after_id=") == false)
             let ids = first ? ["claude-haiku-page1"] : catalogue
-            var data = ids.map { ["id":$0,"display_name":"Claude " + $0,"type":"model","lifecycle":"active","line":String($0.split(separator:"-")[1])] }
+            var data: [[String:Any]] = ids.map { (id: String) -> [String:Any] in
+                ["id":id,"display_name":"Claude " + id,"type":"model","lifecycle":"active","line":String(id.split(separator:"-")[1])]
+            }
             data += extraModels
             data += [["id":"claude-sonnet-retired","type":"model","lifecycle":"retired"],["id":"other-model","type":"model"]]
             return (200,try JSONSerialization.data(withJSONObject:["data":data,"has_more":first,"last_id":"next"]))
@@ -342,7 +347,143 @@ import WebKit
         do { try await c.verify(Fixture.a); throw ClaudeFailure.incomplete }
         catch ClaudeFailure.changed { try check(interrupted && store.value == nil,"policy during verification prevents a late key save") }
         try check(!UserDefaults.standard.dictionaryRepresentation().description.contains(Fixture.a),"no key in preferences")
+        try await effortChecks()
         try await raceChecks()
+    }
+
+    /// Claude's reasoning effort, as Windows 5.4.4 has it (release/5.4.4 at 856d1b21: ClaudeEffort.cs and
+    /// ClaudeTransportChecks.cs): the levels each model's list offers, a level sent only when it was chosen, the larger
+    /// limit only at the two highest and never above the model's own, and the choice kept with its model and key.
+    static func effortChecks() async throws {
+        func entries(_ json: String) throws -> [[String:Any]] {
+            guard let page = try JSONSerialization.jsonObject(with:Data(json.utf8)) as? [String:Any],
+                  let data = page["data"] as? [[String:Any]] else { throw ClaudeFailure.incomplete }
+            return data
+        }
+        let store = ClaudeTestStore(), service = Fixture()
+        service.catalogue = []
+        func make() -> ClaudeClient { ClaudeClient(store:store,http:service,secret:Data(repeating:12,count:32),permitted:{ true }) }
+        // Windows' four entries: only levels and limits in the documented form count, and nothing unexpected fails the list.
+        service.extraModels = try entries(#"""
+            {"data":[
+            {"type":"model","id":"claude-sonnet-4-6","display_name":"Claude Sonnet 4.6","line":"sonnet","max_tokens":64000,
+             "capabilities":{"effort":{"supported":true,"low":{"supported":true},"medium":{"supported":false},"high":{"supported":true},"xhigh":null,"max":{"supported":true},"ultra":{"supported":true}}}},
+            {"type":"model","id":"claude-haiku-4-5","display_name":"Claude Haiku 4.5","line":"haiku","max_tokens":1.5,
+             "capabilities":{"effort":{"supported":false,"low":{"supported":true},"high":{"supported":true}}}},
+            {"type":"model","id":"claude-opus-z","display_name":"Claude Opus Z","line":"opus","max_tokens":"64000","capabilities":"unexpected"},
+            {"type":"model","id":"claude-opus-y","display_name":"Claude Opus Y","line":"opus","capabilities":{"effort":{"supported":"true","low":{"supported":1},"high":{"supported":true}}}}
+            ],"has_more":false}
+            """#)
+        let reader = make()
+        try await reader.verify(Fixture.a)
+        let first: ClaudeClient.Model? = reader.models.first { $0.id == "claude-sonnet-4-6" }
+        let others: [ClaudeClient.Model] = reader.models.filter { $0.id != "claude-sonnet-4-6" }
+        try check(reader.models.count == 4 && first?.efforts == ["low","high","max"] && first?.limit == 64_000 &&
+                  others.allSatisfy { $0.efforts.isEmpty && $0.limit == nil },
+                  "the levels each model accepts are read in order, and only levels and limits in the documented form, as on Windows")
+        var limits = [Int?]()
+        for raw in ["32000","0","-5","null","true","3000000000","\"64000\"","1.5"] {
+            let entry = try JSONSerialization.jsonObject(with:Data(#"{"max_tokens":\#(raw)}"#.utf8)) as? [String:Any] ?? [:]
+            limits.append(ClaudeClient.reasoning(entry).limit)
+        }
+        try check(limits == [32_000,nil,nil,nil,nil,nil,nil,nil],"a model's own limit is a whole number from 1 that fits 32 bits, as on Windows")
+        try reader.remove()
+
+        // Windows' list for the choices themselves.
+        let windowsList = #"""
+            {"data":[
+            {"id":"claude-sonnet-y","type":"model","display_name":"Claude Sonnet Y","line":"sonnet","created_at":"2026-06-01T00:00:00Z","max_tokens":128000,"capabilities":{"effort":{"supported":true,"low":{"supported":true},"medium":{"supported":true},"high":{"supported":true},"xhigh":{"supported":true},"max":{"supported":true}}}},
+            {"id":"claude-sonnet-old","type":"model","display_name":"Claude Sonnet Old","line":"sonnet","created_at":"2025-01-01T00:00:00Z","capabilities":{"effort":{"supported":false}}},
+            {"id":"claude-haiku-x","type":"model","display_name":"Claude Haiku X","line":"haiku","max_tokens":32000,
+             "capabilities":{"effort":{"supported":true,"low":{"supported":true},"medium":{"supported":true},"high":{"supported":true},"xhigh":null,"max":{"supported":true},"ultra":{"supported":true}}}}
+            ],"has_more":false}
+            """#
+        service.extraModels = try entries(windowsList)
+        let c = make()
+        try await c.verify(Fixture.a)
+        func sent(_ client: ClaudeClient) async throws -> [String:Any] {
+            guard let recipient = client.recipient else { throw ClaudeFailure.changed }
+            _ = try await client.ask(expected:recipient,context:ApprovedAIContext(delivered:{}),prompt:("GUIDANCE","QUESTION"))
+            return service.messages.last ?? [:]
+        }
+        func level(_ body: [String:Any]) -> String? { (body["output_config"] as? [String:Any])?["effort"] as? String }
+        let titles: [String] = c.effortModel?.efforts.map(\.title) ?? []
+        let helps: [String] = c.effortModel?.efforts.map { $0.help ?? "" } ?? []
+        try check(c.selected?.id == "claude-sonnet-y" && titles == ["Low","Medium","High","Extra high","Max"] &&
+                  helps == ClaudeClient.effortLevels.map(\.help) && c.effortModel?.defaultEffortTitle == "Model default" && c.selectedEffort == nil,
+                  "Claude offers the levels its model list gives, lowest first, and starts at the model's own default")
+        var body = try await sent(c)
+        try check(body["output_config"] == nil && body["max_tokens"] as? Int == 16_000 && body.count == 5,
+                  "at the model's own default no level is sent and the response limit is as before")
+        try c.chooseEffort("max")
+        body = try await sent(c)
+        try check(level(body) == "max" && (body["output_config"] as? [String:Any])?.count == 1 && body.count == 6 &&
+                  body["model"] as? String == "claude-sonnet-y" && body["max_tokens"] as? Int == 64_000 &&
+                  store.value?.effort == "max" && store.value?.model == "claude-sonnet-y",
+                  "a chosen Max is saved with the key and model, and sent as the effort with the larger response limit")
+        try c.choose("claude-sonnet-y")
+        try check(c.selectedEffort == "max","choosing the same model again keeps its level")
+        try c.choose("claude-sonnet-old")
+        try check(c.effortModel == nil && c.selectedEffort == nil && store.value?.effort == nil,"a model whose list offers no choice of level has none")
+        try c.choose("claude-sonnet-y")
+        try check(c.effortModel != nil && c.selectedEffort == nil,"a model chosen again after another starts at its own default")
+        try c.choose("claude-haiku-x")
+        let haiku: [String] = c.effortModel?.efforts.map(\.title) ?? []
+        try check(c.selectedEffort == nil && haiku == ["Low","Medium","High","Max"],
+                  "another model starts at its own default and offers only its own levels, and none that StatsDirect does not know")
+        do { try c.chooseEffort("xhigh"); throw ClaudeFailure.incomplete }
+        catch ClaudeFailure.changed { try check(c.selectedEffort == nil && store.value?.effort == nil,"a level the model does not offer cannot be chosen") }
+        try c.chooseEffort("max")
+        body = try await sent(c)
+        try check(level(body) == "max" && body["max_tokens"] as? Int == 32_000,"the larger limit never exceeds the model's own maximum")
+        try c.chooseEffort("high")
+        body = try await sent(c)
+        try check(level(body) == "high" && body["max_tokens"] as? Int == 16_000,"a chosen High is sent with the usual limit")
+        var restarted = make()
+        try await restarted.verify()
+        body = try await sent(restarted)
+        try check(restarted.selected?.id == "claude-haiku-x" && restarted.selectedEffort == "high" && level(body) == "high",
+                  "after a restart the chosen model keeps its level, and a question uses it")
+        // The model no longer offers the saved level: its own default applies, with no notice, and nothing is sent.
+        service.extraModels = try entries(windowsList.replacingOccurrences(of:#""high":{"supported":true},"xhigh":null"#,
+                                                                           with:#""high":{"supported":false},"xhigh":null"#))
+        restarted = make()
+        try await restarted.verify()
+        body = try await sent(restarted)
+        let withdrawn: Bool = restarted.effortModel?.efforts.contains { $0.id == "high" } ?? true
+        try check(restarted.selected?.id == "claude-haiku-x" && restarted.selectedEffort == nil && !withdrawn &&
+                  restarted.modelNotice == nil && body["output_config"] == nil,
+                  "a saved level the model no longer offers gives way to the model's default, with no notice, and is not sent")
+        try restarted.choose("claude-haiku-x")
+        try check(store.value?.model == "claude-haiku-x" && store.value?.effort == nil && restarted.selectedEffort == nil,
+                  "choosing the same model again does not keep a level it no longer offers")
+        try restarted.chooseEffort("low")
+        try restarted.remove()
+        try await restarted.verify(Fixture.a)
+        try check(store.value?.model == "claude-haiku-x" && store.value?.effort == nil && restarted.selectedEffort == nil &&
+                  restarted.modelNotice == nil && store.pin?.recipient == restarted.recipient && !(store.pin?.recipient.contains(Fixture.a) ?? true),
+                  "removing the key keeps its model, under the key's opaque recipient alone, but not its level, as on Windows")
+        try restarted.chooseEffort("low")
+        try await restarted.verify(Fixture.b)
+        body = try await sent(restarted)
+        try check(store.value?.key == Fixture.b && restarted.selected?.id == "claude-sonnet-y" && restarted.selectedEffort == nil &&
+                  body["output_config"] == nil,"another key does not inherit the first key's model or level")
+        // Keys saved before there was a choice of level open at the model's own default; a saved level survives the keychain's form.
+        let earlier = #"{"key":"\#(Fixture.a)","model":"claude-haiku-x","revision":"\#(UUID().uuidString)"}"#
+        let old = try JSONDecoder().decode(ClaudeCredential.self,from:Data(earlier.utf8))
+        let chosen = ClaudeCredential(key:Fixture.a,model:"claude-haiku-x",effort:"high")
+        let back = try JSONDecoder().decode(ClaudeCredential.self,from:JSONEncoder().encode(chosen))
+        try check(old.effort == nil && old.model == "claude-haiku-x" && back == chosen,"a key saved before this version opens at Model default")
+        // The second key chose nothing, so the model kept is still the first key's. Once the list no longer offers it, the
+        // first key added again opens at the first model and says so, as on Windows.
+        try restarted.remove()
+        service.extraModels = try entries(windowsList).filter { $0["id"] as? String != "claude-haiku-x" }
+        try await restarted.verify(Fixture.a)
+        try check(store.pin?.model == "claude-haiku-x" && restarted.selected?.id == "claude-sonnet-y" &&
+                  restarted.modelNotice == "Your previous Claude model is unavailable. The current choice is Claude Sonnet Y.",
+                  "a key added again whose model is no longer offered opens at the first model, and says so")
+        service.extraModels = []
+        try restarted.remove()
     }
 
     static func raceChecks() async throws {
@@ -468,6 +609,11 @@ import WebKit
     static func app(_ v: Viewer) async throws {
         let options = v.aiOptions
         let store = ClaudeTestStore(), transport = Fixture()
+        // One model with a choice of levels, among the usual ones: an Opus, so the usual choice stays the newest Sonnet.
+        transport.extraModels = [["id":"claude-opus-levels","display_name":"Claude Opus Levels","type":"model","line":"opus",
+                                  "created_at":"2026-12-01T00:00:00Z","max_tokens":128_000,
+                                  "capabilities":["effort":["supported":true,"low":["supported":true],"medium":["supported":true],
+                                                            "high":["supported":true],"xhigh":["supported":true],"max":["supported":true]]]]]
         let copilot = FixtureHTTP(), microsoft = FixtureCredentials()
         var forced = [String:Any]()
         v.aiService.shutdown()
@@ -600,6 +746,28 @@ import WebKit
         options.modelPopup.selectItem(at:2)
         _ = options.modelPopup.sendAction(options.modelPopup.action!,to:options.modelPopup.target)
         try check(store.value?.model == "claude-haiku-older","Claude model saved independently")
+        // Reasoning effort, as on Windows 5.4.4: under Advanced, only for a model whose list offers a choice of levels.
+        try check(options.advanced.isHiddenOrHasHiddenAncestor && options.effortPopup.isHiddenOrHasHiddenAncestor,
+                  "no Advanced row for a Claude model that offers no choice of level")
+        guard let withLevels = options.modelPopup.itemArray.firstIndex(where:{ $0.representedObject as? String == "claude-opus-levels" }) else {
+            throw ClaudeFailure.changed
+        }
+        options.modelPopup.selectItem(at:withLevels)
+        _ = options.modelPopup.sendAction(options.modelPopup.action!,to:options.modelPopup.target)
+        try check(!options.advanced.isHiddenOrHasHiddenAncestor && options.advanced.isEnabled && options.effortPopup.isHiddenOrHasHiddenAncestor,
+                  "Advanced is offered, collapsed, for a Claude model with a choice of levels")
+        options.advanced.performClick(nil)
+        let effortTitles: [String] = options.effortPopup.itemArray.map(\.title)
+        let effortHelp: [String] = options.effortPopup.itemArray.map { $0.toolTip ?? "" }
+        try check(!options.effortPopup.isHiddenOrHasHiddenAncestor && options.effortPopup.isEnabled && options.effortPopup.indexOfSelectedItem == 0 &&
+                  effortTitles == ["Model default","Low","Medium","High","Extra high","Max"] &&
+                  effortHelp == ["Use the level Claude sets for this model, even if it changes."] + ClaudeClient.effortLevels.map(\.help),
+                  "Reasoning effort lists Model default and the five levels, each described as on Windows")
+        options.effortPopup.selectItem(at:5)
+        _ = options.effortPopup.sendAction(options.effortPopup.action!,to:options.effortPopup.target)
+        try check(store.value?.effort == "max" && store.value?.model == "claude-opus-levels" && options.effortPopup.titleOfSelectedItem == "Max",
+                  "choosing Max in AI Options keeps it with the key and model")
+        try render(options.window, "options-effort")
         let original = v.aiService.recipient
         v.aiSharing.approve()
         options.primary.performClick(nil)
@@ -607,7 +775,8 @@ import WebKit
         try check(setup.field.stringValue.isEmpty,"Change API key never reveals the saved value")
         setup.field.stringValue=Fixture.b;setup.save.performClick(nil)
         try await wait("another key") { setup.panel.sheetParent == nil && v.aiService.recipient != nil && v.aiService.recipient != original }
-        try check(!v.aiSharing.accepted && store.value?.model == "claude-sonnet-new","replacing the key retires consent and the old model")
+        try check(!v.aiSharing.accepted && store.value?.model == "claude-sonnet-new" && store.value?.effort == nil &&
+                  options.advanced.isHiddenOrHasHiddenAncestor,"replacing the key retires consent, the old model and its level")
         options.window.performClose(nil)
         v.scriptAI.hide()
         guard let worksheet = v.documents.first(where:{$0.kind == "grid"}) else { throw ClaudeFailure.changed }

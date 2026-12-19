@@ -10,14 +10,15 @@ from test_menu import Session
 from r_runtime import rscript
 from test_help_examples import column, frame_answer
 
+from r_runtime import test_r_library
+TEST_LIBRARY = test_r_library()   # read before this run's own folder replaces STATSDIRECT_R_FOLDER
 work = tempfile.mkdtemp(prefix='statsdirect-r-')
 os.environ['STATSDIRECT_R_FOLDER'] = work   # the engine's R runs and package library, kept out of Application Support
 RUNS = Path(work) / 'R Operations'
-# The packages the program's R runs install (svglite for the charts, mcr for method comparison regression) are in the program's own
-# library when it has run them before: the runs here share it, so that nothing is downloaded again; a fresh machine installs as the
-# program does.
-SHARED_LIBRARY = Path('~/Library/Application Support/StatsDirect Viewer/R Library').expanduser()
-if SHARED_LIBRARY.is_dir(): (Path(work) / 'R Library').symlink_to(SHARED_LIBRARY)
+# The packages the program's R runs install (svglite for the charts, mcr for method comparison regression) are kept in the tests' own
+# library (Scripts/test-r-folders.sh), never the program's: the runs here share it, so that nothing is downloaded again; a fresh
+# machine installs as the program does (reliability audit T1).
+(Path(work) / 'R Library').symlink_to(TEST_LIBRARY)
 R_ENV = dict(os.environ, R_LIBS=str(Path(work) / 'R Library'))
 
 def answer(s, operation, answers):

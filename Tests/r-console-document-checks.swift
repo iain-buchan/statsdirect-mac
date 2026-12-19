@@ -31,6 +31,35 @@ extension RConsoleIntegrationTests {
         field.setSelectionRange(0,0);field.dispatchEvent(new Event('input',{bubbles:true}));return true;
         """, arguments: ["source": source], in: nil, contentWorld: .page)
         try await wait("edited source snapshot") { pane.sourceText == source }
+        // Reliability audit R1: an edit over R's 8 MiB run limit is kept, so File Save, Close and R+ see it (before, the pane
+        // kept the earlier text and reported no change), and Save and Close read the editor afresh.
+        let large = String(repeating: "#", count: 8 * 1024 * 1024) + "\n"
+        func enter(_ text: String) async throws {
+            _ = try await doc.web.callAsyncJavaScript("""
+            const field=document.getElementById('script-source');field.value=source;
+            field.setSelectionRange(0,0);field.dispatchEvent(new Event('input',{bubbles:true}));return true;
+            """, arguments: ["source": text], in: nil, contentWorld: .page)
+        }
+        try await enter(large)
+        try await wait("an edit over 8 MiB") { pane.sourceText.utf8.count == large.utf8.count }
+        var fresh = 0
+        pane.readSource { fresh = pane.sourceText.utf8.count }
+        try await wait("the editor read afresh") { fresh == large.utf8.count }
+        try check(pane.hasUnsavedChanges, "reliability audit R1: an edit of 8,388,609 bytes, over R's run limit, is kept as an unsaved change for File Save, Close and R+, and the editor is read afresh before them")
+        try await enter(source)
+        try await wait("edited source snapshot") { pane.sourceText == source }
+        // Codex's order: the editor's answer is held while a newer edit is reported, then arrives last with the older text.
+        var held: (@MainActor (Any?) -> Void)?
+        var readDone = false
+        pane.editorReadOverride = { held = $0 }
+        pane.readSource { readDone = true }
+        try await enter(large)
+        try await wait("the newer edit reported") { pane.sourceText.utf8.count == large.utf8.count && held != nil }
+        held?(source); pane.editorReadOverride = nil
+        try check(readDone && pane.sourceText.utf8.count == large.utf8.count && pane.hasUnsavedChanges,
+                  "reliability audit R1: a read of the editor that a newer edit overtook leaves the newer edit in place")
+        try await enter(source)
+        try await wait("edited source snapshot") { pane.sourceText == source }
         viewer.showReportFind()
         guard let bar = doc.findBar else { throw LegacyReportError("The console find bar was not installed") }
         bar.term.stringValue = "Needle[1]"; bar.findNext()

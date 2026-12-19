@@ -47,7 +47,7 @@ matcol <- data.frame(a=1:3); matcol$m <- matrix(1:6, 3, 2)
 row.names(patients)<-c("p1","p2","p3")
 edits <- data.frame(age=c(21L,NA_integer_,45L), group=ordered(c("control","treated",NA),levels=c("control","treated","unused")), note=c("a","b",NA), stringsAsFactors=FALSE)
 levels_na <- data.frame(f=structure(c(1L,3L,2L,NA), levels=c("alpha","beta",NA), class="factor"), o=structure(c(1L,2L,3L,NA), levels=c("mild",NA,"severe"), class=c("ordered","factor")))
-stamps <- data.frame(t=as.POSIXct(c(1e-7, 2e-7, 5, 1734567890.1234567), origin="1970-01-01", tz="UTC"))
+stamps <- data.frame(t=as.POSIXct(c(1e-7, 2e-7, 5, 1734567890.1234567, 5e-324, -3.5e-320), origin="1970-01-01", tz="UTC"))
 observations<-matrix(1:6,3,2,dimnames=list(c("a","b","c"),c("before","after")))
 ignored<-function()1
 empty<-data.frame(x=integer(),y=character())
@@ -66,6 +66,10 @@ saveRDS(patients,"source.rds")
  run(driver,'read-r',d/'source.rds',script,d/'single.json',snapshots)
  run(node,ROOT/'Tests/data-file-model.mjs','r',d/'single.json',d/'one.sdcol',d/'one.json')
  run(driver,'write-r',d/'one.sdcol',d/'one.json',d/'copy.rds','rds',script)
+ # Reliability audit R4 (Windows' native retest): the tables saved over the files they came from, as well as to separate copies.
+ (d/'replaced.RData').write_bytes((d/'source.RData').read_bytes());(d/'replaced.rds').write_bytes((d/'source.rds').read_bytes())
+ run(driver,'write-r',d/'tables.sdcol',d/'tables.json',d/'replaced.RData','rdata',script)
+ run(driver,'write-r',d/'one.sdcol',d/'one.json',d/'replaced.rds','rds',script)
  verify=d/'verify.R';verify.write_text('''
 a<-commandArgs(TRUE);setwd(a[1]);original<-new.env();load("source.RData",original)
 copy<-new.env();load("copy.RData",copy)
@@ -79,12 +83,15 @@ stopifnot(identical(as.integer(copy$levels_na$f),c(1L,3L,2L,NA)),identical(level
 edited<-new.env();load("edited.RData",edited)
 stopifnot(edited$edits$age[1]==22L,as.character(edited$edits$group[1])=="new group",is.ordered(edited$edits$group),identical(levels(edited$edits$group),c("control","treated","unused","new group")))
 stopifnot(identical(edited$edits$note,original$edits$note),identical(edited$patients,original$patients),identical(edited$levels_na,original$levels_na))
+replaced<-new.env();load("replaced.RData",replaced)
+stopifnot(identical(replaced$levels_na,original$levels_na),identical(as.integer(replaced$levels_na$f),c(1L,3L,2L,NA)),identical(as.integer(replaced$levels_na$o),c(1L,2L,3L,NA)))
+stopifnot(identical(levels(replaced$levels_na$o),c("mild",NA,"severe")),identical(replaced$edits,edited$edits),identical(replaced$stamps,original$stamps),identical(readRDS("replaced.rds"),readRDS("source.rds")))
 ''');run(r,'--vanilla',verify,d)
- print('PASS: RData and RDS round trips preserve base-R table/matrix types, factors (including an NA level), logicals, dates and timestamps (including open-ended Inf, distinct NA/NaN, fractional dates and sub-microsecond timestamps), integer and character row names, NA, NaN, Inf, byte-order marks, combining marks beside escapes and a carriage return in a column name')
+ print('PASS: RData and RDS round trips, to separate copies and over the original files, preserve base-R table/matrix types, factors (including an NA level), logicals, dates and timestamps (including open-ended Inf, distinct NA/NaN, fractional dates and sub-microsecond timestamps), integer and character row names, NA, NaN, Inf, byte-order marks, combining marks beside escapes and a carriage return in a column name')
  print('PASS: grid edits update an integer column and ordered factor without altering untouched values')
  run(node,ROOT/'Tests/data-file-model.mjs','r-guard',d/'book.json',d/'guard.json')
  guard=json.loads((d/'guard.json').read_text())
- assert [guard[n+' unchanged'] for n in ('patients','levels_na','stamps','edits')]==[3,4,4,3],guard
+ assert [guard[n+' unchanged'] for n in ('patients','levels_na','stamps','edits')]==[3,4,6,3],guard
  assert guard['patients'].startswith('This R table has explicit row names.') and "a factor's NA level" in guard['levels_na'],guard
  assert 'timestamps that look identical' in guard['stamps'] and guard['edits']==3,guard
  print("PASS: reliability audit R3 and R4: a factor's NA level keeps its place and its members stay apart from missing values (codes 1,3,2,NA; levels mild, NA, severe); a table with explicit row names, NA-level members or look-alike timestamps is saved only unchanged, as on Windows")

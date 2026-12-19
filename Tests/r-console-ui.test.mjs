@@ -10,6 +10,18 @@ function session(model, generation = 0, sessionId = 'session-a', script = '') {
   return (type, values = {}) => model.receive({type, protocolVersion: 1, sessionId, generation, seq: ++seq, ...values});
 }
 
+test('reliability audit R1: the script is offered to the host only once it holds the host copy or an edit', () => {
+  const model = new ConsoleModel();
+  assert.equal(model.currentScript(), null, 'an editor not yet filled answers null');
+  session(model, 0, 'session-a', 'x <- 1\n');
+  assert.equal(model.currentScript(), 'x <- 1\n');
+  model.edit('');
+  assert.equal(model.currentScript(), '', 'a deliberately empty edit stands');
+  const typedFirst = new ConsoleModel();
+  typedFirst.edit('y <- 2');
+  assert.equal(typedFirst.currentScript(), 'y <- 2', 'an edit before the session is the script');
+});
+
 test('session generations and event ordering reject stale output and stale input requests', () => {
   const model = new ConsoleModel(), emit = session(model);
   emit('state', {state: 'ready'});

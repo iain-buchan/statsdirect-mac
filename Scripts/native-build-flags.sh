@@ -30,6 +30,9 @@ if [[ -z "${STATSDIRECT_R_WORKING_FOLDER:-}" ]]; then
   mkdir -p "$STATSDIRECT_R_WORKING_FOLDER"
 fi
 export STATSDIRECT_R_WORKING_FOLDER
+# Its run folders, session folders and packages are kept in the build area too (Scripts/test-r-folders.sh). Building the app
+# runs no R, so build.sh leaves them alone.
+if [[ "$(basename "$0")" != build.sh ]]; then source "$STATSDIRECT_SOURCE_ROOT/Scripts/test-r-folders.sh"; fi
 if [[ "$STATSDIRECT_CONFIGURATION" == Release ]]; then
   statsdirect_map_path() {
     STATSDIRECT_SWIFT_FLAGS+=(-file-prefix-map "$1=$2")

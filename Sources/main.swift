@@ -745,8 +745,15 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         guard let doc = active else { return }
         closeDocument(doc)
     }
-    func closeDocument(_ doc: Document) {
+    func closeDocument(_ doc: Document, sourceRead: Bool = false, tableConfirmed: Bool = false) {
         if doc.fileBusy { showError("Please wait for the file save to finish."); return }
+        // The unsaved-edits check of an R console reads its editor afresh first (reliability audit R1).
+        if let pane = doc.rConsolePane, !sourceRead {
+            pane.readSource { [weak self] in
+                if let self, self.documents.contains(where: { $0 === doc }) { self.closeDocument(doc, sourceRead: true) }
+            }
+            return
+        }
         if doc.gridValuePending && !doc.gridUnavailable {
             finishWorksheetValue(doc) { self.closeDocument(doc) }
             return
@@ -755,6 +762,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             if doc.kind == "operation" {
                 doc.operationClosing = true; doc.analysisCancelled = true
                 if !doc.operationStarting { operationRequest(["action": "cancel", "id": id], doc: doc, id: id) }
+            } else if doc.kind == "analysis" && doc.gridDirty && !tableConfirmed {
+                // Reliability audit D6: an edited table asks first, as an idle one does. Close Table cancels the calculation and the
+                // table closes when the engine stops; Cancel leaves both as they were.
+                confirmTableClose(doc)
             } else { doc.operationClosing = true; cancelAnalysis(doc) }
             return
         }
@@ -768,10 +779,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
                 else if response == .alertSecondButtonReturn { self.remove(doc) }
             }
         } else if doc.kind == "analysis" && doc.gridDirty {
-            let alert = NSAlert(); alert.messageText = "Close the contingency table?"
-            alert.informativeText = "Unsaved counts and labels will be discarded. Use Save Table to keep a CSV copy. Reports remain open."
-            alert.addButton(withTitle: "Close Table"); alert.addButton(withTitle: "Cancel")
-            alert.beginSheetModal(for: window) { response in if response == .alertFirstButtonReturn { self.remove(doc) } }
+            if tableConfirmed { remove(doc) } else { confirmTableClose(doc) }
         } else if let pane = doc.rConsolePane, pane.hasUnsavedChanges || pane.hasWorkspace || pane.isBusy {
             let alert = NSAlert(); alert.messageText = "Close this R console?"
             alert.informativeText = "Unsaved script edits and R variables will be discarded. Save the script first to keep your commands."
@@ -797,6 +805,16 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
                 } else if response == .alertSecondButtonReturn { self.remove(doc) }
             }
         } else { remove(doc) }
+    }
+    private func confirmTableClose(_ doc: Document) {
+        let alert = NSAlert(); alert.messageText = "Close the contingency table?"
+        alert.informativeText = "Unsaved counts and labels will be discarded. Use Save Table to keep a CSV copy. Reports remain open."
+        alert.addButton(withTitle: "Close Table"); alert.addButton(withTitle: "Cancel")
+        // The answer goes through the close routine again, once: a calculation still running is cancelled, and one that finished
+        // while the question was open is not.
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn, self.documents.contains(where: { $0 === doc }) { self.closeDocument(doc, tableConfirmed: true) }
+        }
     }
     func closeSavedWorksheet(_ doc: Document) {
         if !doc.gridDirty && !doc.gridValuePending && documents.contains(where: { $0 === doc }) { remove(doc) }

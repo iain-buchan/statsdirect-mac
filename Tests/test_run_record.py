@@ -62,7 +62,8 @@ class RScript:
 # The packages the help's scripts and the recipes load beyond R's own (mcr for method comparison regression) live in the library the
 # program keeps for R beside its own runs, where its R operations install what they need; the scripts here run with that library on
 # R's path, as the program's do, and the package is installed there first when it is missing (on a fresh runner, say).
-R_LIBRARY = Path(os.environ.get('STATSDIRECT_R_LIBRARY') or os.path.join(os.environ.get('STATSDIRECT_R_FOLDER') or os.path.expanduser('~/Library/Application Support/StatsDirect Viewer'), 'R Library'))
+from r_runtime import own_r_library, test_r_library
+R_LIBRARY = own_r_library(os.environ['STATSDIRECT_R_LIBRARY']) if os.environ.get('STATSDIRECT_R_LIBRARY') else test_r_library()
 R_ENV = dict(os.environ, R_LIBS=str(R_LIBRARY))
 def ensure_r_packages(*packages):
     R_LIBRARY.mkdir(parents=True, exist_ok=True)

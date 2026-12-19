@@ -6,6 +6,13 @@ import Darwin
 // folder of one file per column: percent-escaped text lines, raw flag bytes and
 // little-endian doubles, which R reads and writes in bulk. Nothing is serialised per cell.
 enum RDataFileIO {
+    /// A double as hexadecimal text that R reads back exactly. Below 2^-1022 R reads "%a" text such as 0x1p-1074 as zero,
+    /// so a subnormal is written with its 13 fraction digits in full, as 0x0.…p-1022 (all 10,110 subnormals tried read back).
+    static func rHexadecimal(_ value: Double) -> String {
+        guard value.isSubnormal else { return String(format: "%a", value) }
+        let digits = String(value.significandBitPattern, radix: 16)
+        return (value.sign == .minus ? "-" : "") + "0x0." + String(repeating: "0", count: 13 - digits.count) + digits + "p-1022"
+    }
     static let kinds: [String: UInt8] = ["blank": 0, "number": 1, "text": 2, "datetime": 3, "timespan": 4, "boolean": 5, "error": 6]
     // Reads an R data file into a workbook description whose sheets name snapshot files in
     // `snapshots` (one per table) instead of listing cells.
@@ -51,7 +58,7 @@ enum RDataFileIO {
                         if let raw, !raw[i].isNaN {
                             // In hexadecimal, which R reads back exactly: R's reading of decimal text is out by one unit in the
                             // last place for about one value in six, 17 digits or the shortest form alike (19 December 2026).
-                            extra.append("\"rRaw\":\"\(String(format: "%a", raw[i]))\"")
+                            extra.append("\"rRaw\":\"\(rHexadecimal(raw[i]))\"")
                             if let previous = exactDates[text[i]], previous != raw[i] { ambiguousDates = true }
                             exactDates[text[i]] = raw[i]
                         } else if raw != nil && kind != 0 { ordinaryDates.insert(text[i]) }

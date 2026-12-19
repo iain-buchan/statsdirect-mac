@@ -57,6 +57,8 @@ import CoreFoundation
     private(set) var inputRequestId: String?
     private(set) var commandId: String?
     var isRunning: Bool { startup != nil || process?.isRunning == true }
+    /// Seconds the launched worker has to report that R is ready; tests shorten it.
+    static var readyDeadline: TimeInterval = 25
     var isBusy: Bool { ["starting", "busy", "input", "interrupting"].contains(state) }
 
     private let worker: URL
@@ -292,6 +294,15 @@ import CoreFoundation
             }
         }
         timer = source; source.resume()
+        // The launched worker has a deadline for its first ready event, as Windows gives R 25 seconds (RConsoleSession.cs).
+        // It belongs to this launch: a restart or close retires it, and a failure goes through the ordinary shutdown
+        // (reliability audit R7).
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.readyDeadline) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.lifecycle == token, self.state == "starting", !self.closing else { return }
+                self.fail("The interactive console could not start (R did not become ready within \(Int(Self.readyDeadline)) seconds). Restart R tries it again.")
+            }
+        }
     }
 
     @discardableResult private func readEvents() -> Bool {

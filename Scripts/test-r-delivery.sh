@@ -30,6 +30,8 @@ else
 fi
 if [[ ! -x "$WORKER" ]]; then printf 'Missing R worker: %s\n' "$WORKER" >&2; exit 1; fi
 WORKER="$(cd "$(dirname "$WORKER")" && pwd)/$(basename "$WORKER")"
+# The driver's R uses the tests' R folder and library, as the preparation does (reliability audit T1).
+source Scripts/test-r-folders.sh
 /bin/bash Scripts/prepare-r-console-svg.sh
 /usr/bin/swiftc -target arm64-apple-macosx14.0 -module-cache-path "$ROOT/.build/swift-cache" \
   Sources/RInstallation.swift Sources/RConsoleSession.swift Sources/RSessionFolders.swift Sources/RExternalSession.swift Tests/r-delivery-driver.swift \

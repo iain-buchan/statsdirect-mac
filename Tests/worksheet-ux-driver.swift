@@ -104,6 +104,35 @@ extension AnalysisWorkflowTests {
             if let doc = viewer.active { viewer.remove(doc) }
         }
         try check(true, "both the delayed snapshot and the later Save from Close contain their respective cell values")
+
+        // Reliability audit D6: closing an edited contingency table while it calculates asks first. The running job is a stand-in.
+        let table = viewer.newDocument(kind: "analysis", title: "Edited table")
+        defer { if viewer.documents.contains(where: { $0 === table }) { table.analysisJobID = nil; viewer.remove(table) } }
+        let tableAlert = { button("Close Table",in:viewer.window.attachedSheet?.contentView) != nil }
+        table.gridDirty = true; table.analysisJobID = "reliability-d6"
+        viewer.closeDocument(table)
+        try await wait { tableAlert() || table.analysisCancelled }
+        try check(tableAlert() && !table.analysisCancelled && !table.operationClosing, "reliability audit D6: closing an edited table while it calculates asks before anything is cancelled")
+        button("Cancel",in:viewer.window.attachedSheet?.contentView)?.performClick(nil)
+        try await wait { viewer.window.attachedSheet == nil }
+        try check(viewer.documents.contains(where: { $0 === table }) && table.analysisJobID == "reliability-d6" && !table.analysisCancelled && !table.operationClosing,
+                  "Cancel keeps the edited table and its calculation")
+        viewer.closeDocument(table)
+        try await wait { tableAlert() }
+        button("Close Table",in:viewer.window.attachedSheet?.contentView)?.performClick(nil)
+        try await wait { viewer.window.attachedSheet == nil && table.analysisCancelled }
+        try check(table.operationClosing && viewer.documents.contains(where: { $0 === table }), "Close Table cancels the calculation once, and the table closes when the engine stops")
+        table.analysisJobID = nil; table.analysisCancelled = false; table.operationClosing = false
+        viewer.closeDocument(table)
+        try await wait { tableAlert() }
+        button("Close Table",in:viewer.window.attachedSheet?.contentView)?.performClick(nil)
+        try await wait { !viewer.documents.contains(where: { $0 === table }) }
+        let clean = viewer.newDocument(kind: "analysis", title: "Unedited table")
+        defer { if viewer.documents.contains(where: { $0 === clean }) { clean.analysisJobID = nil; viewer.remove(clean) } }
+        clean.analysisJobID = "reliability-d6-clean"
+        viewer.closeDocument(clean)
+        try check(viewer.window.attachedSheet == nil && clean.analysisCancelled && clean.operationClosing, "an unedited table that is calculating closes without a question, as before")
+        try check(true, "reliability audit D6: an idle edited table still asks and closes on Close Table")
     }
 
     @MainActor static func worksheetRangePicking(_ viewer: Viewer) async throws {

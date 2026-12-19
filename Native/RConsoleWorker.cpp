@@ -23,7 +23,10 @@
 #include <poll.h>
 #include <stdexcept>
 #include <string>
+#include <pthread.h>
+#include <sys/event.h>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 
 namespace {
@@ -187,6 +190,26 @@ void installInterruptHandler() {
 
 struct Frame { char kind = 0; std::string payload; };
 enum class Read { okay, interrupted, eof };
+// A worker whose host has gone stops even while R is evaluating, when the input loop's check below never runs (reliability
+// audit R6). A thread of its own waits for the host to exit, interrupts R as Stop does, and ends the worker without calling R
+// if it has not finished within five seconds. It takes no signals itself, so that the interrupt reaches R's thread.
+void watchOwner() {
+    const pthread_t evaluator = pthread_self();
+    std::thread([evaluator] {
+        sigset_t all; sigfillset(&all); pthread_sigmask(SIG_BLOCK, &all, nullptr);
+        const int queue = kqueue();
+        if (queue < 0) return;
+        struct kevent change{}, event{};
+        EV_SET(&change, ownerPID, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, nullptr);
+        const int count = kevent(queue, &change, 1, &event, 1, nullptr);
+        // Registration fails with ESRCH when the host had already gone.
+        const bool gone = count < 0 ? errno == ESRCH : !(event.flags & EV_ERROR) || event.data == ESRCH;
+        if (!gone) return;
+        pthread_kill(evaluator, SIGUSR1);
+        std::this_thread::sleep_for(std::chrono::seconds(5));
+        _exit(3);
+    }).detach();
+}
 Read readBytes(char *data, std::size_t length, bool interruptible = true) {
     std::size_t received = 0;
     while (received < length) {
@@ -331,8 +354,10 @@ std::string prompt(const char *option, const char *fallback) {
 void finish(bool wasInterrupted) {
     flushConsoleOutput();
     if (wasInterrupted) output("Interrupted\n",1);
+    // The command is named by its ID; its source is not sent again, so a valid command near the input limit, escaped,
+    // cannot make the completion too large for the host to read (reliability audit R2; Windows sends ID and status).
     emit("\"type\":\"commandFinished\",\"commandId\":" + json(commandID) + ",\"status\":" +
-         json(wasInterrupted ? "interrupted" : commandError ? "error" : "ok") + ",\"source\":" + json(pendingCode));
+         json(wasInterrupted ? "interrupted" : commandError ? "error" : "ok"));
     pendingCode.clear(); pendingID.clear(); commandID.clear(); preparePackages = false; interrupted = 0; *interruptPending = 0;
     state("ready",prompt("prompt","> "));
 }
@@ -358,6 +383,7 @@ void loadBootstrap(void *data) {
 int main(int argc, char **argv) {
     try {
         ownerPID = getppid();
+        watchOwner();
         // --workdir is R's working directory (the user's home folder); --plots, the console's own folder for chart
         // files, which StatsDirect removes when the console closes. Without --plots, charts go in the working directory.
         std::string home, input, events, directory, plots, bootstrap;

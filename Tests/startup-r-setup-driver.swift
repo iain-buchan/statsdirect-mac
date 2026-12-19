@@ -23,6 +23,9 @@ import WebKit
     @MainActor static func setupButton(_ title: String) -> NSButton? {
         setupWindow?.contentView.flatMap { buttons($0).first { $0.title == title && $0.isEnabled && !$0.isHidden } }
     }
+    // The test's folder in the temporary folder is removed before each way the process ends. terminate(nil) and exit(1)
+    // end the process without unwinding the task below, so a defer there never ran and every run left its folder behind.
+    static func removeTestFolder(_ folder: URL) { try? FileManager.default.removeItem(at: folder) }
     @MainActor static func main() {
         let app = NSApplication.shared; app.setActivationPolicy(.regular)
         UserDefaults.standard.set(false, forKey: "automaticUpdateChecks")
@@ -38,7 +41,6 @@ import WebKit
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             Task { @MainActor in
-                defer { try? FileManager.default.removeItem(at: folder) }
                 do {
                     if let index = CommandLine.arguments.firstIndex(of: "--finder-file"), CommandLine.arguments.indices.contains(index + 1) {
                         let requested = URL(fileURLWithPath: CommandLine.arguments[index + 1]).resolvingSymlinksInPath()
@@ -53,11 +55,11 @@ import WebKit
                     } else { try await run(viewer, folder: folder) }
                     viewer.clearRecentDocuments(nil)
                     print("PASS: startup and R setup checks completed"); fflush(stdout)
-                } catch { print("FAIL: \(error)"); fflush(stdout); exit(1) }
-                viewer.closeApproved = true; app.terminate(nil)
+                } catch { print("FAIL: \(error)"); fflush(stdout); removeTestFolder(folder); exit(1) }
+                removeTestFolder(folder); viewer.closeApproved = true; app.terminate(nil)
             }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 180) { print("FAIL: startup and R setup timed out"); fflush(stdout); exit(1) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 180) { print("FAIL: startup and R setup timed out"); fflush(stdout); removeTestFolder(folder); exit(1) }
         app.run()
     }
     @MainActor static func run(_ v: Viewer, folder: URL) async throws {

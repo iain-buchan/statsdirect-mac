@@ -136,10 +136,18 @@ stopifnot(identical(levels(replaced$levels_na$o),c("mild",NA,"severe")),identica
  # denying reading and deletion together must already deny reading then; only the deletion waits until the file is in place.
  recorder=d/'acl-at-move.dylib'
  subprocess.run(['clang','-dynamiclib','-o',str(recorder),str(Path(__file__).resolve().parent/'acl-at-move.c')],check=True)
+ def archs(path): return subprocess.run(['lipo','-archs',str(path)],capture_output=True,text=True).stdout.strip()
+ # The recorder stays in the process the test starts: R, which the driver starts for R data files, and the system programs R's
+ # launcher runs neither load it nor see its log (pull request 77, run 50510028962: on GitHub's runners those programs are arm64e,
+ # refused the arm64 recorder handed down to them, and R did not start). Tests/acl-at-move-probe.c checks this on any Mac.
+ probe=d/'acl-at-move-probe'
+ subprocess.run(['clang','-o',str(probe),str(Path(__file__).resolve().parent/'acl-at-move-probe.c')],check=True)
+ seen=subprocess.run([str(probe)],capture_output=True,text=True,env=dict(os.environ,DYLD_INSERT_LIBRARIES=str(recorder),STATSDIRECT_ACL_AT_MOVE=str(d/'probe-moves.txt')))
+ assert seen.returncode==0 and seen.stdout=='|\n',('the recorder reached a child process',seen.returncode,seen.stdout,seen.stderr)
  def at_move(command):
   log=d/'moves.txt';log.unlink(missing_ok=True)
   p=subprocess.run([str(a) for a in command],capture_output=True,text=True,env=dict(os.environ,DYLD_INSERT_LIBRARIES=str(recorder),STATSDIRECT_ACL_AT_MOVE=str(log)))
-  assert p.returncode==0,p.stderr
+  assert p.returncode==0,f'exit {p.returncode}, driver {archs(command[0])}, recorder {archs(recorder)}: {p.stderr}'
   moves=[block.splitlines() for block in log.read_text().split('--\n') if '/.statsdirect-' in block.split('\n',1)[0]]
   assert len(moves)==1,moves
   return [' '.join(line.split(':')[i] for i in (2,4,5)) for line in moves[0][1:] if not line.startswith('!#acl')]
@@ -162,7 +170,7 @@ stopifnot(identical(levels(replaced$levels_na$o),c("mild",NA,"severe")),identica
    assert at_move(command(replaced))==['nobody deny read'] and acl(replaced)==['user:nobody deny read,delete'],(suffix,acl(replaced))
    fresh=combined/f'new.{suffix}'
    assert at_move(command(fresh))==['nobody deny,inherited read'] and acl(fresh)==combined_kernel,(suffix,acl(fresh),combined_kernel)
-  print('PASS: reliability audit R5: an entry denying reading and deletion together already denies reading when an R data or CSV file is moved into place, replaced or new; the deletion denial, which would stop the move, follows')
+  print(f'PASS: reliability audit R5: an entry denying reading and deletion together already denies reading when an R data or CSV file is moved into place, replaced or new; the deletion denial, which would stop the move, follows (driver {archs(driver)}, recorder {archs(recorder)}, which stays in the driver: its children, R among them, do not receive it)')
   for suffix,write in writers.items():
    explicit=d/f'acl-explicit.{suffix}';explicit.write_bytes(b'previous');os.chmod(explicit,0o644);add_acl(explicit,deny)
    inherited=folders['shielded']/f'inherited.{suffix}';inherited.write_bytes(b'previous');os.chmod(inherited,0o644)

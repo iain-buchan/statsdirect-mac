@@ -1118,6 +1118,11 @@ final class StreamStub: URLProtocol, @unchecked Sendable {
             let took = Date().timeIntervalSince(began)
             p.gate.open()
             try await wait("\(who): the stopped reply saved") { s.lastReply?["text"]?.hasSuffix(stoppedMark) == true }
+            if s.dock && !late {
+                // As on Windows: the status line says that the reply stopped, and the question waits in its box.
+                try await wait("\(who): the status line after Stop") { (await s.notice()).hasPrefix("Reply stopped.") }
+                try check(true,"\(who): after Stop the status line says that the reply stopped")
+            }
             saved = s.lastReply
             let text = saved?["text"] ?? ""
             let kept = text.hasPrefix("HEAD_\(mark)") && text.contains("value_\(mark) <- 41") && !text.contains("mean_\(mark)") && !text.contains("TAIL_\(mark)")

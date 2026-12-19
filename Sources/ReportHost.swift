@@ -112,6 +112,8 @@ extension Viewer {
             return
         }
         if action == "addText" {
+            // Reliability audit D2, as Windows 5.4.7: a full report adds no text section and is not marked changed; the status line says why.
+            guard !ReportFull.holdsMost(doc) else { status.stringValue = ReportFull.message; return }
             let entry = ReportEntry(id: UUID().uuidString, title: "Text", operation: "", body: "<p>Enter your text here.</p>", record: nil)
             pushReportChange(doc, ReportChange(edits: [], added: [IndexedReportEntry(index: doc.reportEntries?.count ?? 0, entry: entry)], typing: false))
             doc.reportEntries?.append(entry)
@@ -262,6 +264,19 @@ extension Viewer {
         <div id='report-toolbar' class='report-controls report-toolbar' role='toolbar' aria-label='Report formatting'>
         <div id='report-format-tools'></div></div>
         """
+    }
+
+    /// Adds a result, as an analysis, R or the tutor gives it, to a report (reliability audit D2, as Windows 5.4.7): a report that already
+    /// holds 10,000 sections, the most StatsDirect saves and opens again, refuses it before anything changes, so it is not marked
+    /// changed, and the status line says why. A result already in a report is brought forward as before.
+    @discardableResult
+    func addResult(_ entry: ReportEntry, to destination: Document? = nil) throws -> Document {
+        if !documents.contains(where: { $0.reportEntries?.contains(where: { $0.id == entry.id }) == true }),
+           let report = destination ?? currentReportDestination, ReportFull.holdsMost(report) {
+            status.stringValue = ReportFull.message
+            throw ReportFull()
+        }
+        return appendReport(entry, to: destination)
     }
 
     @discardableResult

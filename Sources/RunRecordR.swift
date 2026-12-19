@@ -506,3 +506,11 @@ final class EngineWorkbookReader {
         return notes
     }
 }
+
+/// A report that already holds the most sections StatsDirect saves and opens again refuses a further result or text section, with
+/// Windows' words (reliability audit D2; ReportEditor host.js FULL in 5.4.7).
+struct ReportFull: LocalizedError {
+    static let message = "This report holds 10,000 sections, the most StatsDirect can save and open again. Save it and start a new report for further results."
+    var errorDescription: String? { Self.message }
+    @MainActor static func holdsMost(_ report: Document) -> Bool { (report.reportEntries?.count ?? 0) >= RunRecordR.reportResultLimit }
+}

@@ -241,6 +241,27 @@ extension ReportExportTests {
             }
             precondition(astray == nil, "Every reopened result keeps its title, operation, run record and content, in order; result \(astray?.offset ?? -1) has " +
                          "\(astray?.element.title ?? ""), \(astray?.element.operation ?? ""), record \(astray?.element.record?.prefix(120) ?? "none"), \(astray?.element.body.prefix(160) ?? "")")
+            if count == 10_000 {
+                // Windows' rule (5.4.7, 4f303b25): a full report refuses a further result, as an analysis, R or the tutor gives it, and Add
+                // Text, before anything changes, so it is not marked changed, and the status line says why. One section fewer takes a result.
+                reopened.reportSavedRevision = reopened.reportRevision
+                let revision = reopened.reportRevision, reports = v.documents.filter({ $0.reportEntries != nil }).count
+                func one(_ id: String) -> ReportEntry { ReportEntry(id: id, title: "One more", operation: "TPaired", body: "<p>t = 2.5</p>", record: nil) }
+                var refusals: [String] = []
+                do { _ = try v.addResult(one("d2-into-full"), to: reopened) } catch { refusals.append(error.localizedDescription) }
+                v.activeReportID = reopened.id
+                do { _ = try v.addResult(one("d2-into-current")) } catch { refusals.append(error.localizedDescription) }
+                v.editReport(reopened, ["action": "addText"])
+                let afterRefusals = (reopened.reportEntries?.count ?? 0, reopened.reportRevision, reopened.reportDirty, v.status.stringValue)
+                precondition(refusals.count == 2 && refusals.allSatisfy { $0 == ReportFull.message } && afterRefusals.0 == 10_000 && afterRefusals.1 == revision
+                             && !afterRefusals.2 && afterRefusals.3 == ReportFull.message && v.documents.filter({ $0.reportEntries != nil }).count == reports,
+                             "A full report refuses a further result and Add Text, unchanged and not marked changed, and says why: \(refusals), \(afterRefusals)")
+                reopened.reportEntries?.removeLast()
+                let accepted = try v.addResult(one("d2-into-room"), to: reopened)
+                precondition(accepted === reopened && reopened.reportEntries?.count == 10_000 && reopened.reportEntries?.last?.id == "d2-into-room" && reopened.reportRevision > revision,
+                             "A report with room for one more section takes a result")
+                print("PASS: reliability audit D2 (Windows 4f303b25): a report holding 10,000 sections refuses a further result, whether named or the current report, and Add Text, without being marked changed and saying why in the status line; with room for one more it takes a result"); fflush(stdout)
+            }
             v.remove(reopened)
             print("D2 timing: \(count) results reopened in \(opened) s and shown again in \(reshown) s, every result with its title, content and run record"); fflush(stdout)
         }

@@ -242,7 +242,20 @@ import Darwin
         let otherData = try LearningRecordFile.data(other)
         try otherData.write(to:record,options:.atomic)
         var mine = stored; mine["reliabilityD4"] = "This window's change"; mine["updatedAt"] = "2026-12-19T00:00:02.000Z"
+        // Host contract 3 (statisticalhelp pull request 57 at 764c0d47): saveFailed carries the reason as its message. The pinned
+        // contract-2 page has no saveFailed, so a recorder stands in for it; the page's notices are recorded too.
+        _ = try await v.learningJavaScript(d,"(()=>{const l=window.statsDirectLearn;window.__saveFailed=[];window.__notices=[];l.__saveFailed=l.saveFailed;l.saveFailed=x=>{window.__saveFailed.push(x);return l.__saveFailed?.(x)};l.__notice=l.notice;l.notice=x=>{window.__notices.push(x);return l.__notice?.(x)};return {ok:true}})()")
         try await post(mine, 1_734_567_890_123_002)
+        let calls = try await v.learningJavaScript(d,"({failed:JSON.stringify(window.__saveFailed),notices:JSON.stringify(window.__notices)})")
+        let failed = (try? JSONSerialization.jsonObject(with:Data(((calls["failed"] as? String) ?? "[]").utf8))) as? [[String:Any]] ?? []
+        let notices = (try? JSONSerialization.jsonObject(with:Data(((calls["notices"] as? String) ?? "[]").utf8))) as? [Any] ?? []
+        let reason = failed.first?["message"] as? String ?? ""
+        let carried = failed.count == 1 && (failed[0]["revision"] as? NSNumber)?.int64Value == 1_734_567_890_123_002 && failed[0]["copy"] as? Bool == true
+            && reason.contains("changed in another window") && reason.contains("portfolio-conflict-")
+        let noticeRule = LearningHostContract.version < 3 ? notices.count == 1 && notices.first as? String == reason : notices.isEmpty
+        _ = try await v.learningJavaScript(d,"(()=>{const l=window.statsDirectLearn;l.notice=l.__notice;delete l.__notice;if(l.__saveFailed)l.saveFailed=l.__saveFailed;else delete l.saveFailed;delete l.__saveFailed;delete window.__saveFailed;delete window.__notices;return {ok:true}})()")
+        try check(carried && noticeRule, "A failed save's reason did not come in saveFailed's message, or its notice did not follow host contract \(LearningHostContract.version): \(failed), \(notices.count) notices")
+        print("PASS: Learning host contract 3 (764c0d47): a save that keeps another window's record sends saveFailed with its revision, copy true and the reason as its message; at host contract \(LearningHostContract.version) the reason is \(LearningHostContract.version < 3 ? "also the page's one notice" : "not sent as a notice")")
         let keptOther = try Data(contentsOf:record) == otherData, first = copies()
         let notice = await yes(v,d,"document.body.innerText.includes('changed in another window') && document.body.innerText.includes('portfolio-conflict-')")
         // Later changes in this window replace only its own copy; another portfolio gets a copy of its own.

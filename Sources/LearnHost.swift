@@ -114,11 +114,17 @@ extension Viewer {
             } catch { learningScript(doc,"loadError",error.localizedDescription) }
         case "save":
             // Host contract 3: the save's revision comes back unchanged, as an integer, in saved or, when the record is not saved,
-            // in saveFailed, which says whether this window's record was saved separately.
+            // in saveFailed, which says whether this window's record was saved separately and why it was not saved.
             let revision = NSNumber(value:(body["revision"] as? NSNumber)?.int64Value ?? 0)
+            // The reason travels in saveFailed's message, with no separate notice, so that an earlier save's reason never follows a
+            // newer save's success (statisticalhelp pull request 57 at 764c0d47, as Windows 4f303b25). The pinned contract-2 page
+            // has no saveFailed, so until the pin and LearningHostContract move to 3 together the reason is also its notice.
+            func saveFailed(copy: Bool, _ message: String) {
+                learningScript(doc,"saveFailed",["revision":revision,"copy":copy,"message":message])
+                if LearningHostContract.version < 3 { learningScript(doc,"notice",message) }
+            }
             guard let state = body["state"] as? [String:Any], state["schemaVersion"] as? Int == 2, LearningRecordFile.fits(state) else {
-                learningScript(doc,"saveFailed",["revision":revision,"copy":false])
-                learningScript(doc,"notice","The learning record could not be saved. Export it before closing."); return
+                saveFailed(copy:false,"The learning record could not be saved. Export it before closing."); return
             }
             do {
                 try persistLearningState(doc,state)
@@ -129,11 +135,9 @@ extension Viewer {
                 }
                 learningScript(doc,"saved",revision)
             } catch let conflict as LearningSaveConflict {
-                learningScript(doc,"saveFailed",["revision":revision,"copy":conflict.copy != nil])
-                learningScript(doc,"notice",conflict.localizedDescription)
+                saveFailed(copy:conflict.copy != nil,conflict.localizedDescription)
             } catch {
-                learningScript(doc,"saveFailed",["revision":revision,"copy":false])
-                learningScript(doc,"notice","Learning record was not saved: " + error.localizedDescription)
+                saveFailed(copy:false,"Learning record was not saved: " + error.localizedDescription)
             }
         case "importCoursePack": importCoursePack(doc)
         case "exampleCourse": useExampleCourse(doc)

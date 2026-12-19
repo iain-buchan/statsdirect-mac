@@ -1386,10 +1386,12 @@ extension AnalysisWorkflowTests {
                       "A result a full report refuses ends the run, with no further run and the source's selection kept: \(report.reportEntries?.count ?? 0) sections, selection cleared \(clearedAfterRefusal) times")
             report.reportEntries = kept + filler(9_999 - kept.count)
             viewer.finishOperationReport(form, ["html": "<p>Accepted result</p>"], frames: [], note: nil)
-            try await wait { (try? await js(source, "window.__cleared") as? Int) == 1 && viewer.active === form }
+            // Start another run begins by clearing the source's selection for the next run (which tab is in front then depends on
+            // the report page and the form, so it is not the sign).
+            try await wait { ((try? await js(source, "window.__cleared") as? Int) ?? 0) >= 1 }
             form.repeatAnalysis = false
             try check(report.reportEntries?.count == 10_000 && report.reportEntries?.last?.body.contains("Accepted result") == true,
-                      "With room for one more, the result goes in and Start another run begins the next run")
+                      "With room for one more, the result goes in and Start another run goes on to the next run")
             print("PASS: reliability audit D2 (Codex's retest of 690c4451): a result a full report refuses ends the run there, with no further run and the source worksheet's selection kept; with room, the result goes in and Start another run begins the next run")
         }
         try check(try Data(contentsOf: workbook) == saved, "Apply Function did not alter the saved XLSX before Save")

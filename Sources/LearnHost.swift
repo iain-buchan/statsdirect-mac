@@ -49,7 +49,7 @@ extension Viewer {
         }
         guard doc.learningRendererReady, !doc.learningNeedsRecovery,
               let data = try? JSONSerialization.data(withJSONObject:value,options:[.fragmentsAllowed]) else { return }
-        // A callback a page does not have (saveFailed before host contract 3) is passed by.
+        // A callback the page does not have is passed by.
         doc.web.evaluateJavaScript("window.statsDirectLearn?.\(action)?.(\(String(decoding:data,as:UTF8.self)))")
     }
     /// The connection as the Learning page shows it (host contract 2, HOST-CONTRACT.md "Connection"), as Windows sends it
@@ -117,11 +117,9 @@ extension Viewer {
             // in saveFailed, which says whether this window's record was saved separately and why it was not saved.
             let revision = NSNumber(value:(body["revision"] as? NSNumber)?.int64Value ?? 0)
             // The reason travels in saveFailed's message, with no separate notice, so that an earlier save's reason never follows a
-            // newer save's success (statisticalhelp pull request 57 at 764c0d47, as Windows 4f303b25). The pinned contract-2 page
-            // has no saveFailed, so until the pin and LearningHostContract move to 3 together the reason is also its notice.
+            // newer save's success (host contract 3, learning-v3.0.0; as Windows 4f303b25).
             func saveFailed(copy: Bool, _ message: String) {
                 learningScript(doc,"saveFailed",["revision":revision,"copy":copy,"message":message])
-                if LearningHostContract.version < 3 { learningScript(doc,"notice",message) }
             }
             guard let state = body["state"] as? [String:Any], state["schemaVersion"] as? Int == 2, LearningRecordFile.fits(state) else {
                 saveFailed(copy:false,"The learning record could not be saved. Export it before closing."); return

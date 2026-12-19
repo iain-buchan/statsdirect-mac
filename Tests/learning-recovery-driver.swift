@@ -247,8 +247,8 @@ import Darwin
         let otherData = try LearningRecordFile.data(other)
         try otherData.write(to:record,options:.atomic)
         var mine = stored; mine["reliabilityD4"] = "This window's change"; mine["updatedAt"] = "2026-12-19T00:00:02.000Z"
-        // Host contract 3 (statisticalhelp pull request 57 at 764c0d47): saveFailed carries the reason as its message. The pinned
-        // contract-2 page has no saveFailed, so a recorder stands in for it; the page's notices are recorded too.
+        // Host contract 3 (learning-v3.0.0): saveFailed carries the reason as its message, and the host sends no separate notice. A
+        // recorder wraps the page's saveFailed and notice. This save's revision is not the page's own, so the page shows nothing for it.
         _ = try await v.learningJavaScript(d,"(()=>{const l=window.statsDirectLearn;window.__saveFailed=[];window.__notices=[];l.__saveFailed=l.saveFailed;l.saveFailed=x=>{window.__saveFailed.push(x);return l.__saveFailed?.(x)};l.__notice=l.notice;l.notice=x=>{window.__notices.push(x);return l.__notice?.(x)};return {ok:true}})()")
         try await post(mine, 1_734_567_890_123_002)
         let calls = try await v.learningJavaScript(d,"({failed:JSON.stringify(window.__saveFailed),notices:JSON.stringify(window.__notices)})")
@@ -257,12 +257,11 @@ import Darwin
         let reason = failed.first?["message"] as? String ?? ""
         let carried = failed.count == 1 && (failed[0]["revision"] as? NSNumber)?.int64Value == 1_734_567_890_123_002 && failed[0]["copy"] as? Bool == true
             && reason.contains("changed in another window") && reason.contains("portfolio-conflict-")
-        let noticeRule = LearningHostContract.version < 3 ? notices.count == 1 && notices.first as? String == reason : notices.isEmpty
+        let noticeRule = notices.isEmpty
         _ = try await v.learningJavaScript(d,"(()=>{const l=window.statsDirectLearn;l.notice=l.__notice;delete l.__notice;if(l.__saveFailed)l.saveFailed=l.__saveFailed;else delete l.saveFailed;delete l.__saveFailed;delete window.__saveFailed;delete window.__notices;return {ok:true}})()")
-        try check(carried && noticeRule, "A failed save's reason did not come in saveFailed's message, or its notice did not follow host contract \(LearningHostContract.version): \(failed), \(notices.count) notices")
-        print("PASS: Learning host contract 3 (764c0d47): a save that keeps another window's record sends saveFailed with its revision, copy true and the reason as its message; at host contract \(LearningHostContract.version) the reason is \(LearningHostContract.version < 3 ? "also the page's one notice" : "not sent as a notice")")
+        try check(carried && noticeRule, "A failed save's reason did not come in saveFailed's message, or a separate notice was sent: \(failed), \(notices.count) notices")
+        print("PASS: Learning host contract 3: a save that keeps another window's record sends saveFailed with its revision, copy true and the reason as its message, and no separate notice")
         let keptOther = try Data(contentsOf:record) == otherData, first = copies()
-        let notice = await yes(v,d,"document.body.innerText.includes('changed in another window') && document.body.innerText.includes('portfolio-conflict-')")
         // Later changes in this window replace only its own copy; another portfolio gets a copy of its own.
         mine["reliabilityD4"] = "This window's later change"; try await post(mine, 1_734_567_890_123_003)
         let reused = copies().count == 1 && text(copies()[0]).contains("later change")
@@ -272,8 +271,34 @@ import Darwin
         for copy in copies() { try? FileManager.default.removeItem(at:copy) }
         try before.write(to:record,options:.atomic)
         try check(unchanged, "A save that changes only updatedAt rewrote the Learning record")
-        try check(keptOther && stillOther && first.count == 1 && text(first[0]).contains("This window's change") && notice && reused && separate,
-                  "Another window's Learning record was replaced, or this window's was not saved separately: kept \(keptOther) \(stillOther), copies \(first.count), notice \(notice), reused \(reused), separate \(separate)")
+        try check(keptOther && stillOther && first.count == 1 && text(first[0]).contains("This window's change") && reused && separate,
+                  "Another window's Learning record was replaced, or this window's was not saved separately: kept \(keptOther) \(stillOther), copies \(first.count), reused \(reused), separate \(separate)")
+        // The page's own saves (host contract 3, learning-v3.0.0). The page's diagnostics callback makes it save its record under its
+        // own latest revision. A save that would replace another window's record shows that a separate copy was saved, with the reason
+        // as the page's notice; once a later save succeeds, the page says it was saved on this Mac and the reason goes.
+        func pageSave(_ marker: String?) async throws {
+            var diagnostics = stored["diagnostics"] as? [String:Any] ?? [:]
+            if let marker { diagnostics["reliabilityD4"] = marker }
+            let json = String(decoding:try JSONSerialization.data(withJSONObject:diagnostics),as:UTF8.self)
+            _ = try await v.learningJavaScript(d,"(()=>{window.statsDirectLearn.diagnostics(\(json));return {ok:true}})()")
+            try await Task.sleep(nanoseconds:800_000_000)
+        }
+        func saveStatus() async throws -> String { try await v.learningJavaScript(d,"({text:document.getElementById('saveStatus')?.textContent??''})")["text"] as? String ?? "" }
+        let reasonShown = "document.body.innerText.includes('changed in another window') && document.body.innerText.includes('portfolio-conflict-')"
+        try otherData.write(to:record,options:.atomic)
+        try await pageSave("PAGE_CONFLICT")
+        let pageKept = try Data(contentsOf:record) == otherData, pageCopies = copies()
+        let copyStatus = try await saveStatus(), shown = await yes(v,d,reasonShown)
+        try before.write(to:record,options:.atomic)
+        try await pageSave("PAGE_SAVED")
+        let savedStatus = try await saveStatus(), cleared = await yes(v,d,"!(" + reasonShown + ")"), written = text(record).contains("PAGE_SAVED")
+        for copy in copies() { try? FileManager.default.removeItem(at:copy) }
+        try await pageSave(nil)
+        try check(pageKept && pageCopies.count == 1 && text(pageCopies[0]).contains("PAGE_CONFLICT") && copyStatus == "Saved a separate copy. Export your record before closing." && shown,
+                  "The page's own save over another window's record did not keep that record, save one copy and show why: kept \(pageKept), copies \(pageCopies.count), status '\(copyStatus)', reason shown \(shown)")
+        try check(written && savedStatus == "Saved on this Mac" && cleared,
+                  "The page's next successful save was not written, shown as saved on this Mac, or did not clear the reason: written \(written), status '\(savedStatus)', reason cleared \(cleared)")
+        print("PASS: Learning host contract 3 with the page's own saves: a save over another window's record keeps it, saves one separate copy and the page shows that, with the reason as its notice; the next successful save shows 'Saved on this Mac' and the reason goes")
         print("PASS: reliability audit D4: a Learning save that changes only updatedAt is not written; after another window saves the record, this window keeps it and saves its own separately (one copy for the window and portfolio, a new one for another portfolio), and says where, as Windows does")
     }
 }

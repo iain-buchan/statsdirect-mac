@@ -1,4 +1,17 @@
 import Cocoa
+import CryptoKit
+
+/// The Learning record on disk as a window last read or wrote it (reliability audit D4).
+enum LearningFileVersion: Equatable { case absent, digest(Data) }
+/// The record was not saved because another window or copy of StatsDirect saved or removed it after this window read it. This window's
+/// record was saved separately when `copy` is set. The words are Windows' (LearningService.SaveState).
+struct LearningSaveConflict: LocalizedError {
+    let copy: URL?
+    var errorDescription: String? {
+        guard let copy else { return "The learning record changed in another window, and your changes could not be saved separately. Export your record before closing." }
+        return "The learning record changed in another window. Your changes were saved separately in " + copy.lastPathComponent + " in the local Learning folder. Export your record before closing."
+    }
+}
 
 // Approval is shared for the app session and reset on selection of different data.
 // It is deliberately separate from account sign-in and is never inferred from a saved preference.
@@ -64,8 +77,42 @@ extension Viewer {
         doc.learningState = state
         try FileManager.default.createDirectory(at:learningFolder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         let url = learningFolder.appendingPathComponent("portfolio.json")
-        try data.write(to:url,options:.atomic)
-        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:url.path)
+        // Reliability audit D4, as on Windows: the check and the replacement are one step for every copy of StatsDirect, and the
+        // record is replaced only as this window last read or wrote it. When another window has saved or removed it since, that
+        // stays, and this window's record is saved separately. A record that cannot be read is not replaced.
+        try FolderLock.holdingNow(learningFolder) {
+            var stored: Data?
+            do { stored = try Data(contentsOf:url) } catch let error as CocoaError where error.code == .fileReadNoSuchFile {}
+            // Host contract 3: a save that changes nothing but updatedAt is not written, so that a window merely opening the record
+            // is no conflict; the stored record is then this window's. First use, migrations and diagnostics change more.
+            if let stored, let record = try? JSONSerialization.jsonObject(with:stored) as? [String:Any], Self.learningRecordsMatch(record,state) {
+                doc.learningFileVersion = .digest(Self.learningDigest(stored)); return
+            }
+            guard (stored.map { LearningFileVersion.digest(Self.learningDigest($0)) } ?? .absent) == (doc.learningFileVersion ?? .absent) else {
+                throw LearningSaveConflict(copy: try? keepLearningConflictCopy(doc,state,data))
+            }
+            try data.write(to:url,options:.atomic)
+            try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:url.path)
+            doc.learningFileVersion = .digest(Self.learningDigest(data))
+        }
+    }
+    static func learningDigest(_ data: Data) -> Data { Data(SHA256.hash(data:data)) }
+    /// Whether two Learning records differ at most in updatedAt.
+    static func learningRecordsMatch(_ first: [String:Any], _ second: [String:Any]) -> Bool {
+        var first = first, second = second; first["updatedAt"] = nil; second["updatedAt"] = nil
+        guard let left = try? LearningRecordFile.data(first), let right = try? LearningRecordFile.data(second) else { return false }
+        return left == right
+    }
+    /// This window's record, saved beside the one another window saved: one copy for the window and portfolio, replaced as the record
+    /// changes, under Windows' name for it.
+    func keepLearningConflictCopy(_ doc: Document, _ state: [String:Any], _ data: Data) throws -> URL {
+        let id = state["id"] as? String ?? ""
+        let copy = doc.learningConflictCopy.flatMap { $0.portfolioID == id ? $0.url : nil }
+            ?? learningFolder.appendingPathComponent("portfolio-conflict-" + UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased() + ".json")
+        try data.write(to:copy,options:.atomic)
+        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:copy.path)
+        doc.learningConflictCopy = (copy, id)
+        return copy
     }
 
     func recordLearningSharing(_ doc: Document, _ requestID: String, _ documents: [Document], reused: Bool = false) async throws {

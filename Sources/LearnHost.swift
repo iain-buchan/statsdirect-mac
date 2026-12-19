@@ -30,16 +30,27 @@ extension Viewer {
         }
         let doc = newDocument(kind:"learn",title:"Learning",url:root.appendingPathComponent("Learn/index.html")); doc.initialLearningView = "options"
     }
-    func learningScript(_ doc: Document, _ action: String, _ value: Any) {
+    /// `submitted`: the event answers the question being asked now, refused before it became a request (the tutor turned off, a
+    /// changed account, practice under way), so it reaches the page and recovery whatever ended before it.
+    func learningScript(_ doc: Document, _ action: String, _ value: Any, submitted: Bool = false) {
         guard documents.contains(where:{$0 === doc}) else { return }
-        if ["partial","reply","tutorError"].contains(action), let payload = value as? [String:Any],
-           let id = payload["id"] as? String,
-           id == doc.learningRequestID || id == (doc.learningReplyEvent?["value"] as? [String:Any])?["id"] as? String {
-            doc.learningReplyEvent = ["action":action,"value":payload,"partial":action == "partial" ? payload["text"] as? String ?? "" : doc.learningReplyEvent?["partial"] as? String ?? ""]
+        if ["partial","reply","tutorError"].contains(action), let payload = value as? [String:Any], let id = payload["id"] as? String {
+            // Reliability audit C2 (Codex's retest): a reply's end is final. A fragment, reply or Stop for a request that has ended,
+            // one queued before a workbook switch say, or for a request a newer question replaced, reaches neither the page nor
+            // recovery.
+            let retained = doc.learningReplyEvent, retainedID = (retained?["value"] as? [String:Any])?["id"] as? String
+            if !submitted {
+                if id == retainedID, ["reply","tutorError"].contains(retained?["action"] as? String ?? "") { return }
+                guard id == doc.learningRequestID || id == retainedID else { return }
+            }
+            // The text kept for recovery is this question's own: another question's partial reply is not carried to it.
+            let partial = action == "partial" ? payload["text"] as? String ?? "" : id == retainedID ? retained?["partial"] as? String ?? "" : ""
+            doc.learningReplyEvent = ["action":action,"value":payload,"partial":partial]
         }
         guard doc.learningRendererReady, !doc.learningNeedsRecovery,
               let data = try? JSONSerialization.data(withJSONObject:value,options:[.fragmentsAllowed]) else { return }
-        doc.web.evaluateJavaScript("window.statsDirectLearn?.\(action)(\(String(decoding:data,as:UTF8.self)))")
+        // A callback a page does not have (saveFailed before host contract 3) is passed by.
+        doc.web.evaluateJavaScript("window.statsDirectLearn?.\(action)?.(\(String(decoding:data,as:UTF8.self)))")
     }
     /// The connection as the Learning page shows it (host contract 2, HOST-CONTRACT.md "Connection"), as Windows sends it
     /// (LearningConnection.Settings): the account and the recipient only while questions can be sent. The Mac has no
@@ -87,8 +98,9 @@ extension Viewer {
                     guard data.count <= LearningRecordFile.maximumBytes else { throw LearningTutor.Failure(message:"The saved learning record is too large to open. Export a copy from the Learning folder.") }
                     let saved = try JSONSerialization.jsonObject(with:data)
                     doc.learningRContexts = (saved as? [String:Any])?["rContexts"] as? [String:[String:String]] ?? [:]
+                    doc.learningFileVersion = .digest(Self.learningDigest(data)); doc.learningConflictCopy = nil
                     learningScript(doc,"restore",saved)
-                } else { learningScript(doc,"restore",NSNull()) }
+                } else { doc.learningFileVersion = .absent; doc.learningConflictCopy = nil; learningScript(doc,"restore",NSNull()) }
                 learningSettings(doc)
                 learningScript(doc,"diagnostics",learningDiagnostics)
                 refreshLearningWorkspace(doc)
@@ -101,8 +113,13 @@ extension Viewer {
                 if doc.initialLearningView == "options" { doc.initialLearningView = nil; learningScript(doc,"showOptions",NSNull()) }
             } catch { learningScript(doc,"loadError",error.localizedDescription) }
         case "save":
-            guard let state = body["state"] as? [String:Any], state["schemaVersion"] as? Int == 2,
-                  LearningRecordFile.fits(state) else { learningScript(doc,"notice","The learning record could not be saved. Export it before closing."); return }
+            // Host contract 3: the save's revision comes back unchanged, as an integer, in saved or, when the record is not saved,
+            // in saveFailed, which says whether this window's record was saved separately.
+            let revision = NSNumber(value:(body["revision"] as? NSNumber)?.int64Value ?? 0)
+            guard let state = body["state"] as? [String:Any], state["schemaVersion"] as? Int == 2, LearningRecordFile.fits(state) else {
+                learningScript(doc,"saveFailed",["revision":revision,"copy":false])
+                learningScript(doc,"notice","The learning record could not be saved. Export it before closing."); return
+            }
             do {
                 try persistLearningState(doc,state)
                 if let event = doc.learningReplyEvent, event["action"] as? String != "partial",
@@ -110,8 +127,14 @@ extension Viewer {
                    (state["conversation"] as? [[String:Any]])?.contains(where:{$0["id"] as? String == id}) == true || (state["diagnostics"] as? [String:Any])?["requestID"] as? String == id {
                     doc.learningReplyEvent = nil
                 }
-                learningScript(doc,"saved",body["revision"] ?? 0)
-            } catch { learningScript(doc,"notice","Learning record was not saved: " + error.localizedDescription) }
+                learningScript(doc,"saved",revision)
+            } catch let conflict as LearningSaveConflict {
+                learningScript(doc,"saveFailed",["revision":revision,"copy":conflict.copy != nil])
+                learningScript(doc,"notice",conflict.localizedDescription)
+            } catch {
+                learningScript(doc,"saveFailed",["revision":revision,"copy":false])
+                learningScript(doc,"notice","Learning record was not saved: " + error.localizedDescription)
+            }
         case "importCoursePack": importCoursePack(doc)
         case "exampleCourse": useExampleCourse(doc)
         case "importProviderReview": importProviderReview(doc)
@@ -124,10 +147,11 @@ extension Viewer {
         case "aiOptions": configureLearningAI(doc,retry:body["retry"] as? Bool == true)
         case "ask": askLearningTutor(doc,body)
         case "cancel":
-            guard body["id"] as? String == doc.learningRequestID else { return }
+            // Stop is for the question being answered, named by its id; with no question running there is nothing to stop.
+            guard let id = body["id"] as? String, id == doc.learningRequestID else { return }
             doc.learningTask?.cancel(); doc.learningTask = nil; doc.learningRequestID = nil
             chatGPTTutor.diagnostic = nil; aiService.cancelReply()
-            learningScript(doc,"tutorError",["id":body["id"] ?? "","message":"Reply stopped. You can send another question."])
+            learningScript(doc,"tutorError",["id":id,"message":"Reply stopped. You can send another question."])
         case "help":
             if let id = body["lesson"] as? String, let lesson = (learningLessons + providerLessons).first(where:{$0["id"] as? String == id}), let help = lesson["help"] as? String, !help.isEmpty {
                 openHelp(root.appendingPathComponent("Help/" + help),title:lesson["title"] as? String ?? "Learning")
@@ -190,7 +214,7 @@ extension Viewer {
     }
     func askLearningTutor(_ doc: Document, _ body: [String:Any]) {
         guard doc.learningTask == nil, let id = body["id"] as? String else { return }
-        func failure(_ message: String) { learningScript(doc,"tutorError",["id":id,"message":message]) }
+        func failure(_ message: String) { learningScript(doc,"tutorError",["id":id,"message":message],submitted:true) }
         if let quiz = doc.learningState?["quiz"] as? [String:Any], quiz["mode"] as? String == "test", quiz["completedAt"] is NSNull { failure("Finish or end the independent practice before asking the tutor."); return }
         guard !TutorPolicy.disabled else { failure(TutorPolicy.message); learningSettings(doc); return }
         // Host contract 2: the question goes only to the account the page showed when it was asked, and the tutor checks that
@@ -198,7 +222,7 @@ extension Viewer {
         guard let recipient = body["recipient"] as? String, aiService.snapshot().state == .connected, aiService.recipient == recipient else {
             learningSettings(doc)
             learningScript(doc,"tutorError",["id":id,"message":AIConnectionText.destinationChanged(aiService.snapshot(),sent:false),
-                                             "reason":"recipientChanged","sent":false])
+                                             "reason":"recipientChanged","sent":false],submitted:true)
             return
         }
         guard let lessonID = body["lesson"] as? String, let lesson = (learningLessons + providerLessons).first(where:{$0["id"] as? String == lessonID}),
@@ -315,6 +339,18 @@ extension Viewer {
                 }
             }
         }
+    }
+    /// Reliability audit C2: a reply the host stops because the shared workbook changed ends on the page as Stop ends it, with one
+    /// terminal event that is kept for recovery; Windows sends the same tutor error (LearningQuestions.cs).
+    func stopLearningReply(_ doc: Document) {
+        guard let task = doc.learningTask else { return }
+        task.cancel()
+        guard let id = doc.learningRequestID else { return }
+        // As Stop ends a reply: the request ends now, not when its task unwinds, so the provider is stopped, the workspace reads no
+        // more for it, and a fragment or Stop for it still queued changes nothing (Codex's retest).
+        doc.learningTask = nil; doc.learningRequestID = nil
+        chatGPTTutor.diagnostic = nil; aiService.cancelReply()
+        learningScript(doc,"tutorError",["id":id,"message":"Reply stopped. No further document content will be shared. Your question is kept in the learning record."])
     }
     func captureLearningEvidence(_ doc: Document, documentID: String) {
         guard doc.learningTask == nil, let source = documents.first(where:{$0.id == documentID}), ["report","r"].contains(source.kind) else {

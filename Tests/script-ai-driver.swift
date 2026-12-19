@@ -154,11 +154,18 @@ import WebKit
         try check(turns()==0 && !requests().contains{$0["method"] as? String=="thread/start"},"opening the dock sends no question, document metadata or data")
         _=try await v.chatGPTTutor.signIn();try await v.chatGPTTutor.refreshAccount()
         ai.input.string="NO_SHARING";ai.sendButton.performClick(nil)
+        // Reliability audit D5: the next question, typed while the first is on its way, stays in the box.
+        ai.input.string="NEXT_DRAFT"
         try await wait { (await text(ai)).contains("General R guidance") }
+        try check(ai.input.string=="NEXT_DRAFT","reliability audit D5: a next question typed while the first is being sent stays in the box (Script and Report AI share this send)")
+        // The local draft and the question sent are checked apart: the draft is never sent with the first question.
+        func sentText() -> String { requests().filter{$0["method"] as? String=="turn/start"}.map{String(describing:$0)}.joined() }
+        try check(sentText().contains("NO_SHARING") && !sentText().contains("NEXT_DRAFT"),"reliability audit D5: only the question sent goes out, not the next draft (Script AI, sharing off)")
+        ai.input.string=""
         try check(turns()==1,"question-only round trip excludes script and workbook names/content")
         ai.shareScript.performClick(nil);ai.shareWorkbook.performClick(nil)
         try check(!ai.sendButton.isEnabled && !ai.acknowledgement.isHidden,"sharing requires a separate no-identifiers confirmation")
-        ai.input.string="DATA_TEST";ai.send()
+        ai.input.string="  DATA_TEST \n";ai.send()
         try check(turns()==1 && !ai.isBusy,"native Send also refuses document sharing without confirmation")
         v.window.contentView!.layoutSubtreeIfNeeded()
         try captureLayout("sharing-expanded")
@@ -179,6 +186,7 @@ import WebKit
         ai.sendButton.performClick(nil)
         try await wait { (await text(ai)).contains("three approved worksheet rows") }
         try check(turns()==2 && ai.acknowledgement.state == .on && ai.sendButton.isEnabled,"session acceptance remains valid for follow-up questions")
+        try check(ai.input.string.isEmpty,"reliability audit D5: a question sent as typed leaves the box, with the spaces and line breaks around it")
         try check(ai.contextPanel.isHidden && ai.contextButton.title.contains("Sharing:"),"reply keeps the session sharing controls collapsed")
         ai.contextButton.performClick(nil)
         try check(!ai.contextPanel.isHidden && ai.acknowledgement.state == .on,"compact review preserves the session acceptance")
@@ -324,7 +332,7 @@ import WebKit
         _ = try await v.chatGPTTutor.signIn()
         try await v.chatGPTTutor.refreshAccount()
         ai.updateConnection()
-        try await checkRReplay(v,first,workbook)
+        try await checkRReplay(v,first,workbook,sentText)
         try await checkFenceLanguageReplay(v,first)
         try await checkCodeBlockMatching(v,first)
         try await checkCutBlockClicks(v,first)
@@ -368,12 +376,14 @@ import WebKit
         try await checkUnavailableResults(v)
         if CommandLine.arguments.contains("--stay-open") { v.window.setContentSize(NSSize(width:1200,height:850));ai.open(large) }
     }
-    @MainActor static func checkRReplay(_ v: Viewer,_ first: Document,_ workbook: Document) async throws {
+    @MainActor static func checkRReplay(_ v: Viewer,_ first: Document,_ workbook: Document,_ sentText: () -> String) async throws {
         let ai=v.scriptAI
         ai.newConversation()
         first.rPane!.editor.string="before <- c(312,242,340,388,296,254,391,402,290)\nafter <- c(300,201,232,312,220,256,328,330,231)"
         ai.shareScript.state = .on;ai.sharingChanged();if !v.aiSharing.accepted { ai.acknowledgement.performClick(nil) }
         ai.input.string="PEFR_CONTEXT";ai.sendButton.performClick(nil)
+        // Reliability audit D5 (Codex's retest): a line break and spaces typed after the question while it is sent begin the next one.
+        ai.input.string="PEFR_CONTEXT\n  "
         try check(ai.isBusy,"the question is sent and its reply is being written")
         let latest="document.querySelector('article.assistant:last-of-type')"
         let section=latest+".querySelector('details[data-r-block]')"
@@ -412,6 +422,8 @@ import WebKit
         ai.openCode(generation:generation,messageID:reply["id"]!,blockIndex:1)
         try check(v.active!.rPane!.editor.string==full && !v.active!.rPane!.isRunning,"per-block Open in R includes the earlier definition block and source")
         ai.open(first);ai.shareScript.state = .off;ai.shareWorkbook.state = .off;ai.sharingChanged()
+        try check(ai.input.string=="PEFR_CONTEXT\n  ","reliability audit D5: a line break and spaces typed after a question while it is sent stay in the box")
+        try check(sentText().contains("PEFR_CONTEXT") && !sentText().contains("PEFR_CONTEXT\\n"),"reliability audit D5: the shared question went out as typed, without what was typed after it (Script AI, sharing on)")
         ai.input.string="PEFR_FOLLOWUP";ai.sendButton.performClick(nil)
         try await wait { (try? await js(ai,"!!\(section)?.querySelector('code')?.textContent.includes('length(d)==9')")) as? Bool == true }
         let single=try await js(ai,"(()=>{const d=\(section);return !d.open && !d.querySelector('[data-reply-code]') && d.querySelectorAll('[data-code]').length===2;})()") as? Bool

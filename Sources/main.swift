@@ -78,6 +78,10 @@ final class Document {
     var learningSharedReplies: [String:(documents: Set<String>, revision: Int)] = [:]
     var learningContextRevision = 0
     var learningState: [String: Any]?
+    /// The Learning record as this window last read or wrote it, and the separate copy it saves when another window has saved the
+    /// record since: one for each window and portfolio (reliability audit D4, as Windows' LearningService keeps it).
+    var learningFileVersion: LearningFileVersion?
+    var learningConflictCopy: (url: URL, portfolioID: String)?
     var learningRendererReady = false
     var learningNeedsRecovery = false
     var learningReplyEvent: [String:Any]?

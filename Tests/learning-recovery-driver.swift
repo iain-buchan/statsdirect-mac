@@ -129,5 +129,110 @@ import Darwin
         try check(closed, "A reply cut inside R code was kept without its block closed before the notice")
         try check(reopened.learningSourceID == "__none__", "Reopening granted document sharing")
         print("PASS: closing and reopening a failed tab retains received text, with its R block closed before the notice, without restoring sharing consent")
+        // Reliability audit C2: a reply stopped because the shared workbook changed ends on the page, with one terminal event kept
+        // for recovery, as Windows ends it.
+        begin(v,reopened,"workbook-switch","Partial reply while workbook A was shared.")
+        try await wait("pending reply shown") { await yes(v,reopened,"document.getElementById('streamedReply')?.textContent.includes('workbook A')") }
+        let standIn = Task<Void, Never> { _ = try? await Task.sleep(nanoseconds: 60_000_000_000) }
+        reopened.learningTask = standIn
+        let oldWorkspace = LearningWorkspace(v,reopened,"workbook-switch")
+        v.selectAIDataDocument("reliability-c2-workbook-b")
+        try await wait("reply ended on the page after the switch") {
+            (reopened.learningState?["conversation"] as? [[String:Any]])?.contains { $0["id"] as? String == "workbook-switch" && ($0["text"] as? String)?.contains("[Reply stopped before completion.]") == true } == true
+        }
+        let ended = reopened.learningReplyEvent.map { $0["action"] as? String == "tutorError" } ?? true
+        let notice = await yes(v,reopened,"document.body.innerText.includes('No further document content will be shared')")
+        try check(ended && notice, "A reply stopped by a change of workbook did not end on the page")
+        // Codex's retest: the request ends at once. The provider's task is stopped, the workspace reads no more for it, and a fragment
+        // or Stop for it still queued changes neither the page nor the event kept for recovery; a new question then runs as usual.
+        try check(standIn.isCancelled && reopened.learningTask == nil && reopened.learningRequestID == nil && (try? oldWorkspace.check()) == nil,
+                  "The stopped request was still live: its task, request or workspace")
+        v.learningScript(reopened,"partial",["id":"workbook-switch","text":"LATE_FRAGMENT queued before the switch."])
+        _ = try await v.learningJavaScript(reopened,"(()=>{window.webkit.messageHandlers.statsDirectLearn.postMessage({action:'cancel',id:'workbook-switch'});return {ok:true}})()")
+        try await Task.sleep(nanoseconds: 400_000_000)
+        let keptEvent = reopened.learningReplyEvent, keptMessage = (keptEvent?["value"] as? [String:Any])?["message"] as? String ?? ""
+        let lateShown = await yes(v,reopened,"document.body.innerText.includes('LATE_FRAGMENT')")
+        try check(keptEvent?["action"] as? String == "tutorError" && keptMessage.contains("No further document content") && !lateShown,
+                  "A queued fragment or Stop changed a reply that had ended: \(keptEvent?["action"] ?? "none"), \(keptMessage), shown \(lateShown)")
+        begin(v,reopened,"after-switch","NEW_QUESTION_PARTIAL after the switch.")
+        try await wait("the next question's reply shown") { await yes(v,reopened,"document.getElementById('streamedReply')?.textContent.includes('NEW_QUESTION_PARTIAL')") }
+        v.learningScript(reopened,"partial",["id":"workbook-switch","text":"LATE_FRAGMENT again."])
+        let current = (reopened.learningReplyEvent?["value"] as? [String:Any])?["id"] as? String
+        let lateAgain = await yes(v,reopened,"document.body.innerText.includes('LATE_FRAGMENT')")
+        try check(current == "after-switch" && !lateAgain,
+                  "A fragment of the stopped request reached the next question")
+        v.learningScript(reopened,"tutorError",["id":"after-switch","message":"Test question ended."]); reopened.learningRequestID = nil
+        print("PASS: reliability audit C2: a Learning reply stopped because the shared workbook changed ends on the page, its partial text kept, with one terminal event for recovery")
+        print("PASS: reliability audit C2 (Codex's retest): the stopped request ends at once (task cancelled, no further workspace reads); a fragment or Stop for it still queued changes neither the page nor recovery, and the next question is unaffected")
+        // Codex's second retest (C2-early): a question refused before it becomes a request (another account, practice under way, the
+        // tutor turned off) still gets its refusal on the page and in recovery, without another question's partial reply; and Stop
+        // without the running question's id stops nothing.
+        let earlierPartial = reopened.learningReplyEvent?["partial"] as? String ?? ""
+        try check(!earlierPartial.isEmpty, "The earlier reply's partial text is kept before the refusal")
+        _ = try await v.learningJavaScript(reopened,"(()=>{const l=window.statsDirectLearn;window.__refusals=[];l.__tutorError=l.tutorError;l.tutorError=x=>{window.__refusals.push(x);return l.__tutorError(x)};return {ok:true}})()")
+        func ask(_ id: String) async throws {
+            _ = try await v.learningJavaScript(reopened,"(()=>{window.webkit.messageHandlers.statsDirectLearn.postMessage({action:'ask',id:'\(id)',recipient:'stale-recipient@example.invalid',lesson:'none',messages:[],profile:'Test',stage:'Test'});return {ok:true}})()")
+        }
+        try await ask("early-refusal")
+        try await wait("an early refusal kept for recovery") { (reopened.learningReplyEvent?["value"] as? [String:Any])?["id"] as? String == "early-refusal" }
+        let refusal = reopened.learningReplyEvent, refusalValue = refusal?["value"] as? [String:Any]
+        try check(refusal?["action"] as? String == "tutorError" && refusalValue?["reason"] as? String == "recipientChanged" && refusalValue?["sent"] as? Bool == false
+                  && refusal?["partial"] as? String == "" && reopened.learningRequestID == nil && reopened.learningTask == nil,
+                  "An early refusal was not kept for recovery as its own event, without the earlier reply's text: \(refusal ?? [:])")
+        try await wait("the early refusal reached the page") { await yes(v,reopened,"window.__refusals.some(r=>r.id==='early-refusal'&&r.reason==='recipientChanged'&&r.sent===false)") }
+        let stateBeforePractice = reopened.learningState
+        reopened.learningState?["quiz"] = ["mode":"test","completedAt":NSNull()]
+        try await ask("early-practice")
+        try await wait("a refusal during practice reached the page") { await yes(v,reopened,"window.__refusals.some(r=>r.id==='early-practice'&&/independent practice/.test(r.message))") }
+        reopened.learningState = stateBeforePractice
+        let refusalsBeforeStop = try await v.learningJavaScript(reopened,"({n:window.__refusals.length})")["n"] as? Int
+        _ = try await v.learningJavaScript(reopened,"(()=>{window.webkit.messageHandlers.statsDirectLearn.postMessage({action:'cancel'});return {ok:true}})()")
+        try await Task.sleep(nanoseconds: 400_000_000)
+        let refusalsAfterStop = try await v.learningJavaScript(reopened,"({n:window.__refusals.length})")["n"] as? Int
+        try check(refusalsAfterStop == refusalsBeforeStop && (reopened.learningReplyEvent?["value"] as? [String:Any])?["id"] as? String == "early-practice",
+                  "A Stop without the running question's id ended something: \(refusalsBeforeStop ?? -1) then \(refusalsAfterStop ?? -1)")
+        _ = try await v.learningJavaScript(reopened,"(()=>{const l=window.statsDirectLearn;l.tutorError=l.__tutorError;delete l.__tutorError;delete window.__refusals;return {ok:true}})()")
+        print("PASS: reliability audit C2 (Codex's second retest): a question refused before it becomes a request (another account, practice under way) gets its refusal on the page and in recovery without an earlier reply's text, and a Stop without the running question's id stops nothing")
+        try await d4(v,reopened)
+    }
+    /// Reliability audit D4, as on Windows: the Learning record is replaced only as this window last read or wrote it.
+    @MainActor static func d4(_ v: Viewer,_ d: Document) async throws {
+        let record = v.learningFolder.appendingPathComponent("portfolio.json")
+        func copies() -> [URL] {
+            ((try? FileManager.default.contentsOfDirectory(at:v.learningFolder,includingPropertiesForKeys:nil)) ?? []).filter { $0.lastPathComponent.hasPrefix("portfolio-conflict-") }
+        }
+        func text(_ url: URL) -> String { String(decoding:(try? Data(contentsOf:url)) ?? Data(),as:UTF8.self) }
+        func post(_ state: [String:Any], _ revision: Int64) async throws {
+            let json = String(decoding:try JSONSerialization.data(withJSONObject:state),as:UTF8.self)
+            _ = try await v.learningJavaScript(d,"(()=>{window.webkit.messageHandlers.statsDirectLearn.postMessage({action:'save',state:\(json),revision:\(revision)});return {ok:true}})()")
+            try await Task.sleep(nanoseconds:400_000_000)
+        }
+        try await Task.sleep(nanoseconds:800_000_000)
+        let before = try Data(contentsOf:record)
+        var stored = try JSONSerialization.jsonObject(with:before) as! [String:Any]
+        // A save that changes only updatedAt is not written, as when a second window merely opens the record.
+        stored["updatedAt"] = "2026-12-19T00:00:00.000Z"
+        try await post(stored, 1_734_567_890_123_001)
+        let unchanged = try Data(contentsOf:record) == before
+        // Another window saves; this window's next save keeps that record and saves its own separately.
+        var other = stored; other["reliabilityD4"] = "Saved by another window"; other["updatedAt"] = "2026-12-19T00:00:01.000Z"
+        let otherData = try LearningRecordFile.data(other)
+        try otherData.write(to:record,options:.atomic)
+        var mine = stored; mine["reliabilityD4"] = "This window's change"; mine["updatedAt"] = "2026-12-19T00:00:02.000Z"
+        try await post(mine, 1_734_567_890_123_002)
+        let keptOther = try Data(contentsOf:record) == otherData, first = copies()
+        let notice = await yes(v,d,"document.body.innerText.includes('changed in another window') && document.body.innerText.includes('portfolio-conflict-')")
+        // Later changes in this window replace only its own copy; another portfolio gets a copy of its own.
+        mine["reliabilityD4"] = "This window's later change"; try await post(mine, 1_734_567_890_123_003)
+        let reused = copies().count == 1 && text(copies()[0]).contains("later change")
+        var another = mine; another["id"] = "reliability-d4-another-portfolio"; try await post(another, 1_734_567_890_123_004)
+        let separate = copies().count == 2 && copies().contains { text($0).contains("reliability-d4-another-portfolio") } && copies().contains { text($0).contains("later change") && !text($0).contains("reliability-d4-another-portfolio") }
+        let stillOther = try Data(contentsOf:record) == otherData
+        for copy in copies() { try? FileManager.default.removeItem(at:copy) }
+        try before.write(to:record,options:.atomic)
+        try check(unchanged, "A save that changes only updatedAt rewrote the Learning record")
+        try check(keptOther && stillOther && first.count == 1 && text(first[0]).contains("This window's change") && notice && reused && separate,
+                  "Another window's Learning record was replaced, or this window's was not saved separately: kept \(keptOther) \(stillOther), copies \(first.count), notice \(notice), reused \(reused), separate \(separate)")
+        print("PASS: reliability audit D4: a Learning save that changes only updatedAt is not written; after another window saves the record, this window keeps it and saves its own separately (one copy for the window and portfolio, a new one for another portfolio), and says where, as Windows does")
     }
 }

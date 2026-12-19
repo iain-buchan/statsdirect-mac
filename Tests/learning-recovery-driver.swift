@@ -193,6 +193,29 @@ import Darwin
                   "A Stop without the running question's id ended something: \(refusalsBeforeStop ?? -1) then \(refusalsAfterStop ?? -1)")
         _ = try await v.learningJavaScript(reopened,"(()=>{const l=window.statsDirectLearn;l.tutorError=l.__tutorError;delete l.__tutorError;delete window.__refusals;return {ok:true}})()")
         print("PASS: reliability audit C2 (Codex's second retest): a question refused before it becomes a request (another account, practice under way) gets its refusal on the page and in recovery without an earlier reply's text, and a Stop without the running question's id stops nothing")
+        // Codex's third retest (C2, same turn): a question sent and then stopped by a change of workbook before its task first runs
+        // leaves no diagnostic handler, task or request behind; the next question is then answered as usual.
+        let lessonID = (v.learningLessons + v.providerLessons).first?["id"] as? String ?? ""
+        let recipient = v.aiService.recipient ?? ""
+        try check(!lessonID.isEmpty && !recipient.isEmpty && v.aiService.snapshot().state == .connected, "The same-turn check needs a lesson and the fixture account")
+        let sameTurn: [String:Any] = ["id":"same-turn","recipient":recipient,"lesson":lessonID,"messages":[["role":"user","content":"SAME_TURN question."]],"profile":"Test","stage":"Test"]
+        v.chatGPTTutor.diagnostic = nil
+        v.askLearningTutor(reopened,sameTurn)
+        let sameTurnTask = reopened.learningTask
+        try check(sameTurnTask != nil && reopened.learningRequestID == "same-turn", "The same-turn question did not start")
+        v.selectAIDataDocument("reliability-c2-workbook-c")
+        await sameTurnTask?.value
+        let handlerLeft = v.chatGPTTutor.diagnostic != nil
+        try check(!handlerLeft && reopened.learningTask == nil && reopened.learningRequestID == nil,
+                  "A question stopped before its task first ran left something behind: handler \(handlerLeft), task \(reopened.learningTask != nil), request \(reopened.learningRequestID ?? "none")")
+        try check(reopened.learningReplyEvent?["action"] as? String == "tutorError" && (reopened.learningReplyEvent?["value"] as? [String:Any])?["id"] as? String == "same-turn",
+                  "The same-turn question's end was not kept for recovery")
+        _ = try await v.learningJavaScript(reopened,"({ok:(document.getElementById('question').value='PRIVATE_EVENT_TEST After the same-turn stop.',document.getElementById('send').click(),true)})")
+        try await wait("the next question answered after the same-turn stop") {
+            ((reopened.learningState?["conversation"] as? [[String:Any]])?.last?["text"] as? String)?.hasPrefix("Analyse within-person differences.") == true && reopened.learningTask == nil
+        }
+        try check(v.chatGPTTutor.diagnostic == nil && reopened.learningRequestID == nil, "The next question left its diagnostic handler or request behind")
+        print("PASS: reliability audit C2 (Codex's third retest): a question sent and stopped by a change of workbook in the same turn, before its task runs, leaves no diagnostic handler, task or request, and the next question is answered as usual")
         try await d4(v,reopened)
     }
     /// Reliability audit D4, as on Windows: the Learning record is replaced only as this window last read or wrote it.

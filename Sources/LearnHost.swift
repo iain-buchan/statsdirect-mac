@@ -286,7 +286,9 @@ extension Viewer {
         doc.learningRequestID = id
         doc.learningReplyEvent = ["action":"partial","value":["id":id,"text":""],"partial":""]
         doc.learningTask = Task { @MainActor [weak self, weak doc] in
-            guard let self, let doc else { return }
+            // Reliability audit C2 (Codex's third retest): a question stopped, or whose workbook changed, before this task first ran has
+            // ended already. Its task returns before setting the provider's diagnostic handler, which a newer question may own.
+            guard let self, let doc, !Task.isCancelled, doc.learningRequestID == id else { return }
             var diagnostics: [String] = []
             self.chatGPTTutor.diagnostic = { event in if diagnostics.count < 120 { diagnostics.append(event) } }
             defer { if doc.learningRequestID == id { self.chatGPTTutor.diagnostic = nil; doc.learningTask = nil; doc.learningRequestID = nil; self.refreshLearningWorkspace(doc) } }

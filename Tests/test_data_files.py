@@ -203,6 +203,31 @@ stopifnot(identical(levels(replaced$levels_na$o),c("mild",NA,"severe")),identica
  print('PASS: reliability audit R5: R data and CSV saves keep explicit and inherited read denials, add no grant to a file without a list, give a new file what its folder passes on, keep the group, and replace nothing (leaving no staged copy) when the group or a deletion denial cannot be honoured or the folder refuses new files')
  # A USB stick or memory card (exFAT or FAT) has no exclusive move: a new R data or CSV file is still saved there, and an existing
  # one replaced (pull request 77's review: the R5 replacement refused both there, as the move it used is not supported).
+ # Two saves of one new name at once (pull request 77's second review). STATSDIRECT_SAVE_PAUSE stops the first save at a point
+ # (Sources/FileReplacement.swift, testPause): 'accepted' just after its name is accepted, before the file is produced;
+ # 'placing' just before the move; 'created' (a drive without an exclusive move) once the new file is created, before its bytes.
+ # The second save runs to the end there; the first then goes on, and must be refused and leave the second one's file.
+ def paused(point,source,target):
+  pause=Path(tempfile.mkdtemp(dir=d))
+  for other in {'accepted','placing','created'}-{point}: (pause/f'{other}.go').touch()
+  p=subprocess.Popen([str(driver),'write-csv',str(source),str(target)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env=dict(os.environ,STATSDIRECT_SAVE_PAUSE=str(pause)))
+  for _ in range(3000):
+   if p.poll() is not None or (point and (pause/point).exists()): break
+   time.sleep(0.02)
+  return p,pause
+ (d/'race-a.txt').write_text('a,b\nwriterA,x\n');(d/'race-b.txt').write_text('a,b\nwriterB,x\n')
+ def races(folder,points):
+  target=folder/'race.csv'
+  for point in points:
+   first,pause=paused(point,d/'race-a.txt',target)
+   assert (pause/point).exists(),(folder,point,first.poll())
+   run(driver,'write-csv',d/'race-b.txt',target)
+   (pause/f'{point}.go').touch();err=first.communicate(timeout=120)[1]
+   expected='replaced or removed the file while it was being saved' if point=='created' else 'appeared while it was being saved'
+   assert first.returncode and expected in err and 'writerB' in target.read_text() and 'writerA' not in target.read_text(),(folder,point,first.returncode,err,target.read_text())
+   assert not [p.name for p in folder.iterdir() if p.name.startswith('.statsdirect-')],(folder,point,sorted(p.name for p in folder.iterdir()))
+   target.unlink()
+ (d/'local-race').mkdir();races(d/'local-race',('accepted','placing'))
  for fs in ('ExFAT','MS-DOS'):
   image,mount=d/f'stick-{fs}.dmg',d/f'stick-{fs}';mount.mkdir()
   run('hdiutil','create','-quiet','-size','20m','-fs',fs,'-volname','SDSTICK','-o',image)
@@ -214,9 +239,19 @@ stopifnot(identical(levels(replaced$levels_na$o),c("mild",NA,"severe")),identica
     text=(mount/'stick.csv').read_text();assert marker in text and other not in text,(fs,marker,text)
     run(driver,'write-r',d/'one.sdcol',d/'one.json',mount/'stick.rds','rds',script)
     assert (mount/'stick.rds').stat().st_size>0 and not [p.name for p in mount.iterdir() if p.name.startswith('.statsdirect-')],(fs,sorted(p.name for p in mount.iterdir()))
+   races(mount,('accepted','placing','created'))
+   # A write that fails part-way, here because the drive is full, removes the incomplete file the save created ('created' was
+   # reached), and the save says why it failed.
+   space=os.statvfs(mount);(mount/'filler').write_bytes(bytes(space.f_bavail*space.f_frsize-1536*1024))
+   (d/'big.txt').write_text('a,b\n'+'x,1\n'*262144)
+   full,pause=paused(None,d/'big.txt',mount/'full.csv');err=full.communicate(timeout=120)[1]
+   assert full.returncode and 'no space left on device' in err and (pause/'created').exists() and not (mount/'full.csv').exists(),(fs,full.returncode,err,sorted(p.name for p in mount.iterdir()))
+   assert not [p.name for p in mount.iterdir() if p.name.startswith('.statsdirect-')],(fs,sorted(p.name for p in mount.iterdir()))
+   (mount/'filler').unlink()
   finally:
    if run('hdiutil','detach','-quiet',mount,ok=False).returncode: run('hdiutil','detach','-force','-quiet',mount,ok=False)
  print('PASS: pull request 77 review: R data and CSV files are saved to an exFAT or FAT drive (a USB stick or memory card), as new files and over existing ones; no staging folder is left')
+ print('PASS: pull request 77 second review: a CSV name that was free when the save was accepted is only ever added: a file saved there meanwhile (after the name was accepted, just before the move, or, on an exFAT or FAT drive, while the new file is written) is kept and the later save refused, on this Mac\'s disk and on exFAT and FAT drives; a save that fails part-way on such a drive removes the incomplete file it created')
  # Numbers formatted natively for R match what the grid shows (JavaScript's String(number)).
  samples=['0','1','-1','100','0.1','0.5','1.5','123456.5','1e21','1e+21','1e-7','1e-6','0.000001','123456789012345680000','1234567890123456789012','5e-324','1.7976931348623157e308','-0.0','2.5e-5','1e16','12345678.9','0.30000000000000004','-1.25e-8','1e100','1.0000000000000002']
  (d/'numbers.txt').write_text('\n'.join(samples))

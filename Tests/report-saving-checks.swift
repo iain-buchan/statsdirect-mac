@@ -100,6 +100,20 @@ extension ReportExportTests {
             func texts(_ view: NSView) -> [String] { ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(texts) }
             return v.window.attachedSheet.flatMap { $0.contentView.map(texts) }?.joined(separator: " ") ?? ""
         }
+        // Pull request 77's second review: a name that was free when Save As accepted it is only ever added. A file saved there
+        // while the report is captured is kept, the copy is refused, and the report keeps its state.
+        for format in [ReportFormat.html, .pdf, .docx] {
+            let url = output.appendingPathComponent("appeared-during-capture." + format.rawValue), theirs = Data("Saved by another program".utf8)
+            var copied = false
+            v.writeReport(report, to: url, format: format) { copied = true }
+            try theirs.write(to: url)
+            try await wait { !report.fileBusy && v.window.attachedSheet != nil }
+            let refusal = sheetText(), kept = try Data(contentsOf: url)
+            v.window.endSheet(v.window.attachedSheet!); try await wait { v.window.attachedSheet == nil }
+            precondition(!copied && kept == theirs && refusal.contains("appeared while it was being saved"),
+                         "A \(format.rawValue) copy never replaces a file saved at its new name while the report is captured: \(refusal)")
+        }
+        print("PASS: pull request 77 second review: a report copy (HTML, PDF or Word) to a name that was free never replaces a file saved there while the report is captured"); fflush(stdout)
         v.writeReport(report, to: own, format: .html)
         try await wait { !report.fileBusy }
         precondition(!report.reportDirty && v.reportFileState(report, at: own) == .unchanged, "Saving over the file records the version written")

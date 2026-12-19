@@ -118,7 +118,7 @@ extension Viewer {
             panel.beginSheetModal(for: self.window) { response in
                 guard response == .OK, let url = panel.url else { return }
                 do {
-                    try FileReplacement.write(Data(csv.utf8), to: url)
+                    try FileReplacement.write(Data(csv.utf8), to: url, replacing: FileReplacement.isTaken(url))
                     if doc.gridVersion == version { doc.gridDirty = false }
                     self.status.stringValue = "Saved counts and category labels to " + url.lastPathComponent
                 } catch { self.showError(error.localizedDescription) }

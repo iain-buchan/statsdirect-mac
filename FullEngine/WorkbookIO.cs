@@ -49,7 +49,7 @@ public static partial class WorkbookIO {
     // Zero-based inclusive row/column intervals. These never change calculations or Save As.
     public sealed record HiddenSpan(bool Columns, int First, int Last);
     public sealed record Patch(string Name, List<Cell> Cells);
-    public sealed record Request(string Action, string Path, string Id, List<Patch> Sheets, string Snapshot, bool Stream = false, List<SheetInserts> Inserts = null, string Password = null);
+    public sealed record Request(string Action, string Path, string Id, List<Patch> Sheets, string Snapshot, bool Stream = false, List<SheetInserts> Inserts = null, string Password = null, bool? Existing = null);
     // Columns inserted into an opened worksheet by the grid (a write-back placed before existing columns), in the
     // order they were made and in the coordinates of that moment; the cells sent to save are in the final coordinates.
     public sealed record SheetInserts(string Name, List<Insert> Inserts);
@@ -309,10 +309,11 @@ public static partial class WorkbookIO {
     // given or the move is not allowed (a file whose list denies deleting it cannot be replaced), nothing is replaced, and the
     // list given to the staged copy is removed so that the copy can be deleted.
     [System.Runtime.Versioning.SupportedOSPlatform("macos")]
-    static void InstallWorkbook(string staged, string opened, string destination) {
+    static void InstallWorkbook(string staged, string opened, string destination, bool replaceAllowed) {
         var mode = opened == null ? File.GetUnixFileMode(staged) : WorkbookPermissions(File.GetUnixFileMode(opened));
         bool replacing = true;
         try { mode &= File.GetUnixFileMode(destination); } catch (FileNotFoundException) { replacing = false; }
+        if (replacing && !replaceAllowed) throw Appeared(destination);
         IntPtr acl = IntPtr.Zero, early = IntPtr.Zero;
         try {
             if (replacing) acl = AccessListOf(destination, destination);
@@ -341,7 +342,17 @@ public static partial class WorkbookIO {
                 }
                 File.SetUnixFileMode(staged, mode);
                 if (early != IntPtr.Zero && acl_set_file(staged, ExtendedAcl, early) != 0) throw AccessNotKept(destination);
-                if ((replacing ? rename(staged, destination) : MoveToFreeName(staged, destination)) != 0) throw NotAllowed(destination);
+                if (replacing) { if (rename(staged, destination) != 0) throw NotAllowed(destination); }
+                else {
+                    TestPause("placing");
+                    if (renamex_np(staged, destination, RenameExclusive) != 0) {
+                        int error = Marshal.GetLastPInvokeError();
+                        if (error == FileExists) throw Appeared(destination);
+                        if (error != OperationNotSupported && error != InvalidArgument) throw NotAllowed(destination);
+                        CopyToNewFile(staged, destination, mode, early, acl);
+                        return;
+                    }
+                }
             } catch { ClearAccessList(staged); throw; }
             if (acl != IntPtr.Zero && acl_set_file(destination, ExtendedAcl, acl) != 0) {
                 // Only a new workbook, which StatsDirect has just made, can be taken back.
@@ -356,16 +367,60 @@ public static partial class WorkbookIO {
     const int ExtendedAcl = 0x100, NoEntry = 2, OperationNotSupported = 45, ExtendedDeny = 2;
     const int InheritedEntry = 1 << 4, FileInherit = 1 << 5, DirectoryInherit = 1 << 6, LimitInherit = 1 << 7, OnlyInherit = 1 << 8;
     const uint RenameExclusive = 0x4;
-    const int InvalidArgument = 22;
-    // Moves `staged` to `destination` only while no file has that name. A drive without an exclusive move, such as the exFAT or FAT
-    // drive of a USB stick or memory card, reports that it is not supported (pull request 77's review): there the name is checked to
-    // be free just before an ordinary move, as Sources/FileReplacement.swift does.
-    static int MoveToFreeName(string staged, string destination) {
-        if (renamex_np(staged, destination, RenameExclusive) == 0) return 0;
-        int error = Marshal.GetLastPInvokeError();
-        if (error != OperationNotSupported && error != InvalidArgument) return -1;
-        if (lstat(destination, new byte[256]) == 0 || Marshal.GetLastPInvokeError() != NoEntry) return -1;
-        return rename(staged, destination);
+    const int InvalidArgument = 22, FileExists = 17;
+    // Writes `staged` as the new workbook `destination` on a drive without an exclusive move, such as the exFAT or FAT drive of a
+    // USB stick or memory card, where checking that the name is free and then moving could replace a file saved there in between
+    // (pull request 77's second review), as Sources/FileReplacement.swift, copyToNewFile, does. Creating the file is the exclusive
+    // step, so no other file is ever replaced. It is created readable and writable by its owner only, and given the new file's list
+    // (`early`, worked out from the folder's own list, not left to the drive) before its bytes are written through the handle that
+    // created it; it is visible, though incomplete, while they are written. Its mode and complete list follow. If any step fails,
+    // or another program replaces or removes the file meanwhile, the save fails, and the file is removed only while it is still
+    // the one StatsDirect created.
+    static void CopyToNewFile(string staged, string destination, UnixFileMode mode, IntPtr early, IntPtr acl) {
+        // The staged copy is StatsDirect's own: its list is removed and its mode reset so that it can be read.
+        ClearAccessList(staged);
+        File.SetUnixFileMode(staged, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        using var source = new FileStream(staged, FileMode.Open, FileAccess.Read);
+        FileStream target;
+        try {
+            target = new FileStream(destination, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite });
+        } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) {
+            throw lstat(destination, new byte[256]) == 0 ? Appeared(destination) : NotAllowed(destination);
+        }
+        int fd = (int)target.SafeFileHandle.DangerousGetHandle();
+        try {
+            TestPause("created");
+            if (early != IntPtr.Zero && acl_set_fd_np(fd, early, ExtendedAcl) != 0) throw AccessNotKept(destination);
+            source.CopyTo(target);
+            target.Flush(true);
+            if (!Names(destination, target.SafeFileHandle)) throw ReplacedMeanwhile(destination);
+            File.SetUnixFileMode(target.SafeFileHandle, mode);
+            if (acl != IntPtr.Zero && acl_set_fd_np(fd, acl, ExtendedAcl) != 0) throw AccessNotKept(destination);
+        } catch {
+            if (Names(destination, target.SafeFileHandle)) { try { File.Delete(destination); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+            try { target.Dispose(); } catch (IOException) { }
+            throw;
+        }
+        target.Dispose();
+    }
+    // Whether a path, a final link not followed, still names an open file: the same device and file number (st_dev at byte 0 and
+    // st_ino at byte 8 of the arm64 struct stat), both read now, as an exFAT or FAT drive numbers a file anew once its first bytes
+    // are written.
+    static bool Names(string path, Microsoft.Win32.SafeHandles.SafeFileHandle handle) {
+        byte[] open = new byte[256], now = new byte[256];
+        return fstat((int)handle.DangerousGetHandle(), open) == 0 && lstat(path, now) == 0
+            && BitConverter.ToInt32(open, 0) == BitConverter.ToInt32(now, 0) && BitConverter.ToUInt64(open, 8) == BitConverter.ToUInt64(now, 8);
+    }
+    // Tests only (Tests/test_excel_edges.py): when STATSDIRECT_SAVE_PAUSE names a folder, a save makes the file `point` there and
+    // waits, for up to a minute, for `point`.go, so that a second save can run at that moment, as Sources/FileReplacement.swift,
+    // testPause, does.
+    static void TestPause(string point) {
+        var folder = Environment.GetEnvironmentVariable("STATSDIRECT_SAVE_PAUSE");
+        if (string.IsNullOrEmpty(folder)) return;
+        var marker = Path.Combine(folder, point);
+        File.WriteAllBytes(marker, Array.Empty<byte>());
+        for (int waited = 0; waited < 3000 && !File.Exists(marker + ".go"); waited++) System.Threading.Thread.Sleep(20);
     }
     // The extended access-control list of `path`, or zero when it has none; the caller frees it.
     static IntPtr AccessListOf(string path, string destination) {
@@ -415,6 +470,10 @@ public static partial class WorkbookIO {
         if (stat(path, buffer) != 0) throw new IOException($"Could not read the access settings of {Path.GetFileName(path)}.");
         return BitConverter.ToUInt32(buffer, 20);
     }
+    static IOException Appeared(string destination) =>
+        new($"StatsDirect did not save {Path.GetFileName(destination)}: a file with that name appeared while it was being saved, and that file was left unchanged. Save again to replace it, or save under a new name.");
+    static IOException ReplacedMeanwhile(string destination) =>
+        new($"StatsDirect could not save {Path.GetFileName(destination)}: another program replaced or removed the file while it was being saved, and what is there now was left unchanged. Save again, or save under a new name.");
     static IOException AccessNotKept(string destination) =>
         new($"StatsDirect could not keep the access settings of {Path.GetFileName(destination)}, so the file was not saved. Save it under a new name, or ask the folder's owner about its access settings.");
 
@@ -442,6 +501,10 @@ public static partial class WorkbookIO {
     static extern int stat([MarshalAs(UnmanagedType.LPUTF8Str)] string path, byte[] buffer);
     [DllImport("libSystem.B.dylib", SetLastError = true)]
     static extern int lstat([MarshalAs(UnmanagedType.LPUTF8Str)] string path, byte[] buffer);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int fstat(int fd, byte[] buffer);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int acl_set_fd_np(int fd, IntPtr acl, int type);
     [DllImport("libSystem.B.dylib", SetLastError = true)]
     static extern int chown([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint owner, uint group);
     [DllImport("libSystem.B.dylib", SetLastError = true)]
@@ -949,6 +1012,11 @@ public static partial class WorkbookIO {
     // ---- Save ------------------------------------------------------------------------
     static object Save(Request request) {
         if (!string.Equals(System.IO.Path.GetExtension(request.Path), ".xlsx", StringComparison.OrdinalIgnoreCase)) throw new Exception("Save the workbook with an .xlsx extension.");
+        // Whether the save may replace a file is settled as its name is accepted, as Sources/FileReplacement.swift does: the app sends
+        // Existing, found as its save panel closed; without it, now, before the workbook is produced. A name that was free then is
+        // only ever added (pull request 77's second review).
+        bool replaceAllowed = request.Existing ?? lstat(Path.GetFullPath(request.Path), new byte[256]) == 0;
+        TestPause("accepted");
         string source = null; long originalCells = 0; bool originalHasFormulas = false;
         if (!string.IsNullOrEmpty(request.Id)) {
             if (dataCopies.TryGetValue(request.Id, out var importedPath)) {
@@ -1000,7 +1068,7 @@ public static partial class WorkbookIO {
                 }
                 sheetCount = CountSheets(temporary);
             }
-            if (OperatingSystem.IsMacOS()) InstallWorkbook(temporary, opened, destination);
+            if (OperatingSystem.IsMacOS()) InstallWorkbook(temporary, opened, destination, replaceAllowed);
             else {
                 if (!OperatingSystem.IsWindows()) SetSavedWorkbookPermissions(temporary, opened, destination);
                 File.Move(temporary, destination, true);

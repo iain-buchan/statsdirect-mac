@@ -12,6 +12,9 @@ public static partial class WorkbookIO {
         if (!string.IsNullOrEmpty(request.Id) && dataCopies.TryGetValue(request.Id, out var source) &&
             string.Equals(Path.GetFullPath(request.Path), source, StringComparison.OrdinalIgnoreCase))
             throw new Exception("Choose a new filename to keep the original workbook intact.");
+        // Whether the copy may replace a file is settled as its name is accepted, as Save does (WorkbookIO.cs).
+        bool replaceAllowed = request.Existing ?? lstat(Path.GetFullPath(request.Path), new byte[256]) == 0;
+        TestPause("accepted");
         System.Collections.Generic.List<SheetData> sheets;
         if (request.Snapshot != null) { using var stream = File.OpenRead(request.Snapshot); sheets = ReadSnapshot(stream); }
         else sheets = (request.Sheets ?? new()).Select(p => FromCells(p.Name, p.Cells ?? new())).ToList();
@@ -55,7 +58,7 @@ public static partial class WorkbookIO {
         try {
             if (OperatingSystem.IsMacOS()) RemoveStagingAcl(staging);
             using (var output = File.Create(temporary)) book.Write(output, true);
-            if (OperatingSystem.IsMacOS()) InstallWorkbook(temporary, opened, destination);
+            if (OperatingSystem.IsMacOS()) InstallWorkbook(temporary, opened, destination, replaceAllowed);
             else {
                 if (!OperatingSystem.IsWindows()) SetSavedWorkbookPermissions(temporary, opened, destination);
                 File.Move(temporary, destination, true);

@@ -83,7 +83,7 @@ enum RDataFileIO {
     // Writes the grid's snapshot (one sheet per table; extras carry the original R `rMissing`
     // and `rRaw` markers) with the table manifest the grid built (name, shape, row names and
     // column name, type, levels, ordered, tzone) to an .rds or .RData file.
-    static func write(snapshot: URL, tables: [[String: Any]], to url: URL, format: String, script: URL) throws {
+    static func write(snapshot: URL, tables: [[String: Any]], to url: URL, format: String, script: URL, replacing: Bool) throws {
         guard !tables.isEmpty else { throw error("There are no tables to save.") }
         let sheets = try Snapshot.decode(try Data(contentsOf: snapshot))
         guard sheets.count == tables.count else { throw error("The R tables do not match the worksheet snapshot.") }
@@ -137,7 +137,7 @@ enum RDataFileIO {
         defer { try? FileManager.default.removeItem(at: staging) }
         let output = staging.appendingPathComponent("data.tmp")
         try run(script, arguments: ["write", folder.path, output.path, format], folder: folder)
-        try FileReplacement.install(output, at: url)
+        try FileReplacement.install(output, at: url, replacing: replacing)
     }
 
     // The manifest's naLevel: the place of R's NA level among a factor's levels, 0 for none (shared data-files.R). A true or

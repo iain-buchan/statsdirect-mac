@@ -562,7 +562,10 @@ extension Viewer {
         let record = output["record"] as? String
         let entry = ReportEntry(id: resultID, title: record.flatMap(RunRecordR.title(of:)) ?? recordTitle(doc), operation: operation, body: body,
                                 record: record, recipe: output["recipe"] as? Bool ?? false, helpPath: methodHelpPath(doc))
-        if instant { previewResult(entry, in: doc) } else { appendOperationReport(entry, from: doc) }
+        if instant { previewResult(entry, in: doc) }
+        // Reliability audit D2 (Codex's retest of 690c4451): a result that could not be placed, as when the report is full, ends the run
+        // there. Start another run does not begin again with nothing delivered, and the source worksheet keeps its selection.
+        else if appendOperationReport(entry, from: doc) == nil { return }
         if doc.repeatAnalysis, !instant, doc.parentDocumentID == nil, !doc.analysisCancelled {
             // Start a fresh acquisition after the report/write-back has finished.
             // Clearing selection prevents automatic input from replaying forever.

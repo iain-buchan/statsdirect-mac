@@ -1353,6 +1353,45 @@ extension AnalysisWorkflowTests {
             }
             print("PASS: Apply Function keeps a run's results with the sheet it read when Start another run refreshes the form (audit A1, \(run))")
         }
+        // Reliability audit D2, Codex's retest of 690c4451: a result that a full report refuses ends the run there. Start another run does
+        // not begin again, and the source worksheet keeps its selection; with room, the result goes in and the next run begins as before.
+        do {
+            let source = viewer.newDocument(kind: "grid", title: "Full report source", url: viewer.root.appendingPathComponent("Grid/index.html"))
+            defer { viewer.remove(source) }
+            try await wait { try await yes(source, "!!window.statsDirectGrid") }
+            _ = try await source.web.callAsyncJavaScript("""
+            await statsDirectGrid.loadWorkbook({name:'Full report source',sheets:[{name:'Data',rows:4,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Weight',kind:'text'},{col:0,row:1,text:'2',kind:'number'},{col:0,row:2,text:'5',kind:'number'},{col:0,row:3,text:'3',kind:'number'}]}]});
+            return true;
+            """, arguments: [:], in: nil, contentWorld: .page)
+            try await wait { try await yes(source, "statsDirectGrid.analysisSource().sheetName==='Data'") }
+            viewer.tabs.selectTabViewItem(source.item)
+            _ = try await js(source, "(()=>{statsDirectGrid.selectCells({x:0,y:1,width:1,height:3,stack:[]});window.__cleared=0;const clear=statsDirectGrid.clearSelection;statsDirectGrid.clearSelection=function(){window.__cleared++;return clear.apply(this,arguments)};return true})()")
+            viewer.openAnalysisOperation("ApplyFunction", label: "Apply Function", sourceID: source.id)
+            guard let form = viewer.active, form.kind == "operation" else { try check(false, "Apply Function opens for the full-report check"); return }
+            defer { form.repeatAnalysis = false; viewer.remove(form) }
+            try await wait { try await yes(form, "!!document.querySelector('select[name=output-placement]')") }
+            let kept = report.reportEntries ?? []
+            defer { report.reportEntries = kept; viewer.renderReport(report) }
+            func filler(_ count: Int) -> [ReportEntry] {
+                (0..<count).map { ReportEntry(id: "d2-repeat-filler-\($0)", title: "Filler", operation: "", body: "<p>Filler</p>", record: nil) }
+            }
+            report.reportEntries = kept + filler(10_000 - kept.count)
+            viewer.activeReportID = report.id
+            form.repeatAnalysis = true
+            viewer.finishOperationReport(form, ["html": "<p>Refused result</p>"], frames: [], note: nil)
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            let clearedAfterRefusal = try await js(source, "window.__cleared") as? Int ?? -1
+            try check(report.reportEntries?.count == 10_000 && !(report.reportEntries ?? []).contains { $0.body.contains("Refused result") } && clearedAfterRefusal == 0
+                      && form.repeatAnalysis && viewer.active === form,
+                      "A result a full report refuses ends the run, with no further run and the source's selection kept: \(report.reportEntries?.count ?? 0) sections, selection cleared \(clearedAfterRefusal) times")
+            report.reportEntries = kept + filler(9_999 - kept.count)
+            viewer.finishOperationReport(form, ["html": "<p>Accepted result</p>"], frames: [], note: nil)
+            try await wait { (try? await js(source, "window.__cleared") as? Int) == 1 && viewer.active === form }
+            form.repeatAnalysis = false
+            try check(report.reportEntries?.count == 10_000 && report.reportEntries?.last?.body.contains("Accepted result") == true,
+                      "With room for one more, the result goes in and Start another run begins the next run")
+            print("PASS: reliability audit D2 (Codex's retest of 690c4451): a result a full report refuses ends the run there, with no further run and the source worksheet's selection kept; with room, the result goes in and Start another run begins the next run")
+        }
         try check(try Data(contentsOf: workbook) == saved, "Apply Function did not alter the saved XLSX before Save")
     }
 }

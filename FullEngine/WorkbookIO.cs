@@ -341,7 +341,7 @@ public static partial class WorkbookIO {
                 }
                 File.SetUnixFileMode(staged, mode);
                 if (early != IntPtr.Zero && acl_set_file(staged, ExtendedAcl, early) != 0) throw AccessNotKept(destination);
-                if ((replacing ? rename(staged, destination) : renamex_np(staged, destination, RenameExclusive)) != 0) throw NotAllowed(destination);
+                if ((replacing ? rename(staged, destination) : MoveToFreeName(staged, destination)) != 0) throw NotAllowed(destination);
             } catch { ClearAccessList(staged); throw; }
             if (acl != IntPtr.Zero && acl_set_file(destination, ExtendedAcl, acl) != 0) {
                 // Only a new workbook, which StatsDirect has just made, can be taken back.
@@ -356,6 +356,17 @@ public static partial class WorkbookIO {
     const int ExtendedAcl = 0x100, NoEntry = 2, OperationNotSupported = 45, ExtendedDeny = 2;
     const int InheritedEntry = 1 << 4, FileInherit = 1 << 5, DirectoryInherit = 1 << 6, LimitInherit = 1 << 7, OnlyInherit = 1 << 8;
     const uint RenameExclusive = 0x4;
+    const int InvalidArgument = 22;
+    // Moves `staged` to `destination` only while no file has that name. A drive without an exclusive move, such as the exFAT or FAT
+    // drive of a USB stick or memory card, reports that it is not supported (pull request 77's review): there the name is checked to
+    // be free just before an ordinary move, as Sources/FileReplacement.swift does.
+    static int MoveToFreeName(string staged, string destination) {
+        if (renamex_np(staged, destination, RenameExclusive) == 0) return 0;
+        int error = Marshal.GetLastPInvokeError();
+        if (error != OperationNotSupported && error != InvalidArgument) return -1;
+        if (lstat(destination, new byte[256]) == 0 || Marshal.GetLastPInvokeError() != NoEntry) return -1;
+        return rename(staged, destination);
+    }
     // The extended access-control list of `path`, or zero when it has none; the caller frees it.
     static IntPtr AccessListOf(string path, string destination) {
         var acl = acl_get_file(path, ExtendedAcl);
@@ -429,6 +440,8 @@ public static partial class WorkbookIO {
     static extern IntPtr acl_get_file([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int type);
     [DllImport("libSystem.B.dylib", SetLastError = true)]
     static extern int stat([MarshalAs(UnmanagedType.LPUTF8Str)] string path, byte[] buffer);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int lstat([MarshalAs(UnmanagedType.LPUTF8Str)] string path, byte[] buffer);
     [DllImport("libSystem.B.dylib", SetLastError = true)]
     static extern int chown([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint owner, uint group);
     [DllImport("libSystem.B.dylib", SetLastError = true)]

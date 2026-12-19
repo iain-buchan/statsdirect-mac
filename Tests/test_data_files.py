@@ -201,6 +201,22 @@ stopifnot(identical(levels(replaced$levels_na$o),c("mild",NA,"severe")),identica
  finally:
   os.umask(old);subprocess.run(['chmod','-R','-N',str(d)],check=False)   # so that the folder can be removed
  print('PASS: reliability audit R5: R data and CSV saves keep explicit and inherited read denials, add no grant to a file without a list, give a new file what its folder passes on, keep the group, and replace nothing (leaving no staged copy) when the group or a deletion denial cannot be honoured or the folder refuses new files')
+ # A USB stick or memory card (exFAT or FAT) has no exclusive move: a new R data or CSV file is still saved there, and an existing
+ # one replaced (pull request 77's review: the R5 replacement refused both there, as the move it used is not supported).
+ for fs in ('ExFAT','MS-DOS'):
+  image,mount=d/f'stick-{fs}.dmg',d/f'stick-{fs}';mount.mkdir()
+  run('hdiutil','create','-quiet','-size','20m','-fs',fs,'-volname','SDSTICK','-o',image)
+  run('hdiutil','attach','-quiet','-nobrowse','-mountpoint',mount,image)
+  try:
+   for marker,other in (('first','second'),('second','first')):
+    (d/'stick.csv.txt').write_text(f'a,b\n{marker},x\n')
+    run(driver,'write-csv',d/'stick.csv.txt',mount/'stick.csv')
+    text=(mount/'stick.csv').read_text();assert marker in text and other not in text,(fs,marker,text)
+    run(driver,'write-r',d/'one.sdcol',d/'one.json',mount/'stick.rds','rds',script)
+    assert (mount/'stick.rds').stat().st_size>0 and not [p.name for p in mount.iterdir() if p.name.startswith('.statsdirect-')],(fs,sorted(p.name for p in mount.iterdir()))
+  finally:
+   if run('hdiutil','detach','-quiet',mount,ok=False).returncode: run('hdiutil','detach','-force','-quiet',mount,ok=False)
+ print('PASS: pull request 77 review: R data and CSV files are saved to an exFAT or FAT drive (a USB stick or memory card), as new files and over existing ones; no staging folder is left')
  # Numbers formatted natively for R match what the grid shows (JavaScript's String(number)).
  samples=['0','1','-1','100','0.1','0.5','1.5','123456.5','1e21','1e+21','1e-7','1e-6','0.000001','123456789012345680000','1234567890123456789012','5e-324','1.7976931348623157e308','-0.0','2.5e-5','1e16','12345678.9','0.30000000000000004','-1.25e-8','1e100','1.0000000000000002']
  (d/'numbers.txt').write_text('\n'.join(samples))

@@ -280,6 +280,24 @@ try:
         finally:
             subprocess.run(['chmod', '-R', '-N', str(folder)], check=False)   # so that the folder can be removed
         print('PASS: reliability audit R5: new, small-patch and streaming workbook saves, and Excel 97-2003 exports of new data or an opened workbook, keep explicit and inherited read denials, add no grant to a file without a list, give a new workbook what its folder passes on, keep the group, and replace nothing (leaving no staged copy) when the group or a deletion denial cannot be honoured or the folder refuses new files')
+        # A USB stick or memory card (exFAT or FAT) has no exclusive move: a new workbook is still saved there, and an existing one
+        # replaced (pull request 77's review: the R5 install refused both there, as the move it used is not supported).
+        for fs in ('ExFAT', 'MS-DOS'):
+            image, mount = folder/f'stick-{fs}.dmg', folder/f'stick-{fs}'
+            mount.mkdir()
+            subprocess.run(['hdiutil', 'create', '-quiet', '-size', '20m', '-fs', fs, '-volname', 'SDSTICK', '-o', str(image)], check=True)
+            subprocess.run(['hdiutil', 'attach', '-quiet', '-nobrowse', '-mountpoint', str(mount), str(image)], check=True)
+            try:
+                target = mount/'stick.xlsx'
+                for value in ('1', '2'):
+                    result = request(action='save', path=str(target), sheets=[{'name': 'Data', 'cells': [{'col': 0, 'row': 0, 'text': value, 'kind': 'number'}]}])
+                    assert result.get('ok'), (fs, value, result)
+                    saved = openpyxl.load_workbook(target).active['A1'].value
+                    assert saved is not None and float(saved) == float(value), (fs, value, saved)
+                    assert not [p.name for p in mount.iterdir() if p.name.startswith('.statsdirect-')], (fs, sorted(p.name for p in mount.iterdir()))
+            finally:
+                if subprocess.run(['hdiutil', 'detach', '-quiet', str(mount)]).returncode: subprocess.run(['hdiutil', 'detach', '-force', '-quiet', str(mount)])
+        print('PASS: pull request 77 review: a new workbook is saved to an exFAT or FAT drive (a USB stick or memory card), and saved over there; no staging folder is left')
         # 7. A workbook whose later sheet part is missing leaves no snapshot files behind.
         broken = folder/'broken.xlsx'; book = grid(broken, [[1]]); book.create_sheet('Second'); book.save(broken)
         with zipfile.ZipFile(broken) as src, zipfile.ZipFile(folder/'broken2.xlsx', 'w') as dst:

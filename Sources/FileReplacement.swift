@@ -7,7 +7,9 @@ import Foundation
 /// written, and the move into place is atomic. Before the move the new file is given the access the old one had: the more
 /// restrictive of the written mode and the old one, the old file's access-control list (the entries it inherited included,
 /// still marked inherited), and its group when that group's mode bits grant anything. A new file is given what a file created
-/// in its folder inherits, worked out from the folder's own list, and the move never replaces a file that appeared meanwhile.
+/// in its folder inherits, worked out from the folder's own list, and the move never replaces a file that appeared meanwhile
+/// (on a drive without an exclusive move, such as the exFAT or FAT drive of a USB stick or memory card, the name is checked to be
+/// free just before an ordinary move).
 /// Nothing is created at the destination before the move. When the access cannot be given, or the move is not allowed (a
 /// file whose list denies deleting it cannot be replaced), nothing is replaced: the old file keeps its bytes and its access,
 /// the staged copy is deleted after the list it was given is removed, and the error says so. The engine's workbook writer
@@ -74,8 +76,7 @@ enum FileReplacement {
             if replacing && old.st_gid != written.st_gid && chown(staged.path, uid_t.max, old.st_gid) != 0 && mode & 0o070 != 0 { throw refusal(destination) }
             guard chmod(staged.path, mode) == 0 else { throw posix() }
             if let early, acl_set_file(staged.path, ACL_TYPE_EXTENDED, early) != 0 { throw refusal(destination) }
-            let moved = replacing ? rename(staged.path, destination.path) : renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL))
-            guard moved == 0 else { throw notAllowed(destination) }
+            guard (replacing ? rename(staged.path, destination.path) : moveToFreeName(staged, destination)) == 0 else { throw notAllowed(destination) }
         } catch {
             // The staged copy is StatsDirect's own: any list it was given is removed so that it and its folder can be deleted.
             if let empty = emptyList() { acl_set_file(staged.path, ACL_TYPE_EXTENDED, empty); acl_free(UnsafeMutableRawPointer(empty)) }
@@ -87,6 +88,17 @@ enum FileReplacement {
             throw NSError(domain: "StatsDirect.FileReplacement", code: 2, userInfo: [NSLocalizedDescriptionKey:
                 "\(destination.lastPathComponent) was saved, but not every entry of its access settings could be restored. Check its access settings in the Finder's Get Info window."])
         }
+    }
+
+    /// Moves `staged` to `destination` only while no file has that name. A drive without an exclusive move, such as the exFAT or FAT
+    /// drive of a USB stick or memory card, reports that it is not supported (pull request 77's review): there the name is checked
+    /// to be free just before an ordinary move. FullEngine/WorkbookIO.cs, MoveToFreeName, does the same for workbooks.
+    private static func moveToFreeName(_ staged: URL, _ destination: URL) -> Int32 {
+        let moved = renamex_np(staged.path, destination.path, UInt32(RENAME_EXCL))
+        guard moved != 0, errno == ENOTSUP || errno == EINVAL else { return moved }
+        var existing = stat()
+        guard lstat(destination.path, &existing) != 0, errno == ENOENT else { errno = EEXIST; return -1 }
+        return rename(staged.path, destination.path)
     }
 
     /// Deleting the file and changing its list: the rights a deny entry must not take away until the file is in place.

@@ -113,6 +113,8 @@ final class Document {
     var reportSavedRevision = 0
     var reportDirty: Bool { reportRevision != reportSavedRevision }
     var reportSourceURL: URL?
+    /// The SHA-256 of the report's own file as this window last read or wrote it (reliability audit D1).
+    var reportFileDigest: Data?
     /// Original notebook metadata retained separately from the recovered run records.
     var notebookImportProvenance: String?
     /// The HTML file a report is saved to again by Save: the one it was saved as, else the one it was opened from.

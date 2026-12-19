@@ -279,11 +279,13 @@ enum RunRecordR {
         var html: String
         var record: String?
     }
+    /// The most results a StatsDirect report file holds and opens again: 10,000, as on Windows since 5.4.7 (reliability audit D2).
+    static let reportResultLimit = 10_000
     /// The results a saved report's block holds, with their records as the raw JSON text (validated), and how many records could
-    /// not be read; nil when the block is not a version 1 block of at most 1,000 entries.
+    /// not be read; nil when the block is not a version 1 block of at most `reportResultLimit` entries.
     static func savedEntries(block: String) -> (entries: [SavedEntry], unreadableRecords: Int)? {
         guard let object = try? JSONSerialization.jsonObject(with: Data(block.utf8)) as? [String: Any], integer(object["version"]) == 1,
-              let list = object["entries"] as? [Any], list.count <= 1000 else { return nil }
+              let list = object["entries"] as? [Any], list.count <= reportResultLimit else { return nil }
         let raw = recordTexts(inBlock: block) ?? []
         var entries: [SavedEntry] = []
         var unreadable = 0

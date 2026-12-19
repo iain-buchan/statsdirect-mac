@@ -278,7 +278,8 @@ import WebKit
         let ai = v.scriptAI
         ai.open(script)
         try await wait("Script AI did not open") { ai.visible && ai.view.window != nil && !v.chatGPTTutor.isCheckingAccount }
-        try await Task.sleep(nanoseconds: 1_500_000_000)   // the new script's editor takes the keyboard shortly after it opens
+        // The new script's editor takes the keyboard shortly after it opens: wait for that, not for a fixed time (reliability audit T2).
+        try await wait("the new script's editor did not take the keyboard") { v.window.firstResponder === script.rPane?.editor }
         func scriptReplies() async -> Int { (await transcript(ai.transcript.web)).components(separatedBy: "Reply from account a.").count - 1 }
         func askScript(_ question: String) async throws {
             let before = await scriptReplies()

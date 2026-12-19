@@ -2,6 +2,7 @@ import Cocoa
 import WebKit
 import UniformTypeIdentifiers
 import PDFKit
+import CryptoKit
 
 private struct ReportExportError: LocalizedError {
     let errorDescription: String?
@@ -67,7 +68,7 @@ extension Viewer {
     func saveReport(_ doc: Document, format: ReportFormat? = nil, completion: (() -> Void)? = nil) {
         guard !doc.fileBusy else { return }
         guard !doc.web.isLoading else { showError("Wait for the report to finish loading, then save it."); return }
-        if format == nil, let url=doc.reportFileURL { writeReport(doc,to:url,format:.html,completion:completion) }
+        if format == nil, let url=doc.reportFileURL { writeReport(doc,to:url,format:.html,ownFile:true,completion:completion) }
         else { saveReportAs(doc,format:format,completion:completion) }
     }
     /// Save As: the panel offers HTML, and Word and PDF copies; HTML becomes the report's own file, the others leave it where it was.
@@ -85,30 +86,82 @@ extension Viewer {
             self.writeReport(doc,to:url,format:picker.format,completion:completion)
         }
     }
-    func writeReport(_ doc: Document, to url: URL, format: ReportFormat, completion: (() -> Void)? = nil) {
-        let revision=doc.reportRevision
+    func writeReport(_ doc: Document, to url: URL, format: ReportFormat, ownFile: Bool = false, completion: (() -> Void)? = nil) {
+        // The report as Save was chosen: its revision and results (reliability audit D3).
+        let revision=doc.reportRevision, entries=doc.reportEntries ?? []
         doc.fileBusy=true; self.status.stringValue="Saving \(format.rawValue.uppercased()) report…"
         Task { @MainActor in
             defer { doc.fileBusy=false }
             do {
-                let data=try await self.reportExportData(doc,format:format)
-                try data.write(to:url,options:.atomic)
+                let data=try await self.reportExportData(doc,format:format,entries:entries)
+                // Reliability audit D1: Save replaces the report's own file only as this window last read or wrote it. When another
+                // window, another copy of StatsDirect or another program has saved over it since, Save As keeps both.
+                if ownFile {
+                    // The check and the replacement are one step for every copy of StatsDirect saving in that folder. Where the
+                    // folder cannot be locked, the file is not replaced (Codex's retest): the report keeps its changes for Save As.
+                    let state: ReportFileState
+                    do {
+                        state = try await FolderLock.holding(folderOf: url) { () throws -> ReportFileState in
+                            let state = self.reportFileState(doc, at: url)
+                            if state == .unchanged { try data.write(to: url, options: .atomic) }
+                            return state
+                        }
+                    } catch is FolderLock.Unavailable { state = .unlockable }
+                    guard state == .unchanged else {
+                        self.status.stringValue="Report not saved"; self.reportFileConflict(doc,at:url,state:state,completion:completion); return
+                    }
+                } else { try data.write(to:url,options:.atomic) }
                 if format == .html {
                     self.noteRecentDocument(url); self.noteDocumentSaved(doc,at:url)
-                    doc.reportSavedRevision=revision
+                    doc.reportSavedRevision=revision; doc.reportFileDigest=Self.reportDigest(data)
                 }
                 self.status.stringValue="Saved " + url.lastPathComponent
                 completion?()
             } catch { self.showError("The report could not be saved: " + error.localizedDescription) }
         }
     }
+    static func reportDigest(_ data: Data) -> Data { Data(SHA256.hash(data: data)) }
+    enum ReportFileState { case unchanged, changed, unreadable, unlockable }
+    /// Whether a report's own file still holds the version this window last read or wrote (reliability audit D1). A file that is
+    /// there but cannot be read cannot be shown to be unchanged; one deleted meanwhile is written again, as nothing is replaced.
+    func reportFileState(_ doc: Document, at url: URL) -> ReportFileState {
+        guard let known = doc.reportFileDigest else { return .unchanged }
+        do { return Self.reportDigest(try Data(contentsOf: url)) == known ? .unchanged : .changed }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return .unchanged }
+        catch { return .unreadable }
+    }
+    func reportFileConflict(_ doc: Document, at url: URL, state: ReportFileState = .changed, completion: (() -> Void)?) {
+        let alert = NSAlert()
+        if state == .unreadable {
+            alert.messageText = "\(url.lastPathComponent) could not be read to check that it is unchanged."
+            alert.informativeText = "Another window or program may have saved over it, and saving now would replace that version, so choose Save As… to keep this report."
+        } else if state == .unlockable {
+            alert.messageText = "StatsDirect cannot check that no other window is saving \(url.lastPathComponent) at the same time."
+            alert.informativeText = "Its folder does not allow the lock StatsDirect uses, so the file is unchanged. Choose Save As… to keep this report in another folder."
+        } else {
+            alert.messageText = "\(url.lastPathComponent) was changed by another window or program."
+            alert.informativeText = "It changed after this report was last opened or saved here. Saving now would replace that version, so choose Save As… to keep both."
+        }
+        alert.addButton(withTitle: "Save As…"); alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn, self.documents.contains(where: { $0 === doc }) { self.saveReportAs(doc, format: .html, completion: completion) }
+        }
+    }
     func reportExportData(_ doc: Document, format: ReportFormat) async throws -> Data {
+        try await reportExportData(doc, format: format, entries: doc.reportEntries ?? [])
+    }
+    /// The report in a format. An HTML file stores `entries`, the report's results as Save was chosen, with the page.
+    func reportExportData(_ doc: Document, format: ReportFormat, entries: [ReportEntry]) async throws -> Data {
         guard doc.kind=="report", !doc.web.isLoading else { throw ReportExportError("Wait for the report to finish loading, then try again.") }
+        // Reliability audit D2: a report file holds at most 10,000 results, the most StatsDirect opens again, here and on Windows.
+        if format == .html, entries.count > RunRecordR.reportResultLimit {
+            throw ReportExportError("A StatsDirect report file holds at most 10,000 results, and this report has \(entries.count). Remove some results to save it as HTML; PDF and Word copies have no such limit.")
+        }
         // An isolated JS world prevents imported HTML from replacing the export code or receiving native messages.
         guard let value=try await reportScript(doc,method:"capture",format:format == .docx ? "docx":"html") else { throw ReportExportError("The report returned no exportable content.") }
         switch format {
         case .html:
-            let data = Data(await reportMetadata(doc, in: value).utf8)
+            let data = Data(try await reportMetadata(doc, in: value, entries: entries).utf8)
             guard data.count <= 30_000_000 else { throw ReportExportError("The report and its saved analysis provenance exceed the 30 MB HTML import limit. Export a smaller report or a Jupyter notebook instead.") }
             return data
         case .docx:
@@ -121,12 +174,24 @@ extension Viewer {
     /// body's end, an inert JSON block with each result's id, title, operation, help, markup and the record of its run (the engine's
     /// text as it is), so a reopened report keeps its results apart and can continue them in R. A result's `html` is the markup of its
     /// block in the exported page, with the presentation resolved as the page shows it (what the Windows report takes from each
-    /// `.report-body`, and rebuilds the result from when it opens the file); the result's own markup stands in only when the export
-    /// has no block for it. `<` is escaped so nothing can end the block.
-    func reportMetadata(_ doc: Document, in html: String) async -> String {
-        let exported = await exportedBlocks(doc, in: html)
+    /// `.report-body`, and rebuilds the result from when it opens the file). `<` is escaped so nothing can end the block.
+    func reportMetadata(_ doc: Document, in html: String, entries frozen: [ReportEntry]? = nil) async throws -> String {
+        guard let blocks = await exportedBlocks(doc, in: html) else {
+            throw ReportExportError("The report's results could not be read from the page, so it was not saved. Save it again.")
+        }
+        let results = frozen ?? doc.reportEntries ?? []
+        // Reliability audit D3: the stored results are those of the page written. They are the report's as Save was chosen, and
+        // the page's result blocks must be theirs, in order; a report changed in between is not written (Windows checks the same).
+        // The one block left out is the blank text block the editor keeps for the caret in a report with no such result; once it
+        // holds anything (words the host has not yet been sent, say), it is a change like any other.
+        let caret = "result-text-" + doc.id, caretIsResult = results.contains { "result-" + $0.id == caret }
+        let pageIDs = blocks.filter { block in !(block.id == caret && block.blank && !caretIsResult) }.map(\.id)
+        guard pageIDs == results.map({ "result-" + $0.id }) else {
+            throw ReportExportError("The report changed while it was being saved, so it was not saved. Save it again.")
+        }
+        let exported = Dictionary(blocks.map { ($0.id, $0.html) }, uniquingKeysWith: { first, _ in first })
         var records: [String: String] = [:]
-        let entries = (doc.reportEntries ?? []).map { entry -> [String: Any] in
+        let entries = results.map { entry -> [String: Any] in
             var item: [String: Any] = ["id": entry.id, "title": entry.title, "operation": entry.operation, "helpContextId": 0, "html": exported["result-" + entry.id] ?? entry.editedBody ?? entry.body]
             if let helpPath = entry.helpPath { item["helpPath"] = helpPath }
             if let record = entry.record, (try? JSONSerialization.jsonObject(with: Data(record.utf8))) is [String: Any] {
@@ -139,9 +204,9 @@ extension Viewer {
         // run provenance survive save/open without a Foundation number rewrite.
         if let provenance = doc.notebookImportProvenance { metadata["notebookImportProvenance"] = provenance }
         guard let data = try? JSONSerialization.data(withJSONObject: metadata, options: [.withoutEscapingSlashes]) else { return html }
-        var block = String(decoding: data, as: UTF8.self)
-        for (token, record) in records { block = block.replacingOccurrences(of: "\"" + token + "\"", with: record) }
-        block = block.replacingOccurrences(of: "<", with: "\\u003c")
+        // Each token is replaced by its record in one pass over the block. Replacing them one at a time copied the whole block once
+        // for each record, so a report of thousands of results took minutes to save (reliability audit D2).
+        let block = recordsInserted(String(decoding: data, as: UTF8.self), records).replacingOccurrences(of: "<", with: "\\u003c")
         var page = html
         if let head = page.range(of: "<head[^>]*>", options: .regularExpression) { page.insert(contentsOf: "<meta name=\"statsdirect-report-format\" content=\"1\">", at: head.upperBound) }
         let script = "<script type=\"application/json\" id=\"statsdirect-report-data\">" + block + "</script>"
@@ -149,15 +214,34 @@ extension Viewer {
         return page
     }
     /// The inner markup of each result's block (`article.report-entry`) in an exported page, by the block's id, parsed by the report's
-    /// own web view in the isolated world the export runs in; empty when it cannot be parsed.
-    func exportedBlocks(_ doc: Document, in html: String) async -> [String: String] {
+    /// own web view in the isolated world the export runs in, in page order; nil when it cannot be parsed.
+    /// The result blocks of a captured page, in order; `blank` marks one with no words and nothing else to show.
+    func exportedBlocks(_ doc: Document, in html: String) async -> [(id: String, html: String, blank: Bool)]? {
         await withCheckedContinuation { continuation in
-            doc.web.callAsyncJavaScript("return Object.fromEntries([...new DOMParser().parseFromString(html,'text/html').querySelectorAll('article.report-entry[id]')].map(a=>[a.id,a.innerHTML]))",
+            doc.web.callAsyncJavaScript("return [...new DOMParser().parseFromString(html,'text/html').querySelectorAll('article.report-entry[id]')].map(a=>[a.id,a.innerHTML,a.textContent.trim()===''&&!a.querySelector('img,svg,canvas,picture,video,audio,object,embed,iframe,table,hr,math,input,textarea,select')?'blank':''])",
                                         arguments: ["html": html], in: nil, in: .defaultClient) { result in
-                continuation.resume(returning: ((try? result.get()) as? [String: String]) ?? [:])
+                guard let rows = (try? result.get()) as? [[String]], rows.allSatisfy({ $0.count == 3 }) else { continuation.resume(returning: nil); return }
+                continuation.resume(returning: rows.map { (id: $0[0], html: $0[1], blank: $0[2] == "blank") })
             }
         }
     }
+}
+
+/// A results block with each quoted record token (`"statsdirect-record-…"`) replaced by the record's own text, in one pass. A token
+/// that is not one of `records` (text in a result that only looks like one) is left as it is.
+func recordsInserted(_ block: String, _ records: [String: String]) -> String {
+    guard !records.isEmpty else { return block }
+    let bytes = Array(block.utf8), marker = Array("\"statsdirect-record-".utf8)
+    var out: [UInt8] = []; out.reserveCapacity(bytes.count + records.values.reduce(0) { $0 + $1.utf8.count })
+    var i = 0
+    while i < bytes.count {
+        if bytes[i] == 0x22, i + marker.count <= bytes.count, bytes[i..<(i + marker.count)].elementsEqual(marker),
+           let close = bytes[(i + marker.count)...].firstIndex(of: 0x22),
+           let record = records[String(decoding: bytes[(i + 1)..<close], as: UTF8.self)] {
+            out.append(contentsOf: record.utf8); i = close + 1
+        } else { out.append(bytes[i]); i += 1 }
+    }
+    return String(decoding: out, as: UTF8.self)
 }
 
 /// WebKit's print pipeline paginates tables and retains vector charts. createPDF alone produces a single tall page.
@@ -212,5 +296,45 @@ extension Viewer {
         timeout?.cancel();web?.stopLoading();web?.navigationDelegate=nil
         try? FileManager.default.removeItem(at:folder)
         pending.resume(with:result);keepAlive=nil
+    }
+}
+
+/// An advisory lock on a folder, which every copy of StatsDirect takes before it checks a file there and replaces it: a report saved
+/// over its own file (reliability audit D1) and the Learning record (D4). The folder, unlike the file, is the same before and after
+/// the replacement. It is opened for search alone, so a folder that may be written but not listed is locked too. A folder that cannot
+/// be locked is not written without the lock: Unavailable is thrown instead (Codex's retest).
+enum FolderLock {
+    struct Unavailable: LocalizedError {
+        var errorDescription: String? { "StatsDirect could not lock the folder it saves in, so nothing there was replaced." }
+    }
+    /// Tests make every folder unlockable, as on a volume without such locks.
+    static var unavailableForTesting = false
+    private static func openFolder(_ folder: URL) throws -> Int32 {
+        let descriptor = unavailableForTesting ? -1 : open(folder.path, O_SEARCH | O_CLOEXEC)
+        guard descriptor >= 0 else { throw Unavailable() }
+        return descriptor
+    }
+    @MainActor static func holding<T>(folderOf url: URL, timeout: TimeInterval = 20, _ body: () throws -> T) async throws -> T {
+        let folder = try openFolder(url.deletingLastPathComponent())
+        defer { close(folder) }
+        let deadline = Date().addingTimeInterval(timeout)
+        while flock(folder, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR else { throw Unavailable() }
+            guard Date() < deadline else { throw ReportExportError("Another copy of StatsDirect is saving a report in this folder. Save again in a moment.") }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return try body()
+    }
+    /// The same lock for a small file written at once, waiting up to `timeout` for another copy of StatsDirect to finish.
+    static func holdingNow<T>(_ folder: URL, timeout: TimeInterval = 5, _ body: () throws -> T) throws -> T {
+        let locked = try openFolder(folder)
+        defer { close(locked) }
+        let deadline = Date().addingTimeInterval(timeout)
+        while flock(locked, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR else { throw Unavailable() }
+            guard Date() < deadline else { throw ReportExportError("Another copy of StatsDirect is saving in the same folder. Try again in a moment.") }
+            usleep(20_000)
+        }
+        return try body()
     }
 }

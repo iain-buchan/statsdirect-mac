@@ -17,6 +17,16 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKER = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / '.build/interactive-r-console-worker').resolve()
 R_BIN = os.environ.get('R_BIN') or shutil.which('R') or '/Library/Frameworks/R.framework/Resources/bin/R'
 R_HOME = subprocess.check_output([R_BIN, 'RHOME'], text=True).strip()
+# Reliability audit T1: the worker's R keeps to the tests' own R folder and package library (Tests/r_runtime.py, as
+# Scripts/test-r-folders.sh), never StatsDirect's own folder in this account, however this is run: on its own, from
+# Tests/test_worker_signing.py, or from a CI step whose earlier preparation set that folder only for its own children.
+sys.path.insert(0, str(ROOT / 'Tests'))
+from r_runtime import outside_account_r_folder, own_r_library, test_r_folder, test_r_library
+os.environ['STATSDIRECT_R_FOLDER'] = str(test_r_folder())
+test_r_library()
+for name in ('STATSDIRECT_CONSOLE_R_LIBRARY', 'STATSDIRECT_R_LIBRARY'):
+    if os.environ.get(name): own_r_library(os.environ[name])
+if os.environ.get('STATSDIRECT_R_WORKING_FOLDER'): outside_account_r_folder(os.environ['STATSDIRECT_R_WORKING_FOLDER'])
 
 
 class Worker:

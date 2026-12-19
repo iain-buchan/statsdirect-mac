@@ -19,6 +19,21 @@ with tempfile.TemporaryDirectory(prefix='statsdirect-data-tests-') as folder:
   with (d/'saved.csv').open(encoding='utf-8-sig',newline='') as f:actual=list(csv.reader(f))
   assert actual==list(csv.reader(io.StringIO(source,newline=''))),(name,actual)
  print('PASS: CSV native read/grid/write for UTF-8, BOM, both UTF-16 byte orders and Windows-1252')
+ # Reliability audit A9 (19 Dec 2026): a CSV or TSV save that StatsDirect could not open again (over 50 MiB with the UTF-8
+ # byte-order mark) is refused and leaves the destination as it was; a save of exactly 50 MiB is written and reopens.
+ limit=50*1024*1024
+ (d/'edge.txt').write_text('x'*(limit-3),encoding='utf-8')
+ run(driver,'write-csv',d/'edge.txt',d/'edge.csv')
+ assert (d/'edge.csv').stat().st_size==limit
+ run(driver,'read-csv',d/'edge.csv',d/'edge-back.txt')
+ assert (d/'edge-back.txt').read_text(encoding='utf-8-sig')=='x'*(limit-3)
+ (d/'over.txt').write_text('x'*(limit-2),encoding='utf-8')
+ (d/'kept.csv').write_bytes(b'previous')
+ p=run(driver,'write-csv',d/'over.txt',d/'kept.csv',ok=False)
+ assert p.returncode!=0 and 'would be larger than 50 MB, the most StatsDirect can open again' in p.stderr,(p.returncode,p.stderr)
+ assert (d/'kept.csv').read_bytes()==b'previous'
+ for name in ['edge.txt','edge.csv','edge-back.txt','over.txt']: (d/name).unlink()
+ print('PASS: a CSV save over the 50 MB read limit is refused and leaves the file as it was; one at the limit saves and reopens')
  fixture=d/'fixture.R'
  fixture.write_text('''
 args <- commandArgs(TRUE);setwd(args[1])

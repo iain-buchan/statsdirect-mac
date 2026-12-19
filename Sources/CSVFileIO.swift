@@ -18,7 +18,13 @@ enum CSVFileIO {
     }
     static func write(_ text: String, to url: URL) throws {
         // Excel uses the BOM to recognise UTF-8 names and non-English labels.
-        try (Data([0xEF, 0xBB, 0xBF]) + Data(text.utf8)).write(to: url, options: .atomic)
+        let data = Data([0xEF, 0xBB, 0xBF]) + Data(text.utf8)
+        // A file StatsDirect could not open again is not written: every row of a CSV file holds a field for every column, so
+        // a wide, sparse worksheet can grow far beyond its own size. The document stays unsaved.
+        guard data.count <= maximumBytes else {
+            throw error("Saved as CSV or TSV, this worksheet would be larger than 50 MB, the most StatsDirect can open again. Save it as an Excel workbook instead.")
+        }
+        try data.write(to: url, options: .atomic)
     }
     private static func error(_ message: String) -> NSError {
         NSError(domain: "StatsDirect.CSV", code: 1, userInfo: [NSLocalizedDescriptionKey: message])

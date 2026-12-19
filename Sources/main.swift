@@ -89,6 +89,10 @@ final class Document {
     var operationReportDestination: WorksheetAIReportDestination?
     var operationSourceSnapshot: [String: Any]?
     var operationInputRange: [String: Any]?
+    // The worksheet revision of the run's first column read (Grid/analysis-source.mjs readRevision) with the sheet it read and,
+    // as "document", the grid document it read: results are written into that sheet, and its original columns copied beside
+    // them, only while it is unchanged, whichever worksheet the form shows by then.
+    var operationInputRevision: [String: Any]?
     var operationHasSliceInput = false
     var operationSliceOutput: (documentID: String, target: [String: Any])?
     var includeSourceColumns = true

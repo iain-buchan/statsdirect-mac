@@ -189,7 +189,7 @@ extension Viewer: WKScriptMessageHandler {
             doc.web.evaluateJavaScript("window.statsDirectGrid.csvSnapshot(\(self.jsString(url.pathExtension.lowercased() == "tsv" ? "\t" : ",")))") { value, error in
                 guard !self.discardUnavailableWorksheetSave(doc) else { return }
                 guard error == nil, let snapshot = value as? [String: Any], let csv = snapshot["text"] as? String else {
-                    doc.fileBusy = false; self.showError("The grid could not be saved as CSV. " + (error?.localizedDescription ?? "The worksheet is still loading."), worksheetReadFor: doc); return
+                    doc.fileBusy = false; self.showError("The grid could not be saved as CSV. " + (error.map(self.javaScriptMessage) ?? "The worksheet is still loading."), worksheetReadFor: doc); return
                 }
                 let completeDocument = snapshot["canSaveDocument"] as? Bool == true && doc.workbookID == nil
                 DispatchQueue.global(qos: .userInitiated).async {

@@ -124,9 +124,11 @@ test('analysis forms receive metadata and read columns on demand', () => {
   assert.match(analysisMetadata(book, 0, {columns: [], range: {x: 0, y: 1, width: 2, height: 2}}).screenError, /Excel errors/);
   const flawed = columnValues(book, 0, {columns: [0], first: 2, last: 3});
   assert.deepEqual([flawed.errors, flawed.columns[0].kinds], [1, ['error', 'number']]);
-  // Derived worksheets copy the source columns through a snapshot, titles first when there is no header row.
-  const records = snapshotColumns(book, 0, {columns: [0, 1], rowOffset: 1, header: true});
-  assert.deepEqual(records.map(c => [c.col, Array.from(c.rows), [...c.texts]]), [[0, [0, 1, 2, 3], [[0, 'Before'], [1, 'Before'], [2, '#VALUE!']]], [1, [0, 1, 2, 3], [[0, 'After'], [1, 'After']]]]);
+  // Derived worksheets copy the source columns through a snapshot, titles first when there is no header row. Column B holds
+  // B5, a formula without a saved result, which the copy refuses rather than turning into an empty cell (audit A2).
+  assert.throws(() => snapshotColumns(book, 0, {columns: [0, 1], rowOffset: 1, header: true}), /^Error: Cell B5 holds a formula result that may be out of date or was never saved\./);
+  const records = snapshotColumns(book, 0, {columns: [0], rowOffset: 1, header: true});
+  assert.deepEqual(records.map(c => [c.col, Array.from(c.rows), [...c.texts]]), [[0, [0, 1, 2, 3], [[0, 'Before'], [1, 'Before'], [2, '#VALUE!']]]]);
   assert.equal(records[0].nums[3], 15);
 });
 

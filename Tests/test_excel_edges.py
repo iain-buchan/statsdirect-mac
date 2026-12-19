@@ -2,7 +2,7 @@
 
 Run with Python + openpyxl: python3 Tests/test_excel_edges.py <workbook-driver> <node>
 """
-import datetime, json, os, re, struct, subprocess, sys, tempfile, zipfile
+import datetime, getpass, json, os, re, struct, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 import openpyxl
 from openpyxl.utils.datetime import CALENDAR_MAC_1904
@@ -131,6 +131,155 @@ try:
         back = request(action='open', path=str(encoded)); assert cells(back)[(0, 0)]['text'] == 'line\rbreak'
         assert request(action='close', id=back['id'])['ok']
         print('PASS: control characters, literal escapes and duplicate sheet names survive a new-workbook save')
+        # Reliability audit A7 (19 Dec 2026): text that looks like an Excel escape reads back as written, alone and beside a real
+        # control character, overlapping ones too, in a new workbook and in both patched saves. A6: a long whole number the grid
+        # keeps as text keeps its digits; one a double holds exactly stays a number.
+        LITERALS = ['case_x0041_1', 'caseA1', 'line_x000D_break', '_x005F_x0041_', '_x0041__x0042_', 'a\x01_x0041_', '_x00e9_',
+                    '_x0041\x01', '_x0041\r', 'a\rb', 'a\r\nb', 'a\nb', '\r\n', 'a_x000D_\r']
+        LONG = [('9007199254740992', 'number'), ('9007199254740993', 'text'), ('12345678901234567890', 'text'), ('1000000000000000128', 'text'),
+                ('1000000000000000100', 'text'), ('+9007199254740992', 'text'), ('1000000000000000000000', 'text')]
+        def literal_cells():
+            return ([{'col': 0, 'row': r + 1, 'text': t, 'kind': 'text'} for r, t in enumerate(LITERALS)] +
+                    [{'col': 1, 'row': r + 1, 'text': t, 'kind': k} for r, (t, k) in enumerate(LONG)])
+        def check_literals(path, label):
+            back = request(action='open', path=str(path)); got = cells(back)
+            for r, t in enumerate(LITERALS): assert got[(0, r + 1)]['text'] == t, (label, t, got[(0, r + 1)])
+            for r, (t, k) in enumerate(LONG): assert (got[(1, r + 1)]['text'], got[(1, r + 1)]['kind']) == (t, k), (label, t, got[(1, r + 1)])
+            assert request(action='close', id=back['id'])['ok']
+        fresh = folder/'literals-new.xlsx'
+        result = request(action='save', path=str(fresh), sheets=[{'name': 'Data', 'cells': literal_cells()}]); assert result.get('ok'), result
+        assert openpyxl.load_workbook(fresh)['Data']['A2'].value == 'case_x005F_x0041_1'
+        check_literals(fresh, 'new workbook')
+        base = folder/'literals-base.xlsx'; grid(base, [['x', 'y']])
+        for stream in (False, True):
+            opened = request(action='open', path=str(base))
+            out = folder/f'literals-patched-{stream}.xlsx'
+            result = request(action='save', id=opened['id'], path=str(out), stream=stream, sheets=[{'name': 'Data', 'cells': [{'col': 0, 'row': 0, 'text': 'x', 'kind': 'text'}, {'col': 1, 'row': 0, 'text': 'y', 'kind': 'text'}] + literal_cells()}])
+            assert result.get('ok'), (stream, result)
+            assert request(action='close', id=opened['id'])['ok']
+            check_literals(out, f'patched, stream={stream}')
+        # Codex's retest: a normal Save of a workbook with a formula streams, and a label it does not edit keeps its carriage
+        # return (inline <t>a&#xD;b</t>), distinct from one with a line feed; so does one moved by a column inserted at A.
+        crbook = folder/'cr-formula.xlsx'; book = openpyxl.Workbook(); ws = book.active; ws.title = 'Data'
+        ws['A1'] = 'placeholder'; ws['A2'] = 'a\nb'; ws['D1'] = '=1+1'; book.save(crbook)
+        def inline_cr(xml):
+            xml = re.sub(r'<c r="A1"[^>]*>.*?</c>', '<c r="A1" t="inlineStr"><is><t>a&#xD;b</t></is></c>', xml, count=1)
+            return re.sub(r'<c r="D1"[^>]*>.*?</c>', '<c r="D1"><f>1+1</f><v>2</v></c>', xml, count=1)
+        crsource = folder/'cr-source.xlsx'; rewrite(crbook, crsource, 'xl/worksheets/sheet1.xml', inline_cr)
+        back = request(action='open', path=str(crsource)); got = cells(back)
+        assert (got[(0, 0)]['text'], got[(0, 1)]['text']) == ('a\rb', 'a\nb'), (got.get((0, 0)), got.get((0, 1)))
+        assert request(action='close', id=back['id'])['ok']
+        for label, extra, moved in (('normal save', {}, 0), ('column inserted at A', {'inserts': [{'name': 'Data', 'inserts': [{'col': 0, 'count': 1}]}]}, 1)):
+            opened = request(action='open', path=str(crsource)); out = folder/f'cr-saved-{moved}.xlsx'
+            result = request(action='save', id=opened['id'], path=str(out), sheets=[{'name': 'Data', 'cells': [{'col': 5, 'row': 2, 'text': 'edited', 'kind': 'text'}]}], **extra)
+            assert result.get('ok') and result['recalculated'] is False, (label, result)
+            assert request(action='close', id=opened['id'])['ok']
+            back = request(action='open', path=str(out)); got = cells(back)
+            assert (got[(moved, 0)]['text'], got[(moved, 1)]['text'], got[(5, 2)]['text']) == ('a\rb', 'a\nb', 'edited'), (label, got.get((moved, 0)), got.get((moved, 1)))
+            assert request(action='close', id=back['id'])['ok']
+        print('PASS: reliability audit A7: text that looks like an Excel escape reads back as written in new and both patched saves, alone, beside a control character, before an escaped character and overlapping; carriage returns and CRLF stay distinct from line feeds, also in a label a formula workbook\'s save does not edit and in one a column insert moves; long whole numbers kept as text keep their digits')
+        # Reliability audit R5 (19 Dec 2026): a saved workbook keeps the old file's access, as a new workbook and in both patched
+        # saves. An explicit and an inherited read denial stay; a file without an access-control list gains no grant its folder
+        # passes on; a new workbook gets exactly what a file made in its folder inherits; the group is kept. When the group cannot
+        # be kept, or the old file's list denies deleting it, nothing is replaced; a new workbook in a folder that does not allow
+        # adding files leaves nothing; no staged copy is left behind in any case.
+        def acl(path):
+            return [line.split(':', 1)[1].strip() for line in subprocess.check_output(['ls', '-led', str(path)], text=True).splitlines()[1:]]
+        def add_acl(path, entry): subprocess.run(['chmod', '+a', entry, str(path)], check=True)
+        DENY, INHERITED_DENY = 'user:nobody deny read', 'user:nobody inherited deny read'
+        aclbase = folder/'acl-base.xlsx'; grid(aclbase, [['x', 'y'], [1, 2]])
+        def saver(kind):
+            def save(target):
+                edit = [{'name': 'Data', 'cells': [{'col': 0, 'row': 2, 'text': '3', 'kind': 'number'}]}]
+                if kind == 'new': return request(action='save', path=str(target), sheets=edit)
+                if kind == 'legacy': return request(action='exportXls', path=str(target), sheets=edit)
+                opened = request(action='open', path=str(aclbase))
+                try:
+                    if kind == 'legacy-opened': return request(action='exportXls', id=opened['id'], path=str(target), sheets=edit)
+                    return request(action='save', id=opened['id'], path=str(target), stream=(kind == 'streaming'), sheets=edit)
+                finally: assert request(action='close', id=opened['id'])['ok']
+            return save
+        acl_folders = {name: folder/f'acl-{name}' for name in ('shielded', 'granting', 'mixed', 'undeletable', 'closed')}
+        for path in acl_folders.values(): path.mkdir()
+        add_acl(acl_folders['shielded'], 'user:nobody deny read,file_inherit')
+        add_acl(acl_folders['granting'], 'group:everyone allow read,file_inherit')
+        for entry in ('user:nobody deny read,file_inherit', 'group:everyone deny delete,file_inherit,directory_inherit', 'user:daemon allow read,directory_inherit',
+                      'user:_www deny write,file_inherit,only_inherit', 'user:_www allow read,file_inherit,limit_inherit'):
+            add_acl(acl_folders['mixed'], entry)
+        (acl_folders['mixed']/'direct').write_bytes(b''); kernel = acl(acl_folders['mixed']/'direct'); assert len(kernel) == 4, kernel
+        add_acl(acl_folders['undeletable'], 'group:everyone deny delete,file_inherit')
+        add_acl(acl_folders['closed'], 'group:everyone deny delete,file_inherit'); add_acl(acl_folders['closed'], f'user:{getpass.getuser()} deny add_file')
+        # The Excel 97-2003 export, of new data or of an opened workbook, keeps them in the same way (Codex, 12:18 UTC).
+        KINDS = ('new', 'small', 'streaming', 'legacy', 'legacy-opened')
+        def magic(kind): return b'\xd0\xcf\x11\xe0' if kind.startswith('legacy') else b'PK'
+        try:
+            for kind in KINDS:
+                save = saver(kind)
+                explicit = folder/f'acl-explicit-{kind}.xlsx'; explicit.write_bytes(b'previous'); os.chmod(explicit, 0o644); add_acl(explicit, DENY)
+                inherited = acl_folders['shielded']/f'inherited-{kind}.xlsx'; inherited.write_bytes(b'previous'); os.chmod(inherited, 0o644)
+                plain = acl_folders['granting']/f'plain-{kind}.xlsx'; plain.write_bytes(b'previous'); subprocess.run(['chmod', '-N', str(plain)], check=True); os.chmod(plain, 0o600)
+                for target, expected, mode in ((explicit, [DENY], 0o644), (inherited, [INHERITED_DENY], 0o644), (plain, [], 0o600)):
+                    result = save(target); assert result.get('ok'), (kind, target.name, result)
+                    assert target.read_bytes().startswith(magic(kind)) and acl(target) == expected and os.stat(target).st_mode & 0o777 == mode, (kind, target.name, acl(target), oct(os.stat(target).st_mode))
+                fresh = acl_folders['mixed']/f'new-{kind}.xlsx'; result = save(fresh)
+                assert result.get('ok') and acl(fresh) == kernel, (kind, result, acl(fresh), kernel)
+                grouped = folder/f'acl-grouped-{kind}.xlsx'; grouped.write_bytes(b'previous'); os.chmod(grouped, 0o640); os.chown(grouped, -1, 12)
+                result = save(grouped); assert result.get('ok') and os.stat(grouped).st_gid == 12 and os.stat(grouped).st_mode & 0o777 == 0o640, (kind, result, os.stat(grouped))
+                held = acl_folders['undeletable']/f'held-{kind}.xlsx'; held.write_bytes(b'previous'); before = acl(held)
+                result = save(held); assert not result.get('ok') and 'do not allow' in result.get('error', ''), (kind, result)
+                assert held.read_bytes() == b'previous' and acl(held) == before, (kind, acl(held))
+                result = save(acl_folders['closed']/f'new-{kind}.xlsx')
+                assert not result.get('ok') and not list(acl_folders['closed'].iterdir()), (kind, result, list(acl_folders['closed'].iterdir()))
+            if 'wheel' not in subprocess.check_output(['id', '-Gn'], text=True).split():
+                with tempfile.TemporaryDirectory(prefix='statsdirect-r5-', dir='/private/tmp') as other:
+                    wheel = Path(other)   # made in /private/tmp, so files made in it take the group wheel, which this user is not in
+                    helds = {kind: wheel/f'held-{kind}.xlsx' for kind in KINDS}
+                    for held in helds.values():
+                        held.write_bytes(b'previous'); os.chmod(held, 0o640); assert os.stat(held).st_gid == 0
+                    os.chown(wheel, -1, os.getgid())   # files made in the folder now take the user's own group
+                    for kind, held in helds.items():
+                        result = saver(kind)(held); assert not result.get('ok') and 'access settings' in result.get('error', ''), (kind, result)
+                        assert held.read_bytes() == b'previous' and os.stat(held).st_gid == 0 and os.stat(held).st_mode & 0o777 == 0o640, (kind, os.stat(held))
+                    assert not [q for q in wheel.iterdir() if q.name.startswith('.statsdirect-')]
+            # The list the staged workbook has at the moment it is moved into place, recorded by Tests/acl-at-move.c (Codex, 12:08
+            # UTC): an entry denying reading and deletion together must already deny reading then; only the deletion waits.
+            recorder, moves = folder/'acl-at-move.dylib', folder/'moves.txt'
+            subprocess.run(['clang', '-dynamiclib', '-o', str(recorder), str(Path(__file__).resolve().parent/'acl-at-move.c')], check=True)
+            recorded = subprocess.Popen([sys.argv[1], str(ROOT/'FullEngine/publish/StatsDirectEngine.dylib')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                        env=dict(os.environ, DYLD_INSERT_LIBRARIES=str(recorder), STATSDIRECT_ACL_AT_MOVE=str(moves)))
+            def recorded_request(**payload):
+                recorded.stdin.write(json.dumps(payload) + '\n'); recorded.stdin.flush()
+                return json.loads(recorded.stdout.readline())
+            def at_move(kind, target):
+                moves.unlink(missing_ok=True)
+                edit = [{'name': 'Data', 'cells': [{'col': 0, 'row': 2, 'text': '3', 'kind': 'number'}]}]
+                if kind == 'new': result = recorded_request(action='save', path=str(target), sheets=edit)
+                elif kind == 'legacy': result = recorded_request(action='exportXls', path=str(target), sheets=edit)
+                else:
+                    opened = recorded_request(action='open', path=str(aclbase))
+                    result = recorded_request(action='save', id=opened['id'], path=str(target), stream=(kind == 'streaming'), sheets=edit)
+                    assert recorded_request(action='close', id=opened['id'])['ok']
+                assert result.get('ok'), (kind, result)
+                blocks = [block.splitlines() for block in moves.read_text().split('--\n') if '/.statsdirect-' in block.split('\n', 1)[0]]
+                assert len(blocks) == 1, blocks
+                return [' '.join(line.split(':')[i] for i in (2, 4, 5)) for line in blocks[0][1:] if not line.startswith('!#acl')]
+            combined = folder/'acl-combined'; combined.mkdir()
+            add_acl(combined, 'user:nobody deny read,delete,file_inherit'); add_acl(combined, 'group:everyone deny delete,file_inherit')
+            (combined/'direct').write_bytes(b''); combined_kernel = acl(combined/'direct')
+            try:
+                for kind in ('new', 'small', 'streaming', 'legacy'):
+                    replaced = folder/f'acl-combined-{kind}.xlsx'; replaced.write_bytes(b'previous'); os.chmod(replaced, 0o644); add_acl(replaced, 'user:nobody deny read,delete')
+                    assert at_move(kind, replaced) == ['nobody deny read'] and acl(replaced) == ['user:nobody deny read,delete'], (kind, acl(replaced))
+                    fresh = combined/f'new-{kind}.xlsx'
+                    assert at_move(kind, fresh) == ['nobody deny,inherited read'] and acl(fresh) == combined_kernel, (kind, acl(fresh), combined_kernel)
+            finally:
+                recorded.stdin.close(); recorded.wait()
+            print('PASS: reliability audit R5: an entry denying reading and deletion together already denies reading when a new, small-patch or streaming workbook save, or an Excel 97-2003 export, is moved into place, replaced or new; the deletion denial, which would stop the move, follows')
+            leftovers = [q for path in (folder, combined, *acl_folders.values()) for q in path.iterdir() if q.name.startswith('.statsdirect-')]
+            assert not leftovers, leftovers
+        finally:
+            subprocess.run(['chmod', '-R', '-N', str(folder)], check=False)   # so that the folder can be removed
+        print('PASS: reliability audit R5: new, small-patch and streaming workbook saves, and Excel 97-2003 exports of new data or an opened workbook, keep explicit and inherited read denials, add no grant to a file without a list, give a new workbook what its folder passes on, keep the group, and replace nothing (leaving no staged copy) when the group or a deletion denial cannot be honoured or the folder refuses new files')
         # 7. A workbook whose later sheet part is missing leaves no snapshot files behind.
         broken = folder/'broken.xlsx'; book = grid(broken, [[1]]); book.create_sheet('Second'); book.save(broken)
         with zipfile.ZipFile(broken) as src, zipfile.ZipFile(folder/'broken2.xlsx', 'w') as dst:

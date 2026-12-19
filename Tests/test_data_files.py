@@ -45,17 +45,20 @@ patients$naf <- addNA(factor(c("a", NA, "b"))); names(patients)[names(patients) 
 sub_frame <- data.frame(x=1:4)[c(4,2),,drop=FALSE]; char_rows <- data.frame(x=1:2); row.names(char_rows) <- c("1","2")
 matcol <- data.frame(a=1:3); matcol$m <- matrix(1:6, 3, 2)
 row.names(patients)<-c("p1","p2","p3")
+edits <- data.frame(age=c(21L,NA_integer_,45L), group=ordered(c("control","treated",NA),levels=c("control","treated","unused")), note=c("a","b",NA), stringsAsFactors=FALSE)
+levels_na <- data.frame(f=structure(c(1L,3L,2L,NA), levels=c("alpha","beta",NA), class="factor"), o=structure(c(1L,2L,3L,NA), levels=c("mild",NA,"severe"), class=c("ordered","factor")))
+stamps <- data.frame(t=as.POSIXct(c(1e-7, 2e-7, 5, 1734567890.1234567), origin="1970-01-01", tz="UTC"))
 observations<-matrix(1:6,3,2,dimnames=list(c("a","b","c"),c("before","after")))
 ignored<-function()1
 empty<-data.frame(x=integer(),y=character())
 all_missing<-data.frame(x=c(NA_real_,NA_real_),s=c("",NA_character_))
-save(patients,observations,empty,all_missing,ignored,sub_frame,char_rows,matcol,file="source.RData")
+save(patients,observations,empty,all_missing,ignored,sub_frame,char_rows,matcol,edits,levels_na,stamps,file="source.RData")
 saveRDS(patients,"source.rds")
 ''')
  run(r,'--vanilla',fixture,d)
  snapshots=d/'snapshots'
  run(driver,'read-r',d/'source.RData',script,d/'book.json',snapshots)
- book=json.loads((d/'book.json').read_text());assert len(book['sheets'])==6 and len(book['warnings'])==2 and any('matcol' in w for w in book['warnings']),book['warnings']
+ book=json.loads((d/'book.json').read_text());assert len(book['sheets'])==9 and len(book['warnings'])==2 and any('matcol' in w for w in book['warnings']),book['warnings']
  assert all(s['cells']==[] and Path(s['snapshot']).is_file() for s in book['sheets']) and book['sheets'][0]['rRowNames']==['p1','p2','p3'] and book['sheets'][0]['rColumns'][4]['levels']==['control','treated','unused']
  for mode,target in [('r','copy'),('r-edit','edited')]:
   run(node,ROOT/'Tests/data-file-model.mjs',mode,d/'book.json',d/'tables.sdcol',d/'tables.json')
@@ -69,15 +72,25 @@ copy<-new.env();load("copy.RData",copy)
 stopifnot(identical(original$patients,copy$patients),identical(original$observations,copy$observations))
 stopifnot(identical(readRDS("source.rds"),readRDS("copy.rds")),identical(original$empty,copy$empty),identical(original$all_missing,copy$all_missing))
 stopifnot(identical(original$sub_frame,copy$sub_frame),identical(original$char_rows,copy$char_rows),is.integer(attr(copy$sub_frame,"row.names")))
+# R reads 2e-7 back one unit out in the last place from decimal text, 17 digits or shortest; raw values go as hexadecimal,
+# which R reads exactly. 1734567890.1234567 keeps its digits beyond the displayed microseconds.
+stopifnot(identical(original$edits,copy$edits),identical(original$levels_na,copy$levels_na),identical(original$stamps,copy$stamps))
+stopifnot(identical(as.integer(copy$levels_na$f),c(1L,3L,2L,NA)),identical(levels(copy$levels_na$o),c("mild",NA,"severe")),is.na(copy$levels_na$f[4]))
 edited<-new.env();load("edited.RData",edited)
-stopifnot(edited$patients$age[1]==22L,as.character(edited$patients$group[1])=="new group",is.ordered(edited$patients$group),identical(levels(edited$patients$group),c("control","treated","unused","new group")))
-stopifnot(identical(edited$patients$time,original$patients$time),identical(edited$patients$missing_text,original$patients$missing_text))
+stopifnot(edited$edits$age[1]==22L,as.character(edited$edits$group[1])=="new group",is.ordered(edited$edits$group),identical(levels(edited$edits$group),c("control","treated","unused","new group")))
+stopifnot(identical(edited$edits$note,original$edits$note),identical(edited$patients,original$patients),identical(edited$levels_na,original$levels_na))
 ''');run(r,'--vanilla',verify,d)
  print('PASS: RData and RDS round trips preserve base-R table/matrix types, factors (including an NA level), logicals, dates and timestamps (including open-ended Inf, distinct NA/NaN, fractional dates and sub-microsecond timestamps), integer and character row names, NA, NaN, Inf, byte-order marks, combining marks beside escapes and a carriage return in a column name')
  print('PASS: grid edits update an integer column and ordered factor without altering untouched values')
+ run(node,ROOT/'Tests/data-file-model.mjs','r-guard',d/'book.json',d/'guard.json')
+ guard=json.loads((d/'guard.json').read_text())
+ assert [guard[n+' unchanged'] for n in ('patients','levels_na','stamps','edits')]==[3,4,4,3],guard
+ assert guard['patients'].startswith('This R table has explicit row names.') and "a factor's NA level" in guard['levels_na'],guard
+ assert 'timestamps that look identical' in guard['stamps'] and guard['edits']==3,guard
+ print("PASS: reliability audit R3 and R4: a factor's NA level keeps its place and its members stay apart from missing values (codes 1,3,2,NA; levels mild, NA, severe); a table with explicit row names, NA-level members or look-alike timestamps is saved only unchanged, as on Windows")
  before=(d/'copy.RData').read_bytes()
  run(node,ROOT/'Tests/data-file-model.mjs','r-invalid',d/'book.json',d/'bad.sdcol',d/'bad.json')
- bad=run(driver,'write-r',d/'bad.sdcol',d/'bad.json',d/'copy.RData','rdata',script,ok=False);assert bad.returncode!=0 and 'Invalid integer value in patients / age, row 1' in bad.stderr,bad.stderr
+ bad=run(driver,'write-r',d/'bad.sdcol',d/'bad.json',d/'copy.RData','rdata',script,ok=False);assert bad.returncode!=0 and 'Invalid integer value in edits / age, row 1' in bad.stderr,bad.stderr
  assert (d/'copy.RData').read_bytes()==before
  run(node,ROOT/'Tests/data-file-model.mjs','r-nul',d/'book.json',d/'nul.sdcol',d/'nul.json')
  nul=run(driver,'write-r',d/'nul.sdcol',d/'nul.json',d/'copy.RData','rdata',script,ok=False);assert nul.returncode!=0 and 'NUL' in nul.stderr,nul.stderr
@@ -86,6 +99,93 @@ stopifnot(identical(edited$patients$time,original$patients$time),identical(edite
  assert run(driver,'read-r',d/'bad.rds',script,d/'bad-read.json',snapshots,ok=False).returncode!=0
  assert not [f for f in snapshots.iterdir() if 'bad' in f.name]
  print('PASS: invalid R column edits leave an existing destination unchanged; corrupt input fails explicitly')
+ # Reliability audit R5 (19 Dec 2026): saving over an R data file keeps its restrictions (owner-only stays owner-only, group-read
+ # stays group-read) whatever the umask; a new file has the usual mode; the private staging folder is gone afterwards.
+ old=os.umask(0o022)
+ try:
+  for name,mode in [('private.rds',0o600),('group.rds',0o640),('wide.rds',0o644)]:
+   (d/name).write_bytes(b'previous');os.chmod(d/name,mode)
+   run(driver,'write-r',d/'one.sdcol',d/'one.json',d/name,'rds',script)
+   assert (d/name).read_bytes()!=b'previous' and os.stat(d/name).st_mode&0o7777==mode,(name,oct(os.stat(d/name).st_mode))
+  run(driver,'write-r',d/'one.sdcol',d/'one.json',d/'new.rds','rds',script)
+  assert os.stat(d/'new.rds').st_mode&0o7777==0o644,oct(os.stat(d/'new.rds').st_mode)
+  assert not [q for q in d.iterdir() if q.name.startswith('.statsdirect-')]
+ finally: os.umask(old)
+ print('PASS: saving over an R data file keeps its restrictions (0600 and 0640 kept with umask 022); a new file has the usual mode; no staging folder is left')
+ # R5 access-control lists (19 Dec 2026), for R data and CSV files: an explicit and an inherited read denial on the old file stay;
+ # a file without a list gains no grant its folder passes on; a new file gets exactly what a file made in its folder inherits;
+ # the group is kept. When the group cannot be kept, or the old file's list denies deleting it, nothing is replaced; a new file
+ # in a folder that does not allow adding files leaves nothing; no staged copy is left behind in any case.
+ def acl(path):
+  return [line.split(':',1)[1].strip() for line in subprocess.check_output(['ls','-led',str(path)],text=True).splitlines()[1:]]
+ def add_acl(path,entry): subprocess.run(['chmod','+a',entry,str(path)],check=True)
+ deny,inherited_deny='user:nobody deny read','user:nobody inherited deny read'
+ (d/'acl.csv.txt').write_text('a,b\n1,2\n')
+ commands={'rds':lambda target:[driver,'write-r',d/'one.sdcol',d/'one.json',target,'rds',script],
+           'RData':lambda target:[driver,'write-r',d/'one.sdcol',d/'one.json',target,'rdata',script],
+           'csv':lambda target:[driver,'write-csv',d/'acl.csv.txt',target]}
+ writers={suffix:(lambda command:lambda target,ok=True:run(*command(target),ok=ok))(command) for suffix,command in commands.items()}
+ # The list the staged file has at the moment it is moved into place, recorded by Tests/acl-at-move.c (Codex, 12:08 UTC): an entry
+ # denying reading and deletion together must already deny reading then; only the deletion waits until the file is in place.
+ recorder=d/'acl-at-move.dylib'
+ subprocess.run(['clang','-dynamiclib','-o',str(recorder),str(Path(__file__).resolve().parent/'acl-at-move.c')],check=True)
+ def at_move(command):
+  log=d/'moves.txt';log.unlink(missing_ok=True)
+  p=subprocess.run([str(a) for a in command],capture_output=True,text=True,env=dict(os.environ,DYLD_INSERT_LIBRARIES=str(recorder),STATSDIRECT_ACL_AT_MOVE=str(log)))
+  assert p.returncode==0,p.stderr
+  moves=[block.splitlines() for block in log.read_text().split('--\n') if '/.statsdirect-' in block.split('\n',1)[0]]
+  assert len(moves)==1,moves
+  return [' '.join(line.split(':')[i] for i in (2,4,5)) for line in moves[0][1:] if not line.startswith('!#acl')]
+ folders={name:d/f'acl-{name}' for name in ('shielded','granting','mixed','undeletable','closed')}
+ for path in folders.values(): path.mkdir()
+ add_acl(folders['shielded'],'user:nobody deny read,file_inherit');add_acl(folders['granting'],'group:everyone allow read,file_inherit')
+ for entry in ('user:nobody deny read,file_inherit','group:everyone deny delete,file_inherit,directory_inherit','user:daemon allow read,directory_inherit',
+               'user:_www deny write,file_inherit,only_inherit','user:_www allow read,file_inherit,limit_inherit'):
+  add_acl(folders['mixed'],entry)
+ (folders['mixed']/'direct').write_bytes(b'');kernel=acl(folders['mixed']/'direct');assert len(kernel)==4,kernel
+ add_acl(folders['undeletable'],'group:everyone deny delete,file_inherit')
+ add_acl(folders['closed'],'group:everyone deny delete,file_inherit');add_acl(folders['closed'],'user:%s deny add_file'%subprocess.check_output(['id','-un'],text=True).strip())
+ old=os.umask(0o022)
+ try:
+  combined=d/'acl-combined';combined.mkdir()
+  add_acl(combined,'user:nobody deny read,delete,file_inherit');add_acl(combined,'group:everyone deny delete,file_inherit')
+  (combined/'direct').write_bytes(b'');combined_kernel=acl(combined/'direct')
+  for suffix,command in commands.items():
+   replaced=d/f'acl-combined.{suffix}';replaced.write_bytes(b'previous');os.chmod(replaced,0o644);add_acl(replaced,'user:nobody deny read,delete')
+   assert at_move(command(replaced))==['nobody deny read'] and acl(replaced)==['user:nobody deny read,delete'],(suffix,acl(replaced))
+   fresh=combined/f'new.{suffix}'
+   assert at_move(command(fresh))==['nobody deny,inherited read'] and acl(fresh)==combined_kernel,(suffix,acl(fresh),combined_kernel)
+  print('PASS: reliability audit R5: an entry denying reading and deletion together already denies reading when an R data or CSV file is moved into place, replaced or new; the deletion denial, which would stop the move, follows')
+  for suffix,write in writers.items():
+   explicit=d/f'acl-explicit.{suffix}';explicit.write_bytes(b'previous');os.chmod(explicit,0o644);add_acl(explicit,deny)
+   inherited=folders['shielded']/f'inherited.{suffix}';inherited.write_bytes(b'previous');os.chmod(inherited,0o644)
+   plain=folders['granting']/f'plain.{suffix}';plain.write_bytes(b'previous');subprocess.run(['chmod','-N',str(plain)],check=True);os.chmod(plain,0o600)
+   for target,expected,mode in ((explicit,[deny],0o644),(inherited,[inherited_deny],0o644),(plain,[],0o600)):
+    write(target)
+    assert target.read_bytes()!=b'previous' and acl(target)==expected and os.stat(target).st_mode&0o777==mode,(suffix,target.name,acl(target),oct(os.stat(target).st_mode))
+   fresh=folders['mixed']/f'new.{suffix}';write(fresh);assert acl(fresh)==kernel,(suffix,acl(fresh),kernel)
+   grouped=d/f'acl-grouped.{suffix}';grouped.write_bytes(b'previous');os.chmod(grouped,0o640);os.chown(grouped,-1,12)
+   write(grouped);assert os.stat(grouped).st_gid==12 and os.stat(grouped).st_mode&0o777==0o640,(suffix,os.stat(grouped))
+   held=folders['undeletable']/f'held.{suffix}';held.write_bytes(b'previous');before=acl(held)
+   p=write(held,ok=False);assert p.returncode!=0 and 'do not allow' in p.stderr,(suffix,p.stderr)
+   assert held.read_bytes()==b'previous' and acl(held)==before,(suffix,acl(held))
+   p=write(folders['closed']/f'new.{suffix}',ok=False);assert p.returncode!=0 and not list(folders['closed'].iterdir()),(suffix,p.stderr,list(folders['closed'].iterdir()))
+  if 'wheel' not in subprocess.check_output(['id','-Gn'],text=True).split():
+   with tempfile.TemporaryDirectory(prefix='statsdirect-r5-',dir='/private/tmp') as other:
+    wheel=Path(other)   # made in /private/tmp, so files made in it take the group wheel, which this user is not in
+    helds={suffix:wheel/f'held.{suffix}' for suffix in writers}
+    for held in helds.values():
+     held.write_bytes(b'previous');os.chmod(held,0o640);assert os.stat(held).st_gid==0
+    os.chown(wheel,-1,os.getgid())   # files made in the folder now take the user's own group
+    for suffix,held in helds.items():
+     p=writers[suffix](held,ok=False);assert p.returncode!=0 and 'access settings' in p.stderr,(suffix,p.stderr)
+     assert held.read_bytes()==b'previous' and os.stat(held).st_gid==0 and os.stat(held).st_mode&0o777==0o640,(suffix,os.stat(held))
+    assert not [q for q in wheel.iterdir() if q.name.startswith('.statsdirect-')]
+  leftovers=[q for path in (d,*folders.values()) for q in path.iterdir() if q.name.startswith('.statsdirect-')]
+  assert not leftovers,leftovers
+ finally:
+  os.umask(old);subprocess.run(['chmod','-R','-N',str(d)],check=False)   # so that the folder can be removed
+ print('PASS: reliability audit R5: R data and CSV saves keep explicit and inherited read denials, add no grant to a file without a list, give a new file what its folder passes on, keep the group, and replace nothing (leaving no staged copy) when the group or a deletion denial cannot be honoured or the folder refuses new files')
  # Numbers formatted natively for R match what the grid shows (JavaScript's String(number)).
  samples=['0','1','-1','100','0.1','0.5','1.5','123456.5','1e21','1e+21','1e-7','1e-6','0.000001','123456789012345680000','1234567890123456789012','5e-324','1.7976931348623157e308','-0.0','2.5e-5','1e16','12345678.9','0.30000000000000004','-1.25e-8','1e100','1.0000000000000002']
  (d/'numbers.txt').write_text('\n'.join(samples))

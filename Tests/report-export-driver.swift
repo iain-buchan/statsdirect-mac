@@ -1113,6 +1113,40 @@ extension ReportExportTests {
         r=try await continueInR(report,id:wrong.id)
         try check(r.text.contains("could not be read (the workbook renamed.xlsx is not open and was not found at /no/such/renamed.xlsx): put the values in by hand.") && r.status=="R script opened, but its data could not be read from the workbook: see the head of the script","a record pointing at a missing file: \(headLines(r.text)) · \(r.status)")
         print("PASS: with the grid closed, the saved workbook is read through the engine and its snapshots cleaned up; an unsaved or moved workbook is reported as not found");fflush(stdout)
+        // Reliability audit A5: an open workbook of the same name in another folder is never taken for the recorded one, by Continue
+        // in R or by the AI pane's offer of the result's workbook; the recorded file is read instead, and with both open its path wins.
+        let otherFolder=output.appendingPathComponent("other-study"); try FileManager.default.createDirectory(at:otherFolder,withIntermediateDirectories:true)
+        let other=otherFolder.appendingPathComponent("renamed.xlsx"); try? FileManager.default.removeItem(at:other)
+        v.newWorksheet()
+        let twin=v.documents.last{$0.kind=="grid"}!
+        try await wait("the second worksheet") { (try? await js(twin,"({ok:!!window.statsDirectGrid})"))?["ok"] as? Bool == true }
+        _=try await asyncJS(twin,"await statsDirectGrid.loadWorkbook({name:'Twin',sheets:[{name:'Sheet1',columns:2,rows:4,headerRow:true,cells:[{col:0,row:0,text:'x',kind:'text'},{col:1,row:0,text:'y',kind:'text'},{col:0,row:1,text:'90',kind:'number'},{col:0,row:2,text:'75',kind:'number'},{col:0,row:3,text:'81',kind:'number'},{col:1,row:1,text:'40',kind:'number'},{col:1,row:2,text:'45',kind:'number'},{col:1,row:3,text:'33',kind:'number'}]}]})")
+        v.saveExcel(twin,to:other)
+        try await wait("the other file saved", timeout:60) { !twin.fileBusy && twin.workbookName=="renamed.xlsx" }
+        try check(twin.workbookSourceURL?.path==other.resolvingSymlinksInPath().path && RunRecordR.openWorkbook(path:renamedPath,file:"renamed.xlsx",in:v.documents)==nil
+                  && RunRecordR.resultWorkbook(r3,in:v.documents)==nil,"A5: the open file of the same name in another folder is not the recorded workbook")
+        r=try await continueInR(report,id:saved.id)
+        try check(r.text.contains("# Data: \"renamed.xlsx\", sheet \"Sheet1\", read on ") && !r.text.contains("# NOTE:") && !r.text.contains("could not be read")
+                  && r.text.contains("\nbefore <- c(100, ") && !r.text.contains("before <- c(90"),"A5, the recorded file read with only the same-named one open: \(headLines(r.text)) · \(r.status)")
+        v.openExcelURL(renamed)
+        try await wait("the recorded file open again", timeout:60) { v.documents.contains { $0.kind=="grid" && $0.workbookSourceURL?.path==renamedPath && !$0.fileBusy } }
+        let reopened=v.documents.first{$0.kind=="grid" && $0.workbookSourceURL?.path==renamedPath}!
+        try await wait("the reopened grid") { (try? await js(reopened,"({ok:statsDirectGrid.analysisSource().columns?.length===2})"))?["ok"] as? Bool == true }
+        try check(RunRecordR.openWorkbook(path:renamedPath,file:"renamed.xlsx",in:v.documents) === reopened && RunRecordR.resultWorkbook(r3,in:v.documents) === reopened,"A5: with both open, the recorded path is the one found")
+        r=try await continueInR(report,id:saved.id)
+        try check(!r.text.contains("# NOTE:") && !r.text.contains("could not be read") && r.text.contains("\nbefore <- c(100, ") && !r.text.contains("before <- c(90"),"A5, with both open: \(headLines(r.text)) · \(r.status)")
+        v.remove(reopened); v.remove(twin)
+        // A workbook never saved is found by its name only when one open workbook never saved has that name.
+        v.newWorksheet(); let firstNamesake=v.documents.last{$0.kind=="grid"}!
+        v.newWorksheet(); let secondNamesake=v.documents.last{$0.kind=="grid"}!
+        firstNamesake.workbookName=unsavedName; secondNamesake.workbookName=unsavedName
+        try check(RunRecordR.openWorkbook(path:unsavedName,file:unsavedName,in:v.documents)==nil,"A5: two open unsaved workbooks of the recorded name are not guessed between")
+        r=try await continueInR(report,id:unsaved.id)
+        try check(r.text.contains("could not be read (more than one open workbook is called \(unsavedName); close the others to read it)"),"A5, two unsaved namesakes: \(headLines(r.text))")
+        v.remove(secondNamesake)
+        try check(RunRecordR.openWorkbook(path:unsavedName,file:unsavedName,in:v.documents) === firstNamesake,"A5: one open unsaved workbook of the recorded name is found by it")
+        v.remove(firstNamesake)
+        print("PASS: reliability audit A5: a same-named workbook in another folder is never read or offered for the recorded one, the recorded path wins when both are open, and an unsaved workbook is found by name only when its name is unique");fflush(stdout)
         // 6. The menus follow the recipe flag: a record for a method without a recipe offers the data and settings.
         let bare=ReportEntry(id:UUID().uuidString,title:"Some method",operation:"NoSuchMethod",body:"<p>No recipe</p>",record:"{\"version\":1,\"operation\":\"NoSuchMethod\",\"title\":\"Some method\",\"run\":\"2026-10-11T03:00:00+01:00\",\"inputs\":[{\"name\":\"data\",\"prompt\":\"Select data\",\"kind\":\"entered\",\"columns\":[{\"title\":\"Peak flow (1st)\",\"values\":[1,null,3]}]}],\"parameters\":{\"k\":2},\"values\":{}}",recipe:false)
         report.reportEntries!.append(bare); report.reportRevision += 1; v.renderReport(report)

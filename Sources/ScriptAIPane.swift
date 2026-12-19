@@ -235,11 +235,8 @@ import WebKit
         guard doc.kind == "report" else { return }
         let entry = resultID != nil ? doc.reportEntries?.first(where:{$0.id==resultID}) : doc.lastRecordEntry
         guard let record=entry?.record, let object=(try? JSONSerialization.jsonObject(with:Data(record.utf8))) as? [String:Any] else { return }
-        var names: [String] = []
-        for input in object["inputs"] as? [[String:Any]] ?? [] { for key in ["path","file"] { if let name=input[key] as? String, !name.isEmpty { names.append(name) } } }
-        if let source=object["source"] as? [String:Any] { for key in ["path","file"] { if let name=source[key] as? String, !name.isEmpty { names.append(name) } } }
-        let grids=viewer.documents.filter{$0.kind=="grid"}
-        guard let workbook=names.lazy.compactMap({ name in grids.first(where:{ $0.workbookSourceURL?.path==name || $0.workbookName==name }) }).first,
+        // A saved workbook by its full path alone, so another open file of the same name is never offered (reliability audit A5).
+        guard let workbook=RunRecordR.resultWorkbook(object, in: viewer.documents),
               workbookPicker.selectedItem?.representedObject as? String != workbook.id else { return }
         viewer.selectAIDataDocument(workbook.id)
         if let index=workbookPicker.itemArray.firstIndex(where:{$0.representedObject as? String==workbook.id}) { workbookPicker.selectItem(at:index) }

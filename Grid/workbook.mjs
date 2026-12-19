@@ -1,4 +1,5 @@
 import { GridStore, columnName, kindIndex } from './store.mjs';
+import { rTableFingerprint, rTableGuarded } from './r-data.mjs';
 // The kind rules live in the store now; this wrapper keeps the old call sites working.
 export function cellKind(store, c, r) {
   return store.kind(c, r);
@@ -67,6 +68,9 @@ export class WorkbookStore {
       sheet.rColumns?.forEach((metadata,c) => { store.col(c).rMetadata = metadata; });
       return {
         rColumns: sheet.rColumns, rRowNames: sheet.rRowNames, rRowNamesType: sheet.rRowNamesType, rObjectName: sheet.rObjectName, rObjectType: sheet.rObjectType,
+        rNaLevelMembers: sheet.rNaLevelMembers, rAmbiguousDates: sheet.rAmbiguousDates,
+        // An R table that is saved back only while unchanged (r-data.mjs) is fingerprinted as opened.
+        rFingerprint: rTableGuarded(sheet) ? rTableFingerprint(store) : undefined,
         name: sheet.name,
         hidden: sheet.hidden,
         hiddenSpans: sheet.hiddenSpans ?? [],

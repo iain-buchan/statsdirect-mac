@@ -4,8 +4,19 @@ import {cellKind} from './workbook.mjs';
 import {worksheetSelection} from './operation-data.mjs';
 import {populatedBounds} from './worksheet-r.mjs';
 
+// A formula result that may be out of date or was never saved reads as empty text, so the used range alone can end above such
+// a cell or leave out its column. The extent reaches it, so that a whole column and the overview's last data row include the
+// cell, which a read then refuses rather than passes over (reliability audit A3).
 function extent(store) {
-  return {lastRow:Math.max(store.headerRow?1:0,store.usedRows()),columns:store.usedColumns()};
+  const unavailable=store.unavailableExtent(store.headerRow?1:0),used=store.usedColumns();
+  const columns=unavailable.columns.length?[...new Set([...used,...unavailable.columns])].sort((a,b)=>a-b):used;
+  return {lastRow:Math.max(store.headerRow?1:0,store.usedRows(),unavailable.rows),columns};
+}
+// The title an AI read gives a column. A heading that is a formula result which may be out of date or was never saved is not
+// sent as the column's current title: the column is named by its letter, as a column without a heading is. The identifier
+// screen still reads the saved heading text (reliability audit A3).
+function aiTitle(store,c) {
+  return store.headerRow&&store.excelRows&&store.formulaUnavailable(c,0)?`Column ${columnName(c)}`:store.columnTitle(c);
 }
 function selectionFor(store,selection={}) {
   if (selection.multipleAreas) return {multipleAreas:true};
@@ -41,7 +52,7 @@ export function copilotSelection(workbook, index, selection = {}) {
 export function tutorInfo(workbook,sheetIndex,selection={}) {
   return {workbook:workbook.name,activeSheet:sheetIndex,sheets:workbook.sheets.map((sheet,index)=>{
     const bounds=extent(sheet.store),selected=index===sheetIndex?selectionFor(sheet.store,selection):{};
-    return {index,name:sheet.name,hidden:!!sheet.hidden,firstDataRow:sheet.store.headerRow?2:1,lastDataRow:bounds.lastRow,columnCount:bounds.columns.length,columns:bounds.columns.slice(0,128).map(c=>({index:c,letter:columnName(c),title:identifierHeading(sheet.store.columnTitle(c))?'[Withheld: possible identifier]':sheet.store.columnTitle(c),withheld:identifierHeading(sheet.store.columnTitle(c))})),columnsTruncated:bounds.columns.length>128,...selected};
+    return {index,name:sheet.name,hidden:!!sheet.hidden,firstDataRow:sheet.store.headerRow?2:1,lastDataRow:bounds.lastRow,columnCount:bounds.columns.length,columns:bounds.columns.slice(0,128).map(c=>({index:c,letter:columnName(c),title:identifierHeading(sheet.store.columnTitle(c))?'[Withheld: possible identifier]':aiTitle(sheet.store,c),withheld:identifierHeading(sheet.store.columnTitle(c))})),columnsTruncated:bounds.columns.length>128,...selected};
   })};
 }
 // The host supplies the scope from the user's question, separately from the model's
@@ -120,17 +131,24 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   const headingsOmitted=store.headerRow&&requestedFirst===1;
   const firstRow=headingsOmitted?firstDataRow:requestedFirst;
   let lastRow=options.lastRow??selected.range?.last;
-  if(lastRow===undefined){lastRow=firstRow-1;for(const c of columns)lastRow=Math.max(lastRow,store.columnUsedRows(c));}
+  if(lastRow===undefined){
+    lastRow=firstRow-1;for(const c of columns)lastRow=Math.max(lastRow,store.columnUsedRows(c));
+    // A formula result that may be out of date or was never saved reads as empty text, so a column's used rows can end above
+    // it: with no last row given or selected (a whole column, or the data's own rows), the range reaches the last such cell,
+    // which is then refused rather than passed over (reliability audit A3).
+    if(Number.isInteger(firstRow))for(const c of columns)lastRow=Math.max(lastRow,store.lastUnavailableIn(c,firstRow-1)+1);
+  }
   // Rows at the end of the request that are blank in every requested column are left out and reported, as on Windows
   // (WorksheetContext.LearningRead, 5.3.24): a request that runs past the data otherwise brings rows of blanks, and each
   // becomes NA in the R code written from the read. The 4,000 cell limit applies to the cells returned.
   const requestedLast=lastRow;
-  let hasStaleFormulas=false;
+  let unavailable=null;
   if(Number.isInteger(firstRow)&&Number.isInteger(lastRow)&&firstRow>=1&&lastRow<=1048576&&lastRow>=firstRow){
     // A formula result that may be out of date or was never saved reads as empty text: every requested cell, and every row
     // of a result range it covers, is checked before blank rows at the end are left out, and such a cell is not a blank
-    // row. A saved empty text result, like a cell with nothing in it, is a blank.
-    if(store.firstUnavailableIn(columns,firstRow-1,Math.min(requestedLast,store.rows)-1))hasStaleFormulas=true;
+    // row. A saved empty text result, like a cell with nothing in it, is a blank. The first such cell is named
+    // (unavailableCell) for the refusal every AI read gives (ScriptAIContext.refuseUnavailable).
+    unavailable=store.firstUnavailableIn(columns,firstRow-1,Math.min(requestedLast,store.rows)-1);
     lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow));
     while(lastRow>firstRow&&columns.every(c=>store.get(c,lastRow-1)===''&&!store.formulaUnavailable(c,lastRow-1)))lastRow--;
   }
@@ -144,13 +162,14 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   const data=columns.map(c=>{let text=false;const values=Array.from({length:rowCount},(_,i)=>{
     const r=firstRow+i-1,value=store.get(c,r),kind=cellKind(store,c,r);
     characters+=value.length;if(kind==='error')hasErrors=true;
-    if(store.formulaUnavailable(c,r))hasStaleFormulas=true;
+    if(!unavailable&&store.formulaUnavailable(c,r))unavailable=[c,r];
     if(value!==''&&kind!=='number')text=true;
     return value===''?null:value;
-  });return {index:c,title:store.columnTitle(c),values,...(text?{rText:true}:{})};});
+  });return {index:c,title:aiTitle(store,c),values,...(text?{rText:true}:{})};});
   if(characters>50000)throw Error('The selected text is too large for the tutor. Choose a smaller range.');
   const columnLabel=columns.map(c=>columnName(c)).join(', ');
-  return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}`,complete:true,hasErrors,hasStaleFormulas,
+  return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}`,complete:true,hasErrors,hasStaleFormulas:!!unavailable,
+    ...(unavailable?{unavailableCell:columnName(unavailable[0])+(unavailable[1]+1)}:{}),
     ...(headingsOmitted?{headingsOmitted:'Row 1 is configured as column headings. The headings are returned as column titles, not as data values.'}:{}),
     ...(requestedLast>lastRow?{blankRowsOmitted:`Rows ${lastRow+1} to ${requestedLast} are blank in every requested column and were left out.`}:{})};
 }

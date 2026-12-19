@@ -459,6 +459,7 @@ struct WorksheetAIRead: Codable, Equatable {
                 var result=try await viewer.learningJavaScript(workbook,"(() => { const grid = window.statsDirectGrid; \(selectionGuard)return grid.tutorData(\(json)); })()")
                 try checkSelection(result)
                 try check()
+                try Self.refuseUnavailable(result)
                 result["datasetId"]=UUID().uuidString
                 let code=try ConversationRScript.dataset(result)
                 result["rCode"]=code; rData += code + "\n"
@@ -488,6 +489,7 @@ struct WorksheetAIRead: Codable, Equatable {
             if let sourceReport { try checkReport(sourceReport) }
             try checkSelection(evaluated)
             guard var result=evaluated["data"] as? [String:Any] else { throw ChatGPTTutor.Failure(message:"The worksheet could not be read. Try again.") }
+            try Self.refuseUnavailable(result)
             let id=UUID().uuidString
             result["datasetId"]=id
             let subset = Self.subsetDescription(result)
@@ -513,6 +515,14 @@ struct WorksheetAIRead: Codable, Equatable {
             return ["operation":operation,"text":LearningWorkspace.plain(try String(contentsOf:file,encoding:.utf8)),"boundedExcerpt":true]
         default: throw ChatGPTTutor.Failure(message:"Unknown AI action.")
         }
+    }
+    /// A worksheet read holding a formula result that may be out of date or was never saved (Grid/tutor-data.mjs hasStaleFormulas)
+    /// is refused before it becomes a dataset, R data, a receipt or a tool result, as the approved snapshot is (reliability audit
+    /// A3): Learning, Script AI and Worksheet AI Assist reads alike.
+    static func refuseUnavailable(_ data: [String:Any]) throws {
+        guard data["hasStaleFormulas"] as? Bool == true else { return }
+        let cell = (data["unavailableCell"] as? String).map { "Cell \($0) holds" } ?? "The range holds"
+        throw ChatGPTTutor.Failure(message: cell + " a formula result that may be out of date or was never saved, so the worksheet was not read. Recalculate and save the workbook in Excel, then reopen it.")
     }
     /// ChatGPTTutor sent a tool result (its ToolDelivery). A worksheet read's R data and receipt now belong to the reply;
     /// anything else, an unknown dataset or a repeat report, changes nothing.

@@ -135,6 +135,44 @@ import Cocoa
         learn.learningRequestID=nil
         do {_=try await current.call("statsdirect_workspace",[:]);throw ChatGPTTutor.Failure(message:"Cancelled question retained access")}catch is CancellationError{}
         print("PASS: stale data, closed scope, lesson-only sharing and cancelled questions rejected; help/report/R context readable")
+        // Reliability audit A3 (Codex's retest of 19129e9a): Learning refuses a read holding a formula result that may be out of date
+        // It runs after the checks above, which hold a workspace authorized earlier: a new document's consent moves the sharing
+        // revision, which that workspace then reads as a changed selection.
+        learn.learningRequestID="native-fixture"
+        // or was never saved before any dataset or R data exists, with a last row or without one, and after an edit makes A4's
+        // saved 30 stale; a deliberately shorter range and a valid saved result are read.
+        let staleBook=v.newDocument(kind:"grid",title:"STALE_WORKBOOK",url:v.root.appendingPathComponent("Grid/index.html"))
+        try await wait {(try? await staleBook.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool==true}
+        func staleWorkspace(_ a4: String, edit: Bool = false) async throws -> LearningWorkspace {
+            _=try await staleBook.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});" + (edit ? "statsDirectGrid.setCellText({col:1,row:3,text:'50'});" : "") + "true")
+            var settled=staleBook.gridVersion
+            for _ in 0..<20 { try await Task.sleep(nanoseconds:100_000_000); if staleBook.gridVersion==settled { break }; settled=staleBook.gridVersion }
+            learn.learningSourceID=staleBook.id
+            let workspace=LearningWorkspace(v,learn,"native-fixture")
+            try await workspace.authorize {_ in .share}
+            return workspace
+        }
+        func staleValues(_ read: [String:Any]) -> [String] { ((read["columns"] as? [[String:Any]])?.first?["values"] as? [Any] ?? []).compactMap { $0 as? String } }
+        let missingA4="{col:0,row:3,text:'',kind:'blank',formula:'B4*2'}", cachedA4="{col:0,row:3,text:'30',kind:'number',formula:'B4*2'}"
+        let staleCases:[(String,Bool,[String:Any],String)]=[(missingA4,false,["lastRow":4],"A2:A4 with A4's result never saved"),(missingA4,false,[:],"rows from 2 with no last row and A4's result never saved"),
+                                                            (cachedA4,true,["lastRow":4],"A2:A4 after an edit made A4's saved result stale"),(cachedA4,true,[:],"rows from 2 with no last row after the edit")]
+        for (a4,edited,extra,what) in staleCases {
+            let workspace=try await staleWorkspace(a4,edit:edited)
+            let args=extra.merging(["documentId":staleBook.id,"columns":[0],"firstRow":2]){a,_ in a}
+            do {_=try await workspace.call("statsdirect_read_data",args);throw NSError(domain:"Learning",code:1,userInfo:[NSLocalizedDescriptionKey:"A3: Learning read allowed: "+what])}
+            catch let error as ChatGPTTutor.Failure {
+                precondition(error.message.hasPrefix("Cell A4 holds a formula result that may be out of date or was never saved") && workspace.rData.isEmpty && workspace.datasets.isEmpty,"A3: Learning refuses "+what+" before any dataset or R data (\(error.message))")
+            }
+        }
+        let shortWorkspace=try await staleWorkspace(missingA4)
+        let shortRead=try await shortWorkspace.call("statsdirect_read_data",["documentId":staleBook.id,"columns":[0],"firstRow":2,"lastRow":3])
+        precondition(staleValues(shortRead)==["10","20"] && shortWorkspace.rData.contains("c(10, 20)"),"A3 control: Learning reads a deliberately shorter range above the missing result")
+        let validWorkspace=try await staleWorkspace(cachedA4)
+        let validRead=try await validWorkspace.call("statsdirect_read_data",["documentId":staleBook.id,"columns":[0],"firstRow":2])
+        precondition(staleValues(validRead)==["10","20","30"] && validWorkspace.rData.contains("c(10, 20, 30)") && validRead["unavailableCell"]==nil,"A3 control: Learning reads a valid saved result")
+        v.remove(staleBook);learn.learningSourceID=grid.id;v.tabs.selectTabViewItem(learn.item)
+        learn.learningRequestID=nil
+        print("PASS: reliability audit A3: Learning refuses a read with a formula result that may be out of date or was never saved, with or without a last row, before any dataset or R data; shorter ranges and valid results are read")
         // Each question still records its selected context, and an unsaved consent never grants access.
         learn.learningSourceID=grid.id;learn.learningRequestID="save-failure"
         let unsaved=LearningWorkspace(v,learn,"save-failure")

@@ -299,6 +299,113 @@ public static partial class WorkbookIO {
         try { mode &= File.GetUnixFileMode(destination); } catch (FileNotFoundException) { }
         File.SetUnixFileMode(stagedFile, mode);
     }
+    // Saving keeps who can read the file (reliability audit R5), as the app's other data files do (Sources/FileReplacement.swift).
+    // The workbook, written behind the owner-only staging folder, is given the more restrictive of its own mode and the old
+    // file's, the old file's access-control list (the entries it inherited included, still marked inherited) and its group when
+    // that group's mode bits grant anything. A new workbook is given what a file created in its folder inherits, worked out from
+    // the folder's own list, and its move never replaces a file that appeared meanwhile; nothing is created at the destination
+    // first. An entry denying deletion would stop the move and one denying changes to the list would stop it being completed, so
+    // both are added once the file is in place; every entry about reading or writing is on it before. When the access cannot be
+    // given or the move is not allowed (a file whose list denies deleting it cannot be replaced), nothing is replaced, and the
+    // list given to the staged copy is removed so that the copy can be deleted.
+    [System.Runtime.Versioning.SupportedOSPlatform("macos")]
+    static void InstallWorkbook(string staged, string opened, string destination) {
+        var mode = opened == null ? File.GetUnixFileMode(staged) : WorkbookPermissions(File.GetUnixFileMode(opened));
+        bool replacing = true;
+        try { mode &= File.GetUnixFileMode(destination); } catch (FileNotFoundException) { replacing = false; }
+        IntPtr acl = IntPtr.Zero, early = IntPtr.Zero;
+        try {
+            if (replacing) acl = AccessListOf(destination, destination);
+            else {
+                var folder = AccessListOf(Path.GetDirectoryName(destination), destination);
+                if (folder != IntPtr.Zero) {
+                    try {
+                        acl = Entries(folder, e => HasFlag(e, FileInherit), entry => {
+                            if (acl_get_flagset_np(entry, out var flags) != 0) return false;
+                            foreach (var flag in new[] { FileInherit, DirectoryInherit, LimitInherit, OnlyInherit }) acl_delete_flag_np(flags, flag);
+                            acl_add_flag_np(flags, InheritedEntry);
+                            return acl_set_flagset_np(entry, flags) == 0;
+                        }, destination);
+                    } finally { acl_free(folder); }
+                }
+            }
+            // Denying deletion would stop the move and denying changes to the list would stop it being completed: those two rights
+            // are left out of every deny entry until the workbook is in place. Everything else, reading and writing included, is on
+            // it before the move, also when one entry denies reading and deletion together.
+            if (acl != IntPtr.Zero) early = Entries(acl, e => !OnlyBlocksMove(e), WithoutMoveRights, destination);
+            try {
+                if (replacing) {
+                    uint group = GroupOf(destination);
+                    const UnixFileMode groupBits = UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute;
+                    if (group != GroupOf(staged) && chown(staged, uint.MaxValue, group) != 0 && (mode & groupBits) != 0) throw AccessNotKept(destination);
+                }
+                File.SetUnixFileMode(staged, mode);
+                if (early != IntPtr.Zero && acl_set_file(staged, ExtendedAcl, early) != 0) throw AccessNotKept(destination);
+                if ((replacing ? rename(staged, destination) : renamex_np(staged, destination, RenameExclusive)) != 0) throw NotAllowed(destination);
+            } catch { ClearAccessList(staged); throw; }
+            if (acl != IntPtr.Zero && acl_set_file(destination, ExtendedAcl, acl) != 0) {
+                // Only a new workbook, which StatsDirect has just made, can be taken back.
+                if (!replacing) { File.Delete(destination); throw AccessNotKept(destination); }
+                throw new IOException($"{Path.GetFileName(destination)} was saved, but not every entry of its access settings could be restored. Check its access settings in the Finder's Get Info window.");
+            }
+        } finally {
+            if (acl != IntPtr.Zero) acl_free(acl);
+            if (early != IntPtr.Zero) acl_free(early);
+        }
+    }
+    const int ExtendedAcl = 0x100, NoEntry = 2, OperationNotSupported = 45, ExtendedDeny = 2;
+    const int InheritedEntry = 1 << 4, FileInherit = 1 << 5, DirectoryInherit = 1 << 6, LimitInherit = 1 << 7, OnlyInherit = 1 << 8;
+    const uint RenameExclusive = 0x4;
+    // The extended access-control list of `path`, or zero when it has none; the caller frees it.
+    static IntPtr AccessListOf(string path, string destination) {
+        var acl = acl_get_file(path, ExtendedAcl);
+        if (acl == IntPtr.Zero) {
+            int error = Marshal.GetLastPInvokeError();
+            if (error != NoEntry && error != OperationNotSupported) throw AccessNotKept(destination);
+        }
+        return acl;
+    }
+    // The entries of `list` that pass `keep`, each copy adjusted by `adjust` (false when it could not be), as a new list (zero when none).
+    static IntPtr Entries(IntPtr list, Func<IntPtr, bool> keep, Func<IntPtr, bool> adjust, string destination) {
+        var result = acl_init(0);
+        if (result == IntPtr.Zero) throw AccessNotKept(destination);
+        int count = 0;
+        try {
+            for (int which = 0; acl_get_entry(list, which, out var entry) == 0; which = -1) {
+                if (!keep(entry)) continue;
+                if (acl_create_entry(ref result, out var copy) != 0 || acl_copy_entry(copy, entry) != 0 || !adjust(copy)) throw AccessNotKept(destination);
+                count++;
+            }
+        } catch { acl_free(result); throw; }
+        if (count > 0) return result;
+        acl_free(result);
+        return IntPtr.Zero;
+    }
+    static bool HasFlag(IntPtr entry, int flag) => acl_get_flagset_np(entry, out var flags) == 0 && acl_get_flag_np(flags, flag) == 1;
+    // Deleting the file and changing its list: the rights a deny entry must not take away until the workbook is in place.
+    const ulong MoveRights = (1 << 4) | (1 << 12);
+    static bool Denies(IntPtr entry) => acl_get_tag_type(entry, out int tag) == 0 && tag == ExtendedDeny;
+    // A deny entry that denies nothing but the move rights, so is left out until the workbook is in place.
+    static bool OnlyBlocksMove(IntPtr entry) => Denies(entry) && acl_get_permset_mask_np(entry, out var mask) == 0 && (mask & ~MoveRights) == 0;
+    // A deny entry's copy without the move rights; any other entry unchanged.
+    static bool WithoutMoveRights(IntPtr entry) =>
+        !Denies(entry) || (acl_get_permset_mask_np(entry, out var mask) == 0 && acl_set_permset_mask_np(entry, mask & ~MoveRights) == 0);
+    static void ClearAccessList(string path) {
+        var empty = acl_init(0);
+        if (empty == IntPtr.Zero) return;
+        acl_set_file(path, ExtendedAcl, empty);
+        acl_free(empty);
+    }
+    static IOException NotAllowed(string destination) =>
+        new($"StatsDirect could not save {Path.GetFileName(destination)}: the access settings of the file or its folder do not allow it to be replaced or added. Any existing file is unchanged. Save it under a new name or in another folder.");
+    // st_gid of the arm64 struct stat, at byte 20 (dev_t, mode_t, nlink_t, ino_t, uid_t before it).
+    static uint GroupOf(string path) {
+        var buffer = new byte[256];
+        if (stat(path, buffer) != 0) throw new IOException($"Could not read the access settings of {Path.GetFileName(path)}.");
+        return BitConverter.ToUInt32(buffer, 20);
+    }
+    static IOException AccessNotKept(string destination) =>
+        new($"StatsDirect could not keep the access settings of {Path.GetFileName(destination)}, so the file was not saved. Save it under a new name, or ask the folder's owner about its access settings.");
 
     // A Mac directory can inherit an ACL that grants access even when its POSIX mode is 0700.
     // Remove it from the empty staging directory before writing any workbook data.
@@ -318,6 +425,38 @@ public static partial class WorkbookIO {
     static extern int acl_set_file([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int type, IntPtr acl);
     [DllImport("libSystem.B.dylib")]
     static extern int acl_free(IntPtr acl);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern IntPtr acl_get_file([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int type);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int stat([MarshalAs(UnmanagedType.LPUTF8Str)] string path, byte[] buffer);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int chown([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint owner, uint group);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int acl_get_entry(IntPtr acl, int entryId, out IntPtr entry);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int acl_get_tag_type(IntPtr entry, out int tag);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int acl_get_permset_mask_np(IntPtr entry, out ulong mask);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int acl_set_permset_mask_np(IntPtr entry, ulong mask);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int acl_get_flagset_np(IntPtr item, out IntPtr flagset);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int acl_get_flag_np(IntPtr flagset, int flag);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int acl_add_flag_np(IntPtr flagset, int flag);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int acl_delete_flag_np(IntPtr flagset, int flag);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int acl_set_flagset_np(IntPtr item, IntPtr flagset);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int acl_create_entry(ref IntPtr acl, out IntPtr entry);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int acl_copy_entry(IntPtr destination, IntPtr source);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int rename([MarshalAs(UnmanagedType.LPUTF8Str)] string from, [MarshalAs(UnmanagedType.LPUTF8Str)] string to);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int renamex_np([MarshalAs(UnmanagedType.LPUTF8Str)] string from, [MarshalAs(UnmanagedType.LPUTF8Str)] string to, uint flags);
 
     sealed class SheetInfo { public string Name; public string Entry; public bool Hidden; }
     // Part names in a package are case-insensitive and relationship targets are percent-encoded.
@@ -609,23 +748,43 @@ public static partial class WorkbookIO {
     // Excel stores characters that XML cannot hold as _xHHHH_ (and a literal _x as _x005F_x).
     static readonly Regex Escaped = new(@"_x([0-9A-Fa-f]{4})_", RegexOptions.Compiled);
     public static string Unescape(string text) => text.Contains("_x") ? Escaped.Replace(text, m => ((char)Convert.ToInt32(m.Groups[1].Value, 16)).ToString()) : text;
+    // Text Excel cannot store verbatim is written with Excel's _xHHHH_ escapes, as Excel writes it: a character XML cannot hold,
+    // and a carriage return, which an XML reader would turn into a line feed (so "a\r\nb", "a\rb" and "a\nb" stay distinct). An
+    // underscore that would begin an escape when the text is read back is written _x005F_: one followed by xHHHH and then an
+    // underscore (overlapping ones too: _x005F_x0041_ begins two), or by xHHHH and then a character written as an escape, whose
+    // own underscore would otherwise close it (reliability audit A7).
     public static string Escape(string text) {
-        bool clean = true;
-        for (int i = 0; i < text.Length && clean; i++) {
+        int n = text.Length;
+        bool Escapes(int i) {
             char ch = text[i];
-            if (char.IsHighSurrogate(ch) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1])) { i++; continue; }
-            if (!XmlConvert.IsXmlChar(ch)) clean = false;
+            if (ch == '\r') return true;
+            if (char.IsHighSurrogate(ch)) return i + 1 >= n || !char.IsLowSurrogate(text[i + 1]);
+            if (char.IsLowSurrogate(ch)) return i == 0 || !char.IsHighSurrogate(text[i - 1]);
+            return !XmlConvert.IsXmlChar(ch);
         }
-        if (clean) return text;
-        var result = new StringBuilder(Escaped.Replace(text, m => "_x005F" + m.Value));
-        var escaped = result.ToString(); result.Clear();
-        for (int i = 0; i < escaped.Length; i++) {
-            char ch = escaped[i];
-            if (char.IsHighSurrogate(ch) && i + 1 < escaped.Length && char.IsLowSurrogate(escaped[i + 1])) { result.Append(ch).Append(escaped[++i]); continue; }
-            if (XmlConvert.IsXmlChar(ch)) result.Append(ch); else result.Append("_x").Append(((int)ch).ToString("X4")).Append('_');
+        bool BeginsEscape(int i) {
+            if (text[i] != '_' || i + 6 >= n || text[i + 1] != 'x') return false;
+            for (int k = i + 2; k < i + 6; k++) if (!char.IsAsciiHexDigit(text[k])) return false;
+            return text[i + 6] == '_' || Escapes(i + 6);
+        }
+        int first = 0;
+        while (first < n && !Escapes(first) && !BeginsEscape(first)) first++;
+        if (first == n) return text;
+        var result = new StringBuilder(n + 16).Append(text, 0, first);
+        for (int i = first; i < n; i++) {
+            if (Escapes(i)) result.Append("_x").Append(((int)text[i]).ToString("X4")).Append('_');
+            else if (BeginsEscape(i)) result.Append("_x005F_");
+            else result.Append(text[i]);
         }
         return result.ToString();
     }
+    // XML parts are written with carriage returns as character references, so a carriage return that an unedited cell holds
+    // (read from &#xD;) is not turned into a line feed when the part is written again (reliability audit A7).
+    static XmlWriterSettings PartSettings(bool indent = false) =>
+        new() { Encoding = new UTF8Encoding(false), OmitXmlDeclaration = false, Indent = indent, NewLineHandling = NewLineHandling.Entitize };
+    // Every carriage return left in serialized XML came from a character reference: the reader turns literal ones into line feeds.
+    static string KeepReturns(string xml) => xml.Contains('\r') ? xml.Replace("\r", "&#xD;") : xml;
+    static void SavePart(XDocument doc, Stream stream) { using var writer = XmlWriter.Create(stream, PartSettings(indent: true)); doc.Save(writer); }
     public static (int row, int col) ParseAddress(string address) {
         int col = 0, i = 0;
         while (i < address.Length && char.IsLetter(address[i])) { col = col * 26 + char.ToUpperInvariant(address[i]) - 'A' + 1; i++; }
@@ -828,9 +987,16 @@ public static partial class WorkbookIO {
                 }
                 sheetCount = CountSheets(temporary);
             }
-            if (!OperatingSystem.IsWindows()) SetSavedWorkbookPermissions(temporary, opened, destination);
-            File.Move(temporary, destination, true);
-        } finally { Directory.Delete(staging, recursive: true); }
+            if (OperatingSystem.IsMacOS()) InstallWorkbook(temporary, opened, destination);
+            else {
+                if (!OperatingSystem.IsWindows()) SetSavedWorkbookPermissions(temporary, opened, destination);
+                File.Move(temporary, destination, true);
+            }
+        } finally {
+            // A failure to remove the staging folder must not hide the outcome of the save; its staged copy carries no list that
+            // would stop it being deleted (InstallWorkbook).
+            try { Directory.Delete(staging, recursive: true); } catch (Exception) when (Directory.Exists(staging)) { }
+        }
         return new { ok = true, path = request.Path, sheets = sheetCount, uncachedFormulas = uncached, recalculated };
     }
     static int CountSheets(string path) { using var zip = ZipFile.OpenRead(path); return new Package(zip, true).Sheets.Count; }
@@ -839,7 +1005,7 @@ public static partial class WorkbookIO {
     // for dates and one for text, the first row frozen and twenty-character columns.
     static void WriteWorkbook(Stream output, List<SheetData> sheets) {
         using var zip = new ZipArchive(output, ZipArchiveMode.Create, true);
-        var settings = new XmlWriterSettings { Encoding = new UTF8Encoding(false), OmitXmlDeclaration = false };
+        var settings = PartSettings();
         void Part(string name, Action<XmlWriter> body) {
             using var stream = zip.CreateEntry(name, CompressionLevel.Optimal).Open();
             using var w = XmlWriter.Create(stream, settings); w.WriteStartDocument(true); body(w); w.WriteEndDocument();
@@ -1014,7 +1180,7 @@ public static partial class WorkbookIO {
         XDocument Read(string name) { using var stream = Entry(zip, name).Open(); return XDocument.Load(stream); }
         void Write(string name, XDocument doc) {
             Entry(zip, name)?.Delete();
-            using var stream = zip.CreateEntry(name, CompressionLevel.Optimal).Open(); doc.Save(stream);
+            using var stream = zip.CreateEntry(name, CompressionLevel.Optimal).Open(); SavePart(doc, stream);
         }
         var bookXml = Read("xl/workbook.xml");
         var relationships = Read("xl/_rels/workbook.xml.rels").Root.Elements(packageRel + "Relationship")
@@ -1072,7 +1238,7 @@ public static partial class WorkbookIO {
                     case XLDataType.Blank: return;
                     case XLDataType.Text:
                         xmlCell.SetAttributeValue("t", "inlineStr");
-                        xmlCell.Add(new XElement(s + "is", new XElement(s + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), value.GetText())));
+                        xmlCell.Add(new XElement(s + "is", new XElement(s + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), Escape(value.GetText()))));
                         return;
                     case XLDataType.Boolean: xmlCell.SetAttributeValue("t", "b"); text = value.GetBoolean() ? "1" : "0"; break;
                     case XLDataType.Error: xmlCell.SetAttributeValue("t", "e"); text = value.ToString(CultureInfo.InvariantCulture); break;
@@ -1213,7 +1379,7 @@ public static partial class WorkbookIO {
             if (entry.FullName.EndsWith("/")) continue;
             var target = output.CreateEntry(entry.FullName, CompressionLevel.Optimal);
             using var into = target.Open();
-            if (replaced.TryGetValue(entry.FullName, out var doc)) { doc.Save(into); continue; }
+            if (replaced.TryGetValue(entry.FullName, out var doc)) { SavePart(doc, into); continue; }
             using var from = entry.Open();
             if (sheetParts.TryGetValue(entry.FullName, out var info)) {
                 edits.TryGetValue(info.Name, out var sheet);
@@ -1236,7 +1402,7 @@ public static partial class WorkbookIO {
         }
         int pendingAt = 0, uncachedHere = 0;
         using var reader = XmlReader.Create(input, new XmlReaderSettings { IgnoreWhitespace = false });
-        using var writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = new UTF8Encoding(false), OmitXmlDeclaration = false });
+        using var writer = XmlWriter.Create(output, PartSettings());
         string styleFor(ColumnData data, int i, string existing) {
             int formatStyle = data.Kinds[i] == 3 ? dateStyle : data.Kinds[i] == 4 ? durationStyle : -1;
             return formatStyle >= 0 && (existing == null || existing == "0") ? formatStyle.ToString(CultureInfo.InvariantCulture) : existing;
@@ -1361,7 +1527,9 @@ public static partial class WorkbookIO {
                 if (reader.MoveToFirstAttribute()) { do attrs.Add((reader.Prefix, reader.LocalName, reader.NamespaceURI, reader.Value)); while (reader.MoveToNextAttribute()); reader.MoveToElement(); }
                 string name = reader.LocalName;
                 if (name == "v" || name == "f") children.Add((name, attrs, reader.ReadElementContentAsString(), null));
-                else children.Add((name, attrs, null, reader.ReadOuterXml()));
+                // ReadOuterXml writes a carriage return in text (read from &#xD;) as a raw character, which a reader would turn
+                // into a line feed: it is written back as a reference, so an untouched label keeps it (reliability audit A7).
+                else children.Add((name, attrs, null, KeepReturns(reader.ReadOuterXml())));
             }
         }
         bool hasFormula = children.Any(c => c.name == "f");

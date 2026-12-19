@@ -77,8 +77,10 @@ export function scanDelimited(text, delimiter, emit) {
       continue;
     }
     if (ch === '"') {
-      if (field === null || field === '') { quoted = true; field = field ?? ''; }
-      else field += ch;
+      // A quote opens a quoted field only at the field's start: within a field it is part of the text, so a label such as
+      // Group "A" is kept whole rather than shortened to A (reliability audit A8).
+      if (field === null ? i === start : field === '') { quoted = true; field = field ?? ''; }
+      else if (field !== null) field += ch;
     } else if (ch === delimiter) {
       finish(field ?? text.slice(start, i)); field = null; start = i + 1;
     } else if (ch === '\n' || ch === '\r') {
@@ -92,6 +94,15 @@ export function scanDelimited(text, delimiter, emit) {
   if (tail !== '' || c > 0) { finish(tail); r++; }
   else if (!any) r = 0;
   return {rows: r, cols};
+}
+// The text Copy puts on the clipboard: tab-separated fields, quoted where a field holds a tab, line break or quote, one line per
+// row. A last row with nothing in it is ended explicitly, so a paste of the text covers every copied row and clears the cells
+// under the empty one rather than leaving their old values (reliability audit A8).
+export function delimitedText(store, rows, cols) {
+  const quote = v => /[\t\n\r"]/.test(v) ? '"' + v.replaceAll('"', '""') + '"' : v;
+  const lines = rows.map(r => cols.map(c => quote(store.get(c, r))).join('\t'));
+  const text = lines.join('\n');
+  return lines.length && lines[lines.length - 1] === '' ? text + '\n' : text;
 }
 // The smallest index i below n for which after(i) holds, or n: a binary search over a condition that, once it holds, holds
 // for every later index.
@@ -149,8 +160,15 @@ export function deriveKind(text, original) {
   if (original?.kind === 'timespan' && TIMESPAN.test(text)) return KIND_INDEX.get('timespan');
   if (original?.kind === 'boolean' && BOOLEAN.test(text)) return KIND_INDEX.get('boolean');
   const trimmed = text.trim();
-  if (trimmed !== '' && NUMERIC.test(trimmed) && Number.isFinite(Number(trimmed)) && !LEADING_ZERO.test(trimmed)) return NUMBER;
+  if (trimmed !== '' && NUMERIC.test(trimmed) && Number.isFinite(Number(trimmed)) && !LEADING_ZERO.test(trimmed) && !longWholeNumber(trimmed)) return NUMBER;
   return TEXT;
+}
+// Whole-number digits beyond the integers a double holds exactly (above 9007199254740991 in size, such as a long identifier)
+// stay text when typed or pasted, as CSV import keeps them (csv.mjs csvKind). As numbers they would be saved and read back as
+// the double's shortest form, so 1000000000000000128 would return as 1000000000000000100, +9007199254740992 would lose its
+// sign and 1000000000000000000000 would become 1e+21 (reliability audit A6). Decimals and exponents are numbers as before.
+function longWholeNumber(text) {
+  return /^[+-]?\d+$/.test(text) && !Number.isSafeInteger(Number(text));
 }
 
 class Column {
@@ -444,6 +462,27 @@ export class GridStore {
   }
   // Typed column records for the given columns, as snapshot.mjs encodes them. Rows are shifted
   // by `rowOffset`; with `header`, the column titles become row 0. Formulas are not carried.
+  // The last row of column c, from row start, whose formula result cannot be used, or -1: the AI reads' range when no last
+  // row is given reaches it, as such a cell reads as empty text and the column's used rows can end above it.
+  // The rows (a count) down to the last formula or formula result cell, from row `start`, whose value cannot be used, and the
+  // columns holding one: such a cell reads as empty text, so the used range alone can stop above it (reliability audit A3).
+  unavailableExtent(start = 0) {
+    let rows = 0; const columns = [];
+    for (let c = 0; c < this.columns.length; c++) {
+      const r = this.lastUnavailableIn(c, start);
+      if (r >= 0) { rows = Math.max(rows, r + 1); columns.push(c); }
+    }
+    return {rows, columns};
+  }
+  lastUnavailableIn(c, start = 0) {
+    let last = -1;
+    for (const r of this.cols[c]?.formula.keys() ?? []) if (r >= start && r > last && this.formulaUnavailable(c, r)) last = r;
+    for (const {firstRow, lastRow} of this.formulaResultSpans(c)) {
+      const r = this.unavailableResultRow(c, Math.max(firstRow, start, last + 1), Math.min(lastRow, this.rows - 1), true);
+      if (r > last) last = r;
+    }
+    return last;
+  }
   // The first cell of these columns, in rows start to end, whose formula result cannot be used, as [c, r], or null
   // (firstUnavailableResult, for the columns and rows named).
   firstUnavailableIn(columns, start = 0, end = Infinity) {
@@ -553,10 +592,13 @@ export class GridStore {
     if (!patches.length && rows === this.rows && cols === this.columns.length && !inserts.length) return false;
     const step = {patches, oldRows: this.rows, newRows: rows, oldCols: this.columns.length, newCols: cols, bytes, inserts: inserts.map(i => ({col: i.col, count: i.count}))};
     this.replay(step, true);
+    // undoBytes counts the steps held for undo and redo. A new edit discards the redo steps, which then no longer count before the
+    // budget is applied, so abandoned steps cannot push out ones that can still be undone (reliability audit A10).
+    for (const s of this.redoStack) this.undoBytes -= s.bytes;
+    this.redoStack = [];
     this.undoStack.push(step);
     this.undoBytes += bytes;
     while (this.undoStack.length > UNDO_STEPS || this.undoBytes > UNDO_BYTES && this.undoStack.length > 1) this.undoBytes -= this.undoStack.shift().bytes;
-    this.redoStack = [];
     return true;
   }
   shiftColumns(ins, forward) {

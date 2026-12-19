@@ -626,6 +626,13 @@ final class ChatGPTTutor {
     /// Sign Out has been chosen and has not finished: nothing more is read or sent for the account that is leaving. (Sign
     /// Out chosen while AI Options was still reading the model list sent the provider a request after the sign-out.)
     private var signingOut = false
+    /// Counts the times Sign Out was chosen. A question prepared before it never goes out, whether the logout then succeeds or
+    /// fails: each question compares the count it started with after every wait and in the step that writes it (reliability
+    /// audit C1, after a question held at thread/start reached the connector once the logout was asked for).
+    private var signOutsChosen = 0
+    /// Sign Out was chosen (AI Options' button, or Switch Account confirmed): questions already prepared are retired at once,
+    /// before the sign-out itself starts.
+    func signOutChosen() { signOutsChosen += 1 }
     /// The recipient of a connection whose account the service does not identify by both of its ids: renewed for each
     /// connection, at each start, and whenever anything the service reports about the account changes (`unidentifiedEvidence`).
     private var unidentifiedRecipient = AIRecipient.unidentified(provider:"chatgpt")
@@ -1024,7 +1031,7 @@ final class ChatGPTTutor {
         status = account == nil ? "Not connected" : "Connected to ChatGPT"; changed?()
     }
     func signOut() async throws {
-        signingOut = true; defer { signingOut = false }
+        signingOut = true; signOutsChosen += 1; defer { signingOut = false }
         try await ensureStarted(); await cancelSignIn()
         // A reply going to this account stops as for any change of recipient, in the words for an account no longer connected
         // (host contract 2), so the panes and Learning say why and put the question back in its box.
@@ -1179,7 +1186,9 @@ final class ChatGPTTutor {
             let signedOut = AIConnectionSnapshot(provider:provider,state:.signedOut,account:nil,workspace:nil,recipient:nil)
             return AIRecipientChanged(message:AIConnectionText.destinationChanged(signedOut,sent:false),sent:false,signedOut:true)
         }
-        if signingOut { throw leaving() }
+        let signOuts = signOutsChosen
+        func retired() -> Bool { signingOut || signOutsChosen != signOuts }
+        if retired() { throw leaving() }
         // The question goes only to the account the user was shown, never silently to another.
         if let expected, expected != recipient { throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:false),sent:false) }
         let bound = recipient
@@ -1187,7 +1196,7 @@ final class ChatGPTTutor {
         // leaves the usual fallback for the model, but no effort can be applied without a verified catalogue.
         if AIModelPreference.chosen != nil || effortChoice != nil, (models == nil && !modelListTried) || modelRead != nil {
             await refreshModels(); try Task.checkCancellation()
-            if signingOut { throw leaving() }
+            if retired() { throw leaving() }
             guard recipient == bound else { throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:false),sent:false) }
         }
         sent.value = AIModelPreference.chosen; sent.recipient = bound
@@ -1205,7 +1214,8 @@ final class ChatGPTTutor {
         defer { Task { @MainActor in _ = try? await self.request("thread/unsubscribe",["threadId":thread]) } }
         try Task.checkCancellation()
         // The account is checked again after each wait: a question prepared for one account never goes to another, and no
-        // reply exists yet that a change could stop (Codex QA, 12 December 2026).
+        // reply exists yet that a change could stop (Codex QA, 12 December 2026). Nor does one prepared before Sign Out.
+        if retired() { throw leaving() }
         guard recipient == bound else { throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:false),sent:false) }
         let token = UUID()
         let outcome: Result<Reply,Error>
@@ -1228,6 +1238,7 @@ final class ChatGPTTutor {
                 Task { @MainActor in
                     // The last look before the question leaves, in the same step as writing it (request writes at once).
                     guard self.activeReply?.token == token else { return }
+                    if retired() { self.cancelReply(token:token,error:leaving()); return }
                     guard self.recipient == bound else { self.stopReplyForAnotherRecipient(); return }
                     self.activeReply?.dispatched = true
                     questionSent?()

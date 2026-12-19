@@ -189,8 +189,11 @@ extension Viewer {
             return value
         }
         private func readUncached(_ frame: RunRecordR.Frame) async throws -> [[String: Any]] {
-            if let grid = viewer.documents.first(where: { $0.kind == "grid" && $0.workbookSourceURL?.path == frame.path }) ?? viewer.documents.first(where: { $0.kind == "grid" && $0.workbookName == frame.file }) {
+            if let grid = RunRecordR.openWorkbook(path: frame.path, file: frame.file, in: viewer.documents) {
                 return try await RunRecordR.read(frame, fromGrid: grid)
+            }
+            if !frame.path.contains("/"), viewer.documents.filter({ $0.kind == "grid" && $0.workbookSourceURL == nil && $0.workbookName == frame.file }).count > 1 {
+                throw RunRecordR.Failure(message: "more than one open workbook is called \(frame.file); close the others to read it")
             }
             var isDirectory: ObjCBool = false
             guard frame.path.contains("/"), FileManager.default.fileExists(atPath: frame.path, isDirectory: &isDirectory), !isDirectory.boolValue,

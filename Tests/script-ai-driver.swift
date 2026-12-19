@@ -365,6 +365,7 @@ import WebKit
         try check(true,"Help opens the bundled example workbook with its PEFR data")
         // Last, because a worksheet of its own changes the documents that the accepted sharing covered.
         try await checkColumnTitleNotes(v)
+        try await checkUnavailableResults(v)
         if CommandLine.arguments.contains("--stay-open") { v.window.setContentSize(NSSize(width:1200,height:850));ai.open(large) }
     }
     @MainActor static func checkRReplay(_ v: Viewer,_ first: Document,_ workbook: Document) async throws {
@@ -435,6 +436,37 @@ import WebKit
         let context=ScriptAIContext(viewer:v,script:nil,workbook:workbook,active:{true})
         let read=try await context.call("statsdirect_read_data",["documentId":workbook.id,"columns":[0,1],"firstRow":2,"lastRow":4])
         try check((read["rCode"] as? String)?.contains("column_1")==true && context.rData.contains("10, 20, 30"),"read_data supplies explicit R bindings from the exact bounded worksheet read")
+    }
+
+    /// Reliability audit A3 (Codex's retest of 19129e9a): Codex's sheet, A2 = 10, A3 = 20, A4 = B4*2, B4 = 15. A Script AI read
+    /// holding a formula result that may be out of date or was never saved is refused before any R data exists, with a last row or
+    /// without one, and after an edit makes A4's saved 30 stale; a deliberately shorter range and a valid saved result are read.
+    @MainActor static func checkUnavailableResults(_ v: Viewer) async throws {
+        let book=v.newDocument(kind:"grid",title:"STALE_WORKBOOK",url:v.root.appendingPathComponent("Grid/index.html"))
+        try await wait { (try? await book.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool==true }
+        func load(_ a4: String, edit: Bool = false) async throws { _=try await book.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});" + (edit ? "statsDirectGrid.setCellText({col:1,row:3,text:'50'});" : "") + "true") }
+        func values(_ read: [String:Any]) -> [String] { ((read["columns"] as? [[String:Any]])?.first?["values"] as? [Any] ?? []).compactMap { $0 as? String } }
+        let missing="{col:0,row:3,text:'',kind:'blank',formula:'B4*2'}", cached="{col:0,row:3,text:'30',kind:'number',formula:'B4*2'}"
+        let explicit:[String:Any]=["documentId":book.id,"columns":[0],"firstRow":2,"lastRow":4], implicit:[String:Any]=["documentId":book.id,"columns":[0],"firstRow":2]
+        let cases:[(String,Bool,[String:Any],String)]=[(missing,false,explicit,"A2:A4 with A4's result never saved"),(missing,false,implicit,"rows from 2 with no last row and A4's result never saved"),
+                                                       (cached,true,explicit,"A2:A4 after an edit made A4's saved result stale"),(cached,true,implicit,"rows from 2 with no last row after the edit")]
+        for (a4,edited,args,what) in cases {
+            try await load(a4,edit:edited)
+            let context=ScriptAIContext(viewer:v,script:nil,workbook:book,active:{true})
+            do { _=try await context.call("statsdirect_read_data",args); throw NSError(domain:"ScriptAI",code:1,userInfo:[NSLocalizedDescriptionKey:"A3: Script AI read allowed: "+what]) }
+            catch let error as ChatGPTTutor.Failure {
+                try check(error.message.hasPrefix("Cell A4 holds a formula result that may be out of date or was never saved") && context.rData.isEmpty,"A3: Script AI refuses "+what+" before any R data (\(error.message))")
+            }
+        }
+        try await load(missing)
+        let shortContext=ScriptAIContext(viewer:v,script:nil,workbook:book,active:{true})
+        let shorter=try await shortContext.call("statsdirect_read_data",["documentId":book.id,"columns":[0],"firstRow":2,"lastRow":3])
+        try check(values(shorter)==["10","20"] && shortContext.rData.contains("c(10, 20)"),"A3 control: Script AI reads a deliberately shorter range above the missing result")
+        try await load(cached)
+        let validContext=ScriptAIContext(viewer:v,script:nil,workbook:book,active:{true})
+        let valid=try await validContext.call("statsdirect_read_data",implicit)
+        try check(values(valid)==["10","20","30"] && validContext.rData.contains("c(10, 20, 30)") && valid["unavailableCell"]==nil,"A3 control: Script AI reads a valid saved result with its R binding")
+        v.remove(book)
     }
 
     /// As on Windows 5.4.4 (64ba2c31): a worksheet read whose titles are only column positions says so, ChatGPT's own reads

@@ -156,11 +156,14 @@ test('loader extras travel with a snapshot and R tables are built from typed col
   assert.equal(store.loaded(1, 2).rRaw, '18263.5');
   const {tables, sheets} = rDataTables(book);
   assert.deepEqual(tables, [{name: 'frame', shape: 'data.frame', rowNames: ['a', 'b', 'c'], rowNamesType: 'character', rows: 3, columns: [
-    {name: 'label', type: 'character', levels: [], naLevel: false, ordered: false, tzone: ''}, {name: 'when', type: 'Date', levels: [], naLevel: false, ordered: false, tzone: ''}]}]);
+    {name: 'label', type: 'character', levels: [], naLevel: 0, ordered: false, tzone: ''}, {name: 'when', type: 'Date', levels: [], naLevel: 0, ordered: false, tzone: ''}]}]);
   const [label, when] = sheets[0].columns;
   assert.deepEqual([Array.from(label.rows), Array.from(label.kinds), [...label.texts], [...label.extras]], [[0, 1, 2], [2, 0, 0], [[0, 'row 1']], [[1, '{"rMissing":true}']]]);
   assert.deepEqual([Array.from(when.kinds), [...when.extras]], [[3, 3, 3], [[1, '{"rRaw":"18263.5"}']]]);
-  // An edited cell loses its R markers; numbers travel as doubles without text.
+  // An edited cell loses its R markers; numbers travel as doubles without text. A table with explicit row names is saved back
+  // only unchanged (reliability audit R3, as on Windows), so this one is given automatic row names first.
+  assert.throws(() => { store.apply([[0, 1, 'x']]); try { rDataTables(book); } finally { store.undo(); } }, /explicit row names/);
+  book.sheets[0].rRowNames = [];
   store.apply([[1, 2, '2021-06-30'], [0, 2, '7']]);
   const edited = rDataTables(book).sheets[0].columns;
   assert.deepEqual([[...edited[1].extras], edited[0].kinds[1], edited[0].nums[1], [...edited[0].texts]], [[], 1, 7, [[0, 'row 1']]]);

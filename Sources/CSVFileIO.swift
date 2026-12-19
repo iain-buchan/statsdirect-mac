@@ -24,7 +24,10 @@ enum CSVFileIO {
         guard data.count <= maximumBytes else {
             throw error("Saved as CSV or TSV, this worksheet would be larger than 50 MB, the most StatsDirect can open again. Save it as an Excel workbook instead.")
         }
-        try data.write(to: url, options: .atomic)
+        // Written privately and moved into place with the old file's access, as the other data files are (FileReplacement,
+        // reliability audit R5): an atomic write would stage the text in the destination folder, open to what that folder
+        // grants, and leave the old file's access-control list behind.
+        try FileReplacement.write(data, to: url)
     }
     private static func error(_ message: String) -> NSError {
         NSError(domain: "StatsDirect.CSV", code: 1, userInfo: [NSLocalizedDescriptionKey: message])

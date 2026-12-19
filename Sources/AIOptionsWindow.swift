@@ -651,6 +651,7 @@ import Cocoa
         case .signingIn: Task { @MainActor in await tutor.cancelSignIn(); refresh() }
         case .offline: connect(.signInAgain)
         case .connected:
+            tutor.signOutChosen()
             Task { @MainActor in
                 do { try await tutor.signOut() } catch { message.stringValue = error.localizedDescription }
                 refresh()
@@ -751,6 +752,7 @@ import Cocoa
         alert.addButton(withTitle: "Switch Account"); alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
+            if self.tutor.provider == provider, self.tutor.recipient == original { self.tutor.signOutChosen() }
             Task { @MainActor in
                 guard self.tutor.provider == provider, self.tutor.recipient == original else { return }
                 do { try await self.tutor.signOut() } catch { self.message.stringValue = error.localizedDescription; self.refresh(); return }

@@ -8,6 +8,34 @@ import WebKit
 // read through the engine, else the reason they could not be read. Which recipe a record has is the engine's to say, from its copy of
 // the shared manifest (the completed snapshot's flag, and Viewer.recipesAvailable for records read back from files).
 enum RunRecordR {
+    /// The open worksheet a record's input names, found as the Windows reader finds it (frmMain.FindOrOpenGrid with
+    /// WindowInformation.IsFile): a saved workbook by its full path alone, so another open file of the same name is never taken
+    /// for it and the file itself is read instead (reliability audit A5); a workbook that had never been saved by its name,
+    /// among the open workbooks never saved, and only when one alone has that name.
+    @MainActor static func openWorkbook(path: String, file: String, in documents: [Document]) -> Document? {
+        let grids = documents.filter { $0.kind == "grid" }
+        if path.contains("/") {
+            let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+            return grids.first { grid in
+                guard let url = grid.workbookSourceURL else { return false }
+                return url.path == path || url.resolvingSymlinksInPath().path == resolved
+            }
+        }
+        let name = path.isEmpty ? file : path
+        let named = grids.filter { $0.workbookSourceURL == nil && !name.isEmpty && $0.workbookName == name }
+        return named.count == 1 ? named[0] : nil
+    }
+    /// The open worksheet a result's record names, its inputs first and then its source, by the same rule (the AI pane's offer of
+    /// the result's workbook).
+    @MainActor static func resultWorkbook(_ record: [String: Any], in documents: [Document]) -> Document? {
+        var places = record["inputs"] as? [[String: Any]] ?? []
+        if let source = record["source"] as? [String: Any] { places.append(source) }
+        for place in places {
+            let file = place["file"] as? String ?? "", path = place["path"] as? String ?? ""
+            if let grid = openWorkbook(path: path.isEmpty ? file : path, file: file, in: documents) { return grid }
+        }
+        return nil
+    }
     struct Failure: LocalizedError { let message: String; var errorDescription: String? { message } }
     static let maxColumn = 16384, maxRow = 1_048_576
     /// The most cells one frame, and a record's frames together, may point to: a record read from a file could otherwise ask the open

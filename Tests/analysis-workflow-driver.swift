@@ -207,6 +207,31 @@ private final class WorksheetMenuProbe: NSObject {
         try check(clipboard.string(forType:.string)==expectedCopy, "native Cut copies every cell before clearing the selection")
         _ = try await js(grid,"statsDirectGrid.undo();true")
         try await wait { try await js(grid,"statsDirectGrid.copyText()") as? String == expectedCopy }
+        // Reliability audit A8 (19 Dec 2026): Edit → Copy puts a field holding a quote in quotes and ends an empty last row, so that
+        // Edit → Paste of the copy clears that row instead of leaving what was there. (A draft's Copy threw: Codex's probe.)
+        guard let editMenu = NSApp.mainMenu, let copyItem = item(editMenu, "copy"), let pasteItem = item(editMenu, "paste") else {
+            throw NSError(domain: "AnalysisWorkflow", code: 1, userInfo: [NSLocalizedDescriptionKey: "Edit → Copy or Paste missing"])
+        }
+        func values(_ column: Int) async throws -> String {
+            try await js(grid, "statsDirectGrid.columnValues({columns:[\(column)],first:1,last:2}).columns[0].values.join('|')") as? String ?? "?"
+        }
+        _ = clipboard.clearContents(); _ = clipboard.setString("Group \"A\"\n\n", forType: .string)
+        try await selectForMenu(["x": 0, "y": 0, "width": 1, "height": 2])
+        viewer.editCommand(pasteItem)
+        try await wait { try await values(0) == "Group \"A\"|" }
+        try await selectForMenu(["x": 0, "y": 0, "width": 1, "height": 2])
+        _ = clipboard.clearContents()
+        viewer.editCommand(copyItem)
+        try await wait { clipboard.string(forType: .string) == "\"Group \"\"A\"\"\"\n\n" }
+        let before = try await values(1)
+        try check(!before.hasSuffix("|"), "the paste target's second row holds a value before the paste")
+        try await selectForMenu(["x": 1, "y": 0, "width": 1, "height": 2])
+        viewer.editCommand(pasteItem)
+        try await wait { try await values(1) == "Group \"A\"|" }
+        try check(true, "Edit → Copy quotes a field holding a quote and ends an empty last row; Edit → Paste of it reads the quote back and clears that row (audit A8)")
+        _ = try await js(grid, "statsDirectGrid.undo();statsDirectGrid.undo();true")
+        try await selectForMenu(twoByTwo)
+        try await wait { try await js(grid,"statsDirectGrid.copyText()") as? String == expectedCopy }
         _ = clipboard.setString("context reload canary",forType:.string)
         let controlMenu = try await nativeClick(down:.leftMouseDown,up:.leftMouseUp,flags:.control)
         try check(try await yes(grid,"window.trustedWorksheetMenu && "+hasTwoByTwo), "Control-click opens the native editing menu on the highlighted cells")

@@ -128,6 +128,8 @@ import Cocoa
         if isChatGPT { await chat.cancelSignIn() }
         else { copilot?.cancelSignIn() }
     }
+    /// Sign Out was chosen: ChatGPT questions already prepared are retired at once (ChatGPTTutor.signOutChosen).
+    func signOutChosen() { if isChatGPT { chat.signOutChosen() } }
     func signOut() async throws {
         if isChatGPT { try await chat.signOut() }
         else if let claude { try claude.remove() }

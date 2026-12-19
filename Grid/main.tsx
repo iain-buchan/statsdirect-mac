@@ -10,7 +10,7 @@ import {worksheetCommands} from './worksheet-commands.mjs';
 import {worksheetRImport} from './worksheet-r.mjs';
 import type {WorksheetCommand} from './WorksheetAnalysis';
 import {findCell} from './find.mjs';
-import { columnName, MAX_ROWS, MAX_COLS } from './store.mjs';
+import { columnName, delimitedText, MAX_ROWS, MAX_COLS } from './store.mjs';
 import { rDataTables } from './r-data.mjs';
 import { csvWorkbook } from './csv.mjs';
 import { tutorInfo, tutorData, worksheetAIData, copilotSelection } from './tutor-data.mjs';
@@ -266,8 +266,7 @@ function App() {
   };
   const copy = () => {
     const {rows,cols} = editableCells('copy');
-    const quote = (v: string) => /[\t\n\r"]/.test(v) ? '"' + v.replaceAll('"', '""') + '"' : v;
-    return rows.map(r => cols.map(c => quote(store.get(c, r))).join('\t')).join('\n');
+    return delimitedText(store, rows, cols);
   };
   const paste = (text: string) => {
     attempt(() => {

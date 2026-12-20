@@ -3,8 +3,8 @@ statsdirect_r_script entry's "rSession" requests (FullEngine/RSessionFile.cs).
 
 Windows is the master of the format, and its reader's rules and words are the ones checked here. First the test files both
 platforms share (tests/InteractiveRWindows/SessionFiles in the engine repository, listed in fixtures.json): the two that
-open read as Windows' own checks read them, and each of the fifteen a reader must refuse is refused for its reason with
-nothing written. Then a session written by the engine is read back with every part as it was given; the answer's SHA-256
+open read as Windows' own checks read them, and each one a reader must refuse (sixteen at Windows 5.5.0) is refused for
+its reason with nothing written. Then a session written by the engine is read back with every part as it was given; the answer's SHA-256
 is the file's own; an existing file is never written over. Then the rules of reading, with files made here by Python's
 zipfile so that the engine never checks its own work.
 
@@ -50,7 +50,11 @@ try:
             if words[item['reason']] not in answer.get('error', '') or (folder.exists() and any(folder.iterdir())):
                 raise SystemExit('FAIL: %s was not refused as %s with nothing written: %s' % (item['file'], item['reason'], json.dumps(answer)[:300]))
             count += 1
-        check(count == 15 and len(listed) == 17, 'each of the 15 shared test files a session reader must refuse is refused in its own words, with nothing written')
+        opening = sorted(item['file'] for item in listed if item['result'] == 'opens')
+        check(count >= 15 and count + 2 == len(listed) and opening == ['valid-no-variables-no-data.sdrsession', 'valid.sdrsession']
+              and all((FIXTURES / item['file']).exists() for item in listed),
+              'each of the %d shared test files a session reader must refuse is refused in its own words, with nothing written' % count)
+        print('R session file: %d shared test files read (%d refused)' % (len(listed), count))
         folder = work / 'shared-valid'
         valid = ask({'read': {'file': str(FIXTURES / 'valid.sdrsession'), 'folder': str(folder)}})
         check('error' not in valid, 'the shared valid session opens: ' + json.dumps(valid)[:300])

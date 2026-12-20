@@ -125,6 +125,8 @@ public static class RSessionFile {
             try { return Read(zip, folder, hash); }
             catch (InvalidDataException) { throw new Exception(Damaged); }
             catch (JsonException) { throw new Exception(Damaged); }
+            // A value of a kind the reader did not expect, anywhere in a file from elsewhere, is a damaged file and never an error of the program's
+            catch (InvalidOperationException) { throw new Exception(Damaged); }
         }
     }
 
@@ -143,6 +145,7 @@ public static class RSessionFile {
         var root = manifest.RootElement;
         if (root.ValueKind != JsonValueKind.Object || Text(root, "format") != Format) throw new Exception(NotASession);
         // Only the format and its version decide: the application's own version differs between the platforms
+        // (a version that is not a number, such as the text "1", is not a session's)
         if (!root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int number) || number < 1) throw new Exception(NotASession);
         if (number > Version) throw new Exception(NewerMessage);
 

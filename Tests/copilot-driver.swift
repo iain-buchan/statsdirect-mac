@@ -474,7 +474,8 @@ extension CopilotRegistration {
         guard let worksheet = v.active else { throw CopilotFailure.changed }
         v.openWorksheetAI(worksheet)
         guard let pane = v.worksheetAI else { throw CopilotFailure.changed }
-        try await wait("blank worksheet") { pane.visible && !worksheet.web.isLoading && worksheet.aiWorksheet != nil && !v.aiService.isCheckingAccount }
+        try await wait("blank worksheet") { pane.visible && worksheet.gridPageReady && !worksheet.web.isLoading &&
+            worksheet.pendingWorkbook == nil && worksheet.aiWorksheet != nil && !v.aiService.isCheckingAccount }
         func grid(_ doc: Document,_ script: String) async throws {
             _ = try await doc.web.callAsyncJavaScript(script + ";return true",arguments:[:],in:nil,contentWorld:.page)
         }
@@ -492,21 +493,26 @@ extension CopilotRegistration {
                 return pane.share.window != nil && !pane.share.isHiddenOrHasHiddenAncestor && pane.share.isEnabled
             }
         }
-        let beforeEdits = worksheet.gridVersion
+        // The paste hook captures a render's store. Load the whole synthetic sheet into the current workbook,
+        // even if React has not yet replaced the bridge for the opening untitled sheet.
         try await grid(worksheet,"""
             const g=statsDirectGrid;
-            ['QZAGE','26','53','68','unselected_QZ'].forEach((text,row)=>g.setCellText({col:0,row,text}));
+            await g.loadWorkbook({name:'Synthetic',sheets:[{name:'Ages',rows:100,columns:8,headerRow:false,
+              cells:['QZAGE','26','53','68','unselected_QZ'].map((text,row) =>
+                ({col:0,row,text,kind:row===0 || row===4 ? 'text' : 'number'}))}]});
             g.selectCells({x:0,y:1,width:1,height:3})
             """)
-        try await wait("five synthetic edits and A2:A4 in both the grid and AI Assist") {
-            guard worksheet.gridVersion >= beforeEdits + 5, worksheet.aiWorksheet?.label == "A2:A4" else { return false }
-            let ready = try? await worksheet.web.evaluateJavaScript("""
-                (() => { const g = statsDirectGrid, a = g.copilotSelection();
-                  return a.firstRow === 2 && a.lastRow === 4 && a.columns?.length === 1 && a.columns[0] === 0
-                    && g.worksheetAIData(a).columns[0].values.join(',') === '26,53,68'; })()
-                """)
-            return ready as? Bool == true
+        try await wait("Ages A2:A4 in AI Assist") {
+            worksheet.aiWorksheet?.sheetName == "Ages" && worksheet.aiWorksheet?.hasData == true &&
+                worksheet.aiWorksheet?.label == "A2:A4"
         }
+        let fixture = try await worksheet.web.evaluateJavaScript("""
+            (() => { const g = statsDirectGrid, a = g.copilotSelection();
+              return a.firstRow === 2 && a.lastRow === 4 && a.columns?.length === 1 && a.columns[0] === 0
+                && g.worksheetAIData(a).columns[0].values.join(',') === '26,53,68'
+                && g.tutorData({columns:[0],firstRow:1,lastRow:5}).columns[0].values.join(',') === 'QZAGE,26,53,68,unselected_QZ'; })()
+            """)
+        try check(fixture as? Bool == true, "the local synthetic sheet has three selected numbers and both outside markers")
         try await submit("Private turn")
         try check(mock.latestJSON["currentQuestion"] as? String == "Private turn" && noCellData(),"sharing off sends no worksheet details")
         try await openSharing()

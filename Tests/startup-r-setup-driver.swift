@@ -69,6 +69,8 @@ import WebKit
         try check(v.documents.count == 1 && initial.kind == "grid" && !initial.gridDirty && initial.gridVersion == 0, "ordinary startup goes straight to a clean blank worksheet")
         let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as! [[String: Any]]
         try check(types.allSatisfy { $0["LSHandlerRank"] as? String == "Alternate" } && types.contains { ($0["CFBundleTypeExtensions"] as? [String])?.contains("xlsx") == true }, "Finder supports StatsDirect files without claiming their default application")
+        let sessions: Bool = types.contains { ($0["CFBundleTypeExtensions"] as? [String])?.contains("sdrsession") == true }
+        try check(sessions, "Finder knows a StatsDirect R session as a file StatsDirect opens")
         let csv = folder.appendingPathComponent("Measurements.csv")
         try "Before,After\n12,10\n18,15\n".write(to: csv, atomically: true, encoding: .utf8)
         v.application(NSApp, open: [csv])

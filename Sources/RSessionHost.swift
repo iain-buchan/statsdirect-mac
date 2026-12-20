@@ -1,6 +1,6 @@
 import Cocoa
 
-// Saving and opening R sessions (the .sdrsession file shared with Windows 5.5.0; RSessionFile.swift), and the question
+// Saving and opening R sessions (the .sdrsession file shared with Windows 5.4.10; RSessionFile.swift), and the question
 // asked when an R console with work of the user's own is closed or StatsDirect quits.
 extension Viewer {
     /// The engine's reader and writer of session files (FullEngine/RSessionFile.cs).
@@ -61,7 +61,7 @@ extension Viewer {
                 var data: URL?
                 if let path = answer["data"] as? String {
                     // In the editor the script reads its data file where this console keeps it, and the line that names
-                    // the file is left out; saving the session puts both back (Windows 5.5.0).
+                    // the file is left out; saving the session puts both back (Windows 5.4.10).
                     let file = URL(fileURLWithPath: path)
                     data = file
                     script = RSessionScriptData.withoutMarker(script)
@@ -79,7 +79,7 @@ extension Viewer {
         }
     }
 
-    /// The question for an R console with work of the user's own, on closing it and on quitting (Windows 5.5.0). `then`
+    /// The question for an R console with work of the user's own, on closing it and on quitting (Windows 5.4.10). `then`
     /// hears true when the console may go: the session was saved, or the user chose not to save it. A save that does not
     /// happen (R is busy, or the save is cancelled or fails) leaves the console open.
     func askToSaveRSession(_ pane: RConsolePane, then: @escaping @MainActor (Bool) -> Void) {

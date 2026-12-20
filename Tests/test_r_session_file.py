@@ -1,14 +1,14 @@
-"""StatsDirect R session files (.sdrsession, format version 1, shared with Windows 5.5.0) through the real engine: the
+"""StatsDirect R session files (.sdrsession, format version 1, shared with Windows 5.4.10) through the real engine: the
 statsdirect_r_script entry's "rSession" requests (FullEngine/RSessionFile.cs).
 
 Windows is the master of the format, and its reader's rules and words are the ones checked here. First the test files both
 platforms share (tests/InteractiveRWindows/SessionFiles in the engine repository, listed in fixtures.json): the two that
-open read as Windows' own checks read them, and each one a reader must refuse (sixteen at Windows 5.5.0) is refused for
+open read as Windows' own checks read them, and each one a reader must refuse (sixteen at Windows 5.4.10) is refused for
 its reason with nothing written. Then a session written by the engine is read back with every part as it was given; the answer's SHA-256
 is the file's own; an existing file is never written over. Then the rules of reading, with files made here by Python's
 zipfile so that the engine never checks its own work.
 
-The shared files come with the pinned engine once it holds the R session feature (v5.5.0); before that they are read from
+The shared files come with the pinned engine once it holds the R session feature (v5.4.10); before that they are read from
 STATSDIRECT_SESSION_FIXTURES when it names a folder, and their absence is said, never passed over in silence."""
 import sys, json, os, hashlib, shutil, struct, subprocess, tempfile, zipfile
 from pathlib import Path
@@ -81,7 +81,7 @@ try:
     elif (UPSTREAM / 'StatsDirectUI/R/Interactive/R-SESSION-FILE.md').exists():
         raise SystemExit('FAIL: the pinned engine has R sessions but not the shared test files at ' + str(FIXTURES))
     else:
-        print('R session file: the pinned engine is older than the shared test files (Windows 5.5.0), so they were not read here')
+        print('R session file: the pinned engine is older than the shared test files (Windows 5.4.10), so they were not read here')
 
     # --- A session written by the engine and read back
     svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>'

@@ -56,7 +56,7 @@ extension RExternalScript {
     private var sequence = -1
     private var hasExecuted = false
     var prepareAIScriptPackages = false
-    /// The session file this console was opened from or last saved as: Save then saves the session (Windows 5.5.0).
+    /// The session file this console was opened from or last saved as: Save then saves the session (Windows 5.4.10).
     private(set) var sessionFileURL: URL?
     /// The Script as StatsDirect made or opened it, or as it was last saved: an edit of the user's is a difference from it
     /// (a command typed in the Console adds to the Script).
@@ -697,7 +697,7 @@ extension RExternalScript {
     }
 }
 
-// MARK: R sessions (the .sdrsession file shared with Windows 5.5.0; RSessionFile.swift)
+// MARK: R sessions (the .sdrsession file shared with Windows 5.4.10; RSessionFile.swift)
 // The rules and the Console's words are Windows' (StatsDirectUI/UI/frmScript.Session.cs and R-SESSION-FILE.md in the engine).
 extension RConsolePane {
     private func endService(_ id: String, _ status: String) {

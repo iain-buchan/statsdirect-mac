@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "format": "statsdirect-builtin-tutor-import",
   "repository": "https://github.com/iain-buchan/statisticalhelp",
-  "commit": "e9d9b43f39dc5cbab78a621560b8d8fb101e68ca",
+  "commit": "8f45a80712464bebbb927064855015738e4e6d5e",
   "source": "Published/Tutor",
   "publisher": "StatsDirectHelpEditor",
   "producerSchemaVersion": 1,
-  "producerManifestSHA256": "de2381cf6b8ca438bb9caaf3c01c577ebb620214deaa0081e1189cb1993fab8e",
+  "producerManifestSHA256": "e3741ebc2d45848cd177ff8076c4a2fd54757df413b14938351b03805ad88229",
   "sourceCourseId": "statsdirect-health-foundations",
   "sourceCourseVersion": "2026-11-15-biostatistics",
   "bankVersion": "2026-11-15-biostatistics-cc2d92a4dc90",
@@ -14,16 +14,16 @@
   "reviewWarningCount": 47,
   "sha256": {
     "Content/Learn/lessons.json": "2b4c12848181707cc616bc1ec2ef6189aa40355bb3b3c657a7ef26a6c4808424",
-    "Content/learning-source-manifest.json": "5e8ee223e8f6343609f5ce4872ffcb8e1afd708f8fab46dc7930563cd514ae7a",
+    "Content/learning-source-manifest.json": "cd78ea38b225b890f6dd8480c82c8673009944b8cc7a467e410d95f81f615b2c",
     "Learn/AuthoredTutor/README.md": "d1882f2adea41402cb0e661534eb8b4be05752ec60b9f5e3fe6598d2532e87b4",
     "Learn/AuthoredTutor/bank.mjs": "f7a8616ef676737e836ce85270309f8ee02e3cb8e90817c26f22b86c4b9a2800",
     "Learn/AuthoredTutor/lessons.json": "2b4c12848181707cc616bc1ec2ef6189aa40355bb3b3c657a7ef26a6c4808424",
-    "Learn/AuthoredTutor/manifest.json": "de2381cf6b8ca438bb9caaf3c01c577ebb620214deaa0081e1189cb1993fab8e",
+    "Learn/AuthoredTutor/manifest.json": "e3741ebc2d45848cd177ff8076c4a2fd54757df413b14938351b03805ad88229",
     "Learn/AuthoredTutor/questions.json": "c3340cd7cd055ad399e499a18529c7f6b20c8c3a3ea040e0d5c18fd89ab0c5ea",
     "Learn/AuthoredTutor/tracks.json": "4d55754bb0de19338402aca455546d77dad4c09eb7edefff70478d342c88bdd2",
     "Learn/lessons.json": "2b4c12848181707cc616bc1ec2ef6189aa40355bb3b3c657a7ef26a6c4808424"
   },
-  "publicationManifestSHA256": "5e8ee223e8f6343609f5ce4872ffcb8e1afd708f8fab46dc7930563cd514ae7a",
+  "publicationManifestSHA256": "cd78ea38b225b890f6dd8480c82c8673009944b8cc7a467e410d95f81f615b2c",
   "publicationManifestPath": "Published/content-manifest.json",
   "publicationTutorReviewProofBinding": "authoring-source-before-generated-sync-v1"
 }

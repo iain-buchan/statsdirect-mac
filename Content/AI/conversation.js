@@ -3225,7 +3225,7 @@ Please report this to https://github.com/markedjs/marked.`;
   var dr = S.parse;
   var gr = y.lex;
 
-  // Learn/node_modules/.pnpm/dompurify@3.5.1/node_modules/dompurify/dist/purify.es.mjs
+  // Learn/node_modules/.pnpm/dompurify@3.5.2/node_modules/dompurify/dist/purify.es.mjs
   function _OverloadYield(e, d) {
     this.v = e, this.k = d;
   }
@@ -3234,26 +3234,26 @@ Please report this to https://github.com/markedjs/marked.`;
     for (var e = 0, n = Array(a); e < a; e++) n[e] = r2[e];
     return n;
   }
-  function _iterableToArrayLimit(r2, t) {
-    var e = null == r2 ? null : "undefined" != typeof Symbol && r2[Symbol.iterator] || r2["@@iterator"];
-    if (Array.isArray(r2) && (null == e || e === ("undefined" != typeof Symbol && [][Symbol.iterator]) || e === []["@@iterator"])) return r2;
-    if (null != e) {
-      var l3, n, i2, a, u = [], o = true, f = false;
+  function _iterableToArrayLimit(r2, l3) {
+    var t = null == r2 ? null : "undefined" != typeof Symbol && r2[Symbol.iterator] || r2["@@iterator"];
+    if (Array.isArray(r2) && (null == t || t === ("undefined" != typeof Symbol && [][Symbol.iterator]) || t === []["@@iterator"])) return r2;
+    if (null != t) {
+      var e, n, i2, a, o = [], u = true, f = false;
       try {
-        if (i2 = (e = e.call(r2)).next, 0 === t) {
-          if (Object(e) !== e) return;
-          o = false;
-        } else for (; !(o = (l3 = i2.call(e)).done) && (u.push(l3.value), u.length !== t); o = true) ;
+        if (i2 = (t = t.call(r2)).next, 0 === l3) {
+          if (Object(t) !== t) return;
+          u = false;
+        } else for (; !(u = (e = i2.call(t)).done) && (o.push(e.value), o.length !== l3); u = true) ;
       } catch (r3) {
         f = true, n = r3;
       } finally {
         try {
-          if (!o && null != e.return && (a = e.return(), Object(a) !== a)) return;
+          if (!u && null != (a = t.return) && (a = a.call(t), Object(a) !== a)) return;
         } finally {
           if (f) throw n;
         }
       }
-      return u;
+      return o;
     }
   }
   function _nonIterableRest() {
@@ -3319,28 +3319,20 @@ Please report this to https://github.com/markedjs/marked.`;
   var entries = Object.entries;
   var objectKeys = Object.keys;
   var setPrototypeOf = Object.setPrototypeOf;
-  var isFrozen = Object.isFrozen;
   var getPrototypeOf = Object.getPrototypeOf;
   var getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
   var freeze = Object.freeze;
   var seal = Object.seal;
   var create = Object.create;
-  var _ref = typeof Reflect !== "undefined" && Reflect;
-  var apply = _ref.apply;
-  var construct = _ref.construct;
-  if (!freeze) freeze = function freeze2(x2) {
-    return x2;
-  };
-  if (!seal) seal = function seal2(x2) {
-    return x2;
-  };
-  if (!apply) apply = function apply2(func, thisArg) {
-    for (var _len = arguments.length, args = new Array(_len > 2 ? _len - 2 : 0), _key = 2; _key < _len; _key++) args[_key - 2] = arguments[_key];
-    return func.apply(thisArg, args);
-  };
-  if (!construct) construct = function construct2(Func) {
-    for (var _len2 = arguments.length, args = new Array(_len2 > 1 ? _len2 - 1 : 0), _key2 = 1; _key2 < _len2; _key2++) args[_key2 - 1] = arguments[_key2];
-    return new Func(...args);
+  var apply = Reflect.apply;
+  var construct = Reflect.construct;
+  var NODE_TYPE = {
+    element: 1,
+    text: 3,
+    processingInstruction: 7,
+    comment: 8,
+    document: 9,
+    documentFragment: 11
   };
   var arrayForEach = unapply(Array.prototype.forEach);
   var arrayLastIndexOf = unapply(Array.prototype.lastIndexOf);
@@ -3376,49 +3368,41 @@ Please report this to https://github.com/markedjs/marked.`;
   var typeErrorCreate = unconstruct(TypeError);
   function unapply(func) {
     return function(thisArg) {
-      for (var _len3 = arguments.length, args = new Array(_len3 > 1 ? _len3 - 1 : 0), _key3 = 1; _key3 < _len3; _key3++) args[_key3 - 1] = arguments[_key3];
+      for (var _len = arguments.length, args = new Array(_len > 1 ? _len - 1 : 0), _key = 1; _key < _len; _key++) args[_key - 1] = arguments[_key];
       return apply(func, thisArg, args);
     };
   }
   function unconstruct(Func) {
     return function() {
-      for (var _len4 = arguments.length, args = new Array(_len4), _key4 = 0; _key4 < _len4; _key4++) args[_key4] = arguments[_key4];
+      for (var _len2 = arguments.length, args = new Array(_len2), _key2 = 0; _key2 < _len2; _key2++) args[_key2] = arguments[_key2];
       return construct(Func, args);
     };
   }
   function addToSet(set, array) {
     let transformCaseFunc = arguments.length > 2 && arguments[2] !== void 0 ? arguments[2] : stringToLowerCase;
-    if (setPrototypeOf) setPrototypeOf(set, null);
+    setPrototypeOf(set, null);
     if (!arrayIsArray(array)) return set;
     let l3 = array.length;
     while (l3--) {
-      let element = array[l3];
-      if (typeof element === "string") {
-        const lcElement = transformCaseFunc(element);
-        if (lcElement !== element) {
-          if (!isFrozen(array)) array[l3] = lcElement;
-          element = lcElement;
-        }
-      }
-      set[element] = true;
+      const element = array[l3];
+      set[typeof element === "string" ? transformCaseFunc(element) : element] = true;
     }
     return set;
   }
   function cleanArray(array) {
-    for (let index = 0; index < array.length; index++) if (!objectHasOwnProperty(array, index)) array[index] = null;
-    return array;
+    const copy = [];
+    for (let index = 0; index < array.length; index++) copy[index] = objectHasOwnProperty(array, index) ? array[index] : null;
+    return copy;
   }
   function clone(object) {
     const newObject = create(null);
-    for (const _ref2 of entries(object)) {
-      var _ref3 = _slicedToArray(_ref2, 2);
-      const property = _ref3[0];
-      const value = _ref3[1];
-      if (objectHasOwnProperty(object, property)) {
-        if (arrayIsArray(value)) newObject[property] = cleanArray(value);
-        else if (value && typeof value === "object" && value.constructor === Object) newObject[property] = clone(value);
-        else newObject[property] = value;
-      }
+    for (const _ref of entries(object)) {
+      var _ref2 = _slicedToArray(_ref, 2);
+      const property = _ref2[0];
+      const value = _ref2[1];
+      if (arrayIsArray(value)) newObject[property] = cleanArray(value);
+      else if (value && typeof value === "object" && value.constructor === Object) newObject[property] = clone(value);
+      else newObject[property] = value;
     }
     return newObject;
   }
@@ -3752,7 +3736,6 @@ Please report this to https://github.com/markedjs/marked.`;
     "semantics",
     "annotation",
     "annotation-xml",
-    "mprescripts",
     "none"
   ]);
   var text = freeze(["#text"]);
@@ -4137,6 +4120,7 @@ Please report this to https://github.com/markedjs/marked.`;
   var ERB_EXPR = seal(/<%[\w\W]*|^[\w\W]*%>/g);
   var TMPLIT_EXPR = seal(/\${[\w\W]*/g);
   var TMPL_MARKER = seal(/{{|}}|\${|<%|%>/);
+  var TMPL_MARKER_TRAILING = seal(/[{}%$<]+$/g);
   var NON_WHITESPACE = seal(/[^\t\n\f\r ]/);
   var NUL = seal(/\u0000/g);
   var DATA_ATTR = seal(/^data-[\-\w.\u00B7-\uFFFF]+$/);
@@ -4153,14 +4137,201 @@ Please report this to https://github.com/markedjs/marked.`;
   var SELF_CLOSING_TAG = seal(/\/>/i);
   var ATTR_VALUE_BREAKOUT = seal(/((--!?|])>)|<\/(style|script|title|xmp|textarea|noscript|iframe|noembed|noframes)/i);
   var LEADING_WHITESPACE = seal(/^[\r\n\t ]+/);
-  var NODE_TYPE = {
-    element: 1,
-    text: 3,
-    processingInstruction: 7,
-    comment: 8,
-    document: 9,
-    documentFragment: 11
-  };
+  function createInPlaceSanitizer(env) {
+    const getAttributes = env.getAttributes, getChildNodes = env.getChildNodes, getParentNode = env.getParentNode, getShadowRoot = env.getShadowRoot, removeChild = env.removeChild, MutationObserver = env.MutationObserver, readNodeType = env.readNodeType, readNodeName = env.readNodeName, isDocumentFragment = env.isDocumentFragment, stripAttributeNode = env.stripAttributeNode, isPatchLinkageAttribute = env.isPatchLinkageAttribute, transformCase = env.transformCase, isAllowedAttribute = env.isAllowedAttribute, isSafeForXml = env.isSafeForXml, getRemoved = env.getRemoved, createNodeIterator = env.createNodeIterator, sanitizeNode = env.sanitizeNode, runShadowNodeHooks = env.runShadowNodeHooks;
+    let visitedNodes = null;
+    let returnCounts = null;
+    const saveTracking = function saveTracking2() {
+      return {
+        visitedNodes,
+        returnCounts
+      };
+    };
+    const startTracking = function startTracking2() {
+      visitedNodes = setCreate();
+      returnCounts = mapCreate();
+    };
+    const restoreTracking = function restoreTracking2(saved) {
+      visitedNodes = saved.visitedNodes;
+      returnCounts = saved.returnCounts;
+    };
+    const walkTree = function walkTree2(root, visit) {
+      let intoShadow = arguments.length > 2 && arguments[2] !== void 0 ? arguments[2] : false;
+      const stack = [root];
+      while (stack.length > 0) {
+        const node = stack.pop();
+        if (visit(node) === false) continue;
+        if (intoShadow && readNodeType(node) === NODE_TYPE.element) {
+          const shadowRoot = getShadowRoot(node);
+          if (isDocumentFragment(shadowRoot)) stack.push(shadowRoot);
+        }
+        const childNodes = getChildNodes(node);
+        if (childNodes) for (let i2 = childNodes.length - 1; i2 >= 0; --i2) stack.push(childNodes[i2]);
+      }
+    };
+    const stripAttributes = function stripAttributes2(element, keepAllowed) {
+      const attributes = getAttributes(element);
+      if (!attributes) return;
+      for (let i2 = attributes.length - 1; i2 >= 0; --i2) {
+        const attribute = attributes[i2];
+        const name = attribute && attribute.name;
+        if (typeof name === "string" && !(keepAllowed && isAllowedAttribute(name))) stripAttributeNode(element, attribute, name);
+      }
+    };
+    const neutralizeSubtree = function neutralizeSubtree2(root) {
+      walkTree(root, (node) => {
+        if (readNodeType(node) === NODE_TYPE.element) stripAttributes(node, true);
+      });
+    };
+    const neutralizeRoot = function neutralizeRoot2(root) {
+      neutralizeSubtree(root);
+      const childNodes = getChildNodes(root);
+      if (childNodes) arrayForEach(arraySlice(childNodes), (child) => {
+        try {
+          removeChild(root, child);
+        } catch (_) {
+        }
+      });
+      if (readNodeType(root) === NODE_TYPE.element) stripAttributes(root, false);
+    };
+    const collectLiveNodes = function collectLiveNodes2(root) {
+      const nodes = [];
+      walkTree(root, (node) => {
+        nodes.push(node);
+      }, true);
+      return nodes;
+    };
+    const observeMirrorTargets = function observeMirrorTargets2(before) {
+      let observer = null;
+      if (!MutationObserver) return observer;
+      arrayForEach(before, (node) => {
+        if (readNodeType(node) === NODE_TYPE.element && transformCase(readNodeName(node)) === "selectedcontent") {
+          observer = observer || new MutationObserver(() => void 0);
+          observer.observe(node, { childList: true });
+        }
+      });
+      return observer;
+    };
+    const neutralizeMirrorCopies = function neutralizeMirrorCopies2(observer) {
+      arrayForEach(observer.takeRecords(), (record) => {
+        arrayForEach(record.addedNodes, neutralizeSubtree);
+        arrayForEach(record.removedNodes, neutralizeSubtree);
+      });
+      observer.disconnect();
+    };
+    const neutralizeEscapedElements = function neutralizeEscapedElements2(root, before) {
+      const reachable = setCreate();
+      arrayForEach(collectLiveNodes(root), (node) => {
+        if (readNodeType(node) === NODE_TYPE.element) setAdd(reachable, node);
+      });
+      arrayForEach(before, (node) => {
+        if (readNodeType(node) === NODE_TYPE.element && !setHas(reachable, node)) stripAttributes(node, true);
+      });
+    };
+    const neutralizeDiscarded = function neutralizeDiscarded2(root, before) {
+      let rootRemoved = false;
+      arrayForEach(getRemoved(), (entry) => {
+        if (entry.element) {
+          rootRemoved = rootRemoved || entry.element === root;
+          neutralizeSubtree(entry.element);
+        }
+      });
+      neutralizeEscapedElements(root, before);
+      return rootRemoved;
+    };
+    const failClosed = function failClosed2(root, before) {
+      neutralizeRoot(root);
+      neutralizeDiscarded(root, before);
+    };
+    const MAX_UNVISITED_ROUNDS = 8;
+    const TREE_KEPT_CHANGING = "the tree kept changing during in-place sanitization; refusing to return it";
+    const markVisited = function markVisited2(node) {
+      if (!visitedNodes) return;
+      setAdd(visitedNodes, node);
+      const returns = mapGet(returnCounts, node);
+      if (returns === void 0) return;
+      if (returns >= MAX_UNVISITED_ROUNDS) throw typeErrorCreate(TREE_KEPT_CHANGING);
+      mapSet(returnCounts, node, returns + 1);
+    };
+    const unmarkVisited = function unmarkVisited2(node) {
+      if (!visitedNodes) return;
+      setDelete(visitedNodes, node);
+      if (mapGet(returnCounts, node) === void 0) mapSet(returnCounts, node, 0);
+    };
+    const sanitizeUnvisitedIn = function sanitizeUnvisitedIn2(container, inShadow, root, original) {
+      const iterator = createNodeIterator(container);
+      let node;
+      while (node = iterator.nextNode()) {
+        if (!setHas(original, node) || setHas(visitedNodes, node)) continue;
+        if (inShadow) runShadowNodeHooks(node);
+        sanitizeNode(node, root);
+      }
+    };
+    return {
+      saveTracking,
+      startTracking,
+      restoreTracking,
+      markVisited,
+      unmarkVisited,
+      neutralizeSubtree,
+      neutralizePatchLinkage: function neutralizePatchLinkage(root) {
+        if (!isSafeForXml()) return;
+        walkTree(root, (node) => {
+          const nodeType = readNodeType(node);
+          if (nodeType === NODE_TYPE.processingInstruction || nodeType === NODE_TYPE.comment && regExpTest(COMMENT_MARKUP_PROBE, node.data)) {
+            const parentNode = node === root ? null : getParentNode(node);
+            if (parentNode) {
+              arrayPush(getRemoved(), { element: node });
+              removeChild(parentNode, node);
+            }
+            return false;
+          }
+          if (nodeType === NODE_TYPE.element) {
+            const element = node;
+            const lcTag = transformCase(readNodeName(node));
+            try {
+              if (element.hasAttribute && element.hasAttribute("patchsrc")) element.removeAttribute("patchsrc");
+              if (element.hasAttribute && element.hasAttribute("for") && isPatchLinkageAttribute("for", lcTag)) element.removeAttribute("for");
+            } catch (_) {
+            }
+          }
+          return true;
+        });
+      },
+      collectLiveNodes,
+      observeMirrorTargets,
+      neutralizeMirrorCopies,
+      sanitizeUnvisitedNodes: function sanitizeUnvisitedNodes(root, before) {
+        const visited = visitedNodes;
+        let original = null;
+        const getOriginal = () => {
+          if (!original) {
+            original = setCreate();
+            arrayForEach(before, (beforeNode) => {
+              setAdd(original, beforeNode);
+            });
+          }
+          return original;
+        };
+        for (let round = 0; ; round++) {
+          const live = collectLiveNodes(root);
+          const containers = [root];
+          let pending = false;
+          arrayForEach(live, (node) => {
+            if (readNodeType(node) === NODE_TYPE.documentFragment) arrayPush(containers, node);
+            else if (!pending && !setHas(visited, node)) pending = setHas(getOriginal(), node);
+          });
+          if (!pending) return;
+          if (round >= MAX_UNVISITED_ROUNDS) throw typeErrorCreate(TREE_KEPT_CHANGING);
+          arrayForEach(containers, (container, index) => {
+            sanitizeUnvisitedIn(container, index > 0, root, getOriginal());
+          });
+        }
+      },
+      neutralizeDiscarded,
+      failClosed
+    };
+  }
   var LITERAL_TEXT_ELEMENTS = freeze(addToSet({}, [
     "style",
     "script",
@@ -4238,7 +4409,7 @@ Please report this to https://github.com/markedjs/marked.`;
   function createDOMPurify() {
     let window2 = arguments.length > 0 && arguments[0] !== void 0 ? arguments[0] : getGlobal();
     const DOMPurify = (root) => createDOMPurify(root);
-    DOMPurify.version = "3.5.1";
+    DOMPurify.version = "3.5.2";
     DOMPurify.removed = [];
     if (!window2 || !window2.document || window2.document.nodeType !== NODE_TYPE.document || !window2.Element) {
       DOMPurify.isSupported = false;
@@ -4246,13 +4417,12 @@ Please report this to https://github.com/markedjs/marked.`;
     }
     let document2 = window2.document;
     const originalDocument = document2;
-    const currentScript = originalDocument.currentScript;
     const HTMLTemplateElement = window2.HTMLTemplateElement, Node = window2.Node, Element = window2.Element, NodeFilter = window2.NodeFilter, DOMParser = window2.DOMParser, MutationObserver = window2.MutationObserver, trustedTypes = window2.trustedTypes;
     const ElementPrototype = Element.prototype;
-    const remove = lookupGetter(ElementPrototype, "remove");
     const removeChild = lookupGetter(ElementPrototype, "removeChild");
     const removeAttributeNode = lookupGetter(ElementPrototype, "removeAttributeNode");
     const getNextSibling = lookupGetter(ElementPrototype, "nextSibling");
+    const closest = lookupGetter(ElementPrototype, "closest");
     const getChildNodes = lookupGetter(ElementPrototype, "childNodes");
     const getParentNode = lookupGetter(ElementPrototype, "parentNode");
     const getShadowRoot = lookupGetter(ElementPrototype, "shadowRoot");
@@ -4266,6 +4436,8 @@ Please report this to https://github.com/markedjs/marked.`;
     const _readNodeName = function _readNodeName2(node) {
       return getNodeName ? getNodeName(node) : node.nodeName;
     };
+    const hostScript = originalDocument.currentScript;
+    const currentScript = hostScript && getNodeName && stringToLowerCase(getNodeName(hostScript)) === "script" ? hostScript : null;
     const getNamespaceURI = lookupAccessor(ElementPrototype, "namespaceURI");
     const _readNamespaceURI = function _readNamespaceURI2(element) {
       return getNamespaceURI ? getNamespaceURI(element) : element.namespaceURI;
@@ -4285,26 +4457,23 @@ Please report this to https://github.com/markedjs/marked.`;
     const _assertNotInTrustedTypesPolicy = function _assertNotInTrustedTypesPolicy2() {
       if (IN_TRUSTED_TYPES_POLICY > 0) throw typeErrorCreate('A configured TRUSTED_TYPES_POLICY callback (createHTML or createScriptURL) must not call DOMPurify.sanitize, as that causes infinite recursion. Do not pass a policy whose callbacks wrap DOMPurify as TRUSTED_TYPES_POLICY; see the "DOMPurify and Trusted Types" section of the README.');
     };
-    const _createTrustedHTML = function _createTrustedHTML2(html2) {
+    const _callTrustedTypesPolicy = function _callTrustedTypesPolicy2(method, value) {
       _assertNotInTrustedTypesPolicy();
       IN_TRUSTED_TYPES_POLICY++;
       try {
-        return trustedTypesPolicy.createHTML(html2);
+        return trustedTypesPolicy[method](value);
       } finally {
         IN_TRUSTED_TYPES_POLICY--;
       }
+    };
+    const _createTrustedHTML = function _createTrustedHTML2(html2) {
+      return _callTrustedTypesPolicy("createHTML", html2);
+    };
+    const _createTrustedScriptURL = function _createTrustedScriptURL2(scriptUrl) {
+      return _callTrustedTypesPolicy("createScriptURL", scriptUrl);
     };
     const _signOutput = function _signOutput2(html2) {
       return trustedTypesPolicy && RETURN_TRUSTED_TYPE ? _createTrustedHTML(html2) : html2;
-    };
-    const _createTrustedScriptURL = function _createTrustedScriptURL2(scriptUrl) {
-      _assertNotInTrustedTypesPolicy();
-      IN_TRUSTED_TYPES_POLICY++;
-      try {
-        return trustedTypesPolicy.createScriptURL(scriptUrl);
-      } finally {
-        IN_TRUSTED_TYPES_POLICY--;
-      }
     };
     const _getDefaultTrustedTypesPolicy = function _getDefaultTrustedTypesPolicy2() {
       if (!defaultTrustedTypesPolicyResolved) {
@@ -4316,7 +4485,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const _document = document2, implementation = _document.implementation, createNodeIterator = _document.createNodeIterator, createDocumentFragment = _document.createDocumentFragment, getElementsByTagName = _document.getElementsByTagName;
     const importNode = originalDocument.importNode;
     let hooks = _createHooksMap();
-    DOMPurify.isSupported = typeof entries === "function" && typeof getParentNode === "function" && implementation && implementation.createHTMLDocument !== void 0;
+    DOMPurify.isSupported = Boolean(implementation) && typeof implementation.createDocument === "function";
     const MUSTACHE_EXPR$1 = MUSTACHE_EXPR, ERB_EXPR$1 = ERB_EXPR, TMPLIT_EXPR$1 = TMPLIT_EXPR, DATA_ATTR$1 = DATA_ATTR, ARIA_ATTR$1 = ARIA_ATTR, IS_SCRIPT_OR_DATA$1 = IS_SCRIPT_OR_DATA, ATTR_WHITESPACE$1 = ATTR_WHITESPACE, CUSTOM_ELEMENT$1 = CUSTOM_ELEMENT;
     let IS_ALLOWED_URI$1 = IS_ALLOWED_URI;
     let ALLOWED_TAGS = null;
@@ -4337,20 +4506,8 @@ Please report this to https://github.com/markedjs/marked.`;
     let CUSTOM_ELEMENT_HANDLING = null;
     let FORBID_TAGS = null;
     let FORBID_ATTR = null;
-    const EXTRA_ELEMENT_HANDLING = Object.seal(create(null, {
-      tagCheck: {
-        writable: true,
-        configurable: false,
-        enumerable: true,
-        value: null
-      },
-      attributeCheck: {
-        writable: true,
-        configurable: false,
-        enumerable: true,
-        value: null
-      }
-    }));
+    let extraTagCheck = null;
+    let extraAttrCheck = null;
     let ALLOW_ARIA_ATTR = true;
     let ALLOW_DATA_ATTR = true;
     let ALLOW_UNKNOWN_PROTOCOLS = false;
@@ -4370,8 +4527,7 @@ Please report this to https://github.com/markedjs/marked.`;
     const SANITIZE_NAMED_PROPS_PREFIX = "user-content-";
     let KEEP_CONTENT = true;
     let IN_PLACE = false;
-    let IN_PLACE_VISITED = null;
-    let IN_PLACE_RETURNS = null;
+    let SANITIZED_SHADOW_ROOTS = null;
     let USE_PROFILES = false;
     let FORBID_CONTENTS = null;
     const DEFAULT_FORBID_CONTENTS = addToSet({}, [
@@ -4432,7 +4588,6 @@ Please report this to https://github.com/markedjs/marked.`;
     const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
     const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
     let NAMESPACE = HTML_NAMESPACE;
-    let IS_EMPTY_INPUT = false;
     let ALLOWED_NAMESPACES = null;
     const DEFAULT_ALLOWED_NAMESPACES = addToSet({}, [
       MATHML_NAMESPACE,
@@ -4539,17 +4694,17 @@ Please report this to https://github.com/markedjs/marked.`;
           addToSet(ALLOWED_ATTR, xml);
         }
       }
-      EXTRA_ELEMENT_HANDLING.tagCheck = null;
-      EXTRA_ELEMENT_HANDLING.attributeCheck = null;
+      extraTagCheck = null;
+      extraAttrCheck = null;
       if (objectHasOwnProperty(cfg, "ADD_TAGS")) {
-        if (typeof cfg.ADD_TAGS === "function") EXTRA_ELEMENT_HANDLING.tagCheck = cfg.ADD_TAGS;
+        if (typeof cfg.ADD_TAGS === "function") extraTagCheck = cfg.ADD_TAGS;
         else if (arrayIsArray(cfg.ADD_TAGS)) {
           if (ALLOWED_TAGS === DEFAULT_ALLOWED_TAGS) ALLOWED_TAGS = cloneSet(ALLOWED_TAGS);
           addToSet(ALLOWED_TAGS, cfg.ADD_TAGS, transformCaseFunc);
         }
       }
       if (objectHasOwnProperty(cfg, "ADD_ATTR")) {
-        if (typeof cfg.ADD_ATTR === "function") EXTRA_ELEMENT_HANDLING.attributeCheck = cfg.ADD_ATTR;
+        if (typeof cfg.ADD_ATTR === "function") extraAttrCheck = cfg.ADD_ATTR;
         else if (arrayIsArray(cfg.ADD_ATTR)) {
           if (ALLOWED_ATTR === DEFAULT_ALLOWED_ATTR) ALLOWED_ATTR = cloneSet(ALLOWED_ATTR);
           addToSet(ALLOWED_ATTR, cfg.ADD_ATTR, transformCaseFunc);
@@ -4628,13 +4783,10 @@ Please report this to https://github.com/markedjs/marked.`;
     };
     const _forceRemove = function _forceRemove2(node) {
       arrayPush(DOMPurify.removed, { element: node });
-      _unmarkVisited(node);
-      try {
-        getParentNode(node).removeChild(node);
-      } catch (_) {
-        remove(node);
-        if (!getParentNode(node)) throw typeErrorCreate("a node selected for removal could not be detached from its tree and cannot be safely returned; refusing to sanitize in place");
-      }
+      inPlaceTree.unmarkVisited(node);
+      const parentNode = node ? getParentNode(node) : null;
+      if (!parentNode) throw typeErrorCreate("a node selected for removal could not be detached from its tree and cannot be safely returned; refusing to sanitize in place");
+      removeChild(parentNode, node);
     };
     const _stripAttributeNode = function _stripAttributeNode2(element, attribute, name) {
       try {
@@ -4645,17 +4797,6 @@ Please report this to https://github.com/markedjs/marked.`;
         } catch (_2) {
         }
       }
-    };
-    const _neutralizeRoot = function _neutralizeRoot2(root) {
-      _neutralizeSubtree(root);
-      const childNodes = getChildNodes(root);
-      if (childNodes) arrayForEach(arraySlice(childNodes), (child) => {
-        try {
-          removeChild(root, child);
-        } catch (_) {
-        }
-      });
-      if (_readNodeType(root) === NODE_TYPE.element) _stripAttributes(root, false);
     };
     const _removeAttribute = function _removeAttribute2(name, element, attr) {
       if (!attr) try {
@@ -4683,160 +4824,38 @@ Please report this to https://github.com/markedjs/marked.`;
         }
       }
     };
-    const _stripAttributes = function _stripAttributes2(element, keepAllowed) {
-      const attributes = getAttributes(element);
-      if (!attributes) return;
-      for (let i2 = attributes.length - 1; i2 >= 0; --i2) {
-        const attribute = attributes[i2];
-        const name = attribute && attribute.name;
-        if (typeof name === "string" && !(keepAllowed && ALLOWED_ATTR[transformCaseFunc(name)])) _stripAttributeNode(element, attribute, name);
-      }
-    };
-    const _walkTree = function _walkTree2(root, visit) {
-      let intoShadow = arguments.length > 2 && arguments[2] !== void 0 ? arguments[2] : false;
-      const stack = [root];
-      while (stack.length > 0) {
-        const node = stack.pop();
-        if (visit(node) === false) continue;
-        if (intoShadow && _readNodeType(node) === NODE_TYPE.element) {
-          const shadowRoot = getShadowRoot(node);
-          if (_isDocumentFragment(shadowRoot)) stack.push(shadowRoot);
-        }
-        const childNodes = getChildNodes(node);
-        if (childNodes) for (let i2 = childNodes.length - 1; i2 >= 0; --i2) stack.push(childNodes[i2]);
-      }
-    };
-    const _neutralizeSubtree = function _neutralizeSubtree2(root) {
-      _walkTree(root, (node) => {
-        if (_readNodeType(node) === NODE_TYPE.element) _stripAttributes(node, true);
-      });
-    };
-    const _collectLiveNodes = function _collectLiveNodes2(root) {
-      const nodes = [];
-      _walkTree(root, (node) => {
-        nodes.push(node);
-      }, true);
-      return nodes;
-    };
-    const _observeMirrorTargets = function _observeMirrorTargets2(before) {
-      let observer = null;
-      if (!MutationObserver) return observer;
-      arrayForEach(before, (node) => {
-        if (_readNodeType(node) === NODE_TYPE.element && transformCaseFunc(_readNodeName(node)) === "selectedcontent") {
-          observer = observer || new MutationObserver(() => void 0);
-          observer.observe(node, { childList: true });
-        }
-      });
-      return observer;
-    };
-    const _neutralizeMirrorCopies = function _neutralizeMirrorCopies2(observer) {
-      arrayForEach(observer.takeRecords(), (record) => {
-        arrayForEach(record.addedNodes, _neutralizeSubtree);
-        arrayForEach(record.removedNodes, _neutralizeSubtree);
-      });
-      observer.disconnect();
-    };
-    const _neutralizeEscapedElements = function _neutralizeEscapedElements2(root, before) {
-      const reachable = setCreate();
-      arrayForEach(_collectLiveNodes(root), (node) => {
-        if (_readNodeType(node) === NODE_TYPE.element) setAdd(reachable, node);
-      });
-      arrayForEach(before, (node) => {
-        if (_readNodeType(node) === NODE_TYPE.element && !setHas(reachable, node)) _stripAttributes(node, true);
-      });
-    };
-    const _neutralizeDiscarded = function _neutralizeDiscarded2(root, before) {
-      let rootRemoved = false;
-      arrayForEach(DOMPurify.removed, (entry) => {
-        if (entry.element) {
-          rootRemoved = rootRemoved || entry.element === root;
-          _neutralizeSubtree(entry.element);
-        }
-      });
-      _neutralizeEscapedElements(root, before);
-      return rootRemoved;
-    };
-    const _failClosed = function _failClosed2(root, before) {
-      _neutralizeRoot(root);
-      _neutralizeDiscarded(root, before);
-    };
-    const MAX_UNVISITED_ROUNDS = 8;
-    const _sanitizeUnvisitedNodes = function _sanitizeUnvisitedNodes2(root, before) {
-      const visited = IN_PLACE_VISITED;
-      let original = null;
-      const getOriginal = () => {
-        if (!original) {
-          original = setCreate();
-          arrayForEach(before, (beforeNode) => {
-            setAdd(original, beforeNode);
-          });
-        }
-        return original;
-      };
-      for (let round = 0; ; round++) {
-        const live = _collectLiveNodes(root);
-        const containers = [root];
-        let pending = false;
-        arrayForEach(live, (node) => {
-          if (_readNodeType(node) === NODE_TYPE.documentFragment) arrayPush(containers, node);
-          else if (!pending && !setHas(visited, node)) pending = setHas(getOriginal(), node);
-        });
-        if (!pending) return;
-        if (round >= MAX_UNVISITED_ROUNDS) throw typeErrorCreate("the tree kept changing during in-place sanitization; refusing to return it");
-        arrayForEach(containers, (container, index) => {
-          _sanitizeUnvisitedIn(container, index > 0, root, getOriginal());
-        });
-      }
-    };
-    const _sanitizeUnvisitedIn = function _sanitizeUnvisitedIn2(container, inShadow, root, original) {
-      const iterator = _createNodeIterator(container);
-      let node;
-      while (node = iterator.nextNode()) {
-        if (!setHas(original, node) || setHas(IN_PLACE_VISITED, node)) continue;
-        if (inShadow) _executeHooks(hooks.uponSanitizeShadowNode, node, null);
-        _sanitizeNode(node, root);
-      }
-    };
-    const _markVisited = function _markVisited2(node) {
-      if (!IN_PLACE_VISITED) return;
-      setAdd(IN_PLACE_VISITED, node);
-      const returns = mapGet(IN_PLACE_RETURNS, node);
-      if (returns === void 0) return;
-      if (returns >= MAX_UNVISITED_ROUNDS) throw typeErrorCreate("the tree kept changing during in-place sanitization; refusing to return it");
-      mapSet(IN_PLACE_RETURNS, node, returns + 1);
-    };
-    const _unmarkVisited = function _unmarkVisited2(node) {
-      if (!IN_PLACE_VISITED) return;
-      setDelete(IN_PLACE_VISITED, node);
-      if (mapGet(IN_PLACE_RETURNS, node) === void 0) mapSet(IN_PLACE_RETURNS, node, 0);
-    };
     const _isPatchLinkageAttribute = function _isPatchLinkageAttribute2(lcName, lcTag) {
       if (!SAFE_FOR_XML) return false;
       if (lcName === "patchsrc") return true;
       return lcName === "for" && lcTag !== "label" && lcTag !== "output";
     };
-    const _neutralizePatchLinkage = function _neutralizePatchLinkage2(root) {
-      if (!SAFE_FOR_XML) return;
-      _walkTree(root, (node) => {
-        const nodeType = _readNodeType(node);
-        if (nodeType === NODE_TYPE.processingInstruction || nodeType === NODE_TYPE.comment && regExpTest(COMMENT_MARKUP_PROBE, node.data)) {
-          try {
-            remove(node);
-          } catch (_) {
-          }
-          return false;
-        }
-        if (nodeType === NODE_TYPE.element) {
-          const element = node;
-          const lcTag = transformCaseFunc(_readNodeName(node));
-          try {
-            if (element.hasAttribute && element.hasAttribute("patchsrc")) element.removeAttribute("patchsrc");
-            if (element.hasAttribute && element.hasAttribute("for") && _isPatchLinkageAttribute("for", lcTag)) element.removeAttribute("for");
-          } catch (_) {
-          }
-        }
-        return true;
-      });
+    const inPlaceTree = createInPlaceSanitizer({
+      getAttributes,
+      getChildNodes,
+      getParentNode,
+      getShadowRoot,
+      removeChild,
+      MutationObserver,
+      readNodeType: _readNodeType,
+      readNodeName: _readNodeName,
+      isDocumentFragment: (value) => _isDocumentFragment(value),
+      stripAttributeNode: _stripAttributeNode,
+      isPatchLinkageAttribute: _isPatchLinkageAttribute,
+      transformCase: (name) => transformCaseFunc(name),
+      isAllowedAttribute: (name) => Boolean(ALLOWED_ATTR[transformCaseFunc(name)]),
+      isSafeForXml: () => SAFE_FOR_XML,
+      getRemoved: () => DOMPurify.removed,
+      createNodeIterator: (root) => _createNodeIterator(root),
+      sanitizeNode(node, root) {
+        _sanitizeNode(node, root);
+      },
+      runShadowNodeHooks(node) {
+        _executeHooks(hooks.uponSanitizeShadowNode, node, null);
+      }
+    });
+    const _removeForceBodyMarker = function _removeForceBodyMarker2(body) {
+      const marker = getChildNodes(body)[0];
+      if (marker && stringToLowerCase(_readNodeName(marker)) === "remove") _forceRemove(marker);
     };
     const _initDocument = function _initDocument2(dirty) {
       let doc = null;
@@ -4855,11 +4874,12 @@ Please report this to https://github.com/markedjs/marked.`;
       if (!doc || !doc.documentElement) {
         doc = implementation.createDocument(NAMESPACE, "template", null);
         try {
-          doc.documentElement.innerHTML = IS_EMPTY_INPUT ? emptyHTML : dirtyPayload;
+          doc.documentElement.innerHTML = dirtyPayload;
         } catch (_) {
         }
       }
       const body = doc.body || doc.documentElement;
+      if (FORCE_BODY) _removeForceBodyMarker(body);
       if (dirty && leadingWhitespace) body.insertBefore(document2.createTextNode(leadingWhitespace), body.childNodes[0] || null);
       if (NAMESPACE === HTML_NAMESPACE) return getElementsByTagName.call(doc, WHOLE_DOCUMENT ? "html" : "body")[0];
       return WHOLE_DOCUMENT ? doc.documentElement : body;
@@ -4884,6 +4904,7 @@ Please report this to https://github.com/markedjs/marked.`;
       });
     };
     const TABLE_STRUCTURE = "table,tbody,thead,tfoot,tr,colgroup";
+    const TABLE_REORDERING_PARTS = "caption caption,caption col,caption colgroup,caption tbody,caption td,caption tfoot,caption th,caption thead,caption tr,td caption,td col,td colgroup,td tbody,td td,td tfoot,td th,td thead,td tr,th caption,th col,th colgroup,th tbody,th td,th tfoot,th th,th thead,th tr";
     const TABLE_CONTENT = addToSet({}, [
       "caption",
       "colgroup",
@@ -4917,11 +4938,33 @@ Please report this to https://github.com/markedjs/marked.`;
         });
       });
     };
+    const _tablePartReorders = function _tablePartReorders2(root) {
+      var _root$querySelectorAl2;
+      if (PARSER_MEDIA_TYPE === "application/xhtml+xml") return false;
+      const parts = (_root$querySelectorAl2 = root.querySelectorAll) === null || _root$querySelectorAl2 === void 0 ? void 0 : _root$querySelectorAl2.call(root, TABLE_REORDERING_PARTS);
+      if (!parts || parts.length === 0) return false;
+      let reorders = false;
+      arrayForEach(parts, (part) => {
+        if (reorders) return;
+        const parent = getParentNode(part);
+        const nearest = parent && _readNodeType(parent) === NODE_TYPE.element ? closest(parent, "table,caption,td,th") : null;
+        if (nearest && stringToLowerCase(_readNodeName(nearest)) !== "table") reorders = true;
+      });
+      return reorders;
+    };
+    const MARKER_TAIL_CHARS = "{}%$<";
+    const MARKER_HEAD_CHARS = "{}%>";
+    const _mayFormMarker = function _mayFormMarker2(trailing, leading) {
+      return stringIndexOf(trailing, "{") !== -1 && stringIndexOf(leading, "{") !== -1 || stringIndexOf(trailing, "}") !== -1 && stringIndexOf(leading, "}") !== -1 || stringIndexOf(trailing, "$") !== -1 && stringIndexOf(leading, "{") !== -1 || stringIndexOf(trailing, "<") !== -1 && stringIndexOf(leading, "%") !== -1 || stringIndexOf(trailing, "%") !== -1 && stringIndexOf(leading, ">") !== -1;
+    };
     const _scrubOwnCharacterData = function _scrubOwnCharacterData2(node) {
       _fosterTableContent(node);
       node.normalize();
       const walker = _createNodeIterator(node, true);
       let previousText = null;
+      const trailingHalfNodes = [];
+      let trailingChars = "";
+      let leadingChars = "";
       let currentNode = walker.nextNode();
       while (currentNode) {
         let data = currentNode.data;
@@ -4934,6 +4977,13 @@ Please report this to https://github.com/markedjs/marked.`;
           currentNode.data = data;
         }
         if (data && _readNodeType(currentNode) === NODE_TYPE.text) {
+          const first = data[0];
+          const last = data.slice(-1);
+          if (stringIndexOf(MARKER_TAIL_CHARS, last) !== -1) {
+            trailingChars += last;
+            arrayPush(trailingHalfNodes, currentNode);
+          }
+          if (stringIndexOf(MARKER_HEAD_CHARS, first) !== -1) leadingChars += first;
           if (previousText) {
             const tail = previousText.data;
             const boundary = tail[tail.length - 1] + data[0];
@@ -4943,6 +4993,9 @@ Please report this to https://github.com/markedjs/marked.`;
         }
         currentNode = walker.nextNode();
       }
+      if (_mayFormMarker(trailingChars, leadingChars) && _tablePartReorders(node)) arrayForEach(trailingHalfNodes, (textNode) => {
+        textNode.data = stringReplace(textNode.data, TMPL_MARKER_TRAILING, "");
+      });
     };
     const _isClobbered = function _isClobbered2(element) {
       const realTagName = getNodeName ? getNodeName(element) : null;
@@ -5014,12 +5067,12 @@ Please report this to https://github.com/markedjs/marked.`;
     };
     const _handleHookDetachedNode = function _handleHookDetachedNode2(currentNode, root) {
       if (currentNode === root || getParentNode(currentNode) !== null) return false;
-      if (IN_PLACE) _neutralizeSubtree(currentNode);
-      _unmarkVisited(currentNode);
+      if (IN_PLACE) inPlaceTree.neutralizeSubtree(currentNode);
+      inPlaceTree.unmarkVisited(currentNode);
       return true;
     };
     const _sanitizeElements = function _sanitizeElements2(currentNode, root) {
-      _markVisited(currentNode);
+      inPlaceTree.markVisited(currentNode);
       _executeHooks(hooks.beforeSanitizeElements, currentNode, null);
       if (_handleHookDetachedNode(currentNode, root)) return true;
       if (_isClobbered(currentNode)) {
@@ -5038,7 +5091,7 @@ Please report this to https://github.com/markedjs/marked.`;
         _forceRemove(currentNode);
         return true;
       }
-      if ((FORBID_TAGS[tagName] || !(EXTRA_ELEMENT_HANDLING.tagCheck instanceof Function && EXTRA_ELEMENT_HANDLING.tagCheck(tagName)) && !ALLOWED_TAGS[tagName]) && _sanitizeDisallowedNode(currentNode, tagName, root)) return true;
+      if ((FORBID_TAGS[tagName] || !ALLOWED_TAGS[tagName] && !(extraTagCheck && extraTagCheck(tagName))) && _sanitizeDisallowedNode(currentNode, tagName, root)) return true;
       if (nodeType === NODE_TYPE.element && !_checkValidNamespace(currentNode)) {
         _forceRemove(currentNode);
         return true;
@@ -5062,10 +5115,9 @@ Please report this to https://github.com/markedjs/marked.`;
       if (FORBID_ATTR[lcName]) return false;
       if (_isPatchLinkageAttribute(lcName, lcTag)) return false;
       if (SANITIZE_DOM && (lcName === "id" || lcName === "name") && (value in document2 || value in formElement)) return false;
-      const nameIsPermitted = ALLOWED_ATTR[lcName] || EXTRA_ELEMENT_HANDLING.attributeCheck instanceof Function && EXTRA_ELEMENT_HANDLING.attributeCheck(lcName, lcTag);
       if (ALLOW_DATA_ATTR && regExpTest(DATA_ATTR$1, lcName)) return true;
       if (ALLOW_ARIA_ATTR && regExpTest(ARIA_ATTR$1, lcName)) return true;
-      if (!nameIsPermitted) return _isBasicCustomElement(lcTag) && _matchesNameCheck(CUSTOM_ELEMENT_HANDLING.tagNameCheck, lcTag) && _matchesNameCheck(CUSTOM_ELEMENT_HANDLING.attributeNameCheck, lcName, lcTag) || lcName === "is" && CUSTOM_ELEMENT_HANDLING.allowCustomizedBuiltInElements && _matchesNameCheck(CUSTOM_ELEMENT_HANDLING.tagNameCheck, value);
+      if (!(ALLOWED_ATTR[lcName] || extraAttrCheck && extraAttrCheck(lcName, lcTag))) return _isBasicCustomElement(lcTag) && _matchesNameCheck(CUSTOM_ELEMENT_HANDLING.tagNameCheck, lcTag) && _matchesNameCheck(CUSTOM_ELEMENT_HANDLING.attributeNameCheck, lcName, lcTag) || lcName === "is" && CUSTOM_ELEMENT_HANDLING.allowCustomizedBuiltInElements && _matchesNameCheck(CUSTOM_ELEMENT_HANDLING.tagNameCheck, value);
       if (URI_SAFE_ATTRIBUTES[lcName]) return true;
       const compactValue = stringReplace(value, ATTR_WHITESPACE$1, "");
       if (regExpTest(IS_ALLOWED_URI$1, compactValue)) return true;
@@ -5178,7 +5230,22 @@ Please report this to https://github.com/markedjs/marked.`;
       _sanitizeAttributes(node, root);
       if (_isDocumentFragment(node.content)) _sanitizeShadowDOM2(node.content);
     };
+    const _sanitizeMirrorCopies = function _sanitizeMirrorCopies2(root) {
+      var _root$querySelectorAl3;
+      if (!ALLOWED_TAGS.selectedcontent && !extraTagCheck) return;
+      const mirrors = (_root$querySelectorAl3 = root.querySelectorAll) === null || _root$querySelectorAl3 === void 0 ? void 0 : _root$querySelectorAl3.call(root, "selectedcontent");
+      if (!mirrors || mirrors.length === 0) return;
+      arrayForEach(arraySlice(mirrors), (mirror) => {
+        const iterator = _createNodeIterator(mirror);
+        let node = iterator.nextNode();
+        while (node = iterator.nextNode()) _sanitizeNode(node, mirror);
+      });
+    };
+    const _isSanitizedShadowRoot = function _isSanitizedShadowRoot2(shadowRoot) {
+      return SANITIZED_SHADOW_ROOTS !== null && setHas(SANITIZED_SHADOW_ROOTS, shadowRoot);
+    };
     const _sanitizeShadowDOM2 = function _sanitizeShadowDOM(fragment) {
+      if (SANITIZED_SHADOW_ROOTS) setAdd(SANITIZED_SHADOW_ROOTS, fragment);
       let shadowNode = null;
       const shadowIterator = _createNodeIterator(fragment);
       _executeHooks(hooks.beforeSanitizeShadowDOM, fragment, null);
@@ -5187,12 +5254,13 @@ Please report this to https://github.com/markedjs/marked.`;
         _sanitizeNode(shadowNode, fragment);
         if (_readNodeType(shadowNode) === NODE_TYPE.element) {
           const innerSr = getShadowRoot(shadowNode);
-          if (_isDocumentFragment(innerSr)) {
+          if (_isDocumentFragment(innerSr) && !_isSanitizedShadowRoot(innerSr)) {
             _sanitizeAttachedShadowRoots(innerSr);
             _sanitizeShadowDOM2(innerSr);
           }
         }
       }
+      _sanitizeMirrorCopies(fragment);
       if (SAFE_FOR_TEMPLATES) _scrubOwnCharacterData(fragment);
       _executeHooks(hooks.afterSanitizeShadowDOM, fragment, null);
     };
@@ -5204,7 +5272,7 @@ Please report this to https://github.com/markedjs/marked.`;
       while (stack.length > 0) {
         const item = stack.pop();
         if (item.shadow) {
-          _sanitizeShadowDOM2(item.shadow);
+          if (!_isSanitizedShadowRoot(item.shadow)) _sanitizeShadowDOM2(item.shadow);
           continue;
         }
         const node = item.node;
@@ -5242,8 +5310,7 @@ Please report this to https://github.com/markedjs/marked.`;
       let importedNode = null;
       let currentNode = null;
       let returnNode = null;
-      IS_EMPTY_INPUT = !dirty;
-      if (IS_EMPTY_INPUT) dirty = "<!-->";
+      if (!dirty) dirty = "";
       if (typeof dirty !== "string" && !_isNode(dirty)) {
         dirty = stringifyValue(dirty);
         if (typeof dirty !== "string") throw typeErrorCreate("dirty is not a string, aborting");
@@ -5257,25 +5324,24 @@ Please report this to https://github.com/markedjs/marked.`;
       DOMPurify.removed = [];
       const inPlace = IN_PLACE && typeof dirty !== "string" && _isNode(dirty);
       let inPlaceNodes = [];
-      const outerVisited = IN_PLACE_VISITED;
-      const outerReturns = IN_PLACE_RETURNS;
+      const outerTracking = inPlaceTree.saveTracking();
+      SANITIZED_SHADOW_ROOTS = _isNode(dirty) ? setCreate() : null;
       if (inPlace) {
-        _neutralizePatchLinkage(dirty);
-        inPlaceNodes = _collectLiveNodes(dirty);
+        inPlaceTree.neutralizePatchLinkage(dirty);
+        inPlaceNodes = inPlaceTree.collectLiveNodes(dirty);
         const nn2 = _readNodeName(dirty);
         if (typeof nn2 === "string") {
           const tagName = transformCaseFunc(nn2);
           if (!ALLOWED_TAGS[tagName] || FORBID_TAGS[tagName]) {
-            _failClosed(dirty, inPlaceNodes);
+            inPlaceTree.failClosed(dirty, inPlaceNodes);
             throw typeErrorCreate("root node is forbidden and cannot be sanitized in-place");
           }
         }
         if (_isClobbered(dirty)) {
-          _failClosed(dirty, inPlaceNodes);
+          inPlaceTree.failClosed(dirty, inPlaceNodes);
           throw typeErrorCreate("root node is clobbered and cannot be sanitized in-place");
         }
-        IN_PLACE_VISITED = setCreate();
-        IN_PLACE_RETURNS = mapCreate();
+        inPlaceTree.startTracking();
       } else if (_isNode(dirty)) {
         body = _initDocument("<!---->");
         const scratchDocument = body.ownerDocument;
@@ -5294,27 +5360,26 @@ Please report this to https://github.com/markedjs/marked.`;
         body = _initDocument(dirty);
         if (!body) return RETURN_DOM ? null : RETURN_TRUSTED_TYPE ? emptyHTML : "";
       }
-      if (body && FORCE_BODY) _forceRemove(body.firstChild);
       const walkRoot = inPlace ? dirty : body;
       let mirrorObserver = null;
       try {
         if (inPlace) {
-          mirrorObserver = _observeMirrorTargets(inPlaceNodes);
+          mirrorObserver = inPlaceTree.observeMirrorTargets(inPlaceNodes);
           _sanitizeAttachedShadowRoots(dirty);
         }
         const nodeIterator = _createNodeIterator(walkRoot);
         while (currentNode = nodeIterator.nextNode()) _sanitizeNode(currentNode, walkRoot);
-        if (inPlace) _sanitizeUnvisitedNodes(dirty, inPlaceNodes);
+        if (inPlace) inPlaceTree.sanitizeUnvisitedNodes(dirty, inPlaceNodes);
+        else _sanitizeMirrorCopies(body);
       } catch (error) {
-        if (inPlace) _failClosed(dirty, inPlaceNodes);
+        if (inPlace) inPlaceTree.failClosed(dirty, inPlaceNodes);
         throw error;
       } finally {
-        if (mirrorObserver) _neutralizeMirrorCopies(mirrorObserver);
-        IN_PLACE_VISITED = outerVisited;
-        IN_PLACE_RETURNS = outerReturns;
+        if (mirrorObserver) inPlaceTree.neutralizeMirrorCopies(mirrorObserver);
+        inPlaceTree.restoreTracking(outerTracking);
       }
       if (inPlace) {
-        if (_neutralizeDiscarded(dirty, inPlaceNodes)) throw typeErrorCreate("a node selected for removal could not be safely returned; refusing to sanitize in place");
+        if (inPlaceTree.neutralizeDiscarded(dirty, inPlaceNodes)) throw typeErrorCreate("a node selected for removal could not be safely returned; refusing to sanitize in place");
         if (SAFE_FOR_TEMPLATES) _scrubTemplateExpressions2(dirty);
         return dirty;
       }
@@ -5338,11 +5403,13 @@ Please report this to https://github.com/markedjs/marked.`;
       const outerTags = ALLOWED_TAGS;
       const outerAttr = ALLOWED_ATTR;
       const outerRemoved = DOMPurify.removed;
+      const outerShadowRoots = SANITIZED_SHADOW_ROOTS;
       ACTIVE_CONFIG = null;
       try {
         return _sanitize(dirty, cfg);
       } finally {
         ACTIVE_CONFIG = outerConfig;
+        SANITIZED_SHADOW_ROOTS = outerShadowRoots;
         if (outerConfig) {
           if (!SET_CONFIG) _parseConfig(outerConfig);
           ALLOWED_TAGS = outerTags;
@@ -10185,8 +10252,8 @@ Please report this to https://github.com/markedjs/marked.`;
       }
     }
   }
-  function defineFunctionBuilders(_ref2) {
-    var type = _ref2.type, htmlBuilder3 = _ref2.htmlBuilder, mathmlBuilder3 = _ref2.mathmlBuilder;
+  function defineFunctionBuilders(_ref) {
+    var type = _ref.type, htmlBuilder3 = _ref.htmlBuilder, mathmlBuilder3 = _ref.mathmlBuilder;
     if (htmlBuilder3) {
       _htmlGroupBuilders[type] = htmlBuilder3;
     }
@@ -11535,8 +11602,8 @@ Please report this to https://github.com/markedjs/marked.`;
     type: "accentUnder",
     names: ["\\underleftarrow", "\\underrightarrow", "\\underleftrightarrow", "\\undergroup", "\\underlinesegment", "\\utilde"],
     numArgs: 1,
-    handler: (_ref2, args) => {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler: (_ref, args) => {
+      var parser = _ref.parser, funcName = _ref.funcName;
       var base = args[0];
       return {
         type: "accentUnder",
@@ -11613,8 +11680,8 @@ Please report this to https://github.com/markedjs/marked.`;
     ],
     numArgs: 1,
     numOptionalArgs: 1,
-    handler(_ref2, args, optArgs) {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler(_ref, args, optArgs) {
+      var parser = _ref.parser, funcName = _ref.funcName;
       return {
         type: "xArrow",
         mode: parser.mode,
@@ -11741,8 +11808,8 @@ Please report this to https://github.com/markedjs/marked.`;
     names: ["\\mathord", "\\mathbin", "\\mathrel", "\\mathopen", "\\mathclose", "\\mathpunct", "\\mathinner"],
     numArgs: 1,
     primitive: true,
-    handler(_ref2, args) {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler(_ref, args) {
+      var parser = _ref.parser, funcName = _ref.funcName;
       var body = args[0];
       return {
         type: "mclass",
@@ -11827,8 +11894,8 @@ Please report this to https://github.com/markedjs/marked.`;
     names: ["\\pmb"],
     numArgs: 1,
     allowedInText: true,
-    handler(_ref2, args) {
-      var parser = _ref2.parser;
+    handler(_ref, args) {
+      var parser = _ref.parser;
       return {
         type: "pmb",
         mode: parser.mode,
@@ -12028,8 +12095,8 @@ Please report this to https://github.com/markedjs/marked.`;
     type: "cdlabel",
     names: ["\\\\cdleft", "\\\\cdright"],
     numArgs: 1,
-    handler(_ref2, args) {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler(_ref, args) {
+      var parser = _ref.parser, funcName = _ref.funcName;
       return {
         type: "cdlabel",
         mode: parser.mode,
@@ -12086,8 +12153,8 @@ Please report this to https://github.com/markedjs/marked.`;
     names: ["\\@char"],
     numArgs: 1,
     allowedInText: true,
-    handler(_ref2, args) {
-      var parser = _ref2.parser;
+    handler(_ref, args) {
+      var parser = _ref.parser;
       var arg = assertNodeType(args[0], "ordgroup");
       var number = assertCharacterGroup(arg, "\\@char has non-numeric argument");
       var code = parseInt(number);
@@ -12125,8 +12192,8 @@ Please report this to https://github.com/markedjs/marked.`;
     numArgs: 2,
     allowedInText: true,
     argTypes: ["color", "original"],
-    handler(_ref2, args) {
-      var parser = _ref2.parser;
+    handler(_ref, args) {
+      var parser = _ref.parser;
       var color = assertNodeType(args[0], "color-token").color;
       var body = args[1];
       return {
@@ -12164,8 +12231,8 @@ Please report this to https://github.com/markedjs/marked.`;
     numArgs: 0,
     numOptionalArgs: 0,
     allowedInText: true,
-    handler(_ref2) {
-      var parser = _ref2.parser;
+    handler(_ref) {
+      var parser = _ref.parser;
       var size = parser.gullet.future().text === "[" ? parser.parseSizeGroup(true) : null;
       var newLine = !parser.settings.displayMode || !handleStrict({
         strict: parser.settings.strict,
@@ -12254,8 +12321,8 @@ Please report this to https://github.com/markedjs/marked.`;
     ],
     numArgs: 0,
     allowedInText: true,
-    handler(_ref2) {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler(_ref) {
+      var parser = _ref.parser, funcName = _ref.funcName;
       parser.consumeSpaces();
       var token = parser.fetch();
       if (globalMap[token.text]) {
@@ -13300,8 +13367,8 @@ Please report this to https://github.com/markedjs/marked.`;
     numArgs: 2,
     allowedInText: true,
     argTypes: ["color", "hbox"],
-    handler(_ref2, args, optArgs) {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler(_ref, args, optArgs) {
+      var parser = _ref.parser, funcName = _ref.funcName;
       var color = assertNodeType(args[0], "color-token").color;
       var body = args[1];
       return {
@@ -13408,8 +13475,8 @@ Please report this to https://github.com/markedjs/marked.`;
     }
   });
   var _environments = {};
-  function defineEnvironment(_ref2) {
-    var type = _ref2.type, names = _ref2.names, props = _ref2.props, handler2 = _ref2.handler, htmlBuilder3 = _ref2.htmlBuilder, mathmlBuilder3 = _ref2.mathmlBuilder;
+  function defineEnvironment(_ref) {
+    var type = _ref.type, names = _ref.names, props = _ref.props, handler2 = _ref.handler, htmlBuilder3 = _ref.htmlBuilder, mathmlBuilder3 = _ref.mathmlBuilder;
     var data = {
       type,
       numArgs: props.numArgs || 0,
@@ -13506,8 +13573,8 @@ Please report this to https://github.com/markedjs/marked.`;
       return !name.includes("*");
     }
   }
-  function parseArray(parser, _ref2, style) {
-    var hskipBeforeAndAfter = _ref2.hskipBeforeAndAfter, addJot = _ref2.addJot, cols = _ref2.cols, arraystretch = _ref2.arraystretch, colSeparationType = _ref2.colSeparationType, autoTag = _ref2.autoTag, singleRow = _ref2.singleRow, emptySingleRow = _ref2.emptySingleRow, maxNumCols = _ref2.maxNumCols, leqno = _ref2.leqno;
+  function parseArray(parser, _ref, style) {
+    var hskipBeforeAndAfter = _ref.hskipBeforeAndAfter, addJot = _ref.addJot, cols = _ref.cols, arraystretch = _ref.arraystretch, colSeparationType = _ref.colSeparationType, autoTag = _ref.autoTag, singleRow = _ref.singleRow, emptySingleRow = _ref.emptySingleRow, maxNumCols = _ref.maxNumCols, leqno = _ref.leqno;
     parser.gullet.beginGroup();
     if (!singleRow) {
       parser.gullet.macros.set("\\cr", "\\\\\\relax");
@@ -14326,8 +14393,8 @@ Please report this to https://github.com/markedjs/marked.`;
     names: ["\\begin", "\\end"],
     numArgs: 1,
     argTypes: ["text"],
-    handler(_ref2, args) {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler(_ref, args) {
+      var parser = _ref.parser, funcName = _ref.funcName;
       var nameGroup = args[0];
       if (nameGroup.type !== "ordgroup") {
         throw new ParseError("Invalid environment name", nameGroup);
@@ -14399,8 +14466,8 @@ Please report this to https://github.com/markedjs/marked.`;
     ],
     numArgs: 1,
     allowedInArgument: true,
-    handler: (_ref2, args) => {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler: (_ref, args) => {
+      var parser = _ref.parser, funcName = _ref.funcName;
       var body = normalizeArgument(args[0]);
       var func = funcName in fontAliases ? fontAliases[funcName] : funcName;
       return {
@@ -14635,8 +14702,8 @@ Please report this to https://github.com/markedjs/marked.`;
     ],
     numArgs: 2,
     allowedInArgument: true,
-    handler: (_ref2, args) => {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler: (_ref, args) => {
+      var parser = _ref.parser, funcName = _ref.funcName;
       var numer = args[0];
       var denom = args[1];
       var hasBarLine;
@@ -14920,8 +14987,8 @@ Please report this to https://github.com/markedjs/marked.`;
     type: "horizBrace",
     names: ["\\overbrace", "\\underbrace", "\\overbracket", "\\underbracket"],
     numArgs: 1,
-    handler(_ref2, args) {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler(_ref, args) {
+      var parser = _ref.parser, funcName = _ref.funcName;
       return {
         type: "horizBrace",
         mode: parser.mode,
@@ -14939,8 +15006,8 @@ Please report this to https://github.com/markedjs/marked.`;
     numArgs: 2,
     argTypes: ["url", "original"],
     allowedInText: true,
-    handler: (_ref2, args) => {
-      var parser = _ref2.parser;
+    handler: (_ref, args) => {
+      var parser = _ref.parser;
       var body = args[1];
       var href = assertNodeType(args[0], "url").url;
       if (!parser.settings.isTrusted({
@@ -15017,8 +15084,8 @@ Please report this to https://github.com/markedjs/marked.`;
     argTypes: ["text"],
     allowedInText: true,
     primitive: true,
-    handler(_ref2, args) {
-      var parser = _ref2.parser;
+    handler(_ref, args) {
+      var parser = _ref.parser;
       return {
         type: "hbox",
         mode: parser.mode,
@@ -15039,9 +15106,9 @@ Please report this to https://github.com/markedjs/marked.`;
     numArgs: 2,
     argTypes: ["raw", "original"],
     allowedInText: true,
-    handler: (_ref2, args) => {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
-      _ref2.token;
+    handler: (_ref, args) => {
+      var parser = _ref.parser, funcName = _ref.funcName;
+      _ref.token;
       var value = assertNodeType(args[0], "raw").string;
       var body = args[1];
       if (parser.settings.strict) {
@@ -15147,8 +15214,8 @@ Please report this to https://github.com/markedjs/marked.`;
     numArgs: 2,
     allowedInArgument: true,
     allowedInText: true,
-    handler: (_ref2, args) => {
-      var parser = _ref2.parser;
+    handler: (_ref, args) => {
+      var parser = _ref.parser;
       return {
         type: "htmlmathml",
         mode: parser.mode,
@@ -15193,8 +15260,8 @@ Please report this to https://github.com/markedjs/marked.`;
     numOptionalArgs: 1,
     argTypes: ["raw", "url"],
     allowedInText: false,
-    handler: (_ref2, args, optArgs) => {
-      var parser = _ref2.parser;
+    handler: (_ref, args, optArgs) => {
+      var parser = _ref.parser;
       var width = {
         number: 0,
         unit: "em"
@@ -15305,8 +15372,8 @@ Please report this to https://github.com/markedjs/marked.`;
     argTypes: ["size"],
     primitive: true,
     allowedInText: true,
-    handler(_ref2, args) {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler(_ref, args) {
+      var parser = _ref.parser, funcName = _ref.funcName;
       var size = assertNodeType(args[0], "size");
       if (parser.settings.strict) {
         var mathFunction = funcName[1] === "m";
@@ -15358,8 +15425,8 @@ Please report this to https://github.com/markedjs/marked.`;
     names: ["\\mathllap", "\\mathrlap", "\\mathclap"],
     numArgs: 1,
     allowedInText: true,
-    handler: (_ref2, args) => {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler: (_ref, args) => {
+      var parser = _ref.parser, funcName = _ref.funcName;
       var body = args[0];
       return {
         type: "lap",
@@ -15403,8 +15470,8 @@ Please report this to https://github.com/markedjs/marked.`;
     numArgs: 0,
     allowedInText: true,
     allowedInMath: false,
-    handler(_ref2, args) {
-      var funcName = _ref2.funcName, parser = _ref2.parser;
+    handler(_ref, args) {
+      var funcName = _ref.funcName, parser = _ref.parser;
       var outerMode = parser.mode;
       parser.switchMode("math");
       var close2 = funcName === "\\(" ? "\\)" : "$";
@@ -15450,8 +15517,8 @@ Please report this to https://github.com/markedjs/marked.`;
     names: ["\\mathchoice"],
     numArgs: 4,
     primitive: true,
-    handler: (_ref2, args) => {
-      var parser = _ref2.parser;
+    handler: (_ref, args) => {
+      var parser = _ref.parser;
       return {
         type: "mathchoice",
         mode: parser.mode,
@@ -15690,8 +15757,8 @@ Please report this to https://github.com/markedjs/marked.`;
     type: "op",
     names: ["\\coprod", "\\bigvee", "\\bigwedge", "\\biguplus", "\\bigcap", "\\bigcup", "\\intop", "\\prod", "\\sum", "\\bigotimes", "\\bigoplus", "\\bigodot", "\\bigsqcup", "\\smallint", "\u220F", "\u2210", "\u2211", "\u22C0", "\u22C1", "\u22C2", "\u22C3", "\u2A00", "\u2A01", "\u2A02", "\u2A04", "\u2A06"],
     numArgs: 0,
-    handler: (_ref2, args) => {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler: (_ref, args) => {
+      var parser = _ref.parser, funcName = _ref.funcName;
       var fName = funcName;
       if (fName.length === 1) {
         fName = singleCharBigOps[fName];
@@ -15878,8 +15945,8 @@ Please report this to https://github.com/markedjs/marked.`;
     type: "operatorname",
     names: ["\\operatorname@", "\\operatornamewithlimits"],
     numArgs: 1,
-    handler: (_ref2, args) => {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler: (_ref, args) => {
+      var parser = _ref.parser, funcName = _ref.funcName;
       var body = args[0];
       return {
         type: "operatorname",
@@ -15910,8 +15977,8 @@ Please report this to https://github.com/markedjs/marked.`;
     type: "overline",
     names: ["\\overline"],
     numArgs: 1,
-    handler(_ref2, args) {
-      var parser = _ref2.parser;
+    handler(_ref, args) {
+      var parser = _ref.parser;
       var body = args[0];
       return {
         type: "overline",
@@ -15954,8 +16021,8 @@ Please report this to https://github.com/markedjs/marked.`;
     names: ["\\phantom"],
     numArgs: 1,
     allowedInText: true,
-    handler: (_ref2, args) => {
-      var parser = _ref2.parser;
+    handler: (_ref, args) => {
+      var parser = _ref.parser;
       var body = args[0];
       return {
         type: "phantom",
@@ -16006,8 +16073,8 @@ Please report this to https://github.com/markedjs/marked.`;
     numArgs: 2,
     argTypes: ["size", "hbox"],
     allowedInText: true,
-    handler(_ref2, args) {
-      var parser = _ref2.parser;
+    handler(_ref, args) {
+      var parser = _ref.parser;
       var amount = assertNodeType(args[0], "size").value;
       var body = args[1];
       return {
@@ -16036,8 +16103,8 @@ Please report this to https://github.com/markedjs/marked.`;
       return node;
     }
   });
-  var handler = (_ref2, args) => {
-    var parser = _ref2.parser;
+  var handler = (_ref, args) => {
+    var parser = _ref.parser;
     return {
       type: "reflectbox",
       mode: parser.mode,
@@ -16071,8 +16138,8 @@ Please report this to https://github.com/markedjs/marked.`;
     numArgs: 0,
     allowedInText: true,
     allowedInArgument: true,
-    handler(_ref2) {
-      var parser = _ref2.parser;
+    handler(_ref) {
+      var parser = _ref.parser;
       return {
         type: "internal",
         mode: parser.mode
@@ -16087,8 +16154,8 @@ Please report this to https://github.com/markedjs/marked.`;
     allowedInText: true,
     allowedInMath: true,
     argTypes: ["size", "size", "size"],
-    handler(_ref2, args, optArgs) {
-      var parser = _ref2.parser;
+    handler(_ref, args, optArgs) {
+      var parser = _ref.parser;
       var shift = optArgs[0];
       var width = assertNodeType(args[0], "size");
       var height = assertNodeType(args[1], "size");
@@ -16159,8 +16226,8 @@ Please report this to https://github.com/markedjs/marked.`;
     names: sizeFuncs,
     numArgs: 0,
     allowedInText: true,
-    handler: (_ref2, args) => {
-      var breakOnTokenText = _ref2.breakOnTokenText, funcName = _ref2.funcName, parser = _ref2.parser;
+    handler: (_ref, args) => {
+      var breakOnTokenText = _ref.breakOnTokenText, funcName = _ref.funcName, parser = _ref.parser;
       var body = parser.parseExpression(false, breakOnTokenText);
       return {
         type: "sizing",
@@ -16185,8 +16252,8 @@ Please report this to https://github.com/markedjs/marked.`;
     numArgs: 1,
     numOptionalArgs: 1,
     allowedInText: true,
-    handler: (_ref2, args, optArgs) => {
-      var parser = _ref2.parser;
+    handler: (_ref, args, optArgs) => {
+      var parser = _ref.parser;
       var smashHeight = false;
       var smashDepth = false;
       var tbArg = optArgs[0] && assertNodeType(optArgs[0], "ordgroup");
@@ -16267,8 +16334,8 @@ Please report this to https://github.com/markedjs/marked.`;
     names: ["\\sqrt"],
     numArgs: 1,
     numOptionalArgs: 1,
-    handler(_ref2, args, optArgs) {
-      var parser = _ref2.parser;
+    handler(_ref, args, optArgs) {
+      var parser = _ref.parser;
       var index = optArgs[0];
       var body = args[0];
       return {
@@ -16354,8 +16421,8 @@ Please report this to https://github.com/markedjs/marked.`;
     numArgs: 0,
     allowedInText: true,
     primitive: true,
-    handler(_ref2, args) {
-      var breakOnTokenText = _ref2.breakOnTokenText, funcName = _ref2.funcName, parser = _ref2.parser;
+    handler(_ref, args) {
+      var breakOnTokenText = _ref.breakOnTokenText, funcName = _ref.funcName, parser = _ref.parser;
       var body = parser.parseExpression(true, breakOnTokenText);
       var style = funcName.slice(1, funcName.length - 5);
       if (!isStyleStr(style)) {
@@ -16742,8 +16809,8 @@ Please report this to https://github.com/markedjs/marked.`;
     argTypes: ["text"],
     allowedInArgument: true,
     allowedInText: true,
-    handler(_ref2, args) {
-      var parser = _ref2.parser, funcName = _ref2.funcName;
+    handler(_ref, args) {
+      var parser = _ref.parser, funcName = _ref.funcName;
       var body = args[0];
       return {
         type: "text",
@@ -16767,8 +16834,8 @@ Please report this to https://github.com/markedjs/marked.`;
     names: ["\\underline"],
     numArgs: 1,
     allowedInText: true,
-    handler(_ref2, args) {
-      var parser = _ref2.parser;
+    handler(_ref, args) {
+      var parser = _ref.parser;
       return {
         type: "underline",
         mode: parser.mode,
@@ -16813,8 +16880,8 @@ Please report this to https://github.com/markedjs/marked.`;
     argTypes: ["original"],
     // In LaTeX, \vcenter can act only on a box.
     allowedInText: false,
-    handler(_ref2, args) {
-      var parser = _ref2.parser;
+    handler(_ref, args) {
+      var parser = _ref.parser;
       return {
         type: "vcenter",
         mode: parser.mode,
@@ -20291,6 +20358,6 @@ Please report this to https://github.com/markedjs/marked.`;
 /*! Bundled license information:
 
 dompurify/dist/purify.es.mjs:
-  (*! @license DOMPurify 3.5.1 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.1/LICENSE *)
+  (*! @license DOMPurify 3.5.2 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.2/LICENSE *)
   (*! regenerator-runtime -- Copyright (c) 2014-present, Facebook, Inc. -- license (MIT): https://github.com/babel/babel/blob/main/packages/babel-helpers/LICENSE *)
 */

@@ -176,7 +176,9 @@ extension Viewer {
                     throw ConversationRScript.Failure(message:ConversationRScript.unmatchedNotice)
                 }
                 let code=try learningRScript(doc,messageID:messageID,lessonID:lessonID,blockIndex:blockIndex,shown:body["code"] as? String,before:before)
-                makeRScript(script:code,title:"Tutor example",saved:false,prepareAIScriptPackages:doc.learningRContexts[messageID] != nil)
+                let example=makeRScript(script:code,title:"Tutor example",saved:false,prepareAIScriptPackages:doc.learningRContexts[messageID] != nil)
+                // An assistant's code: running it is work of the user's own (the R session's close question, as on Windows).
+                example.rConsolePane?.aiWrittenScript=true
                 status.stringValue="Review the source, earlier examples and suggested R code before choosing Run"
             } catch { learningScript(doc,"notice",error.localizedDescription) }
         case "export": exportLearningRecord(doc,body:body,email:false)

@@ -160,6 +160,7 @@ import WebKit
                         try await transcriptFollowingChecks(viewer)
                     }
                     else if CommandLine.arguments.contains("--scroll-only") { try await transcriptFollowingChecks(viewer) }
+                    else if CommandLine.arguments.contains("--session-file-only") { sessionFolders += try await consoleSessionChecks(viewer) }
                     else if CommandLine.arguments.contains("--history-only") { try await historyRecallChecks(viewer) }
                     else if CommandLine.arguments.contains("--report-output-only") { try await reportOutputChecks(viewer) }
                     else if CommandLine.arguments.contains("--ai-only") {
@@ -817,6 +818,7 @@ import WebKit
 
     @MainActor static func sessionGapChecks(_ viewer: Viewer) async throws {
         sessionFolders += try await consoleQuestionChecks(viewer)
+        sessionFolders += try await consoleSessionChecks(viewer)
         let count = try await rConsoleShutdownChecks(
             worker: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/RConsoleWorker"),
             bootstrap: viewer.root.appendingPathComponent("R/console-bootstrap.R"),

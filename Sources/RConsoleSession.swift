@@ -176,6 +176,14 @@ import CoreFoundation
         return true
     }
 
+    /// Runs StatsDirect's own code at R's prompt (saving or loading a session's variables) and returns the ID of its
+    /// command, or nil when R is not idle at its prompt. Its echo carries the origin "service", which the console pane
+    /// keeps out of the Console, the Script and the command history.
+    func service(_ source: String) -> String? {
+        guard state == "ready", !interruptRequested, process?.isRunning == true else { return nil }
+        return submit(source: source, origin: "service") ? commandId : nil
+    }
+
     @discardableResult func reply(requestId: String, text: String) -> Bool {
         guard state == "input", !interruptRequested, requestId == inputRequestId,
               process?.isRunning == true, let channel else { publishCurrentState(); return false }

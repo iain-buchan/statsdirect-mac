@@ -96,6 +96,34 @@ and a crash's leftovers are removed at the next start or quit. A renderer reload
 replays retained output without executing R commands again. Visible output is
 bounded; this is not a complete disk-backed console log or saved R workspace.
 
+## Saved R sessions
+
+**File → Save R Session** keeps a console in one file, a StatsDirect R session
+(`.sdrsession`): the Script, the Console's entries and charts, R's variables, the
+worksheet data a script reads, and the names of the attached packages. The same
+file opens in StatsDirect for Windows and for Mac. Windows is the master of the
+format: its specification is `StatsDirectUI/R/Interactive/R-SESSION-FILE.md` in the
+engine repository, and the Mac's reader (`FullEngine/RSessionFile.cs`) is a port of
+Windows' reader, checked against the test files both platforms share.
+
+- Opening a session runs nothing. The Console shows what the file held, a fresh R
+  starts, the session's packages are attached again and its variables loaded.
+- Loading saved R variables can run code. A session this Mac saved (known by the
+  SHA-256 of the file as written) opens directly; any other asks first, and
+  **Open Without Variables** is the default answer.
+- A session is saved only while R is idle at its prompt, or is not running (it
+  then has no variables).
+- A session file whose variables this console's R does not hold is not replaced
+  unasked: Save asks for a name.
+- Closing a console, or quitting, asks **Save this R session?** only when the
+  session holds work of the user's own: a changed Script (a Console command adds
+  to it) or AI Assist code that was run. A console that only ran a script
+  StatsDirect wrote closes without a question.
+
+Mac-specific: the tab is captioned `R Console N: name.sdrsession`; variables are
+saved and loaded by a hidden command at R's prompt, so the R worker is unchanged;
+a chart drawn by the PDF device is written as the PNG the Console shows.
+
 This is a development prototype, not a sandbox for untrusted R code. R code has
 ordinary local user permissions. Terminal emulation, package-install workflows,
 full IDE completion/debugging, and automatic workspace restoration are outside

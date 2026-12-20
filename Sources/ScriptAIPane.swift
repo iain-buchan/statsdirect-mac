@@ -567,6 +567,8 @@ import WebKit
         do {
             let code=try ConversationRScript.executionCode(chat.messages,messageIndex:index,blockIndex:block)
             if session.submit(source:code,origin:"script",preparePackages:true) {
+                // Work of the user's own that no R file holds: closing the console asks about the session (as on Windows).
+                pane.noteAssistantCodeRan()
                 pane.showConsoleOutput()
                 showNotice("Running the suggestion in this R session…")
             } else { showNotice("R could not accept the suggestion. Check the console.") }

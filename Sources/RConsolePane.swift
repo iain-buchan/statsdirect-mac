@@ -56,6 +56,57 @@ extension RExternalScript {
     private var sequence = -1
     private var hasExecuted = false
     var prepareAIScriptPackages = false
+    /// The session file this console was opened from or last saved as: Save then saves the session (Windows 5.5.0).
+    private(set) var sessionFileURL: URL?
+    /// The Script as StatsDirect made or opened it, or as it was last saved: an edit of the user's is a difference from it
+    /// (a command typed in the Console adds to the Script).
+    private var baselineSource: String
+    /// The console was opened on code an assistant wrote (an AI suggestion, a tutor example): running that script is work
+    /// of the user's own, where running a script StatsDirect itself wrote is not.
+    var aiWrittenScript = false
+    /// Code an assistant wrote has run since the session was opened or last saved: work that saving the Script as an R
+    /// file does not keep.
+    private var aiRan = false
+    /// The console shows an R file: it was opened from one, or its Script was saved as one.
+    private var showsScriptFile: Bool { sessionFileURL == nil && document?.openedFileURL != nil }
+    enum CloseQuestion { case none, script, session }
+    /// What closing the console asks, as Windows decides it (frmScript.QuestionOnClose). A session is asked about only when
+    /// it holds work of the user's own: a changed Script or assistant code that has run. A console that only ran a script
+    /// StatsDirect wrote closes without a question. A console that shows an R file still asks about that file's unsaved
+    /// changes, and one with no file in which R has shown nothing asks about its script, as both always have.
+    var closeQuestion: CloseQuestion {
+        let changed = sourceText != baselineSource
+        if sessionFileURL != nil { return changed || aiRan ? .session : .none }
+        if showsScriptFile { return changed ? .script : aiRan ? .session : .none }
+        if !changed && !aiRan { return .none }
+        return hasExecuted || !plots.isEmpty ? .session : .script
+    }
+    /// AI Assist ran a suggestion in this console.
+    func noteAssistantCodeRan() { aiRan = true }
+    /// Work of the user's own that only saving the session keeps: Close and Quit ask "Save this R session?".
+    var hasOwnWork: Bool { closeQuestion == .session }
+    /// Quit's general question covers this console: unsaved script edits, or a command still running.
+    var asksAtQuit: Bool { closeQuestion == .script || isBusy }
+    /// StatsDirect's own commands at R's prompt, by command ID: what R wrote for each, and who hears its end.
+    private struct Service { var output = ""; var errors = ""; let completion: @MainActor (String, String, String) -> Void }
+    private var services: [String: Service] = [:]
+    /// The session this console was opened from: its entries are shown until R is first ready, and its variables loaded then.
+    private var restored: RSessionContents?
+    private var restoredFolder: URL?
+    /// A PNG chart of the opened session, by plot key: the file as the session held it, saved again as it was.
+    private var restoredPictures: [String: URL] = [:]
+    /// The worksheet data file of a script that came from Windows in a session, where this console keeps it.
+    private(set) var sessionDataFile: URL?
+    private(set) var savingSession = false
+    /// The user chose Don't Save for this console while quitting, so the quit does not ask about it again.
+    var discardAtQuit = false
+    /// The opened session's packages and variables are being loaded.
+    private var restoring = false
+    /// An opened session is not yet as its file left it: R has still to start, or is loading its packages and variables.
+    var sessionLoading: Bool { restored != nil || restoring }
+    /// The session file holds R variables; and it holds some that this console's R does not, because the session was opened
+    /// without them or they could not be loaded. Such a file is not replaced unasked (saveSession).
+    private var sessionFileHasVariables = false, sessionVariablesLeftInFile = false
     private struct Plot { let url: URL; let page: Int; let mime: String; let commandID: String? }
     private struct ReportRun {
         let commandID: String
@@ -79,7 +130,7 @@ extension RExternalScript {
 
     init(viewer: Viewer, document: Document, script: String, saved: Bool, autoRun: Bool, startInScript: Bool = false,
          allowReportOutput: Bool = false) {
-        self.viewer = viewer; self.document = document; sourceText = script
+        self.viewer = viewer; self.document = document; sourceText = script; baselineSource = script
         desiredMode = startInScript ? "script" : "console"
         self.allowReportOutput = allowReportOutput
         savedSource = saved ? script : ""; self.autoRun = autoRun; scriptName = document.title
@@ -128,6 +179,9 @@ extension RExternalScript {
         let vectorWindows = Array(svgWindows.values); svgWindows.removeAll()
         for window in vectorWindows { window.onClose = nil; window.close() }
         document?.web.configuration.userContentController.removeScriptMessageHandler(forName: "statsDirectRConsole")
+        endServices("stopped")
+        // What an opened session's file was copied into is temporary, like every other file of the console (ruling of 19 December 2026).
+        if let restoredFolder { try? FileManager.default.removeItem(at: restoredFolder); self.restoredFolder = nil }
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let document, message.webView === document.web, message.frameInfo.isMainFrame,
@@ -454,9 +508,21 @@ extension RExternalScript {
     private func receive(_ input: [String: Any]) {
         var event = input
         let type = event["type"] as? String ?? ""
+        // StatsDirect's own command at R's prompt: its echo, output and end stay out of the Console, the Script and the report
+        // runs. R's state is still shown, so the console looks busy while a session's variables are saved or loaded.
+        if type == "inputEcho", event["origin"] as? String == "service" { return }
+        if type != "state", let id = event["commandId"] as? String, services[id] != nil {
+            if type == "output", let text = event["text"] as? String {
+                if event["stream"] as? String == "stderr" { services[id]?.errors += text } else { services[id]?.output += text }
+            }
+            if type == "commandFinished" { endService(id, event["status"] as? String ?? "error") }
+            return
+        }
+        if type == "session" || type == "exited" || (type == "state" && event["state"] as? String == "stopped") { endServices("stopped") }
         if type == "state", event["interrupting"] as? Bool == true { event["state"] = "interrupting" }
         if type == "session" {
             journal = []; journalBytes = 0; sequence = -1; plots = [:]; chartContextKey = nil; outputText = ""; hasExecuted = false
+            restoredPictures = [:]
             reportRuns.removeAll(); reportRunNumber = 0; activeReportRun = nil
             event["script"] = sourceText
             event["capabilities"] = ["plotMimes": ["image/svg+xml", "application/pdf"], "ai": true, "help": true,
@@ -467,6 +533,7 @@ extension RExternalScript {
         if allowReportOutput { trackReportRun(&event, type: type) }
         if type == "inputEcho", let text = event["text"] as? String {
             hasExecuted = true
+            if event["origin"] as? String == "script", aiWrittenScript { aiRan = true }
             if event["origin"] as? String == "console", !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 sourceText += (!sourceText.isEmpty && !sourceText.hasSuffix("\n") ? "\n" : "") + text + (text.hasSuffix("\n") ? "" : "\n")
             }
@@ -476,6 +543,8 @@ extension RExternalScript {
         }
         if type == "plot" { previewPlot(event); return }
         forward(event)
+        if type == "session" { showRestoredSession() }
+        if type == "state", event["state"] as? String == "ready" { loadRestoredSession() }
         if type == "state", event["state"] as? String == "ready", autoRun {
             autoRun = false
             if !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { session.submit(source: sourceText, origin: "script") }
@@ -608,11 +677,296 @@ extension RExternalScript {
         panel.beginSheetModal(for: viewer.window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             do {
-                try FileReplacement.write(Data(self.sourceText.utf8), to: url, chosen: ChosenName(url))
+                var text = self.sourceText
+                if let data = self.sessionDataFile, FileManager.default.fileExists(atPath: data.path) {
+                    // As Windows saves such a script: its data file goes beside it as <name>.worksheet-data.csv, the script
+                    // begins with the line that names it, and its code reads it there (not in this console's temporary folder).
+                    let beside = url.deletingPathExtension().appendingPathExtension("worksheet-data.csv")
+                    try FileReplacement.write(try Data(contentsOf: data, options: .mappedIfSafe), to: beside, chosen: ChosenName(beside))
+                    text = RSessionScriptData.replacingLiterals(in: text, valued: data.path, with: beside.path)
+                    text = RSessionScriptData.withMarker(text, name: beside.lastPathComponent)
+                }
+                try FileReplacement.write(Data(text.utf8), to: url, chosen: ChosenName(url))
                 self.savedSource = self.sourceText
+                // The window now shows an R file, so Save saves that file; the Script's edits are kept in it.
+                self.sessionFileURL = nil; self.baselineSource = self.sourceText
                 if let doc = self.document { self.viewer?.noteDocumentSaved(doc, at: url) }
                 self.viewer?.status.stringValue = "Saved " + url.lastPathComponent
             } catch { self.viewer?.showError(error.localizedDescription) }
+        }
+    }
+}
+
+// MARK: R sessions (the .sdrsession file shared with Windows 5.5.0; RSessionFile.swift)
+// The rules and the Console's words are Windows' (StatsDirectUI/UI/frmScript.Session.cs and R-SESSION-FILE.md in the engine).
+extension RConsolePane {
+    private func endService(_ id: String, _ status: String) {
+        guard let service = services.removeValue(forKey: id) else { return }
+        service.completion(status, service.output, service.errors)
+    }
+    private func endServices(_ status: String) { for id in Array(services.keys) { endService(id, status) } }
+
+    /// Runs StatsDirect's own code at R's prompt and hands over what it wrote. R shows as busy meanwhile, and Stop stops
+    /// it. The command is given to R before this returns, so nothing else can reach the prompt first.
+    private func startService(_ code: String, completion: @escaping @MainActor (Result<String, Error>) -> Void) {
+        guard let id = session.service(code) else { completion(.failure(RSessionFailure(message: RSessionFormat.busyNotice))); return }
+        services[id] = Service { status, output, errors in
+            let reason = errors.trimmingCharacters(in: .whitespacesAndNewlines)
+            switch status {
+            case "ok": completion(.success(output))
+            case "interrupted": completion(.failure(RSessionFailure(message: "R was stopped before it had finished.")))
+            case "stopped": completion(.failure(RSessionFailure(message: "R stopped before it had finished.")))
+            default: completion(.failure(RSessionFailure(message: reason.isEmpty ? "R reported an error." : reason)))
+            }
+        }
+    }
+    private func runService(_ code: String) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in startService(code) { continuation.resume(with: $0) } }
+    }
+    /// A line of StatsDirect's own in the Console.
+    private func sayNotice(_ text: String, show: Bool = false) {
+        outputText = String((outputText + text + "\n").suffix(1_000_000))
+        forward(["type": "notice", "text": text])
+        if show { showConsoleOutput() }
+    }
+    /// A session is saved only while R is idle at its prompt, or is not running (it then has no variables). While R is
+    /// busy or waiting for an answer nothing is written, and the Console says so.
+    private var saveRefusal: String? {
+        restoring || (session.isRunning && session.state != "ready") ? RSessionFormat.busyNotice : nil
+    }
+
+    /// Binds a console that has just been made to the session file it was opened from.
+    func adoptSession(_ contents: RSessionContents, file: URL, folder: URL, data: URL?) {
+        restored = contents; restoredFolder = folder; sessionFileURL = file; sessionDataFile = data
+        sessionFileHasVariables = contents.workspace != nil || contents.variablesDeclined
+        sessionVariablesLeftInFile = sessionFileHasVariables
+    }
+
+    /// Save R Session (to the session's own file) or Save R Session As…. A session file whose variables this console's R
+    /// does not hold (it was opened without them, they could not be loaded, or R is no longer running) is not replaced
+    /// unasked: the user chooses the name, and the system asks before a file is replaced. `then` hears whether the
+    /// session was saved.
+    func saveSession(as ask: Bool, then: (@MainActor (Bool) -> Void)? = nil) {
+        guard viewer != nil, !closed, !savingSession else { then?(false); return }
+        if let refusal = saveRefusal { sayNotice(refusal, show: true); then?(false); return }
+        readSource { [weak self] in
+            guard let self, let viewer = self.viewer, !self.closed else { then?(false); return }
+            let unheld: Bool = self.sessionVariablesLeftInFile || (self.sessionFileHasVariables && !self.session.isRunning)
+            let leavesVariables: Bool = self.sessionFileURL != nil && unheld
+            if !ask, !leavesVariables, let url = self.sessionFileURL { self.writeSession(to: url, chosen: ChosenName(url), then: then); return }
+            let panel = NSSavePanel(); panel.title = "Save R Session"
+            if leavesVariables { panel.message = "This R does not hold the saved file's variables." }
+            panel.allowedContentTypes = [RSessionFormat.contentType]; panel.isExtensionHidden = false
+            // "R Console 1: Example.R" offers "Example.sdrsession"; a session offers its own name.
+            var stem: String = self.scriptName.components(separatedBy: ": ").last ?? self.scriptName
+            stem = stem.replacingOccurrences(of: "/", with: "-")
+            if let file = self.sessionFileURL { stem = file.deletingPathExtension().lastPathComponent }
+            if ["r", RSessionFormat.fileExtension].contains((stem as NSString).pathExtension.lowercased()) { stem = (stem as NSString).deletingPathExtension }
+            panel.nameFieldStringValue = stem + "." + RSessionFormat.fileExtension
+            if let folder = self.sessionFileURL?.deletingLastPathComponent() { panel.directoryURL = folder }
+            panel.beginSheetModal(for: viewer.window) { [weak self] response in
+                guard let self, response == .OK, let url = panel.url else { then?(false); return }
+                self.writeSession(to: url, chosen: ChosenName(url), then: then)
+            }
+        }
+    }
+
+    /// Writes the session as the file the user chose (the save panel's answer, or the session's own file).
+    func writeSession(to url: URL, chosen: ChosenName, then: (@MainActor (Bool) -> Void)?) {
+        guard let viewer, let document, !closed, !savingSession else { then?(false); return }
+        if let refusal = saveRefusal { sayNotice(refusal, show: true); then?(false); return }
+        savingSession = true; document.fileBusy = true
+        viewer.status.stringValue = "Saving \(url.lastPathComponent)…"
+        Task { @MainActor in
+            var failure: Error?
+            do { try await self.composeSession(to: url, chosen: chosen) } catch { failure = error }
+            self.savingSession = false; document.fileBusy = false
+            if let failure {
+                let reason = failure.localizedDescription
+                viewer.status.stringValue = "The R session was not saved"
+                if reason == RSessionFormat.busyNotice { self.sayNotice(reason, show: true) }
+                else if !self.closed {
+                    // Windows' own messages already say that nothing was saved
+                    let whole: Bool = reason.contains("not saved") || reason.contains("save the session again")
+                    var message: String = reason
+                    if !whole { message = "The R session was not saved. " + reason }
+                    viewer.showError(message)
+                }
+            } else { viewer.status.stringValue = "Saved " + url.lastPathComponent }
+            then?(failure == nil)
+        }
+    }
+
+    /// The picture of a chart for a session file, and its kind: an SVG as R drew it, a session's PNG as it came, and for
+    /// a chart from the PDF device the picture the Console shows. Nil for one that is gone or larger than a session holds.
+    private func sessionPicture(_ key: String, in work: URL) -> (file: URL, mime: String)? {
+        guard let plot = plots[key] else { return nil }
+        var file = plot.url, mime = "image/svg+xml"
+        if let original = restoredPictures[key] { file = original; mime = "image/png" }
+        else if plot.mime != "image/svg+xml" {
+            guard let pdf = PDFDocument(url: plot.url), let page = pdf.page(at: plot.page), let png = preview(page, in: pdf) else { return nil }
+            file = work.appendingPathComponent("chart-" + UUID().uuidString + ".png")
+            guard (try? png.write(to: file)) != nil else { return nil }
+            mime = "image/png"
+        }
+        guard let values = try? file.resourceValues(forKeys: [.fileSizeKey]), let size = values.fileSize, size <= RSessionFormat.chartLimit else { return nil }
+        return (file, mime)
+    }
+
+    private func composeSession(to url: URL, chosen: ChosenName) async throws {
+        guard let viewer, let document else { throw RSessionFailure(message: "The R console has closed.") }
+        let script = sourceText
+        let work = try RSessionFolders.make(RSessionFolders.dataPrefix)
+        defer { try? FileManager.default.removeItem(at: work) }
+        var transcript: [[String: Any]] = []
+        if rendererReady {
+            let snapshot = try await document.web.callAsyncJavaScript("return window.StatsDirectRConsole?.snapshot() ?? null;",
+                                                                    arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
+            transcript = snapshot?["transcript"] as? [[String: Any]] ?? []
+        }
+        // R's variables, as R itself saves them, with its version and the packages it has attached, newest first
+        var rVersion = "", packages: [String] = [], workspace: URL?
+        let running = session.isRunning
+        if running {
+            let file = work.appendingPathComponent("workspace.RData"), facts = work.appendingPathComponent("r.txt")
+            do { _ = try await runService(RSessionFormat.saveCode(workspace: file, facts: facts)) }
+            catch let failure as RSessionFailure where failure.message == RSessionFormat.busyNotice { throw failure }
+            catch { throw RSessionFailure(message: "R could not save its variables, so the session was not saved.") }
+            guard FileManager.default.fileExists(atPath: file.path), let answer = RSessionFormat.saveFacts(facts) else {
+                throw RSessionFailure(message: "R could not save its variables, so the session was not saved.")
+            }
+            workspace = file; rVersion = answer.rVersion; packages = answer.packages
+        }
+        let console = RSessionFormat.consoleEntries(transcript) { self.sessionPicture($0, in: work) }
+        let consoleText = String(decoding: try JSONSerialization.data(withJSONObject: ["entries": console.entries]), as: UTF8.self)
+        // In the file the Script names its data by the entry's bare name, under the line that marks it: no path of this
+        // Mac is in the file, and each computer puts its own in on opening.
+        var scriptText = script, data: URL?, dataNote = ""
+        if let kept = sessionDataFile {
+            if FileManager.default.fileExists(atPath: kept.path) {
+                data = kept
+                scriptText = RSessionScriptData.replacingLiterals(in: script, valued: kept.path, with: RSessionFormat.dataEntry)
+                scriptText = RSessionScriptData.withMarker(scriptText, name: RSessionFormat.dataEntry)
+            } else { dataNote = " The worksheet data the Script reads are no longer there, so they are not in it." }
+        }
+        let title = url.deletingPathExtension().lastPathComponent
+        let description = try RSessionFormat.description(title: title, saved: Date(), rVersion: rVersion, packages: packages,
+                                                         workspace: workspace != nil, data: data != nil)
+        var entries: [[String: Any]] = [["name": "session.json", "text": description], ["name": "script.R", "text": scriptText],
+                                        ["name": "console.json", "text": consoleText]]
+        for chart in console.charts { entries.append(["name": chart.entry, "file": chart.file.path]) }
+        if let workspace { entries.append(["name": "workspace.RData", "file": workspace.path]) }
+        if let data { entries.append(["name": RSessionFormat.dataEntry, "file": data.path]) }
+        let staging = try FileReplacement.stagingFolder(beside: url, chosen: chosen)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let staged = staging.appendingPathComponent("file.tmp")
+        let written = try await viewer.rSessionRequest(["write": ["destination": staged.path, "entries": entries] as [String: Any]])
+        // The hash remembered is of the file as written here, before it is put in place
+        guard let hash = written["sha256"] as? String else { throw RSessionFailure(message: "The file could not be checked after it was written.") }
+        try FileReplacement.install(staged, at: url, chosen: chosen)
+        RSessionTrust.add(hash)
+        // The Script as it was saved: an edit made while the file was being written is still the user's unsaved work.
+        sessionFileURL = url; baselineSource = script; savedSource = script; aiRan = false
+        sessionFileHasVariables = workspace != nil; sessionVariablesLeftInFile = false
+        viewer.noteRSessionSaved(document, at: url)
+        var saved: String = "(the R session is saved as " + url.lastPathComponent
+        if workspace == nil { saved += ", without R's variables: R is not running" }
+        saved += ")"
+        sayNotice(saved + dataNote)
+    }
+
+    /// What the session file's Console held, followed by the notice that says so. Shown each time R starts until it is
+    /// first ready: StatsDirect prepares R and then starts it, and each step clears the Console. Nothing here is run, and
+    /// a chart is only ever shown as a picture.
+    private func showRestoredSession() {
+        guard let restored else { return }
+        restoredPictures = [:]
+        var charts = 0, unshown = 0
+        for entry in restored.entries {
+            let run = (entry["run"] as? Int).map { "saved-run-\($0)" }
+            let text: String = entry["text"] as? String ?? ""
+            var event: [String: Any]
+            switch entry["type"] as? String {
+            case "input":
+                let prompt: String = entry["prompt"] as? String ?? "> "
+                event = ["type": "inputEcho", "text": text, "prompt": prompt, "origin": "saved"]
+                outputText = String((outputText + text + "\n").suffix(1_000_000))
+            case "output":
+                let stream: String = entry["stream"] as? String == "stderr" ? "stderr" : "stdout"
+                event = ["type": "output", "stream": stream, "text": text]
+                outputText = String((outputText + text).suffix(1_000_000))
+            case "notice":
+                event = ["type": "notice", "text": text]
+                outputText = String((outputText + text + "\n").suffix(1_000_000))
+            case "chart":
+                guard let path = entry["file"] as? String, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { unshown += 1; continue }
+                let file = URL(fileURLWithPath: path), id = "saved-chart-\(charts + 1)"
+                var label: String = entry["label"] as? String ?? ""
+                if label.trimmingCharacters(in: .whitespaces).isEmpty { label = "R chart" }
+                if entry["mime"] as? String == "image/png" {
+                    // The Console's own chart commands work on SVG and PDF: a PNG is given a PDF page of itself for them,
+                    // and is saved again as the PNG it came as.
+                    let copy = file.deletingPathExtension().appendingPathExtension("pdf")
+                    guard let image = NSImage(data: data), let page = PDFPage(image: image) else { unshown += 1; continue }
+                    let pdf = PDFDocument(); pdf.insert(page, at: 0)
+                    guard pdf.write(to: copy) else { unshown += 1; continue }
+                    plots[id + ":1"] = Plot(url: copy, page: 0, mime: "application/pdf", commandID: run)
+                    restoredPictures[id + ":1"] = file
+                    let preview: String = "data:image/png;base64," + data.base64EncodedString()
+                    event = ["type": "plot", "plotId": id, "revision": 1, "mime": "application/pdf", "preview": preview, "label": label]
+                } else {
+                    guard (try? ReportImageClipboard.svgMarkup(data)) != nil else { unshown += 1; continue }
+                    plots[id + ":1"] = Plot(url: file, page: 0, mime: "image/svg+xml", commandID: run)
+                    let preview: String = "data:image/svg+xml;base64," + data.base64EncodedString()
+                    event = ["type": "plot", "plotId": id, "revision": 1, "mime": "image/svg+xml", "preview": preview, "label": label]
+                }
+                charts += 1
+            default: continue
+            }
+            if let run { event["commandId"] = run }
+            forward(event)
+        }
+        sayNotice(RSessionFormat.openingNotice(savedUtc: restored.savedUtc))
+        if unshown == 1 { sayNotice("One chart could not be shown and was left out.") }
+        else if unshown > 1 { sayNotice(String(unshown) + " charts could not be shown and were left out.") }
+    }
+
+    /// R is ready for the first time since the session was opened: the packages it had attached are attached, oldest
+    /// first, and then its variables loaded. From now on a restart clears the Console as it does for any other.
+    private func loadRestoredSession() {
+        guard let contents = restored, let folder = restoredFolder else { return }
+        restored = nil
+        let wanted = folder.appendingPathComponent("packages.txt"), answer = folder.appendingPathComponent("restored.txt")
+        let names: String = contents.packages.map { $0 + "\n" }.joined()
+        try? Data(names.utf8).write(to: wanted)
+        try? FileManager.default.removeItem(at: answer)
+        restoring = true
+        startService(RSessionFormat.loadCode(wanted: wanted, workspace: contents.workspace, result: answer)) { [weak self] result in
+            // The copy of the variables has served its purpose; the charts stay until the console closes.
+            if let file = contents.workspace { try? FileManager.default.removeItem(at: file) }
+            guard let self else { return }
+            self.restoring = false
+            guard !self.closed else { return }
+            var lines: [String] = []
+            if case .success = result { lines = RSessionFormat.lines(answer) ?? [] }
+            guard lines.count >= 2 else {
+                self.sayNotice("R could not load the saved session's packages and variables. The Script and the Console's output are as they were saved.")
+                return
+            }
+            if lines[0] == "loaded" { self.sessionVariablesLeftInFile = false; self.hasExecuted = true }
+            if lines[0] == "failed" { self.sayNotice("R could not load the saved variables. The Script and the Console's output are as they were saved.") }
+            else if contents.variablesDeclined { self.sayNotice("R's variables were not loaded, as you chose.") }
+            if !contents.rVersion.isEmpty, lines[1] != contents.rVersion {
+                var versions: String = "This session was saved with R " + contents.rVersion
+                versions += "; this is R " + lines[1] + "."
+                self.sayNotice(versions)
+            }
+            if lines.count > 2 {
+                var notice = "These packages were loaded in the saved session and are not installed here: "
+                if lines.count == 3 { notice = "This package was loaded in the saved session and is not installed here: " }
+                let missing: String = lines.dropFirst(2).joined(separator: ", ")
+                self.sayNotice(notice + missing + ".")
+            }
         }
     }
 }

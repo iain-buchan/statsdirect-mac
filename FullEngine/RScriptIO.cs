@@ -39,6 +39,7 @@ public static partial class RScriptIO {
         try {
             using var request = JsonDocument.Parse(text);
             var root = request.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("rSession", out var rSession)) return RSessionFile.Execute(rSession);
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("notebookImport", out _)) return ExecuteNotebookImport(root);
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("notebook", out _)) return ExecuteNotebook(root);
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("recipes", out var records)) {

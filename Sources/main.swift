@@ -189,6 +189,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     var window: NSWindow!
     var worksheetPasteboard = NSPasteboard.general
     var closeApproved = false
+    /// Quit is asking, console by console, whether to save each R session with work of the user's own (RSessionHost.swift).
+    var reviewingRSessions = false
     private var consoleQuitPending = false
     var tabs: NSTabView!
     let workspaceSplit = NSSplitView()
@@ -390,6 +392,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         add(file, "Save…", #selector(saveDocument), "s")
         let saveAs = NSMenuItem(title: "Save As…", action: #selector(saveDocumentAs), keyEquivalent: "S"); saveAs.target = self
         saveAs.keyEquivalentModifierMask = [.command, .shift]; file.addItem(saveAs)
+        add(file, "Save R Session", #selector(saveRSession))
+        add(file, "Save R Session As…", #selector(saveRSessionAs))
         let export = NSMenu(title: "Export")
         let exportItem = NSMenuItem(title: "Export", action: nil, keyEquivalent: "")
         exportItem.submenu = export; file.addItem(exportItem)
@@ -492,6 +496,12 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if menuItem.action == #selector(saveChartSVG) { return active?.hasSVG == true }
         if [#selector(saveActiveExcel), #selector(exportActiveLegacyExcel), #selector(exportActiveCSV), #selector(saveActiveRDS), #selector(saveActiveRData)].contains(menuItem.action) { return active?.kind == "grid" && active?.gridUnavailable == false }
         if menuItem.action == #selector(printPage) { if helpPane.isFocused { return true }; return active != nil && active?.kind != "operation" }
+        if [#selector(saveRSession), #selector(saveRSessionAs)].contains(menuItem.action) { return active?.rConsolePane != nil && active?.fileBusy == false && window.attachedSheet == nil }
+        // A console that shows a session file: Save saves the session (Windows 5.5.0).
+        if menuItem.action == #selector(saveDocument), active?.rConsolePane?.sessionFileURL != nil {
+            menuItem.title = "Save"
+            return active?.fileBusy == false
+        }
         if menuItem.action == #selector(saveDocument) { menuItem.title = active?.kind == "learn" ? "Export Learning Record…" : active?.kind == "r" ? (active?.rPane?.language == "R" ? "Save R Script…" : "Save Script…") : active?.kind == "grid" ? (active?.rDataFormat != nil ? "Save R Data…" : active?.csvSaveName == nil ? "Save Excel…" : "Save CSV or TSV…") : active?.kind == "analysis" ? "Save Table…" : active?.kind == "report" ? (active?.reportFileURL != nil ? "Save Report" : "Save Report…") : "Save PDF…"; return active != nil && active?.kind != "operation" && active?.fileBusy == false && active?.gridUnavailable == false }
         if menuItem.action == #selector(saveDocumentAs) { menuItem.title = active?.kind == "report" ? "Save Report As…" : "Save As…"; return active != nil && active?.kind != "operation" && active?.fileBusy == false && active?.gridUnavailable == false }
         if [#selector(closeTab), #selector(printPage), #selector(saveDocument)].contains(menuItem.action) { return active != nil }
@@ -681,6 +691,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if language == "R", InteractiveRConsole.enabled {
             let doc = makeRConsole(script: script, title: title, saved: saved, startInScript: true, allowReportOutput: allowReportOutput)
             doc.rConsolePane?.prepareAIScriptPackages = prepareAIScriptPackages
+            // Code an assistant wrote: running it is work of the user's own (the R session's close question).
+            doc.rConsolePane?.aiWrittenScript = prepareAIScriptPackages
             return doc
         }
         var number = 1
@@ -786,9 +798,17 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             }
         } else if doc.kind == "analysis" && doc.gridDirty {
             if tableConfirmed { remove(doc) } else { confirmTableClose(doc) }
-        } else if let pane = doc.rConsolePane, pane.hasUnsavedChanges || pane.hasWorkspace || pane.isBusy {
+        } else if let pane = doc.rConsolePane, pane.savingSession {
+            status.stringValue = "Please wait for the R session to be saved."
+        } else if let pane = doc.rConsolePane, pane.hasOwnWork {
+            // Asked only for work of the user's own; a console that only ran the script StatsDirect made closes without a question (Windows 5.5.0).
+            askToSaveRSession(pane) { proceed in if proceed, self.documents.contains(where: { $0 === doc }) { self.remove(doc) } }
+        } else if let pane = doc.rConsolePane, pane.asksAtQuit {
+            // Unsaved edits of a script that is not a session (an R file, or a script R has not run) are asked about as they
+            // always were; so is closing while a command is still running.
             let alert = NSAlert(); alert.messageText = "Close this R console?"
-            alert.informativeText = "Unsaved script edits and R variables will be discarded. Save the script first to keep your commands."
+            if pane.closeQuestion == .script { alert.informativeText = "Unsaved script edits and R variables will be discarded. Save the script first to keep your commands." }
+            else { alert.informativeText = "R is still running a command. Closing the console stops it." }
             alert.addButton(withTitle: "Close R Console"); alert.addButton(withTitle: "Cancel")
             alert.beginSheetModal(for: window) { response in if response == .alertFirstButtonReturn { self.remove(doc) } }
         } else if let pane = doc.rPane, pane.hasUnsavedChanges || pane.isRunning {
@@ -853,9 +873,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     @objc func forward() { helpPane.forward() }
     @objc func openFile() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = (Self.excelExtensions + ["csv", "tsv", "rds", "rdata", "rda", "r", "cs", "vb", "html", "htm", "rtf", "txt", "ipynb", "sdw"]).compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = (Self.excelExtensions + ["csv", "tsv", "rds", "rdata", "rda", "r", "cs", "vb", "html", "htm", "rtf", "txt", "ipynb", "sdw", RSessionFormat.fileExtension]).compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = true; panel.canChooseDirectories = false
-        panel.message = "Open Excel, CSV or R data, a script, an HTML or legacy RTF report, or a StatsDirect Jupyter notebook."
+        panel.message = "Open Excel, CSV or R data, a script, an HTML or legacy RTF report, a StatsDirect Jupyter notebook or an R session."
         panel.beginSheetModal(for: window) { response in
             guard response == .OK else { return }
             self.openDocumentURLs(panel.urls)
@@ -896,12 +916,14 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if let svg = NSApp.keyWindow?.windowController as? RConsoleSVGWindow { svg.saveSVG(); return }
         if let pdf = NSApp.keyWindow?.windowController as? RConsolePDFWindow { pdf.savePDF(); return }
         if let doc = active, doc.kind == "report" { saveReportAs(doc); return }
+        if let pane = active?.rConsolePane, pane.sessionFileURL != nil { pane.saveSession(as: true); return }
         saveDocument()
     }
     @objc func saveDocument() {
         if let svg = NSApp.keyWindow?.windowController as? RConsoleSVGWindow { svg.saveSVG(); return }
         if let pdf = NSApp.keyWindow?.windowController as? RConsolePDFWindow { pdf.savePDF(); return }
-        if let pane = active?.rConsolePane { pane.saveScript(); return }
+        // A console that shows a session file saves the session; one that shows an R file, or none, saves its script (Windows 5.5.0).
+        if let pane = active?.rConsolePane { if pane.sessionFileURL != nil { pane.saveSession(as: false) } else { pane.saveScript() }; return }
         if let pane = active?.rPane { pane.saveScript(); return }
         guard let doc = active else { return }
         if doc.kind == "learn" { doc.web.evaluateJavaScript("window.statsDirectLearn?.exportRecord()"); return }
@@ -985,7 +1007,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if reviewRSessions(then: { [weak self] in self?.window.performClose(nil) }) { return false }
         let allowed = approveApplicationClose()
+        if !allowed { endRSessionReview() }
         closeApproved = allowed
         if allowed {
             stopUpdateHost()
@@ -995,7 +1019,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if consoleQuitPending { return .terminateLater }
-        guard approveApplicationClose() else { cancelStagedUpdate(); return .terminateCancel }
+        // Each R console with work of the user's own is asked about first, in tab order; the quit resumes when all are settled.
+        if reviewRSessions(then: { NSApp.terminate(nil) }) { return .terminateCancel }
+        guard approveApplicationClose() else { endRSessionReview(); cancelStagedUpdate(); return .terminateCancel }
         stopUpdateHost()
         if prepareConsoleTermination(completion: { sender.reply(toApplicationShouldTerminate: true) }) {
             consoleQuitPending = true
@@ -1017,7 +1043,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if documents.contains(where: { $0.fileBusy }) { showError("Please wait for the file save to finish."); return false }
         if running { showError("Please wait for the running analysis to finish, or cancel it from its form."); return false }
         if closeApproved { return true }
-        if documents.contains(where: { $0.rConsolePane?.hasUnsavedChanges == true || $0.rConsolePane?.hasWorkspace == true || $0.rConsolePane?.isBusy == true || $0.rPane?.hasUnsavedChanges == true || $0.rPane?.isRunning == true || (!$0.gridUnavailable && ($0.gridDirty || $0.gridValuePending)) || $0.reportDirty || $0.analysisJobID != nil }) {
+        if documents.contains(where: { $0.rConsolePane?.asksAtQuit == true || $0.rPane?.hasUnsavedChanges == true || $0.rPane?.isRunning == true || (!$0.gridUnavailable && ($0.gridDirty || $0.gridValuePending)) || $0.reportDirty || $0.analysisJobID != nil }) {
             let alert = NSAlert(); alert.messageText = "Quit with unsaved work?"
             alert.informativeText = "Unsaved report, worksheet and R script edits will be lost. Open analyses and R sessions will stop."
             alert.addButton(withTitle: "Cancel")

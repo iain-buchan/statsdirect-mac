@@ -27,6 +27,9 @@ struct WorksheetRPromptDriver {
             prompt.format.sendAction(prompt.format.action, to: prompt.format.target)
         }
 
+        // The remembered "Import as" choice is kept here, not in any preferences.
+        var kept: String?
+        WorksheetRImportPrompt.formatStore = (read: { kept }, write: { kept = $0 })
         let entire = option("A1:C4", 4, 3, headings: true), selected = option("B2:B3", 2, 1, headings: false)
         let r = WorksheetRImportPrompt(external: false, sheet: "Sheet1", entire: entire, selected: selected, selectedReason: nil)
         try check(r.alert.messageText == "Open in StatsDirect R"
@@ -47,9 +50,9 @@ struct WorksheetRPromptDriver {
                   "the prompt is wide enough to show its options whole")
         try check(r.scope == .none && r.noneButton.state == .on && r.alert.window.initialFirstResponder === r.noneButton,
                   "No data is chosen, and has the focus, when the prompt opens")
-        try check(r.format.itemTitles == ["Data frame (keep rows aligned)", "List of vectors (independent samples)"]
+        try check(r.format.itemTitles == ["Both (data frame and list of vectors)", "Data frame (keep rows aligned)", "List of vectors (independent samples)"]
                   && r.format.indexOfSelectedItem == 0 && !r.format.isEnabled && r.formatHint.isHidden,
-                  "Import as offers the data frame first, and is dimmed while No data is chosen")
+                  "Import as offers both forms first, then the data frame and the list, and is dimmed with no hint while No data is chosen")
         try check(r.headings.title == "Use the first row as column names" && !r.headings.isEnabled && r.headings.state == .off
                   && r.rFriendlyNames.title == "Use R-friendly names" && !r.rFriendlyNames.isEnabled && r.rFriendlyNames.state == .off,
                   "both boxes are dimmed and unticked when the prompt opens")
@@ -61,7 +64,7 @@ struct WorksheetRPromptDriver {
                   "worksheet-r-format", "worksheet-r-format-hint", "worksheet-r-headings", "worksheet-r-friendly-names",
                   "worksheet-r-open", "worksheet-r-cancel"], "every control keeps its accessibility identifier")
         var choice = r.selection
-        try check(choice.scope == .none && !choice.headings && !choice.rFriendlyNames && !choice.asList, "No data asks for no import")
+        try check(choice.scope == .none && !choice.headings && !choice.rFriendlyNames && !choice.asList && !choice.both, "No data asks for no import")
 
         r.entireButton.performClick(nil)
         try check(r.scope == .entire && r.format.isEnabled && r.headings.isEnabled && r.headings.state == .on
@@ -82,17 +85,31 @@ struct WorksheetRPromptDriver {
         try check(r.scope == .selected && r.headings.isEnabled && r.headings.state == .off && !r.rFriendlyNames.isEnabled
                   && r.rFriendlyNames.state == .on, "a new data choice takes its own suggestion, and R-friendly names keep their tick while dimmed")
         let size = r.alert.accessoryView?.fittingSize
+        try check(!r.formatHint.isHidden && r.formatHint.stringValue == "Also gives worksheet_columns, the list of vectors without missing values."
+                  && r.selection.both && !r.selection.asList, "Both shows its hint and asks for both forms")
         choose(r, format: 1)
-        try check(!r.formatHint.isHidden && r.formatHint.stringValue == "Missing values are removed separately from each vector." && r.selection.asList,
-                  "List of vectors shows its hint")
-        try check(r.alert.accessoryView?.fittingSize == size, "showing the hint leaves the prompt's size unchanged")
-        choose(r, format: 0)
-        try check(r.formatHint.isHidden && !r.selection.asList, "the data frame hides the hint")
-        choose(r, format: 1)
+        try check(r.formatHint.isHidden && !r.selection.asList && !r.selection.both, "the data frame hides the hint")
+        choose(r, format: 2)
+        try check(!r.formatHint.isHidden && r.formatHint.stringValue == "Missing values are removed separately from each vector."
+                  && r.selection.asList && !r.selection.both, "List of vectors shows its hint")
+        try check(r.alert.accessoryView?.fittingSize == size, "showing or hiding the hint leaves the prompt's size unchanged")
+        try check(kept == nil, "a choice is not remembered until data is copied")
+        r.rememberFormat()
+        try check(kept == "list", "the choice is remembered by its name in the shared examples when data is copied")
         r.noneButton.performClick(nil)
         choice = r.selection
-        try check(choice.scope == .none && !choice.asList && !choice.headings && !r.format.isEnabled && !r.headings.isEnabled
-                  && r.headings.state == .off && !r.rFriendlyNames.isEnabled, "No data dims every option again and asks for no import")
+        try check(choice.scope == .none && !choice.asList && !choice.both && !choice.headings && !r.format.isEnabled && r.formatHint.isHidden
+                  && !r.headings.isEnabled && r.headings.state == .off && !r.rFriendlyNames.isEnabled,
+                  "No data dims every option again, hides the hint and asks for no import")
+        let again = WorksheetRImportPrompt(external: true, sheet: "Sheet1", entire: entire, selected: selected, selectedReason: nil)
+        try check(again.format.indexOfSelectedItem == 2 && again.chosenFormat == .list, "the next prompt opens with the choice made the last time data was copied")
+        kept = "data frame"
+        let frame = WorksheetRImportPrompt(external: false, sheet: "Sheet1", entire: entire, selected: selected, selectedReason: nil)
+        kept = "something else"
+        let unknown = WorksheetRImportPrompt(external: false, sheet: "Sheet1", entire: entire, selected: selected, selectedReason: nil)
+        try check(frame.format.indexOfSelectedItem == 1 && unknown.format.indexOfSelectedItem == 0 && unknown.chosenFormat == .both,
+                  "a remembered data frame opens the data frame, and a name the prompt does not know opens both forms")
+        kept = nil
 
         let oneRow = WorksheetRImportPrompt(external: false, sheet: "S", entire: option("A1:C1", 1, 3, headings: true), selected: nil,
                                             selectedReason: "none")

@@ -10,8 +10,11 @@ enum WorksheetRScript {
     static let maximumBytes = 8 * 1024 * 1024 - 37
     static let sizeMessage = "The selected data exceed the 8 MiB editable R script limit. Select a smaller range, or export the worksheet as RDS from File → Export."
 
-    static func build(_ data: [String: Any], rFriendlyNames: Bool = false, asList: Bool = false) throws -> String {
+    /// `both` (rule 5.6) takes the data frame's columns, as for a data frame, and also gives the list of vectors as
+    /// worksheet_columns, made in R from the same columns, so the data crosses to R once.
+    static func build(_ data: [String: Any], rFriendlyNames: Bool = false, asList: Bool = false, both: Bool = false) throws -> String {
         let unreadable = ConversationRScript.Failure(message: "The worksheet selection could not be read.")
+        guard !(asList && both) else { throw unreadable }
         guard let sheet = data["sheet"] as? String, let range = data["rangeAll"] as? String,
               let rowCount = integer(data["rowCount"]), rowCount > 0,
               let columns = data["columns"] as? [[String: Any]], !columns.isEmpty,
@@ -32,6 +35,11 @@ enum WorksheetRScript {
         if asList { script += "# Missing values are removed separately from each vector.\n" }
         if dates || columns.contains(where: { $0["type"] as? String == "Date" }) {
             script += "# Dates without a time of day are R Date values; other dates and times are text.\n"
+        }
+        // Rules 5.5 and 5.6: both forms, and what each is for. An assistant that is shown the script reads these lines too.
+        if both {
+            script += "# worksheet_data is a data frame: its rows stay aligned (paired data, regression).\n"
+                + "# worksheet_columns is a list of the same columns as vectors, each without its missing values (independent samples).\n"
         }
         script += "worksheet_data <- structure(list(\n"
         let quotedNames = try names.map(ConversationRScript.quote)
@@ -79,6 +87,11 @@ enum WorksheetRScript {
             script += "names(worksheet_data) <- make.unique(make.names(gsub(\"[[:space:]]+\", \"_\", trimws(names(worksheet_data)))), sep = \"_\")\n"
         }
         script += "utils::str(worksheet_data)\n"
+        // Rule 5.6: a column with no missing value is the data frame's own column, which R shares and does not copy.
+        if both {
+            script += "worksheet_columns <- lapply(worksheet_data, function(column) if (anyNA(column)) column[!is.na(column)] else column)\n"
+                + "utils::str(worksheet_columns)\n"
+        }
         guard script.utf8.count <= maximumBytes else { throw ConversationRScript.Failure(message: sizeMessage) }
         return script
     }

@@ -43,11 +43,42 @@ final class WorksheetRImportPrompt: NSObject {
 
     enum Scope: String { case entire, selected, none }
 
+    /// How the copied cells arrive in R (rules 1.6, 5.2, 5.3 and 5.6), in the order the prompt shows them. The raw value
+    /// is the name the choice is remembered by: that of the shared worksheet R examples, as on Windows.
+    enum Format: String, CaseIterable {
+        case both = "both", dataFrame = "data frame", list = "list"
+
+        var label: String {
+            switch self {
+            case .both: return "Both (data frame and list of vectors)"
+            case .dataFrame: return "Data frame (keep rows aligned)"
+            case .list: return "List of vectors (independent samples)"
+            }
+        }
+
+        /// The hint shown under the choice while it is chosen, when it has one.
+        var hint: String? {
+            switch self {
+            case .both: return "Also gives worksheet_columns, the list of vectors without missing values."
+            case .dataFrame: return nil
+            case .list: return "Missing values are removed separately from each vector."
+            }
+        }
+    }
+
+    /// Where the "Import as" choice is kept between prompts (rule 1.6): the user's preferences, under the name Windows
+    /// keeps it by. A check puts its own store in its place, so that it need not use the preferences.
+    static var formatStore: (read: () -> String?, write: (String) -> Void) = (
+        read: { UserDefaults.standard.string(forKey: "WorksheetRImportFormat") },
+        write: { UserDefaults.standard.set($0, forKey: "WorksheetRImportFormat") })
+
     struct Selection {
         let scope: Scope
         let headings: Bool
         let rFriendlyNames: Bool
         let asList: Bool
+        /// Both forms: the data frame, and the list of vectors as worksheet_columns (rule 5.6).
+        let both: Bool
     }
 
     let alert = NSAlert()
@@ -55,7 +86,8 @@ final class WorksheetRImportPrompt: NSObject {
     let selectedButton = NSButton(radioButtonWithTitle: "Selected cells", target: nil, action: nil)
     let noneButton = NSButton(radioButtonWithTitle: "No data", target: nil, action: nil)
     let format = NSPopUpButton(frame: .zero, pullsDown: false)
-    let formatHint = NSTextField(labelWithString: "Missing values are removed separately from each vector.")
+    // The longest hint, so that the sheet is measured with room for whichever is shown.
+    let formatHint = NSTextField(labelWithString: Format.both.hint ?? "")
     let headings = NSButton(checkboxWithTitle: "Use the first row as column names", target: nil, action: nil)
     let rFriendlyNames = NSButton(checkboxWithTitle: "Use R-friendly names", target: nil, action: nil)
     private let formatLabel = NSTextField(labelWithString: "Import as:")
@@ -72,6 +104,7 @@ final class WorksheetRImportPrompt: NSObject {
         prompt.alert.beginSheetModal(for: window) { [prompt] response in
             let callback = prompt.completion
             prompt.completion = nil
+            if response == .alertFirstButtonReturn, prompt.scope != .none { prompt.rememberFormat() }
             callback?(response == .alertFirstButtonReturn ? prompt.selection : nil)
         }
     }
@@ -119,12 +152,14 @@ final class WorksheetRImportPrompt: NSObject {
         selectedButton.isEnabled = selected != nil
         noneButton.state = .on
 
-        format.addItems(withTitles: ["Data frame (keep rows aligned)", "List of vectors (independent samples)"])
+        format.addItems(withTitles: Format.allCases.map(\.label))
         format.identifier = NSUserInterfaceItemIdentifier("worksheet-r-format")
         format.setAccessibilityIdentifier("worksheet-r-format")
         format.setAccessibilityLabel("Import data as")
-        format.setAccessibilityHelp("Choose a data frame or a named list containing one vector per worksheet column.")
-        format.selectItem(at: 0)
+        format.setAccessibilityHelp("Choose both forms, a data frame, or a named list containing one vector per worksheet column.")
+        // Rule 1.6: the choice made the last time data was copied, and both forms the first time.
+        let remembered = Self.formatStore.read().flatMap(Format.init(rawValue:)) ?? .both
+        format.selectItem(at: Format.allCases.firstIndex(of: remembered) ?? 0)
         format.target = self
         format.action = #selector(formatChanged(_:))
         let formatRow = NSStackView(views: [formatLabel, format])
@@ -163,12 +198,25 @@ final class WorksheetRImportPrompt: NSObject {
         alert.window.initialFirstResponder = noneButton
     }
 
+    /// The "Import as" choice as the pop-up shows it.
+    var chosenFormat: Format {
+        let index = format.indexOfSelectedItem
+        return Format.allCases.indices.contains(index) ? Format.allCases[index] : .both
+    }
+
     var selection: Selection {
         let hasData = scope != .none
         let useHeadings = hasData && headings.isEnabled && headings.state == .on
+        let chosen = chosenFormat
         return Selection(scope: scope, headings: useHeadings,
                          rFriendlyNames: useHeadings && rFriendlyNames.state == .on,
-                         asList: hasData && format.indexOfSelectedItem == 1)
+                         asList: hasData && chosen == .list, both: hasData && chosen == .both)
+    }
+
+    /// Keeps the "Import as" choice for the next time the prompt opens (rule 1.6). Called when data is copied.
+    func rememberFormat() {
+        let chosen = chosenFormat.rawValue
+        if Self.formatStore.read() != chosen { Self.formatStore.write(chosen) }
     }
 
     @objc private func scopeChanged(_ sender: NSButton) {
@@ -193,8 +241,11 @@ final class WorksheetRImportPrompt: NSObject {
         let option = scope == .entire ? entire : scope == .selected ? selected : nil
         format.isEnabled = option != nil
         formatLabel.textColor = option == nil ? .disabledControlTextColor : .labelColor
-        formatHint.isHidden = format.indexOfSelectedItem != 1
-        formatHint.textColor = option == nil ? .disabledControlTextColor : .secondaryLabelColor
+        // The hint of the chosen form, while a form can be chosen (rule 1.6), as on Windows.
+        let hint = chosenFormat.hint
+        if let hint { formatHint.stringValue = hint }
+        formatHint.isHidden = option == nil || hint == nil
+        formatHint.textColor = .secondaryLabelColor
         // The first box takes the suggestion each time the data choice changes (rule 1.7). The R-friendly box keeps
         // the user's own tick while the prompt is open; while the first box is unticked it is dimmed and not used.
         headings.isEnabled = (option?.rowCount ?? 0) > 1

@@ -39,6 +39,49 @@ import Foundation
         try check(try ConversationRScript.build(messages,messageIndex:1)==full,"older replies exclude later source edits and R code")
         let fresh=try ConversationRScript.build([["role":"assistant","text":"```r\nx <- 1\n```"]],messageIndex:0)
         try check(!fresh.contains("before <-") && !fresh.contains(".statsdirect_data"),"new conversations do not inherit old data")
+        // Copy (Windows 5.4.10): code that reads worksheet values takes the fixed values with it, so that it runs wherever it is pasted.
+        let macKey="6F9619FF-8B86-D011-B42D-00C04FC964FF", windowsKey="0123456789abcdef0123456789abcdef"
+        func snapshot(_ key: String,_ values: [Int]) throws -> String { try ConversationRScript.dataset(["datasetId":key,"columns":[["index":0,"values":values]]]) }
+        let macData=try snapshot(macKey,[7,8]), windowsData=try snapshot(windowsKey,[5,6,9])
+        let heading="# Worksheet values read for this code (fixed snapshot)\n"
+        let readsMac="x <- .statsdirect_data[['" + macKey + "']]$column_0"
+        let readsWindows="y <- .statsdirect_data [[ \"" + windowsKey + "\" ] ]$column_0"
+        let withData=[["role":"user","text":"Compare"],["role":"assistant","rData":macData,"text":"```r\n" + readsMac + "\n```"]]
+        let copied=ConversationRScript.forClipboard(withData,messageIndex:1,code:readsMac)
+        try check(copied==heading + macData + "\n" + readsMac,"Copy puts the fixed worksheet values that the code reads before the code")
+        try runR(copied,"copied-snapshot","stopifnot(identical(x, c(7, 8)))")
+        try check(ConversationRScript.forClipboard(withData,messageIndex:1,code:"d <- before - after")=="d <- before - after",
+                  "Copy leaves code that reads no worksheet values as it is")
+        try check(ConversationRScript.forClipboard(withData,messageIndex:1,code:"# x <- .statsdirect_data[[1]]\ny <- 1")=="# x <- .statsdirect_data[[1]]\ny <- 1"
+                  && ConversationRScript.forClipboard(withData,messageIndex:7,code:readsMac)==readsMac,
+                  "a commented-out read takes no values, and a message that is not there gives the code alone")
+        let two=[["role":"assistant","rData":macData,"text":"```r\n1\n```"],
+                 ["role":"assistant","rData":windowsData + "\n" + macData,"text":"```r\n2\n```"]]
+        let named=ConversationRScript.forClipboard(two,messageIndex:1,code:readsWindows)
+        try check(named==heading + windowsData + "\n" + readsWindows && !named.contains(macKey),"Copy takes only the worksheet values that the code names")
+        try runR(named,"copied-named-snapshot","stopifnot(identical(y, c(5, 6, 9)), length(.statsdirect_data) == 1L)")
+        for lookup in ["x <- .statsdirect_data[[1]]", "x <- get(\".statsdirect_data\")[[1]]", readsMac + "\nz <- .statsdirect_data$other"] {
+            let whole=ConversationRScript.forClipboard(two,messageIndex:1,code:lookup)
+            try check(whole==heading + macData + windowsData + "\n" + lookup,
+                      "code that reads the list another way takes every snapshot of the conversation, each once: " + lookup.prefix(34))
+        }
+        let unknown=ConversationRScript.forClipboard(two,messageIndex:1,code:"x <- .statsdirect_data[[\"ffffffffffffffffffffffffffffffff\"]]")
+        try check(unknown=="x <- .statsdirect_data[[\"ffffffffffffffffffffffffffffffff\"]]","a key that no snapshot of the conversation defines brings no values")
+        let later=[["role":"assistant","rData":macData,"text":"```r\n1\n```"],["role":"user","text":"New","aiBoundary":"true"],
+                   ["role":"assistant","rData":windowsData,"text":"```r\n2\n```"]]
+        try check(ConversationRScript.forClipboard(later,messageIndex:2,code:"x <- .statsdirect_data[[1]]")==heading + windowsData + "\nx <- .statsdirect_data[[1]]",
+                  "Copy takes no values from before the conversation's last boundary")
+        let rows="# Check the rows. Rows 2 to 4 were read.\n"
+        let commented=[["role":"assistant","rData":macData + rows + windowsData + "loose <- 1\n","text":"```r\n1\n```"]]
+        let pieces=ConversationRScript.snapshots(commented[0]["rData"]!)
+        try check(pieces.count==2 && pieces[0].id==macKey && pieces[0].code==macData && pieces[1].id==windowsKey && pieces[1].code==rows + windowsData + "loose <- 1\n",
+                  "a reply's snapshots are read one by one, and the comment about the rows read stays with the snapshot after it")
+        try check(ConversationRScript.snapshots("loose <- 1\n").map(\.id)==[nil] && ConversationRScript.snapshots(" \n").isEmpty
+                  && ConversationRScript.forClipboard([["role":"assistant","rData":"loose <- 1\n"]],messageIndex:0,code:readsWindows)==heading + "loose <- 1\n\n" + readsWindows,
+                  "a piece that does not show which snapshot it defines is kept")
+        let references=ConversationRScript.referencedDatasets([readsMac,"plain <- 1",readsWindows])
+        try check(references.usesData && references.ids==[macKey,windowsKey] && !ConversationRScript.referencedDatasets(["plain <- 1"]).usesData,
+                  "the snapshots that code names are read from quoted keys in either platform's form")
         let user=try ConversationRScript.build([["role":"user","text":"```r\nx <- 5\n```"]],messageIndex:0)
         try runR(user,"user-code","stopifnot(x==5)")
         let mixed="```python\nprint('not R')\n```\n~~~~Rscript\nx <- 2\n~~~\nx <- 3\n~~~~\n```r\nunclosed"
@@ -205,7 +248,7 @@ import Foundation
         let long=String(repeating:"# full local source\n",count:1000) + source
         try runR(ConversationRScript.build([["role":"user","text":"Long source","rSource":long],["role":"assistant","text":"```r\nd <- before-after\n```"]],messageIndex:1),"full-local-source","stopifnot(length(d)==9)")
         try recipientBoundaries()
-        print("PASS: \(checks) conversation R checks, including thirteen fresh real-R executions")
+        print("PASS: \(checks) conversation R checks, including fifteen fresh real-R executions")
     }
     static func recipientBoundaries() throws {
         func fence(_ code:String) -> String { "```r\n" + code + "\n```" }

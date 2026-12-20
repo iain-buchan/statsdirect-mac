@@ -492,14 +492,15 @@ import WebKit
         if visible { refreshWorkbooks() }
     }
     func shutdown() { task?.cancel();task=nil;requestID=nil;activeContext=nil;transcript.shutdown() }
-    /// Copy all R code, as the Windows pane has it: the reply's completed R blocks alone, a blank line between them.
-    private func copyRBlocks(from reply: String) -> Bool {
+    /// Copy all R code, as the Windows pane has it: the reply's completed R blocks alone, a blank line between them, and
+    /// before them the fixed worksheet values they read, so that the code runs wherever it is pasted (Windows 5.4.10).
+    private func copyRBlocks(from reply: String, in messages: [[String:String]], at index: Int) -> Bool {
         let code=ConversationRScript.blocks(reply).map(\.code).joined(separator:"\n\n")
         guard !code.isEmpty else { return false }
         // Windows' limit of 100,000 UTF-16 units, without leaving half a character at the cut.
         let limited=String(code.utf16.prefix(100000)) ?? String(code.utf16.prefix(99999)) ?? ""
         NSPasteboard.general.clearContents()
-        return NSPasteboard.general.setString(limited,forType:.string)
+        return NSPasteboard.general.setString(ConversationRScript.forClipboard(messages,messageIndex:index,code:limited),forType:.string)
     }
     private func performReplyCodeAction(_ action: AIConversationView.ReplyCodeAction, generation: String,
                                         messageID: String, shown: [String]) -> Bool {
@@ -515,7 +516,9 @@ import WebKit
             return false
         }
         switch action {
-        case .copyAllR: return copyRBlocks(from: text)
+        case .copyAllR:
+            let index = chat.messages.firstIndex { $0["id"] == messageID && $0["role"] == "assistant" } ?? -1
+            return copyRBlocks(from: text, in: chat.messages, at: index)
         case .openAllR:
             guard document.rConsolePane == nil else { return false }
             openCode(generation: generation, messageID: messageID)
@@ -577,13 +580,15 @@ import WebKit
     /// Copy on a block of the conversation: the page sends the code as it shows it, and what is copied is this pane's
     /// own reading of a block that shows it, with the reply's own tabs, when every block that shows it holds the same
     /// code. Answers whether anything was copied; when the block cannot be matched it says so and copies nothing.
+    /// Code that reads worksheet values takes the fixed values it reads with it, before the code (Windows 5.4.10).
     private func copyCode(generation: String,messageID: String,code: String) -> Bool {
         guard let chat=conversation,chat.generation==generation,code.utf8.count<=200000,
-              let row=chat.messages.first(where:{$0["id"]==messageID}) else { return false }
-        let blocks=ConversationRScript.readBlocks(row["text"] ?? "")
+              let index=chat.messages.firstIndex(where:{$0["id"]==messageID}) else { return false }
+        let blocks=ConversationRScript.readBlocks(chat.messages[index]["text"] ?? "")
         let found=ConversationRScript.findBlock(blocks,position:-1,shown:code,rOnly:false)
         guard found>=0 else { showNotice(ConversationRScript.unmatchedNotice);return false }
-        NSPasteboard.general.clearContents();NSPasteboard.general.setString(blocks[found].text,forType:.string)
+        let copied=ConversationRScript.forClipboard(chat.messages,messageIndex:index,code:blocks[found].text)
+        NSPasteboard.general.clearContents();NSPasteboard.general.setString(copied,forType:.string)
         return true
     }
     private func render() {

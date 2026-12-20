@@ -10,7 +10,7 @@ using StatsDirect.Builtins;
 using StatsDirect.Templates;
 using StatsDirect.UI;
 
-// The local check behind AI Assist's distribution cards (Windows 5.3.24), exposed to the native pane as statsdirect_measurement_check.
+// The local check behind AI Assist's distribution cards (Windows 5.4.8), exposed to the native pane as statsdirect_measurement_check.
 // The Windows code is copied unchanged between windows-copy markers naming its lines in FullEngine/Upstream, and
 // Tests/test_measurement_check.py checks that the copies still match: the Windows grid's diagnostics of two selected columns
 // (frmSpreadsheetGear.MeasurementDiagnostics.cs) and the decision its pane draws as an interval card (IntervalDecision in
@@ -39,14 +39,14 @@ public static class MeasurementChecks {
             var previous = CultureInfo.CurrentCulture;
             try {
                 CultureInfo.CurrentCulture = Culture(request);
-                // The decision as Windows' ReadSelection leaves it (ScriptAIPane.WorksheetAnalysis.cs:159-166), from what the grid read;
+                // The decision as Windows' ReadSelection leaves it (ScriptAIPane.WorksheetAnalysis.cs:174-181), from what the grid read;
                 // unread when the grid could not read the selection.
                 var decision = new IntervalDecision(design == "paired");
                 if (request.TryGetProperty("read", out var read) && read.ValueKind != JsonValueKind.Null) {
                     if (decision.Paired) decision = decision with { Pairs = MeasurementDiagnostics.CheckPairedDifferences(Differences(read)) };
                     else {
                         // Two columns of different sizes are the two samples; columns of the same size wait for the user's
-                        // answer to the pairing question, which the request carries as separateSamples (:89-91).
+                        // answer to the pairing question, which the request carries as separateSamples (:177-180).
                         var columns = Samples(read);
                         bool confirmed = request.TryGetProperty("separateSamples", out var separate) && separate.ValueKind == JsonValueKind.True;
                         decision = decision with { Columns = columns, SeparateSamples = confirmed || columns.First.Count != columns.Second.Count };
@@ -56,7 +56,7 @@ public static class MeasurementChecks {
                 // the verdict on normality and the plot advice.
                 var card = new IntervalCard(decision.Kind, decision).Display();
                 // For the branch buttons: the method and advice of each branch, and the feedback for a branch that contradicts the
-                // counts shown (Windows refuses that branch, never non-normal: ChooseWorksheetAction, :674-678).
+                // counts shown (Windows refuses that branch, never non-normal: ApplyWorksheetAction, :716-720).
                 card["methods"] = ByBranch(decision.Method);
                 card["advice"] = ByBranch(decision.Advice);
                 card["conflict"] = decision.ShownLargeSample is bool large ? decision.Conflict(large) : null;
@@ -130,25 +130,25 @@ public static class MeasurementChecks {
     [UnmanagedCallersOnly]
     public static void Free(IntPtr result) => Marshal.FreeCoTaskMem(result);
 
-    // Windows' WorksheetAction for an interval card, as far as its Display (ScriptAIPane.WorksheetAnalysis.cs:296-330) shows the
-    // decision; the Mac pane keeps the card's token and feedback itself.
+    // Windows' WorksheetAction for an interval card, as far as its Display (ScriptAIPane.WorksheetAnalysis.cs:329-350) shows the
+    // decision. The Mac pane keeps the token and feedback, computes canPlot from the count, and holds the plot itself.
     sealed record IntervalCard(string Kind, IntervalDecision Interval) {
         internal JsonObject Display() {
             var card = new JsonObject { ["kind"] = Kind };
-            // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:323-329
+            // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:341-346
             Interval?.AddDetails(card);
             if (Kind == "paired-interval" && Interval?.Pairs is { } pairs)
             {
                 var (branch, reason) = IntervalDecision.SuggestPairedBranch(pairs);
                 card["suggestedBranch"] = branch;
                 card["recommendation"] = reason;
-            }
             // windows-copy end
+            }
             return card;
         }
     }
 
-    // The decision behind an interval card, as the Windows pane keeps it, without ReadSelection (:159-166), which reads the Windows
+    // The decision behind an interval card, as the Windows pane keeps it, without ReadSelection (:174-181), which reads the Windows
     // grid; Execute builds the decision from the request instead.
     // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:144-172
     private sealed record IntervalDecision(bool Paired, PairedDifferenceDiagnostics Pairs = null,
@@ -303,7 +303,7 @@ public static class MeasurementChecks {
 }
 
 namespace StatsDirect.UI {
-    // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:9-34
+    // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:11-36
     internal sealed record MeasurementDistributionDiagnostics(int Count, double? ShapiroWilkW, double? ShapiroWilkP)
     {
         internal const int LargeSampleThreshold = 100;
@@ -332,26 +332,26 @@ namespace StatsDirect.UI {
     }
     // windows-copy end
 
-    // The Windows grid's checks of two selected columns (frmSpreadsheetGear.MeasurementDiagnostics.cs:38-65) on what the Mac grid
-    // reads from them: it drops the rows without two values and subtracts (:44-45), and sends a column's usable values only (:61-62).
+    // The Windows grid's checks of two selected columns (frmSpreadsheetGear.MeasurementDiagnostics.cs:40-61,103-113) on what the Mac grid
+    // reads from them: it drops the rows without two values and subtracts (:52-53), and sends a column's usable values only (:109-110).
     internal static class MeasurementDiagnostics {
-        // CheckSelectedPairedDifferences (:38-53), its row body from the difference on.
+        // ReadPairedDifferences (:46-61), its row body from the difference on.
         internal static PairedDifferenceDiagnostics CheckPairedDifferences(IEnumerable<double> supplied) {
             var differences = new List<double>();
-            double minimum = double.PositiveInfinity, maximum = double.NegativeInfinity;
+            double min = double.PositiveInfinity, max = double.NegativeInfinity;
             foreach (double difference in supplied) {
-                // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:46-50
+                // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:54-58
                 if (RunRecord.Missing(difference))
                     throw new InvalidOperationException("A paired difference is too large to check. Rescale the measurements and try again.");
                 differences.Add(difference);
-                minimum = Math.Min(minimum, difference);
-                maximum = Math.Max(maximum, difference);
+                min = Math.Min(min, difference);
+                max = Math.Max(max, difference);
                 // windows-copy end
             }
-            return SummarizePaired(differences, minimum, maximum);
+            return SummarizePaired(differences, min, max);
         }
-        // CheckSelectedIndependentSamples (:55-65) for one column. The accumulator keeps the first 100 values, and Summarize gives a
-        // column of more than 100 its count alone (:93-111), so the grid sends no values for such a column.
+        // CheckSelectedIndependentSamples (:103-113) for one column. The accumulator keeps the first 100 values, and Summarize gives a
+        // column of more than 100 its count alone (:141-159), so the grid sends no values for such a column.
         internal static MeasurementDistributionDiagnostics SummarizeSample(int count, IReadOnlyList<double> values) {
             if (count > MeasurementDistributionDiagnostics.LargeSampleThreshold) return new MeasurementDistributionDiagnostics(count, null, null);
             var sample = new MeasurementAccumulator();
@@ -359,7 +359,7 @@ namespace StatsDirect.UI {
             return sample.Summarize();
         }
 
-        // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:93-182
+        // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:141-230
         private sealed class MeasurementAccumulator
         {
             private readonly List<double> smallSample = new(MeasurementDistributionDiagnostics.LargeSampleThreshold);

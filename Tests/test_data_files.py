@@ -246,6 +246,80 @@ stopifnot(identical(levels(replaced$levels_na$o),c("mild",NA,"severe")),identica
  (d/'local-race').mkdir()
  assert exclusive_move(d/'local-race') and not path_taken(d/'local-race'),"this Mac's own disk did not move a new file into place exclusively"
  races(d/'local-race',('accepted','placing'))
+ # Windows 5.4.8's Save As rule (Sources/FileReplacement.swift, ChosenName): a file the user agreed to replace is replaced only
+ # while it is the version that was there as its name was chosen. The save stops just after that look ('accepted'); meanwhile
+ # another program writes new contents, changes only the time, changes a large file's time, or removes the file.
+ def chosen(case):
+  target=d/'local-race'/f'chosen-{case}.csv'
+  if case=='large': target.write_bytes(b'x'*(9<<20))
+  else: target.write_text('a,b\nfirst,x\n')
+  first,pause=paused('accepted',d/'race-a.txt',target)
+  stopped(first,pause,'accepted',d)
+  later=time.time()+60
+  if case=='contents': target.write_text('a,b\nchanged,x\n')
+  elif case in ('time','large'): os.utime(target,(later,later))
+  elif case=='removed': target.unlink()
+  (pause/'accepted.go').touch();err=first.communicate(timeout=120)[1]
+  kept=target.read_bytes() if target.exists() else b''
+  target.unlink(missing_ok=True)
+  return first.returncode,err,kept
+ code,err,kept=chosen('same')
+ assert code==0 and b'writerA' in kept,('same',code,err,kept[:60])
+ code,err,kept=chosen('contents')
+ assert code and 'because that file changed while it was being saved. The changed file is kept.' in err and kept==b'a,b\nchanged,x\n',('contents',code,err,kept[:60])
+ code,err,kept=chosen('time')
+ assert code==0 and b'writerA' in kept,('time',code,err,kept[:60])
+ code,err,kept=chosen('large')
+ assert code and 'changed while it was being saved' in err and len(kept)==9<<20,('large',code,err,len(kept))
+ code,err,kept=chosen('removed')
+ assert code==0 and b'writerA' in kept,('removed',code,err,kept[:60])
+ assert not [p.name for p in (d/'local-race').iterdir() if p.name.startswith('.statsdirect-')],sorted(p.name for p in (d/'local-race').iterdir())
+ print('PASS: Windows 5.4.8 Save As rule (CSV): a file changed while it is saved over is kept, by its contents or, over 8 MB, its size and time; one whose time alone changed is replaced, and one removed meanwhile is added')
+ # Windows 5.4.8 (e96e8ed0): on a shared drive that lets you change files but not who may open them, a save goes on where nothing
+ # needs copying, and a file with rules of its own, or a mode its new version cannot be given, is left as it is with the message
+ # to use Save As. This Mac cannot make such a drive without a server, so STATSDIRECT_TEST_FIXED_PERMISSIONS refuses every change
+ # of a mode or list, as the drive would (Sources/FileReplacement.swift, fixedPermissions).
+ share=d/'fixed-share';share.mkdir();add_acl(share,'user:nobody deny read,file_inherit,directory_inherit')
+ def fixed(target,ok=True):
+  p=subprocess.run([str(driver),'write-csv',str(d/'fixed.txt'),str(target)],capture_output=True,text=True,env=dict(os.environ,STATSDIRECT_TEST_FIXED_PERMISSIONS='1'))
+  if ok: assert p.returncode==0,p.stderr
+  return p
+ (d/'fixed.txt').write_text('a,b\nnew,1\n')
+ fixed(share/'added.csv')
+ assert (share/'added.csv').read_text(encoding='utf-8-sig').startswith('a,b') and acl(share/'added.csv')==[inherited_deny],acl(share/'added.csv')
+ (share/'inherited.csv').write_text('old\n');assert acl(share/'inherited.csv')==[inherited_deny],acl(share/'inherited.csv')
+ fixed(share/'inherited.csv')
+ assert (share/'inherited.csv').read_text(encoding='utf-8-sig').startswith('a,b') and acl(share/'inherited.csv')==[inherited_deny],acl(share/'inherited.csv')
+ (share/'own.csv').write_text('old\n');add_acl(share/'own.csv',deny);before=acl(share/'own.csv')
+ p=fixed(share/'own.csv',ok=False)
+ assert p.returncode and "because the drive does not let you give the new version that file's own permissions. The file is unchanged. Use Save As" in p.stderr and (share/'own.csv').read_text()=='old\n' and acl(share/'own.csv')==before,(p.stderr,acl(share/'own.csv'))
+ (share/'private.csv').write_text('old\n');os.chmod(share/'private.csv',0o600)
+ p=fixed(share/'private.csv',ok=False)
+ assert p.returncode and "that file's own permissions" in p.stderr and (share/'private.csv').read_text()=='old\n' and (share/'private.csv').stat().st_mode&0o777==0o600,p.stderr
+ assert not [x.name for x in share.iterdir() if x.name.startswith('.statsdirect-')],sorted(x.name for x in share.iterdir())
+ print("PASS: Windows 5.4.8 shared drives (CSV): where the drive does not let you change permissions, a new file and a file with only its folder's rules are saved with the folder's, and a file with rules or a mode of its own is left as it is, with the message to use Save As")
+ # Two saves that both accepted the same file could both be put in place, losing one (Codex, 19 December 2026): a save over a
+ # file holds its folder's lock from the check to the final access list, and waits up to five seconds for another. The lock is
+ # the folder itself, or, on a drive that cannot lock a folder (an SMB share answers EISDIR), a file on this Mac named for it;
+ # STATSDIRECT_TEST_NO_FOLDER_LOCKS makes every folder such a folder. Held here, either keeps a save over a file waiting and then
+ # refused with nothing replaced, while a save to a free name goes on; released, the save goes on.
+ import fcntl
+ held_in=d/'held';held_in.mkdir();(d/'lock.txt').write_text('a,b\nnew,1\n')
+ info=os.stat(held_in);lock_file=f'/private/tmp/StatsDirect-folder-{os.geteuid()}-{info.st_dev}-{info.st_ino}.lock'
+ for kind in ('folder','file'):
+  env=dict(os.environ,**({'STATSDIRECT_TEST_NO_FOLDER_LOCKS':'1'} if kind=='file' else {}))
+  def save(target):return subprocess.run([str(driver),'write-csv',str(d/'lock.txt'),str(target)],capture_output=True,text=True,env=env)
+  target=held_in/f'{kind}.csv';target.write_text('old\n')
+  held=os.open(held_in,os.O_RDONLY) if kind=='folder' else os.open(lock_file,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+  fcntl.flock(held,fcntl.LOCK_EX)
+  try:
+   started=time.time();p=save(target)
+   assert p.returncode and 'Another save in the same folder has not finished, so nothing was replaced.' in p.stderr and target.read_text()=='old\n' and time.time()-started>=4.5,(kind,p.stderr)
+   p=save(held_in/f'{kind}-new.csv');assert p.returncode==0 and (held_in/f'{kind}-new.csv').exists(),(kind,p.stderr)
+  finally:fcntl.flock(held,fcntl.LOCK_UN);os.close(held)
+  p=save(target);assert p.returncode==0 and target.read_text(encoding='utf-8-sig').startswith('a,b'),(kind,p.stderr)
+ if os.path.exists(lock_file):os.unlink(lock_file)
+ print('PASS: two saves over one file: a save holds its folder\'s lock, or on a drive that cannot lock a folder (SMB) a file on this Mac named for it, waits for another save and then leaves the file as it is; a new name needs no lock')
  paths={}
  for fs in ('ExFAT','MS-DOS'):
   image,mount=d/f'stick-{fs}.dmg',d/f'stick-{fs}';mount.mkdir()

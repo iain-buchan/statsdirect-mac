@@ -60,8 +60,9 @@ import UniformTypeIdentifiers
         panel.beginSheetModal(for: owner) { [weak self] response in
             guard let self, response == .OK, let target = panel.url else { return }
             do {
+                let chosen = ChosenName(target)
                 let original = try Data(contentsOf: self.fileURL)
-                try original.write(to: target, options: .atomic)
+                try FileReplacement.write(original, to: target, chosen: chosen)
             } catch {
                 let alert = NSAlert(error: error)
                 alert.messageText = "The chart PDF could not be saved."

@@ -77,7 +77,9 @@ try:
     assert re.search(r"width=['\"]432(\.00)?pt['\"]", svg[0]) and re.search(r"height=['\"]432(\.00)?pt['\"]", svg[0]) and 'viewBox' in svg[0], svg[0]
     assert st['html'].count('<svg') == 1 and '</svg>' in st['html'] and st['html'].count('<circle') >= 800 and st['html'].count('<polyline') >= 3, 'the scatter, the fit and the band'
     script = st['html'].split('R script to reproduce this result')[1]   # shown as text with line breaks, as on Windows
-    assert 'loess(model,span=span,degree=degree)' in script and 'hgb &lt;- c(' in script and '<br />' in script and 'returning.to.statsdirect &lt;- TRUE' not in script and 'win.metafile &lt;- function' not in script, script[:300]
+    call = 'loess(model,span=span,degree=degree,na.action=stats::na.omit)'
+    assert call in ''.join(script.split()) and call in ''.join(values['formattedRScript'].split()), call
+    assert 'hgb &lt;- c(' in script and '<br />' in script and 'returning.to.statsdirect &lt;- TRUE' not in script and 'win.metafile &lt;- function' not in script, script[:300]
     assert text.index('R script to reproduce this result') < text.index('userdir'), 'the script is shown under its heading'
     (fit_title, fit), (se_title, se) = (frame_values(f) for f in st['frames'])
     assert (fit_title, se_title) == ('LOESS fit', 'LOESS fit SE') and [f['placement'] for f in st['frames']] == ['AfterSelection'] * 2 and [f['lengths'] for f in st['frames']] == [[804], [804]], st['frames'][0].keys()
@@ -97,6 +99,40 @@ try:
     assert all(close(fit[i], fits[k]) and close(se[i], ses[k]) for k, i in enumerate(kept))
     assert '<svg' in st['html'], 'with one predictor the script always draws the scatter, with the fit and band only when asked'
     print('PASS: rows with a missing outcome are left out of the fit and left blank in the written fits, as the R script pads them')
+
+    # Windows 5.4.8 (LOESS.xml): the fits go back on the rows the fitted model used, as R's na.action names them, also when the
+    # edited formula leaves out a selected predictor or makes missing values of its own. Before, such fits could land on the wrong rows.
+    age = ['*' if i == 5 else v for i, v in enumerate([61, 58, 70, 66, 49, 72, 55, 63, 68, 59, 64, 71, 57, 62, 60, 67])]
+    hgb = ['*' if i == 3 else v for i, v in enumerate(y)]
+    st, _ = answer(s, 'LOESS', {'outcome': frame(Hgb=hgb), 'predictors': frame(eGFR=x, Age=age), 'model': 'hgb~egfr', 'saveFitsAndSe': True})
+    assert st['state'] == 'complete', st.get('error')
+    stats, fits, ses = direct([None if i == 3 else v for i, v in enumerate(y)], [x])
+    assert st['values']['observations'] == 15 == stats[0] and close(st['values']['parameters'], stats[1]), (st['values'], stats)
+    (_, fit), (_, se) = (frame_values(f) for f in st['frames'])
+    kept = [i for i in range(16) if i != 3]
+    assert set(fit) == set(se) == set(kept) and all(close(fit[i], fits[k]) and close(se[i], ses[k]) for k, i in enumerate(kept)), (fit, fits)
+    st, _ = answer(s, 'LOESS', {'outcome': frame(Hgb=y), 'predictors': frame(eGFR=x), 'model': 'hgb~ifelse(egfr==48,NA,egfr)', 'saveFitsAndSe': True})
+    assert st['state'] == 'complete', st.get('error')
+    stats, fits, ses = direct(y, [[None if v == 48 else v for v in x]])
+    assert st['values']['observations'] == 15 == stats[0] and close(st['values']['parameters'], stats[1]), (st['values'], stats)
+    (_, fit), (_, se) = (frame_values(f) for f in st['frames'])
+    kept = [i for i in range(16) if x[i] != 48]
+    assert set(fit) == set(se) == set(kept) and all(close(fit[i], fits[k]) and close(se[i], ses[k]) for k, i in enumerate(kept)), (fit, fits)
+    print('PASS: Windows 5.4.8 LOESS rows: with an edited formula that leaves out a selected predictor, or makes a missing value of its own, the fits go back on the rows R fitted')
+
+    # Equal counts, different rows. Age is missing at index 5 but unused. The formula creates a gap
+    # at index 6 instead. Counting complete rows across the selected columns would misplace a fit.
+    egfr = ['*' if i == 8 else v for i, v in enumerate(x)]
+    st, _ = answer(s, 'LOESS', {'outcome': frame(Hgb=hgb), 'predictors': frame(eGFR=egfr, Age=age),
+                                'model': 'hgb~ifelse(egfr==65,NA,egfr)', 'saveFitsAndSe': True})
+    assert st['state'] == 'complete', st.get('error')
+    kept = [i for i in range(len(y)) if i not in (3, 6, 8)]
+    stats, fits, ses = direct([y[i] for i in kept], [[x[i] for i in kept]])
+    (_, fit), (_, se) = (frame_values(f) for f in st['frames'])
+    assert st['values']['observations'] == stats[0] == 13 and [f['lengths'] for f in st['frames']] == [[16], [16]]
+    assert set(fit) == set(se) == set(kept), (sorted(fit), sorted(se))
+    assert all(close(fit[i], fits[k]) and close(se[i], ses[k]) for k, i in enumerate(kept)), (fit, se)
+    print('PASS: equal LOESS sample sizes with different omitted rows retain the correct fits and standard errors')
 
     # Several predictors: the formula names them all, the plot prompts are not asked and no chart is drawn.
     z = [1, 2, 1, 3, 2, 2, 1, 3, 3, 2, 1, 1, 2, 3, 2, 1]

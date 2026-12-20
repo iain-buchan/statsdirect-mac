@@ -424,8 +424,10 @@ extension RExternalScript {
                 guard let self, let owner, self.viewer?.window === owner,
                       self.isCurrentChart(plot, sessionID: sessionID, generation: generation), self.chartSaveRequest == request,
                       self.plots[key]?.url == plot.url, response == .OK, let target = panel.url else { return }
-                do { try data.write(to: target, options: .atomic) }
-                catch { self.viewer?.showError("The chart could not be saved: " + error.localizedDescription) }
+                do {
+                    try FileReplacement.write(data, to: target, chosen: ChosenName(target))
+                    self.viewer?.status.stringValue = "Chart saved as " + target.lastPathComponent
+                } catch { self.viewer?.showError("The chart could not be saved: " + error.localizedDescription) }
             }
         }
     }
@@ -606,9 +608,10 @@ extension RExternalScript {
         panel.beginSheetModal(for: viewer.window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
             do {
-                try self.sourceText.write(to: url, atomically: true, encoding: .utf8)
+                try FileReplacement.write(Data(self.sourceText.utf8), to: url, chosen: ChosenName(url))
                 self.savedSource = self.sourceText
                 if let doc = self.document { self.viewer?.noteDocumentSaved(doc, at: url) }
+                self.viewer?.status.stringValue = "Saved " + url.lastPathComponent
             } catch { self.viewer?.showError(error.localizedDescription) }
         }
     }

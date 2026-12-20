@@ -914,8 +914,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         let panel = NSSavePanel(); panel.allowedContentTypes = [.pdf]; panel.nameFieldStringValue = "\(doc.title).pdf"
         panel.beginSheetModal(for: window) { response in
             if response == .OK, let url = panel.url {
+                let chosen = ChosenName(url)   // what the PDF may replace, as its name is chosen (Windows 5.4.8)
                 doc.web.createPDF { result in
-                    do { try result.get().write(to: url); self.status.stringValue = "Saved \(url.lastPathComponent). Use Print for paginated output." }
+                    do { try FileReplacement.write(try result.get(), to: url, chosen: chosen); self.status.stringValue = "Saved \(url.lastPathComponent). Use Print for paginated output." }
                     catch { self.showError(error.localizedDescription) }
                 }
             }

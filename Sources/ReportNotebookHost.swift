@@ -21,13 +21,13 @@ extension Viewer {
         if let folder = doc.reportFileURL?.deletingLastPathComponent() { panel.directoryURL = folder }
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url, !doc.fileBusy else { return }
-            let replacing = FileReplacement.isTaken(url)
+            let chosen = ChosenName(url)
             doc.fileBusy = true
             self.status.stringValue = "Preparing Jupyter notebook…"
             Task { @MainActor in
                 defer { doc.fileBusy = false }
                 do {
-                    try await self.writeReportNotebook(doc, to: url, replacing: replacing)
+                    try await self.writeReportNotebook(doc, to: url, chosen: chosen)
                     self.status.stringValue = "Exported " + url.lastPathComponent
                 } catch {
                     self.showError("The notebook could not be exported: " + error.localizedDescription)
@@ -38,16 +38,17 @@ extension Viewer {
 
     /// Everything that can fail (report capture, complete input recovery,
     /// validation and serialization) finishes before replacing a destination.
-    /// Whether it may replace a file is settled as its name is accepted, before the report is captured (pull request 77's second
-    /// review): `replacing` is FileReplacement.isTaken(url) then, and a name that was free is only ever added.
-    func writeReportNotebook(_ doc: Document, to url: URL, replacing: Bool? = nil) async throws {
-        let replacing = replacing ?? FileReplacement.isTaken(url)
+    /// What it may replace is settled as its name is accepted, before the report is captured (pull request 77's second review;
+    /// Windows 5.4.8): `chosen` is ChosenName(url) then. A name that was free is only ever added, and a file is replaced only
+    /// while it is the version that was there.
+    func writeReportNotebook(_ doc: Document, to url: URL, chosen: ChosenName? = nil) async throws {
+        let chosen = chosen ?? ChosenName(url)
         let revision = doc.reportRevision
         let entries = doc.reportEntries ?? []
         let title = doc.title
         let data = try await notebookExportData(doc)
         try notebookUnchanged(doc, revision: revision, title: title, entries: entries)
-        try FileReplacement.write(data, to: url, replacing: replacing)
+        try FileReplacement.write(data, to: url, chosen: chosen)
     }
 
     func notebookExportData(_ doc: Document) async throws -> Data {

@@ -440,6 +440,7 @@ extension Viewer {
             let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension:format)!]; panel.nameFieldStringValue = filename + "." + format
             panel.beginSheetModal(for:window) { response in
                 guard response == .OK, let url = panel.url else { return }
+                let chosen = ChosenName(url)   // what the export may replace, as its name is chosen (Windows 5.4.8)
                 Task { @MainActor in
                     do {
                         let data: Data
@@ -449,8 +450,9 @@ extension Viewer {
                             guard let html=body["html"] as? String,html.utf8.count<=15_000_000 else { throw LearningTutor.Failure(message:"The formatted record is too large to export.") }
                             data=try await self.learningRecordData(html,format:ReportFormat(rawValue:format)!)
                         }
-                        try data.write(to:url,options:.atomic)
+                        try FileReplacement.write(data, to: url, chosen: chosen)
                         self.learningScript(doc,"notice","Learning record exported to " + url.lastPathComponent)
+                        self.status.stringValue = "Exported " + url.lastPathComponent   // replaces the reason an earlier save failed
                     } catch { self.showError(error.localizedDescription) }
                 }
             }

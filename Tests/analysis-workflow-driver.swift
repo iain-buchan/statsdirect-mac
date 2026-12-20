@@ -1117,8 +1117,10 @@ extension AnalysisWorkflowTests {
         return true;
         """, arguments: [:], in: nil, contentWorld: .page)
         try await wait { try await yes(seed, "statsDirectGrid.analysisSource().name==='Transform fixture / NoTitles'") }
+        viewer.status.stringValue = "StatsDirect has not saved \(workbook.lastPathComponent), because that file changed while it was being saved."
         viewer.saveExcel(seed, to: workbook)
         try await wait { !seed.fileBusy && seed.workbookSourceURL == workbook.resolvingSymlinksInPath() }
+        try check(viewer.status.stringValue == "Saved " + workbook.lastPathComponent, "a workbook save that succeeds replaces the reason an earlier save failed in the window's status line")
         let saved = try Data(contentsOf: workbook)
         viewer.remove(seed)
         viewer.openExcelURL(workbook)

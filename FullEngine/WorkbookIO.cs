@@ -49,7 +49,9 @@ public static partial class WorkbookIO {
     // Zero-based inclusive row/column intervals. These never change calculations or Save As.
     public sealed record HiddenSpan(bool Columns, int First, int Last);
     public sealed record Patch(string Name, List<Cell> Cells);
-    public sealed record Request(string Action, string Path, string Id, List<Patch> Sheets, string Snapshot, bool Stream = false, List<SheetInserts> Inserts = null, string Password = null, bool? Existing = null);
+    public sealed record Request(string Action, string Path, string Id, List<Patch> Sheets, string Snapshot, bool Stream = false, List<SheetInserts> Inserts = null, string Password = null, bool? Existing = null, ChosenFile Chosen = null);
+    // What the app found at the name as its save panel closed (Sources/FileReplacement.swift, ChosenName.engineRequest).
+    public sealed record ChosenFile(long Size, long Seconds, long Nanoseconds, string Sha256);
     // Columns inserted into an opened worksheet by the grid (a write-back placed before existing columns), in the
     // order they were made and in the coordinates of that moment; the cells sent to save are in the final coordinates.
     public sealed record SheetInserts(string Name, List<Insert> Inserts);
@@ -309,27 +311,18 @@ public static partial class WorkbookIO {
     // given or the move is not allowed (a file whose list denies deleting it cannot be replaced), nothing is replaced, and the
     // list given to the staged copy is removed so that the copy can be deleted.
     [System.Runtime.Versioning.SupportedOSPlatform("macos")]
-    static void InstallWorkbook(string staged, string opened, string destination, bool replaceAllowed) {
+    static void InstallWorkbook(string staged, string opened, string destination, ChosenName chosen) {
+        // Serialize the check, rename and final ACL with every Mac copy, including Swift exports.
+        // A free name is already protected by exclusive create.
+        using var folderLock = chosen.Taken ? LockSaveFolder(destination) : null;
         var mode = opened == null ? File.GetUnixFileMode(staged) : WorkbookPermissions(File.GetUnixFileMode(opened));
         bool replacing = true;
         try { mode &= File.GetUnixFileMode(destination); } catch (FileNotFoundException) { replacing = false; }
-        if (replacing && !replaceAllowed) throw Appeared(destination);
+        if (replacing && !chosen.Taken) throw Appeared(destination);
         IntPtr acl = IntPtr.Zero, early = IntPtr.Zero;
+        bool copyList = true;
         try {
-            if (replacing) acl = AccessListOf(destination, destination);
-            else {
-                var folder = AccessListOf(Path.GetDirectoryName(destination), destination);
-                if (folder != IntPtr.Zero) {
-                    try {
-                        acl = Entries(folder, e => HasFlag(e, FileInherit), entry => {
-                            if (acl_get_flagset_np(entry, out var flags) != 0) return false;
-                            foreach (var flag in new[] { FileInherit, DirectoryInherit, LimitInherit, OnlyInherit }) acl_delete_flag_np(flags, flag);
-                            acl_add_flag_np(flags, InheritedEntry);
-                            return acl_set_flagset_np(entry, flags) == 0;
-                        }, destination);
-                    } finally { acl_free(folder); }
-                }
-            }
+            acl = RequiredRules(destination, replacing);
             // Denying deletion would stop the move and denying changes to the list would stop it being completed: those two rights
             // are left out of every deny entry until the workbook is in place. Everything else, reading and writing included, is on
             // it before the move, also when one entry denies reading and deletion together.
@@ -340,21 +333,39 @@ public static partial class WorkbookIO {
                     const UnixFileMode groupBits = UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute;
                     if (group != GroupOf(staged) && chown(staged, uint.MaxValue, group) != 0 && (mode & groupBits) != 0) throw AccessNotKept(destination);
                 }
-                File.SetUnixFileMode(staged, mode);
-                if (early != IntPtr.Zero && acl_set_file(staged, ExtendedAcl, early) != 0) throw AccessNotKept(destination);
-                if (replacing) { if (rename(staged, destination) != 0) throw NotAllowed(destination); }
+                // On a shared drive that lets you change files but not who may open them, the new version cannot be given the file's
+                // mode or list. The save goes on where nothing needs copying, as on Windows 5.4.8 (DocumentWrite.Exchange): a new
+                // workbook takes what its folder gives it, and one with no rules of its own is replaced by one with its folder's. A
+                // workbook with rules of its own is not saved over: the message says why, and to use Save As.
+                if (File.GetUnixFileMode(staged) != mode) {
+                    int error = SetMode(staged, mode);
+                    if (error != 0 && !ByDrive(error)) throw AccessNotKept(destination);
+                    if (error != 0 && replacing) throw RulesLost(destination);
+                }
+                if (early != IntPtr.Zero) {
+                    int error = SetList(staged, early);
+                    if (error != 0 && !ByDrive(error)) throw AccessNotKept(destination);
+                    copyList = error == 0;
+                }
+                // Inheritance through a staging directory can differ from inheritance beside it.
+                // Check the actual file, including the case where it gained unexpected entries.
+                if (!copyList || early == IntPtr.Zero) {
+                    if (SameRules(staged, acl, destination)) copyList = false;
+                    else if (!copyList || acl == IntPtr.Zero) throw RulesLost(destination, replacing);
+                }
+                if (replacing) { chosen.Confirm(destination); if (rename(staged, destination) != 0) throw NotAllowed(destination); }
                 else {
                     TestPause("placing");
                     if (renamex_np(staged, destination, RenameExclusive) != 0) {
                         int error = Marshal.GetLastPInvokeError();
                         if (error == FileExists) throw Appeared(destination);
                         if (error != OperationNotSupported && error != InvalidArgument) throw NotAllowed(destination);
-                        CopyToNewFile(staged, destination, mode, early, acl);
+                        CopyToNewFile(staged, destination, mode, copyList ? early : IntPtr.Zero, copyList ? acl : IntPtr.Zero);
                         return;
                     }
                 }
             } catch { ClearAccessList(staged); throw; }
-            if (acl != IntPtr.Zero && acl_set_file(destination, ExtendedAcl, acl) != 0) {
+            if (copyList && acl != IntPtr.Zero && SetList(destination, acl) != 0) {
                 // Only a new workbook, which StatsDirect has just made, can be taken back.
                 if (!replacing) { File.Delete(destination); throw AccessNotKept(destination); }
                 throw new IOException($"{Path.GetFileName(destination)} was saved, but not every entry of its access settings could be restored. Check its access settings in the Finder's Get Info window.");
@@ -364,8 +375,143 @@ public static partial class WorkbookIO {
             if (early != IntPtr.Zero) acl_free(early);
         }
     }
+    // The folder's lock, which the app's saves take too (FileReplacement.install and folderLock): the folder itself, opened for
+    // search (O_SEARCH | O_CLOEXEC), which stays the same folder across the replacement; or, on a drive that cannot lock a folder
+    // (an SMB share answers EISDIR), a file on this Mac named for the folder, as folderLock names it. Another save is waited for
+    // up to five seconds, as the app waits.
+    static Microsoft.Win32.SafeHandles.SafeFileHandle LockSaveFolder(string destination) {
+        const int search = 0x40100000, closeOnExec = 0x01000000, readWrite = 2, noFollow = 0x100;
+        const int shared = 1, exclusive = 2, nonBlocking = 4, unlock = 8, interrupted = 4, wouldBlock = 35;
+        string folder = Path.GetDirectoryName(destination);
+        Microsoft.Win32.SafeHandles.SafeFileHandle handle = null;
+        if (Environment.GetEnvironmentVariable("STATSDIRECT_TEST_NO_FOLDER_LOCKS") != "1") {
+            int fd = open(folder, search | closeOnExec);
+            if (fd < 0) throw LockUnavailable();
+            handle = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)fd, ownsHandle: true);
+            if (flock(handle, shared | nonBlocking) == 0) flock(handle, unlock);
+            else if (Marshal.GetLastPInvokeError() is not (wouldBlock or interrupted)) { handle.Dispose(); handle = null; }
+        }
+        if (handle == null) {
+            var info = new byte[256];
+            if (stat(folder, info) != 0) throw LockUnavailable();
+            // A second launch can have a different TMPDIR. Use the same per-user name as FileReplacement.folderLock.
+            uint user = geteuid();
+            string path = FormattableString.Invariant($"/private/tmp/StatsDirect-folder-{user}-{BitConverter.ToInt32(info, 0)}-{BitConverter.ToUInt64(info, 8)}.lock");
+            // Made here by .NET, which gives it a mode: open with O_CREAT takes its mode as a variadic argument, which a binding
+            // cannot pass on Apple silicon. An existing file is kept.
+            try {
+                using var created = new FileStream(path, new FileStreamOptions {
+                    Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.ReadWrite | FileShare.Delete,
+                    UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+                });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            const int nonBlockingOpen = 4;
+            int fd = open(path, readWrite | closeOnExec | noFollow | nonBlockingOpen);
+            if (fd < 0) throw LockUnavailable();
+            handle = new Microsoft.Win32.SafeHandles.SafeFileHandle((IntPtr)fd, ownsHandle: true);
+            // Darwin stat: st_uid 16, st_nlink 6, st_mode 4. Require a private regular file with one link.
+            if (fstat(fd, info) != 0 || BitConverter.ToUInt32(info, 16) != user || BitConverter.ToUInt16(info, 6) != 1
+                || (BitConverter.ToUInt16(info, 4) & 0xF03F) != 0x8000) {
+                handle.Dispose();
+                throw LockUnavailable();
+            }
+        }
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (flock(handle, exclusive | nonBlocking) != 0) {
+            int error = Marshal.GetLastPInvokeError();
+            if (error != wouldBlock && error != interrupted) { handle.Dispose(); throw LockUnavailable(); }
+            if (DateTime.UtcNow >= deadline) { handle.Dispose(); throw LockBusy(); }
+            System.Threading.Thread.Sleep(20);
+        }
+        return handle;
+    }
+    static IOException LockBusy() => new("Another save in the same folder has not finished, so nothing was replaced. Try again in a moment.");
+    static IOException LockUnavailable() => new("StatsDirect could not lock the folder it saves in, so nothing there was replaced.");
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+    [DllImport("libSystem.B.dylib")]
+    static extern uint geteuid();
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int flock(Microsoft.Win32.SafeHandles.SafeFileHandle fd, int operation);
+
     const int ExtendedAcl = 0x100, NoEntry = 2, OperationNotSupported = 45, ExtendedDeny = 2;
     const int InheritedEntry = 1 << 4, FileInherit = 1 << 5, DirectoryInherit = 1 << 6, LimitInherit = 1 << 7, OnlyInherit = 1 << 8;
+    const int NoInherit = 1 << 17, NotPermitted = 1, AccessDenied = 13;
+    // Tests only (Tests/test_excel_edges.py): STATSDIRECT_TEST_FIXED_PERMISSIONS=1 refuses every change of a mode or an access list, as
+    // on a shared drive that lets you change files but not who may open them (Sources/FileReplacement.swift, fixedPermissions).
+    static readonly bool FixedPermissions = Environment.GetEnvironmentVariable("STATSDIRECT_TEST_FIXED_PERMISSIONS") == "1";
+    // Each gives 0, or the error number.
+    static int SetList(string path, IntPtr list) => FixedPermissions ? NotPermitted : acl_set_file(path, ExtendedAcl, list) == 0 ? 0 : Marshal.GetLastPInvokeError();
+    static int SetList(int fd, IntPtr list) => FixedPermissions ? NotPermitted : acl_set_fd_np(fd, list, ExtendedAcl) == 0 ? 0 : Marshal.GetLastPInvokeError();
+    static int SetMode(string path, UnixFileMode mode) => FixedPermissions ? NotPermitted : chmod(path, (ushort)mode) == 0 ? 0 : Marshal.GetLastPInvokeError();
+    static int SetMode(int fd, UnixFileMode mode) => FixedPermissions ? NotPermitted : fchmod(fd, (ushort)mode) == 0 ? 0 : Marshal.GetLastPInvokeError();
+    // A refusal of the drive's, as by a shared drive that lets you change files but not who may open them.
+    static bool ByDrive(int error) => error == NotPermitted || error == AccessDenied;
+    // Whether a workbook's list needs no copying to a new version made in its folder (Windows 5.4.8, DocumentWrite.RulesSettled): the
+    // drive keeps none, or the workbook has none of its own, only the entries its folder gives it.
+    static bool Settled(IntPtr list) {
+        if (list == IntPtr.Zero) return true;
+        if (HasFlag(list, NoInherit)) return false;
+        for (int which = 0; acl_get_entry(list, which, out var entry) == 0; which = -1)
+            if (!HasFlag(entry, InheritedEntry)) return false;
+        return true;
+    }
+    static IntPtr RequiredRules(string destination, bool replacing) {
+        if (replacing) return AccessListOf(destination, destination);
+        var folder = AccessListOf(Path.GetDirectoryName(destination), destination);
+        if (folder != IntPtr.Zero) {
+            try {
+                return Entries(folder, e => HasFlag(e, FileInherit), entry => {
+                    if (acl_get_flagset_np(entry, out var flags) != 0) return false;
+                    foreach (var flag in new[] { FileInherit, DirectoryInherit, LimitInherit, OnlyInherit }) acl_delete_flag_np(flags, flag);
+                    acl_add_flag_np(flags, InheritedEntry);
+                    return acl_set_flagset_np(entry, flags) == 0;
+                }, destination);
+            } finally { acl_free(folder); }
+        }
+        return IntPtr.Zero;
+    }
+
+    // Check the ordered entries in their native representation, without translating users or groups to names.
+    static bool SameRules(string staged, IntPtr expected, string destination) {
+        var actual = AccessListOf(staged, destination);
+        try {
+            if (expected == IntPtr.Zero || actual == IntPtr.Zero) return actual == expected;
+            nint size = acl_size(expected);
+            if (size <= 0 || size > 1 << 20 || size != acl_size(actual)) return false;
+            var required = new byte[(int)size];
+            var found = new byte[(int)size];
+            return acl_copy_ext(required, expected, size) == size && acl_copy_ext(found, actual, size) == size
+                && required.AsSpan().SequenceEqual(found);
+        } finally { if (actual != IntPtr.Zero) acl_free(actual); }
+    }
+
+    // If the drive fixes permissions, compare an empty file before putting any data in that directory.
+    [System.Runtime.Versioning.SupportedOSPlatform("macos")]
+    static void CheckStaging(string staging, string destination, string opened) {
+        if (RemoveStagingAcl(staging)) return;
+        bool replacing = File.Exists(destination);
+        var required = RequiredRules(destination, replacing);
+        try {
+            if (!Settled(required)) throw RulesLost(destination, replacing);
+            string probe = Path.Combine(staging, ".permissions");
+            using var file = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1, FileOptions.DeleteOnClose);
+            var bits = File.GetUnixFileMode(file.SafeFileHandle);
+            if (replacing) {
+                const UnixFileMode group = UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute;
+                if ((bits & ~File.GetUnixFileMode(destination)) != 0 ||
+                    (bits & group) != 0 && GroupOf(probe) != GroupOf(destination)) throw RulesLost(destination);
+            }
+            if (opened != null && (bits & ~WorkbookPermissions(File.GetUnixFileMode(opened))) != 0) throw RulesLost(destination, replacing);
+            if (!SameRules(probe, required, destination)) throw RulesLost(destination, replacing);
+        } finally { if (required != IntPtr.Zero) acl_free(required); }
+    }
+
+    [DllImport("libSystem.B.dylib")]
+    static extern nint acl_size(IntPtr acl);
+    [DllImport("libSystem.B.dylib")]
+    static extern nint acl_copy_ext([Out] byte[] buffer, IntPtr acl, nint size);
     const uint RenameExclusive = 0x4;
     const int InvalidArgument = 22, FileExists = 17;
     // Writes `staged` as the new workbook `destination` on a drive without an exclusive move, such as the exFAT or FAT drive of a
@@ -379,7 +525,8 @@ public static partial class WorkbookIO {
     static void CopyToNewFile(string staged, string destination, UnixFileMode mode, IntPtr early, IntPtr acl) {
         // The staged copy is StatsDirect's own: its list is removed and its mode reset so that it can be read.
         ClearAccessList(staged);
-        File.SetUnixFileMode(staged, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        int reset = SetMode(staged, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        if (reset != 0 && !ByDrive(reset)) throw AccessNotKept(destination);
         using var source = new FileStream(staged, FileMode.Open, FileAccess.Read);
         FileStream target;
         try {
@@ -391,12 +538,19 @@ public static partial class WorkbookIO {
         int fd = (int)target.SafeFileHandle.DangerousGetHandle();
         try {
             TestPause("created");
-            if (early != IntPtr.Zero && acl_set_fd_np(fd, early, ExtendedAcl) != 0) throw AccessNotKept(destination);
+            // Where the drive does not let you change permissions, the new workbook has what its folder gives it (InstallWorkbook).
+            bool copyList = true;
+            if (early != IntPtr.Zero) {
+                int error = SetList(fd, early);
+                if (error != 0 && !ByDrive(error)) throw AccessNotKept(destination);
+                copyList = error == 0;
+            }
             source.CopyTo(target);
             target.Flush(true);
             if (!Names(destination, target.SafeFileHandle)) throw ReplacedMeanwhile(destination);
-            File.SetUnixFileMode(target.SafeFileHandle, mode);
-            if (acl != IntPtr.Zero && acl_set_fd_np(fd, acl, ExtendedAcl) != 0) throw AccessNotKept(destination);
+            int moded = SetMode(fd, mode);   // on such a drive the workbook stays readable and writable by its owner only
+            if (moded != 0 && !ByDrive(moded)) throw AccessNotKept(destination);
+            if (copyList && acl != IntPtr.Zero && SetList(fd, acl) != 0) throw AccessNotKept(destination);
         } catch {
             if (Names(destination, target.SafeFileHandle)) { try { File.Delete(destination); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
             try { target.Dispose(); } catch (IOException) { }
@@ -470,22 +624,95 @@ public static partial class WorkbookIO {
         if (stat(path, buffer) != 0) throw new IOException($"Could not read the access settings of {Path.GetFileName(path)}.");
         return BitConverter.ToUInt32(buffer, 20);
     }
+    // The two refusals in Windows' words (StatsDirectUI/UI/DocumentWrite.cs, ChosenName).
     static IOException Appeared(string destination) =>
-        new($"StatsDirect did not save {Path.GetFileName(destination)}: a file with that name appeared while it was being saved, and that file was left unchanged. Save again to replace it, or save under a new name.");
+        new($"StatsDirect has not saved {Path.GetFileName(destination)}, because a file with that name appeared while it was being saved. That file is unchanged. Save again to replace it, or use another name.");
+    static IOException Changed(string destination) =>
+        new($"StatsDirect has not saved {Path.GetFileName(destination)}, because that file changed while it was being saved. The changed file is kept. Save again to replace it, or use another name.");
+
+    // What was at a name as it was chosen for a save: nothing, or the version of a file that the user agreed to replace (Windows
+    // 5.4.8, StatsDirectUI/UI/DocumentWrite.cs, ChosenName; Sources/FileReplacement.swift, ChosenName). The workbook is put there
+    // only while that is still so: a name that was free is only ever added, a file that has changed since is kept and the save is
+    // refused, and a file deleted meanwhile leaves a free name. A version is the file's contents, as a sync client can keep the time
+    // and size, so a file whose time alone has changed is still replaced; its size and modification time stand in for a file over
+    // 8 MB, one only in iCloud (reading it would download it) and one that cannot be read. The app looks as its save panel closes
+    // and sends what it found (Request.Existing and Request.Chosen); without them the engine looks as the request starts.
+    internal sealed class ChosenName {
+        const long ReadInFull = 8L << 20;
+        const uint Dataless = 0x40000000;   // SF_DATALESS in st_flags: the contents are only in the cloud
+        readonly bool taken, anyVersion;
+        readonly (long size, long seconds, long nanoseconds) stamp;
+        readonly string sha256;             // lower-case hex; null: the contents were not read
+
+        ChosenName(bool taken, bool anyVersion, (long size, long seconds, long nanoseconds) stamp, string sha256) {
+            this.taken = taken; this.anyVersion = anyVersion; this.stamp = stamp; this.sha256 = sha256;
+        }
+
+        // Looks at `destination` now.
+        internal static ChosenName Look(string destination) {
+            var info = new byte[256];
+            if (stat(destination, info) != 0) return new ChosenName(false, false, default, null);
+            var found = Stamp(info);
+            bool read = found.size <= ReadInFull && (BitConverter.ToUInt32(info, 116) & Dataless) == 0;
+            return new ChosenName(true, false, found, read ? Contents(destination) : null);
+        }
+
+        // From a request: what the app sent, or (without it) a look now. Existing without Chosen is a file the app replaces
+        // whatever its version, as before this rule.
+        internal static ChosenName For(Request request) {
+            if (request.Existing == null) return Look(Path.GetFullPath(request.Path));
+            if (request.Existing == false) return new ChosenName(false, false, default, null);
+            if (request.Chosen == null) return new ChosenName(true, true, default, null);
+            var sent = request.Chosen;
+            return new ChosenName(true, false, (sent.Size, sent.Seconds, sent.Nanoseconds), sent.Sha256?.ToLowerInvariant());
+        }
+
+        internal bool Taken => taken;
+
+        // Just before the file at `destination` is replaced: throws unless it is still the version chosen.
+        internal void Confirm(string destination) {
+            if (anyVersion) return;
+            var info = new byte[256];
+            if (stat(destination, info) != 0) throw ReplacedMeanwhile(destination);
+            if (!taken) throw Appeared(destination);
+            bool unchanged = sha256 != null ? Contents(destination) == sha256 : Stamp(info) == stamp;
+            if (!unchanged) throw Changed(destination);
+        }
+
+        // st_size at byte 96 and st_mtimespec at byte 48 of the 64-bit struct stat (as GroupOf reads st_gid at byte 20).
+        static (long size, long seconds, long nanoseconds) Stamp(byte[] info) =>
+            (BitConverter.ToInt64(info, 96), BitConverter.ToInt64(info, 48), BitConverter.ToInt64(info, 56));
+
+        // The SHA-256 of a file's contents, or null when it cannot be read.
+        static string Contents(string file) {
+            try {
+                using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input)).ToLowerInvariant();
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        }
+    }
     static IOException ReplacedMeanwhile(string destination) =>
         new($"StatsDirect could not save {Path.GetFileName(destination)}: another program replaced or removed the file while it was being saved, and what is there now was left unchanged. Save again, or save under a new name.");
+    // Windows' words (StatsDirectUI/UI/DocumentWrite.cs, DocumentNotReplaceableException.RulesLost), for a Mac's drive. Windows
+    // never refuses a new file there; the Mac can, when its staging folder would not pass the folder's permissions on.
+    static IOException RulesLost(string destination, bool replacing = true) => new(replacing
+        ? $"StatsDirect cannot save over {Path.GetFileName(destination)}, because the drive does not let you give the new version that file's own permissions. The file is unchanged. Use Save As to save under another name or in another folder."
+        : $"StatsDirect cannot save {Path.GetFileName(destination)} here, because the drive does not let it give a new file this folder's permissions. Nothing was saved. Use Save As to save in another folder.");
     static IOException AccessNotKept(string destination) =>
         new($"StatsDirect could not keep the access settings of {Path.GetFileName(destination)}, so the file was not saved. Save it under a new name, or ask the folder's owner about its access settings.");
 
     // A Mac directory can inherit an ACL that grants access even when its POSIX mode is 0700.
-    // Remove it from the empty staging directory before writing any workbook data.
-    static void RemoveStagingAcl(string staging) {
-        const int extendedAcl = 0x100, operationNotSupported = 45;
+    // Remove it from the empty staging directory before writing any workbook data. False where the drive does not let you change
+    // permissions, as some shared drives do not: the folder then keeps what its own folder gives it, which is what a workbook saved
+    // there has anyway (Windows 5.4.8); a workbook with rules of its own is then not saved over (Save, ExportXls).
+    static bool RemoveStagingAcl(string staging) {
         var acl = acl_init(0);
         if (acl == IntPtr.Zero) throw new IOException("Could not allocate an ACL for private workbook staging.");
         try {
-            if (acl_set_file(staging, extendedAcl, acl) != 0 && Marshal.GetLastPInvokeError() != operationNotSupported)
-                throw new IOException("Could not make the workbook staging directory private.");
+            int error = SetList(staging, acl);
+            if (error == 0 || error == OperationNotSupported) return true;
+            if (ByDrive(error)) return false;
+            throw new IOException("Could not make the workbook staging directory private.");
         } finally { acl_free(acl); }
     }
 
@@ -507,6 +734,10 @@ public static partial class WorkbookIO {
     static extern int acl_set_fd_np(int fd, IntPtr acl, int type);
     [DllImport("libSystem.B.dylib", SetLastError = true)]
     static extern int chown([MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint owner, uint group);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int chmod([MarshalAs(UnmanagedType.LPUTF8Str)] string path, ushort mode);
+    [DllImport("libSystem.B.dylib", SetLastError = true)]
+    static extern int fchmod(int fd, ushort mode);
     [DllImport("libSystem.B.dylib", SetLastError = true)]
     static extern int acl_get_entry(IntPtr acl, int entryId, out IntPtr entry);
     [DllImport("libSystem.B.dylib", SetLastError = true)]
@@ -1012,10 +1243,11 @@ public static partial class WorkbookIO {
     // ---- Save ------------------------------------------------------------------------
     static object Save(Request request) {
         if (!string.Equals(System.IO.Path.GetExtension(request.Path), ".xlsx", StringComparison.OrdinalIgnoreCase)) throw new Exception("Save the workbook with an .xlsx extension.");
-        // Whether the save may replace a file is settled as its name is accepted, as Sources/FileReplacement.swift does: the app sends
-        // Existing, found as its save panel closed; without it, now, before the workbook is produced. A name that was free then is
-        // only ever added (pull request 77's second review).
-        bool replaceAllowed = request.Existing ?? lstat(Path.GetFullPath(request.Path), new byte[256]) == 0;
+        // What the save may replace is settled as its name is accepted, as Sources/FileReplacement.swift does (ChosenName): the app
+        // sends Existing and Chosen, found as its save panel closed; without them, the engine looks now, before the workbook is
+        // produced. A name that was free then is only ever added (pull request 77's second review), and a file is replaced only
+        // while it is the version that was there (Windows 5.4.8).
+        var chosen = ChosenName.For(request);
         TestPause("accepted");
         string source = null; long originalCells = 0; bool originalHasFormulas = false;
         if (!string.IsNullOrEmpty(request.Id)) {
@@ -1046,7 +1278,7 @@ public static partial class WorkbookIO {
         else Directory.CreateDirectory(staging, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var opened = source;
         try {
-            if (OperatingSystem.IsMacOS()) RemoveStagingAcl(staging);
+            if (OperatingSystem.IsMacOS()) CheckStaging(staging, destination, opened);
             if (source == null) { using var stream = File.Create(temporary); WriteWorkbook(stream, sheets); }   // a new workbook already holds the cells where the grid put them
             else {
                 long edits = sheets.Sum(s => s.Columns.Values.Sum(c => (long)c.Rows.Count));
@@ -1068,7 +1300,7 @@ public static partial class WorkbookIO {
                 }
                 sheetCount = CountSheets(temporary);
             }
-            if (OperatingSystem.IsMacOS()) InstallWorkbook(temporary, opened, destination, replaceAllowed);
+            if (OperatingSystem.IsMacOS()) InstallWorkbook(temporary, opened, destination, chosen);
             else {
                 if (!OperatingSystem.IsWindows()) SetSavedWorkbookPermissions(temporary, opened, destination);
                 File.Move(temporary, destination, true);

@@ -116,7 +116,7 @@ extension ReportExportTests {
         // while the report is captured.
         let appeared = output.appendingPathComponent("appeared-during-capture.ipynb")
         try? FileManager.default.removeItem(at: appeared)
-        let exporting = Task { @MainActor in try await v.writeReportNotebook(report, to: appeared, replacing: false) }
+        let exporting = Task { @MainActor in try await v.writeReportNotebook(report, to: appeared, chosen: .free) }
         try sentinel.write(to: appeared)
         var appearedFailure = ""
         do { try await exporting.value } catch { appearedFailure = error.localizedDescription }

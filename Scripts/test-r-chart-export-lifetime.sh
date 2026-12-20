@@ -32,6 +32,6 @@ Path(sys.argv[1]).write_text(source)
 PY
 /usr/bin/swiftc -target arm64-apple-macosx14.0 -module-cache-path "$PWD/.build/swift-cache" \
   Sources/LegacyReport.swift "$TEST_WORK/RChartExport.swift" Sources/ReportImageClipboard.swift \
-  Sources/RConsoleSVGWindow.swift Tests/r-chart-export-lifetime-driver.swift \
+  Sources/RConsoleSVGWindow.swift Sources/FileReplacement.swift Tests/r-chart-export-lifetime-driver.swift \
   -o "$TEST_WORK/checks" -framework Cocoa -framework WebKit -framework UniformTypeIdentifiers
 "$TEST_WORK/checks" "$TEST_WORK"

@@ -35,10 +35,10 @@ internal static class ReportNotebookImport
     }
 
     private const int MaximumJsonBytes = 90_000_000;
-    private const int MaximumCells = 20000;
+    private const int MaximumCells = 40000;     // as many as the export writes (ReportNotebook)
     private const int MaximumValues = 5_000_000;
-    private const int MaximumSheets = 1000;
-    private const int MaximumSections = 1000;
+    private const int MaximumSheets = 1000;   // worksheets made from a notebook's datasets, kept small for memory; sections have their own limit
+    private const int MaximumSections = 10000;   // as many sections as a report holds (host.js)
     private const int MaximumColumns = 16384;
     private const int MaximumDataRows = 1048575; // One worksheet row is reserved for the titles.
     private const long MaximumExpandedRecords = 30_000_000;
@@ -140,7 +140,7 @@ internal static class ReportNotebookImport
             if (Integer(provenance, "version", "StatsDirect metadata") != 1) throw Error("the StatsDirect notebook metadata version is unsupported");
             JsonElement savedEntries = Property(provenance, "entries", "StatsDirect metadata");
             RequireArray(savedEntries, "StatsDirect entries");
-            if (savedEntries.GetArrayLength() > 1000) throw Error("the file contains more than 1,000 StatsDirect analysis entries");
+            if (savedEntries.GetArrayLength() > MaximumSections) throw Error("the file contains more than 10,000 StatsDirect analysis entries");   // one per section the export wrote
             var reader = new Reader();
             var saved = new Dictionary<string, SavedEntry>(StringComparer.Ordinal);
             foreach (JsonElement entry in savedEntries.EnumerateArray())
@@ -150,7 +150,7 @@ internal static class ReportNotebookImport
             }
             JsonElement currentCells = Property(notebook, "cells", "the notebook");
             RequireArray(currentCells, "notebook cells");
-            if (currentCells.GetArrayLength() > MaximumCells) throw Error("the notebook contains more than 20,000 cells");
+            if (currentCells.GetArrayLength() > MaximumCells) throw Error("the notebook contains more than 40,000 cells");
             var entries = new JsonArray();
             var script = new StringBuilder();
             var cellIds = new HashSet<string>(StringComparer.Ordinal);
@@ -184,7 +184,7 @@ internal static class ReportNotebookImport
                 };
                 if (sourceId != null) entry["sourceEntryId"] = sourceId;
                 entries.Add(entry);
-                if (entries.Count > MaximumSections) throw Error("the notebook report needs more than 1,000 sections; split it into smaller notebooks before opening it");
+                if (entries.Count > MaximumSections) throw Error("the notebook report needs more than 10,000 sections; split it into smaller notebooks before opening it");
                 return entry;
             }
             void AddCell(JsonObject section, JsonObject cell)

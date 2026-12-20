@@ -168,8 +168,10 @@ import PDFKit
         }
 
         let xls=folder.appendingPathComponent("export.xls")
+        v.status.stringValue="Another save in the same folder has not finished, so nothing was replaced. Try again in a moment."
         v.exportLegacyExcel(grid,to:xls)
         try await wait { !grid.fileBusy }
+        try check(v.status.stringValue=="Exported export.xls","an Excel 97-2003 data copy that succeeds replaces the reason an earlier save failed in the window's status line")
         try check(FileManager.default.fileExists(atPath:xls.path) && grid.openedFileURL==tsv,"native legacy Excel export writes a separate data copy and preserves source identity")
     }
 }

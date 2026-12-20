@@ -104,6 +104,7 @@ extension ReportExportTests {
         // while the report is captured is kept, the copy is refused, and the report keeps its state.
         for format in [ReportFormat.html, .pdf, .docx] {
             let url = output.appendingPathComponent("appeared-during-capture." + format.rawValue), theirs = Data("Saved by another program".utf8)
+            try? FileManager.default.removeItem(at: url)   // free as the name is accepted, whatever an earlier run left in the folder
             var copied = false
             v.writeReport(report, to: url, format: format) { copied = true }
             try theirs.write(to: url)
@@ -114,6 +115,21 @@ extension ReportExportTests {
                          "A \(format.rawValue) copy never replaces a file saved at its new name while the report is captured: \(refusal)")
         }
         print("PASS: pull request 77 second review: a report copy (HTML, PDF or Word) to a name that was free never replaces a file saved there while the report is captured"); fflush(stdout)
+        // Windows 5.4.8's Save As rule: a file the user agreed to replace is replaced only while it is the version that was there as
+        // its name was accepted. One changed by another program while the report is captured is kept, and the copy is refused.
+        for format in [ReportFormat.html, .pdf, .docx] {
+            let url = output.appendingPathComponent("changed-during-capture." + format.rawValue), theirs = Data("Changed by another program".utf8)
+            try Data("The copy the user agreed to replace".utf8).write(to: url)
+            var copied = false
+            v.writeReport(report, to: url, format: format) { copied = true }
+            try theirs.write(to: url)
+            try await wait { !report.fileBusy && v.window.attachedSheet != nil }
+            let refusal = sheetText(), kept = try Data(contentsOf: url)
+            v.window.endSheet(v.window.attachedSheet!); try await wait { v.window.attachedSheet == nil }
+            precondition(!copied && kept == theirs && refusal.contains("because that file changed while it was being saved. The changed file is kept."),
+                         "A \(format.rawValue) copy never replaces a file changed while the report is captured: \(refusal)")
+        }
+        print("PASS: Windows 5.4.8 Save As rule: a report copy (HTML, PDF or Word) never replaces a file another program changed while the report was captured"); fflush(stdout)
         v.writeReport(report, to: own, format: .html)
         try await wait { !report.fileBusy }
         precondition(!report.reportDirty && v.reportFileState(report, at: own) == .unchanged, "Saving over the file records the version written")

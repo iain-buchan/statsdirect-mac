@@ -576,7 +576,7 @@ final class RPane: NSObject, NSTextViewDelegate {
             panel.beginSheetModal(for: owner) { [weak self, weak owner] response in
                 guard let self, let owner, self.plotSaveRequest == request, self.view.window === owner, owner.isVisible,
                       self.isCurrentPlot(context), response == .OK, let target = panel.url else { return }
-                do { try data.write(to: target, options: .atomic); self.state.stringValue = "Chart saved as " + target.lastPathComponent }
+                do { try FileReplacement.write(data, to: target, chosen: ChosenName(target)); self.state.stringValue = "Chart saved as " + target.lastPathComponent }
                 catch { self.state.stringValue = error.localizedDescription }
             }
         }
@@ -719,7 +719,7 @@ final class RPane: NSObject, NSTextViewDelegate {
         guard let window = view.window else { return }
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
-            do { try self.editor.string.write(to: url, atomically: true, encoding: .utf8); self.savedScript = self.editor.string; self.scriptFileName = url.lastPathComponent; self.state.stringValue = "Saved \(url.lastPathComponent)"; (NSApp.delegate as? Viewer)?.noteRecentDocument(url); self.scriptSaved?(url) }
+            do { try FileReplacement.write(Data(self.editor.string.utf8), to: url, chosen: ChosenName(url)); self.savedScript = self.editor.string; self.scriptFileName = url.lastPathComponent; self.state.stringValue = "Saved \(url.lastPathComponent)"; (NSApp.delegate as? Viewer)?.noteRecentDocument(url); self.scriptSaved?(url) }
             catch { self.state.stringValue = "Save failed: \(error.localizedDescription)" }
         }
     }

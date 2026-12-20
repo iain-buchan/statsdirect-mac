@@ -83,7 +83,7 @@ enum RDataFileIO {
     // Writes the grid's snapshot (one sheet per table; extras carry the original R `rMissing`
     // and `rRaw` markers) with the table manifest the grid built (name, shape, row names and
     // column name, type, levels, ordered, tzone) to an .rds or .RData file.
-    static func write(snapshot: URL, tables: [[String: Any]], to url: URL, format: String, script: URL, replacing: Bool) throws {
+    static func write(snapshot: URL, tables: [[String: Any]], to url: URL, format: String, script: URL, chosen: ChosenName) throws {
         guard !tables.isEmpty else { throw error("There are no tables to save.") }
         let sheets = try Snapshot.decode(try Data(contentsOf: snapshot))
         guard sheets.count == tables.count else { throw error("The R tables do not match the worksheet snapshot.") }
@@ -133,11 +133,11 @@ enum RDataFileIO {
         // R writes into a private folder beside the destination, so no one else can open the file while it is written; the file
         // then takes the old file's access (its mode, access-control list and group), or what a new file there would inherit,
         // before the atomic move into place (FileReplacement, reliability audit R5).
-        let staging = try FileReplacement.stagingFolder(beside: url)
+        let staging = try FileReplacement.stagingFolder(beside: url, chosen: chosen)
         defer { try? FileManager.default.removeItem(at: staging) }
         let output = staging.appendingPathComponent("data.tmp")
         try run(script, arguments: ["write", folder.path, output.path, format], folder: folder)
-        try FileReplacement.install(output, at: url, replacing: replacing)
+        try FileReplacement.install(output, at: url, chosen: chosen)
     }
 
     // The manifest's naLevel: the place of R's NA level among a factor's levels, 0 for none (shared data-files.R). A true or

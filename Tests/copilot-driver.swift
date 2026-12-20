@@ -474,7 +474,8 @@ extension CopilotRegistration {
         guard let worksheet = v.active else { throw CopilotFailure.changed }
         v.openWorksheetAI(worksheet)
         guard let pane = v.worksheetAI else { throw CopilotFailure.changed }
-        try await wait("blank worksheet") { pane.visible && !worksheet.web.isLoading && worksheet.aiWorksheet != nil && !v.aiService.isCheckingAccount }
+        try await wait("blank worksheet") { pane.visible && worksheet.gridPageReady && !worksheet.web.isLoading &&
+            worksheet.pendingWorkbook == nil && worksheet.aiWorksheet != nil && !v.aiService.isCheckingAccount }
         func grid(_ doc: Document,_ script: String) async throws {
             _ = try await doc.web.callAsyncJavaScript(script + ";return true",arguments:[:],in:nil,contentWorld:.page)
         }
@@ -483,40 +484,87 @@ extension CopilotRegistration {
             try await wait(question) { !pane.isBusy }
         }
         func noCellData() -> Bool { !mock.latest.contains("QZAGE") && !mock.latest.contains("unselected_QZ") && mock.snapshots.isEmpty }
+        // A closed sharing stack can detach its hidden views. Only click a control once it is in the window.
+        func openSharing() async throws {
+            pane.view.layoutSubtreeIfNeeded()
+            if pane.share.window == nil || pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+            try await wait("attached Share checkbox") {
+                pane.view.layoutSubtreeIfNeeded()
+                return pane.share.window != nil && !pane.share.isHiddenOrHasHiddenAncestor && pane.share.isEnabled
+            }
+        }
+        // The paste hook captures a render's store. Load the whole synthetic sheet into the current workbook,
+        // even if React has not yet replaced the bridge for the opening untitled sheet.
         try await grid(worksheet,"""
             const g=statsDirectGrid;
-            ['QZAGE','26','53','68','unselected_QZ'].forEach((text,row)=>g.setCellText({col:0,row,text}));
+            await g.loadWorkbook({name:'Synthetic',sheets:[{name:'Ages',rows:100,columns:8,headerRow:false,
+              cells:['QZAGE','26','53','68','unselected_QZ'].map((text,row) =>
+                ({col:0,row,text,kind:row===0 || row===4 ? 'text' : 'number'}))}]});
             g.selectCells({x:0,y:1,width:1,height:3})
             """)
-        try await wait("selected synthetic range") { worksheet.aiWorksheet?.label.contains("A2:A4") == true }
+        try await wait("Ages A2:A4 in AI Assist") {
+            worksheet.aiWorksheet?.sheetName == "Ages" && worksheet.aiWorksheet?.hasData == true &&
+                worksheet.aiWorksheet?.label == "A2:A4"
+        }
+        let fixture = try await worksheet.web.evaluateJavaScript("""
+            (() => { const g = statsDirectGrid, a = g.copilotSelection();
+              return a.firstRow === 2 && a.lastRow === 4 && a.columns?.length === 1 && a.columns[0] === 0
+                && g.worksheetAIData(a).columns[0].values.join(',') === '26,53,68'
+                && g.tutorData({columns:[0],firstRow:1,lastRow:5}).columns[0].values.join(',') === 'QZAGE,26,53,68,unselected_QZ'; })()
+            """)
+        try check(fixture as? Bool == true, "the local synthetic sheet has three selected numbers and both outside markers")
         try await submit("Private turn")
         try check(mock.latestJSON["currentQuestion"] as? String == "Private turn" && noCellData(),"sharing off sends no worksheet details")
-        if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+        try await openSharing()
         if pane.share.state == .off { pane.share.performClick(nil) }
+        try await wait("pending sharing approval with Send disabled") {
+            pane.view.layoutSubtreeIfNeeded()
+            return pane.share.state == .on && pane.confirm.window != nil && !pane.confirm.isHiddenOrHasHiddenAncestor &&
+                pane.confirm.isEnabled && pane.confirm.state == .off && !pane.sendButton.isEnabled
+        }
         let before = mock.requests.count
         try await submit("Pending approval")
         try check(mock.requests.count == before,"sharing alone cannot send anything")
         if pane.confirm.state == .off { pane.confirm.performClick(nil) }
-        try await submit("What is the mean age?")
+        try await wait("confirmed sharing and enabled Send for A2:A4") {
+            pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled &&
+                pane.sharingButton.title == "Workbook shared" && worksheet.aiWorksheet?.label == "A2:A4"
+        }
+        let asked = mock.chats.count, question = "What is the mean age?"
+        try await submit(question)
+        // !isBusy also holds after a refusal. Never read the previous private turn as this reply.
+        try check(mock.chats.count == asked + 1 && mock.latestJSON["currentQuestion"] as? String == question,
+                  "one new approved Copilot question (dispatches \(mock.chats.count - asked), notice \(StreamingChecks.label(pane.view, "worksheet-ai-notice")))")
+        try check(!mock.latest.contains("unselected_QZ"), "the Copilot request excludes unselected A5")
         let data = mock.snapshots.first
-        let values = (data?["columns"] as? [[String:Any]])?.first?["values"] as? [String]
-        try check(values == ["26","53","68"] && !mock.latest.contains("unselected_QZ") && data?["rCode"] != nil,
-                  "A2:A4 supplies exactly three synthetic values and an R binding")
+        let columns = data?["columns"] as? [[String:Any]]
+        let values = columns?.first?["values"] as? [String]
+        try check(mock.snapshots.count == 1 && columns?.count == 1 && values == ["26","53","68"],
+                  "A2:A4 supplies only the three synthetic values (snapshots \(mock.snapshots.count), values \(values?.count ?? 0))")
+        try check(!(data?["rCode"] as? String ?? "").isEmpty, "A2:A4 supplies an R binding")
         try check(pane.share.title.contains("Microsoft Copilot") && pane.sendButton.toolTip?.contains("demo@example.invalid") == true,
                   "worksheet sharing and Send identify Microsoft Copilot and the account")
         try verifyR(data,expected:49,count:3)
-        if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+        try await openSharing()
         if pane.share.state == .on { pane.share.performClick(nil) }
         try await submit("Follow-up without sharing")
         try check(noCellData() && !mock.latest.contains("What is the mean age?") &&
                   (mock.latestJSON["earlierMessages"] as? [Any])?.isEmpty == true,
                   "turning sharing off withholds the earlier question, answer, worksheet and receipt")
+        // An import closes the untouched startup sheet. Keep this synthetic worksheet for Claude's later
+        // cross-provider checks by making a real edit after the grid has bound the loaded sheet.
+        try await grid(worksheet,"statsDirectGrid.setCellText({col:0,row:5,text:'unselected_QZ'})")
+        try await wait("edited synthetic sheet before Example import") {
+            worksheet.gridDirty && worksheet.gridVersion > 0
+        }
         let oldIDs = Set(v.documents.map(\.id))
         v.openExampleWorkbook()
         try await wait("verified Example workbook") {
             guard let doc=v.active, !oldIDs.contains(doc.id), doc.isDistributedExample, doc.aiWorksheet?.hasData == true else { return false }
             return pane.workbookID == doc.id && pane.share.state == .on && pane.confirm.state == .on
         }
+        try check(v.documents.first(where: { $0.kind == "grid" }) === worksheet,
+                  "opening the Example retained the synthetic worksheet for Claude")
         guard let book = v.active else { throw CopilotFailure.changed }
         func cells(_ height: Int) async throws {
             try await grid(book,"statsDirectGrid.selectCells({x:0,y:1,width:2,height:\(height)})")

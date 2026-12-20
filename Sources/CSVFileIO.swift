@@ -16,7 +16,7 @@ enum CSVFileIO {
         guard let text, !text.contains("\0") else { throw error("This file is not a supported text CSV. Use UTF-8, UTF-16 with a byte-order mark, or Windows-1252.") }
         return text
     }
-    static func write(_ text: String, to url: URL, replacing: Bool) throws {
+    static func write(_ text: String, to url: URL, chosen: ChosenName) throws {
         // Excel uses the BOM to recognise UTF-8 names and non-English labels.
         let data = Data([0xEF, 0xBB, 0xBF]) + Data(text.utf8)
         // A file StatsDirect could not open again is not written: every row of a CSV file holds a field for every column, so
@@ -27,7 +27,7 @@ enum CSVFileIO {
         // Written privately and moved into place with the old file's access, as the other data files are (FileReplacement,
         // reliability audit R5): an atomic write would stage the text in the destination folder, open to what that folder
         // grants, and leave the old file's access-control list behind.
-        try FileReplacement.write(data, to: url, replacing: replacing)
+        try FileReplacement.write(data, to: url, chosen: chosen)
     }
     private static func error(_ message: String) -> NSError {
         NSError(domain: "StatsDirect.CSV", code: 1, userInfo: [NSLocalizedDescriptionKey: message])

@@ -384,6 +384,7 @@ extension Viewer {
         panel.allowedContentTypes = [png ? UTType.png : UTType.svg]
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
+            let chosen = ChosenName(url)   // what the chart may replace, as its name is chosen (Windows 5.4.8)
             doc.web.callAsyncJavaScript("return await StatsDirectReportEditor.chartImage(format, scale)", arguments: ["format": format, "scale": 2], in: nil, in: .page) { result in
                 switch result {
                 case .failure(let error):
@@ -394,8 +395,8 @@ extension Viewer {
                         let prefix = "data:image/png;base64,"
                         if png {
                             guard text.hasPrefix(prefix), let data = Data(base64Encoded: String(text.dropFirst(prefix.count))) else { self.showError("The chart could not be drawn."); return }
-                            try data.write(to: url, options: .atomic)
-                        } else { try Data(text.utf8).write(to: url, options: .atomic) }
+                            try FileReplacement.write(data, to: url, chosen: chosen)
+                        } else { try FileReplacement.write(Data(text.utf8), to: url, chosen: chosen) }
                         self.status.stringValue = "Chart saved as " + url.lastPathComponent
                     } catch { self.showError("The chart could not be saved: " + error.localizedDescription) }
                 }

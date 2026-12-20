@@ -551,12 +551,20 @@ extension CopilotRegistration {
         try check(noCellData() && !mock.latest.contains("What is the mean age?") &&
                   (mock.latestJSON["earlierMessages"] as? [Any])?.isEmpty == true,
                   "turning sharing off withholds the earlier question, answer, worksheet and receipt")
+        // An import closes the untouched startup sheet. Keep this synthetic worksheet for Claude's later
+        // cross-provider checks by making a real edit after the grid has bound the loaded sheet.
+        try await grid(worksheet,"statsDirectGrid.setCellText({col:0,row:5,text:'unselected_QZ'})")
+        try await wait("edited synthetic sheet before Example import") {
+            worksheet.gridDirty && worksheet.gridVersion > 0
+        }
         let oldIDs = Set(v.documents.map(\.id))
         v.openExampleWorkbook()
         try await wait("verified Example workbook") {
             guard let doc=v.active, !oldIDs.contains(doc.id), doc.isDistributedExample, doc.aiWorksheet?.hasData == true else { return false }
             return pane.workbookID == doc.id && pane.share.state == .on && pane.confirm.state == .on
         }
+        try check(v.documents.first(where: { $0.kind == "grid" }) === worksheet,
+                  "opening the Example retained the synthetic worksheet for Claude")
         guard let book = v.active else { throw CopilotFailure.changed }
         func cells(_ height: Int) async throws {
             try await grid(book,"statsDirectGrid.selectCells({x:0,y:1,width:2,height:\(height)})")

@@ -29,7 +29,7 @@ extension Viewer {
             self.workbookRequest(request) { result in
                 SnapshotStore.shared.forget(id); doc.fileBusy = false
                 switch result {
-                case .success: self.noteRecentDocument(url); self.gridStatus(doc, "Exported a data copy to " + url.lastPathComponent)
+                case .success: self.noteRecentDocument(url); self.gridStatus(doc, "Exported a data copy to " + url.lastPathComponent); self.status.stringValue = "Exported " + url.lastPathComponent
                 case .failure(let error): self.showError(error.localizedDescription)
                 }
                 // Exporting a data copy does not mark a richer source document saved.

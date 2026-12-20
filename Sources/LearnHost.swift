@@ -452,6 +452,7 @@ extension Viewer {
                         }
                         try FileReplacement.write(data, to: url, chosen: chosen)
                         self.learningScript(doc,"notice","Learning record exported to " + url.lastPathComponent)
+                        self.status.stringValue = "Exported " + url.lastPathComponent   // replaces the reason an earlier save failed
                     } catch { self.showError(error.localizedDescription) }
                 }
             }

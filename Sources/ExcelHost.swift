@@ -249,6 +249,7 @@ extension Viewer {
                     doc.web.evaluateJavaScript("window.statsDirectGrid?.renameWorkbook?.(\(self.jsString(doc.workbookName)))")
                     let missing = saved["uncachedFormulas"] as? Int ?? 0
                     self.gridStatus(doc, "Saved all worksheets to " + url.lastPathComponent + (missing > 0 ? ". \(missing) formula results require recalculation in Excel." : ""))
+                    self.status.stringValue = "Saved " + url.lastPathComponent   // replaces the reason an earlier save failed
                     onSaved?()
                 }
             }

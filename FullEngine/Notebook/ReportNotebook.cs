@@ -51,6 +51,21 @@ internal static class ReportNotebook
         internal FrameValues Values;
     }
 
+    /// <summary>
+    /// Refuses a notebook that StatsDirect could not open again, as one that needs more worksheets than the import makes, so that an export
+    /// never puts it in the place of one that opens. The import itself reads it, so whatever it refuses is refused here (found by Codex).
+    /// </summary>
+    internal static void CheckOpens(string notebook, string title)
+    {
+        try { ReportNotebookImport.Read(notebook, title); }
+        catch (InvalidOperationException ex)
+        {
+            string why = ReportNotebookImport.Reason(ex);
+            throw new InvalidOperationException("No notebook was saved, because StatsDirect could not open it again" + (why == null ? "" : " (" + why + ")")
+                + ". Try exporting fewer analyses together.", ex);
+        }
+    }
+
     internal static string Write(JsonElement snapshot, string title, Func<FramePointer, FrameValues> read, string appVersion)
     {
         try { return WriteNotebook(snapshot, title, read, appVersion); }

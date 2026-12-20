@@ -65,6 +65,9 @@ struct WorksheetRExamplesDriver {
         let input = try JSONDecoder().decode(JSON.self, from: Data(contentsOf: URL(fileURLWithPath: arguments[1]))).foundation
         guard let runs = (input as? [String: Any])?["runs"] as? [[String: Any]] else { throw Failure(message: "The runs could not be read.") }
         var results: [JSON] = []
+        // The remembered "Import as" choice is kept here, not in any preferences; each case chooses its own form.
+        var kept: String?
+        WorksheetRImportPrompt.formatStore = (read: { kept }, write: { kept = $0 })
         for run in runs {
             guard let id = run["id"] as? String, let scope = run["scope"] as? String else { throw Failure(message: "A run has no id or scope.") }
             guard let preview = run["preview"] as? [String: Any], let sheet = preview["sheet"] as? String else {
@@ -84,10 +87,13 @@ struct WorksheetRExamplesDriver {
             result["headingsSuggested"] = .bool(prompt.headings.state == .on)
             result["headingsEnabled"] = .bool(prompt.headings.isEnabled)
             let options = run["options"] as? [String: Any] ?? [:]
-            if options["format"] as? String == "list" {
-                prompt.format.selectItem(at: 1)
-                prompt.format.sendAction(prompt.format.action, to: prompt.format.target)
+            // The case's form, by the name the shared examples give it (a name the prompt does not have stops the run).
+            guard let form = WorksheetRImportPrompt.Format(rawValue: options["format"] as? String ?? ""),
+                  let formIndex = WorksheetRImportPrompt.Format.allCases.firstIndex(of: form) else {
+                throw Failure(message: "\(id): a format the prompt does not offer")
             }
+            prompt.format.selectItem(at: formIndex)
+            prompt.format.sendAction(prompt.format.action, to: prompt.format.target)
             if let headings = options["headings"] as? Bool, prompt.headings.isEnabled, (prompt.headings.state == .on) != headings {
                 prompt.headings.performClick(nil)
             }
@@ -96,7 +102,8 @@ struct WorksheetRExamplesDriver {
             }
             let choice = prompt.selection
             result["choice"] = .object(["scope": .string(choice.scope.rawValue), "headings": .bool(choice.headings),
-                                        "rFriendlyNames": .bool(choice.rFriendlyNames), "asList": .bool(choice.asList)])
+                                        "rFriendlyNames": .bool(choice.rFriendlyNames), "asList": .bool(choice.asList),
+                                        "both": .bool(choice.both)])
             if let data = run["data"] as? [String: Any],
                let expected = choice.scope == .entire ? entire : choice.scope == .selected ? selected : nil {
                 // WorksheetRHost's checks before it writes the script: the sheet, range and counts the prompt showed, and
@@ -111,7 +118,7 @@ struct WorksheetRExamplesDriver {
                             || columns.map({ WorksheetRScript.holdsDataRows($0, dataRows: dataRows, asList: choice.asList) }) != true {
                     result["hostError"] = .string("The worksheet data could not be read.")
                 } else {
-                    do { result["script"] = .string(try WorksheetRScript.build(data, rFriendlyNames: choice.rFriendlyNames, asList: choice.asList)) }
+                    do { result["script"] = .string(try WorksheetRScript.build(data, rFriendlyNames: choice.rFriendlyNames, asList: choice.asList, both: choice.both)) }
                     catch let failure as ConversationRScript.Failure { result["scriptError"] = .string(failure.message) }
                 }
             }

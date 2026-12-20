@@ -54,7 +54,13 @@ jobs:
             .build/nuget
           key: ${{ runner.os }}-build-${{ hashFiles('FullEngine/*.csproj', 'FullEngine/Upstream/**/*.csproj') }}
       - name: Install JavaScript dependencies
-        run: for dir in Grid Report Learn; do (cd "$dir" && pnpm install --frozen-lockfile); done
+        # Windows 5.4.10 ships DOMPurify 3.5.2 and emf-converter 5.0.19, both published on 20 December 2026 and so inside
+        # pnpm's one-day minimum release age when Mac 1.2.5 was built. Their files were compared with 3.5.1 and 5.0.17
+        # first (emf-converter's code is unchanged). The exception names these two exact versions and no others, and
+        # has no effect once they are a day old; take it out with the next dependency change.
+        run: |
+          AGE="--config.minimumReleaseAgeExclude=dompurify@3.5.2 --config.minimumReleaseAgeExclude=emf-converter@5.0.19"
+          for dir in Grid Report Learn; do (cd "$dir" && pnpm install --frozen-lockfile $AGE); done
       - name: Install document test dependencies
         run: python3 -m pip install openpyxl xlrd nbformat==5.11.1
       - name: Published help and tutor imports

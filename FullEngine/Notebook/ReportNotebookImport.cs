@@ -688,5 +688,9 @@ internal static class ReportNotebookImport
     {
         if (value.ValueKind != JsonValueKind.Array) throw Error(context + " must be a JSON array");
     }
-    private static InvalidOperationException Error(string detail) => new("Cannot open this StatsDirect notebook: " + detail + ". Re-export it from StatsDirect or repair the affected notebook content.");
+    private const string Refusal = "Cannot open this StatsDirect notebook: ", Remedy = ". Re-export it from StatsDirect or repair the affected notebook content.";
+    private static InvalidOperationException Error(string detail) => new(Refusal + detail + Remedy);
+    /// <summary>What a notebook was refused for, or null when its refusal does not say.</summary>
+    internal static string Reason(InvalidOperationException refusal) =>
+        refusal.Message.StartsWith(Refusal, StringComparison.Ordinal) && refusal.Message.EndsWith(Remedy, StringComparison.Ordinal) ? refusal.Message[Refusal.Length..^Remedy.Length] : null;
 }

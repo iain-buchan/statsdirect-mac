@@ -10,9 +10,12 @@ import WebKit
         for _ in 0..<150 { if try await condition() { return }; try await Task.sleep(nanoseconds:100_000_000) }
         throw NSError(domain:"ToolbarChecks",code:2,userInfo:[NSLocalizedDescriptionKey:reason])
     }
+    /// The remembered "Import as" choice of the worksheet R import sheet: kept here, not in any preferences.
+    @MainActor static var rememberedImportFormat: String?
     @MainActor static func main() {
         let app=NSApplication.shared; app.setActivationPolicy(.regular)
         UserDefaults.standard.set(false,forKey:"automaticUpdateChecks")
+        WorksheetRImportPrompt.formatStore = (read: { rememberedImportFormat }, write: { rememberedImportFormat = $0 })
         let viewer=Viewer(); app.delegate=viewer
         DispatchQueue.main.asyncAfter(deadline:.now()+0.5) {
             Task { @MainActor in
@@ -580,7 +583,7 @@ import WebKit
                     || !option.visibleRect.insetBy(dx: -0.5, dy: -0.5).contains(bounds)
                     || bounds.width + 0.5 < option.intrinsicContentSize.width
             }
-            let state = showsListHint ? "with the List of vectors hint" : "on opening"
+            let state = showsListHint ? "with the hint under Import as" : "on opening"
             let names = clipped.map { $0.identifier?.rawValue ?? "Import as:" }.joined(separator: ", ")
             try check(clipped.isEmpty, clipped.isEmpty ? "\(name) shows every import option \(state)"
                       : "\(name) clips or hides import options \(state): \(names)")
@@ -605,8 +608,9 @@ import WebKit
                   "the R sheet is titled Open in StatsDirect R and names the sheet and worksheet_data")
         try check(none.state == .on && integrated.initialFirstResponder === none
                   && !headings.isEnabled && !friendly.isEnabled && !format.isEnabled && hint.isHidden
-                  && friendly.state == .off && format.titleOfSelectedItem == "Data frame (keep rows aligned)",
-                  "the native import sheet focuses No data and disables the data options by default")
+                  && friendly.state == .off && format.titleOfSelectedItem == "Both (data frame and list of vectors)"
+                  && format.itemTitles.count == 3,
+                  "the native import sheet focuses No data, offers both forms first and disables the data options by default")
         try check(entireCells.title == "Entire worksheet — A1:F100 (100 rows × 6 columns)"
                   && selectedCells.title == "Selected cells — A2:B4 (3 rows × 2 columns)"
                   && selectedCells.accessibilityIdentifier() == "worksheet-r-selected",
@@ -614,12 +618,16 @@ import WebKit
         selectedCells.performClick(nil)
         try check(headings.isEnabled && headings.state == .off && !friendly.isEnabled && format.isEnabled,
                   "a numeric first row stays in the imported data by default")
-        choose(format, 1)
+        try check(!hint.isHidden && hint.stringValue == "Also gives worksheet_columns, the list of vectors without missing values.",
+                  "Both shows its hint once data is chosen")
+        try checkPromptVisibility("Worksheet R", in: integrated, showsListHint: true)
+        choose(format, 2)
         try check(!hint.isHidden && hint.stringValue == "Missing values are removed separately from each vector.",
                   "List of vectors shows its hint")
         try checkPromptVisibility("Worksheet R", in: integrated, showsListHint: true)
-        choose(format, 0)
-        try check(hint.isHidden, "Data frame hides the list hint")
+        choose(format, 1)
+        try check(hint.isHidden, "Data frame hides the hint")
+        try check(rememberedImportFormat == nil, "the Import as choice is not remembered before data is copied")
         try button("open", in: integrated).performClick(nil)
         try await wait("Worksheet R did not open an integrated R session") { v.active?.kind == "r" && v.active?.rConsolePane != nil }
         let script=v.active!, console=script.rConsolePane!
@@ -697,7 +705,9 @@ import WebKit
         infer.performClick(nil)
         try check(convert.isEnabled && convert.state == .on, "ticking the first box again brings back the R-friendly tick")
         let (externalFormat, externalHint) = try formatControls(in: external)
-        choose(externalFormat, 1)
+        try check(rememberedImportFormat == "data frame" && externalFormat.titleOfSelectedItem == "Data frame (keep rows aligned)",
+                  "the next import sheet opens with the form chosen the last time data was copied")
+        choose(externalFormat, 2)
         try check(!externalHint.isHidden, "List of vectors shows its hint for R+ too")
         try checkPromptVisibility("Worksheet R+", in: external, showsListHint: true)
         try button("open", in: external).performClick(nil)

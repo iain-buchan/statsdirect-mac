@@ -3100,13 +3100,15 @@ final class WorksheetAIPlotLabel: NSTextField {
 
     private func copyReply(_ generation: String, _ messageID: String, _ shown: String) -> Bool {
         guard let chat = conversation, chat.generation == generation, shown.utf8.count <= 200_000,
-              let row = chat.messages.first(where: { $0["id"] == messageID && $0["role"] == "assistant" }) else { return false }
-        let blocks = ConversationRScript.readBlocks(row["text"] ?? "")
+              let place = chat.messages.firstIndex(where: { $0["id"] == messageID && $0["role"] == "assistant" }) else { return false }
+        let blocks = ConversationRScript.readBlocks(chat.messages[place]["text"] ?? "")
         let index = ConversationRScript.findBlock(blocks, position: -1, shown: shown, rOnly: false)
         // Copies nothing and says so, as the Script AI pane does (HOST-CONTRACT.md, Code blocks).
         guard index >= 0 else { showNotice(ConversationRScript.unmatchedNotice); return false }
+        // Code that reads worksheet values takes the fixed values it reads with it, before the code (Windows 5.4.10).
+        let copied = ConversationRScript.forClipboard(chat.messages, messageIndex: place, code: blocks[index].text)
         NSPasteboard.general.clearContents()
-        return NSPasteboard.general.setString(blocks[index].text, forType: .string)
+        return NSPasteboard.general.setString(copied, forType: .string)
     }
 }
 

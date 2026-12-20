@@ -1,7 +1,7 @@
 import Foundation
 import UniformTypeIdentifiers
 
-// StatsDirect R session files (<name>.sdrsession), format version 1, shared with Windows 5.5.0, which is the master of the
+// StatsDirect R session files (<name>.sdrsession), format version 1, shared with Windows 5.4.10, which is the master of the
 // format. A session holds the Script, the Console's entries and charts, R's variables and, for a script that reads a
 // worksheet data file, that file. The archive itself is read and written by the engine (FullEngine/RSessionFile.cs); this
 // file holds what the native host adds: the console entries as the file lists them, the session's own description, the

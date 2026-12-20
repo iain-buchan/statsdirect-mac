@@ -26,7 +26,8 @@ without skip.mac goes through the Mac's own code, each part as the app runs it:
    writes the script with WorksheetRScript.build.
 5. One Rscript run, in a UTF-8 locale, parses each whole script and evaluates it in the global environment as the
    integrated session does, then checks that it made worksheet_data alone, identical() to expect.r, and printed only its
-   str().
+   str(). With the format "both" (examples version 2, rule 5.6) it must also make worksheet_columns, identical() to
+   expect.columns, and print the str() of each, the data frame first.
 
 Prints one PASS or FAIL line per check and a summary, and exits non-zero on any failure.
 """
@@ -69,7 +70,9 @@ CASE_KEYS = {'name', 'rules', 'cells', 'select', 'options', 'expect', 'formatOnl
 SELECT_KEYS = {'entire', 'range', 'columns', 'rows', 'areas', 'all', 'none'}
 OPTION_KEYS = {'format', 'headings', 'friendly'}
 EXPECT_KEYS = {'entire', 'selected', 'entireEnabled', 'selectedEnabled', 'headingsEnabled', 'headingsSuggested', 'comments', 'r',
-               'refusedNaming', 'refusedMessage', 'labelsOnly'}
+               'columns', 'refusedNaming', 'refusedMessage', 'labelsOnly'}
+FORMATS = ('data frame', 'list', 'both')
+SHARED_VERSION = 2   # the version of the shared examples this harness reads: 2 added the format "both" and expect.columns
 
 def check_case(where, case):
     for field, keys, allowed in [('the case', set(case), CASE_KEYS), ('select', set(case['select']), SELECT_KEYS),
@@ -77,6 +80,11 @@ def check_case(where, case):
         if not keys <= allowed: raise SystemExit(f'{where}: {field} has fields this harness does not know: {sorted(keys - allowed)}')
     if len(case['select']) != 1 or case.get('dateSystem', 1900) not in (1900, 1904):
         raise SystemExit(f'{where}: a selection or date system this harness cannot make')
+    if case['options'].get('format') not in FORMATS:
+        raise SystemExit(f'{where}: a format this harness does not know: {case["options"].get("format")!r}')
+    # worksheet_columns is expected with both forms and only then.
+    if ('columns' in case['expect']) != (case['options']['format'] == 'both'):
+        raise SystemExit(f'{where}: expect.columns goes with the format "both" and no other')
     for ref, cell in case['cells'].items():
         check_cell(f'{where} {ref}', cell)
     if case.get('loaderMode', 'snapshot') not in ('snapshot', 'cells'):
@@ -98,6 +106,8 @@ def check_case(where, case):
 cases = []
 for path in EXAMPLES:
     examples = json.loads(path.read_text(encoding='utf-8'))
+    if tag(path) == 'shared' and examples.get('version') != SHARED_VERSION:
+        raise SystemExit(f'{path}: the shared examples are version {examples.get("version")}; this harness reads version {SHARED_VERSION}')
     for number, case in enumerate(examples['cases'], 1):
         check_case(f'{tag(path)} {number}', case)
         cases.append(dict(case, tag=f'{tag(path)} {number}', id=f'{tag(path)}-{number:02d}'))
@@ -298,7 +308,7 @@ exact <- function(x) one_line(deparse(x, control = c("keepNA", "keepInteger", "n
 # As StatsDirect's own R session runs a script (Native/RConsoleWorker.cpp, evaluate): the whole text is parsed at once, then
 # each expression is evaluated in the global environment and printed when visible.
 run_case <- function(id, script, expected) {
-  if (exists("worksheet_data", envir = globalenv(), inherits = FALSE)) rm("worksheet_data", envir = globalenv())
+  for (name in c("worksheet_data", "worksheet_columns")) if (exists(name, envir = globalenv(), inherits = FALSE)) rm(list = name, envir = globalenv())
   before <- ls(globalenv(), all.names = TRUE)
   problems <- character(0)
   printed <- tryCatch(withCallingHandlers(capture.output({
@@ -307,14 +317,20 @@ run_case <- function(id, script, expected) {
     }), warning = function(w) { problems <<- c(problems, paste("warning:", conditionMessage(w))); invokeRestart("muffleWarning") }),
     error = function(e) { problems <<- c(problems, paste("error:", conditionMessage(e))); character(0) })
   made <- setdiff(ls(globalenv(), all.names = TRUE), before)
-  want <- eval(parse(text = read_text(expected), keep.source = FALSE, encoding = "UTF-8")[[1L]], baseenv())
+  # The expected file is list(<expect.r>, <expect.columns or NULL>): worksheet_columns is made with both forms and only then.
+  wanted <- eval(parse(text = read_text(expected), keep.source = FALSE, encoding = "UTF-8")[[1L]], baseenv())
+  want <- wanted[[1L]]
+  both <- !is.null(wanted[[2L]])
+  objects <- if (both) c("worksheet_columns", "worksheet_data") else "worksheet_data"
   if (!length(problems)) {
-    if (!identical(made, "worksheet_data")) {
+    if (!identical(sort(made), objects)) {
       problems <- paste("the script made", if (length(made)) paste(made, collapse = ", ") else "no object")
     } else if (!identical(got <- get("worksheet_data", envir = globalenv()), want)) {
       problems <- paste("got", exact(got), "but expected", exact(want))
-    } else if (!identical(printed, capture.output(str(want)))) {
-      problems <- paste("R printed", one_line(printed), "instead of str(worksheet_data) alone")
+    } else if (both && !identical(columns <- get("worksheet_columns", envir = globalenv()), wanted[[2L]])) {
+      problems <- paste("worksheet_columns is", exact(columns), "but expected", exact(wanted[[2L]]))
+    } else if (!identical(printed, c(capture.output(str(want)), if (both) capture.output(str(wanted[[2L]]))))) {
+      problems <- paste("R printed", one_line(printed), "instead of", if (both) "str() of worksheet_data and then of worksheet_columns" else "str(worksheet_data) alone")
     }
   }
   cat("RESULT\t", id, "\t", if (length(problems)) one_line(problems) else "PASS", "\n", sep = "")
@@ -386,7 +402,7 @@ def main():
             # The prompt can make the choice the case describes, and asks the grid for the headings the data used.
             headings = run['headings'] and option is not None and option['rowCount'] > 1
             wanted = {'scope': run['scope'], 'headings': headings, 'asList': options['format'] == 'list',
-                      'rFriendlyNames': bool(options['friendly']) and headings}
+                      'both': options['format'] == 'both', 'rFriendlyNames': bool(options['friendly']) and headings}
             report(rid, label, "the prompt makes the case's choice", choice == wanted, f'it makes {choice}, not {wanted}')
             problem = run.get('error') or prompt.get('hostError') or prompt.get('scriptError')
             if 'refusedMessage' in expect:
@@ -404,8 +420,8 @@ def main():
                 report(rid, label, f'comment "{line}"', line in script.split('\n'))
             number = len(r_runs) + 1
             (folder / f'r-{number}.R').write_text(script, encoding='utf-8')
-            (folder / f'r-{number}.expected.R').write_text(expect['r'], encoding='utf-8')
-            r_runs[str(number)] = (rid, label)
+            (folder / f'r-{number}.expected.R').write_text(f'list({expect["r"]},\n{expect.get("columns", "NULL")})\n', encoding='utf-8')
+            r_runs[str(number)] = (rid, label, options['format'] == 'both')
             r_lines.append(f'run_case({r_string(str(number))}, {r_string(str(folder / f"r-{number}.R"))}, '
                            f'{r_string(str(folder / f"r-{number}.expected.R"))})')
         # 5: every object in R, in one run.
@@ -413,9 +429,10 @@ def main():
         r = subprocess.run([RSCRIPT, '--vanilla', str(folder / 'checks.R')], capture_output=True, text=True, encoding='utf-8',
                            env=dict(os.environ, LANG='en_US.UTF-8', LC_ALL='en_US.UTF-8'))
         results = dict(line.split('\t')[1:3] for line in r.stdout.splitlines() if line.startswith('RESULT\t'))
-        for number, (rid, label) in r_runs.items():
+        for number, (rid, label, both) in r_runs.items():
             outcome = results.get(number, f'R stopped before this case (status {r.returncode}): {r.stderr.strip()[-400:]}')
-            report(rid, label, 'R makes worksheet_data identical() to expect.r', outcome == 'PASS', outcome)
+            report(rid, label, 'R makes worksheet_data identical() to expect.r' + (', and worksheet_columns to expect.columns' if both else ''),
+                   outcome == 'PASS', outcome)
         for run in runs:
             for line in lines.get(run['id'], []): print(line)
         print(f'worksheet R examples: {len(todo)} cases ({len(cases) - len(todo)} skipped), {len(runs)} runs, '

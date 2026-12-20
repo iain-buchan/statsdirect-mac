@@ -275,6 +275,97 @@ enum ConversationRScript {
         }
         return parts.joined(separator:"\n\n")
     }
+    // MARK: Copy (as Windows 5.4.10 copies)
+
+    /// A snapshot's key as `dataset` writes it: a UUID on the Mac, 32 hexadecimal digits on Windows.
+    private static let snapshotKey = #"(?:[a-f0-9]{32}|[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})"#
+    /// R's comments, strings (raw ones too) and quoted names, as Windows' QuestionLines.RLiteralOrComment reads them.
+    private static let literalOrComment = try! NSRegularExpression(pattern:
+        #"#[^\r\n]*|\b[rR](?<quote>["'])(?<dashes>-*)(?:\((?s:.*?)\)|\[(?s:.*?)\]|\{(?s:.*?)\})\k<dashes>\k<quote>|(?<quoted>"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')|`(?:\\[\s\S]|[^`\\])*`|["'`][\s\S]*\z"#)
+    private static let quotedSnapshotKey = try! NSRegularExpression(pattern: #"\A(["'])"# + snapshotKey + #"\1\z"#)
+    /// The white space .NET's \s matches, which Windows' reading allows around the brackets.
+    private static let lookupSpace = #"[\f\n\r\t\u000B\u0085\p{Z}]*"#
+    private static let snapshotLookup = try! NSRegularExpression(pattern:
+        #"\.statsdirect_data(?:"# + lookupSpace + #"\[\["# + lookupSpace + #"(["'])("# + snapshotKey + #")\1"# + lookupSpace + #"\]"# + lookupSpace + #"\])?"#)
+    private static let snapshotOpening = "if (!exists(\".statsdirect_data\", inherits = FALSE)) .statsdirect_data <- list()\n"
+    private static let snapshotDefinition = try! NSRegularExpression(pattern:
+        #"(?:\A|(?<=\n))\.statsdirect_data\[\[(["'])("# + snapshotKey + #")\1\]\] <- "#)
+
+    /// Which worksheet snapshots the code names, as Windows' ReferencedDatasets reads it. Snapshots are narrowed only when
+    /// the code names them directly by quoted keys: positional indexing, or a lookup such as get(".statsdirect_data"), can
+    /// depend on the whole list, and then `usesData` is true with no key. A key in a comment is not a reference.
+    static func referencedDatasets(_ blocks: [String]) -> (usesData: Bool, ids: Set<String>) {
+        var ids = Set<String>()
+        for block in blocks where block.contains(".statsdirect_data") {
+            let code = NSMutableString(string: block)
+            let tokens = literalOrComment.matches(in: block, range: NSRange(location: 0, length: code.length))
+            // The last token first, so that the places still to be read do not move.
+            for token in tokens.reversed() {
+                let text = (block as NSString).substring(with: token.range)
+                let isKey = token.range(withName: "quoted").location != NSNotFound
+                    && quotedSnapshotKey.firstMatch(in: text, range: NSRange(location: 0, length: token.range.length)) != nil
+                if isKey { continue }
+                let kept = !text.hasPrefix("#") && text.contains(".statsdirect_data")
+                code.replaceCharacters(in: token.range, with: kept ? " .statsdirect_data " : " ")
+            }
+            for match in snapshotLookup.matches(in: code as String, range: NSRange(location: 0, length: code.length)) {
+                let key = match.range(at: 2)
+                guard key.location != NSNotFound else { return (true, []) }
+                ids.insert(code.substring(with: key))
+            }
+        }
+        return (!ids.isEmpty, ids)
+    }
+
+    /// A reply's worksheet snapshots, one piece of R code for each as `dataset` writes them, each with the key it defines.
+    static func snapshots(_ rData: String) -> [(id: String?, code: String)] {
+        let text = rData as NSString, openingLength = (snapshotOpening as NSString).length
+        var pieces: [(id: String?, code: String)] = [], start = 0
+        func find(_ needle: String, from: Int) -> Int {
+            text.range(of: needle, options: .literal, range: NSRange(location: from, length: text.length - from)).location
+        }
+        while start < text.length {
+            let opening = find(snapshotOpening, from: start)
+            let next = opening == NSNotFound ? NSNotFound : find(snapshotOpening, from: opening + openingLength)
+            var end = next == NSNotFound ? text.length : next
+            if next != NSNotFound {
+                // The comment about the rows read, when there is one, is the line before the next snapshot and belongs to it.
+                let before = text.range(of: "\n", options: [.backwards, .literal], range: NSRange(location: 0, length: max(next - 2, 0) + 1)).location
+                let line = before == NSNotFound ? 0 : before + 1
+                if line > start, text.substring(with: NSRange(location: line, length: next - line)).hasPrefix("# Check the rows. ") { end = line }
+            }
+            let code = text.substring(with: NSRange(location: start, length: end - start))
+            if !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let key = snapshotDefinition.firstMatch(in: code, range: NSRange(location: 0, length: end - start))
+                pieces.append((key.map { (code as NSString).substring(with: $0.range(at: 2)) }, code))
+            }
+            start = end
+        }
+        return pieces
+    }
+
+    /// The code as a Copy button puts it on the clipboard. Code that reads worksheet values through .statsdirect_data has
+    /// the fixed values read in this conversation before it, so that it runs wherever it is pasted: the snapshots it names
+    /// by their quoted keys, or every one when it reads the list another way. Other code is copied as it is.
+    static func forClipboard(_ messages: [[String:String]], messageIndex: Int, code: String) -> String {
+        let (usesData, ids) = referencedDatasets([code])
+        guard usesData, messages.indices.contains(messageIndex) else { return code }
+        var data = "", copied = Set<String>()
+        for i in replayStart(messages, at: messageIndex)...messageIndex {
+            for (id, snapshot) in snapshots(messages[i]["rData"] ?? "") {
+                // A piece that does not show which snapshot it defines is kept: leaving it out could leave the code without its data.
+                if let id {
+                    guard ids.isEmpty || ids.contains(id) else { continue }
+                    guard copied.insert(id).inserted else { continue }
+                }
+                var piece = Substring(snapshot)
+                while piece.last == "\n" { piece.removeLast() }
+                data += piece + "\n"
+            }
+        }
+        return data.isEmpty ? code : "# Worksheet values read for this code (fixed snapshot)\n" + data + "\n" + code
+    }
+
     /// Text as an R string literal (worksheet R rules, 3.10). R strings cannot hold NUL, so it is refused, scalar by scalar.
     /// Control characters, and the bidi controls U+202A to U+202E and U+2066 to U+2069, which R refuses raw in a string
     /// ("bidi formatting not allowed"), are written as \u escapes; R reads every escape back as the same character.

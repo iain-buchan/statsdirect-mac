@@ -144,6 +144,27 @@ struct WorksheetRDriver {
               identical(x$D, as.Date(c("2026-11-21", "1970-01-01", "1900-01-01")))
             """#)
 
+        // Both forms (rule 5.6): the data frame as it is alone, then the list made from it in R, each with its str(). The
+        // objects themselves are checked in R by the shared examples (Tests/test_worksheet_r_examples.py).
+        let bothForms = try WorksheetRScript.build(types, both: true)
+        let bothLines = bothForms.components(separatedBy: "\n")
+        let bothComments = ["# worksheet_data is a data frame: its rows stay aligned (paired data, regression).",
+                            "# worksheet_columns is a list of the same columns as vectors, each without its missing values (independent samples)."]
+        let bothEnding = ["utils::str(worksheet_data)",
+                          "worksheet_columns <- lapply(worksheet_data, function(column) if (anyNA(column)) column[!is.na(column)] else column)",
+                          "utils::str(worksheet_columns)", ""]
+        try check(Array(bothLines.suffix(4)) == bothEnding && bothComments.allSatisfy(bothLines.contains)
+                  && bothLines.firstIndex(of: bothComments[0]).map({ bothLines[$0 + 1] == bothComments[1] && bothLines[$0 + 2] == "worksheet_data <- structure(list(" }) == true,
+                  "both forms say what each object is for, and make worksheet_columns from the data frame after its str()")
+        let alone = try WorksheetRScript.build(types)
+        let added = Set(bothComments + bothEnding.dropFirst().dropLast())
+        try check(bothLines.filter { !added.contains($0) } == alone.components(separatedBy: "\n"),
+                  "both forms write the data frame as the data frame alone is written")
+        try check(!alone.contains("worksheet_columns") && !(try WorksheetRScript.build(list(types), asList: true)).contains("worksheet_columns"),
+                  "a script that copies one form does not define worksheet_columns")
+        do { _ = try WorksheetRScript.build(types, asList: true, both: true); try check(false, "a list and both forms cannot be asked for together") }
+        catch let failure as ConversationRScript.Failure { try check(failure.message.contains("could not be read"), "a list and both forms cannot be asked for together") }
+
         // A list's columns hold only their non-missing values, at most one for each row, however many rows the area has:
         // two values in three whole columns of the sheet, as the grid sends them, written as they come.
         let sparse = grid([("A", "double", ["1"]), ("B", "logical", []), ("C", "double", ["0x1.8000000000000p+0"])], rowCount: 1_048_576,

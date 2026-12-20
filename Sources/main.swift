@@ -497,7 +497,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if [#selector(saveActiveExcel), #selector(exportActiveLegacyExcel), #selector(exportActiveCSV), #selector(saveActiveRDS), #selector(saveActiveRData)].contains(menuItem.action) { return active?.kind == "grid" && active?.gridUnavailable == false }
         if menuItem.action == #selector(printPage) { if helpPane.isFocused { return true }; return active != nil && active?.kind != "operation" }
         if [#selector(saveRSession), #selector(saveRSessionAs)].contains(menuItem.action) { return active?.rConsolePane != nil && active?.fileBusy == false && window.attachedSheet == nil }
-        // A console that shows a session file: Save saves the session (Windows 5.5.0).
+        // A console that shows a session file: Save saves the session (Windows 5.4.10).
         if menuItem.action == #selector(saveDocument), active?.rConsolePane?.sessionFileURL != nil {
             menuItem.title = "Save"
             return active?.fileBusy == false
@@ -801,7 +801,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         } else if let pane = doc.rConsolePane, pane.savingSession {
             status.stringValue = "Please wait for the R session to be saved."
         } else if let pane = doc.rConsolePane, pane.hasOwnWork {
-            // Asked only for work of the user's own; a console that only ran the script StatsDirect made closes without a question (Windows 5.5.0).
+            // Asked only for work of the user's own; a console that only ran the script StatsDirect made closes without a question (Windows 5.4.10).
             askToSaveRSession(pane) { proceed in if proceed, self.documents.contains(where: { $0 === doc }) { self.remove(doc) } }
         } else if let pane = doc.rConsolePane, pane.asksAtQuit {
             // Unsaved edits of a script that is not a session (an R file, or a script R has not run) are asked about as they
@@ -922,7 +922,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     @objc func saveDocument() {
         if let svg = NSApp.keyWindow?.windowController as? RConsoleSVGWindow { svg.saveSVG(); return }
         if let pdf = NSApp.keyWindow?.windowController as? RConsolePDFWindow { pdf.savePDF(); return }
-        // A console that shows a session file saves the session; one that shows an R file, or none, saves its script (Windows 5.5.0).
+        // A console that shows a session file saves the session; one that shows an R file, or none, saves its script (Windows 5.4.10).
         if let pane = active?.rConsolePane { if pane.sessionFileURL != nil { pane.saveSession(as: false) } else { pane.saveScript() }; return }
         if let pane = active?.rPane { pane.saveScript(); return }
         guard let doc = active else { return }

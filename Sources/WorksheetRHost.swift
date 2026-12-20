@@ -43,7 +43,8 @@ extension Viewer {
         let changed = ConversationRScript.Failure(message: "The worksheet changed. Open the R import prompt again.")
         guard doc.gridVersion == version else { showWorksheetRError(changed, document: doc); return }
         // The format goes too: a list of vectors holds only its non-missing values, which the grid reads from the cells
-        // that may hold one, so that a list is never refused for its area.
+        // that may hold one, so that a list is never refused for its area. Both forms take the data frame's columns, and
+        // R makes the list from them (rule 5.6).
         doc.web.callAsyncJavaScript("return window.statsDirectGrid.worksheetRImport(scope, {headings: headings, list: list})",
                                     arguments: ["scope": choice.scope.rawValue, "headings": choice.headings, "list": choice.asList],
                                     in: nil, in: .page) { [weak self, weak doc] result in
@@ -60,7 +61,8 @@ extension Viewer {
                 let dataRows = expected.rowCount - (choice.headings ? 1 : 0)
                 guard let columns = data["columns"] as? [[String: Any]], columns.count == expected.columnCount,
                       WorksheetRScript.holdsDataRows(columns, dataRows: dataRows, asList: choice.asList) else { throw unreadable }
-                let source = try WorksheetRScript.build(data, rFriendlyNames: choice.rFriendlyNames, asList: choice.asList)
+                let source = try WorksheetRScript.build(data, rFriendlyNames: choice.rFriendlyNames, asList: choice.asList,
+                                                        both: choice.both)
                 self.openWorksheetRSession(source, title: sheet, document: doc, external: external)
             } catch {
                 self.showWorksheetRError(error, document: doc)

@@ -45,7 +45,7 @@ extension RConsoleIntegrationTests {
         try await snapshot(doc)["transcript"] as? [[String: Any]] ?? []
     }
 
-    /// R sessions (.sdrsession, shared with Windows 5.5.0): what the host adds to the file, then a real console saved,
+    /// R sessions (.sdrsession, shared with Windows 5.4.10): what the host adds to the file, then a real console saved,
     /// closed, opened again with its variables, opened from elsewhere with the question about variables, and a script
     /// that reads a worksheet data file as Windows writes it.
     @MainActor static func consoleSessionChecks(_ viewer: Viewer) async throws -> [URL] {
@@ -273,7 +273,7 @@ extension RConsoleIntegrationTests {
         let reader = "worksheet_data <- utils::read.csv(file(\"script.worksheet-data.csv\", encoding = \"native.enc\"))\n"
         let windowsScript: String = "# StatsDirect worksheet data: script.worksheet-data.csv\n" + reader + "cat('DATA_ROWS', nrow(worksheet_data), '\\n')\n"
         var described: [String: Any] = ["format": "statsdirect-r-session", "version": 1, "savedUtc": "2026-12-20T12:00:00Z", "title": "From Windows"]
-        described["app"] = ["platform": "windows", "version": "5.5.0"]
+        described["app"] = ["platform": "windows", "version": "5.4.10"]
         described["r"] = ["version": "0.0.1", "packages": ["NoSuchPackageHere", "stats4", "stats", "base"]]
         described["script"] = "script.R"; described["console"] = "console.json"; described["workspace"] = NSNull(); described["data"] = "script.worksheet-data.csv"
         let description = String(decoding: try JSONSerialization.data(withJSONObject: described), as: UTF8.self)

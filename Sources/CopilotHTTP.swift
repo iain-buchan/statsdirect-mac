@@ -75,24 +75,56 @@ struct CopilotRequest {
         request.httpBody = body
         return request
     }
+    /// Whether a 403's body is Work IQ's exhausted quota, by Windows' rule: at most 1,024 bytes, an object at the root, and
+    /// exactly one "error" field whose value is the string QuotaExhausted. Every other field is ignored. A repeated "error"
+    /// field is not trusted, whatever its values.
+    static func quotaExhausted(_ body: Data) -> Bool {
+        guard body.count <= 1024, let root = try? JSONSerialization.jsonObject(with:body) as? [String:Any],
+              let code = root["error"] as? String, code == "QuotaExhausted" else { return false }
+        return rootFields(body)?.filter { $0 == "error" }.count == 1
+    }
+    /// The names of the root object's fields as written, repeats included. JSONSerialization keeps one of a repeated name
+    /// and does not say so. Nil when the text nests more than eight levels, as Windows' reader refuses it.
+    private static func rootFields(_ body: Data) -> [String]? {
+        let bytes = [UInt8](body)
+        var names = [String](), depth = 0, quoted = false, escaped = false, wantsName = false, start = 0
+        for (i,byte) in bytes.enumerated() {
+            if quoted {
+                if escaped { escaped = false }
+                else if byte == 0x5C { escaped = true }
+                else if byte == 0x22 {
+                    quoted = false
+                    guard depth == 1, wantsName else { continue }
+                    wantsName = false
+                    guard let name = try? JSONSerialization.jsonObject(with:Data(bytes[start...i]),options:.fragmentsAllowed) as? String
+                    else { return nil }
+                    names.append(name)
+                }
+                continue
+            }
+            switch byte {
+            case 0x22: quoted = true; start = i
+            case 0x7B, 0x5B:
+                depth += 1
+                if depth > 8 { return nil }
+                if depth == 1 { wantsName = byte == 0x7B }
+            case 0x7D, 0x5D: depth -= 1
+            case 0x2C: if depth == 1 { wantsName = true }
+            default: break
+            }
+        }
+        return names
+    }
     static func result(_ response: (Int,Data), creating: Bool) throws -> [String:Any] {
         switch response.0 {
         case 200: break
         case 201 where creating: break
         case 401: throw CopilotFailure.expired
         case 403:
-            // Access denied and exhausted capacity can both be 403. Never display the
-            // server's text or mistake a word in its free-form message for a code.
-            if response.1.count <= 1_048_576,
-               let body = try? JSONSerialization.jsonObject(with:response.1) as? [String:Any],
-               var detail = body["error"] as? [String:Any] {
-                for _ in 0..<8 {
-                    if (detail["code"] as? String)?.lowercased() == "quotaexhausted" { throw CopilotFailure.quota }
-                    guard let next = (detail["innerError"] ?? detail["innererror"]) as? [String:Any] else { break }
-                    detail = next
-                }
-            }
-            throw CopilotFailure.denied
+            // A 403 has several causes. Only Work IQ's exact code names an exhausted quota (Windows CopilotClient.Chat.cs,
+            // QuotaExhaustedAsync). The reply recorded on 21 December 2026 is {"error":"QuotaExhausted","message":"..."}.
+            // Only the code is read: the server's text is never shown or kept, and a word in it is never taken for a code.
+            throw quotaExhausted(response.1) ? CopilotFailure.quota : CopilotFailure.denied
         case 404: throw CopilotFailure.denied
         case 413: throw CopilotFailure.size
         case 429: throw CopilotFailure.busy

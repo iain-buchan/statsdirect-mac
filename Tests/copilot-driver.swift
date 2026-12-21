@@ -358,10 +358,21 @@ extension CopilotRegistration {
             do { _ = try await ask(); throw CopilotFailure.invalidReply }
             catch let e as CopilotFailure { try check(e == reason && !e.localizedDescription.contains("PRIVATE_BODY"),"safe HTTP \(status) error, no fallback") }
         }
+        // Windows' rule (CopilotClient.Chat.cs): exactly one "error" field whose value is the string QuotaExhausted, in a
+        // body of at most 1,024 bytes. The first line is the reply Microsoft sent on 21 December 2026.
         let codes: [(String,CopilotFailure)] = [
-            (#"{"error":{"code":"QuotaExhausted","message":"PRIVATE_BODY"}}"#, .quota),
-            (#"{"error":{"code":"Forbidden","innerError":{"code":"QuotaExhausted"}}}"#, .quota),
-            (#"{"error":{"code":"Forbidden","message":"QuotaExhausted PRIVATE_BODY"}}"#, .denied),
+            (#"{"error":"QuotaExhausted","message":"PRIVATE_BODY"}"#, .quota),
+            (#"{"message":"PRIVATE_BODY","error":"QuotaExhausted","extra":{"error":"Other"}}"#, .quota),
+            (#"{"\u0065rror":"QuotaExhausted"}"#, .quota),
+            (#"{"error":"QuotaExhausted","error":"QuotaExhausted"}"#, .denied),
+            (#"{"error":"Other","error":"QuotaExhausted"}"#, .denied),
+            (#"{"error":"quotaexhausted"}"#, .denied),
+            (#"{"Error":"QuotaExhausted"}"#, .denied),
+            (#"{"error":{"code":"QuotaExhausted","message":"PRIVATE_BODY"}}"#, .denied),
+            (#"{"error":{"code":"Forbidden","innerError":{"code":"QuotaExhausted"}}}"#, .denied),
+            (#"{"error":"Forbidden","message":"QuotaExhausted PRIVATE_BODY"}"#, .denied),
+            (#"[{"error":"QuotaExhausted"}]"#, .denied),
+            (#"{"error":"QuotaExhausted","message":""# + String(repeating:"x",count:1000) + #""}"#, .denied),
             ("QuotaExhausted PRIVATE_BODY", .denied)
         ]
         for creating in [true,false] {
@@ -373,8 +384,9 @@ extension CopilotRegistration {
                 do { _ = try await ask(); throw CopilotFailure.invalidReply }
                 catch let e as CopilotFailure {
                     try check(e == reason && !e.localizedDescription.contains("PRIVATE_BODY") &&
-                              e.localizedDescription.contains("usage limit") == (reason == .quota),
-                              "only a structured Work IQ quota code gives the usage limit message at \(creating ? "creation" : "chat")")
+                              e.localizedDescription.contains("Work IQ quota is exhausted") == (reason == .quota) &&
+                              e.localizedDescription.contains("spending limit"),
+                              "only Work IQ's exact quota code gives the exhausted quota message at \(creating ? "creation" : "chat")")
                     try check(mock.requests.count == initial + (creating ? 1 : 2) && sent == before + (creating ? 0 : 1) &&
                               relaunched.recipient == expected && prior != nil && store.items[config.key] == prior,
                               "no automatic retry, receipt only after dispatch and Microsoft account retained")

@@ -13,15 +13,17 @@ struct AIProvider: Equatable, Hashable {
     var company: String = ""
     static let chatGPT = AIProvider(id: "chatgpt", name: "ChatGPT", company: "OpenAI")
     static let claude = AIProvider(id:"claude",name:"Claude",company:"Anthropic")
+    static let gemini = AIProvider(id: "gemini", name: "Google Gemini", company: "Google")
     static let copilot = AIProvider(id: "microsoftcopilot", name: "Microsoft Copilot", company: "Microsoft")
     /// The provider as AI Options lists it: "ChatGPT, from OpenAI".
     var optionTitle: String {
+        if self == .gemini { return name }
         if self == .copilot { return "Microsoft Copilot (work or school)" }
         if self == .claude { return "Claude (API key)" }
         return company.isEmpty ? name : name + ", from " + company
     }
     /// The providers the chooser offers, in order.
-    static let available: [AIProvider] = [.chatGPT, .copilot, .claude]
+    static let available: [AIProvider] = [.chatGPT, .copilot, .claude, .gemini]
     static func named(_ id: String?) -> AIProvider? { available.first { $0.id == id } }
 }
 
@@ -67,6 +69,7 @@ enum AIConnectionText {
     static func finishSignIn(_ provider: AIProvider) -> String { "Finish \(provider.name) sign-in…" }
     static let retry = "Retry"
     static let disabled = "AI restricted by policy"
+    static let geminiPrivacy = "Use only public or synthetic data. Do not send confidential information to Google Antigravity."
     static let copilotContext = "Copilot may also use Microsoft 365 content you can access."
     static let snapshotWorkbooks = "Sharing includes workbook names. With one workbook, Send includes the selected range, sheet name and row 1 headings. Select one visible rectangle of 2 to 4,000 cells in up to 32 columns."
     static func snapshotDocuments(_ provider: AIProvider) -> String {
@@ -74,7 +77,9 @@ enum AIConnectionText {
     }
     /// What a provider without StatsDirect's tools is sent, said wherever sharing is confirmed. Empty for ChatGPT.
     static func snapshotSharing(_ provider: AIProvider) -> String {
-        provider == .chatGPT ? "" : " " + snapshotWorkbooks + (provider == .copilot ? " " + copilotContext : "")
+        if provider == .chatGPT { return "" }
+        let extra = provider == .copilot ? " " + copilotContext : provider == .gemini ? " " + geminiPrivacy : ""
+        return " " + snapshotWorkbooks + extra
     }
     static let disabledHelp = "Online AI is disabled by your organisation. Local analysis, R, lessons and help remain available."
 
@@ -112,6 +117,14 @@ enum AIConnectionText {
     /// What the connection control says on hover, keyboard focus and to VoiceOver.
     static func controlHelp(_ snapshot: AIConnectionSnapshot) -> String {
         let name = snapshot.provider.name
+        if snapshot.provider == .gemini {
+            switch snapshot.state {
+            case .setup: return "Install the Antigravity CLI, then choose Retry in AI Options. Your draft is kept."
+            case .signedOut: return "Choose Continue with Google in AI Options. Your draft is kept."
+            case .offline: return "StatsDirect could not connect to Google Gemini. Check Antigravity and choose Retry."
+            default: break
+            }
+        }
         if snapshot.provider == .claude {
             switch snapshot.state {
             case .signedOut, .setup: return "Set up your Claude API key in AI Options. Your draft is kept."

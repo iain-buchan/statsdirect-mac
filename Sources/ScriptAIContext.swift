@@ -64,6 +64,12 @@ struct WorksheetAIRead: Codable, Equatable {
     /// Supplied only by the source note of this question's approved foreground report.
     var reportRange: AIQuestionNotes.RecordedRange?
     private var selectionFingerprint: String?
+    /// For numeric summaries on this Mac. Treat a text cell holding, for
+    /// example, the category “001” as text even when Double would parse it.
+    private(set) var selectionIncludesText = false
+    /// The grid omits trailing all-blank rows from the bounded read. Local
+    /// summaries still count these missing positions within the selection.
+    private(set) var selectionLastRow: Int?
     private enum RowRequest: Equatable {
         case automatic, selection, all, count(Int)
 
@@ -495,6 +501,10 @@ struct WorksheetAIRead: Codable, Equatable {
             let subset = Self.subsetDescription(result)
             let code = (subset.map { "# " + $0 + "\n" } ?? "") + (try ConversationRScript.dataset(result))
             result["rCode"]=code
+            // Whole-column selection is bounded by every sheet column's extent.
+            // Only a user-selected row range explicitly includes trailing blanks.
+            selectionLastRow = evaluated["selectedRows"] as? Bool == true ? options["lastRow"] as? Int : nil
+            selectionIncludesText = (result["columns"] as? [[String: Any]])?.contains { $0["rText"] as? Bool == true } ?? true
             ConversationRScript.removeLocalFields(&result)
             // Held until ChatGPTTutor reports the result sent (as Windows does, pull request 44): a result it refuses as
             // larger than 200,000 bytes, or holds back because Stop came first, adds neither R data nor a receipt line.

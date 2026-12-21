@@ -127,6 +127,8 @@ struct WorksheetAIClarification: Equatable {
         let id: String
         let revision: Int
         let questionID: String?
+        /// A grant independent of workbook sharing lasts for exactly this question and recipient.
+        var latestRecipient: String? = nil
     }
     /// A permission card is for an exact report revision and, except for an interpretation offer, an existing question.
     var reportRead: ReportRead? = nil
@@ -140,6 +142,17 @@ struct WorksheetAIClarification: Equatable {
             .init(id: "yes", label: "Yes", answer: "Yes, read the report."),
             .init(id: "no", label: "No", answer: "No, do not read the report.")
         ], reportRead: .init(id: report.id, revision: revision, questionID: questionID))
+    }
+
+    @MainActor static func latestPermission(for report: Document, revision: Int, questionID: String?,
+                                            provider: AIProvider, recipient: String) -> WorksheetAIClarification {
+        let action = questionID == nil ? " for interpretation" : " for this question"
+        let caution = provider == .gemini ? " " + AIConnectionText.geminiPrivacy : ""
+        return .init(dimension: "report",
+                     question: "May I share just the latest analysis result in “\(report.title)” with \(provider.name)\(action)? The workbook and earlier chat stay on this Mac." + caution,
+                     options: [.init(id: "yes", label: "Yes", answer: questionID == nil ? "Interpret the latest result." : "Yes, share the latest result once."),
+                               .init(id: "no", label: "No", answer: "No, do not share the result.")],
+                     reportRead: .init(id:report.id, revision:revision, questionID:questionID, latestRecipient:recipient))
     }
 
     /// A typed answer to the scale question that means Interval or ratio (Windows MatchTypedAnswer): the option's label or
@@ -573,7 +586,8 @@ final class WorksheetAIPlotLabel: NSTextField {
         /// as on Windows): its analysis gives later questions from the worksheet's own tab their program lines
         /// (AIQuestionNotes) while it stays open and allowed.
         var reportForNotes: String?
-        func forgetReports() { reportsAllowed.removeAll(); reportForNotes = nil }
+        var conversationKey = UUID()
+        func forgetReports() { reportsAllowed.removeAll(); reportForNotes = nil; conversationKey = UUID() }
         var sendCurrentQuestionOnly = false
         var hasSharedWorkbook = false
         var clarificationAnswers = WorksheetAIClarification.Answers()
@@ -1064,6 +1078,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     private func select(_ id: String) {
         guard workbookID != id else { updateControls(); return }
         conversation?.draft = input.string
+        conversation?.conversationKey = UUID()
         workbookID = id
         guidanceToken = UUID().uuidString
         guidanceFingerprint = nil
@@ -1161,6 +1176,7 @@ final class WorksheetAIPlotLabel: NSTextField {
 
     func worksheetStateChanged(_ doc: Document) {
         reviewExampleSharing()
+        conversations[doc.id]?.conversationKey = UUID()
         guard visible, doc.id == workbookID else { return }
         // A card belongs to the selection and contents it was drawn for: a late click on its previous buttons is
         // refused, and the card is drawn again with a new token (an interval card once it has been read again, unless
@@ -1504,6 +1520,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     @objc private func sharingChanged() {
         guard let chat = conversation, !isBusy else { return }
         let focused = (viewer.window.firstResponder as? NSView)?.isDescendant(of: sharingPanel) == true
+        chat.conversationKey = UUID()
         let previousScope = chat.scope
         let wasSharing = chat.share
         // The user's own choice replaces automatic approval.
@@ -1520,7 +1537,8 @@ final class WorksheetAIPlotLabel: NSTextField {
         // the card the conversation would still ask for an answer that could no longer be given. The question about reading
         // a report goes: it is asked only of a workbook whose sharing is confirmed, and its text is on the card, not in the
         // conversation.
-        if chat.scope != previousScope, let waiting = clarification, waiting.workbookID == workbookID, waiting.card.reportID != nil {
+        if let waiting = clarification, waiting.workbookID == workbookID, let read = waiting.card.reportRead,
+           chat.scope != previousScope || read.latestRecipient != nil {
             clarification = nil
             showNotice("")
             render()
@@ -1663,7 +1681,24 @@ final class WorksheetAIPlotLabel: NSTextField {
                 return
             }
         }
+        if supportsLatestResult, WorksheetEconomy.asksForGuide(question),
+           let chat = conversation, chat.showsMethodChoices, clarification == nil, distribution == nil, offer == nil,
+           let workbook, hasData(workbook), !isBusy, !TutorPolicy.disabled, chat.scope != .questionOnly {
+            input.string = ""
+            chat.draft = ""
+            askForGuidance()
+            return
+        }
         submit(question, typed: true)
+    }
+
+    private var supportsLatestResult: Bool {
+        let provider = viewer.aiService.provider
+        return provider == .copilot || provider == .gemini
+    }
+
+    private func mayOfferLatestResult(_ chat: Conversation) -> Bool {
+        supportsLatestResult && !chat.share && !chat.sendCurrentQuestionOnly && viewer.aiService.recipient != nil
     }
 
     /// What a clicked answer is told in the conversation when the assistant must take it further and no account is
@@ -1735,16 +1770,26 @@ final class WorksheetAIPlotLabel: NSTextField {
     private func submit(_ question: String, typed: Bool, helpTopic: MethodHelpTopic? = nil,
                         answers: WorksheetAIClarification.Answers? = nil,
                         resuming: (questionID: String, acknowledgement: String)? = nil,
+                        latestGrant: WorksheetAIClarification.ReportRead? = nil,
                         explainInConversation: Bool = false, notTwoColumns: Bool = false) -> Bool {
         guard let (workbook, chat) = submissionContext(question, typed: typed, explainInConversation: explainInConversation) else { return false }
         let scope = chat.scope
         let shared = scope == .workbook
         let currentQuestionOnly = scope == .questionOnly
+        let recipient = viewer.aiService.recipient
+        let provider = viewer.aiService.provider
+        let intent: WorksheetEconomy.Intent = provider == .copilot ? WorksheetEconomy.intent(question) : .other
+        let singleResult = latestGrant != nil
+        if let latestGrant {
+            guard mayOfferLatestResult(chat), latestGrant.latestRecipient == recipient, let report = viewer.active,
+                  report.reportEntries != nil, latestGrant.id == report.id, latestGrant.revision == report.reportRevision else { return false }
+        }
         let visibleID = UUID().uuidString
         var visibleRow = ["id": visibleID, "role": "user", "text": resuming?.acknowledgement ?? question,
                           "context": shared ? "Shared for this question: " + workbook.title
                               : currentQuestionOnly ? "Question only" : "Chat only · No workbook shared"]
         let usesSnapshots = !viewer.aiService.isChatGPT
+        if singleResult { visibleRow["context"] = "Latest result only · No workbook shared" }
         if resuming != nil { visibleRow["permissionAcknowledgment"] = "true" }
         else if usesSnapshots {
             // The report card is local. Do not put its question into the next
@@ -1753,8 +1798,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         }
         let questionID = resuming?.questionID ?? visibleID
         // Only the part of the conversation that went to this account travels with the question.
-        var history = chat.binding.shareable(chat.messages).filter { $0["permissionAcknowledgment"] != "true" }
-        let recipient = viewer.aiService.recipient
+        var history = chat.binding.shareable(chat.messages).filter { $0["permissionAcknowledgment"] != "true" && $0["localOnly"] != "true" }
         let messages: [[String: String]]
         if let resuming {
             guard let index = history.firstIndex(where: {
@@ -1788,7 +1832,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         chat.awaitsMethodDetail = false
         // The description that answers StatsDirect's own question. The question stays open until a reply to it arrives.
         let describesStudy = typed && chat.awaitsStudyDescription && confirmedAnswers?.needsDescription(for: "goal") == true
-        if shared { chat.hasSharedWorkbook = true }
+        if shared && !usesSnapshots { chat.hasSharedWorkbook = true }
         requestID = token
         stopRequested = false
         partial = ""
@@ -1798,12 +1842,15 @@ final class WorksheetAIPlotLabel: NSTextField {
         // sharing of the unchanged example workbook. The first call for a report the user has not allowed reads nothing:
         // the turn is ended here and StatsDirect asks its own question (Windows ScriptAIPane.cs ReadWorksheetReportAsync).
         let fromReport = viewer.active?.reportEntries != nil
-        let wantsReport = !usesSnapshots || resuming != nil || ApprovedAIContext.asksAboutReport(question)
-        let reportInFront = shared && fromReport && wantsReport ? viewer.active : nil
+        let wantsReport = !usesSnapshots || resuming != nil || singleResult || ApprovedAIContext.asksAboutReport(question)
+            || (supportsLatestResult && WorksheetEconomy.asksForInterpretation(question))
+        let reportInFront = (shared || mayOfferLatestResult(chat)) && fromReport && wantsReport ? viewer.active : nil
+        let reportRevision = reportInFront?.reportRevision
+        let continuationKey = chat.conversationKey
         let staged = RequestState()
         let context = ScriptAIContext(viewer: viewer, script: nil, workbook: shared ? workbook : nil,
                                       usesSessionConsent: false, worksheetAssist: true, automaticExample: shared && chat.exampleShared,
-                                      worksheetReport: reportInFront, worksheetReportAllowed: { [weak self, weak chat] report in
+                                      worksheetReport: singleResult ? nil : reportInFront, worksheetReportAllowed: { [weak self, weak chat] report in
             if chat?.reportsAllowed.contains(report.id) == true { return true }
             staged.reportToAsk = (report, report.reportRevision)
             Task { @MainActor [weak self] in
@@ -1812,7 +1859,13 @@ final class WorksheetAIPlotLabel: NSTextField {
             }
             return false
         }) { [weak self, weak chat] in
-            guard self?.acceptsRequest(token) == true, let chat else { return false }
+            guard let self, self.acceptsRequest(token), let chat else { return false }
+            if let grant = latestGrant {
+                guard let reportInFront, self.viewer.active === reportInFront,
+                      reportInFront.reportRevision == grant.revision, reportInFront.id == grant.id,
+                      self.viewer.documents.contains(where: { $0 === reportInFront }),
+                      self.mayOfferLatestResult(chat), grant.latestRecipient == self.viewer.aiService.recipient else { return false }
+            }
             return !shared || (chat.share && chat.confirmed)
         }
         // The distribution cards are offered in both modes, as on Windows: they are completed on this Mac and send
@@ -1823,7 +1876,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         let offersClarification = !currentQuestionOnly && offersCard
         let tools = (shared ? context.tools : []) + (offersCard ? [WorksheetAIDistribution.definition] : [])
             + (offersClarification ? [WorksheetAIClarification.definition] : [])
-        let answersReference = confirmedAnswers?.reference ?? "", guideReference = methodReference(helpTopic: helpTopic)
+        let answersReference = confirmedAnswers?.reference ?? ""
         // Windows 5.4.11: whether three or more columns of measurements are selected, for the card's tool.
         func severalColumnsSelected() async -> Bool {
             (await selectedMeasurementColumns(workbook)?.count ?? 0) >= WorksheetAIDistribution.severalMeasurementColumns
@@ -1924,22 +1977,84 @@ final class WorksheetAIPlotLabel: NSTextField {
         var sent = false
         task = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { finishRequest(token) }
+            defer {
+                // A one-question grant is spent even on Stop or a failed stream.
+                // Include the original question as well as the acknowledgement
+                // and any partial answer, so a later approval cannot replay them.
+                if singleResult {
+                    for i in chat.messages.indices where [questionID, visibleID, replyID].contains(chat.messages[i]["id"] ?? "") {
+                        chat.messages[i]["localOnly"] = "true"
+                    }
+                }
+                finishRequest(token)
+            }
+            @MainActor func answerLocally(_ text: String) throws {
+                try context.check()
+                guard viewer.aiService.provider == .copilot, viewer.aiService.recipient == recipient else { throw AIDataFailure.changed }
+                if let i = chat.messages.firstIndex(where: { $0["id"] == questionID }) {
+                    chat.messages[i]["localOnly"] = "true"
+                    chat.messages[i]["context"] = "On this Mac · Nothing sent to Copilot"
+                }
+                chat.messages.append(["id":replyID, "role":"assistant", "text":text, "local":"true",
+                                      "localOnly":"true", "askCopilot":question])
+                showNotice("")
+            }
             do {
                 try context.check()
-                if shared { try await context.prepareWorksheetRead(for: question) }
-                if usesSnapshots, let reportInFront, !chat.reportsAllowed.contains(reportInFront.id) {
+                if case let .definition(text) = intent {
+                    try answerLocally(text)
+                    return
+                }
+                if intent == .summary && !shared {
+                    try answerLocally("The workbook is not shared. To summarise the selection here, review workbook sharing first. You can also use Analyse on this Mac.")
+                    return
+                }
+                if usesSnapshots, let reportInFront, !singleResult, !chat.reportsAllowed.contains(reportInFront.id) {
                     // These providers have no report-request tool. Ask locally, before
                     // sending even the question. Yes resumes this exact turn.
-                    guard viewer.active === reportInFront else { throw AIDataFailure.changed }
+                    guard viewer.active === reportInFront, reportInFront.reportRevision == reportRevision,
+                          viewer.aiService.recipient == recipient else { throw AIDataFailure.changed }
                     askToReadReport(reportInFront,revision:reportInFront.reportRevision,questionID:questionID,
                                     in:chat,context:context,replyID:replyID,workbook:workbook)
                     return
                 }
+                // Interpret from the approved result alone, without looking up
+                // worksheet data. An ambiguous result stays on the normal path.
+                var latestPage: [String:Any]?
+                if let reportInFront, singleResult || (intent == .interpret && chat.reportsAllowed.contains(reportInFront.id)) {
+                    @MainActor func requireReport() throws {
+                        try context.check()
+                        guard viewer.active === reportInFront, reportInFront.reportRevision == reportRevision,
+                              viewer.documents.contains(where: { $0 === reportInFront }),
+                              viewer.aiService.recipient == recipient,
+                              singleResult || chat.reportsAllowed.contains(reportInFront.id) else { throw AIDataFailure.changed }
+                    }
+                    try requireReport()
+                    latestPage = try await ReportAIContext.analysisResults(viewer:viewer, document:reportInFront, offset:0, latestOnly:true)
+                    try requireReport()
+                    if intent == .interpret, let latest = (latestPage?["results"] as? [[String:Any]])?.first,
+                       let text = WorksheetEconomy.pairedInterpretation(latest) {
+                        try answerLocally(text)
+                        return
+                    }
+                }
+                if shared { try await context.prepareWorksheetRead(for: question) }
                 var approved = usesSnapshots ? try await context.approvedSnapshot() : nil
+                if singleResult {
+                    guard let latestPage else { throw AIDataFailure.changed }
+                    approved?.records = [latestPage]
+                } else if intent == .summary, let approved {
+                    try await approved.validate()
+                    try answerLocally(WorksheetEconomy.summary(approved.records.first, includesText:context.selectionIncludesText,
+                                                             selectionLastRow:context.selectionLastRow))
+                    return
+                } else if provider == .copilot && !currentQuestionOnly && chat.conversationKey == continuationKey {
+                    approved?.conversationKey = continuationKey
+                }
                 if let deliver = approved?.delivered {
                     approved?.delivered = {
                         deliver()
+                        if shared { chat.hasSharedWorkbook = true }
                         if let index = chat.messages.firstIndex(where: { $0["id"] == questionID }) {
                             chat.messages[index]["pendingDelivery"] = nil
                         }
@@ -1950,21 +2065,27 @@ final class WorksheetAIPlotLabel: NSTextField {
                 let questionNotes = shared && (!usesSnapshots || reportInFront != nil) ? await Self.questionNotes(reportInFront:reportInFront,chat:chat,viewer:viewer,
                                                                       workbook:workbook,context:context) : []
                 try context.check()
-                let reference = answersReference
-                    + (await selectionReference(workbook, shared: shared, questionOnly: currentQuestionOnly, notTwoColumns: notTwoColumns))
-                    + guideReference
+                let reference: String
+                if singleResult {
+                    reference = "Only the latest displayed analysis result was approved for this question. No workbook data or earlier chat is available."
+                } else {
+                    reference = answersReference
+                        + (await selectionReference(workbook, shared: shared, questionOnly: currentQuestionOnly, notTwoColumns: notTwoColumns))
+                        + methodReference(helpTopic:helpTopic)
+                }
                 try context.check()
                 // Without sharing, tool failures must not reveal private workbook details.
                 let reply = try await viewer.aiService.converse(context: reference,
-                    messages: currentQuestionOnly ? [visibleRow] : messages, tools: tools, purpose: .worksheet,
+                    messages: singleResult ? Array(messages.suffix(1)) : currentQuestionOnly ? [visibleRow] : messages,
+                    tools: tools, purpose: .worksheet,
                     progress: progress, toolHandler: handler, toolDelivered: delivered,
-                    guidanceRefusal: shared ? nil : WorksheetAIDistribution.questionOnlyRefusal, worksheetScope: scope,
+                    guidanceRefusal: shared ? nil : WorksheetAIDistribution.questionOnlyRefusal, worksheetScope: singleResult ? .conversation : scope,
                     questionNotes: questionNotes, recipient: recipient, providerContext: approved,
                     modelReported: { [weak self] model in
                         if let self, self.acceptsRequest(token) { self.answeringModel = model }
                     }, questionSent: { sent = true })
                 try context.check()
-                if usesSnapshots, let reportInFront { chat.reportForNotes = reportInFront.id }
+                if usesSnapshots, shared, let reportInFront { chat.reportForNotes = reportInFront.id }
                 // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
                 if let report = staged.reportToAsk {
                     askToReadReport(report.document, revision: report.revision, questionID: questionID,
@@ -2071,7 +2192,12 @@ final class WorksheetAIPlotLabel: NSTextField {
         partial = ""
         if conversation === chat, workbookID == workbook.id, viewer.documents.contains(where: { $0 === report }) {
             distribution = nil
-            clarification = (.reportPermission(for: report, revision: revision, questionID: questionID), workbook.id)
+            if mayOfferLatestResult(chat), let recipient = viewer.aiService.recipient {
+                clarification = (.latestPermission(for:report, revision:revision, questionID:questionID,
+                                                    provider:viewer.aiService.provider, recipient:recipient), workbook.id)
+            } else {
+                clarification = (.reportPermission(for: report, revision: revision, questionID: questionID), workbook.id)
+            }
             issueGuidanceToken()
         }
         showNotice("")
@@ -2094,7 +2220,9 @@ final class WorksheetAIPlotLabel: NSTextField {
             render()
             return false
         }
-        guard chat.scope == .workbook, let report = viewer.active, report.reportEntries != nil,
+        let permitted = read.latestRecipient.map { mayOfferLatestResult(chat) && viewer.aiService.recipient == $0 }
+            ?? (chat.scope == .workbook)
+        guard permitted, let report = viewer.active, report.reportEntries != nil,
               report.id == read.id, report.reportRevision == read.revision else {
             render()
             showNotice("The report or its sharing changed. Bring the report to the front and send your question again.")
@@ -2113,7 +2241,12 @@ final class WorksheetAIPlotLabel: NSTextField {
             resume = nil
             question = option.answer
         }
+        if read.latestRecipient != nil {
+            chat.conversationKey = UUID()
+            return submit(question, typed:false, resuming:resume, latestGrant:read)
+        }
         let inserted = chat.reportsAllowed.insert(read.id).inserted
+        if inserted { chat.conversationKey = UUID() }
         if submit(question, typed: false, resuming: resume) { return true }
         if inserted { chat.reportsAllowed.remove(read.id) }
         render()
@@ -2242,7 +2375,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         let empty = workbook.map { !hasData($0) } ?? false
         // An emptied workbook drops its card and offers no methods, as on Windows, whose ClearWorksheetAnalysis also clears the
         // notice line (ScriptAIPane.WorksheetAnalysis.cs:219, :441-445).
-        if empty, clarification?.workbookID == workbookID || distribution?.workbookID == workbookID {
+        if empty, clarification?.card.reportID == nil, clarification?.workbookID == workbookID || distribution?.workbookID == workbookID {
             if clarification?.workbookID == workbookID { clarification = nil }
             if distribution?.workbookID == workbookID { distribution = nil }
             showNotice("")
@@ -2264,6 +2397,12 @@ final class WorksheetAIPlotLabel: NSTextField {
                 button.widthAnchor.constraint(lessThanOrEqualTo: methods.widthAnchor).isActive = true
                 if methods.arrangedSubviews.count == 4 { break }
             }
+        }
+        if !isBusy, offer == nil, !TutorPolicy.disabled, viewer.aiService.provider == .copilot, latest?["askCopilot"] != nil {
+            let button = WorksheetAIWrappingButton(title:"Ask Copilot…", target:self, action:#selector(askCopilotInstead))
+            button.identifier = NSUserInterfaceItemIdentifier("ask-copilot")
+            button.setAccessibilityHelp("Put the question in Your reply. Review sharing and choose Send to ask Microsoft Copilot.")
+            methods.addArrangedSubview(button)
         }
         methods.isHidden = methods.arrangedSubviews.isEmpty
         // Hidden with the keyboard focus on it, the offer gives the focus to the next shown control of the key view chain: when
@@ -2924,6 +3063,18 @@ final class WorksheetAIPlotLabel: NSTextField {
         }
     }
 
+    /// Stage the original question for review. The user still chooses Send,
+    /// with the current sharing state, selection and report checks in force.
+    @objc private func askCopilotInstead() {
+        guard visible, !isBusy, !TutorPolicy.disabled, viewer.aiService.provider == .copilot,
+              let question = latestReply()?["askCopilot"], let chat = conversation else { return }
+        guard input.string.isEmpty else { showNotice("Finish your draft first. To ask Copilot directly, start with “Ask Copilot:”"); return }
+        input.string = WorksheetEconomy.prefix + question
+        chat.draft = input.string
+        showNotice("Review sharing and choose Send to ask Microsoft Copilot.")
+        viewer.window.makeFirstResponder(input)
+    }
+
     @objc private func pickMethod(_ button: NSButton) {
         guard let method = button.identifier?.rawValue else { return }
         prepareAnalysis(method, from: nil, namedInReply: true)
@@ -3092,12 +3243,18 @@ final class WorksheetAIPlotLabel: NSTextField {
             let shown = self.visible && self.conversation === opened.chat && self.workbookID == opened.workbookID
             let noticeIsLast = index == opened.chat.messages.count - 1
             let offers = shown && !self.isBusy && self.clarification == nil && self.distribution == nil && self.offer == nil
-                && !TutorPolicy.disabled && self.viewer.aiService.account != nil && opened.chat.scope == .workbook
+                && !TutorPolicy.disabled && self.viewer.aiService.account != nil
+                && (opened.chat.scope == .workbook || self.mayOfferLatestResult(opened.chat))
                 && report.reportEntries != nil && self.viewer.active === report
             guard noticeIsLast || offers else { return }
             if noticeIsLast { opened.chat.messages[index]["text"] = Self.analysisRanReply(opened.method, offerFollows: offers) }
             if offers {
-                self.clarification = (.interpretationOffer(for: report, method: opened.method), opened.workbookID)
+                if self.mayOfferLatestResult(opened.chat), let recipient = self.viewer.aiService.recipient {
+                    self.clarification = (.latestPermission(for:report, revision:report.reportRevision, questionID:nil,
+                                                             provider:self.viewer.aiService.provider, recipient:recipient), opened.workbookID)
+                } else {
+                    self.clarification = (.interpretationOffer(for: report, method: opened.method), opened.workbookID)
+                }
                 self.issueGuidanceToken()
             }
             if shown {

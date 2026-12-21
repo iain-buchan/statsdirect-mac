@@ -14,6 +14,7 @@ import Cocoa
     let message = NSTextField(wrappingLabelWithString: "")
     let primary = NSButton(title: "", target: nil, action: nil)
     let secondary = NSButton(title: "", target: nil, action: nil)
+    let googleTerms = NSButton(title: "Antigravity terms…", target: nil, action: nil)
     let done = NSButton(title: "Done", target: nil, action: nil)
     /// The model that answers, and the account's allowance: both rows show only while connected (Windows' specification of
     /// 12 December 2026 for the version after 5.3.44; the words are in AIConnectionText).
@@ -65,6 +66,7 @@ import Cocoa
     static let documentPrivacy = "Worksheet AI shares the unchanged public Example workbook automatically and asks before reading a report. Switching account or provider clears sharing permissions and keeps previous messages local."
     private static func notes(_ provider: AIProvider) -> [String] {
         switch provider {
+        case .gemini: return ["Google Gemini uses the Antigravity CLI and your personal Google account. Your Google plan and usage limits apply. " + AIConnectionText.geminiPrivacy, documentSharing, documentPrivacy]
         case .claude: return [claudeUse, documentSharing, documentPrivacy]
         case .copilot: return [AIConnectionText.copilotContext, documentSharing, documentPrivacy]
         default: return [accountUse, sharing, switching]
@@ -185,8 +187,13 @@ import Cocoa
         bottom.distribution = .fill
 
         buildRequestBlock()
+        googleTerms.identifier = NSUserInterfaceItemIdentifier("ai-options-google-terms")
+        googleTerms.target = self
+        googleTerms.action = #selector(showGoogleTerms)
+        googleTerms.bezelStyle = .rounded
+        googleTerms.isHidden = true
         let stack = NSStackView(views: [headingRow, providerRow, requestBlock, status, detail, modelRow, modelNote, advancedSlot, effortRow,
-                                       allowanceRow, actions, message] + notes)
+                                       allowanceRow, actions, message] + notes + [googleTerms])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -391,6 +398,10 @@ import Cocoa
             secondary.title = "Sign Out"
             secondary.toolTip = "Signs out of \(provider.name) on this computer. Conversations and learning records stay here."
         }
+        googleTerms.isHidden = provider != .gemini || state == .disabled
+        if provider == .gemini, state != .disabled {
+            configureGoogleConnection(state)
+        }
         if let claude = tutor.claude, state != .disabled {
             primary.title = state == .offline ? AIConnectionText.retry : claude.hasKey ? "Change API key…" : "Set up Claude…"
             primary.toolTip = AIConnectionText.controlHelp(snapshot)
@@ -422,6 +433,20 @@ import Cocoa
         let modelsAvailable = state == .connected && provider == .chatGPT
         if modelsAvailable { readModelAndAllowance(snapshot) } else { reads = nil }
         refreshModelAndAllowance(snapshot, connected: modelsAvailable)
+        if let client = tutor.gemini, state == .connected, !client.models.isEmpty {
+            modelRow.isHidden = false
+            modelPopup.isHidden = false
+            modelPopup.isEnabled = !client.isBusy
+            modelPopup.removeAllItems()
+            for model in client.models {
+                let item = NSMenuItem(title: model.title, action: nil, keyEquivalent: "")
+                item.representedObject = model.id
+                modelPopup.menu?.addItem(item)
+            }
+            modelPopup.selectItem(at: client.models.firstIndex(where: { $0.id == client.selected?.id }) ?? -1)
+            modelPopup.toolTip = "Choose the Gemini model for the next question."
+            modelPopup.setAccessibilityHelp(modelPopup.toolTip)
+        }
         if let claude = tutor.claude, !claude.models.isEmpty, !claude.isChecking {
             modelRow.isHidden = false
             modelLoading.isHidden = true
@@ -444,7 +469,7 @@ import Cocoa
                           loading: false, enabled: !claude.isBusy, defaultHelp: "Use the level Claude sets for this model, even if it changes.")
         }
         var activity = [String]()
-        if state == .restoring { activity.append(status.stringValue) }
+        if state == .restoring || (provider == .gemini && state == .signingIn) { activity.append(status.stringValue) }
         if reads?.modelsPending == true { activity.append(modelLoading.stringValue) }
         if reads?.allowancePending == true { activity.append(allowance.stringValue) }
         showProgress(activity.joined(separator: " "))
@@ -466,6 +491,39 @@ import Cocoa
                 if let screen, window.frame.minY < screen.minY { window.setFrameOrigin(NSPoint(x: window.frame.minX, y: screen.minY)) }
             }
         }
+    }
+
+    private func configureGoogleConnection(_ state: AIConnectionState) {
+        switch state {
+        case .signedOut:
+            detail.stringValue = "Sign in with your personal Google account in your browser. No API key is needed."
+            primary.title = "Continue with Google"
+            primary.toolTip = "Opens Google sign-in through Antigravity. No question or document is sent."
+        case .setup:
+            detail.stringValue = AIConnectionText.controlHelp(tutor.snapshot())
+            primary.title = "Installation guide…"
+            primary.toolTip = "Open Google’s Antigravity CLI instructions in the browser."
+            secondary.isHidden = false
+            secondary.title = AIConnectionText.retry
+            secondary.toolTip = "Check for the Antigravity CLI again."
+        case .signingIn:
+            primary.isHidden = true  // Antigravity owns the browser window.
+        case .connected:
+            primary.isHidden = true
+            secondary.title = "Disconnect"
+            secondary.toolTip = "Stop using this connection in StatsDirect. This leaves your other Google sessions alone."
+            detail.stringValue = "To switch accounts, disconnect and choose Continue with Google."
+        case .offline:
+            detail.stringValue = tutor.connectionError ?? AIConnectionText.controlHelp(tutor.snapshot())
+            secondary.title = "Continue with Google"
+            secondary.toolTip = "Start a new Google sign-in with Antigravity."
+        case .restoring, .disabled: break
+        }
+    }
+
+    @objc private func showGoogleTerms() {
+        guard tutor.policy.allows(.gemini), let url = URL(string: "https://antigravity.google/terms/") else { return }
+        if !openBrowser(url) { message.stringValue = "Could not open the Antigravity terms in your browser."; refresh() }
     }
 
     private func showProgress(_ activity: String) {
@@ -545,6 +603,13 @@ import Cocoa
     /// A change applies from the next question, with no confirmation. The first entry is the provider's default: nothing saved.
     @objc private func modelChanged() {
         guard modelPopup.isEnabled else { return }
+        if let client = tutor.gemini {
+            guard let id = modelPopup.selectedItem?.representedObject as? String else { return }
+            do { try client.choose(id); message.stringValue = "" }
+            catch { message.stringValue = error.localizedDescription }
+            refresh()
+            return
+        }
         if let client = tutor.claude {
             guard let id = modelPopup.selectedItem?.representedObject as? String else { return }
             do { try client.choose(id); message.stringValue = "" }
@@ -628,6 +693,19 @@ import Cocoa
             else { claudeSetup.present(for:client) }
             return
         }
+        if tutor.provider == .gemini {
+            switch tutor.snapshot().state {
+            case .setup:
+                if let url = URL(string: "https://antigravity.google/docs/getting-started/?tab=cli"), !openBrowser(url) {
+                    message.stringValue = "Could not open the Antigravity installation guide in your browser."
+                }
+            case .signedOut: connect(.signInAgain)
+            case .offline: connect(.check)
+            default: break
+            }
+            refresh()
+            return
+        }
         switch tutor.snapshot().state {
         case .signedOut: connect(tutor.connectionError == nil ? .signIn : .signInAgain)
         case .setup, .offline: connect(.check)
@@ -648,6 +726,7 @@ import Cocoa
             return
         }
         switch tutor.snapshot().state {
+        case .setup where tutor.provider == .gemini: connect(.check)
         case .signingIn: Task { @MainActor in await tutor.cancelSignIn(); refresh() }
         case .offline: connect(.signInAgain)
         case .connected:
@@ -736,11 +815,19 @@ import Cocoa
                 guard attempt == .signIn else { if showUnlessConnected { show() }; return }
             }
             do {
+                if let client = tutor.gemini {
+                    try await client.signIn()
+                    return
+                }
                 let url = try await tutor.signIn()
                 guard selected == tutor.policy, tutor.loginURL == url else { return }
                 if !openBrowser(url) { throw ChatGPTTutor.Failure(message: "The browser could not open. Choose Open Browser in AI Options.") }
                 message.stringValue = "Finish signing in in your browser. Nothing is sent when sign-in finishes."
-            } catch { message.stringValue = error.localizedDescription }
+            } catch is CancellationError {
+                return
+            } catch {
+                if selected == tutor.policy { message.stringValue = error.localizedDescription }
+            }
         }
     }
 

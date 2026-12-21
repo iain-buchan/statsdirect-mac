@@ -29,6 +29,7 @@ extension CopilotRegistration {
     var requests = [URLRequest]()
     var chats = [[String:Any]]()
     var opened = 0
+    private var turnsByConversation = [String:Int]()
     var nextAnswer: String?
     var answer: (() -> String)?
     var beforeChat: (() async throws -> Void)?
@@ -109,10 +110,10 @@ extension CopilotRegistration {
                "messages":[message(prompt,id:"question-1"),message(text,id:"answer-1")]])
     }
     /// The answer as Work IQ sends it: every update repeats the text so far, and the last event has the whole conversation.
-    static func usual(_ conversation: String, prompt: String, answer: String) -> [String] {
+    static func usual(_ conversation: String, prompt: String, answer: String, turns: Int = 1) -> [String] {
         var so = "", out = [String]()
         for part in SyntheticStream.parts(answer,of:max(24,answer.count / 6)) { so += part; out.append(update(conversation,so)) }
-        return out + [last(conversation,prompt:prompt,answer)]
+        return out + [last(conversation,prompt:prompt,answer,turns:turns)]
     }
     func stream(_ request: URLRequest, dispatched: () -> Void, piece: @MainActor (Data) throws -> Bool) async throws -> (Int,Data)? {
         guard request.httpMethod == "POST", let url = request.url else { throw CopilotFailure.invalidReply }
@@ -130,7 +131,8 @@ extension CopilotRegistration {
         let reply = nextAnswer ?? answer?() ?? "Reply from Copilot \(chats.count)"
         nextAnswer = nil
         if let whole { return (200,whole) }
-        let stream: [String] = events?(id,latest) ?? Self.usual(id,prompt:latest,answer:reply)
+        turnsByConversation[id,default:0] += 1
+        let stream: [String] = events?(id,latest) ?? Self.usual(id,prompt:latest,answer:reply,turns:turnsByConversation[id]!)
         let text: String = stream.joined()
         return try await SyntheticStream.send(Data(text.utf8),cut:cut,before:beforePiece,late:late,to:piece)
     }
@@ -164,8 +166,8 @@ extension CopilotRegistration {
         UserDefaults.standard.set(false,forKey:"DisableOnlineTutor")
         AIProviderPreference.defaultProvider = .chatGPT
         let v = Viewer()
-        let scratch = Bundle.main.bundleURL.deletingLastPathComponent()
-            .appendingPathComponent(CommandLine.arguments.contains("--streaming-only") ? "streaming-tests" : "copilot-tests")
+        let mode = ["--streaming-only","--gemini-only","--guide-workflow","--measure-economy"].first { CommandLine.arguments.contains($0) }
+        let scratch = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(mode.map { String($0.dropFirst(2)) } ?? "copilot-tests")
         v.learningStorageOverride = scratch.appendingPathComponent("Learning")
         v.chatGPTTutor = ChatGPTTutor(executable:scratch.appendingPathComponent("no-chatgpt"),
                                      storage:scratch.appendingPathComponent("ChatGPT"),resources:v.root.appendingPathComponent("Tutor"))
@@ -183,7 +185,18 @@ extension CopilotRegistration {
                         return
                     }
                     if CommandLine.arguments.contains("--request-only") { try await requestChecks(v, scratch: scratch); try await requestAccountChecks(v, scratch: scratch); print("PASS: \(count) request checks complete"); v.closeApproved = true; app.terminate(nil); return }
+                    if CommandLine.arguments.contains("--measure-economy") || CommandLine.arguments.contains("--guide-workflow") {
+                        try await integration(v, scratch:scratch)
+                        fflush(stdout)
+                        v.closeApproved = true; app.terminate(nil); return
+                    }
+                    if CommandLine.arguments.contains("--gemini-only") {
+                        try await geminiIntegration(v, scratch: scratch)
+                        print("PASS: \(count) Gemini app checks complete"); fflush(stdout)
+                        v.closeApproved = true; app.terminate(nil); return
+                    }
                     try await protocolTests()
+                    try await economyChecks(v)
                     try await integration(v, scratch:scratch)
                     try check(!FileManager.default.fileExists(atPath:scratch.appendingPathComponent("ChatGPT").path),
                               "no ChatGPT runtime started or profile created under Copilot")
@@ -247,7 +260,7 @@ extension CopilotRegistration {
         try check(AIProviderPolicy(managed:locked,preferred:.copilot,disabled:true).blocked,"DisableOnlineTutor has priority")
         try check(AIProviderPolicy(managed:["AIProvider":"ChatGPT"],preferred:.copilot).allows(.chatGPT),"managed ChatGPT only")
         let none = AIProviderPolicy(managed:[:],preferred:.copilot)
-        try check(none.registration == nil && none.needsChoice && !none.blocked && none.offered == [.chatGPT,.claude] &&
+        try check(none.registration == nil && none.needsChoice && !none.blocked && none.offered == [.chatGPT,.claude,.gemini] &&
                   !AIProvider.available.contains(where:none.allows),"without an organisation's set-up a saved Copilot choice starts no provider")
         let own = AIProviderPolicy(managed:["CopilotTenantId":config.tenant,"CopilotClientId":config.client],preferred:.copilot)
         try check(!own.locked && !own.needsChoice && own.allows(.copilot) && own.registration == config && own.offered == AIProvider.available,
@@ -513,10 +526,16 @@ extension CopilotRegistration {
                 && g.tutorData({columns:[0],firstRow:1,lastRow:5}).columns[0].values.join(',') === 'QZAGE,26,53,68,unselected_QZ'; })()
             """)
         try check(fixture as? Bool == true, "the local synthetic sheet has three selected numbers and both outside markers")
-        try await submit("Private turn")
-        try check(mock.latestJSON["currentQuestion"] as? String == "Private turn" && noCellData(),"sharing off sends no worksheet details")
-        try check(CopilotChecks.carriesMethodList(mock.latestJSON["reference"] as? String),
-                  "a worksheet question to Copilot carries the list of StatsDirect's methods by menu, in the request's reference")
+        let measure = CommandLine.arguments.contains("--measure-economy")
+        if !measure {
+            try await submit("Private turn")
+            try check(mock.latestJSON["currentQuestion"] as? String == "Private turn" && noCellData(),"sharing off sends no worksheet details")
+            try check(!CopilotChecks.carriesMethodList(mock.latestJSON["reference"] as? String),
+                      "an ordinary question leaves out the method list")
+            try await submit("Which StatsDirect method compares these groups?")
+            try check(CopilotChecks.carriesMethodList(mock.latestJSON["reference"] as? String),
+                      "a worksheet question to Copilot carries the list of StatsDirect's methods by menu, in the request's reference")
+        }
         try await openSharing()
         if pane.share.state == .off { pane.share.performClick(nil) }
         try await wait("pending sharing approval with Send disabled") {
@@ -532,6 +551,7 @@ extension CopilotRegistration {
             pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled &&
                 pane.sharingButton.title == "Workbook shared" && worksheet.aiWorksheet?.label == "A2:A4"
         }
+        if measure { try await measureWorksheetTraffic(pane, mock); return }
         let asked = mock.chats.count, question = "What is the mean age?"
         try await submit(question)
         // !isBusy also holds after a refusal. Never read the previous private turn as this reply.
@@ -568,6 +588,10 @@ extension CopilotRegistration {
         try check(v.documents.first(where: { $0.kind == "grid" }) === worksheet,
                   "opening the Example retained the synthetic worksheet for Claude")
         guard let book = v.active else { throw CopilotFailure.changed }
+        if CommandLine.arguments.contains("--guide-workflow") {
+            try await localPairedWorkflow(v,pane:pane,book:book,mock:mock)
+            return
+        }
         func cells(_ height: Int) async throws {
             try await grid(book,"statsDirectGrid.selectCells({x:0,y:1,width:2,height:\(height)})")
             try await wait("A2:B\(height+1)") { book.aiWorksheet?.label.contains("A2:B\(height+1)") == true }
@@ -644,14 +668,15 @@ extension CopilotRegistration {
         }
         changeSharing(false)
         changeSharing(true)
-        try await submit("What does power mean?")
-        try check(mock.latestJSON["currentQuestion"] as? String == "What does power mean?" &&
+        try await submit("Ask Copilot: What does power mean?")
+        try check(mock.latestJSON["currentQuestion"] as? String == "Ask Copilot: What does power mean?" &&
                   !mock.latest.contains("QZ_WORKSHEET_QUOTED_542") && !mock.latest.contains("Explain these results"),
                   "switching workbook sharing off and on before Send leaves report quotations local")
         let priorReapproval = mock.requests.count
         try await submit("Explain that report again")
         try check(pane.clarification?.card.reportID == report.id && mock.requests.count == priorReapproval,"renewed sharing still needs report approval")
         try await submit("No")
+        try await worksheetEconomyChecks(v,pane:pane,mock:mock,book:book,report:report)
         try await moreSurfaces(v,pane:pane,mock:mock,report:report)
         v.aiSharing.approve()
         let last = mock.requests.count
@@ -664,7 +689,7 @@ extension CopilotRegistration {
         managed.removeAll()
         v.aiService.synchronise()
         v.openAIOptions()
-        try check(options.providerPopup.itemTitles == ["ChatGPT, from OpenAI","Claude (API key)"] && options.providerPopup.indexOfSelectedItem == -1 &&
+        try check(options.providerPopup.itemTitles == ["ChatGPT, from OpenAI","Claude (API key)","Google Gemini"] && options.providerPopup.indexOfSelectedItem == -1 &&
                   options.providerPopup.isEnabled && options.primary.isHidden && options.secondary.isHidden &&
                   options.detail.stringValue == "Microsoft Copilot is available only where your organisation has set it up. Choose a provider above." &&
                   options.paragraphs.allSatisfy(\.isHidden),"Copilot no longer set up: it is not listed and another provider is asked for")

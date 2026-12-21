@@ -22,6 +22,9 @@ enum AIDataFailure: Error, LocalizedError {
     /// the one it makes again when the whole reply has come. It asks nothing of a page, so it runs before every update.
     var check: () throws -> Void = {}
     var delivered: () -> Void = {}
+    /// Host-only permission to continue this particular conversation. Leave nil for
+    /// one-off grants, current-question mode and hosts without a scope change token.
+    var conversationKey: UUID? = nil
 
     // These providers cannot request a tool. Only a question about the foreground
     // result can trigger the native permission card. The card still owns consent.
@@ -30,19 +33,24 @@ enum AIDataFailure: Error, LocalizedError {
                        options:[.regularExpression,.caseInsensitive]) != nil
     }
 
-    static func prompt(provider: AIProvider, question: String, purpose: ChatGPTTutor.Purpose, messages: [[String:String]], instructions: String,
-                     reference: String, notes: [String], snapshots: [[String:Any]]) throws -> (instructions: String, json: String) {
-        guard !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw ChatGPTTutor.Failure(message:"Enter a question.") }
-        // No dynamic tools or remote conversation reuse. Do not serialise native row
-        // dictionaries, which also hold private receipts, bindings and local IDs.
+    static func recent(question: String, messages: [[String:String]]) -> [[String:String]] {
+        // Native row dictionaries also hold private receipts, bindings and
+        // local IDs. Select the allowed text and role only.
         // As on Windows: up to 40 messages with the question, and 60,000 characters in all, the newest first.
         var remaining = 60_000 - question.count
-        let history = Array(messages.dropLast().suffix(39).reversed().compactMap { row -> [String:String]? in
+        return Array(messages.dropLast().suffix(39).reversed().compactMap { row -> [String:String]? in
             guard let role = row["role"], ["assistant","user"].contains(role), let text = row["text"],
-                  !text.isEmpty, row["local"] != "true", row["pendingDelivery"] != "true", remaining > 0 else { return nil }
+                  !text.isEmpty, row["local"] != "true", row["localOnly"] != "true", row["permissionAcknowledgment"] != "true",
+                  row["pendingDelivery"] != "true", remaining > 0 else { return nil }
             let content = String(text.prefix(min(8000,remaining))); remaining -= content.count
             return ["role":role, "text":content]
         }.reversed())
+    }
+
+    static func prompt(provider: AIProvider, question: String, purpose: ChatGPTTutor.Purpose, messages: [[String:String]], instructions: String,
+                     reference: String, notes: [String], snapshots: [[String:Any]]) throws -> (instructions: String, json: String) {
+        guard !question.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw ChatGPTTutor.Failure(message:"Enter a question.") }
+        let history = recent(question:question,messages:messages)
         let context: [String: Any] = ["earlierMessages":history, "reference":reference, "approvedSnapshots":snapshots, "currentQuestion":question]
         let material = try JSONSerialization.data(withJSONObject:context, options:[.sortedKeys])
         let guidance = """

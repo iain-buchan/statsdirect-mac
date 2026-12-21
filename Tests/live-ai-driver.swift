@@ -70,11 +70,17 @@ import WebKit
         "Give me R code for a Wilcoxon signed ranks test and its confidence interval."]
 
     static func main() {
-        let app = NSApplication.shared, environment = ProcessInfo.processInfo.environment
-        app.setActivationPolicy(.regular)
-        UserDefaults.standard.set(false,forKey:"automaticUpdateChecks")
+        let environment = ProcessInfo.processInfo.environment
         guard let name = environment["STATSDIRECT_LIVE_PROVIDER"], let provider = name == "claude" ? AIProvider.claude : name == "copilot" ? .copilot : name == "chatgpt" ? .chatGPT : nil,
               let results = environment["STATSDIRECT_LIVE_RESULTS"] else { print("FAIL: set STATSDIRECT_LIVE_PROVIDER and STATSDIRECT_LIVE_RESULTS"); exit(1) }
+        // A kept test app can also be launched directly. Never rely on the shell wrapper alone.
+        guard environment["STATSDIRECT_LIVE_OPT_IN"] == name ||
+                (environment["STATSDIRECT_LIVE_FORGET"] == "1" && provider != .chatGPT) else {
+            print("No live questions sent. Opt in for this provider explicitly."); exit(2)
+        }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        UserDefaults.standard.set(false,forKey:"automaticUpdateChecks")
         AIProviderPreference.defaultProvider = provider
         let v = Viewer(), folder = URL(fileURLWithPath:results).appendingPathComponent(name), scratch = folder.appendingPathComponent("app")
         try? FileManager.default.createDirectory(at:scratch,withIntermediateDirectories:true)

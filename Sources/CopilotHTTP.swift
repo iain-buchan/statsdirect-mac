@@ -108,6 +108,7 @@ struct CopilotReplyStream {
     let conversation: String
     /// What was sent: the guidance, the material and the question, as UTF-16 units, which is how Windows compares it.
     private let prompt: [UInt16]
+    private let expectedTurn: Int
     // Every update repeats the text so far, so a stream is far larger than its answer: about 500 times, for an answer of
     // 2,600 characters. The time allowed, not this size, is what ends a long answer.
     private var events = ServerSentEvents(streamLimit:1_073_741_824,eventLimit:4_194_304)
@@ -115,7 +116,8 @@ struct CopilotReplyStream {
     /// The answer so far.
     private(set) var text = ""
 
-    init(conversation: String, prompt: String) {
+    init(conversation: String, prompt: String, expectedTurn: Int = 1) {
+        self.expectedTurn = expectedTurn
         self.conversation = conversation
         self.prompt = Array(prompt.utf16)
     }
@@ -133,7 +135,7 @@ struct CopilotReplyStream {
     /// closing event. A turn is complete when the stream ends after the event that counts the turn, which holds the
     /// question and then the answer; one that ends on an update was cut short, and what it showed is not an answer.
     func finish() throws -> String {
-        guard let newest, newest.turns == 1 else { throw CopilotFailure.interrupted }
+        guard let newest, newest.turns == expectedTurn else { throw CopilotFailure.interrupted }
         guard let texts = newest.texts, texts.count >= 2, let answer = answer(newest,complete:true) else { throw CopilotFailure.invalidReply }
         return answer
     }
@@ -154,8 +156,9 @@ struct CopilotReplyStream {
             guard let message = message as? [String:Any] else { throw StreamJSON.Mismatch() }
             return try StreamJSON.string(message,"text")
         }
-        // Each question has its own conversation, and its turn is the first: any other id or count is not this reply.
-        guard id == conversation, turns == nil || turns == 0 || turns == 1 else { throw CopilotFailure.invalidReply }
+        // Work IQ's updates count zero even on a follow-up. A counted event must
+        // close exactly our turn, never an earlier reply or a skipped turn.
+        guard id == conversation, turns == nil || turns == 0 || turns == expectedTurn else { throw CopilotFailure.invalidReply }
         return Conversation(turns:turns,texts:texts)
     }
 }

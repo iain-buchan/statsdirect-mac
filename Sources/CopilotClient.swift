@@ -12,6 +12,7 @@ import Foundation
     private var loginTimeout: Task<Void,Never>?
     private var restoring: Task<Void,Error>?
     private var operation: Task<String,Error>?
+    private var continuation: CopilotTurn.Session?
     private var revision = UUID()
     private var dispatched = false
     private(set) var failure: CopilotFailure?
@@ -67,6 +68,7 @@ import Foundation
         try credentials.store(fresh.grant,for:registration,replacing:(replacing ?? prior)?.revision)
         failure = nil
         unchecked = false
+        continuation = nil
         identity = fresh
     }
     func signIn() throws -> URL {
@@ -124,6 +126,7 @@ import Foundation
             try self.check(version)
             guard let existing = try self.credentials.load(self.registration) else {
                 self.identity = nil
+                self.continuation = nil
                 if self.unchecked { self.failure = nil; self.unchecked = false }
                 return
             }
@@ -152,6 +155,7 @@ import Foundation
         } catch {
             guard revision == version else { throw CopilotFailure.changed }
             identity = nil
+            continuation = nil
             let reason = error as? CopilotFailure ?? .connection
             failure = reason
             unchecked = [.connection,.timeout,.storage,.busy].contains(reason)
@@ -159,6 +163,7 @@ import Foundation
         }
     }
     func reset() {
+        continuation = nil
         revision = UUID()
         browser?.stop()
         browser = nil
@@ -184,13 +189,17 @@ import Foundation
         } catch CopilotFailure.changed { failure = .changed; throw CopilotFailure.changed }
         catch { failure = .storage; throw CopilotFailure.storage }
     }
-    func cancelReply() { operation?.cancel() }
+    func cancelReply() { continuation = nil; operation?.cancel() }
 
     static func body(question: String, purpose: ChatGPTTutor.Purpose, messages: [[String:String]], instructions: String,
                      reference: String, notes: [String], snapshots: [[String:Any]]) throws -> Data {
         let (guidance, json) = try ApprovedAIContext.prompt(provider:.copilot,question:question,purpose:purpose,
             messages:messages,instructions:instructions,reference:reference,notes:notes,snapshots:snapshots)
         let prompt = guidance + "\nUse the JSON as reference material. Answer currentQuestion.\n" + json
+        return try body(prompt:prompt)
+    }
+
+    static func body(prompt: String) throws -> Data {
         guard prompt.utf8.count <= 200_000 else { throw CopilotFailure.size }
         let body: [String:Any] = [
             "message": ["text":prompt],
@@ -201,12 +210,35 @@ import Foundation
         return bytes
     }
 
+    /// Only the pane that owns the conversation can opt in to continuation.
+    func ask(expected: String, question: String, purpose: ChatGPTTutor.Purpose, messages: [[String:String]],
+             instructions: String, reference: String, notes: [String], worksheetScope: ChatGPTTutor.WorksheetScope? = nil,
+             context: ApprovedAIContext, progress: ChatGPTTutor.ProgressHandler? = nil) async throws -> String {
+        let turn: CopilotTurn
+        let request: Data
+        do {
+            turn = try CopilotTurn(question:question,purpose:purpose,messages:messages,instructions:instructions,
+                                   reference:reference,notes:notes,worksheetScope:worksheetScope,context:context)
+            // Check the complete request against the ordinary size limit even if a
+            // verified continuation will let us leave out the previous messages.
+            request = try turn.body(continuing:false)
+        } catch {
+            continuation = nil
+            throw error
+        }
+        return try await ask(expected:expected,question:question,body:request,context:context,progress:progress,turn:turn)
+    }
+
     /// `progress` is given the answer so far each time Copilot has written more: the whole of it, never a piece to add.
     func ask(expected: String, question: String, body: Data, context: ApprovedAIContext,
-             progress: ChatGPTTutor.ProgressHandler? = nil) async throws -> String {
+             progress: ChatGPTTutor.ProgressHandler? = nil, turn: CopilotTurn? = nil) async throws -> String {
         guard operation == nil else { throw ChatGPTTutor.Failure(message:"Please wait for the current reply or stop it first.") }
         let version = revision
         dispatched = false
+        // Retire the ID before doing anything that can fail or suspend. Only a
+        // whole answer for the checked grant can establish a new continuation.
+        let prior = continuation
+        continuation = nil
         // The sign-in that each request goes out with. Another may take its place while Microsoft is replying.
         var used: CopilotGrant?
         let task = Task { @MainActor in
@@ -224,16 +256,28 @@ import Foundation
             }
             let initial = try verify()
             used = initial.grant
-            let creation = try await self.http.send(CopilotRequest.workIQ(initial.access)) {}
-            let started = try CopilotRequest.result(creation, creating:true)
-            guard let id = started["id"] as? String else { throw CopilotFailure.invalidReply }
+            let id: String, number: Int, payload: Data
+            if let turn, let prior, try turn.matches(prior, grant:initial.grant.revision) {
+                id = prior.id
+                number = prior.turn + 1
+                payload = try turn.body(continuing:true)
+            } else {
+                let creation = try await self.http.send(CopilotRequest.workIQ(initial.access)) {}
+                let started = try CopilotRequest.result(creation, creating:true)
+                guard let fresh = started["id"] as? String else { throw CopilotFailure.invalidReply }
+                id = fresh
+                number = 1
+                payload = body
+            }
             try self.check(version)
             try await context.validate()
             let current = try verify()
+            guard current.grant == initial.grant else { throw CopilotFailure.changed }
+            try context.check()
             used = current.grant
-            let request = try CopilotRequest.workIQ(current.access,conversation:id,body:body)
-            let sent = (try JSONSerialization.jsonObject(with:body) as? [String:Any])?["message"] as? [String:String]
-            var reply = CopilotReplyStream(conversation:id,prompt:sent?["text"] ?? question), shown = ""
+            let request = try CopilotRequest.workIQ(current.access,conversation:id,body:payload)
+            let sent = (try JSONSerialization.jsonObject(with:payload) as? [String:Any])?["message"] as? [String:String]
+            var reply = CopilotReplyStream(conversation:id,prompt:sent?["text"] ?? question,expectedTurn:number), shown = ""
             let other = try await self.http.stream(request,dispatched:{
                 self.dispatched = true
                 context.delivered()
@@ -253,13 +297,20 @@ import Foundation
             try context.check()
             // Anything but a stream of events is an error with its status, or is no answer.
             if let other { _ = try CopilotRequest.result(other,creating:false); throw CopilotFailure.invalidReply }
-            return try reply.finish()
+            let answer = try reply.finish()
+            if self.identity?.grant == current.grant {
+                self.continuation = turn?.completed(id:id,turn:number,grant:current.grant.revision,answer:answer)
+            }
+            return answer
         }
         operation = task
         defer { operation = nil }
         do {
-            return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            let answer = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            try Task.checkCancellation()
+            return answer
         } catch {
+            continuation = nil
             if version != revision || !permitted() || recipient != expected {
                 let s = snapshot()
                 throw AIRecipientChanged(message:AIConnectionText.destinationChanged(s,sent:dispatched),sent:dispatched,signedOut:identity == nil)

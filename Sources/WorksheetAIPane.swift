@@ -1112,6 +1112,8 @@ final class WorksheetAIPlotLabel: NSTextField {
     /// The grid page reported a new selection, an edit, a load, a sheet switch or a change of "First row has column
     /// names" (GridHost "aiWorksheet").
     static let publicExampleSharingTitle = "Sharing the public Example workbook"
+    /// What a question or an answer that needs the assistant is told while sharing is ticked and not yet confirmed.
+    static let confirmSharingFirst = "Check the workbook for person identifiers, then confirm before sending."
     static let exampleChangedNotice = "The example workbook has changed, so its sharing is off. Check its data and confirm sharing again."
 
     /// Ends the automatic sharing of an example workbook that is no longer as distributed, as Windows' ReviewExampleSharing
@@ -1133,9 +1135,9 @@ final class WorksheetAIPlotLabel: NSTextField {
             currentEnded = true
             guard announce else { continue }
             stop()
-            cancelAnalysis()
-            clarification = nil
-            distribution = nil
+            // Windows 5.4.11 (ClearWorksheetAnalysisForSharing): a card that waits for an answer and a proposed method stay
+            // when an edit ends the example's automatic sharing. Only the question about reading a report goes (sharingChanged).
+            if clarification?.card.reportID != nil { clarification = nil }
             expanded = false
             showNotice(Self.exampleChangedNotice)
             render()
@@ -1512,12 +1514,19 @@ final class WorksheetAIPlotLabel: NSTextField {
         chat.sendCurrentQuestionOnly = questionOnly.state == .on
         if chat.confirmed || (wasSharing && !chat.share) { expanded = false }
         if chat.share && !chat.confirmed { expanded = true }
-        // A clarification belongs to the scope in which it was asked.
-        if chat.scope != previousScope, clarification?.workbookID == workbookID {
+        // Windows 5.4.11 (ScriptAIPane.WorksheetAnalysis.cs ClearWorksheetAnalysisForSharing): a card that waits for an answer
+        // stays when the user changes what is shared. The guide's questions and a proposed method hold nothing that sharing
+        // governs, and an answer that needs the assistant is sent only once sharing is confirmed (submissionContext). Without
+        // the card the conversation would still ask for an answer that could no longer be given. The question about reading
+        // a report goes: it is asked only of a workbook whose sharing is confirmed, and its text is on the card, not in the
+        // conversation.
+        if chat.scope != previousScope, let waiting = clarification, waiting.workbookID == workbookID, waiting.card.reportID != nil {
             clarification = nil
             showNotice("")
             render()
         }
+        // With nothing shared there is nothing to confirm, so the reminder to confirm sharing goes too.
+        if !chat.share, notice.stringValue == Self.confirmSharingFirst { showNotice("") }
         updateControls()
         if chat.share && !chat.confirmed { reveal(sharingPanel) }
         else if focused, !expanded { viewer.window.makeFirstResponder(sharingButton) }
@@ -1694,7 +1703,7 @@ final class WorksheetAIPlotLabel: NSTextField {
             if !typed, input.string.isEmpty { input.string = question; chat.draft = question }
             showNotice(AIConnectionText.destinationChanged(viewer.aiService.snapshot(), sent: false)); return nil
         }
-        guard !chat.share || chat.confirmed else { showNotice("Check the workbook for person identifiers, then confirm before sending."); return nil }
+        guard !chat.share || chat.confirmed else { showNotice(Self.confirmSharingFirst); return nil }
         return (workbook, chat)
     }
 

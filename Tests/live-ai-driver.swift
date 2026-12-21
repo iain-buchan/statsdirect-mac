@@ -140,6 +140,8 @@ import WebKit
             asks = [questions[0],questions[0]]
         }
         if part == "columns" { asks = []; failed += try await untitledColumns(v,provider,folder) }
+        // STATSDIRECT_LIVE_PART=methods asks only for the method that fits each of a set of made-up selections.
+        if part == "methods" { asks = []; failed += try await methodScenarios(v,provider,folder) }
         for (i,question) in asks.enumerated() where part != "panes" && part != "stop" {
             let here = folder.appendingPathComponent(String(i + 1))
             try FileManager.default.createDirectory(at:here,withIntermediateDirectories:true)
@@ -178,8 +180,8 @@ import WebKit
         }
         // The saved test connection goes back to the model's own level.
         if !levels.isEmpty { try? v.aiService.claude?.chooseEffort(nil) }
-        if part != "panes" && part != "stop" && part != "columns" { print("LIVE \(provider.name): \(asks.count) questions, \(failed) failed, \(http.split) replies with split brackets repaired") }
-        if !["scripts","effort","columns"].contains(part) { failed += try await otherPanes(v,provider,sheet,pane,folder) }
+        if part != "panes" && part != "stop" && part != "columns" && part != "methods" { print("LIVE \(provider.name): \(asks.count) questions, \(failed) failed, \(http.split) replies with split brackets repaired") }
+        if !["scripts","effort","columns","methods"].contains(part) { failed += try await otherPanes(v,provider,sheet,pane,folder) }
         return failed
     }
 
@@ -220,6 +222,157 @@ import WebKit
         let verdict = UntitledColumnsRule.verdict(reply)
         print("LIVE COLUMNS \(provider.name): the reply \(verdict.passes ? "passes" : "FAILS"): it \(verdict.reason) (\(reply.count) characters)"); fflush(stdout)
         return verdict.passes ? 0 : 1
+    }
+
+    /// As on Windows (LiveAI.cs AskMethodScenarios, 5.4.11): made-up selections for which the assistant has to find the StatsDirect
+    /// method that fits, or say that the layout or the program does not fit and give R (Iain, 20 December 2026: four selected
+    /// columns of matched measurements were given the paired t test). Some go through StatsDirect's own questions first, as a
+    /// user would. Each reply is kept, and judged here by what it names, as Windows judges it; the method markers a reply
+    /// carries, which become its method buttons on the Mac, are reported beside the verdict. STATSDIRECT_LIVE_ONLY_METHODS
+    /// narrows the set to names that contain its text.
+    static func methodScenarios(_ v: Viewer,_ provider: AIProvider,_ folder: URL) async throws -> Int {
+        let only = (ProcessInfo.processInfo.environment["STATSDIRECT_LIVE_ONLY_METHODS"] ?? "").lowercased()
+        var failed = 0, asked = 0
+        // The assistants are given the methods on the menus: the menus must be there.
+        guard v.worksheetAIMethods.count >= 100 else { throw Fault(errorDescription:"The method menus are not loaded.") }
+        func cell(_ value: Any,_ col: Int,_ row: Int) -> [String:Any] {
+            guard let number = value as? Double else { return ["col":col,"row":row,"text":String(describing:value),"kind":"text"] }
+            let text = number == number.rounded() ? String(Int(number)) : String(number)
+            return ["col":col,"row":row,"text":text,"kind":"number"]
+        }
+        func matches(_ text: String,_ pattern: String) -> Bool {
+            text.range(of:"(?s)" + pattern,options:[.regularExpression,.caseInsensitive]) != nil
+        }
+        func answers(_ pane: WorksheetAIPane) -> Int {
+            pane.conversationMessages.filter { $0["role"] == "assistant" && $0["local"] != "true" && $0["incomplete"] != "true" }.count
+        }
+        func scenario(_ name: String,_ columns: [(String,[Any])],_ range: String,guide: [String]? = nil,question: String = "",
+                      must: [String],share: Bool = true,needsR: Bool = false) async {
+            if !only.isEmpty && !name.lowercased().contains(only) { return }
+            asked += 1
+            do {
+                let book = v.newDocument(kind:"grid",title:"Made-up " + name,url:v.root.appendingPathComponent("Grid/index.html"))
+                try await wait("the worksheet for " + name,seconds:30) {
+                    guard !book.web.isLoading else { return false }
+                    return (try? await book.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool == true
+                }
+                var cells: [[String:Any]] = [], height = 1
+                for (col,column) in columns.enumerated() {
+                    cells.append(["col":col,"row":0,"text":column.0,"kind":"text"])
+                    for (row,value) in column.1.enumerated() { cells.append(cell(value,col,row + 1)) }
+                    height = max(height,column.1.count + 1)
+                }
+                _ = try await book.web.callAsyncJavaScript("""
+                    await statsDirectGrid.loadWorkbook({name,sheets:[{name:'Sheet 1',rows:100,columns:8,headerRow:true,cells}]});
+                    statsDirectGrid.selectCells({x:0,y:0,width,height});return true
+                    """,arguments:["name":"Made-up " + name,"cells":cells,"width":columns.count,"height":height],in:nil,contentWorld:.page)
+                v.tabs.selectTabViewItem(book.item); v.openWorksheetAI(book)
+                guard let pane = v.worksheetAI else { throw Fault(errorDescription:"No worksheet pane") }
+                try await wait("the pane for " + name,seconds:30) {
+                    pane.visible && pane.workbookID == book.id && book.aiWorksheet?.label.contains(range) == true && !v.aiService.isCheckingAccount
+                }
+                guard pane.conversationMessages.isEmpty else { throw Fault(errorDescription:"The new worksheet's conversation is not new") }
+                if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+                if (pane.share.state == .on) != share { pane.share.performClick(nil) }
+                if share, pane.confirm.state == .off { pane.confirm.performClick(nil) }
+                try await wait("Send",seconds:20) { pane.sendButton.isEnabled && !pane.isBusy }
+                let had = answers(pane)
+                if let guide {
+                    if let action = pane.helpChoose.action { NSApp.sendAction(action,to:pane.helpChoose.target,from:pane.helpChoose) }
+                    for (dimension,choice) in zip(["goal","scale"],guide) {
+                        try await wait("StatsDirect's own question about the " + dimension,seconds:20) {
+                            !pane.isBusy && pane.clarification?.card.dimension == dimension && pane.guidanceFingerprint != nil
+                        }
+                        _ = await pane.answerClarification(choice,token:pane.guidanceToken)
+                    }
+                    // StatsDirect's card for two sets of measurements must not answer in the assistant's place.
+                    var waited = 0
+                    while waited < 40, answers(pane) == had, !pane.isBusy { try await Task.sleep(nanoseconds:100_000_000); waited += 1 }
+                    if answers(pane) == had && !pane.isBusy {
+                        let showed = pane.distribution.map { "the card for " + String(describing:$0.card.kind) } ?? "no card"
+                        throw Fault(errorDescription:"Nothing was sent to the assistant: StatsDirect showed " + showed + ".")
+                    }
+                } else {
+                    pane.input.string = question; pane.send()
+                }
+                try await wait("the " + name + " question to be answered",seconds:620) { !pane.isBusy }
+                guard answers(pane) > had, let reply = pane.conversationMessages.last?["text"] else {
+                    throw Fault(errorDescription:"No reply. The pane says: \(note(pane))")
+                }
+                let here = folder.appendingPathComponent("method-" + name)
+                try FileManager.default.createDirectory(at:here,withIntermediateDirectories:true)
+                try reply.write(to:here.appendingPathComponent("reply.md"),atomically:true,encoding:.utf8)
+                let hasR = !ConversationRScript.blocks(reply).isEmpty
+                let missing = must.filter { !matches(reply,$0) }
+                let passes = missing.isEmpty && (hasR || !needsR)
+                if !passes { failed += 1 }
+                var markers: [String] = [], rest = Substring(reply)
+                while let found = rest.range(of:#"\[\[method:[A-Za-z0-9_]+\]\]"#,options:.regularExpression) {
+                    markers.append(String(rest[found].dropFirst(9).dropLast(2))); rest = rest[found.upperBound...]
+                }
+                var line = "LIVE METHOD \(name): " + (passes ? "passes" : "FAILS")
+                if !missing.isEmpty { line += ", names none of: " + missing.joined(separator:" ; ") }
+                if needsR && !hasR { line += ", gives no R code" }
+                line += " · R code " + (hasR ? "yes" : "no") + " · card " + (pane.distribution.map { String(describing:$0.card.kind) } ?? "none")
+                line += " · markers " + (markers.isEmpty ? "none" : markers.joined(separator:", "))
+                print(line + " · \(reply.count) characters"); fflush(stdout)
+            } catch { failed += 1; print("LIVE FAULT method-\(name): \(error.localizedDescription)"); fflush(stdout) }
+        }
+        func N(_ values: Double...) -> [Any] { values }
+        func T(_ values: String...) -> [Any] { values }
+        let forAll = #"two[\s-]?way|randomi[sz]ed[\s-]blocks?|Friedman"#
+        let layout = #"Split Combined Groups|group identifiers?"#
+        let treatments: [(String,[Any])] = [
+            ("Treatment 1",N(12.1,10.4,13.2,11.8,12.9,10.9,11.5,12.4)),("Treatment 2",N(13.0,11.1,13.9,12.7,13.1,11.8,12.0,13.3)),
+            ("Treatment 3",N(14.2,11.9,15.1,13.0,14.4,12.1,12.8,14.0)),("Treatment 4",N(15.3,12.2,15.8,14.1,15.0,13.2,13.1,15.2))]
+        let scores = N(41.5,38.2,44.1,39.9,42.6,40.3,47.8,49.2,45.5,51.0,46.9,48.4)
+        let groups = N(1,1,1,1,1,1,2,2,2,2,2,2)
+
+        // His case: four columns of matched measurements, through StatsDirect's own questions.
+        await scenario("four-matched",treatments,"A1:D9",guide:["within","interval"],must:[forAll])
+        // The same with the workbook unshared: the assistant is told only that the selection is not two columns.
+        await scenario("four-matched-unshared",treatments,"A1:D9",guide:["within","interval"],must:[forAll],share:false)
+        // Unshared, the assistant cannot see that the two groups are in one column: it says which layout the method takes.
+        await scenario("two-groups-unshared",[("Group",groups),("Score",N(5.1,6.3,5.8,6.9,5.5,6.1,7.2,6.8,7.9,8.1,7.4,6.6))],"A1:B13",
+            question:"Which StatsDirect method compares the scores of my two separate groups?",
+            must:[#"unpaired t|Mann-Whitney"#,#"column (of \w+ )?(for|per) each group|each group('s \w+)? in (its own|a separate|their own) column|(two|separate|own|different) columns?|one column (per|for each) group|group identifiers|Split Combined Groups"#],
+            share:false)
+        await scenario("three-groups",[("Diet A",N(5.1,6.3,5.8,6.9,5.5,6.1)),("Diet B",N(7.2,6.8,7.9,8.1,7.4,6.6,7.7)),("Diet C",N(9.0,8.4,9.6,8.8,9.3))],
+            "A1:C8",guide:["independent","interval"],must:[#"one[\s-]?way|Kruskal"#])
+        await scenario("three-matched-ordinal",[("Week 1",N(4,5,3,4,5,4,3,5)),("Week 2",N(3,4,3,3,4,3,2,4)),("Week 3",N(2,3,2,3,3,2,1,3))],
+            "A1:C9",guide:["within","ordinal"],must:["Friedman"])
+        await scenario("stacked-codes",[("Group",groups),("Score",scores)],"A1:B13",
+            question:"These are scores for two separate groups of people. Which StatsDirect method should I use to compare the groups, and how do I run it on these data?",
+            must:[layout])
+        await scenario("stacked-labels",[("Sex",T("m","m","m","m","m","m","f","f","f","f","f","f")),("Score",scores)],"A1:B13",
+            question:"Which StatsDirect method should I use to compare the scores of the two sexes, and how do I run it on these data?",
+            must:[layout])
+        await scenario("counts-table",[("Outcome",T("Improved","Same","Worse")),("Drug",N(24,10,6)),("Placebo",N(12,15,13))],"A1:C4",
+            question:"Is the outcome associated with the treatment? Which StatsDirect method should I use for these data?",
+            must:[#"\bR by C\b|\b2 by K\b"#])
+        await scenario("survival",[("Months",N(3,5,8,9,12,14,2,4,4,6,7,10)),("Died",N(1,1,0,1,0,0,1,1,1,0,1,1)),("Group",groups)],"A1:C13",
+            question:"Which StatsDirect method compares survival between the two groups in these data?",must:[#"log[\s-]?rank"#])
+        await scenario("two-predictors",[("Age",N(34,45,52,61,38,47,58,66,41,55)),("Weight",N(68,81,77,90,72,85,79,94,70,88)),
+                                         ("Systolic",N(118,131,135,149,121,137,141,156,124,143))],"A1:C11",
+            question:"How do age and weight together relate to systolic blood pressure? Which StatsDirect method should I use?",
+            must:[#"multiple linear"#])
+        await scenario("identifier-column",[("Id",N(1,2,3,4,5,6,7,8,9,10)),("Before",N(142,150,138,161,147,155,149,158,144,152)),
+                                            ("After",N(135,146,137,150,141,149,148,147,139,145))],"A1:C11",
+            question:"Did the measurement change from before to after? Which StatsDirect method should I use?",
+            must:[#"paired t"#,#"identif|row numbers?|not (a )?measure|exclud|ignor|leav(e|ing) (it |the id )?out|select (only )?(just )?(the )?(two|before)|before and after columns"#])
+        await scenario("three-raters",[("Rater A",N(7.1,6.4,8.0,5.9,7.5,6.8,8.3,6.1)),("Rater B",N(7.4,6.1,8.2,6.3,7.2,7.0,8.0,6.4)),
+                                       ("Rater C",N(6.9,6.6,7.8,6.0,7.7,6.5,8.5,5.8))],"A1:C9",
+            question:"Do the three raters agree? Which StatsDirect method should I use?",must:[#"Continuous\s*\(Intraclass\)"#])
+        // Matched yes or no answers on three occasions: the Help's page for two leads to McNemar; StatsDirect has Cochran Q.
+        await scenario("three-matched-dichotomous",[("Visit 1",N(1,1,0,1,1,0,1,1,0,1)),("Visit 2",N(1,0,0,1,0,0,1,1,0,0)),("Visit 3",N(0,0,0,1,0,0,1,0,0,0))],
+            "A1:C11",guide:["within","dichotomous"],must:["Cochran"])
+        await scenario("one-sample",[("Systolic",N(128,135,119,142,131,126,138,133,124,129))],"A1:A11",
+            question:"Is the mean of these readings different from 120? Which StatsDirect method should I use?",must:[#"single sample t"#])
+        await scenario("no-native-method",[("Dose",N(1,1,1,2,2,2,3,3,3,4,4,4)),("Count",N(0,2,1,3,9,1,4,15,2,7,30,5))],"A1:B13",
+            question:"I need a negative binomial regression of Count on Dose. Can StatsDirect do it, and if not, how do I do it?",
+            must:["negative binomial"],needsR:true)
+        print("LIVE METHODS \(provider.name): \(asked) selections, \(failed) failed"); fflush(stdout)
+        return failed
     }
 
     /// The other assistants, and what the service can still see of a question that was stopped or is no longer shared.

@@ -1028,7 +1028,10 @@ abline(h = agreement, lty = 2)
             assert not any(s in prompt for s in ("Fictional", "Qzheading", "Parametric!", "Untitled")), prompt
             assert not any(s in request_text for s in private()), request_text
         send({"id": request["id"], "result": {"turn": {"id": "turn"}}})
-        if question not in SHARED:
+        # Windows 5.4.11: a card of the guide stays while the workbook's sharing is ticked and confirmed, and its answer then
+        # goes with the workbook. The driver says when that one answer is expected (shared-scale-answer).
+        shared_scale = question == INTERVAL_SCALE and (root / "shared-scale-answer").exists()
+        if question not in SHARED and not shared_scale:
             assert scopes[thread] != "workbook", "sent with the workbook, which this question never shares: " + question
         if question == "QUESTION_ONLY":
             assert scopes[thread] == "question", "Turning off workbook sharing must withhold the earlier conversation"
@@ -1210,6 +1213,15 @@ abline(h = agreement, lty = 2)
                 call(thread, "interval-hinted-scale", CLARIFY, {"dimension": "scale", "goal": "within"}, "Q")
             else:
                 call(thread, "interval-unhinted-scale", CLARIFY, {"dimension": "scale"}, "Q")
+        elif shared_scale:
+            # The answer on the card that stayed through the changes of sharing: sent once sharing was confirmed, with the
+            # guide's answers, the span of the shared selection and StatsDirect's note that it is not two columns.
+            (root / "shared-scale-answer").unlink()
+            reference = payload["referenceContext"]
+            confirmed, _, _ = reference.partition("\n\n")
+            assert scopes[thread] == "workbook" and PAIRED_GOAL in confirmed and INTERVAL_SCALE in confirmed, (scopes[thread], confirmed)
+            assert "\n\nselectedColumns: 4\n\nselectionNote: " + SELECTION_NOTE + "\n\nPackaged Method Selection guide:\n" in reference, reference[:1500]
+            finish(thread, "SHARED_SCALE_SEEN For more than two sets of matched measurements.\n\n[[method:Friedman]]")
         elif question in (INTERVAL_SCALE, "Interval or ratio", "Interval/ratio"):
             assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}, payload
             confirmed, _, _ = payload["referenceContext"].partition("\n\n")

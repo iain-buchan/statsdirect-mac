@@ -4877,6 +4877,26 @@ extension WorksheetAIHarness {
         try testExampleShareNeedsConfirmation()
         viewer.remove(edited)
 
+        // Windows 5.4.11: a card of the guide that waits for its answer stays when an edit ends the example's automatic sharing.
+        let guided = try await openSharedExample()
+        pane.helpChoose.performClick(nil)
+        try await wait("Help me choose a method did not ask what sort of investigation this is for the shared example") {
+            !pane.isBusy && pane.clarification?.card.dimension == "goal" && pane.guidanceFingerprint != nil
+        }
+        try await grid(guided, "statsDirectGrid.setCellText({col:0,row:1,text:'FICTIONAL_CELL_WHILE_A_CARD_WAITS'})")
+        try await wait("An edit while a card of the guide waited did not withdraw the example's sharing") {
+            !guided.isDistributedExample && pane.share.state == .off && pane.confirm.state == .off
+                && label("worksheet-ai-notice") == WorksheetAIPane.exampleChangedNotice
+        }
+        try check(pane.clarification?.card.dimension == "goal", "the guide's card stays when an edit ends the example's sharing, which the notice explains")
+        try await wait("The guide's card that stayed did not take its answer") {
+            if pane.clarification?.card.dimension == "scale" { return true }
+            _ = await pane.answerClarification("within", token: pane.guidanceToken)
+            return pane.clarification?.card.dimension == "scale"
+        }
+        try check(true, "and the card that stayed takes its answer: the question about the measurement scale follows")
+        viewer.remove(guided)
+
         let unedited = try await openSharedExample()
         let saved = directory.appendingPathComponent("Private example Save As.xlsx")
         try await saveSharedExample(unedited, to: saved)
@@ -5947,6 +5967,121 @@ extension WorksheetAIHarness {
         try check(pane.distribution == nil && card() == nil && pane.clarification == nil,
                   "with four columns of measurements selected the paired comparison's answers go to the assistant in place of the card for two, "
                   + "with StatsDirect's note that the selection is not two columns and, unshared, nothing else about it")
+
+        // Windows 5.4.11 (fe86f678): a card that waits for an answer stays when the user changes what is shared, and an answer
+        // that needs the assistant goes only once sharing is confirmed. Before, the card went and the conversation still
+        // asked for an answer. A report of its own takes the result of the analysis run below, so that the results counted by
+        // the checks that follow stay as they are.
+        let ownReport = viewer.makeReport()
+        viewer.tabs.selectTabViewItem(cards.item)
+        try await wait("AI Assist did not return to the card workbook from the new report") { viewer.active === cards && pane.workbookID == cards.id && !pane.isBusy }
+        try newConversation()
+        try await select(cards, "selectCells({x:45,y:0,width:4,height:9})", "Selection: Cards!AT1:AW9")
+        pane.helpChoose.performClick(nil)
+        try await wait("Help me choose a method did not ask what sort of investigation this is before the sharing changes") {
+            !pane.isBusy && pane.clarification?.card.dimension == "goal" && pane.guidanceFingerprint != nil
+        }
+        func waiting(_ dimension: String) -> Bool { pane.clarification?.card.dimension == dimension && pane.clarification?.card.reportID == nil }
+        openSharingOptions()
+        pane.share.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .off && waiting("goal"),
+                  "the guide's card stays when Share open workbook data is ticked, and sharing waits for its confirmation")
+        let goalTaken = await pane.answerClarification("within", token: pane.guidanceToken)
+        try await wait("The measurement scale was not asked for while sharing waited for its confirmation") { waiting("scale") && pane.guidanceFingerprint != nil }
+        let heldTraffic = dataTraffic()
+        let heldAnswer = await pane.answerClarification("interval", token: pane.guidanceToken)
+        await settle { false }
+        let heldNotice: Bool = label("worksheet-ai-notice") == WorksheetAIPane.confirmSharingFirst
+        try check(goalTaken && !heldAnswer && heldNotice && waiting("scale") && !pane.isBusy && dataTraffic() == heldTraffic,
+                  "before sharing is confirmed an answer that needs the assistant asks for the confirmation, nothing goes to the assistant, and the card stays to be answered again"
+                  + " (taken \(heldAnswer), notice \(label("worksheet-ai-notice").debugDescription), card \(pane.clarification?.card.dimension ?? "none"))")
+        openSharingOptions()
+        pane.share.performClick(nil)
+        try check(pane.share.state == .off && waiting("scale") && label("worksheet-ai-notice").isEmpty,
+                  "switching sharing off again keeps the card and takes the reminder to confirm away")
+        openSharingOptions()
+        pane.share.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .off && waiting("scale") && label("worksheet-ai-notice").isEmpty,
+                  "the card stays when sharing is ticked a second time")
+        openSharingOptions()
+        pane.confirm.performClick(nil)
+        try check(pane.confirm.state == .on && waiting("scale"), "the card stays when sharing is confirmed")
+        try Data().write(to: storage.appendingPathComponent("shared-scale-answer"))
+        var sharedAnswer = false
+        try await wait("Once sharing was confirmed the answer on the card that stayed did not reach the assistant: notice " + label("worksheet-ai-notice").debugDescription) {
+            if !sharedAnswer, !pane.isBusy, waiting("scale") { sharedAnswer = await pane.answerClarification("interval", token: pane.guidanceToken) }
+            guard sharedAnswer, !pane.isBusy, button(friedman) != nil else { return false }
+            return (await text(pane)).contains("SHARED_SCALE_SEEN")
+        }
+        try check(pane.clarification == nil && pane.distribution == nil && !FileManager.default.fileExists(atPath: storage.appendingPathComponent("shared-scale-answer").path),
+                  "once sharing is confirmed, the answer on the card that stayed goes to the assistant, which is then told that the shared selection spans 4 columns")
+        // A proposed method stays too.
+        try takeUp(friedman, "the shared four columns")
+        try await wait("Friedman was not offered for the shared four columns: notice " + label("worksheet-ai-notice").debugDescription) {
+            pane.offer?.methodTitle == friedman && pane.offer?.reportTitle == ownReport.title
+        }
+        openSharingOptions()
+        pane.confirm.performClick(nil)
+        try check(pane.confirm.state == .off && pane.offer?.methodTitle == friedman, "a proposed method stays when the confirmation of sharing is withdrawn")
+        openSharingOptions()
+        pane.share.performClick(nil)
+        try check(pane.share.state == .off && pane.confirm.state == .off && pane.offer?.methodTitle == friedman, "a proposed method stays when sharing is switched off")
+        openSharingOptions()
+        pane.share.performClick(nil)
+        pane.confirm.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .on && pane.offer?.methodTitle == friedman, "and when the workbook is shared and confirmed again")
+
+        // Windows 5.4.11 (fd651ae2): an analysis that offers further analyses (multiple comparisons after Friedman or an
+        // analysis of variance) is reported to the conversation when it has run, with the offer to interpret its results for
+        // a shared workbook. On the Mac the further analyses are opened from the finished form, and the conversation is told
+        // where the result is placed.
+        let quietRun = dataTraffic(), documentsBefore = viewer.documents.count
+        (control("worksheet-ai-continue", in: pane.view) as NSButton?)?.performClick(nil)
+        try await wait("Continue did not open the Friedman form") { viewer.documents.count == documentsBefore + 1 && viewer.active?.kind == "operation" }
+        let friedmanRun = viewer.active!
+        try await wait("The conversation did not say that the Friedman setup is open") { (await text(pane)).contains(WorksheetAIPane.analysisOpenedReply(friedman)) }
+        var seenForm = ""
+        do {
+            try await wait("") {
+                if friedmanRun.completedJobID != nil { return true }
+                let pressed = (try? await friedmanRun.web.evaluateJavaScript("""
+                    (() => {
+                        const run = document.querySelector('main[data-operation-state=input] form button[type=submit]:not(:disabled)');
+                        if (run) run.click();
+                        return (run ? 'pressed · ' : 'waiting · ') + document.body.innerText.slice(0, 400);
+                    })()
+                    """)) as? String ?? ""
+                seenForm = pressed
+                if pressed.hasPrefix("pressed") { try? await Task.sleep(for: .milliseconds(300)) }
+                return false
+            }
+        } catch {
+            throw ChatGPTTutor.Failure(message: "The Friedman analysis did not run from its form. Seen: " + seenForm.debugDescription)
+        }
+        let friedmanRan = WorksheetAIPane.analysisRanReply(friedman, offerFollows: true)
+        let interpretFriedman = "May I read the report “\(ownReport.title)” and interpret the results?"
+        try await wait("The conversation did not say that the Friedman analysis had run, with the offer to interpret it: card "
+                       + String(describing: pane.clarification?.card.question)) {
+            let shown = await text(pane)
+            return shown.contains(friedmanRan) && !shown.contains("Ask here if you would like help with them.") && !shown.contains("setup is open in its own tab")
+                && pane.clarification?.card.reportID == ownReport.id
+        }
+        let friedmanEntries: Bool = ownReport.reportEntries?.count == 1 && ownReport.reportEntries?.first?.operation == "Friedman"
+        try check(pane.clarification?.card.question == interpretFriedman && friedmanEntries && viewer.active === ownReport && dataTraffic() == quietRun,
+                  "once Friedman, which offers further analyses, has run for the shared workbook, the conversation says its results are in the report "
+                  + "and StatsDirect asks whether it may read \(ownReport.title) and interpret them; nothing is sent")
+        (control("worksheet-ai-choice-no", in: pane.view) as NSButton?)?.performClick(nil)
+        try await wait("No to the offer to interpret Friedman was not answered on this Mac") {
+            let shown = await text(pane)
+            return pane.clarification == nil && shown.contains(WorksheetAIPane.reportNotReadReply)
+        }
+        try check(dataTraffic() == quietRun, "No to that offer reads nothing and sends nothing")
+        viewer.remove(friedmanRun)
+        viewer.remove(ownReport)
+        viewer.tabs.selectTabViewItem(cards.item)
+        try await wait("AI Assist did not return to the card workbook after Friedman") { viewer.active === cards && pane.workbookID == cards.id && !pane.isBusy }
+        try newConversation()
+        try check(pane.share.state == .off && pane.offer == nil && pane.clarification == nil, "a new conversation follows the checks of sharing changes, with the workbook not shared")
         // The checks that follow share the card workbook.
         openSharingOptions()
         pane.share.performClick(nil)

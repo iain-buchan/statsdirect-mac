@@ -804,6 +804,8 @@ import WebKit
         let read = (transport.json["approvedSnapshots"] as? [[String:Any]])?.first
         let values = (read?["columns"] as? [[String:Any]])?.first?["values"] as? [String]
         try check(values == ["26","53","68"] && read?["rCode"] != nil,"same explicit three-cell range and local R binding as Copilot")
+        try check(CopilotChecks.carriesMethodList(transport.json["reference"] as? String),
+                  "a worksheet question to Claude carries the list of StatsDirect's methods by menu, and nothing of the user's is in it")
         try check((read?["headerRow"] as? Bool == false) == (read?["columnTitles"] as? String == ScriptAIContext.positionTitles),
                   "without headings the request says that the titles are only column positions")
         try check(read?["rowCoverage"] == nil && !(read?["rCode"] as? String ?? "").contains("Data in these columns span"),
@@ -859,6 +861,8 @@ import WebKit
             try check(transport.json["currentQuestion"] as? String == ask && payload.contains(marker) &&
                       ai.heading.stringValue.contains("Claude") && !payload.contains("QZAGE"),
                       source.kind + " sends just its own snapshot and names Claude")
+            try check(!String(describing:transport.json["reference"]).contains(WorksheetAIPane.methodListHeading),
+                      "a question about a " + source.kind + " document in the Script and Report AI pane carries no list of StatsDirect's methods")
             transport.response = "Ordinary follow-up"
             ai.input.string="Same sharing";ai.send()
             try await wait("unchanged consent") { !ai.isBusy }

@@ -80,7 +80,20 @@ struct CopilotRequest {
         case 200: break
         case 201 where creating: break
         case 401: throw CopilotFailure.expired
-        case 403, 404: throw CopilotFailure.denied
+        case 403:
+            // Access denied and exhausted capacity can both be 403. Never display the
+            // server's text or mistake a word in its free-form message for a code.
+            if response.1.count <= 1_048_576,
+               let body = try? JSONSerialization.jsonObject(with:response.1) as? [String:Any],
+               var detail = body["error"] as? [String:Any] {
+                for _ in 0..<8 {
+                    if (detail["code"] as? String)?.lowercased() == "quotaexhausted" { throw CopilotFailure.quota }
+                    guard let next = (detail["innerError"] ?? detail["innererror"]) as? [String:Any] else { break }
+                    detail = next
+                }
+            }
+            throw CopilotFailure.denied
+        case 404: throw CopilotFailure.denied
         case 413: throw CopilotFailure.size
         case 429: throw CopilotFailure.busy
         default: throw CopilotFailure.unavailable

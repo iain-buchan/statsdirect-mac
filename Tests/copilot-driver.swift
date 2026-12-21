@@ -26,6 +26,7 @@ extension CopilotRegistration {
     var tokenStatus = 200
     var createStatus = 201
     var chatStatus = 200
+    var workIQFailureBody: Data?
     var requests = [URLRequest]()
     var chats = [[String:Any]]()
     var opened = 0
@@ -69,6 +70,7 @@ extension CopilotRegistration {
             guard body.isEmpty else { throw CopilotFailure.invalidReply }
             opened += 1
             if let hook = beforeChat { beforeChat = nil; try await hook() }
+            if createStatus == 403, let workIQFailureBody { return (403,workIQFailureBody) }
             return (createStatus,try JSONSerialization.data(withJSONObject:["id":conversation ?? "session-\(opened)"]))
         }
         // A question no longer comes this way: its answer is a stream of events.
@@ -127,7 +129,7 @@ extension CopilotRegistration {
               url.path == "/rest/conversations/\(id)/chatOverStream" else { throw CopilotFailure.invalidReply }
         chats.append(body)
         if let hook = duringChat { duringChat = nil; try await hook() }
-        if chatStatus != 200 { return (chatStatus,Data("PRIVATE_BODY".utf8)) }
+        if chatStatus != 200 { return (chatStatus,workIQFailureBody ?? Data("PRIVATE_BODY".utf8)) }
         let reply = nextAnswer ?? answer?() ?? "Reply from Copilot \(chats.count)"
         nextAnswer = nil
         if let whole { return (200,whole) }
@@ -356,6 +358,30 @@ extension CopilotRegistration {
             do { _ = try await ask(); throw CopilotFailure.invalidReply }
             catch let e as CopilotFailure { try check(e == reason && !e.localizedDescription.contains("PRIVATE_BODY"),"safe HTTP \(status) error, no fallback") }
         }
+        let codes: [(String,CopilotFailure)] = [
+            (#"{"error":{"code":"QuotaExhausted","message":"PRIVATE_BODY"}}"#, .quota),
+            (#"{"error":{"code":"Forbidden","innerError":{"code":"QuotaExhausted"}}}"#, .quota),
+            (#"{"error":{"code":"Forbidden","message":"QuotaExhausted PRIVATE_BODY"}}"#, .denied),
+            ("QuotaExhausted PRIVATE_BODY", .denied)
+        ]
+        for creating in [true,false] {
+            mock.createStatus = creating ? 403 : 201
+            mock.chatStatus = creating ? 200 : 403
+            for (json,reason) in codes {
+                let prior = store.items[config.key], initial = mock.requests.count, before = sent
+                mock.workIQFailureBody = Data(json.utf8)
+                do { _ = try await ask(); throw CopilotFailure.invalidReply }
+                catch let e as CopilotFailure {
+                    try check(e == reason && !e.localizedDescription.contains("PRIVATE_BODY") &&
+                              e.localizedDescription.contains("usage limit") == (reason == .quota),
+                              "only a structured Work IQ quota code gives the usage limit message at \(creating ? "creation" : "chat")")
+                    try check(mock.requests.count == initial + (creating ? 1 : 2) && sent == before + (creating ? 0 : 1) &&
+                              relaunched.recipient == expected && prior != nil && store.items[config.key] == prior,
+                              "no automatic retry, receipt only after dispatch and Microsoft account retained")
+                }
+            }
+        }
+        mock.workIQFailureBody = nil
         mock.chatStatus = 200
         mock.duringChat = { relaunched.cancelReply(); try Task.checkCancellation() }
         do { _ = try await ask(); throw CopilotFailure.invalidReply }

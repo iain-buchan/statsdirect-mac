@@ -489,7 +489,13 @@ import WebKit
                     return
                 }
                 guard requestID==token else { return }
-                savePartialReply();partial=""
+                // Why a Gemini reply ended stays beside its question (Windows 5.4.12). It is never sent with a later one.
+                let geminiReason = viewer.aiService.provider == .gemini && !(error is CancellationError)
+                    ? (error as? GeminiFailure).flatMap { $0.kind == .turn ? $0.message : nil } : nil
+                if partial.isEmpty, sent, let geminiReason {
+                    chat.messages.append(["id":replyID,"role":"assistant","text":geminiReason,"incomplete":"true","permissionAcknowledgment":"true"])
+                }
+                savePartialReply(reason:geminiReason);partial=""
                 // The allowance and busy sentences say that the question is back only when it has been put back.
                 let back=returned || input.string.isEmpty
                 if back { input.string=question;chat.draft=question }
@@ -599,11 +605,11 @@ import WebKit
         if keepingPartial { savePartialReply() }
         task?.cancel();task=nil;requestID=nil;activeContext=nil;partial="";render();updateConnection()
     }
-    private func savePartialReply() {
+    private func savePartialReply(reason: String? = nil) {
         guard let chat=conversation, !partial.isEmpty else { return }
         // A blank line puts the mark in a paragraph of its own, as Learning and Windows do, wherever the reply stopped.
         var row=["id":replyID,"rData":activeContext?.rData ?? "","role":"assistant",
-                 "text":partial+ConversationRScript.closingFence(partial)+"\n\n[Reply stopped before completion.]","incomplete":"true"]
+                 "text":partial+ConversationRScript.closingFence(partial)+"\n\n[Reply stopped before completion.]"+(reason.map { " "+$0 } ?? ""),"incomplete":"true"]
         if !answeringModel.isEmpty { row["model"]=answeringModel }
         chat.messages.append(row)
     }

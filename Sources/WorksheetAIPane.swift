@@ -75,6 +75,11 @@ struct WorksheetAIClarification: Equatable {
             choices[dimension] == "unsure" && value(for: dimension) == nil
         }
 
+        /// The answers given, in the words that joined the conversation (Windows Details), and the details answered with
+        /// I'm not sure (Windows UnsureDetails).
+        var details: [String] { ["goal", "scale", "design"].compactMap { answer(for: $0) } }
+        var unsureDetails: [String] { ["goal", "scale", "design"].filter { needsDescription(for: $0) } }
+
         mutating func useComparisonHint(_ goal: String) {
             guard value(for: "goal") == nil else { return }
             switch (goal, value(for: "design")) {
@@ -146,12 +151,12 @@ struct WorksheetAIClarification: Equatable {
 
     @MainActor static func latestPermission(for report: Document, revision: Int, questionID: String?,
                                             provider: AIProvider, recipient: String) -> WorksheetAIClarification {
-        let action = questionID == nil ? " for interpretation" : " for this question"
-        let caution = provider == .gemini ? " " + AIConnectionText.geminiPrivacy : ""
+        // Windows' words (5.4.12 LatestResultCard). The card is Google Gemini's alone.
         return .init(dimension: "report",
-                     question: "May I share just the latest analysis result in “\(report.title)” with \(provider.name)\(action)? The workbook and earlier chat stay on this Mac." + caution,
-                     options: [.init(id: "yes", label: "Yes", answer: questionID == nil ? "Interpret the latest result." : "Yes, share the latest result once."),
-                               .init(id: "no", label: "No", answer: "No, do not share the result.")],
+                     question: "Share the latest analysis result in “\(report.title)” with \(provider.name) for this question only? "
+                        + "Check the result for personal details first. The workbook stays private.",
+                     options: [.init(id: "yes", label: "Yes", answer: geminiInterpretation),
+                               .init(id: "no", label: "No", answer: "No, do not read the report.")],
                      reportRead: .init(id:report.id, revision:revision, questionID:questionID, latestRecipient:recipient))
     }
 
@@ -166,12 +171,24 @@ struct WorksheetAIClarification: Equatable {
                 "continuous measurement", "continuous measurements", "my outcome is measured on an interval or ratio scale"].contains(words)
     }
 
+    /// What Yes asks Google Gemini for, which is sent a question and never a card's own sentence about a method.
+    static let geminiInterpretation = "Please interpret the latest analysis result."
+    /// A typed answer that is one of the card's own (Windows MatchTypedAnswer): an answer's label or its sentence, or for
+    /// the scale card the words users write for an interval or ratio scale.
+    func typedAnswer(_ text: String) -> Option? {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let option = options.first(where: {
+            typed.caseInsensitiveCompare($0.label) == .orderedSame || typed.caseInsensitiveCompare($0.answer) == .orderedSame
+        }) { return option }
+        return dimension == "scale" && Self.typedIntervalAnswer(typed) ? options.first { $0.id == "interval" } : nil
+    }
+
     /// StatsDirect's offer to interpret an analysis that has just run (Windows InterpretationOfferCard): its question about
     /// the report with the purpose added. Yes and No work as for that question, and Yes also asks the assistant for the
     /// interpretation. The report's name is on the card only, never in the conversation.
-    @MainActor static func interpretationOffer(for report: Document, method: String) -> WorksheetAIClarification {
+    @MainActor static func interpretationOffer(for report: Document, method: String, gemini: Bool = false) -> WorksheetAIClarification {
         .init(dimension: "report", question: "May I read the report “\(report.title)” and interpret the results?", options: [
-            .init(id: "yes", label: "Yes", answer: "Yes, read the report and interpret the results of the \(method) analysis."),
+            .init(id: "yes", label: "Yes", answer: gemini ? geminiInterpretation : "Yes, read the report and interpret the results of the \(method) analysis."),
             .init(id: "no", label: "No", answer: "No, do not read the report.")
         ], reportRead: .init(id: report.id, revision: report.reportRevision, questionID: nil))
     }
@@ -1279,8 +1296,30 @@ final class WorksheetAIPlotLabel: NSTextField {
     /// and the engine checks them. For the user's Check (`confirm`), a selection the page or the engine refuses comes
     /// back as its text, for the card; otherwise the card is drawn without a check, as Windows draws a selection it
     /// cannot read. Nil when the workbook has gone.
+    /// Windows 5.4.12 (CanCheckWorksheetSelection): with Google Gemini a card checks cells on this computer only where Send
+    /// would give Google those cells: the workbook shared and confirmed, more than a lone cell selected, and a block, or
+    /// the whole worksheet in view, that can be sent. With any other assistant a card may always check.
+    private func mayCheckSelection(_ doc: Document) async -> Bool {
+        guard viewer.aiService.provider == .gemini else { return true }
+        guard !TutorPolicy.disabled, doc === workbook, conversation?.scope == .workbook, doc.aiWorksheet?.singleCell == false else { return false }
+        let area = (try? await doc.web.callAsyncJavaScript(
+            "return window.statsDirectGrid?.copilotSelection ? window.statsDirectGrid.copilotSelection() : null",
+            arguments: [:], in: nil, contentWorld: .page)) as? [String: Any]
+        guard let area, viewer.aiService.provider == .gemini, conversation?.scope == .workbook else { return false }
+        return area["blocked"] == nil && area["empty"] as? Bool != true
+    }
+
     private func readCard(_ doc: Document, _ kind: WorksheetAIDistribution.Kind, confirm: Bool) async -> CardRead? {
         let paired = kind == .paired, web = doc.web
+        if !(await mayCheckSelection(doc)) {
+            // No cell is read: the card asks for the sample size and distribution, and offers no check.
+            let fingerprint = await selectionFingerprint(doc)
+            guard !confirm, doc.web === web, viewer.documents.contains(where: { $0 === doc }) else { return nil }
+            guard let check = try? await measurementCheck(kind, read: nil, checks: false) else {
+                return .refused("The worksheet could not be read. Try again.")
+            }
+            return .read(check, fingerprint: fingerprint, caution: nil)
+        }
         let page = (try? await web.callAsyncJavaScript(
             "return window.statsDirectGrid?.aiMeasurementColumns ? await window.statsDirectGrid.aiMeasurementColumns(design) : null",
             arguments: ["design": paired ? "paired" : "independent"], in: nil, contentWorld: .page)) as? [String: Any]
@@ -1368,7 +1407,8 @@ final class WorksheetAIPlotLabel: NSTextField {
 
     /// The engine's card for a reading (statsdirect_measurement_check), its numbers in the user's format as the calculator
     /// gives them (main.swift), computed off the main thread. `read` nil is a selection that could not be read.
-    private func measurementCheck(_ kind: WorksheetAIDistribution.Kind, read: [String: Any]?) async throws -> WorksheetAIDistribution.Check {
+    private func measurementCheck(_ kind: WorksheetAIDistribution.Kind, read: [String: Any]?,
+                                  checks: Bool = true) async throws -> WorksheetAIDistribution.Check {
         let culture = Locale.current.identifier.components(separatedBy: "@")[0].replacingOccurrences(of: "_", with: "-")
         // The pinned engine uses this argument to calculate sizes as independent samples. The pane asks about pairing
         // only when the counts match, using the engine's counts to validate both the sample size and the design choice.
@@ -1376,9 +1416,10 @@ final class WorksheetAIPlotLabel: NSTextField {
                                       "separateSamples": kind == .independent, "read": read ?? NSNull()]
         // JSONSerialization would end the app on a number JSON cannot hold; the page sends only finite ones.
         guard JSONSerialization.isValidJSONObject(request) else { throw ChatGPTTutor.Failure(message: "The worksheet could not be read. Try again.") }
-        let reply = try await withCheckedThrowingContinuation { continuation in
+        var reply = try await withCheckedThrowingContinuation { continuation in
             viewer.analysisRequest(request, entry: "statsdirect_measurement_check") { continuation.resume(with: $0) }
         }
+        if !checks { reply["canCheck"] = false }
         guard let check = WorksheetAIDistribution.Check(reply, kind: kind) else { throw ChatGPTTutor.Failure(message: "The worksheet could not be read. Try again.") }
         return check
     }
@@ -1574,6 +1615,10 @@ final class WorksheetAIPlotLabel: NSTextField {
             showNotice("")
             render()
         }
+        // Google Gemini's size and distribution card checks cells only while Send would share them: it is read again.
+        if guideStaysHere, chat.scope != previousScope, let shown = distribution, shown.workbookID == workbookID, shown.card.kind != .choose {
+            issueGuidanceToken(changed: true)
+        }
         // With nothing shared there is nothing to confirm, so the reminder to confirm sharing goes too.
         if !chat.share, notice.stringValue == Self.confirmSharingFirst { showNotice("") }
         updateControls()
@@ -1707,6 +1752,33 @@ final class WorksheetAIPlotLabel: NSTextField {
                 return
             }
         }
+        // Google Gemini (Windows 5.4.12 TryStartGeminiGuide, TryAnswerTypedWorksheetClarification): the method guide is
+        // StatsDirect's own, on this computer. Its own question starts it, and a typed answer that is one of a card's
+        // answers is taken as that answer. Nothing is sent.
+        if guideStaysHere, visible, !isBusy, !TutorPolicy.disabled, let chat = conversation {
+            if Self.startsGuide(question) {
+                guard let document = workbook, hasData(document) else { showNotice(Self.guideNeedsData); return }
+                if viewer.active !== document { viewer.tabs.selectTabViewItem(document.item) }
+                guard workbook === document, conversation === chat, let goal = WorksheetAIClarification.make("goal") else { return }
+                input.string = ""
+                chat.draft = ""
+                showNotice("")
+                startGuide(goal, in: chat, document: document)
+                return
+            }
+            if offer == nil, let pending = clarification, pending.workbookID == workbookID, pending.card.reportRead == nil,
+               let option = pending.card.typedAnswer(question) {
+                let token = guidanceToken
+                Task { @MainActor [weak self] in
+                    guard let self, self.conversation === chat, self.input.string == draft,
+                          await self.answerClarification(option.id, token: token, typed: true),
+                          self.conversation === chat, self.input.string == draft else { return }
+                    self.input.string = ""
+                    chat.draft = ""
+                }
+                return
+            }
+        }
         if clarification?.card.dimension == "scale" {
             if WorksheetAIClarification.typedIntervalAnswer(question) {
                 guard let (_, chat) = submissionContext(question, typed: true) else { return }
@@ -1753,6 +1825,51 @@ final class WorksheetAIPlotLabel: NSTextField {
     /// The card that shares only the latest analysis result, with the workbook kept private, is Google Gemini's alone
     /// (Windows 5.4.12 LatestResultCard).
     private var supportsLatestResult: Bool { viewer.aiService.provider == .gemini }
+
+    /// Google Gemini's method guide is StatsDirect's own, on this computer, whatever is shared: only Send, or Yes on the
+    /// card about a report, starts a Gemini turn (Windows 5.4.12 SendQuestionAsync).
+    private var guideStaysHere: Bool { viewer.aiService.provider == .gemini }
+    private func guideAvailable(_ chat: Conversation) -> Bool { guideStaysHere || chat.scope != .questionOnly }
+    static let guideNeedsData = "Enter data or choose Open example workbook to start the method guide."
+    static let reviewDraft = "Review the question below. Add any study details you want to include before choosing Send."
+    static let draftUnchanged = "Your draft is unchanged. You can use this question instead.\n\n"
+    static let noCellsRead = " Choose the sample size and distribution below. No cell values were read."
+
+    /// The guide's own question or its button's words, typed, with or without closing punctuation.
+    static func startsGuide(_ text: String) -> Bool {
+        var typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let last = typed.last, ".?!".contains(last) { typed.removeLast() }
+        typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ["Help me choose a statistical method", "Help me choose a method"].contains { typed.caseInsensitiveCompare($0) == .orderedSame }
+    }
+
+    /// Windows 5.4.12 (DraftGeminiMethodQuestion): the answers chosen become one question in the question box, for the user
+    /// to review, add to and send. Only those answers are proposed: nothing of the conversation or of a document.
+    private func draftGeminiQuestion(_ answer: String, _ answers: WorksheetAIClarification.Answers, typed: Bool, in chat: Conversation) {
+        let unsure = answers.unsureDetails.compactMap { WorksheetAIClarification.make($0)?.options.first { $0.id == "unsure" }?.answer }
+        let question = ([Self.guidanceQuestion] + answers.details + unsure).joined(separator: " ")
+        chat.clarificationAnswers = answers
+        chat.awaitsMethodDetail = false
+        chat.awaitsStudyDescription = false
+        cardFocus = false
+        cancelAnalysis()
+        clarification = nil
+        distribution = nil
+        if typed { input.string = ""; chat.draft = "" }
+        var guidance = answers.needsDescription(for: "goal") ? WorksheetAIClarification.studyDescriptionQuestion + " " : ""
+        if input.string.isEmpty {
+            input.string = question
+            chat.draft = question
+            guidance += Self.reviewDraft
+        } else {
+            // An unrelated draft is never replaced, and never joined to a new question.
+            guidance += Self.draftUnchanged + question
+        }
+        appendLocalExchange(answer, reply: guidance, in: chat)
+        render()
+        viewer.window.makeFirstResponder(input)
+        input.setSelectedRange(NSRange(location: (input.string as NSString).length, length: 0))
+    }
 
     /// A question answered on this computer for Microsoft Copilot. Neither row ever travels: no account, later message
     /// or later grant promotes a local exchange to outbound history (Windows FinishLocal).
@@ -1945,7 +2062,8 @@ final class WorksheetAIPlotLabel: NSTextField {
         // mode excludes its history.
         let continuesGuide = chat.awaitsMethodDetail || answeringGuideCard || chat.awaitsStudyDescription
         let continuation = answers ?? (typed && continuesGuide ? chat.clarificationAnswers : nil)
-        let confirmedAnswers = currentQuestionOnly ? nil : continuation
+        // Google Gemini is sent the current question alone: the answers given on cards are in the question the user reviewed.
+        let confirmedAnswers = currentQuestionOnly || provider == .gemini ? nil : continuation
         if let confirmedAnswers { chat.clarificationAnswers = confirmedAnswers }
         else if typed || question == Self.guidanceQuestion { chat.clarificationAnswers = .init() }
         chat.awaitsMethodDetail = false
@@ -1961,7 +2079,11 @@ final class WorksheetAIPlotLabel: NSTextField {
         // sharing of the unchanged example workbook. The first call for a report the user has not allowed reads nothing:
         // the turn is ended here and StatsDirect asks its own question (Windows ScriptAIPane.cs ReadWorksheetReportAsync).
         let fromReport = viewer.active?.reportEntries != nil
-        let wantsReport = !usesSnapshots || resuming != nil || singleResult || ApprovedAIContext.asksAboutReport(question)
+        // With the workbook kept private, Google Gemini is offered the latest result for a question that asks about one
+        // (Windows 5.4.12, SendQuestionAsync latestReport).
+        let asksOfReport = provider == .gemini && !shared ? GeminiClient.isExplanation(question) || GeminiClient.asksAboutResult(question)
+            : ApprovedAIContext.asksAboutReport(question)
+        let wantsReport = !usesSnapshots || resuming != nil || singleResult || asksOfReport
             || localExplanation || (provider == .copilot && WorksheetEconomy.asksCopilotToExplain(question))
         let reportInFront = (shared || mayOfferLatestResult(chat)) && fromReport && wantsReport ? viewer.active : nil
         let reportRevision = reportInFront?.reportRevision
@@ -2141,7 +2263,9 @@ final class WorksheetAIPlotLabel: NSTextField {
                     try answerLocally(WorksheetEconomy.needsReport)
                     return
                 }
-                if usesSnapshots, let reportInFront, !singleResult, !chat.reportsAllowed.contains(reportInFront.id) {
+                // Google Gemini with the workbook kept private is asked for each question: its Yes covers one result once.
+                if usesSnapshots, let reportInFront, !singleResult,
+                   (provider == .gemini && !shared) || !chat.reportsAllowed.contains(reportInFront.id) {
                     // These providers have no report-request tool. Ask locally, before
                     // sending even the question. Yes resumes this exact turn.
                     guard viewer.active === reportInFront, reportInFront.reportRevision == reportRevision,
@@ -2196,7 +2320,11 @@ final class WorksheetAIPlotLabel: NSTextField {
                                                                       workbook:workbook,context:context) : []
                 try context.check()
                 let reference: String
-                if singleResult {
+                if provider == .gemini {
+                    // Only a confirmed worksheet question carries the method list to Gemini (Windows 5.4.12).
+                    reference = shared && !singleResult && !(reportInFront != nil && GeminiClient.isExplanation(question))
+                        ? Self.methodListHeading + "\n" + Self.methodsByMenu(viewer.worksheetAIMethods) : ""
+                } else if singleResult {
                     reference = "Only the latest displayed analysis result was approved for this question. No workbook data or earlier chat is available."
                 } else {
                     reference = answersReference
@@ -2273,16 +2401,22 @@ final class WorksheetAIPlotLabel: NSTextField {
                     return
                 }
                 let reads = Self.encode(context.reads)
+                // Why a Gemini reply ended stays beside its question (Windows 5.4.12). It is never sent with a later one.
+                let geminiReason = provider == .gemini && !stopped ? (error as? GeminiFailure).flatMap { $0.kind == .turn ? $0.message : nil } : nil
                 if !partial.isEmpty {
                     // An incomplete reply: its completed code can still be copied, or opened in R for review, as on Windows
                     // (ScriptAIPane.cs). It keeps the worksheet values read for it, which that code may use. A blank line puts
                     // the mark in a paragraph of its own, as Learning and Windows do, wherever the reply stopped.
-                    var row = ["id": replyID, "role": "assistant", "text": partial + ConversationRScript.closingFence(partial) + "\n\n[Reply stopped before completion.]",
+                    var row = ["id": replyID, "role": "assistant", "text": partial + ConversationRScript.closingFence(partial) + "\n\n[Reply stopped before completion.]"
+                                   + (geminiReason.map { " " + $0 } ?? ""),
                                "incomplete": "true", "reads": reads]
                     if !answeringModel.isEmpty { row["model"] = answeringModel }
                     context.attachWorksheetInputs(to: &row)
                     if staged.requestedWorksheetData && context.rData.isEmpty { row["unavailableRInputs"] = "true" }
                     chat.messages.append(row)
+                } else if sent, let geminiReason {
+                    chat.messages.append(["id": replyID, "role": "assistant", "text": geminiReason, "incomplete": "true",
+                                          "permissionAcknowledgment": "true"])
                 } else if !context.reads.isEmpty {
                     chat.messages.append(["id": replyID, "role": "assistant", "text": stopped ? Self.stoppedBeforeText : Self.noReply,
                                           "incomplete": "true", "reads": reads])
@@ -2571,6 +2705,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                            "worksheetStarters": showStarters,
                            "worksheetActions": inlineActions(),
                            "introduction": empty ? "This workbook is empty."
+                               : guideStaysHere ? "What statistical question would you like to ask?"
                                : "Ask for help analysing this workbook. You can choose a method, review the selection and run it locally."])
         updateControls()
     }
@@ -2916,6 +3051,7 @@ final class WorksheetAIPlotLabel: NSTextField {
             var updated = card
             if card.plot != nil { updated.plot = nil }
             else {
+                guard await mayCheckSelection(workbook) else { return false }
                 guard let read = await readPlot(workbook) else { return false }
                 guard token == guidanceToken, offer == nil, distribution?.workbookID == workbook.id, distribution?.card.kind == card.kind else { return true }
                 guard inFront(workbook) else { return false }
@@ -3011,7 +3147,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     /// only once it settles and only when its short caption changes, so a click can arrive before that report or after
     /// a change the caption does not show. A refused card is drawn again with a new token. Returns whether it was sent.
     @discardableResult
-    func answerClarification(_ choice: String, token: String) async -> Bool {
+    func answerClarification(_ choice: String, token: String, typed: Bool = false) async -> Bool {
         if clarification?.card.reportID != nil { return answerReportPermission(choice, token: token) }
         func current() -> (Document, String, WorksheetAIClarification.Option)? {
             guard visible, !isBusy, !TutorPolicy.disabled, token == guidanceToken, let workbook, workbookID == workbook.id,
@@ -3029,7 +3165,7 @@ final class WorksheetAIPlotLabel: NSTextField {
             return false
         }
         guard inFront(document) else { return false }
-        guard chat.scope != .questionOnly else {
+        guard guideAvailable(chat) else {
             showNotice("Type your full question in question-only mode."); return false
         }
         var answers = chat.clarificationAnswers
@@ -3038,7 +3174,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         if choseInterval, let hint = clarification?.card.comparisonHint {
             answers.useComparisonHint(hint)
         }
-        if dimension == "goal", option.id == "unsure" {
+        if dimension == "goal", option.id == "unsure", !guideStaysHere {
             chat.clarificationAnswers = answers
             chat.awaitsMethodDetail = false
             chat.awaitsStudyDescription = true
@@ -3077,7 +3213,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         var severalSets = false
         if answers.comparisonKind != nil {
             guard let selected = await selectedMeasurementColumns(document) else { return false }
-            guard current()?.0 === document, conversation === chat, chat.scope != .questionOnly,
+            guard current()?.0 === document, conversation === chat, guideAvailable(chat),
                   inFront(document) else { return false }
             guard selected.fingerprint == nil || selected.fingerprint == expected else {
                 issueGuidanceToken()
@@ -3090,7 +3226,7 @@ final class WorksheetAIPlotLabel: NSTextField {
            let kind = answers.comparisonKind {
             guard let reading = await readCard(document, kind, confirm: false) else { return false }
             let latest = await selectionFingerprint(document)
-            guard current()?.0 === document, conversation === chat, chat.scope != .questionOnly,
+            guard current()?.0 === document, conversation === chat, guideAvailable(chat),
                   inFront(document) else { return false }
             guard latest == expected else {
                 issueGuidanceToken()
@@ -3106,7 +3242,8 @@ final class WorksheetAIPlotLabel: NSTextField {
                 }
                 let comparison = kind == .paired ? "a comparison of response of a group under different conditions"
                     : "a comparison of two independent groups"
-                let detail = check.sizeKnown || !check.diagnostics.isEmpty ? " It has checked your two selected columns on your computer."
+                let detail = !check.canCheck && guideStaysHere && !check.sizeKnown && check.diagnostics.isEmpty ? Self.noCellsRead
+                    : check.sizeKnown || !check.diagnostics.isEmpty ? " It has checked your two selected columns on your computer."
                     : " Select the two columns of measurements and it will check them on your computer."
                 chat.clarificationAnswers = answers
                 appendLocalExchange(option.answer,
@@ -3132,6 +3269,26 @@ final class WorksheetAIPlotLabel: NSTextField {
         case ("scale", "unsure", _): helpTopic = .independent
         default: helpTopic = nil
         }
+        if guideStaysHere {
+            // Windows 5.4.12 (ApplyWorksheetAction): the questions that remain are asked here, then one question is drafted
+            // for the user to review and send.
+            let next: String?
+            switch dimension {
+            case "goal" where option.id == "association" || option.id == "agreement": next = "scale"
+            case "scale" where answers.value(for: "design") == nil && option.id != "unsure": next = "design"
+            default: next = nil
+            }
+            guard let next, let card = WorksheetAIClarification.make(next) else {
+                draftGeminiQuestion(option.answer, answers, typed: typed, in: chat)
+                return true
+            }
+            chat.clarificationAnswers = answers
+            appendLocalExchange(option.answer, reply: card.question, in: chat)
+            clarification = (card, document.id)
+            issueGuidanceToken()
+            render()
+            return true
+        }
         return submit(option.answer, typed: false, helpTopic: helpTopic, answers: answers, explainInConversation: true,
                       notTwoColumns: severalSets)
     }
@@ -3155,11 +3312,15 @@ final class WorksheetAIPlotLabel: NSTextField {
               let document = workbook, hasData(document) else { return }
         if viewer.active !== document { viewer.tabs.selectTabViewItem(document.item) }
         guard workbook === document, let chat = conversation else { return }
-        guard chat.scope != .questionOnly, let goal = WorksheetAIClarification.make("goal") else {
+        guard guideAvailable(chat), let goal = WorksheetAIClarification.make("goal") else {
             submit(Self.guidanceQuestion, typed: false)
             return
         }
         cardFocus = viewer.window.firstResponder === helpChoose
+        startGuide(goal, in: chat, document: document)
+    }
+
+    private func startGuide(_ goal: WorksheetAIClarification, in chat: Conversation, document: Document) {
         cancelAnalysis()
         distribution = nil
         chat.clarificationAnswers = .init()
@@ -3369,7 +3530,8 @@ final class WorksheetAIPlotLabel: NSTextField {
                     self.clarification = (.latestPermission(for:report, revision:report.reportRevision, questionID:nil,
                                                              provider:self.viewer.aiService.provider, recipient:recipient), opened.workbookID)
                 } else {
-                    self.clarification = (.interpretationOffer(for: report, method: opened.method), opened.workbookID)
+                    self.clarification = (.interpretationOffer(for: report, method: opened.method,
+                                                               gemini: self.viewer.aiService.provider == .gemini), opened.workbookID)
                 }
                 self.issueGuidanceToken()
             }

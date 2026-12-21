@@ -322,7 +322,7 @@ extension Viewer {
                 if approved != nil { keepRContext() }
                 try Task.checkCancellation()
                 guard doc.learningRequestID == id else { return }
-                self.learningScript(doc,"reply",["id":id,"recipient":recipient,"text":result.text,"model":result.model,"responseID":result.responseID,"promptVersion":result.promptVersion,"courseSources":courseSources,"workspaceSources":workspace.sources,"diagnostics":diagnostics])
+                self.learningScript(doc,"reply",["id":id,"recipient":recipient,"text":result.text,"model":result.model,"responseID":result.responseID,"promptVersion":result.promptVersion,"courseSources":self.aiService.provider == .gemini ? [] : courseSources,"workspaceSources":workspace.sources,"diagnostics":diagnostics])
                 // The early line about the allowance, once for each window, is a notice on the page when it is due.
                 if let warning = self.aiService.takeAllowanceWarning(for:recipient) { self.learningScript(doc,"notice",warning) }
             } catch {

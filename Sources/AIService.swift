@@ -43,8 +43,7 @@ import Cocoa
         guard !current.blocked, current.provider != .chatGPT else { return }
         let store = AIConnectionStore(folder:chat.storage.deletingLastPathComponent().appendingPathComponent("AI Connection"))
         if current.allows(.gemini) {
-            let folder = chat.storage.deletingLastPathComponent().appendingPathComponent("Gemini", isDirectory: true)
-            let client = GeminiClient(folder: folder, configuration: geminiConfiguration) { [weak self] in
+            let client = GeminiClient(configuration: geminiConfiguration) { [weak self] in
                 guard let self, !self.ended else { return false }
                 let policy = self.policySource()
                 return policy.allows(.gemini) && policy == self.current
@@ -115,12 +114,12 @@ import Cocoa
     var signInEnded: Bool { isChatGPT && chat.signInEnded }
     var status: String {
         if isChatGPT { return chat.status }
-        if let error = gemini?.failure { return error.localizedDescription }
+        if let detail = gemini?.detail { return detail }
         if let error = claude?.failure { return error.localizedDescription }
         if let error = copilot?.failure { return error.localizedDescription }
         return current.blocked ? current.explanation : current.needsChoice ? AIProviderPolicy.copilotNotSetUp : "Not connected"
     }
-    var connectionError: String? { isChatGPT ? nil : (copilot?.failure?.localizedDescription ?? gemini?.failure?.localizedDescription) }
+    var connectionError: String? { isChatGPT ? nil : (copilot?.failure?.localizedDescription ?? gemini?.detail) }
 
     func snapshot(checking: Bool = false) -> AIConnectionSnapshot {
         if isChatGPT { return chat.snapshot(checking:checking) }
@@ -201,14 +200,18 @@ import Cocoa
             }
         }
         if claude != nil || gemini != nil {
-            let prompt = try ApprovedAIContext.prompt(provider:current.provider,question:question,purpose:purpose,messages:messages,
-                                                       instructions:instructions,reference:context,notes:notes,snapshots:approved.records)
             let reply: ChatGPTTutor.Reply
             let sameClient: Bool
             if let client = gemini {
+                // Google Gemini is sent the current question, and nothing of the conversation before it.
+                let text = try GeminiClient.currentQuestion(messages)
+                let prompt = try ApprovedAIContext.geminiPrompt(question:text,purpose:purpose,instructions:instructions,
+                                                                 methods:purpose == .worksheet ? context : "",snapshots:approved.records)
                 reply = try await client.ask(expected:expected,context:approved,prompt:prompt,progress:shown)
                 sameClient = self.gemini === client
             } else if let client = claude {
+                let prompt = try ApprovedAIContext.prompt(provider:current.provider,question:question,purpose:purpose,messages:messages,
+                                                           instructions:instructions,reference:context,notes:notes,snapshots:approved.records)
                 reply = try await client.ask(expected:expected,context:approved,prompt:prompt,progress:shown)
                 sameClient = self.claude === client
             } else { throw AIDataFailure.changed }

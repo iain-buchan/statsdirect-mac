@@ -17,7 +17,7 @@ struct AIProvider: Equatable, Hashable {
     static let copilot = AIProvider(id: "microsoftcopilot", name: "Microsoft Copilot", company: "Microsoft")
     /// The provider as AI Options lists it: "ChatGPT, from OpenAI".
     var optionTitle: String {
-        if self == .gemini { return name }
+        if self == .gemini { return name + " (via Antigravity)" }
         if self == .copilot { return "Microsoft Copilot (work or school)" }
         if self == .claude { return "Claude (API key)" }
         return company.isEmpty ? name : name + ", from " + company
@@ -69,7 +69,10 @@ enum AIConnectionText {
     static func finishSignIn(_ provider: AIProvider) -> String { "Finish \(provider.name) sign-in…" }
     static let retry = "Retry"
     static let disabled = "AI restricted by policy"
-    static let geminiPrivacy = "Use only public or synthetic data. Do not send confidential information to Google Antigravity."
+    /// Google Gemini, in Windows' words (5.4.12).
+    static let geminiReview = "Google may review shared content. Leave out confidential information. Earlier messages are not sent again."
+    static let geminiDocuments = "Gemini receives your current question. Worksheet AI automatically shares the unchanged public Example workbook, but asks before it first reads a report. Other documents require confirmation. Shared names and excerpts may be included. Earlier messages and lessons stay here. Leave out confidential or identifying information."
+    static let geminiLearning = " Google may review shared content. Leave out confidential information and anything that could identify someone. Each question starts a new chat."
     static let copilotContext = "Copilot may also use Microsoft 365 content you can access."
     static let snapshotWorkbooks = "Sharing includes workbook names. With one workbook, Send includes the selected block of cells, or the whole worksheet in view when no block is selected, with the sheet name and row 1 headings. At most 4,000 cells in up to 32 columns are sent."
     static func snapshotDocuments(_ provider: AIProvider) -> String {
@@ -78,7 +81,7 @@ enum AIConnectionText {
     /// What a provider without StatsDirect's tools is sent, said wherever sharing is confirmed. Empty for ChatGPT.
     static func snapshotSharing(_ provider: AIProvider) -> String {
         if provider == .chatGPT { return "" }
-        let extra = provider == .copilot ? " " + copilotContext : provider == .gemini ? " " + geminiPrivacy : ""
+        let extra = provider == .copilot ? " " + copilotContext : provider == .gemini ? " " + geminiReview : ""
         return " " + snapshotWorkbooks + extra
     }
     static let disabledHelp = "Online AI is disabled by your organisation. Local analysis, R, lessons and help remain available."
@@ -117,14 +120,6 @@ enum AIConnectionText {
     /// What the connection control says on hover, keyboard focus and to VoiceOver.
     static func controlHelp(_ snapshot: AIConnectionSnapshot) -> String {
         let name = snapshot.provider.name
-        if snapshot.provider == .gemini {
-            switch snapshot.state {
-            case .setup: return "Install the Antigravity CLI, then choose Retry in AI Options. Your draft is kept."
-            case .signedOut: return "Choose Continue with Google in AI Options. Your draft is kept."
-            case .offline: return "StatsDirect could not connect to Google Gemini. Check Antigravity and choose Retry."
-            default: break
-            }
-        }
         if snapshot.provider == .claude {
             switch snapshot.state {
             case .signedOut, .setup: return "Set up your Claude API key in AI Options. Your draft is kept."
@@ -164,7 +159,7 @@ enum AIConnectionText {
     }
     /// A reply stopped because the same account signed in again (host contract 2, the last row of its table).
     static func signedInAgain(_ provider: AIProvider) -> String {
-        (provider == .claude ? "Your Claude connection changed" : "You signed in to \(provider.name) again")
+        (provider == .claude || provider == .gemini ? "Your \(provider.name) connection changed" : "You signed in to \(provider.name) again")
             + ", so the reply was stopped. Your question is back in the question box."
     }
     static func signInAgain(_ provider: AIProvider) -> String { "Sign in again…" }

@@ -744,7 +744,7 @@ extension CopilotRegistration {
         managed.removeAll()
         v.aiService.synchronise()
         v.openAIOptions()
-        try check(options.providerPopup.itemTitles == ["ChatGPT, from OpenAI","Claude (API key)","Google Gemini"] && options.providerPopup.indexOfSelectedItem == -1 &&
+        try check(options.providerPopup.itemTitles == ["ChatGPT, from OpenAI","Claude (API key)","Google Gemini (via Antigravity)"] && options.providerPopup.indexOfSelectedItem == -1 &&
                   options.providerPopup.isEnabled && options.primary.isHidden && options.secondary.isHidden &&
                   options.detail.stringValue == "Microsoft Copilot is available only where your organisation has set it up. Choose a provider above." &&
                   options.paragraphs.allSatisfy(\.isHidden),"Copilot no longer set up: it is not listed and another provider is asked for")

@@ -277,7 +277,7 @@ extension Viewer {
         let source = documents.first(where:{$0.id == sourceID})
         let choices = documents.filter{$0.kind != "learn"}.map{["id":$0.id,"title":$0.title,"kind":$0.kind]}
         Task { @MainActor in
-            var label = TutorPolicy.disabled ? "Online tutor disabled · local learning is available" : doc.learningSourceID == "__none__" ? "Lessons only · open documents are not shared" : doc.learningSourceID.isEmpty ? "All open documents · session sharing applies" : source.map{"Selected context: " + $0.title} ?? "Selected document is closed · choose another context"
+            var label = TutorPolicy.disabled ? "Online tutor disabled · local learning is available" : doc.learningSourceID == "__none__" ? (aiService.provider == .gemini ? "Question only · no documents" : "Lessons only · open documents are not shared") : doc.learningSourceID.isEmpty ? "All open documents · session sharing applies" : source.map{"Selected context: " + $0.title} ?? "Selected document is closed · choose another context"
             if doc.learningSourceID != "__none__" { label += aiSharing.accepted ? " · sharing accepted for this app session" : " · confirmation required" }
             if let source, source.kind == "grid", doc.learningSourceID != "__none__", !TutorPolicy.disabled {
                 do {

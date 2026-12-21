@@ -80,4 +80,25 @@ enum AIDataFailure: Error, LocalizedError {
         guard guidance.utf8.count + json.utf8.count <= 200_000 else { throw AIDataFailure.size(provider.name) }
         return (guidance,json)
     }
+
+    /// What Google Gemini is sent, as on Windows from 5.4.12: the current question alone when nothing is approved for it. Otherwise
+    /// the question with the approved material and the instructions. Never an earlier message, a lesson, a setting or a pane's notes.
+    /// `methods`: StatsDirect's methods by menu, which only a confirmed worksheet question carries.
+    static func geminiPrompt(question: String, purpose: ChatGPTTutor.Purpose, instructions: String, methods: String = "",
+                             snapshots: [[String:Any]]) throws -> String {
+        guard !snapshots.isEmpty else { return question }
+        // A short request to explain an approved result needs its reported estimates, not a method catalogue, software
+        // instructions or a reconstruction from the raw worksheet.
+        let results = snapshots.contains { $0["results"] != nil }
+        let explaining = purpose == .worksheet && results && GeminiClient.isExplanation(question)
+        let prepared = try prompt(provider:.gemini,question:question,purpose:purpose,messages:[],instructions:instructions,
+                                  reference:purpose == .worksheet && !explaining ? methods : "",notes:[],snapshots:snapshots)
+        var guidance = explaining ? GeminiText.resultInstructions : prepared.instructions
+        if !explaining && results { guidance += "\n" + GeminiText.fromResults }
+        guidance += "\n" + GeminiText.snapshotOnly
+        // Google's program reads an at sign as a reference to a file.
+        let text = guidance + "\n" + prepared.json.replacingOccurrences(of:"@",with:"\\u0040")
+        guard text.utf8.count <= 200_000 else { throw AIDataFailure.size(AIProvider.gemini.name) }
+        return text
+    }
 }

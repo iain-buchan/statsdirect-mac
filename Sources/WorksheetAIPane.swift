@@ -355,21 +355,52 @@ struct WorksheetAIDistribution {
     let kind: Kind
     var check: Check?
     var feedback: String?
+    /// What the card says while nothing else is said there (Windows 5.4.11, IntervalDecision.LayoutCaution and the feedback a
+    /// card is drawn with): that one of its two columns may hold group labels, group codes or row numbers and not
+    /// measurements, or that three or more columns of measurements are selected. It stops no choice.
+    var caution: String?
     var confirmedIndependent: Bool
     /// The plot while the paired card shows it. A new reading of the selection starts without one.
     var plot: Plot?
 
-    init(kind: Kind, check: Check? = nil, confirmedIndependent: Bool = false) {
+    init(kind: Kind, check: Check? = nil, caution: String? = nil, confirmedIndependent: Bool = false) {
         self.kind = kind
         self.check = check
+        self.caution = caution
         self.confirmedIndependent = confirmedIndependent
+    }
+
+    /// Windows 5.4.11 (ScriptAIPane.WorksheetAnalysis.cs SeveralMeasurementColumns): the Help's two comparisons, and this
+    /// card, are for two sets of measurements. With this many columns of measurements selected, or more, the card does
+    /// not apply (Iain, 20 December 2026: four selected columns of matched measurements were given the paired t test).
+    static let severalMeasurementColumns = 3
+    /// What the card's tool tells the assistant of such a selection (Windows TwoColumnsOnly). It says only that the
+    /// selection is not two columns: with the workbook unshared the assistant is told nothing else of the selection.
+    static func twoColumnsOnly(_ notDone: String) -> String {
+        notDone + ", and the current selection is not two columns. "
+            + "If the user is comparing more than two groups or more than two sets of matched measurements, recommend a method for them all and stage it. "
+            + "If they want to compare two, ask them to select those two columns first."
+    }
+    /// What goes with a comparison's answers that StatsDirect handed to the assistant in place of the card (Windows
+    /// SelectionNotTwoColumns), as the reference's selectionNote.
+    static let selectionNotTwoColumns = "StatsDirect's card for two sets of measurements was not shown, because the current selection is not two columns. "
+        + "If the user is comparing more than two groups or more than two sets of matched measurements, recommend a method for them all. "
+        + "If they want to compare two, ask them to select those two columns first."
+    /// The methods that compare two columns of measurements (Windows ScriptAIPane.cs, the staging tool's check). Windows
+    /// refuses to stage one of them on three or more columns of measurements and tells the assistant. The Mac's assistant
+    /// stages nothing: it names methods, and the user chooses one from the reply. So the Mac refuses that choice, and
+    /// tells the user, in the card's words.
+    static let twoColumnMethods: Set<String> = ["TPaired", "TUnpaired", "ZUnpaired", "Wilcoxon", "MannWhitney", "Smirnov", "VarianceRatio"]
+    static func twoColumnMethodNotice(_ columns: Int) -> String {
+        "\(columns) columns of measurements are selected. This method compares two: select the two columns to compare. "
+            + "To compare all \(columns), type your question below."
     }
 
     static let tool = "statsdirect_choose_worksheet_t_test"
     /// Windows' guidance-only answer to any refusal of the card's tool (ChatGPTTutor.cs:369), which says nothing about the workbook.
     static let questionOnlyRefusal = "The analysis proposal could not be staged."
     static var definition: [String: Any] {
-        TutorTools.tool(tool, "Open the Help decision tree for a quantitative comparison. Omit design when the study design is unclear. Use paired for matched pairs and independent for two independent samples. The card considers the relevant counts and distributions locally. This tool shares no diagnostic data and runs no analysis.",
+        TutorTools.tool(tool, "Open the Help decision tree for a quantitative comparison of two groups or two sets of measurements. It is not for more than two. Omit design when the study design is unclear. Use paired for matched pairs and independent for two independent samples. The card considers the relevant counts and distributions locally. This tool shares no diagnostic data and runs no analysis.",
                         ["design": ["type": "string", "enum": ["paired", "independent"]]])
     }
 
@@ -583,7 +614,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     }
     /// A distribution card's reading of the live selection, or the text to show the user instead.
     private enum CardRead {
-        case read(WorksheetAIDistribution.Check, fingerprint: String?)
+        case read(WorksheetAIDistribution.Check, fingerprint: String?, caution: String?)
         case refused(String)
     }
 
@@ -1167,9 +1198,9 @@ final class WorksheetAIPlotLabel: NSTextField {
                 guard let read = await self?.readCard(doc, kind, confirm: false), let self, self.guidanceToken == token,
                       self.workbookID == doc.id, self.distribution?.workbookID == doc.id, self.distribution?.card.kind == kind else { return }
                 switch read {
-                case .read(let check, let fingerprint):
+                case .read(let check, let fingerprint, let caution):
                     // A different selection clears feedback and any confirmation of equal-sized independent groups.
-                    self.distribution = (WorksheetAIDistribution(kind: kind, check: check), doc.id)
+                    self.distribution = (WorksheetAIDistribution(kind: kind, check: check, caution: caution), doc.id)
                     self.guidanceToken = UUID().uuidString
                     self.guidanceFingerprint = fingerprint
                     self.renderGuidance()
@@ -1228,17 +1259,49 @@ final class WorksheetAIPlotLabel: NSTextField {
             }
             if read == nil { refusal = unreadable }
         }
-        if confirm, let refusal { return .refused(refusal) }
+        // Windows 5.4.11: three or more selected columns of measurements are named as that in place of the selection's
+        // refusal, on the card as it is drawn and at its Check; and a column of the two that may not hold measurements is
+        // cautioned about (Grid/measurement-columns.mjs `several` and `caution`).
+        let several = page?["several"] as? String
+        if confirm, let refusal { return .refused(several ?? refusal) }
+        let caution = several ?? page?["caution"] as? String
         var fingerprint = page?["fingerprint"] as? String
         if page == nil { fingerprint = await selectionFingerprint(doc) }
         do {
-            return .read(try await measurementCheck(kind, read: read), fingerprint: fingerprint)
+            return .read(try await measurementCheck(kind, read: read), fingerprint: fingerprint, caution: caution)
         } catch {
             if confirm || read == nil { return .refused(error.localizedDescription) }
             // A reading the engine could not check leaves the card unread, as an unreadable selection does.
             guard let check = try? await measurementCheck(kind, read: nil) else { return .refused(error.localizedDescription) }
-            return .read(check, fingerprint: fingerprint)
+            return .read(check, fingerprint: fingerprint, caution: caution)
         }
+    }
+
+    /// Windows 5.4.11 (frmSpreadsheetGear.MeasurementDiagnostics.cs CountSelectedMeasurementColumns and
+    /// SelectedColumnSpan; Grid/measurement-columns.mjs selectedMeasurementColumns): how many of the selected columns hold
+    /// a number in the selected rows, counted on this Mac and sent nowhere, and how many columns the selection spans
+    /// (nil for whole rows), with the click fingerprint of the same call. Zero while the worksheet cannot be read, as on
+    /// Windows. Nil when the workbook has gone.
+    private func selectedMeasurementColumns(_ doc: Document) async -> (count: Int, span: Int?, fingerprint: String?)? {
+        let web = doc.web
+        let reply = (try? await web.callAsyncJavaScript(
+            "return window.statsDirectGrid?.aiSelectedMeasurementColumns ? window.statsDirectGrid.aiSelectedMeasurementColumns() : null",
+            arguments: [:], in: nil, contentWorld: .page)) as? [String: Any]
+        guard doc.web === web, viewer.documents.contains(where: { $0 === doc }) else { return nil }
+        return (reply?["count"] as? Int ?? 0, reply?["span"] as? Int, reply?["fingerprint"] as? String)
+    }
+
+    /// What the reference says of the selection (Windows 5.4.11, ScriptAIPane.cs, the question's initial context). With
+    /// the workbook shared the assistant has the selection's address; how many columns it spans is said outright, as
+    /// selectedColumns: the Help's two comparisons are for two sets of measurements, and nothing is read from the cells
+    /// for it. An answer that StatsDirect handed over in place of its card for two sets of measurements says why, as
+    /// selectionNote, in the same words as the card's tool: with the workbook unshared the assistant is told nothing
+    /// else of the selection. A question sent alone carries neither.
+    private func selectionReference(_ workbook: Document, shared: Bool, questionOnly: Bool, notTwoColumns: Bool) async -> String {
+        var lines = ""
+        if shared, !questionOnly, let span = await selectedMeasurementColumns(workbook)?.span { lines += "selectedColumns: \(span)\n\n" }
+        if !questionOnly, notTwoColumns { lines += "selectionNote: " + WorksheetAIDistribution.selectionNotTwoColumns + "\n\n" }
+        return lines
     }
 
     /// The paired card's plot for the live selection, with the click fingerprint of the same call
@@ -1663,7 +1726,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     private func submit(_ question: String, typed: Bool, helpTopic: MethodHelpTopic? = nil,
                         answers: WorksheetAIClarification.Answers? = nil,
                         resuming: (questionID: String, acknowledgement: String)? = nil,
-                        explainInConversation: Bool = false) -> Bool {
+                        explainInConversation: Bool = false, notTwoColumns: Bool = false) -> Bool {
         guard let (workbook, chat) = submissionContext(question, typed: typed, explainInConversation: explainInConversation) else { return false }
         let scope = chat.scope
         let shared = scope == .workbook
@@ -1751,7 +1814,11 @@ final class WorksheetAIPlotLabel: NSTextField {
         let offersClarification = !currentQuestionOnly && offersCard
         let tools = (shared ? context.tools : []) + (offersCard ? [WorksheetAIDistribution.definition] : [])
             + (offersClarification ? [WorksheetAIClarification.definition] : [])
-        let reference = (confirmedAnswers?.reference ?? "") + methodReference(helpTopic: helpTopic)
+        let answersReference = confirmedAnswers?.reference ?? "", guideReference = methodReference(helpTopic: helpTopic)
+        // Windows 5.4.11: whether three or more columns of measurements are selected, for the card's tool.
+        func severalColumnsSelected() async -> Bool {
+            (await selectedMeasurementColumns(workbook)?.count ?? 0) >= WorksheetAIDistribution.severalMeasurementColumns
+        }
         // Stages a distribution card for the reply to show, in Windows' order of checks (ScriptAIPane.cs). The result
         // tells the assistant only that the card waits for the user.
         let stageCard: ChatGPTTutor.ToolHandler = { _, args in
@@ -1780,6 +1847,16 @@ final class WorksheetAIPlotLabel: NSTextField {
                 return ["state": "not_applicable",
                         "message": "No card was shown. The confirmed design needs a more specific question about repetitions or clusters."]
             }
+            // Windows 5.4.11: nor is it shown for three or more columns of measurements: it compares two. The assistant is
+            // told only that the selection is not the card's two columns.
+            if await severalColumnsSelected() {
+                try context.check()
+                return ["state": "not_applicable",
+                        "message": WorksheetAIDistribution.twoColumnsOnly("No card was shown: the card compares two columns of measurements")]
+            }
+            try context.check()
+            guard cardReady() else { throw ChatGPTTutor.Failure(message: "Choose an active worksheet before offering a study-design choice.") }
+            guard !staged.waiting else { throw ChatGPTTutor.Failure(message: "A worksheet action is already waiting.") }
             staged.distribution = kind
             return kind == .choose
                 ? ["state": "awaiting_design", "message": "Ask the user to choose “Same people or units” or “Separate groups” in the chat."]
@@ -1863,6 +1940,10 @@ final class WorksheetAIPlotLabel: NSTextField {
                 // of the limits of agreement is read from the allowed report's own results.
                 let questionNotes = shared && (!usesSnapshots || reportInFront != nil) ? await Self.questionNotes(reportInFront:reportInFront,chat:chat,viewer:viewer,
                                                                       workbook:workbook,context:context) : []
+                try context.check()
+                let reference = answersReference
+                    + (await selectionReference(workbook, shared: shared, questionOnly: currentQuestionOnly, notTwoColumns: notTwoColumns))
+                    + guideReference
                 try context.check()
                 // Without sharing, tool failures must not reveal private workbook details.
                 let reply = try await viewer.aiService.converse(context: reference,
@@ -2112,6 +2193,34 @@ final class WorksheetAIPlotLabel: NSTextField {
         }
         let catalogue = viewer.worksheetAIMethods.map { $0.id + ": " + $0.title }.joined(separator: "\n")
         return reference + "\n\nEnabled StatsDirect method catalogue:\n" + String(catalogue.prefix(21_000))
+            + "\n\n" + Self.methodListHeading + "\n" + Self.methodsByMenu(viewer.worksheetAIMethods)
+    }
+
+    /// Windows 5.4.11 (ChatGPTTutor.Snapshots.cs MethodListHeading, WorksheetCommandPicker.Catalogue): StatsDirect's
+    /// methods by menu, a line for each menu, in the menus' own words and order, for the assistant to name methods and
+    /// say where they are. Windows gives it to Claude and Microsoft Copilot, which there have no tool to look a method
+    /// up. On the Mac no assistant has such a tool, so all three are given it, after the catalogue of IDs and titles;
+    /// each name is followed by its catalogue ID in square brackets, which ties the two lists together. It holds
+    /// nothing of the user's.
+    static let methodListHeading = "StatsDirect's methods, by menu:"
+    static func methodsByMenu(_ commands: [WorksheetCommand]) -> String {
+        // A menu's dots, which say that a dialog follows, are not part of a method's name.
+        func trimmed(_ text: String) -> String {
+            var name = Substring(text)
+            while let last = name.last, last == "." || last == "…" || last == " " { name.removeLast() }
+            return String(name)
+        }
+        var menus: [(path: String, names: [String])] = []
+        for command in commands {
+            let name = trimmed(command.label) + " [" + command.id + "]"
+            let path = command.path.map(trimmed).joined(separator: " › ")
+            if let at = menus.firstIndex(where: { $0.path == path }) {
+                if !menus[at].names.contains(name) { menus[at].names.append(name) }
+            } else {
+                menus.append((path, [name]))
+            }
+        }
+        return menus.map { $0.path + ": " + $0.names.joined(separator: "; ") }.joined(separator: "\n")
     }
 
     private func latestReply() -> [String: String]? {
@@ -2444,7 +2553,7 @@ final class WorksheetAIPlotLabel: NSTextField {
             distributionBox.addArrangedSubview(figure)
             figure.widthAnchor.constraint(equalTo: distributionBox.widthAnchor).isActive = true
         }
-        if let feedback = card.feedback {
+        if let feedback = card.feedback ?? card.caution {
             paragraph(feedback, "feedback").font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         }
         var restored = false
@@ -2560,13 +2669,14 @@ final class WorksheetAIPlotLabel: NSTextField {
             }
             switch read {
             case .refused(let message): showCardFeedback(message)
-            case .read(let check, let fingerprint):
+            case .read(let check, let fingerprint, let caution):
                 guard fingerprint == expected else {
                     issueGuidanceToken(changed: true)
                     renderGuidance()
                     return false
                 }
-                distribution = (WorksheetAIDistribution(kind: card.kind, check: check, confirmedIndependent: card.pairingQuestion != nil), workbook.id)
+                distribution = (WorksheetAIDistribution(kind: card.kind, check: check, caution: caution,
+                                                        confirmedIndependent: card.pairingQuestion != nil), workbook.id)
                 guidanceToken = UUID().uuidString
                 guidanceFingerprint = fingerprint
                 showNotice("")
@@ -2684,7 +2794,23 @@ final class WorksheetAIPlotLabel: NSTextField {
             render()
             return true
         }
-        if choseInterval || dimension == "goal", answers.value(for: "scale") == "interval",
+        // Windows 5.4.11: the size and distribution card compares two sets of measurements. With three or more columns of
+        // measurements selected it is not shown: the answer goes to the assistant with the others, and the assistant
+        // works out the method for them all (Iain, 20 December 2026: four selected columns of matched measurements were
+        // given the paired t test).
+        var severalSets = false
+        if answers.comparisonKind != nil {
+            guard let selected = await selectedMeasurementColumns(document) else { return false }
+            guard current()?.0 === document, conversation === chat, chat.scope != .questionOnly,
+                  inFront(document) else { return false }
+            guard selected.fingerprint == nil || selected.fingerprint == expected else {
+                issueGuidanceToken()
+                renderGuidance()
+                return false
+            }
+            severalSets = selected.count >= WorksheetAIDistribution.severalMeasurementColumns
+        }
+        if !severalSets, choseInterval || dimension == "goal", answers.value(for: "scale") == "interval",
            let kind = answers.comparisonKind {
             guard let reading = await readCard(document, kind, confirm: false) else { return false }
             let latest = await selectionFingerprint(document)
@@ -2696,7 +2822,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                 return false
             }
             switch reading {
-            case .read(let check, let fingerprint):
+            case .read(let check, let fingerprint, let caution):
                 guard fingerprint == expected else {
                     issueGuidanceToken()
                     renderGuidance()
@@ -2711,7 +2837,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                                     reply: "The card below follows the Help's method selection for \(comparison), measured on an interval or ratio scale." + detail,
                                     in: chat)
                 clarification = nil
-                distribution = (WorksheetAIDistribution(kind: kind, check: check), document.id)
+                distribution = (WorksheetAIDistribution(kind: kind, check: check, caution: caution), document.id)
                 guidanceToken = UUID().uuidString
                 guidanceFingerprint = fingerprint
                 render()
@@ -2730,7 +2856,8 @@ final class WorksheetAIPlotLabel: NSTextField {
         case ("scale", "unsure", _): helpTopic = .independent
         default: helpTopic = nil
         }
-        return submit(option.answer, typed: false, helpTopic: helpTopic, answers: answers, explainInConversation: true)
+        return submit(option.answer, typed: false, helpTopic: helpTopic, answers: answers, explainInConversation: true,
+                      notTwoColumns: severalSets)
     }
 
     private func appendLocalExchange(_ question: String, reply: String, in chat: Conversation, localOnly: Bool = false) {
@@ -2790,7 +2917,7 @@ final class WorksheetAIPlotLabel: NSTextField {
 
     @objc private func pickMethod(_ button: NSButton) {
         guard let method = button.identifier?.rawValue else { return }
-        prepareAnalysis(method)
+        prepareAnalysis(method, from: nil, namedInReply: true)
     }
 
     @objc private func chooseLocalMethod() {
@@ -2809,13 +2936,28 @@ final class WorksheetAIPlotLabel: NSTextField {
     /// advice for the branch, with Change sample choice, and takes the card's place; an error preparing it, or a selection
     /// that changed since the card was read, clears the card. Another document brought in front while the page answered
     /// refuses the card's branch as the click would have been refused (inFront), the card kept with its token and no offer.
-    private func prepareAnalysis(_ method: String, from origin: OfferOrigin?) {
+    /// `namedInReply`: the method was chosen from the assistant's reply. Windows 5.4.11 does not let the assistant stage a
+    /// method that compares two columns of measurements on three or more of them, unless data are selected by group
+    /// identifiers (Analysis Options), where the columns are not one for each group. The Mac's assistant stages nothing,
+    /// so its suggestion is refused here, when the user takes it up, and the user is told. A method the user chose from
+    /// the Analyse list is their own choice, as on Windows.
+    private func prepareAnalysis(_ method: String, from origin: OfferOrigin?, namedInReply: Bool = false) {
         guard visible, !isBusy, let workbook, viewer.active === workbook, !TutorPolicy.disabled else {
             showNotice("Select the worksheet you want to analyse."); return
         }
         cancelAnalysis()
+        let byIdentifier = UserDefaults.standard.dictionary(forKey: "analysisDefaults")?["selectGroupsByIdentifier"] as? Bool ?? false
+        let checksColumns = namedInReply && !byIdentifier && WorksheetAIDistribution.twoColumnMethods.contains(method)
         offerTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            if checksColumns {
+                guard let selected = await selectedMeasurementColumns(workbook), !Task.isCancelled, visible,
+                      workbookID == workbook.id else { return }
+                if selected.count >= WorksheetAIDistribution.severalMeasurementColumns {
+                    showNotice(WorksheetAIDistribution.twoColumnMethodNotice(selected.count))
+                    return
+                }
+            }
             do {
                 let prepared = try await viewer.prepareWorksheetAIAnalysis(method, for: workbook)
                 guard !Task.isCancelled, visible, workbookID == workbook.id else { return }

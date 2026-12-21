@@ -97,7 +97,7 @@ AGREEMENT_PLOT_RULES = (
 )
 # Windows' tool (ScriptAIPane.cs) and its results: the card is staged, and nothing about the selection is returned.
 T_TEST_TOOL = {"type": "function", "name": T_TEST,
-               "description": "Open the Help decision tree for a quantitative comparison. Omit design when the study design is unclear. Use paired for matched pairs and independent for two independent samples. The card considers the relevant counts and distributions locally. This tool shares no diagnostic data and runs no analysis.",
+               "description": "Open the Help decision tree for a quantitative comparison of two groups or two sets of measurements. It is not for more than two. Omit design when the study design is unclear. Use paired for matched pairs and independent for two independent samples. The card considers the relevant counts and distributions locally. This tool shares no diagnostic data and runs no analysis.",
                "inputSchema": {"type": "object", "properties": {"design": {"type": "string", "enum": ["paired", "independent"]}},
                                "required": [], "additionalProperties": False}}
 DESIGN = {"state": "awaiting_design",
@@ -123,7 +123,18 @@ CARD_WORDS = ("Suggested · ", "Suggested branch", "Review the differences", "Ch
               "The large-sample branch recommends", "This branch assumes", "The signed-rank test concerns",
               "The Help routes large", "The unpaired t test compares means", "compares relative ordering",
               "is not numeric", "too large to check", "The selection contains Excel errors", "before analysing formula cells",
+              "This card compares two",
               "Menu: ")
+# Windows 5.4.11 (ScriptAIPane.WorksheetAnalysis.cs TwoColumnsOnly and SelectionNotTwoColumns, ChatGPTTutor.Snapshots.cs
+# MethodListHeading): what the card's tool answers for three or more selected columns of measurements, what the reference says
+# when StatsDirect handed a comparison's answers over in place of its card, and the heading of the methods by menu.
+TWO_COLUMNS_CARD = ("No card was shown: the card compares two columns of measurements, and the current selection is not two columns. "
+                    "If the user is comparing more than two groups or more than two sets of matched measurements, recommend a method for them all and stage it. "
+                    "If they want to compare two, ask them to select those two columns first.")
+SELECTION_NOTE = ("StatsDirect's card for two sets of measurements was not shown, because the current selection is not two columns. "
+                  "If the user is comparing more than two groups or more than two sets of matched measurements, recommend a method for them all. "
+                  "If they want to compare two, ask them to select those two columns first.")
+METHOD_LIST_HEADING = "StatsDirect's methods, by menu:"
 METHOD_PROGRESS = "Confirmed study details for this method selection:"
 PAIRED_GOAL = "My investigation is a comparison of response of a group under different conditions."
 PAIRED_DESIGN = "The measurements are matched on the same people or units."
@@ -142,7 +153,7 @@ PEFR_ALL = "Use all nine pairs for the paired t test of PEFR Before and PEFR Aft
 SHARED = ("READ_A", "READ_B", "FINISH_A", "STOP_A", "CLOSE_A", "OVERVIEW_A", "CLARIFY_A", "READ_STOP_A", "READ_TEXT_STOP_A",
           "READ_FAIL_A", "READ_BIG_A", "READ_MIX_A", "READ_PLACEHOLDER_A", "HOLD_A", "I want to compare independent groups.",
           "DESIGN_A", "PAIRED_A", "INDEPENDENT_A", "CLARIFY_THEN_CARD_A", "HOLD_CARD_A", "STOP_CARD_A", "AFTER_CARD_A", "NO_CARD_A",
-          "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "EXAMPLE_SHARED",
+          "FIXTURE_PAIRED_A", "FIXTURE_INDEPENDENT_A", "LONG_METHODS", "SEVERAL_CARD_A", "EXAMPLE_SHARED",
           "EXAMPLE_DURING_SAVE", "EXAMPLE_DURING_EDIT", "EXAMPLE_DURING_RENAME", "REPORT_RESULTS", "REPORT_FROM_WORKSHEET", "REPORT_E0_NO_SELECTION", "REPORT_AUTO_EXAMPLE",
           "PEFR_PREVIEW", "PEFR_RETRY", PEFR_SELECTED, PEFR_ALL, "PEFR_COLUMNS", "PEFR_OLD_BINDING",
           "REPORT_SWITCH", "REPORT_EDIT", "REPORT_ASK_AGAIN", "REPORT_AFTER_READ", "REPORT_AFTER_READ_RESUME", "REPORT_PAIRED_R",
@@ -661,6 +672,10 @@ abline(h = agreement, lty = 2)
             assert result["success"], result
             assert json.loads(result["contentItems"][0]["text"])["state"] == "awaiting_clarification", result
             call(thread, "clarify-again", "statsdirect_clarify_worksheet_analysis", {"dimension": "scale"}, slot)
+        elif stage == "several-card":
+            # Windows 5.4.11: the card compares two columns of measurements, and four are selected.
+            staged(result, {"state": "not_applicable", "message": TWO_COLUMNS_CARD})
+            finish(thread, "More than two sets of matched measurements.\n\n[[method:TPaired]]\n[[method:Friedman]]")
         elif stage == "clarify-again":
             # One card per reply.
             assert not result["success"] and "already waiting" in result["contentItems"][0]["text"], result
@@ -1198,7 +1213,16 @@ abline(h = agreement, lty = 2)
         elif question in (INTERVAL_SCALE, "Interval or ratio", "Interval/ratio"):
             assert scopes[thread] == "conversation" and threads[thread] == {T_TEST, CLARIFY}, payload
             confirmed, _, _ = payload["referenceContext"].partition("\n\n")
-            if AGREEMENT_GOAL in confirmed:
+            if "selectionNote" in payload["referenceContext"]:
+                # Windows 5.4.11: with four columns of measurements selected StatsDirect showed no card for the paired
+                # comparison and handed its answers over, saying why. The workbook is not shared: nothing else of the
+                # selection is said, not even how many columns it spans.
+                reference = payload["referenceContext"]
+                assert question == INTERVAL_SCALE and PAIRED_GOAL in confirmed and INTERVAL_SCALE in confirmed, confirmed
+                assert "\n\nselectionNote: " + SELECTION_NOTE + "\n\nPackaged Method Selection guide:\n" in reference, reference[:1500]
+                assert "selectedColumns" not in reference, reference[:1500]
+                finish(thread, "SELECTION_NOTE_SEEN For more than two sets of matched measurements.\n\n[[method:Friedman]]")
+            elif AGREEMENT_GOAL in confirmed:
                 assert INTERVAL_SCALE in confirmed, confirmed
                 finish(thread, "The confirmed goal is agreement. Consider the agreement between the measurements.")
             else:
@@ -1311,6 +1335,22 @@ abline(h = agreement, lty = 2)
             finish(thread, "Marker reply for the paired design. [[method:TPaired]]\n\n"
                            "- `[[method:BoxWhiskerPlot]]` shows the pairs\n\n"
                            "```r\n# [[method:TPaired]] stays in code\nmean(2:4)\n```\n")
+        elif question == "SEVERAL_CARD_A":
+            # Windows 5.4.11: four columns are selected in the shared workbook. The reference says how many columns the
+            # selection spans, and lists StatsDirect's methods by menu, each with its catalogue ID, after the catalogue; the
+            # list arrives whole within the 32,000 characters of the reference.
+            reference = payload["referenceContext"]
+            assert reference.startswith("selectedColumns: 4\n\nPackaged Method Selection guide:\n") and "selectionNote" not in reference, reference[:300]
+            catalogue, heading, menus = reference.partition("\n\n" + METHOD_LIST_HEADING + "\n")
+            assert heading and "\n\nEnabled StatsDirect method catalogue:\n" in catalogue and "\nFriedman: " in catalogue, reference[-3000:]
+            lines = menus.split("\n")
+            assert "Analysis › Parametric: Paired t [TPaired]; Single Sample t [TSingle]; Unpaired t [TUnpaired]" in menus, menus
+            assert any(line.startswith("Analysis › Analysis of Variance: One Way [OneWay]; Two Way [TwoWay]") and "Friedman [Friedman]" in line
+                       and "Kruskal-Wallis [Kruskal]" in line for line in lines), menus
+            assert "Data › Organizing: " in menus and "Split Combined Groups [GroupSplit]" in menus, menus
+            assert lines[0].startswith("Data › ") and lines[-1].startswith("Graphics: ") and lines[-1].endswith("]") and len(reference) < 32000, (len(reference), lines[-1])
+            assert "..." not in menus and "…" not in menus, menus
+            call(thread, "several-card", T_TEST, {"design": "paired"}, "A")
         elif question == "LONG_METHODS":
             # Four of the widest method titles, for the pane's narrowest width.
             finish(thread, "Methods with long titles. [[method:Friedman]] [[method:Chi2byNWithTrend]] [[method:Normality]] "

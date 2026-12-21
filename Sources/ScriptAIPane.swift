@@ -352,12 +352,17 @@ import WebKit
         contextButton.setAccessibilityValue(contextPanel.isHidden ? "Collapsed" : "Expanded")
     }
     @objc private func toggleContext() { setContextExpanded(contextPanel.isHidden) }
-    func showNotice(_ text: String) { notice.stringValue=text }
+    func showNotice(_ text: String, warning: Bool = false) {
+        notice.stringValue=text
+        AIStatusStyle.apply(to:notice,text:text,warning:warning)
+    }
+    /// A Send that sent nothing, or a question that went without its cells (Windows 5.4.12).
+    func warn(_ text: String) { showNotice(text,warning:true) }
     @objc func send() {
         guard !isBusy, let chat=conversation, let source=viewer.documents.first(where:{$0.id==scriptID}), !TutorPolicy.disabled else { return }
         // The box's text exactly as sent: only it leaves the box once the question goes (reliability audit D5).
         let submitted=input.string, question=submitted.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !question.isEmpty else { showNotice("Enter a question for AI.");return }
+        guard !question.isEmpty else { warn("Enter a question for AI.");return }
         guard question.count<=8000 else { showNotice("Please shorten this question to 8,000 characters.");return }
         guard viewer.aiService.account != nil else {
             // Signed out: Use my AI…; otherwise the words of the state the connection control shows (Retry, sign-in, set-up).
@@ -370,7 +375,7 @@ import WebKit
             showNotice(AIConnectionText.destinationChanged(viewer.aiService.snapshot(),sent:false));return
         }
         let sharing=shareScript.state == .on || shareWorkbook.state == .on
-        guard !sharing || viewer.aiSharing.accepted else { showNotice(Self.confirmationNotice);return }
+        guard !sharing || viewer.aiSharing.accepted else { warn(Self.confirmationNotice);return }
         let workbook=shareWorkbook.state == .on ? viewer.documents.first(where:{$0.kind=="grid" && $0.id==workbookPicker.selectedItem?.representedObject as? String}) : nil
         guard shareWorkbook.state != .on || workbook != nil else { showNotice("Choose an open workbook to share.");return }
         if sharing { setContextExpanded(false) }
@@ -426,8 +431,11 @@ import WebKit
                 var replyRow = ["id":replyID,"rData":context.rData,"role":"assistant","text":reply.text,"model":reply.model]
                 if let rSessionID, !rSessionID.isEmpty { replyRow["rSessionID"] = rSessionID }
                 chat.messages.append(replyRow);partial=""
-                // The early line about the allowance, once for each window, takes the status line when it is due.
-                showNotice(viewer.aiService.takeAllowanceWarning(for:recipient) ?? (reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R."))
+                // The early line about the allowance, once for each window, takes the status line when it is due. Otherwise a
+                // shared workbook whose cells could not go with the question is said here, where the reply ends.
+                if let allowance = viewer.aiService.takeAllowanceWarning(for:recipient) { showNotice(allowance) }
+                else if let unsent = context.snapshotNotice { warn(unsent) }
+                else { showNotice(reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R.") }
             } catch {
                 let returned = !sent && takeBack(question,id:questionRow["id"],in:chat)
                 if stoppedRequest==token {
@@ -445,7 +453,9 @@ import WebKit
                 // The allowance and busy sentences say that the question is back only when it has been put back.
                 let back=returned || input.string.isEmpty
                 if back { input.string=question;chat.draft=question }
-                showNotice(error is CancellationError ? "Reply stopped." : AIConnectionText.failure(error,questionBack:back))
+                // A question that never left says so where it cannot be missed.
+                showNotice(error is CancellationError ? "Reply stopped." : AIConnectionText.failure(error,questionBack:back),
+                           warning:!sent && !(error is CancellationError))
             }
         }
         updateControls()

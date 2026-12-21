@@ -287,11 +287,20 @@ struct WorksheetAIRead: Codable, Equatable {
         if workbook != nil { notes.append(AIQuestionNotes.dataAvailable) }
         return notes
     }
-    /// A provider without tools cannot request a narrower read later. Supply only what was
-    /// explicitly approved and selected. A cursor, unlike a multi-cell range,
-    /// never supplies a workbook or even a workbook title.
+    /// What the pane says after a question that went without cells because the worksheet in view could not be sent whole
+    /// (Windows 5.4.12, WorksheetContext.cs). The third is the Mac's own: it does not share cells that hold errors.
+    static let snapshotTooLarge = "No cells went with that question: this worksheet is too large to send whole. To include data, select the cells your question is about, at most 4,000 cells in up to 32 columns, and ask again."
+    static let snapshotHidden = "No cells went with that question: this worksheet has hidden rows or columns. To include data, show them or select a block of visible cells, and ask again."
+    static let snapshotErrors = "No cells went with that question: this worksheet has cells that hold errors. To include data, correct them or select a block of cells without errors, and ask again."
+    /// Why this question went without cells though its workbook is shared, for the pane to show where the reply ends.
+    private(set) var snapshotNotice: String?
+    /// A provider without tools cannot request a narrower read later. Supply only what was explicitly approved: the
+    /// selected block of cells, or, with no block selected (one cell, several separate areas), the whole worksheet in view
+    /// when it can be sent whole, as on Windows from 5.4.12 ("just send the whole workbook and allow Gemini to work out
+    /// what the user wants", Iain, 21 December 2026). Grid/tutor-data.mjs copilotSelection holds the rule.
     func approvedSnapshot() async throws -> ApprovedAIContext {
         try check()
+        snapshotNotice = nil
         var records = [[String:Any]]()
         if let scriptSnapshot { records.append(scriptSnapshot) }
         if report != nil { records.append(try await readReport()) }
@@ -319,6 +328,12 @@ struct WorksheetAIRead: Codable, Equatable {
             case "cells": throw AIDataFailure.cells(provider)
             default: throw AIDataFailure.selection(provider)
             }
+            switch area["notice"] as? String {
+            case "large": snapshotNotice = Self.snapshotTooLarge
+            case "hidden": snapshotNotice = Self.snapshotHidden
+            default: break
+            }
+            let whole = area["whole"] as? Bool == true
             if area["empty"] as? Bool != true {
                 guard let columns = area["columns"] as? [Int], (1...32).contains(columns.count),
                       let first = area["firstRow"] as? Int, let last = area["lastRow"] as? Int,
@@ -327,7 +342,17 @@ struct WorksheetAIRead: Codable, Equatable {
                     throw AIDataFailure.selection(provider)
                 }
                 let args: [String:Any] = ["documentId":workbook.id,"sheetIndex":index,"columns":columns,"firstRow":first,"lastRow":last]
+                // The whole worksheet is the program's own choice of cells, whatever rows the question's words name.
+                let asked = rowRequest
+                if whole { rowRequest = .automatic }
+                defer { rowRequest = asked }
                 var data = try await call("statsdirect_read_data",args)
+                if whole, data["hasStaleFormulas"] as? Bool != true, data["hasErrors"] as? Bool == true {
+                    // Nothing selected asked for these cells: the question goes without them and the pane says why.
+                    if let id = data["datasetId"] as? String { pendingReads.removeValue(forKey:id) }
+                    snapshotNotice = Self.snapshotErrors
+                    data = [:]
+                }
                 guard data["hasStaleFormulas"] as? Bool != true, data["hasErrors"] as? Bool != true else {
                     throw ChatGPTTutor.Failure(message:"Check the selection for cell errors or missing formula results. Recalculate in Excel before sharing.")
                 }
@@ -344,8 +369,13 @@ struct WorksheetAIRead: Codable, Equatable {
                 // Without headings, or with an empty heading cell, a title is only a position ("Column A"). A real Copilot
                 // guessed which one was "After". `call` has already said so, as it does for ChatGPT's reads.
                 if let note = Self.titleNote(data) { data["columnTitles"] = note }
-                records.append(data)
-                read = data
+                if whole, !data.isEmpty {
+                    // The assistant is told that these are not a choice of columns, and which cells are highlighted when
+                    // that is more than the lone cell.
+                    data["scope"] = "worksheet"
+                    if let highlighted = area["highlighted"] as? String, !highlighted.isEmpty { data["highlighted"] = highlighted }
+                }
+                if !data.isEmpty { records.append(data); read = data }
             }
         }
         try check()

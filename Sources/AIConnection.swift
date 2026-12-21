@@ -71,7 +71,7 @@ enum AIConnectionText {
     static let disabled = "AI restricted by policy"
     static let geminiPrivacy = "Use only public or synthetic data. Do not send confidential information to Google Antigravity."
     static let copilotContext = "Copilot may also use Microsoft 365 content you can access."
-    static let snapshotWorkbooks = "Sharing includes workbook names. With one workbook, Send includes the selected range, sheet name and row 1 headings. Select one visible rectangle of 2 to 4,000 cells in up to 32 columns."
+    static let snapshotWorkbooks = "Sharing includes workbook names. With one workbook, Send includes the selected block of cells, or the whole worksheet in view when no block is selected, with the sheet name and row 1 headings. At most 4,000 cells in up to 32 columns are sent."
     static func snapshotDocuments(_ provider: AIProvider) -> String {
         provider.name + " receives the shared document names and may receive excerpts of shared scripts, output and reports."
     }

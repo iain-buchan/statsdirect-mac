@@ -370,7 +370,13 @@ function App() {
       isWorkbookEdited: () => workbook.edited,
       matchesWorksheetNames: (names: string[]) =>
         names.length === workbook.sheets.length && names.every((name, index) => workbook.sheets[index].name === name),
-      copilotSelection: () => copilotSelection(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current)),
+      // The cells that go with a question to Claude, Copilot or Gemini: the selected block, or the whole worksheet in view,
+      // which then carries the address of what is highlighted when that is more than the lone cell.
+      copilotSelection: () => {
+        const store = workbook.sheets[sheetIndex].store;
+        const shown = selectionAddress(selectionRef.current, {columns: store.columns.length, rows: store.rows});
+        return copilotSelection(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), shown.singleCell ? '' : shown.label);
+      },
       tutorInfo: () => tutorInfo(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current)),
       tutorData: (options: any = {}) => tutorData(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), options),
       worksheetAIData: (options: any = {}, scope = {}) => worksheetAIData(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), options, scope),

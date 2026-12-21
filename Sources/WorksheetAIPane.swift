@@ -1440,10 +1440,14 @@ final class WorksheetAIPlotLabel: NSTextField {
         transcript.shutdown()
     }
 
-    func showNotice(_ message: String) {
+    func showNotice(_ message: String, warning: Bool = false) {
         notice.stringValue = message
         notice.isHidden = message.isEmpty
+        AIStatusStyle.apply(to: notice, text: message, warning: warning)
     }
+    /// A Send that sent nothing, or a question that went without its cells (Windows 5.4.12).
+    func warn(_ message: String) { showNotice(message, warning: true) }
+    var noticeWarns: Bool { notice.drawsBackground }
 
     @objc private func connect() {
         guard !waitingForChatGPT, !TutorPolicy.disabled else { return }
@@ -1711,7 +1715,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         // An example workbook that has changed is no longer shared: the question waits for the user to look again.
         if reviewExampleSharing() { return nil }
         if chat.exampleShared, workbook.fileBusy { showNotice("Wait for the example workbook to finish saving."); return nil }
-        guard !question.isEmpty else { showNotice("Enter a question for AI."); return nil }
+        guard !question.isEmpty else { warn("Enter a question for AI."); return nil }
         guard question.count <= 8000 else { showNotice("Shorten the question to 8,000 characters."); return nil }
         guard viewer.aiService.account != nil else {
             // The typed question stays in the composer and a clicked answer keeps its card.
@@ -1738,7 +1742,7 @@ final class WorksheetAIPlotLabel: NSTextField {
             if !typed, input.string.isEmpty { input.string = question; chat.draft = question }
             showNotice(AIConnectionText.destinationChanged(viewer.aiService.snapshot(), sent: false)); return nil
         }
-        guard !chat.share || chat.confirmed else { showNotice(Self.confirmSharingFirst); return nil }
+        guard !chat.share || chat.confirmed else { warn(Self.confirmSharingFirst); return nil }
         return (workbook, chat)
     }
 
@@ -2122,7 +2126,10 @@ final class WorksheetAIPlotLabel: NSTextField {
                     issueGuidanceToken()
                 }
                 // The early line about the allowance, once for each window, shows under the conversation when it is due.
-                showNotice(viewer.aiService.takeAllowanceWarning(for: recipient) ?? "")
+                // A shared workbook whose cells could not go with the question is said here, where the reply ends.
+                if let allowance = viewer.aiService.takeAllowanceWarning(for: recipient) { showNotice(allowance) }
+                else if let unsent = context.snapshotNotice { warn(unsent) }
+                else { showNotice("") }
             } catch {
                 // The receipt survives a reply that stops or fails once cells have been read, as on Windows. Its fields
                 // stay in the app: ChatGPTTutor sends only each row's role and text.
@@ -2167,7 +2174,8 @@ final class WorksheetAIPlotLabel: NSTextField {
                     // The allowance and busy sentences say that the question is back only when it has been put back.
                     let back = input.string.isEmpty
                     if back { input.string = question; chat.draft = question }
-                    showNotice(AIConnectionText.failure(error, questionBack: back))
+                    // A question that never left says so where it cannot be missed.
+                    showNotice(AIConnectionText.failure(error, questionBack: back), warning: !sent)
                 }
             }
         }

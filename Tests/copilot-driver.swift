@@ -605,6 +605,17 @@ extension CopilotRegistration {
         try check(pane.share.title.contains("Microsoft Copilot") && pane.sendButton.toolTip?.contains("demo@example.invalid") == true,
                   "worksheet sharing and Send identify Microsoft Copilot and the account")
         try verifyR(data,expected:49,count:3)
+        // Windows 5.4.12: with no block selected the whole worksheet in view goes, and its record says so.
+        try await grid(worksheet,"statsDirectGrid.selectCells({x:2,y:7,width:1,height:1})")
+        try await wait("a cursor on the synthetic sheet") { worksheet.aiWorksheet?.singleCell == true }
+        try await submit("What does the worksheet hold?")
+        let whole = mock.snapshots.first, held = ((whole?["columns"] as? [[String:Any]])?.first?["values"] as? [Any])?.compactMap { $0 as? String } ?? []
+        try check(mock.snapshots.count == 1 && whole?["scope"] as? String == "worksheet" && whole?["highlighted"] == nil
+                  && (whole?["columns"] as? [[String:Any]])?.count == 1 && held.contains("26") && held.contains("68") && held.contains("unselected_QZ")
+                  && StreamingChecks.label(pane.view, "worksheet-ai-notice").isEmpty,
+                  "with only a cursor the whole worksheet in view goes, marked as such (snapshots \(mock.snapshots.count), values \(held), notice \(StreamingChecks.label(pane.view, "worksheet-ai-notice")))")
+        try await grid(worksheet,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:3})")
+        try await wait("A2:A4 selected again") { worksheet.aiWorksheet?.label == "A2:A4" }
         try await openSharing()
         if pane.share.state == .on { pane.share.performClick(nil) }
         try await submit("Follow-up without sharing")
@@ -667,7 +678,11 @@ extension CopilotRegistration {
         try await grid(book,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1})")
         try await wait("cursor") { book.aiWorksheet?.singleCell == true }
         try await submit("Only a cursor")
-        try check(mock.snapshots.isEmpty && mock.latestJSON["currentQuestion"] as? String == "Only a cursor","cursor never expands to a workbook read")
+        // Windows 5.4.12: with no block selected the whole worksheet in view goes. The Example is too large to go whole,
+        // so no cells go and the status line says why, where it cannot be missed.
+        try check(mock.snapshots.isEmpty && mock.latestJSON["currentQuestion"] as? String == "Only a cursor"
+                  && StreamingChecks.label(pane.view, "worksheet-ai-notice") == ScriptAIContext.snapshotTooLarge && pane.noticeWarns,
+                  "with only a cursor in a worksheet too large to send whole, the question goes without cells and the status line says so (snapshots \(mock.snapshots.count), notice \(StreamingChecks.label(pane.view, "worksheet-ai-notice")))")
         let report = v.makeReport()
         report.title = "PRIVATE_REPORT_TITLE"
         v.appendReport(ReportEntry(id:UUID().uuidString,title:"Paired Student t test",operation:"TPaired",
@@ -691,13 +706,15 @@ extension CopilotRegistration {
                   !mock.latest.contains("Interpret these results") && !mock.latest.contains("QZ_DISMISSED") &&
                   !mock.latest.contains(WorksheetAIPane.reportNotReadReply) && !mock.latest.contains("Stale selection"),
                   "declined, dismissed and unsent questions stay local on a later turn")
-        try await submit("Explain these results")
+        // A plain request to explain stays on this computer for Copilot (worksheetEconomyChecks). Asked of Copilot in so
+        // many words, it goes with the approved results.
+        try await submit("Ask Copilot: Explain these results")
         mock.nextAnswer = "QZ_WORKSHEET_QUOTED_542"
         try await submit("Yes.")
-        try check(mock.latestJSON["currentQuestion"] as? String == "Explain these results" && mock.latest.contains("QZVISIBLE_RESULT") &&
+        try check(mock.latestJSON["currentQuestion"] as? String == "Ask Copilot: Explain these results" && mock.latest.contains("QZVISIBLE_RESULT") &&
                   !mock.latest.contains("PRIVATE_REPORT_TITLE"),"typed Yes resumes the exact question with approved visible results only")
         try await submit("How can I get help?")
-        try check(mock.snapshots.isEmpty && mock.latest.contains("QZ_WORKSHEET_QUOTED_542") &&
+        try check(!mock.snapshots.contains { $0["results"] != nil } && !mock.latest.contains("QZVISIBLE_RESULT") && mock.latest.contains("QZ_WORKSHEET_QUOTED_542") &&
                   !mock.latest.contains("QZ_DISMISSED"),"same consent preserves history without attaching an unrelated report")
         func changeSharing(_ enabled: Bool) {
             if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
@@ -790,9 +807,25 @@ extension CopilotRegistration {
         ai.shareScript.state = .on; ai.sharingChanged()
         v.aiSharing.approve();ai.updateConnection()
         mock.nextAnswer = "QZ_REPORT_QUOTED_232"
-        ai.input.string="Explain my report";ai.send()
+        ai.input.string="What does my report show about the difference?";ai.send()
         try await wait("report reply") { !ai.isBusy }
-        try check(mock.latestJSON["currentQuestion"] as? String == "Explain my report" && mock.latest.contains("QZVISIBLE_RESULT"),"Report AI passes approved snapshot")
+        try check(mock.latestJSON["currentQuestion"] as? String == "What does my report show about the difference?" && mock.latest.contains("QZVISIBLE_RESULT"),"Report AI passes approved snapshot")
+        // Windows 5.4.12: with Copilot a plain request to explain is answered on this computer from the report in front, a
+        // term's meaning likewise, and a summary of selected cells belongs to the worksheet pane. None of them sends anything.
+        let reportChats = mock.chats.count, reportRequests = mock.requests.count
+        func last() -> [String:String] { ai.conversation?.messages.last ?? [:] }
+        ai.input.string="Explain the latest result.";ai.send()
+        try await wait("local report explanation") { !ai.isBusy && last()["role"] == "assistant" && last()["localOnly"] == "true" }
+        try check(mock.requests.count == reportRequests && last()["text"] == WorksheetEconomy.heading + WorksheetEconomy.otherResult
+                  && ai.notice.stringValue == WorksheetEconomy.localNotice && ai.input.string.isEmpty,
+                  "Report AI answers a plain request to explain on this computer, and offers Copilot for a result that is not a paired t test (\(last()["text"] ?? ""))")
+        ai.input.string="What is a P value?";ai.send()
+        try check(mock.requests.count == reportRequests && last()["text"]?.hasPrefix(WorksheetEconomy.heading + "The P value is the probability") == true
+                  && ai.notice.stringValue == WorksheetEconomy.localNotice, "Report AI gives a term's meaning on this computer")
+        ai.input.string="Summarise my selection.";ai.send()
+        try check(mock.requests.count == reportRequests && ai.notice.stringValue == WorksheetEconomy.summaryElsewhere && ai.input.string == "Summarise my selection."
+                  && mock.chats.count == reportChats, "Report AI sends a request for a selection summary to the worksheet pane")
+        ai.input.string=""
         ai.input.string="An ordinary follow-up"; ai.send()
         try await wait("report follow-up") { !ai.isBusy }
         try check(mock.latestJSON["currentQuestion"] as? String == "An ordinary follow-up" && mock.latest.contains("QZ_REPORT_QUOTED_232"),

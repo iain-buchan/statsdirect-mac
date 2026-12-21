@@ -6,7 +6,7 @@ extension CopilotChecks {
     static func measureWorksheetTraffic(_ pane: WorksheetAIPane, _ fixture: FixtureHTTP) async throws {
         let questions = [
             "What is a mean?", "What is a standard deviation?", "What is the median?",
-            "Summarise my selection", "What is a confidence interval?",
+            "Summarise my selection.", "What is a confidence interval?",
             "What is the mean of the selected values?", "What is a p-value?",
             "What does power mean?", "What is the standard deviation of this selection?",
             "Ask Copilot: How could the sampling design influence these estimates?",
@@ -39,7 +39,11 @@ extension CopilotChecks {
         let conversations = work.filter { $0.url?.lastPathComponent == "conversations" }.count
         let dispatched = work.count - conversations
         print("MEASURE total questions=\(questions.count) chats=\(dispatched) conversations=\(conversations) requests=\(work.count) bytes=\(total)")
-        try check(dispatched == 3 && conversations == 1 && work.count == 4, "three remote questions share one approved conversation")
-        try check(total * 10 <= 604_855, "at least 90% less HTTP input than the same 12 questions on Mac 8fdeb4ee")
+        // Windows' rules (5.4.12): the five meanings and the two selection summaries are answered on this computer. The other
+        // five go to Copilot, each with the selected cells, so each opens its own conversation (a Work IQ conversation
+        // continues only while nothing is shared).
+        try check(dispatched == 5 && conversations == 5 && work.count == 10,
+                  "seven of the twelve questions send nothing, and each of the other five opens one conversation (chats \(dispatched), conversations \(conversations))")
+        try check(total < 604_855, "less HTTP input than the same 12 questions on Mac 8fdeb4ee (\(total) bytes against 604,855)")
     }
 }

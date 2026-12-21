@@ -15,6 +15,9 @@ import Foundation
     private var continuation: CopilotTurn.Session?
     private var revision = UUID()
     private var dispatched = false
+    /// Questions sent to Microsoft Copilot since StatsDirect started, in every window. The More menu shows the number.
+    private(set) static var requestsSinceLaunch = 0
+    static var usageText: String { "Copilot requests since launch · \(requestsSinceLaunch)" }
     private(set) var failure: CopilotFailure?
     /// The saved sign-in could not be checked, for a reason that may pass. It is kept, and AI Options offers Retry.
     private var unchecked = false
@@ -280,6 +283,8 @@ import Foundation
             var reply = CopilotReplyStream(conversation:id,prompt:sent?["text"] ?? question,expectedTurn:number), shown = ""
             let other = try await self.http.stream(request,dispatched:{
                 self.dispatched = true
+                // Counted as the question leaves, never for making an empty conversation (Windows CopilotUsage).
+                Self.requestsSinceLaunch += 1
                 context.delivered()
             }) { piece in
                 // Nothing that arrives after Stop is read, whatever the network layer hands on.

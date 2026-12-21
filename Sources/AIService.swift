@@ -159,6 +159,7 @@ import Cocoa
         else if let claude { try claude.remove() }
         else { try copilot?.signOut() }
     }
+    var copilotUsageText: String { CopilotClient.usageText }
     func takeAllowanceWarning(for expected: String?) -> String? {
         isChatGPT ? chat.takeAllowanceWarning(for:expected) : nil
     }

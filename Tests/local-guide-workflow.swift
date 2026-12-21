@@ -74,10 +74,10 @@ extension CopilotChecks {
         }
         let reply = pane.conversationMessages.last ?? [:], answer = reply["text"] ?? ""
         print("Paired Example local reply: " + answer)
-        try check(reply["localOnly"] == "true" && reply["local"] == "true" &&
-                  answer.contains("56.111111") && answer.contains("9 paired differences") && answer.contains("above zero") &&
-                  answer.contains("95% confidence interval") && answer.contains("29.84266") && answer.contains("82.3795"),
-                  "the permission card resumes a local interpretation of the real positive paired result")
+        try check(reply["localOnly"] == "true" && reply["local"] == "true" && answer.hasPrefix(WorksheetEconomy.heading + "For the 9 complete pairs, the mean difference (first measurement minus second) was 56.111111.") &&
+                  answer.contains("The 95% confidence interval for the mean difference was 29.842662 to 82.37956 (two-sided P = 0.0012). The interval excludes zero") &&
+                  StreamingChecks.label(pane.view, "worksheet-ai-notice") == WorksheetEconomy.localNotice,
+                  "the offer's Yes explains the real paired result on this computer, in Windows' words")
         try check(mock.requests.count == start && mock.chats.count == chats,
                   "zero Work IQ requests for Guide → paired t → Continue → Run → Yes → interpretation")
     }

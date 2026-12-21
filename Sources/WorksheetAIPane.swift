@@ -590,6 +590,8 @@ final class WorksheetAIPlotLabel: NSTextField {
         func forgetReports() { reportsAllowed.removeAll(); reportForNotes = nil; conversationKey = UUID() }
         var sendCurrentQuestionOnly = false
         var hasSharedWorkbook = false
+        /// The draft a Quick answers item put in the box, while it stands (Windows QuickDraft).
+        var quickDraft: String?
         var clarificationAnswers = WorksheetAIClarification.Answers()
         var awaitsMethodDetail = false
         /// StatsDirect asked for the study in the user's own words after I'm not sure on the investigation card, and the
@@ -672,6 +674,11 @@ final class WorksheetAIPlotLabel: NSTextField {
     private let workbookLabel = NSTextField(labelWithString: "")
     private let newConversationItem = NSMenuItem(title: "New conversation", action: nil, keyEquivalent: "")
     private let accountItem = NSMenuItem(title: "AI Options…", action: nil, keyEquivalent: "")
+    // Microsoft Copilot's routine answers on this computer, and its requests since launch (Windows 5.4.12).
+    private let quickItem = NSMenuItem(title: "Quick answers on this computer", action: nil, keyEquivalent: "")
+    private let copilotDraftItem = NSMenuItem(title: "Prepare draft for Copilot", action: nil, keyEquivalent: "")
+    private let copilotUsageItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    static let localContext = "On this computer · Nothing sent to Copilot"
     let sharingButton = WorksheetAIWrappingButton(title: "Workbook not shared", target: nil, action: nil)
     private let sharingPanel = NSStackView()
     private static let sharingWarningText = "Remove names, IDs and anything else that could identify someone before sharing."
@@ -776,6 +783,26 @@ final class WorksheetAIPlotLabel: NSTextField {
         accountItem.action = #selector(openAIOptions)
         more.menu?.addItem(newConversationItem)
         more.menu?.addItem(accountItem)
+        let quick = NSMenu()
+        quick.autoenablesItems = false
+        for (index, draft) in ([WorksheetEconomy.summaryDraft, WorksheetEconomy.resultDraft] + WorksheetEconomy.termDrafts).enumerated() {
+            if index == 2 { quick.addItem(.separator()) }
+            let item = NSMenuItem(title: draft.title, action: #selector(useQuickDraft(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = draft.question
+            quick.addItem(item)
+        }
+        quickItem.identifier = NSUserInterfaceItemIdentifier("copilot-quick")
+        quickItem.submenu = quick
+        copilotDraftItem.identifier = NSUserInterfaceItemIdentifier("copilot-draft")
+        copilotDraftItem.target = self
+        copilotDraftItem.action = #selector(prepareCopilotDraft)
+        copilotDraftItem.toolTip = WorksheetEconomy.draftHelp
+        copilotUsageItem.identifier = NSUserInterfaceItemIdentifier("copilot-usage")
+        copilotUsageItem.isEnabled = false
+        for item in [quickItem, copilotDraftItem, copilotUsageItem] { more.menu?.addItem(item) }
+        more.menu?.delegate = self
+        input.changed = { [weak self] in self?.draftEdited() }
         let headerBar = NSStackView(views: [label, workbookLabel, NSView(), more, close])
         headerBar.spacing = 6
         label.setContentHuggingPriority(.required, for: .horizontal)
@@ -1636,6 +1663,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         connection.isEnabled = !disabled && !waitingForChatGPT
         let connected = tutor.account != nil
         newConversationItem.isEnabled = !isBusy && chat != nil
+        updateCopilotMenu()
         accountItem.isHidden = disabled
         accountItem.isEnabled = !disabled
         connection.isHidden = false
@@ -1662,6 +1690,14 @@ final class WorksheetAIPlotLabel: NSTextField {
     @objc func send() {
         let draft = input.string
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A Quick answers draft that was edited, or that would now go to another provider, is not sent on the first press
+        // (Windows ConfirmEditedQuickDraft).
+        if !isBusy, let chat = conversation, let quick = chat.quickDraft,
+           viewer.aiService.provider != .copilot || draft != quick {
+            chat.quickDraft = nil
+            showNotice(WorksheetEconomy.changedNotice)
+            return
+        }
         if offer == nil, clarification?.card.reportRead != nil {
             var choice = question.lowercased()
             while choice.hasSuffix(".") { choice.removeLast() }
@@ -1685,20 +1721,96 @@ final class WorksheetAIPlotLabel: NSTextField {
                 return
             }
         }
-        if supportsLatestResult, WorksheetEconomy.asksForGuide(question),
-           let chat = conversation, chat.showsMethodChoices, clarification == nil, distribution == nil, offer == nil,
-           let workbook, hasData(workbook), !isBusy, !TutorPolicy.disabled, chat.scope != .questionOnly {
-            input.string = ""
-            chat.draft = ""
-            askForGuidance()
-            return
+        // Microsoft Copilot's shortcuts (Windows TryCopilotShortcut): the method guide and the meaning of a term are given
+        // on this computer, with or without a connected account, and send nothing.
+        if viewer.aiService.provider == .copilot, visible, !isBusy, !TutorPolicy.disabled, let chat = conversation, !question.isEmpty {
+            if WorksheetEconomy.asksForGuide(question), chat.scope != .questionOnly {
+                guard let workbook, hasData(workbook) else { showNotice(WorksheetEconomy.guideNeedsData); return }
+                guard viewer.active === workbook else { showNotice(WorksheetEconomy.guideNeedsWorksheet); return }
+                if chat.showsMethodChoices, clarification == nil, distribution == nil, offer == nil {
+                    input.string = ""
+                    chat.draft = ""
+                    chat.quickDraft = nil
+                    askForGuidance()
+                    return
+                }
+            } else if let answer = WorksheetEconomy.definition(question) {
+                input.string = ""
+                chat.draft = ""
+                chat.quickDraft = nil
+                cardFocus = false
+                cancelAnalysis()
+                clarification = nil
+                distribution = nil
+                appendLocalAnswer(question, answer, in: chat)
+                return
+            }
         }
+        conversation?.quickDraft = nil
         submit(question, typed: true)
     }
 
-    private var supportsLatestResult: Bool {
-        let provider = viewer.aiService.provider
-        return provider == .copilot || provider == .gemini
+    /// The card that shares only the latest analysis result, with the workbook kept private, is Google Gemini's alone
+    /// (Windows 5.4.12 LatestResultCard).
+    private var supportsLatestResult: Bool { viewer.aiService.provider == .gemini }
+
+    /// A question answered on this computer for Microsoft Copilot. Neither row ever travels: no account, later message
+    /// or later grant promotes a local exchange to outbound history (Windows FinishLocal).
+    private func appendLocalAnswer(_ question: String, _ answer: String, in chat: Conversation) {
+        chat.messages.append(["id": UUID().uuidString, "role": "user", "text": question, "localOnly": "true",
+                              "context": Self.localContext])
+        chat.messages.append(["id": UUID().uuidString, "role": "assistant", "text": WorksheetEconomy.heading + answer,
+                              "local": "true", "localOnly": "true"])
+        chat.awaitsStudyDescription = false
+        chat.awaitsMethodDetail = false
+        showNotice(WorksheetEconomy.localNotice)
+        render()
+        if !nativeActionFallback { reveal(transcript.view) }
+    }
+
+    private func updateCopilotMenu() {
+        let tutor = viewer.aiService, show = tutor.provider == .copilot && !TutorPolicy.disabled
+        for item in [quickItem, copilotDraftItem, copilotUsageItem] { item.isHidden = !show }
+        guard show else { return }
+        copilotUsageItem.title = tutor.copilotUsageText
+        // Summarise the selection and Explain the latest paired t test need a connected account, as on Windows.
+        let connected = tutor.account != nil
+        for item in (quickItem.submenu?.items ?? []).prefix(3) { item.isHidden = !connected }
+        let draft = input.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        quickItem.isEnabled = !isBusy && input.string.isEmpty && conversation != nil
+        copilotDraftItem.isEnabled = !isBusy && !draft.isEmpty && conversation != nil
+            && !draft.lowercased().hasPrefix(WorksheetEconomy.prefix.lowercased())
+    }
+
+    @objc private func useQuickDraft(_ item: NSMenuItem) {
+        guard visible, viewer.aiService.provider == .copilot, !TutorPolicy.disabled, !isBusy, input.string.isEmpty,
+              let question = item.representedObject as? String, let chat = conversation else { return }
+        input.string = question
+        chat.draft = question
+        chat.quickDraft = question
+        viewer.window.makeFirstResponder(input)
+        showNotice(WorksheetEconomy.quickNotice)
+    }
+
+    /// Stage the draft for Copilot itself. The user still chooses Send, with the current sharing choices in force.
+    @objc private func prepareCopilotDraft() {
+        let draft = input.string
+        guard visible, viewer.aiService.provider == .copilot, !TutorPolicy.disabled, !isBusy,
+              !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let chat = conversation else { return }
+        chat.quickDraft = nil
+        input.string = WorksheetEconomy.prefix + draft
+        chat.draft = input.string
+        viewer.window.makeFirstResponder(input)
+        showNotice(WorksheetEconomy.draftNotice)
+    }
+
+    private func draftEdited() {
+        defer { updateCopilotMenu() }
+        guard let chat = conversation, let quick = chat.quickDraft, quick != input.string else { return }
+        if input.string.isEmpty { chat.quickDraft = nil }
+        if notice.stringValue == WorksheetEconomy.quickNotice {
+            showNotice(input.string.isEmpty ? "" : WorksheetEconomy.editedNotice)
+        }
     }
 
     private func mayOfferLatestResult(_ chat: Conversation) -> Bool {
@@ -1782,7 +1894,10 @@ final class WorksheetAIPlotLabel: NSTextField {
         let currentQuestionOnly = scope == .questionOnly
         let recipient = viewer.aiService.recipient
         let provider = viewer.aiService.provider
-        let intent: WorksheetEconomy.Intent = provider == .copilot ? WorksheetEconomy.intent(question) : .other
+        // Microsoft Copilot's routine answers are given on this computer (Windows 5.4.12): a summary of the selected
+        // block for a typed request that names the selection, and the explanation of the paired t test in front.
+        let localSummary = provider == .copilot && typed && resuming == nil && latestGrant == nil && WorksheetEconomy.asksForSummary(question)
+        let localExplanation = provider == .copilot && latestGrant == nil && WorksheetEconomy.asksForExplanation(question)
         let singleResult = latestGrant != nil
         if let latestGrant {
             guard mayOfferLatestResult(chat), latestGrant.latestRecipient == recipient, let report = viewer.active,
@@ -1847,7 +1962,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         // the turn is ended here and StatsDirect asks its own question (Windows ScriptAIPane.cs ReadWorksheetReportAsync).
         let fromReport = viewer.active?.reportEntries != nil
         let wantsReport = !usesSnapshots || resuming != nil || singleResult || ApprovedAIContext.asksAboutReport(question)
-            || (supportsLatestResult && WorksheetEconomy.asksForInterpretation(question))
+            || localExplanation || (provider == .copilot && WorksheetEconomy.asksCopilotToExplain(question))
         let reportInFront = (shared || mayOfferLatestResult(chat)) && fromReport && wantsReport ? viewer.active : nil
         let reportRevision = reportInFront?.reportRevision
         let continuationKey = chat.conversationKey
@@ -1995,22 +2110,35 @@ final class WorksheetAIPlotLabel: NSTextField {
             @MainActor func answerLocally(_ text: String) throws {
                 try context.check()
                 guard viewer.aiService.provider == .copilot, viewer.aiService.recipient == recipient else { throw AIDataFailure.changed }
-                if let i = chat.messages.firstIndex(where: { $0["id"] == questionID }) {
+                // The question, the Yes that allowed its report and the answer all stay on this computer.
+                for i in chat.messages.indices where [questionID, visibleID].contains(chat.messages[i]["id"] ?? "") {
                     chat.messages[i]["localOnly"] = "true"
-                    chat.messages[i]["context"] = "On this Mac · Nothing sent to Copilot"
+                    chat.messages[i]["pendingDelivery"] = nil
+                    if chat.messages[i]["id"] == questionID { chat.messages[i]["context"] = Self.localContext }
                 }
-                chat.messages.append(["id":replyID, "role":"assistant", "text":text, "local":"true",
-                                      "localOnly":"true", "askCopilot":question])
-                showNotice("")
+                chat.messages.append(["id":replyID, "role":"assistant", "text":WorksheetEconomy.heading + text, "local":"true",
+                                      "localOnly":"true"])
+                chat.awaitsStudyDescription = false
+                chat.awaitsMethodDetail = false
+                showNotice(WorksheetEconomy.localNotice)
             }
             do {
                 try context.check()
-                if case let .definition(text) = intent {
-                    try answerLocally(text)
+                if localSummary {
+                    // The same consent-checked read an online question would carry, a selected block only. It is never
+                    // dispatched, and no receipt is written for it.
+                    var block: [String:Any]?
+                    if shared {
+                        try await context.prepareWorksheetRead(for: question)
+                        let approved = try await context.approvedSnapshot()
+                        try await approved.validate()
+                        block = approved.records.first { $0["datasetId"] != nil && $0["scope"] == nil }
+                    }
+                    try answerLocally(WorksheetEconomy.summary(question, block, includesText: context.selectionIncludesText))
                     return
                 }
-                if intent == .summary && !shared {
-                    try answerLocally("The workbook is not shared. To summarise the selection here, review workbook sharing first. You can also use Analyse on this Mac.")
+                if localExplanation, reportInFront == nil {
+                    try answerLocally(WorksheetEconomy.needsReport)
                     return
                 }
                 if usesSnapshots, let reportInFront, !singleResult, !chat.reportsAllowed.contains(reportInFront.id) {
@@ -2020,12 +2148,13 @@ final class WorksheetAIPlotLabel: NSTextField {
                           viewer.aiService.recipient == recipient else { throw AIDataFailure.changed }
                     askToReadReport(reportInFront,revision:reportInFront.reportRevision,questionID:questionID,
                                     in:chat,context:context,replyID:replyID,workbook:workbook)
+                    if localExplanation { showNotice(WorksheetEconomy.staysHere) }
                     return
                 }
-                // Interpret from the approved result alone, without looking up
-                // worksheet data. An ambiguous result stays on the normal path.
+                // Explain from the approved result alone, without looking up worksheet data. Any other result is not
+                // explained here and is not sent either: the user asks Copilot in so many words.
                 var latestPage: [String:Any]?
-                if let reportInFront, singleResult || (intent == .interpret && chat.reportsAllowed.contains(reportInFront.id)) {
+                if let reportInFront, singleResult || (localExplanation && chat.reportsAllowed.contains(reportInFront.id)) {
                     @MainActor func requireReport() throws {
                         try context.check()
                         guard viewer.active === reportInFront, reportInFront.reportRevision == reportRevision,
@@ -2034,11 +2163,11 @@ final class WorksheetAIPlotLabel: NSTextField {
                               singleResult || chat.reportsAllowed.contains(reportInFront.id) else { throw AIDataFailure.changed }
                     }
                     try requireReport()
-                    latestPage = try await ReportAIContext.analysisResults(viewer:viewer, document:reportInFront, offset:0, latestOnly:true)
+                    // The one-question grant covers one result alone. The local explanation reads the newest page, as on Windows.
+                    latestPage = try await ReportAIContext.analysisResults(viewer:viewer, document:reportInFront, offset:0, latestOnly:singleResult)
                     try requireReport()
-                    if intent == .interpret, let latest = (latestPage?["results"] as? [[String:Any]])?.first,
-                       let text = WorksheetEconomy.pairedInterpretation(latest) {
-                        try answerLocally(text)
+                    if localExplanation, let latestPage {
+                        try answerLocally(WorksheetEconomy.pairedExplanation(latestPage) ?? WorksheetEconomy.otherResult)
                         return
                     }
                 }
@@ -2047,12 +2176,9 @@ final class WorksheetAIPlotLabel: NSTextField {
                 if singleResult {
                     guard let latestPage else { throw AIDataFailure.changed }
                     approved?.records = [latestPage]
-                } else if intent == .summary, let approved {
-                    try await approved.validate()
-                    try answerLocally(WorksheetEconomy.summary(approved.records.first, includesText:context.selectionIncludesText,
-                                                             selectionLastRow:context.selectionLastRow))
-                    return
-                } else if provider == .copilot && !currentQuestionOnly && chat.conversationKey == continuationKey {
+                } else if provider == .copilot && !currentQuestionOnly && !shared && !chat.hasSharedWorkbook && reportInFront == nil
+                            && approved?.records.isEmpty == true && chat.conversationKey == continuationKey {
+                    // A Work IQ conversation continues only while nothing is shared (Windows CopilotScope).
                     approved?.conversationKey = continuationKey
                 }
                 if let deliver = approved?.delivered {
@@ -2405,12 +2531,6 @@ final class WorksheetAIPlotLabel: NSTextField {
                 button.widthAnchor.constraint(lessThanOrEqualTo: methods.widthAnchor).isActive = true
                 if methods.arrangedSubviews.count == 4 { break }
             }
-        }
-        if !isBusy, offer == nil, !TutorPolicy.disabled, viewer.aiService.provider == .copilot, latest?["askCopilot"] != nil {
-            let button = WorksheetAIWrappingButton(title:"Ask Copilot…", target:self, action:#selector(askCopilotInstead))
-            button.identifier = NSUserInterfaceItemIdentifier("ask-copilot")
-            button.setAccessibilityHelp("Put the question in Your reply. Review sharing and choose Send to ask Microsoft Copilot.")
-            methods.addArrangedSubview(button)
         }
         methods.isHidden = methods.arrangedSubviews.isEmpty
         // Hidden with the keyboard focus on it, the offer gives the focus to the next shown control of the key view chain: when
@@ -3071,18 +3191,6 @@ final class WorksheetAIPlotLabel: NSTextField {
         }
     }
 
-    /// Stage the original question for review. The user still chooses Send,
-    /// with the current sharing state, selection and report checks in force.
-    @objc private func askCopilotInstead() {
-        guard visible, !isBusy, !TutorPolicy.disabled, viewer.aiService.provider == .copilot,
-              let question = latestReply()?["askCopilot"], let chat = conversation else { return }
-        guard input.string.isEmpty else { showNotice("Finish your draft first. To ask Copilot directly, start with “Ask Copilot:”"); return }
-        input.string = WorksheetEconomy.prefix + question
-        chat.draft = input.string
-        showNotice("Review sharing and choose Send to ask Microsoft Copilot.")
-        viewer.window.makeFirstResponder(input)
-    }
-
     @objc private func pickMethod(_ button: NSButton) {
         guard let method = button.identifier?.rawValue else { return }
         prepareAnalysis(method, from: nil, namedInReply: true)
@@ -3434,4 +3542,9 @@ extension Viewer {
         if worksheetAI == nil { worksheetAI = WorksheetAIPane(viewer: self) }
         worksheetAI?.open(doc)
     }
+}
+
+extension WorksheetAIPane: NSMenuDelegate {
+    /// The More menu's Copilot items follow the provider, the connection and the draft as the menu opens.
+    func menuNeedsUpdate(_ menu: NSMenu) { updateCopilotMenu() }
 }

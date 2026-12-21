@@ -21,7 +21,14 @@ import WebKit
         /// The account this conversation's history went to (Use my AI).
         var binding=AIRecipientBinding()
         var sharedHistoryRevision: Int?
+        /// The draft a Quick answers item put in the box, while it stands (Windows QuickDraft).
+        var quickDraft: String?
     }
+    // Microsoft Copilot's routine answers on this computer, and its requests since launch (Windows 5.4.12).
+    private let copilotMore=NSPopUpButton(frame:.zero,pullsDown:true)
+    private let quickItem=NSMenuItem(title:"Quick answers on this computer",action:nil,keyEquivalent:"")
+    private let copilotDraftItem=NSMenuItem(title:"Prepare draft for Copilot",action:nil,keyEquivalent:"")
+    private let copilotUsageItem=NSMenuItem(title:"",action:nil,keyEquivalent:"")
     unowned let viewer: Viewer
     let view=NSView()
     let transcript: AIConversationView
@@ -90,7 +97,24 @@ import WebKit
         // These take the keyboard, as AI Assist's do and as on Windows: refusing it kept the account control, its note and the sharing
         // options out of a keyboard user's reach (Claude's retest, 12 December 2026).
         for button in [close,fresh,connection,contextButton] { button.controlSize = .small }
-        let header=NSStackView(views:[heading,fresh,close]);header.spacing=6
+        // More, for Microsoft Copilot only: quick answers on this computer, a draft for Copilot and the requests since launch.
+        copilotMore.identifier=NSUserInterfaceItemIdentifier("script-ai-more");copilotMore.controlSize = .small
+        copilotMore.autoenablesItems=false;copilotMore.setAccessibilityLabel("More");copilotMore.toolTip="More"
+        let title=NSMenuItem(title:"More",action:nil,keyEquivalent:"");copilotMore.menu?.addItem(title)
+        let quick=NSMenu();quick.autoenablesItems=false
+        for (index,draft) in ([WorksheetEconomy.resultDraft]+WorksheetEconomy.termDrafts).enumerated() {
+            if index==1 { quick.addItem(.separator()) }
+            let item=NSMenuItem(title:draft.title,action:#selector(useQuickDraft(_:)),keyEquivalent:"")
+            item.target=self;item.representedObject=draft.question;quick.addItem(item)
+        }
+        quickItem.identifier=NSUserInterfaceItemIdentifier("copilot-quick");quickItem.submenu=quick
+        copilotDraftItem.identifier=NSUserInterfaceItemIdentifier("copilot-draft");copilotDraftItem.target=self
+        copilotDraftItem.action=#selector(prepareCopilotDraft);copilotDraftItem.toolTip=WorksheetEconomy.draftHelp
+        copilotUsageItem.identifier=NSUserInterfaceItemIdentifier("copilot-usage");copilotUsageItem.isEnabled=false
+        for item in [quickItem,copilotDraftItem,copilotUsageItem] { copilotMore.menu?.addItem(item) }
+        copilotMore.menu?.delegate=self
+        input.changed={ [weak self] in self?.draftEdited() }
+        let header=NSStackView(views:[heading,copilotMore,fresh,close]);header.spacing=6
         sourceLabel.font = .systemFont(ofSize:11);sourceLabel.textColor = .secondaryLabelColor;sourceLabel.lineBreakMode = .byTruncatingMiddle
         connection.target=self;connection.action=#selector(connect)
         input.isRichText=false;input.allowsUndo=true;input.font = .systemFont(ofSize:13);input.send={ [weak self] in self?.send() }
@@ -323,6 +347,7 @@ import WebKit
         sendButton.toolTip=snapshot.state == .connected ? AIConnectionText.send(snapshot) + " (⌘Return)" : AIConnectionText.controlHelp(snapshot)
         sendButton.setAccessibilityHelp(snapshot.state == .connected ? AIConnectionText.send(snapshot) : AIConnectionText.controlHelp(snapshot))
         stopButton.isEnabled=isBusy;shareScript.isEnabled = !isBusy
+        updateCopilotMenu()
         replyActivity.update(busy:isBusy)
         shareWorkbook.isEnabled = !isBusy && workbookPicker.numberOfItems>0
         workbookPicker.isEnabled = !isBusy && shareWorkbook.state == .on
@@ -362,8 +387,20 @@ import WebKit
         guard !isBusy, let chat=conversation, let source=viewer.documents.first(where:{$0.id==scriptID}), !TutorPolicy.disabled else { return }
         // The box's text exactly as sent: only it leaves the box once the question goes (reliability audit D5).
         let submitted=input.string, question=submitted.trimmingCharacters(in:.whitespacesAndNewlines)
+        // A Quick answers draft that was edited, or that would now go to another provider, is not sent on the first press
+        // (Windows ConfirmEditedQuickDraft).
+        if let quick=chat.quickDraft, viewer.aiService.provider != .copilot || submitted != quick {
+            chat.quickDraft=nil;showNotice(WorksheetEconomy.changedNotice);return
+        }
         guard !question.isEmpty else { warn("Enter a question for AI.");return }
         guard question.count<=8000 else { showNotice("Please shorten this question to 8,000 characters.");return }
+        let reportMode=source.kind=="report"
+        // Microsoft Copilot's shortcuts (Windows TryCopilotShortcut): with or without a connected account, and nothing is sent.
+        if viewer.aiService.provider == .copilot {
+            if WorksheetEconomy.asksForSummary(question) { showNotice(WorksheetEconomy.summaryElsewhere);return }
+            if let answer=WorksheetEconomy.definition(question) { answerLocally(question,answer,submitted:submitted,in:chat);return }
+        }
+        chat.quickDraft=nil
         guard viewer.aiService.account != nil else {
             // Signed out: Use my AI…; otherwise the words of the state the connection control shows (Retry, sign-in, set-up).
             let snapshot=viewer.aiService.snapshot()
@@ -380,7 +417,10 @@ import WebKit
         guard shareWorkbook.state != .on || workbook != nil else { showNotice("Choose an open workbook to share.");return }
         if sharing { setContextExpanded(false) }
         let token=UUID();requestID=token;replyID=UUID().uuidString;saveChoices()
-        let reportMode=source.kind=="report"
+        // The paired t test in this report is explained on this computer for Microsoft Copilot (Windows 5.4.12).
+        if reportMode, viewer.aiService.provider == .copilot, WorksheetEconomy.asksForExplanation(question) {
+            explainLocally(question,submitted:submitted,report:source,in:chat,token:token);return
+        }
         let rSessionID=source.rConsolePane?.session.sessionId
         let context=ScriptAIContext(viewer:viewer,script:shareScript.state == .on && !reportMode ? source:nil,workbook:workbook,
             report:shareScript.state == .on && reportMode ? source:nil,reportResultID:chat.reportResultID,active:{[weak self] in self?.requestID==token})
@@ -459,6 +499,88 @@ import WebKit
             }
         }
         updateControls()
+    }
+    /// A question answered on this computer for Microsoft Copilot. Neither row ever travels (Windows FinishLocal).
+    private func answerLocally(_ question: String, _ answer: String, submitted: String, in chat: Conversation) {
+        chat.quickDraft=nil
+        chat.messages.append(["id":UUID().uuidString,"role":"user","text":question,"localOnly":"true",
+                              "context":WorksheetAIPane.localContext])
+        chat.messages.append(["id":UUID().uuidString,"role":"assistant","text":WorksheetEconomy.heading+answer,"localOnly":"true"])
+        if conversation === chat, input.string == submitted { input.string="" }
+        if chat.draft == submitted { chat.draft="" }
+        showNotice(WorksheetEconomy.localNotice)
+        render();updateControls()
+    }
+    /// In the report pane "this" means the result in focus, even with a newer one below. "Latest" means the newest.
+    private func explainLocally(_ question: String, submitted: String, report: Document, in chat: Conversation, token: UUID) {
+        let shared=shareScript.state == .on, revision=report.reportRevision, focus=chat.reportResultID
+        task=Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { if requestID==token { task=nil;requestID=nil;render();updateConnection() } }
+            do {
+                var answer=WorksheetEconomy.needsReport
+                if shared, viewer.active === report {
+                    var page: [String:Any]
+                    if question.range(of:"latest",options:.caseInsensitive) == nil {
+                        let snapshot=try await ReportAIContext.snapshot(viewer:viewer,document:report,resultID:focus)
+                        var result=snapshot["focusedResult"] as? [String:Any] ?? [:]
+                        let id=result["id"] as? String ?? ""
+                        if let focus, !focus.isEmpty, id != focus { throw ChatGPTTutor.Failure(message:"The report in front has changed. Send your question again.") }
+                        result["operation"]=report.reportEntries?.first { $0.id==id }?.operation ?? ""
+                        page=["offset":0,"results":[result]]
+                    } else {
+                        page=try await ReportAIContext.analysisResults(viewer:viewer,document:report,offset:0)
+                    }
+                    guard requestID==token, viewer.active === report, report.reportRevision == revision,
+                          shareScript.state == .on, viewer.aiSharing.accepted, viewer.aiService.provider == .copilot else {
+                        throw ChatGPTTutor.Failure(message:"The report in front has changed. Send your question again.")
+                    }
+                    answer=WorksheetEconomy.pairedExplanation(page) ?? WorksheetEconomy.otherResult
+                }
+                guard requestID==token else { return }
+                answerLocally(question,answer,submitted:submitted,in:chat)
+            } catch {
+                guard requestID==token else { return }
+                showNotice(error is CancellationError ? "Reply stopped." : AIConnectionText.failure(error,questionBack:true),warning:true)
+            }
+        }
+        updateControls()
+    }
+    private func updateCopilotMenu() {
+        let tutor=viewer.aiService, show=tutor.provider == .copilot && !TutorPolicy.disabled
+        copilotMore.isHidden = !show
+        guard show else { return }
+        copilotUsageItem.title=tutor.copilotUsageText
+        let report=viewer.documents.first { $0.id==scriptID }?.kind == "report"
+        // Explain the latest paired t test belongs to a report, with a connected account, as on Windows.
+        for item in (quickItem.submenu?.items ?? []).prefix(2) { item.isHidden = !report || tutor.account == nil }
+        let draft=input.string.trimmingCharacters(in:.whitespacesAndNewlines)
+        quickItem.isEnabled = !isBusy && input.string.isEmpty && conversation != nil
+        copilotDraftItem.isEnabled = !isBusy && !draft.isEmpty && conversation != nil
+            && !draft.lowercased().hasPrefix(WorksheetEconomy.prefix.lowercased())
+    }
+    @objc private func useQuickDraft(_ item: NSMenuItem) {
+        guard viewer.aiService.provider == .copilot, !TutorPolicy.disabled, !isBusy, input.string.isEmpty,
+              let question=item.representedObject as? String, let chat=conversation else { return }
+        input.string=question;chat.draft=question;chat.quickDraft=question
+        viewer.window.makeFirstResponder(input)
+        showNotice(WorksheetEconomy.quickNotice)
+    }
+    /// Stage the draft for Copilot itself. The user still chooses Send, with the current sharing choices in force.
+    @objc private func prepareCopilotDraft() {
+        let draft=input.string
+        guard viewer.aiService.provider == .copilot, !TutorPolicy.disabled, !isBusy,
+              !draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, let chat=conversation else { return }
+        chat.quickDraft=nil
+        input.string=WorksheetEconomy.prefix+draft;chat.draft=input.string
+        viewer.window.makeFirstResponder(input)
+        showNotice(WorksheetEconomy.draftNotice)
+    }
+    private func draftEdited() {
+        defer { updateCopilotMenu() }
+        guard let chat=conversation, let quick=chat.quickDraft, quick != input.string else { return }
+        if input.string.isEmpty { chat.quickDraft=nil }
+        if notice.stringValue == WorksheetEconomy.quickNotice { showNotice(input.string.isEmpty ? "" : WorksheetEconomy.editedNotice) }
     }
     /// A question that never left this Mac is not part of the conversation, so no later question takes it along. It waits in
     /// its box instead, whatever stopped it: Stop, sharing withdrawn, a connection that failed or another account.
@@ -729,6 +851,9 @@ private final class AIFocusNote: NSView {
 
 final class AIComposerInput: NSTextView {
     var send: (() -> Void)?
+    /// The person changed the text (not the program).
+    var changed: (() -> Void)?
+    override func didChangeText() { super.didChangeText(); changed?() }
     override func keyDown(with event: NSEvent) {
         if [36,76].contains(event.keyCode), event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
             if event.modifierFlags.contains(.shift) { insertNewlineIgnoringFieldEditor(nil) }
@@ -745,4 +870,9 @@ final class AIComposerInput: NSTextView {
     override func insertBacktab(_ sender: Any?) {
         if let window { window.selectPreviousKeyView(self) } else { super.insertBacktab(sender) }
     }
+}
+
+extension ScriptAIPane: NSMenuDelegate {
+    /// More's Copilot items follow the provider, the connection and the draft as the menu opens.
+    func menuNeedsUpdate(_ menu: NSMenu) { updateCopilotMenu() }
 }

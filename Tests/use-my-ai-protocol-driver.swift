@@ -311,6 +311,37 @@ import Foundation
                   && tutor.snapshot().state == .signedOut, "Sign Out during a reply stops it and says so")
         }
 
+        // Sign Out before ChatGPT's component has acknowledged the question (Windows 5.4.11, `3fabfe5d`: there a question
+        // cancelled at that moment stops the component, and the sign-out then met a stopped component, failed and left the
+        // saved sign-in in place). The Mac leaves its component running: the sign-out goes to it and removes the saved
+        // sign-in, and the turn is interrupted when its acknowledgement arrives.
+        try signedIn("a"); try await tutor.refreshAccount()
+        let acknowledgement = home.appendingPathComponent("hold-acknowledgement")
+        try Data().write(to: acknowledgement)
+        let earlier = lines(log).count
+        let called = { (line: [String: Any]) in line["method"] as? String }
+        let unacknowledged = Task { @MainActor in
+            try await tutor.converse(context: "", messages: [["role": "user", "text": "HOLD_ACKNOWLEDGEMENT"]], recipient: recipientA)
+        }
+        check(try await waitFor { lines(log).dropFirst(earlier).contains { called($0) == "turn/start" } },
+              "the question was written, and its acknowledgement is withheld")
+        try await tutor.signOut()
+        do {
+            _ = try await unacknowledged.value
+            check(false, "a reply continued after Sign Out before the question was acknowledged")
+        } catch let changed as AIRecipientChanged {
+            check(changed.sent && changed.message == "ChatGPT is no longer connected, so the reply was stopped. Your question is back in the question box."
+                  && tutor.snapshot().state == .signedOut, "Sign Out before the question is acknowledged stops the reply and says so")
+        }
+        let since = Array(lines(log).dropFirst(earlier))
+        let signOuts = since.filter { called($0) == "account/logout" }.count
+        let startedAgain = since.contains { called($0) == "initialize" }, interrupted = since.contains { called($0) == "turn/interrupt" }
+        check(!FileManager.default.fileExists(atPath: auth.path) && signOuts == 1 && !startedAgain && !interrupted,
+              "the component that had not acknowledged the question keeps running and forgets the saved sign-in")
+        try FileManager.default.removeItem(at: acknowledgement)
+        check(try await waitFor { lines(log).dropFirst(earlier).contains { called($0) == "turn/interrupt" } },
+              "the turn acknowledged after Sign Out is interrupted")
+
         // No identity: a fresh key for each connection, so nothing older is sent to it.
         try signedIn("anonymous"); try await tutor.refreshAccount()
         let anonymous = tutor.recipient

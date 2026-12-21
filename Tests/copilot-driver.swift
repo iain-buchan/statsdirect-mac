@@ -515,6 +515,8 @@ extension CopilotRegistration {
         try check(fixture as? Bool == true, "the local synthetic sheet has three selected numbers and both outside markers")
         try await submit("Private turn")
         try check(mock.latestJSON["currentQuestion"] as? String == "Private turn" && noCellData(),"sharing off sends no worksheet details")
+        try check(CopilotChecks.carriesMethodList(mock.latestJSON["reference"] as? String),
+                  "a worksheet question to Copilot carries the list of StatsDirect's methods by menu, in the request's reference")
         try await openSharing()
         if pane.share.state == .off { pane.share.performClick(nil) }
         try await wait("pending sharing approval with Send disabled") {

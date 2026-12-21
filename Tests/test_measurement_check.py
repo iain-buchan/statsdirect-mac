@@ -990,7 +990,7 @@ MIRRORS = {
         ("SendAsync's definition of the card's tool (and of the clarifying question's)",
          'Sources/WorksheetAIPane.swift WorksheetAIDistribution.definition, WorksheetAIClarification.definition and '
          'submit (its tools), and the copy in Tests/mock-worksheet-ai-server.py. The Mac names the scale card\'s optional '
-         'argument goal (within or independent) where Windows names it design (paired or independent), with the same effect', r'''
+         'argument goal (within or independent) where Windows names it design (paired or independent), with the same effect. Since Mac 1.2.6 the Mac\'s description of the card\'s tool is Windows 5.4.11\'s (of two groups or two sets of measurements, not for more than two); the engine pin is still v5.4.10, whose wording this is, and this snippet takes the new one when the pin moves', r'''
             tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetTTestChoiceTool,
                 "Open the Help decision tree for a quantitative comparison. Omit design when the study design is unclear. Use paired for matched pairs and independent for two independent samples. The card considers the relevant counts and distributions locally. This tool shares no diagnostic data and runs no analysis.",
                 new() { ["design"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("paired", "independent") } }));

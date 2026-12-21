@@ -29,6 +29,7 @@ import WebKit
                             "The large-sample branch recommends", "This branch assumes", "The signed-rank test concerns",
                             "The Help routes large", "The unpaired t test compares means", "compares relative ordering",
                             "is not numeric", "too large to check", "The selection contains Excel errors", "before analysing formula cells",
+                            "This card compares two",
                             "Menu: "]
 
     /// The lines a card or a card's offer may show without a card word: the questions, the prompts for a size or a distribution not
@@ -45,6 +46,46 @@ import WebKit
         "Select two adjacent, visible columns of matched measurements in one worksheet range.",
         "Select the two adjacent, visible sample columns in one worksheet range.",
         "The worksheet could not be read. Try again.", "The measurements to check are not in a recognised form.", "Set design to paired or independent."]
+    /// Windows 5.4.11's caution for a card's two columns (frmSpreadsheetGear.MeasurementDiagnostics.cs ColumnProfile and
+    /// SelectedMeasurementLayoutCaution), worked out here from the cells as the fixtures write them, apart from the page: no
+    /// numbers beside three or more (group labels), two to four repeated whole numbers beside measurements (group codes), or
+    /// six or more whole numbers in order beside a column that is not (row numbers or identifiers). Nil when nothing stands out.
+    static func layoutCaution(_ first: [Double?], _ second: [Double?]) -> String? {
+        struct Profile {
+            var count = 0, whole = true, inOrder = true, start = 0.0, last = 0.0, distinct: [Double] = []
+            init(_ values: [Double?]) {
+                for case let value? in values {
+                    if count == 0 { start = value } else if value != last + 1 { inOrder = false }
+                    last = value
+                    count += 1
+                    if value != value.rounded(.down) { whole = false }
+                    if distinct.count < 7, !distinct.contains(value) { distinct.append(value) }
+                }
+            }
+            var looksMeasured: Bool { count > 0 && (!whole || distinct.count >= 7) }
+        }
+        func text(_ value: Double) -> String { String(format: "%.0f", value) }
+        let split = " This card compares two columns of measurements. To make a column for each group, use Split Combined Groups, under Organizing on the Data menu. Or type your question below."
+        func caution(_ column: Profile, _ position: Int, _ other: Profile) -> String? {
+            if column.count == 0 {
+                return other.count >= 3 ? "Column \(position) holds no numbers, so it may hold group labels and not measurements." + split : nil
+            }
+            let codes = column.distinct.count
+            if column.whole, (2...4).contains(codes), column.count >= 6, column.count >= 3 * codes, other.looksMeasured {
+                let items = column.distinct.sorted().map(text)
+                let list = items.dropLast().joined(separator: ", ") + " and " + items[items.count - 1]
+                return "Column \(position) holds only the values \(list), so it may hold group codes and not measurements." + split
+            }
+            if column.whole, column.inOrder, column.count >= 6, !(other.whole && other.inOrder) {
+                return "Column \(position) holds the whole numbers \(text(column.start)) to \(text(column.last)) in order, so it may hold row numbers or identifiers and not measurements."
+                    + " This card compares two columns of measurements: select the two columns to compare."
+            }
+            return nil
+        }
+        let a = Profile(first), b = Profile(second)
+        return caution(a, 1, b) ?? caution(b, 2, a)
+    }
+
     /// The cards and the card offers requireMarked has held to cardWords.
     @MainActor static var markedCards = 0, markedOffers = 0
 
@@ -185,6 +226,7 @@ import WebKit
         try await h.offersHeldToTheCard(cards)
         try await h.keyboardCards(cards)
         try await h.narrowCards(cards)
+        try await h.severalColumns(cards)
         try await h.shortPane(cards)
         try await h.designAndActivation(cards, report)
         try await h.heldPage(cards)
@@ -610,7 +652,9 @@ import WebKit
             }
             let verdict = (suggested != nil ? "Suggested branch" : "Review the differences") + "\n" + reason
             // Since Windows 5.3.43 a card that counted pairs offers their plot first, in place of the advice to look at one.
-            expect(drawn.lines == lines + [verdict], "card text \(drawn.lines)")
+            // Since Windows 5.4.11 the card ends with its caution where one of the case's two columns may not hold measurements.
+            let caution = WorksheetAIChecks.layoutCaution(fixture.rows.map { Double($0.first) }, fixture.rows.map { Double($0.second) })
+            expect(drawn.lines == lines + [verdict] + (caution.map { [$0] } ?? []), "card text \(drawn.lines)")
             let visible = large ? ["large", "non-normal"] : ["normal", "non-normal"]
             let titles = (n > 0 ? ["Plot paired differences"] : []) + visible.map { ($0 == suggested ? "Suggested · " : "") + branchTitle($0, paired: true, large: large) }
                 + ["Change design"]
@@ -765,9 +809,11 @@ import WebKit
             let w1 = decimal(row["W1"]), p1 = decimal(row["P1"]), w2 = decimal(row["W2"]), p2 = decimal(row["P2"])
             let counted = ["Column 1: n = \(n1)" + normality(w1, p1), "Column 2: n = \(n2)" + normality(w2, p2)]
             let drawn: Card
+            let caution = WorksheetAIChecks.layoutCaution(fixture.rows.map { Double($0.first) }, fixture.rows.map { Double($0.second) })
+            let cautioned: [String] = caution.map { [$0] } ?? []
             if n1 == n2 && n1 > 0 {
                 let pairing = "Both columns hold \(n1) observation\(n1 == 1 ? "" : "s"). Are you sure these are independent groups and not paired measurements on the same people or units?"
-                expect(counting.lines == counted + [pairing] && counting.choices == ["check", "paired"]
+                expect(counting.lines == counted + [pairing] + cautioned && counting.choices == ["check", "paired"]
                        && counting.titles == ["Yes, independent groups", "No, they are paired"],
                        "pairing prompt \(counting.lines), \(counting.titles)")
                 _ = await pane.answerCard("normal", token: counting.token)
@@ -788,7 +834,7 @@ import WebKit
             expect(b["count"] as? Int == n2 && agrees(b["w"] as? Double, w2) && agrees(b["p"] as? Double, p2), "column 2 \(b)")
             let visible = large ? ["large", "non-normal"] : ["normal", "non-normal"]
             let titles = visible.map { branchTitle($0, paired: false, large: large) } + ["Change design"]
-            expect(drawn.lines == counted + independentVerdict(p1, p2) + ["Select one:", "Also look at plots of the data."]
+            expect(drawn.lines == counted + independentVerdict(p1, p2) + ["Select one:", "Also look at plots of the data."] + cautioned
                    && drawn.choices == visible + ["back"] && drawn.titles == titles, "card \(drawn.lines), \(drawn.titles)")
             expect(same(parsed, reply) && parsed.recommendation == nil && parsed.suggestedBranch == nil, "the pane's check differs from the engine's reply \(reply)")
             expect(windows(parsed, paired: false, large: large), "size \(parsed.largeSample.map { "\($0)" } ?? "unknown"), its conflict, methods or advice")
@@ -3994,10 +4040,17 @@ extension WorksheetAIHarness {
         for (row, pair) in zip([11, 14, 17, 22, 23], [10, 11, 15, 20, 19]).enumerated() {   // numbers in row 1 too
             cells += [["col": 42, "row": row, "text": String(pair.0), "kind": "number"], ["col": 43, "row": row, "text": String(pair.1), "kind": "number"]]
         }
+        // Windows 5.4.11 (severalColumns): four sets of matched measurements in AT to AW, a column of group codes beside
+        // measurements in AY and AZ, and a column of group labels beside measurements in BB and BC.
+        let weeks = [["5.1", "6.2", "5.8", "7.4", "6.9", "5.5", "6.1", "7.2"], ["5.6", "6.0", "6.3", "7.1", "7.4", "5.2", "6.6", "7.9"],
+                     ["6.1", "6.4", "6.0", "7.7", "7.0", "5.9", "6.2", "8.1"], ["6.3", "6.9", "6.4", "8.0", "7.3", "6.0", "6.8", "8.4"]]
+        for (index, values) in weeks.enumerated() { column(45 + index, "Week \(index + 1)", values) }
+        column(50, "Arm code", texts([1, 2, 1, 2, 1, 2, 1, 2])); column(51, "Coded score", weeks[0])
+        column(53, "Arm", ["a", "b", "a", "b", "a", "b", "a", "b"]); column(54, "Labelled score", weeks[1])
         let cards = viewer.newDocument(kind: "grid", title: "Card checks", url: viewer.root.appendingPathComponent("Grid/index.html"))
         cards.workbookName = "Card checks.xlsx"
         cards.pendingWorkbook = ["name": "Card checks", "formulaCount": 0,
-                                 "sheets": [["name": "Cards", "rows": 1100, "columns": 44, "headerRow": true, "cells": cells]]]
+                                 "sheets": [["name": "Cards", "rows": 1100, "columns": 56, "headerRow": true, "cells": cells]]]
         try await wait("AI Assist did not follow the card workbook") {
             pane.workbookID == cards.id && cards.pendingWorkbook == nil && cards.aiWorksheet?.hasData == true
         }
@@ -4044,7 +4097,11 @@ extension WorksheetAIHarness {
         let fourRange: Bool = drawnPlot?.min == fourValues.min() && drawnPlot?.max == fourValues.max()
         let fourCaption: String = (drawnPlot?.first ?? "?") + " − " + (drawnPlot?.second ?? "?") + " · 4 complete pairs\nPaired differences, in ascending order: "
         let fourWords: Bool = words.hasPrefix(fourCaption) && words == drawnPlot?.summary
-        let fourLines: Bool = withPlot?.lines == four.lines + [words]
+        // Since Windows 5.4.11 the card ends with its caution: Group X holds the whole numbers 2 to 8 in order beside 1, 3, 5, 7.
+        // The plot stands under the card's results and above the caution.
+        let groupCaution = "Column 1 holds the whole numbers 2 to 8 in order, so it may hold row numbers or identifiers and not measurements."
+            + " This card compares two columns of measurements: select the two columns to compare."
+        let fourLines: Bool = four.lines.last == groupCaution && withPlot?.lines == Array(four.lines.dropLast()) + [words, groupCaution]
         try check(fourRead && fourRange && fourWords && fourLines,
                   "Plot paired differences reads the four complete pairs of the card's selection and shows them under the card's results: \(words)")
         let fourRenamed: Bool = withPlot?.titles.first == "Hide paired differences" && withPlot?.choices == four.choices
@@ -4145,7 +4202,10 @@ extension WorksheetAIHarness {
                   "Wilcoxon signed ranks stays available above 100 pairs, with Windows' advice")
         _ = await pane.changeSample()
         try await waitCard("paired-interval", ["Local check found 101 complete pairs"], "Change sample choice did not return to the 101 pairs")
-        try check(label("worksheet-ai-distribution-feedback").isEmpty, "the card comes back without its earlier feedback")
+        // Since Windows 5.4.11 the card then says what it says while nothing else is said there: Boundary after holds 1 to 101 in order.
+        try check(label("worksheet-ai-distribution-feedback") == "Column 2 holds the whole numbers 1 to 101 in order, so it may hold row numbers or identifiers and not measurements."
+                  + " This card compares two columns of measurements: select the two columns to compare.",
+                  "the card comes back without its earlier feedback, with its caution about the whole numbers in order")
         try click("large")
         let largeOffer = try await offered("Paired Student t test")
         try check(largeOffer.contains("The large-sample branch recommends the paired t test for the mean difference."),
@@ -4236,8 +4296,11 @@ extension WorksheetAIHarness {
         let beforeHeader = dataTraffic()
         try await grid(cards, checkbox)
         try await waitCard("paired-interval", ["Local check found 12 complete pairs. Shapiro–Wilk W = 0.9669, P = 0.8757."], "Ticking the setting did not check the pairs")
-        try check(label("worksheet-ai-distribution-feedback").isEmpty && dataTraffic() == beforeHeader,
-                  "ticking the setting checks the pairs again on this Mac, without the feedback, and sends nothing")
+        // Since Windows 5.4.11 the card then says what stands out in its two columns: with the edit above, Other Before holds
+        // the whole numbers 15 to 26 in order beside a column that does not.
+        try check(label("worksheet-ai-distribution-feedback") == "Column 1 holds the whole numbers 15 to 26 in order, so it may hold row numbers or identifiers and not measurements."
+                  + " This card compares two columns of measurements: select the two columns to compare." && dataTraffic() == beforeHeader,
+                  "ticking the setting checks the pairs again on this Mac, without the feedback and with the card's caution, and sends nothing")
     }
 
     func unreadableSelections(_ cards: Document) async throws {
@@ -4245,15 +4308,20 @@ extension WorksheetAIHarness {
                   "the compound selection is tested with workbook sharing confirmed")
         let trafficBeforeChecks = dataTraffic()
         // Selections that cannot be read leave the card unread; Check gives Windows' text, which each new selection clears.
-        for (script, caption) in [("selectCells({x:0,y:0,width:1,height:1})", "Current cell: Cards!A1"),
-                                  ("selectCells({x:0,y:0,width:3,height:13})", "Selection: Cards!A1:C13"),
-                                  ("selectCells({x:1,y:0,width:1,height:13,stack:[{x:0,y:0,width:1,height:13}]})", "Selection: Cards!A1:A13,B1:B13"),
-                                  ("selectRows([[0,13]])", "Selection: Cards!1:13")] {
+        // Since Windows 5.4.11 a selection with three or more columns of measurements is named as that, on the card as it is
+        // drawn and at its Check: rows 1 to 13 hold numbers in 31 of the sheet's columns. A1:C13 holds them in two of its
+        // three columns, and the two areas are two columns that are not one range: both keep the selection's refusal.
+        let rowsOfMany = "31 columns of measurements are selected. This card compares two sets of matched measurements: select the two columns to compare."
+            + " To compare all 31, type your question below."
+        for (script, caption, refusal) in [("selectCells({x:0,y:0,width:1,height:1})", "Current cell: Cards!A1", unpaired),
+                                           ("selectCells({x:0,y:0,width:3,height:13})", "Selection: Cards!A1:C13", unpaired),
+                                           ("selectCells({x:1,y:0,width:1,height:13,stack:[{x:0,y:0,width:1,height:13}]})", "Selection: Cards!A1:A13,B1:B13", unpaired),
+                                           ("selectRows([[0,13]])", "Selection: Cards!1:13", rowsOfMany)] {
             try await select(cards, script, caption)
-            try await waitCard("paired-interval", ["How many complete pairs are there?", "Check selected pairs"], caption + " did not leave the card unread",
-                               absent: [unpaired])
+            try await waitCard("paired-interval", ["How many complete pairs are there?", "Check selected pairs"] + (refusal == unpaired ? [] : [refusal]),
+                               caption + " did not leave the card unread", absent: [unpaired])
             try click("check")
-            try await feedback(unpaired, caption + " was not refused")
+            try await feedback(refusal, caption + " was not refused")
         }
         try check(pane.offer == nil && dataTraffic() == trafficBeforeChecks,
                   "with sharing confirmed, single-cell, three-column, disjoint and whole-row checks refuse locally without offering a method or contacting the provider")
@@ -4808,6 +4876,26 @@ extension WorksheetAIHarness {
         try await exampleQuestion("EXAMPLE_AFTER_CHANGE", privateTexts: ["test.xlsx", changed, "PEFR Before"])
         try testExampleShareNeedsConfirmation()
         viewer.remove(edited)
+
+        // Windows 5.4.11: a card of the guide that waits for its answer stays when an edit ends the example's automatic sharing.
+        let guided = try await openSharedExample()
+        pane.helpChoose.performClick(nil)
+        try await wait("Help me choose a method did not ask what sort of investigation this is for the shared example") {
+            !pane.isBusy && pane.clarification?.card.dimension == "goal" && pane.guidanceFingerprint != nil
+        }
+        try await grid(guided, "statsDirectGrid.setCellText({col:0,row:1,text:'FICTIONAL_CELL_WHILE_A_CARD_WAITS'})")
+        try await wait("An edit while a card of the guide waited did not withdraw the example's sharing") {
+            !guided.isDistributedExample && pane.share.state == .off && pane.confirm.state == .off
+                && label("worksheet-ai-notice") == WorksheetAIPane.exampleChangedNotice
+        }
+        try check(pane.clarification?.card.dimension == "goal", "the guide's card stays when an edit ends the example's sharing, which the notice explains")
+        try await wait("The guide's card that stayed did not take its answer") {
+            if pane.clarification?.card.dimension == "scale" { return true }
+            _ = await pane.answerClarification("within", token: pane.guidanceToken)
+            return pane.clarification?.card.dimension == "scale"
+        }
+        try check(true, "and the card that stayed takes its answer: the question about the measurement scale follows")
+        viewer.remove(guided)
 
         let unedited = try await openSharedExample()
         let saved = directory.appendingPathComponent("Private example Save As.xlsx")
@@ -5747,6 +5835,260 @@ extension WorksheetAIHarness {
     /// controls are, a card drawn at its foot comes into view without the user scrolling, and so does the control the keyboard
     /// focus passes to, the offer's Continue at the top of the pane among them (Keyboard navigation on). Windows' conversation
     /// follows a card it adds. On Mac the reply footer stays visible while the body scrolls.
+    /// Windows 5.4.11 (ScriptAIPane.cs, ScriptAIPane.WorksheetAnalysis.cs, frmSpreadsheetGear.MeasurementDiagnostics.cs; Iain,
+    /// 20 December 2026: four selected columns of matched measurements were given the paired t test). The Help's two
+    /// comparisons, the card and the methods for two sets of measurements are not for more than two. With four columns of
+    /// measurements selected: the reference says how many columns the selection spans and lists the methods by menu, the card's
+    /// tool shows no card and says only that the selection is not two columns, a method for two that a reply names is refused
+    /// when the user takes it up (unless data are selected by group identifiers), a card already shown says that it compares
+    /// two, and the answers to the guide's own questions go to the assistant, with StatsDirect's note, in place of the card. A
+    /// card whose two columns may hold group codes, group labels or row numbers says so, and stops no choice.
+    func severalColumns(_ cards: Document) async throws {
+        func several(_ columns: Int, paired: Bool) -> String {
+            "\(columns) columns of measurements are selected. This card compares two " + (paired ? "sets of matched measurements" : "groups")
+                + ": select the two columns to compare. To compare all \(columns), type your question below."
+        }
+        let split = " This card compares two columns of measurements. To make a column for each group, use Split Combined Groups, under Organizing on the Data menu. Or type your question below."
+        let pairedT = "Paired Student t test", friedman = "Friedman and Cochran (nonparametric two-way ANOVA) tests"
+        func takeUp(_ title: String, _ what: String) throws {
+            guard let method = button(title) else { throw ChatGPTTutor.Failure(message: "The reply's \(title) button is not shown for " + what) }
+            method.performClick(nil)
+        }
+        func cancelOffer(_ what: String) async throws {
+            button("Cancel")?.performClick(nil)
+            try await wait("Cancel did not withdraw the offer of " + what) { pane.offer == nil && button(pairedT) != nil }
+        }
+
+        // The card's tool, and what the reference says, with the workbook shared.
+        try check(pane.share.state == .on && pane.confirm.state == .on, "the card workbook is shared for the checks of several columns")
+        try await select(cards, "selectCells({x:45,y:0,width:4,height:9})", "Selection: Cards!AT1:AW9")
+        pane.input.string = "SEVERAL_CARD_A"
+        pane.send()
+        try await wait("The reply about four columns of measurements did not arrive") { !pane.isBusy && button(pairedT) != nil && button(friedman) != nil }
+        let severalReply = await text(pane)
+        try check(pane.distribution == nil && card() == nil && severalReply.contains("More than two sets of matched measurements."),
+                  "with four columns of measurements selected the reference says that the selection spans 4 columns and lists StatsDirect's methods "
+                  + "by menu with their catalogue IDs, and the card's tool shows no card and says only that the selection is not two columns")
+
+        // A method for two that the reply names is not offered for four columns of measurements; a method for them all is.
+        let methodNotice = "4 columns of measurements are selected. This method compares two: select the two columns to compare. To compare all 4, type your question below."
+        try takeUp(pairedT, "four columns")
+        try await wait("The paired t test was not refused for four columns of measurements: notice " + label("worksheet-ai-notice").debugDescription
+                       + ", offer " + (pane.offer?.methodTitle ?? "none")) { label("worksheet-ai-notice") == methodNotice }
+        await settle { false }
+        try check(pane.offer == nil && button(pairedT) != nil && button(friedman) != nil,
+                  "the paired t test named in a reply is not offered for four selected columns of measurements, and the notice says that it compares two")
+        try takeUp(friedman, "four columns")
+        try await wait("Friedman was not offered for four columns of measurements: notice " + label("worksheet-ai-notice").debugDescription) {
+            pane.offer?.methodTitle == friedman
+        }
+        try check(label("worksheet-ai-notice").isEmpty, "a method for all four columns that the reply names is offered, and the notice is cleared")
+        try await cancelOffer("Friedman")
+        // With data selected by group identifiers the columns are not one for each group: the suggestion stands.
+        let defaults = UserDefaults.standard, savedDefaults = defaults.dictionary(forKey: "analysisDefaults")
+        defaults.set((savedDefaults ?? [:]).merging(["selectGroupsByIdentifier": true]) { _, new in new }, forKey: "analysisDefaults")
+        try takeUp(pairedT, "four columns with group identifiers")
+        try await wait("With data selected by group identifiers the paired t test was not offered: notice " + label("worksheet-ai-notice").debugDescription) {
+            pane.offer?.methodTitle == pairedT
+        }
+        if let savedDefaults { defaults.set(savedDefaults, forKey: "analysisDefaults") } else { defaults.removeObject(forKey: "analysisDefaults") }
+        try await cancelOffer("the paired t test with group identifiers")
+        // With two of the columns selected the same suggestion is taken up.
+        try await select(cards, "selectCells({x:45,y:0,width:2,height:9})", "Selection: Cards!AT1:AU9")
+        try takeUp(pairedT, "two columns")
+        try await wait("The paired t test was not offered for two of the columns: notice " + label("worksheet-ai-notice").debugDescription) {
+            pane.offer?.methodTitle == pairedT
+        }
+        try check(pane.offer?.selectionLabel == "AT1:AU9", "with two of the columns selected the paired t test is offered for them")
+        try await cancelOffer("the paired t test")
+
+        // A card shown for two columns says of four that it compares two, as it is drawn and at its Check.
+        pane.input.string = "INDEPENDENT_A"
+        pane.send()
+        _ = try await waitCard("independent-interval", ["Both columns hold 8 observations."], "The independent card for AT1:AU9 did not appear")
+        try check(label("worksheet-ai-distribution-feedback").isEmpty && pane.distribution?.card.caution == nil,
+                  "two columns of measurements are read without a caution")
+        let quiet = dataTraffic()
+        for (script, caption) in [("selectCells({x:45,y:0,width:4,height:9})", "Selection: Cards!AT1:AW9"), ("selectColumns([[45,49]])", "Selection: Cards!AT:AW")] {
+            try await select(cards, script, caption)
+            let unread = try await waitCard("independent-interval", [several(4, paired: false)], "The card did not say that four columns are selected (" + caption + ")",
+                                            absent: ["Both columns hold", "Column 1: n ="])
+            try check(unread.choices.contains("check") && label("worksheet-ai-distribution-feedback") == several(4, paired: false),
+                      "the independent card says of four selected columns of measurements that it compares two groups (" + caption + ")")
+            try click("check")
+            try await feedback(several(4, paired: false), "Check did not say that four columns are selected (" + caption + ")")
+        }
+        // Three columns of which only two hold measurements are refused as any selection that is not two columns.
+        try await select(cards, "selectCells({x:48,y:0,width:3,height:9})", "Selection: Cards!AW1:AY9")
+        _ = try await waitCard("independent-interval", [], "The card was not drawn again for AW1:AY9", absent: ["columns of measurements are selected"])
+        try click("check")
+        try await feedback("Select the two adjacent, visible sample columns in one worksheet range.", "Check did not refuse three columns of which two hold measurements")
+
+        // A column of group codes beside measurements: the card reads both, says what stands out, and stops no choice.
+        let codes = "Column 1 holds only the values 1 and 2, so it may hold group codes and not measurements." + split
+        try await select(cards, "selectCells({x:50,y:0,width:2,height:9})", "Selection: Cards!AY1:AZ9")
+        _ = try await waitCard("independent-interval", [codes, "Both columns hold 8 observations."], "The card did not caution about the column of group codes")
+        try click("check")
+        let coded = try await waitCard("independent-interval", ["Column 1: n = 8", codes], "The confirmed card did not keep the caution about group codes", absent: ["Both columns hold"])
+        try check(coded.choices.contains("normal") && coded.choices.contains("non-normal") && label("worksheet-ai-distribution-feedback") == codes,
+                  "a column of two repeated whole numbers beside measurements is cautioned about as group codes, with Split Combined Groups, and the card keeps its choices")
+        // A column of group labels: the analysis refuses its first cell, and the card names the column.
+        let labels = "Column 1 holds no numbers, so it may hold group labels and not measurements." + split
+        try await select(cards, "selectCells({x:53,y:0,width:2,height:9})", "Selection: Cards!BB1:BC9")
+        _ = try await waitCard("independent-interval", [labels], "The card did not caution about the column of group labels", absent: ["Column 1: n ="])
+        try click("check")
+        try await feedback("Cell BB2: ‘a’ is not numeric. Correct it or use * for a missing value.", "Check did not name the first label")
+        // The whole numbers in order beside measurements: row numbers or identifiers.
+        let numbered = "Column 1 holds the whole numbers 2 to 102 in order, so it may hold row numbers or identifiers and not measurements."
+            + " This card compares two columns of measurements: select the two columns to compare."
+        try await select(cards, "selectCells({x:27,y:0,width:2,height:103})", "Selection: Cards!AB1:AC103")
+        _ = try await waitCard("independent-interval", [numbered], "The card did not caution about the whole numbers in order")
+        try check(dataTraffic() == quiet, "the counts of columns and the cautions are worked out on this Mac: nothing was sent for them")
+
+        // The guide's own questions, with the workbook not shared: the answers for four columns of measurements go to the
+        // assistant in place of the card, with StatsDirect's note that the selection is not two columns and nothing else of it.
+        try newConversation()
+        try check(pane.share.state == .off && pane.distribution == nil, "a new conversation starts without the card and with the workbook not shared")
+        try await select(cards, "selectCells({x:45,y:0,width:4,height:9})", "Selection: Cards!AT1:AW9")
+        let beforeGuide = dataTraffic()
+        pane.helpChoose.performClick(nil)
+        try await wait("Help me choose a method did not ask what sort of investigation this is") {
+            !pane.isBusy && pane.clarification?.card.dimension == "goal" && pane.guidanceFingerprint != nil
+        }
+        let goalSent = await pane.answerClarification("within", token: pane.guidanceToken)
+        try await wait("The measurement scale was not asked for on this Mac") { pane.clarification?.card.dimension == "scale" && pane.guidanceFingerprint != nil }
+        try check(goalSent && dataTraffic() == beforeGuide, "the investigation and the question about the measurement scale stay on this Mac")
+        let scaleSent = await pane.answerClarification("interval", token: pane.guidanceToken)
+        try check(scaleSent, "the measurement scale answered for four columns of measurements is taken")
+        try await wait("The answers for four columns of measurements did not reach the assistant with StatsDirect's note") {
+            guard !pane.isBusy, button(friedman) != nil else { return false }
+            return (await text(pane)).contains("SELECTION_NOTE_SEEN")
+        }
+        try check(pane.distribution == nil && card() == nil && pane.clarification == nil,
+                  "with four columns of measurements selected the paired comparison's answers go to the assistant in place of the card for two, "
+                  + "with StatsDirect's note that the selection is not two columns and, unshared, nothing else about it")
+
+        // Windows 5.4.11 (fe86f678): a card that waits for an answer stays when the user changes what is shared, and an answer
+        // that needs the assistant goes only once sharing is confirmed. Before, the card went and the conversation still
+        // asked for an answer. A report of its own takes the result of the analysis run below, so that the results counted by
+        // the checks that follow stay as they are.
+        let ownReport = viewer.makeReport()
+        viewer.tabs.selectTabViewItem(cards.item)
+        try await wait("AI Assist did not return to the card workbook from the new report") { viewer.active === cards && pane.workbookID == cards.id && !pane.isBusy }
+        try newConversation()
+        try await select(cards, "selectCells({x:45,y:0,width:4,height:9})", "Selection: Cards!AT1:AW9")
+        pane.helpChoose.performClick(nil)
+        try await wait("Help me choose a method did not ask what sort of investigation this is before the sharing changes") {
+            !pane.isBusy && pane.clarification?.card.dimension == "goal" && pane.guidanceFingerprint != nil
+        }
+        func waiting(_ dimension: String) -> Bool { pane.clarification?.card.dimension == dimension && pane.clarification?.card.reportID == nil }
+        openSharingOptions()
+        pane.share.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .off && waiting("goal"),
+                  "the guide's card stays when Share open workbook data is ticked, and sharing waits for its confirmation")
+        let goalTaken = await pane.answerClarification("within", token: pane.guidanceToken)
+        try await wait("The measurement scale was not asked for while sharing waited for its confirmation") { waiting("scale") && pane.guidanceFingerprint != nil }
+        let heldTraffic = dataTraffic()
+        let heldAnswer = await pane.answerClarification("interval", token: pane.guidanceToken)
+        await settle { false }
+        let heldNotice: Bool = label("worksheet-ai-notice") == WorksheetAIPane.confirmSharingFirst
+        try check(goalTaken && !heldAnswer && heldNotice && waiting("scale") && !pane.isBusy && dataTraffic() == heldTraffic,
+                  "before sharing is confirmed an answer that needs the assistant asks for the confirmation, nothing goes to the assistant, and the card stays to be answered again"
+                  + " (taken \(heldAnswer), notice \(label("worksheet-ai-notice").debugDescription), card \(pane.clarification?.card.dimension ?? "none"))")
+        openSharingOptions()
+        pane.share.performClick(nil)
+        try check(pane.share.state == .off && waiting("scale") && label("worksheet-ai-notice").isEmpty,
+                  "switching sharing off again keeps the card and takes the reminder to confirm away")
+        openSharingOptions()
+        pane.share.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .off && waiting("scale") && label("worksheet-ai-notice").isEmpty,
+                  "the card stays when sharing is ticked a second time")
+        openSharingOptions()
+        pane.confirm.performClick(nil)
+        try check(pane.confirm.state == .on && waiting("scale"), "the card stays when sharing is confirmed")
+        try Data().write(to: storage.appendingPathComponent("shared-scale-answer"))
+        var sharedAnswer = false
+        try await wait("Once sharing was confirmed the answer on the card that stayed did not reach the assistant: notice " + label("worksheet-ai-notice").debugDescription) {
+            if !sharedAnswer, !pane.isBusy, waiting("scale") { sharedAnswer = await pane.answerClarification("interval", token: pane.guidanceToken) }
+            guard sharedAnswer, !pane.isBusy, button(friedman) != nil else { return false }
+            return (await text(pane)).contains("SHARED_SCALE_SEEN")
+        }
+        try check(pane.clarification == nil && pane.distribution == nil && !FileManager.default.fileExists(atPath: storage.appendingPathComponent("shared-scale-answer").path),
+                  "once sharing is confirmed, the answer on the card that stayed goes to the assistant, which is then told that the shared selection spans 4 columns")
+        // A proposed method stays too.
+        try takeUp(friedman, "the shared four columns")
+        try await wait("Friedman was not offered for the shared four columns: notice " + label("worksheet-ai-notice").debugDescription) {
+            pane.offer?.methodTitle == friedman && pane.offer?.reportTitle == ownReport.title
+        }
+        openSharingOptions()
+        pane.confirm.performClick(nil)
+        try check(pane.confirm.state == .off && pane.offer?.methodTitle == friedman, "a proposed method stays when the confirmation of sharing is withdrawn")
+        openSharingOptions()
+        pane.share.performClick(nil)
+        try check(pane.share.state == .off && pane.confirm.state == .off && pane.offer?.methodTitle == friedman, "a proposed method stays when sharing is switched off")
+        openSharingOptions()
+        pane.share.performClick(nil)
+        pane.confirm.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .on && pane.offer?.methodTitle == friedman, "and when the workbook is shared and confirmed again")
+
+        // Windows 5.4.11 (fd651ae2): an analysis that offers further analyses (multiple comparisons after Friedman or an
+        // analysis of variance) is reported to the conversation when it has run, with the offer to interpret its results for
+        // a shared workbook. On the Mac the further analyses are opened from the finished form, and the conversation is told
+        // where the result is placed.
+        let quietRun = dataTraffic(), documentsBefore = viewer.documents.count
+        (control("worksheet-ai-continue", in: pane.view) as NSButton?)?.performClick(nil)
+        try await wait("Continue did not open the Friedman form") { viewer.documents.count == documentsBefore + 1 && viewer.active?.kind == "operation" }
+        let friedmanRun = viewer.active!
+        try await wait("The conversation did not say that the Friedman setup is open") { (await text(pane)).contains(WorksheetAIPane.analysisOpenedReply(friedman)) }
+        var seenForm = ""
+        do {
+            try await wait("") {
+                if friedmanRun.completedJobID != nil { return true }
+                let pressed = (try? await friedmanRun.web.evaluateJavaScript("""
+                    (() => {
+                        const run = document.querySelector('main[data-operation-state=input] form button[type=submit]:not(:disabled)');
+                        if (run) run.click();
+                        return (run ? 'pressed · ' : 'waiting · ') + document.body.innerText.slice(0, 400);
+                    })()
+                    """)) as? String ?? ""
+                seenForm = pressed
+                if pressed.hasPrefix("pressed") { try? await Task.sleep(for: .milliseconds(300)) }
+                return false
+            }
+        } catch {
+            throw ChatGPTTutor.Failure(message: "The Friedman analysis did not run from its form. Seen: " + seenForm.debugDescription)
+        }
+        let friedmanRan = WorksheetAIPane.analysisRanReply(friedman, offerFollows: true)
+        let interpretFriedman = "May I read the report “\(ownReport.title)” and interpret the results?"
+        try await wait("The conversation did not say that the Friedman analysis had run, with the offer to interpret it: card "
+                       + String(describing: pane.clarification?.card.question)) {
+            let shown = await text(pane)
+            return shown.contains(friedmanRan) && !shown.contains("Ask here if you would like help with them.") && !shown.contains("setup is open in its own tab")
+                && pane.clarification?.card.reportID == ownReport.id
+        }
+        let friedmanEntries: Bool = ownReport.reportEntries?.count == 1 && ownReport.reportEntries?.first?.operation == "Friedman"
+        try check(pane.clarification?.card.question == interpretFriedman && friedmanEntries && viewer.active === ownReport && dataTraffic() == quietRun,
+                  "once Friedman, which offers further analyses, has run for the shared workbook, the conversation says its results are in the report "
+                  + "and StatsDirect asks whether it may read \(ownReport.title) and interpret them; nothing is sent")
+        (control("worksheet-ai-choice-no", in: pane.view) as NSButton?)?.performClick(nil)
+        try await wait("No to the offer to interpret Friedman was not answered on this Mac") {
+            let shown = await text(pane)
+            return pane.clarification == nil && shown.contains(WorksheetAIPane.reportNotReadReply)
+        }
+        try check(dataTraffic() == quietRun, "No to that offer reads nothing and sends nothing")
+        viewer.remove(friedmanRun)
+        viewer.remove(ownReport)
+        viewer.tabs.selectTabViewItem(cards.item)
+        try await wait("AI Assist did not return to the card workbook after Friedman") { viewer.active === cards && pane.workbookID == cards.id && !pane.isBusy }
+        try newConversation()
+        try check(pane.share.state == .off && pane.offer == nil && pane.clarification == nil, "a new conversation follows the checks of sharing changes, with the workbook not shared")
+        // The checks that follow share the card workbook.
+        openSharingOptions()
+        pane.share.performClick(nil)
+        pane.confirm.performClick(nil)
+        try check(pane.share.state == .on && pane.confirm.state == .on, "the card workbook is shared again after the checks of several columns")
+    }
+
     func shortPane(_ cards: Document) async throws {
         let dock = pane.view.frame.width
         guard let scroller = (control("worksheet-ai-body", in: pane.view) as NSScrollView?), let content = scroller.documentView else {
@@ -5776,10 +6118,17 @@ extension WorksheetAIHarness {
         }
         let clip = scroller.contentView.bounds.height, whole = content.frame.height
         let foot = content.convert(answer.bounds, from: answer).maxY
-        await settle { inView(answer) }
-        try check(whole > clip + 50 && foot > clip && inView(answer),
+        // Since Windows 5.4.11 this card ends its text with a caution (Boundary after holds the whole numbers 1 to 101 in order),
+        // which makes it taller than the pane at its minimum: the card is then shown from its top, where its reading starts,
+        // and its choices are reached by scrolling or by the keyboard, as checked below. A card that fits shows its first branch.
+        func cardShown() -> Bool {
+            let shown = scroller.contentView.bounds, frame = content.convert(box.bounds, from: box)
+            return inView(answer) || (frame.height > shown.height && abs(shown.minY - frame.minY) <= 0.5)
+        }
+        await settle { cardShown() }
+        try check(whole > clip + 50 && foot > clip && cardShown(),
                   "in a pane \(clip) points tall whose content is \(whole), the paired card drawn at its foot (its first branch to \(foot)) comes into view without "
-                  + "scrolling; the card's choices are \(large.choices)")
+                  + "scrolling, from its top when it is taller than the pane; the card's choices are \(large.choices)")
         let clipView = scroller.contentView
         let revealed = clipView.bounds.origin
         let footerFrames = replyFooterFrames()

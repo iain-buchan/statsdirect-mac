@@ -3,6 +3,22 @@ import Cocoa
 /// The request to IT where nobody has set up Microsoft Copilot. The email app, the clipboard, the policy and Microsoft are all
 /// stand-ins: no email is sent and the user's clipboard is not touched.
 extension CopilotChecks {
+    /// Windows 5.4.11 (ClaudeChecks.cs and CopilotChecks.cs): Claude and Microsoft Copilot have no tool to look a method up, so a
+    /// worksheet question carries StatsDirect's own list of its methods by menu, in the menus' words. On the Mac the list
+    /// follows the catalogue in the request's reference, each name with its catalogue ID, and nothing of the user's is in it.
+    static func carriesMethodList(_ reference: String?) -> Bool {
+        guard let reference, let start = reference.range(of: "\n\n" + WorksheetAIPane.methodListHeading + "\n") else { return false }
+        let list = String(reference[start.upperBound...]), lines = list.components(separatedBy: "\n")
+        let variance: String = lines.first { $0.hasPrefix("Analysis › Analysis of Variance: One Way [OneWay]; Two Way [TwoWay]") } ?? ""
+        let catalogue: Bool = reference.contains("\n\nEnabled StatsDirect method catalogue:\n")
+        let parametric: Bool = list.contains("\nAnalysis › Parametric: Paired t [TPaired]; Single Sample t [TSingle]; Unpaired t [TUnpaired]")
+        let forAll: Bool = variance.contains("Kruskal-Wallis [Kruskal]") && variance.contains("Friedman [Friedman]")
+        let ends: Bool = lines.first?.hasPrefix("Data › ") == true && lines.last?.hasPrefix("Graphics: ") == true
+        let clean: Bool = !list.contains("...") && !list.contains("…") && !list.contains("PRIVATE_")
+        let sized: Bool = list.count > 3000 && list.count < 12000
+        return catalogue && parametric && forAll && list.contains("Split Combined Groups [GroupSplit]") && ends && clean && sized
+    }
+
     static func requestChecks(_ v: Viewer, scratch: URL) async throws {
         let organisation = ["CopilotTenantId": CopilotRegistration.organisation.tenant, "CopilotClientId": CopilotRegistration.organisation.client]
         let active = v.active, original = v.aiService, store = FixtureCredentials(), mock = FixtureHTTP()

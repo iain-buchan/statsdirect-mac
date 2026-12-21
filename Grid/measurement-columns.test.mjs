@@ -9,7 +9,7 @@ import {analysisMetadata, checkColumnData, columnValues} from './analysis-source
 import {worksheetRows} from './operation-data.mjs';
 import {decodeSnapshot, encodeSnapshot} from './snapshot.mjs';
 import {trimSpace} from './worksheet-r.mjs';
-import {analysisNumber, measurementColumns, measurementTransfer, pairedDifferencePlot} from './measurement-columns.mjs';
+import {analysisNumber, layoutCaution, measurementColumns, measurementTransfer, pairedDifferencePlot, selectedMeasurementColumns} from './measurement-columns.mjs';
 import {pairedDifferenceLayout} from '../Learn/paired-difference-plot.mjs';
 
 // The Windows texts (frmSpreadsheetGear.MeasurementDiagnostics.cs), the analysis's (operation-data.mjs worksheetInputFrom)
@@ -21,6 +21,13 @@ const EXCEL_ERRORS = 'The selection contains Excel errors. Correct them in Excel
 const RECALCULATE = 'Recalculate and save this workbook in Excel, then reopen it before analysing formula cells.';
 const notNumeric = (cell, text) => `Cell ${cell}: ‘${text}’ is not numeric. Correct it or use * for a missing value.`;
 const HEADINGS = ' If row 1 holds column names, tick “First row has column names”.';
+// Windows 5.4.11: ScriptAIPane.WorksheetAnalysis.cs SeveralColumnsFeedback, and the texts of ColumnProfile.Caution
+// (frmSpreadsheetGear.MeasurementDiagnostics.cs).
+const several = (n, paired = true) => `${n} columns of measurements are selected. This card compares two ${paired ? 'sets of matched measurements' : 'groups'}: select the two columns to compare. To compare all ${n}, type your question below.`;
+const SPLIT = ' This card compares two columns of measurements. To make a column for each group, use Split Combined Groups, under Organizing on the Data menu. Or type your question below.';
+const labels = position => `Column ${position} holds no numbers, so it may hold group labels and not measurements.` + SPLIT;
+const codes = (position, values) => `Column ${position} holds only the values ${values}, so it may hold group codes and not measurements.` + SPLIT;
+const rowNumbers = (position, start, last) => `Column ${position} holds the whole numbers ${start} to ${last} in order, so it may hold row numbers or identifiers and not measurements. This card compares two columns of measurements: select the two columns to compare.`;
 
 const pieces = (...ranges) => ranges.reduce((selection, range) => selection.add(range), CompactSelection.empty());
 const rect = (x, y, width, height, rangeStack = []) =>
@@ -73,10 +80,14 @@ test('every other selection is refused with the Windows texts, and still carries
     'the trailing "Add a row" row': rect(0, 100, 2, 1), 'a rectangle wholly outside the grid': rect(5, 0, 2, 1),
     'a rectangle with whole columns': {...rect(0, 0, 2, 3), columns: pieces([0, 2])}
   };
+  // Windows 5.4.11: three or more selected columns of measurements are named as that, for the card to say.
+  const threeColumns = new Set(['three columns', 'three whole columns', 'whole rows', 'every row (the corner)']);
   for (const [name, selection] of Object.entries(refused)) {
     assert.deepEqual(read(w, selection), {sheet: 0, sheetName: 'Data', design: 'paired', left: null, right: null, headerRow: false,
-      firstRow: null, lastRow: null, fingerprint: selectionFingerprint(w, 0, selection), error: PAIRED_SELECTION}, name);
-    assert.equal(read(w, selection, 'independent').error, INDEPENDENT_SELECTION, name);
+      firstRow: null, lastRow: null, fingerprint: selectionFingerprint(w, 0, selection), error: PAIRED_SELECTION,
+      ...(threeColumns.has(name) ? {several: several(3)} : {})}, name);
+    const independent = read(w, selection, 'independent');
+    assert.deepEqual([independent.error, independent.several], [INDEPENDENT_SELECTION, threeColumns.has(name) ? several(3, false) : undefined], name);
   }
   assert.throws(() => read(w, rect(0, 0, 2, 3), 'Paired'), /paired or independent/);
 });
@@ -255,8 +266,9 @@ test('independent: each column on its own, with its values while there are at mo
   // Windows J1:K8: x = 2…8, y = 1, 3, 5, 7.
   const w = book([...numbers(0, 0, [2, 3, 4, 5, 6, 7, 8]), ...numbers(1, 0, [1, 3, 5, 7])]);
   const {fingerprint, ...result} = read(w, columns([0, 2]), 'independent');
+  // Since Windows 5.4.11 the whole numbers 2 to 8 in order are also cautioned about, there as here.
   assert.deepEqual(result, {sheet: 0, sheetName: 'Data', design: 'independent', left: 0, right: 1, headerRow: false, firstRow: 1, lastRow: 7,
-    samples: [{count: 7, values: [2, 3, 4, 5, 6, 7, 8]}, {count: 4, values: [1, 3, 5, 7]}]});
+    caution: rowNumbers(1, '2', '8'), samples: [{count: 7, values: [2, 3, 4, 5, 6, 7, 8]}, {count: 4, values: [1, 3, 5, 7]}]});
   // A missing value in one column removes nothing from the other.
   const uneven = book([...numbers(0, 0, [1, null, 3, 4]), {col: 0, row: 4, text: '*', kind: 'text'}, ...numbers(1, 0, [null, 2, null, 4, 5])]);
   assert.deepEqual(read(uneven, columns([0, 2]), 'independent').samples, [{count: 3, values: [1, 3, 4]}, {count: 3, values: [2, 4, 5]}]);
@@ -516,4 +528,106 @@ test('above 100 pairs the plot sends the counts of 16 equal bins, as Windows bin
   const wide = pairedDifferencePlot(pefrBook(far), 0, rect(0, 1, 2, 101)).plot;
   assert.deepEqual([wide.bins[0], wide.bins[8], wide.bins[15], wide.bins.reduce((a, b) => a + b, 0)], [1, 99, 1, 101]);
   assert.deepEqual(pairedDifferenceLayout(wide).bins, wide.bins);
+});
+
+// Windows 5.4.11 (frmSpreadsheetGear.MeasurementDiagnostics.cs CountSelectedMeasurementColumns, SelectedColumnSpan).
+test('the selected columns of measurements are counted, and the columns the selection spans, with the click fingerprint', () => {
+  // A to D hold measurements (Iain, 20 December 2026: four selected columns of matched measurements); E holds labels, F is
+  // blank, G holds one number low down, H a number written as text.
+  const cells = [...[0, 1, 2, 3].flatMap(c => numbers(c, 0, [5 + c, 7, 9, 11])),
+    ...['a', 'b', 'a', 'b'].map((text, row) => ({col: 4, row, text, kind: 'text'})), ...numbers(6, 30, [4]), {col: 7, row: 1, text: ' 12.5 ', kind: 'text'}];
+  const w = book(cells, {width: 9});
+  const count = selection => { const {count, span, fingerprint} = selectedMeasurementColumns(w, 0, selection); assert.equal(fingerprint, selectionFingerprint(w, 0, selection)); return [count, span]; };
+  assert.deepEqual(count(rect(0, 0, 4, 4)), [4, 4]);
+  assert.deepEqual(count(rect(0, 0, 2, 4)), [2, 2]);
+  assert.deepEqual(count(rect(0, 0, 9, 4)), [5, 9], 'labels, a blank column and a number below the selected rows are no measurements; text that reads as a number is');
+  assert.deepEqual(count(rect(0, 0, 9, 40)), [6, 9]);
+  assert.deepEqual(count(rect(4, 0, 2, 4)), [0, 2]);
+  assert.deepEqual(count(columns([0, 4])), [4, 4]);
+  assert.deepEqual(count(columns([0, 2], [3, 4], [6, 7])), [4, 4]);
+  // Separate rectangles: a column that two of them share is counted once, and looked at in the first only, as on Windows.
+  assert.deepEqual(count(rect(2, 0, 2, 4, [{x: 0, y: 0, width: 3, height: 2}])), [4, 4]);
+  assert.deepEqual(count(rect(6, 30, 1, 1, [{x: 6, y: 0, width: 1, height: 4}])), [0, 1]);
+  // Whole rows span no columns that an address names; their columns are still counted, in the selected rows only.
+  assert.deepEqual(count(rows([0, 4])), [5, null]);
+  assert.deepEqual(count(rows([30, 31])), [1, null]);
+  assert.deepEqual(count(rows([0, 1], [30, 31])), [5, null]);
+  assert.deepEqual(count(rows([10, 20])), [0, null]);
+  assert.deepEqual(count({columns: CompactSelection.empty(), rows: CompactSelection.empty()}), [0, 0]);
+  assert.deepEqual(count(rect(20, 0, 3, 3)), [0, 0], 'a rectangle outside the sheet');
+  // The count stops at its limit; the span does not.
+  assert.deepEqual([selectedMeasurementColumns(w, 0, rect(0, 0, 4, 4), 3).count, selectedMeasurementColumns(w, 0, rect(0, 0, 4, 4), 3).span], [3, 4]);
+  // Row 1 is no measurement when it holds the column names, as for the card's own reading.
+  const years = book([...numbers(0, 0, [2019, 5, 6]), ...numbers(1, 0, [2020, 7, 8]), ...numbers(2, 0, [2021])], {width: 3});
+  assert.equal(selectedMeasurementColumns(years, 0, rect(0, 0, 3, 3)).count, 3);
+  years.sheets[0].store.headerRow = true;
+  assert.equal(selectedMeasurementColumns(years, 0, rect(0, 0, 3, 3)).count, 2);
+});
+
+test('the card says of three or more selected columns of measurements that it compares two', () => {
+  const w = book([0, 1, 2, 3].flatMap(c => numbers(c, 0, [5 + c, 7, 9, 11])), {width: 5});
+  const four = read(w, rect(0, 0, 4, 4));
+  assert.deepEqual([four.error, four.several], [PAIRED_SELECTION, several(4)]);
+  assert.equal(read(w, columns([0, 4]), 'independent').several, several(4, false));
+  // Three columns of which two hold measurements, and any two columns, are not that.
+  assert.equal(read(w, rect(2, 0, 3, 4)).several, undefined);
+  assert.equal(read(w, rect(0, 0, 2, 4)).several, undefined);
+});
+
+// Windows 5.4.11 (frmSpreadsheetGear.MeasurementDiagnostics.cs ColumnProfile and SelectedMeasurementLayoutCaution).
+test('the card cautions when one of its two columns may hold group labels, group codes or row numbers', () => {
+  const measured = [4.1, 5.2, 3.9, 6.4, 5.5, 4.8, 5.1, 6.0], n = measured.length;
+  assert.equal(layoutCaution(measured, [4.4, 5.0, 4.2, 6.1, 5.9, 4.6, 5.3, 6.2]), null);
+  // No numbers beside three or more: labels. Beside fewer, nothing is said.
+  assert.equal(layoutCaution(Array(n).fill(null), measured), labels(1));
+  assert.equal(layoutCaution(measured, Array(n).fill(NaN)), labels(2));
+  assert.equal(layoutCaution([null, null], [1.5, 2.5]), null);
+  assert.equal(layoutCaution([], []), null);
+  // Two to four different whole numbers, six or more values and three or more for each code, beside measurements: codes.
+  assert.equal(layoutCaution([1, 2, 1, 2, 1, 2, 1, 2], measured), codes(1, '1 and 2'));
+  assert.equal(layoutCaution([...measured, 5.7], [3, 1, 2, 3, 1, 2, 3, 1, 2]), codes(2, '1, 2 and 3'));
+  assert.equal(layoutCaution(measured, [3, 1, 2, 3, 1, 2, 3, 1]), null, 'eight values of three codes are fewer than three for each');
+  assert.equal(layoutCaution([0, 1, 0, 1, 0, 1], [10, 12, 15, 11, 19, 14, 13]), codes(1, '0 and 1'), 'whole measurements with seven different values look measured');
+  assert.equal(layoutCaution([1, 1, 1, 1, 1, 1, 1, 1], measured), null, 'one value alone says nothing of groups');
+  assert.equal(layoutCaution([1, 2, 1, 2, 1], measured), null, 'fewer than six values');
+  assert.equal(layoutCaution([1, 2, 3, 4, 1, 2, 3, 4], measured), null, 'fewer than three values for each code');
+  assert.equal(layoutCaution([1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 1, 2, 3, 4, 5], [...measured, ...measured].slice(0, 15)), null, 'five codes');
+  assert.equal(layoutCaution([1, 2, 1, 2, 1, 2], [3, 4, 3, 4, 3, 4]), null, 'two columns of codes: neither looks measured');
+  // The whole numbers in order, six or more, beside a column that is not: row numbers or identifiers.
+  assert.equal(layoutCaution([1, 2, 3, 4, 5, 6, 7, 8], measured), rowNumbers(1, '1', '8'));
+  assert.equal(layoutCaution(measured, [101, 102, 103, 104, 105, 106, 107, 108]), rowNumbers(2, '101', '108'));
+  assert.equal(layoutCaution([1, null, 2, 3, NaN, 4, 5, 6], measured), rowNumbers(1, '1', '6'), 'blank rows do not break the order');
+  assert.equal(layoutCaution([1, 2, 3, 4, 5], measured), null, 'fewer than six');
+  assert.equal(layoutCaution([1, 2, 3, 4, 5, 6], [11, 12, 13, 14, 15, 16]), null, 'both in order');
+  assert.equal(layoutCaution([2, 4, 6, 8, 10, 12, 14, 16], measured), null, 'whole numbers that are not consecutive are measurements');
+  // The first column is spoken of first; a large whole number is written in full.
+  assert.equal(layoutCaution(Array(6).fill(null), [1, 2, 3, 4, 5, 6]), labels(1));
+  assert.equal(layoutCaution([0, 1, 2, 3, 4, 5].map(i => 1e15 + i), measured.slice(0, 6)), rowNumbers(1, '1000000000000000', '1000000000000005'));
+  assert.equal(layoutCaution([-3, -2, -1, 0, 1, 2], measured.slice(0, 6)), rowNumbers(1, '-3', '2'));
+});
+
+test("the card's reading carries the caution, also beside a refused cell, and only for its two columns", () => {
+  const scores = [4.1, 5.2, 3.9, 6.4, 5.5, 4.8, 5.1, 6.0];
+  // Group codes beside measurements: read as two samples, with the caution.
+  const coded = book([...numbers(0, 0, [1, 2, 1, 2, 1, 2, 1, 2]), ...numbers(1, 0, scores)], {width: 3});
+  for (const design of ['paired', 'independent']) {
+    const result = read(coded, rect(0, 0, 2, 8), design);
+    assert.deepEqual([result.error, result.caution], [undefined, codes(1, '1 and 2')], design);
+  }
+  // Row numbers on the right.
+  const numbered = book([...numbers(0, 0, scores), ...numbers(1, 0, [1, 2, 3, 4, 5, 6, 7, 8])], {width: 3});
+  assert.equal(read(numbered, columns([0, 2])).caution, rowNumbers(2, '1', '8'));
+  // Group labels: the analysis refuses the first of them, and the caution still names the column, as Windows, which reads
+  // text as no number, names it.
+  const text = ['a', 'b', 'a', 'b', 'a', 'b', 'a', 'b'].map((label, row) => ({col: 0, row, text: label, kind: 'text'}));
+  const labelled = book([...text, ...numbers(1, 0, scores)], {width: 3});
+  const refused = read(labelled, rect(0, 0, 2, 8));
+  assert.deepEqual([refused.error, refused.caution], [notNumeric('A1', 'a') + HEADINGS, labels(1)]);
+  const right = book([...numbers(0, 0, scores), ...text.map(cell => ({...cell, col: 1}))], {width: 3});
+  assert.deepEqual([read(right, rect(0, 0, 2, 8), 'independent').error, read(right, rect(0, 0, 2, 8), 'independent').caution], [notNumeric('B1', 'a') + HEADINGS, labels(2)]);
+  // Titles in row 1 are no part of it; two columns of measurements say nothing; a selection that is not two columns has none.
+  assert.equal(read(titled(), rect(0, 0, 2, 5)).caution, undefined);
+  assert.equal(read(coded, rect(0, 0, 3, 8)).caution, undefined);
+  // The caution is a plain value that reaches Swift with the rest.
+  assert.equal(JSON.parse(JSON.stringify(read(coded, rect(0, 0, 2, 8), 'independent'))).caution, codes(1, '1 and 2'));
 });

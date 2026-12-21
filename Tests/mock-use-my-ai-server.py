@@ -215,8 +215,17 @@ for line in sys.stdin:
         assert signed_in() is not None
         assert 'reasoningEffort' not in params and ('effort' not in params or isinstance(params['effort'], str))
         thread = params['threadId']; turn = 'turn-' + thread
-        send({'id': request['id'], 'result': {'turn': {'id': turn, 'status': 'inProgress'}}})
         question = latest_question(params)
+        if 'HOLD_ACKNOWLEDGEMENT' in question:
+            # The acknowledgement of this question is withheld while the gate file exists (the "stall turn" of Windows 5.4.11's
+            # stand-in component): the test signs out at that moment. Later requests are still read and answered.
+            def late_acknowledgement(request_id, turn):
+                gate = home / 'hold-acknowledgement'; end = time.monotonic() + 15
+                while gate.exists() and time.monotonic() < end: time.sleep(.02)
+                send({'id': request_id, 'result': {'turn': {'id': turn, 'status': 'inProgress'}}})
+            threading.Thread(target=late_acknowledgement, args=(request['id'], turn), daemon=True).start()
+            continue
+        send({'id': request['id'], 'result': {'turn': {'id': turn, 'status': 'inProgress'}}})
         switch = re.search(r'SWITCH_DURING_REPLY (\S+)', question)
         failure = next((info for word, info in FAILURES.items() if word in question), None)
         if thread_models.get(thread) in control().get('withdrawn', []): failure = 'modelNotFound'

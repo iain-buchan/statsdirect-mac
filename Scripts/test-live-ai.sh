@@ -1,6 +1,7 @@
 #!/bin/bash
 # The real ChatGPT, Claude or Microsoft Copilot, with made-up figures. Not part of the hosted checks: a person connects in AI Options, and each
-# run asks about sixteen questions on their allowance (STATSDIRECT_LIVE_PART=scripts or panes asks fewer). Usage: test-live-ai.sh build|chatgpt|claude|copilot|forget-claude|forget-copilot <results folder>
+# run asks about sixteen questions on their allowance (STATSDIRECT_LIVE_PART=scripts or panes asks fewer; methods asks only for the
+# method that fits each of fifteen made-up selections, as Windows' LiveAI.cs does, and STATSDIRECT_LIVE_ONLY_METHODS narrows those). Usage: test-live-ai.sh build|chatgpt|claude|copilot|forget-claude|forget-copilot <results folder>
 # [StatsDirect.app]. Copilot also needs STATSDIRECT_LIVE_CopilotTenantId and STATSDIRECT_LIVE_CopilotClientId. The test copy has its own
 # Keychain entries; the forget runs remove them. ChatGPT uses the installed app's sign-in: quit StatsDirect first. Its data
 # folder is put back as it was.

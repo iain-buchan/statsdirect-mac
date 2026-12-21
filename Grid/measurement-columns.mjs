@@ -5,6 +5,7 @@ import {MAX_ROWS, columnName, kindIndex} from './store.mjs';
 import {trimSpace} from './worksheet-r.mjs';
 import {checkColumnData, columnEnd} from './analysis-source.mjs';
 import {selectionFingerprint} from './ai-selection.mjs';
+import {worksheetAreas} from './worksheet-selection-policy.mjs';
 
 // Windows frmSpreadsheetGear.MeasurementDiagnostics.cs: MeasurementDistributionDiagnostics.LargeSampleThreshold and the
 // texts of CheckSelectedPairedDifferences and CheckSelectedIndependentSamples. The Mac grid hides no columns, but the
@@ -18,6 +19,16 @@ const TOO_LARGE = 'A paired difference is too large to check. Rescale the measur
 // Windows SelectedPairedDifferencePlot's refusal of a selection with no complete pair.
 const NO_PAIRS = 'Select at least one complete pair to plot.';
 const PLOT_BINS = 16;
+// Windows 5.4.11 (ScriptAIPane.WorksheetAnalysis.cs SeveralMeasurementColumns and SeveralColumnsFeedback): the Help's two
+// comparisons, and the card, are for two sets of measurements. With this many columns of measurements selected, or more,
+// the card does not apply, and says so.
+export const SEVERAL_MEASUREMENT_COLUMNS = 3;
+export const severalColumnsFeedback = (columns, design) => `${columns} columns of measurements are selected. This card compares two `
+  + (design === 'paired' ? 'sets of matched measurements' : 'groups') + `: select the two columns to compare. To compare all ${columns}, type your question below.`;
+// Windows 5.4.11 (frmSpreadsheetGear.MeasurementDiagnostics.cs ColumnProfile): the card's caution about a column that may
+// not hold measurements. The Mac's Data menu has Split Combined Groups under Organizing, as Windows' has.
+const SPLIT = ' This card compares two columns of measurements. To make a column for each group, use Split Combined Groups, under Organizing on the Data menu. Or type your question below.';
+const MOST_CODES = 4, FEWEST_FOR_CODES = 6, MOST_DISTINCT_KEPT = 7;
 
 const BLANK = kindIndex('blank'), NUMBER = kindIndex('number'), ERROR = kindIndex('error');
 // Constant.MISSING (double.MinValue): every analysis takes a cell holding it as missing.
@@ -47,6 +58,44 @@ function cellValue(column, chunk, i, r) {
   const x = kind === NUMBER ? chunk.num[i] : NaN;
   if (!Number.isNaN(x)) return x === MISSING ? NaN : x + 0;
   return analysisNumber(column.text.get(r) ?? '');
+}
+
+// One column's numbers as the caution weighs them (Windows ColumnProfile): how many, whether all are whole, whether each
+// is one more than the number before it, the first and the last, and the first few different values.
+function columnProfile() { return {count: 0, whole: true, inOrder: true, start: 0, last: 0, distinct: new Set()}; }
+function profileAdd(profile, value) {
+  if (value === null || Number.isNaN(value)) return;
+  if (profile.count === 0) profile.start = value; else if (value !== profile.last + 1) profile.inOrder = false;
+  profile.last = value;
+  profile.count++;
+  if (value !== Math.floor(value)) profile.whole = false;
+  if (profile.distinct.size < MOST_DISTINCT_KEPT) profile.distinct.add(value);
+}
+// Not whole numbers, or more different values than a set of codes would have.
+const looksMeasured = profile => profile.count > 0 && (!profile.whole || profile.distinct.size >= MOST_DISTINCT_KEPT);
+// A whole number as .NET's "0" format writes it: digits without grouping.
+const wholeText = value => value.toLocaleString('en-US', {maximumFractionDigits: 0, useGrouping: false});
+const listText = items => items.length === 1 ? items[0] : items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1];
+function profileCaution(profile, position, other) {
+  if (profile.count === 0)
+    return other.count >= 3 ? `Column ${position} holds no numbers, so it may hold group labels and not measurements.` + SPLIT : null;
+  const distinct = profile.distinct.size;
+  // One value alone says nothing of groups.
+  if (profile.whole && distinct >= 2 && distinct <= MOST_CODES && profile.count >= FEWEST_FOR_CODES && profile.count >= 3 * distinct && looksMeasured(other))
+    return `Column ${position} holds only the values ${listText([...profile.distinct].sort((a, b) => a - b).map(wholeText))}, so it may hold group codes and not measurements.` + SPLIT;
+  if (profile.whole && profile.inOrder && profile.count >= FEWEST_FOR_CODES && !(other.whole && other.inOrder))
+    return `Column ${position} holds the whole numbers ${wholeText(profile.start)} to ${wholeText(profile.last)} in order, so it may hold row numbers or identifiers and not measurements.`
+      + ' This card compares two columns of measurements: select the two columns to compare.';
+  return null;
+}
+// What stands out when one of the card's two columns may not hold measurements, beside one that does: no numbers (group
+// labels), a few repeated whole numbers (group codes), or the whole numbers in order (row numbers or identifiers). Null
+// when nothing stands out. `first` and `second`: each column's numbers in row order, null or NaN where it has none.
+export function layoutCaution(first, second) {
+  const a = columnProfile(), b = columnProfile();
+  for (const value of first) profileAdd(a, value);
+  for (const value of second) profileAdd(b, value);
+  return profileCaution(a, 1, b) ?? profileCaution(b, 2, a);
 }
 
 // The selection the card reads: one rectangle exactly two columns wide, or exactly two adjacent whole columns, inside the
@@ -100,16 +149,74 @@ function notNumeric(store, c, r) {
   return r === 0 && !store.headerRow ? message + ' If row 1 holds column names, tick “First row has column names”.' : message;
 }
 
+// Whether column c holds a number in rows first to last, as the card reads a cell (cellValue): text that is no number,
+// a blank and a missing value are none.
+function holdsNumber(store, c, first, last) {
+  const column = store.cols[c];
+  for (const [index, chunk] of chunksIn(column, first, last)) {
+    const size = chunk.kind.length, start = index * size;
+    for (let r = Math.max(first, start), end = Math.min(last, start + size - 1); r <= end; r++) {
+      const x = cellValue(column, chunk, r - start, r);
+      if (x !== null && !Number.isNaN(x)) return true;
+    }
+  }
+  return false;
+}
+
+// Windows 5.4.11 (frmSpreadsheetGear.MeasurementDiagnostics.cs CountSelectedMeasurementColumns and SelectedColumnSpan),
+// with the click fingerprint of the same call. `count`: how many of the selected columns hold a number in the selected
+// rows that are in use, counted on this computer and sent nowhere; the count stops at `limit`. The rows are those an
+// analysis reads, so row 1 is left out when it holds the column names. As on Windows, a column that two areas share is
+// looked at in the first of them only. `span`: how many columns the selection spans, which its address alone gives, for
+// the assistant, which is told the address in any case; null for whole rows, where the address names no columns.
+export function selectedMeasurementColumns(workbook, sheetIndex, selection, limit = 32) {
+  const store = workbook.sheets[sheetIndex].store, fingerprint = selectionFingerprint(workbook, sheetIndex, selection);
+  const width = store.columns.length, top = store.headerRow ? 1 : 0, areas = [];
+  for (const {x, y, width: w, height} of selection ? worksheetAreas(selection) : [])
+    if ([x, y, w, height].every(Number.isInteger)) areas.push({left: x, right: x + w - 1, first: y, last: y + height - 1});
+  for (const c of selection?.columns ?? []) areas.push({left: c, right: c, first: 0, last: MAX_ROWS - 1});
+  const wholeRows = !!selection?.rows?.length;
+  if (wholeRows) areas.push({left: 0, right: width - 1, first: selection.rows.first(), last: selection.rows.last(), rows: selection.rows});
+  const seen = new Set();
+  let count = 0;
+  for (const area of areas) {
+    for (let c = Math.max(0, area.left); c <= Math.min(area.right, width - 1); c++) {
+      if (seen.has(c)) continue;
+      seen.add(c);
+      const first = Math.max(area.first, top), last = Math.min(area.last, columnEnd(store, c) - 1);
+      if (count >= limit || last < first) continue;
+      // Whole rows may be scattered: each run of them is read on its own.
+      const runs = area.rows ? rowRuns(area.rows, first, last) : [[first, last]];
+      if (runs.some(([from, to]) => holdsNumber(store, c, from, to))) count++;
+    }
+  }
+  return {count, span: wholeRows ? null : seen.size, fingerprint};
+}
+// The runs of selected whole rows that meet rows first to last, as [from, to] pairs. Glide keeps a row selection as
+// [start, end) slices (its `items`), which holds a million rows in a few numbers.
+function rowRuns(rows, first, last) {
+  const items = Array.isArray(rows.items) ? rows.items : [[rows.first(), rows.last() + 1]];
+  return items.map(([a, b]) => [Math.max(a, first), Math.min(b - 1, last)]).filter(([from, to]) => from <= to);
+}
+
 // The selected columns' values for design 'paired' or 'independent', with the selection's click fingerprint
 // (ai-selection.mjs) taken in the same call. Always {sheet, sheetName, design, left, right, headerRow, firstRow, lastRow,
 // fingerprint}, the rows 1-based and null when none is read; then either `error`, a text the user sees as it is, or the
 // values: paired `pairs` and `differences` (left minus right over the complete pairs in row order, a Float64Array),
-// independent `samples`, each column's count with its values while there are at most 100.
+// independent `samples`, each column's count with its values while there are at most 100. Since Windows 5.4.11 also
+// `several`, what the card says of a selection that is not two columns and holds three or more columns of measurements,
+// and `caution`, what it says when one of its two columns may not hold measurements (layoutCaution): a cell that is no
+// number counts there as no number, as Windows reads it, so a column of labels is named even though its first cell is
+// refused.
 export function measurementColumns(workbook, sheetIndex, selection, design) {
   if (design !== 'paired' && design !== 'independent') throw new Error('The measurement design must be paired or independent.');
   const sheet = workbook.sheets[sheetIndex], store = sheet.store, headerRow = !!store.headerRow;
   const fingerprint = selectionFingerprint(workbook, sheetIndex, selection), pair = selectedPair(selection, store);
-  if (!pair) return {sheet: sheetIndex, sheetName: sheet.name, design, left: null, right: null, headerRow, firstRow: null, lastRow: null, fingerprint, error: SELECTION[design]};
+  if (!pair) {
+    const {count} = selectedMeasurementColumns(workbook, sheetIndex, selection);
+    return {sheet: sheetIndex, sheetName: sheet.name, design, left: null, right: null, headerRow, firstRow: null, lastRow: null, fingerprint,
+      error: SELECTION[design], ...(count >= SEVERAL_MEASUREMENT_COLUMNS ? {several: severalColumnsFeedback(count, design)} : {})};
+  }
   const left = pair.left, right = left + 1;
   // The rows an analysis reads: from row 2 when row 1 holds the column names, to the last row of either column that holds
   // a value or a formula result it refuses (analysis-source.mjs columnEnd); the rows after it are blank in both columns.
@@ -126,15 +233,19 @@ export function measurementColumns(workbook, sheetIndex, selection, design) {
   } catch (error) { return {...result, error: error.message}; }
   const paired = design === 'paired', differences = paired ? new Float64Array(Math.max(0, last - first + 1)) : null;
   const samples = [{count: 0, values: []}, {count: 0, values: []}];
-  let pairs = 0, overflow = false, refused = null;
+  const profiles = [columnProfile(), columnProfile()];
+  let pairs = 0, overflow = false, refused = null, leftRefused = false;
   // One pass over both columns, a stored chunk at a time.
-  scan: for (const index of [...new Set([...chunksA.keys(), ...chunksB.keys()])].sort((i, j) => i - j)) {
+  for (const index of [...new Set([...chunksA.keys(), ...chunksB.keys()])].sort((i, j) => i - j)) {
     const ca = chunksA.get(index), cb = chunksB.get(index), size = (ca ?? cb).kind.length, start = index * size;
     for (let r = Math.max(first, start), end = Math.min(last, start + size - 1); r <= end; r++) {
-      const x = ca ? cellValue(a, ca, r - start, r) : NaN;
-      if (x === null) { refused = [left, r]; break scan; }
+      const x = ca ? cellValue(a, ca, r - start, r) : NaN, y = cb ? cellValue(b, cb, r - start, r) : NaN;
+      // The caution weighs every row of both columns, whatever the analysis refuses.
+      profileAdd(profiles[0], x);
+      profileAdd(profiles[1], y);
+      if (leftRefused) continue;   // the first refusal in the left column stands
+      if (x === null) { refused = [left, r]; leftRefused = true; continue; }
       if (refused) continue;   // a refusal in the right column stands unless one in the left column follows it
-      const y = cb ? cellValue(b, cb, r - start, r) : NaN;
       if (y === null) { refused = [right, r]; continue; }
       if (paired) {
         if (Number.isNaN(x) || Number.isNaN(y)) continue;
@@ -148,6 +259,8 @@ export function measurementColumns(workbook, sheetIndex, selection, design) {
       }
     }
   }
+  const caution = profileCaution(profiles[0], 1, profiles[1]) ?? profileCaution(profiles[1], 2, profiles[0]);
+  if (caution) result.caution = caution;
   if (refused) return {...result, error: notNumeric(store, ...refused)};
   if (overflow) return {...result, error: TOO_LARGE};
   if (paired) return {...result, pairs, differences: differences.subarray(0, pairs)};

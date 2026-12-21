@@ -367,6 +367,9 @@ private final class GeminiChild {
 
 /// Google's unmodified program, started in a private folder of its own: a home that holds nothing of the user's, an empty folder to
 /// work in, settings that refuse every tool, and no variable of StatsDirect's environment. One folder for each connection.
+/// The names of a connection's private folder and of the file that marks its running owner.
+enum GeminiFolderNames { static let prefix = "StatsDirect-Gemini-", owner = "owner.lock" }
+
 @MainActor final class AntigravityProcess {
     static let settings = """
         {"toolPermission":"strict","agentMode":"default","allowNonWorkspaceAccess":false,
@@ -374,7 +377,7 @@ private final class GeminiChild {
          "permissions":{"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","command(*)","mcp(*)"]}}
         """
     static let flags = ["acp","--include-default-customizations=false","--disable-telemetry","--sandbox"]
-    static let folderPrefix = "StatsDirect-Gemini-", ownerFile = "owner.lock"
+    static let folderPrefix = GeminiFolderNames.prefix, ownerFile = GeminiFolderNames.owner
     private struct Identity: Equatable { let device: dev_t, file: ino_t, size: off_t, changed: Int, changedNano: Int }
 
     private let configuration: GeminiConfiguration
@@ -442,9 +445,10 @@ private final class GeminiChild {
 
     /// Removes the folders that a crashed or killed StatsDirect left behind. Each holds Antigravity's conversation files and logs,
     /// which a clean close removes. A folder whose owner file can be locked has no running owner. A folder without the file is one
-    /// being made at this moment: it goes once it is old. Nothing is read from any of them.
-    @discardableResult static func sweepAbandoned(_ root: URL, unowned: TimeInterval) -> Int {
-        let fm = FileManager.default
+    /// being made at this moment: it goes once it is old. Nothing is read from any of them. StatsDirect also does this when it
+    /// starts, whichever AI provider is chosen (Windows 5.4.12), off the main thread.
+    @discardableResult nonisolated static func sweepAbandoned(_ root: URL, unowned: TimeInterval) -> Int {
+        let fm = FileManager.default, folderPrefix = GeminiFolderNames.prefix, ownerFile = GeminiFolderNames.owner
         var removed = 0
         for name in (try? fm.contentsOfDirectory(atPath:root.path)) ?? [] where name.hasPrefix(folderPrefix) {
             let path = root.appendingPathComponent(name)

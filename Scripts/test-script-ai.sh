@@ -47,11 +47,37 @@ fi
 # The streams shared with StatsDirect for Windows, for the session that checks streamed replies.
 export STATSDIRECT_GEMINI_FAKE="$ROOT/Tests/gemini-fake.py"
 export STATSDIRECT_TEST_STREAMS="$ROOT/Tests/Fixtures/Streams/streams.json"
+# Quitting with Google Gemini connected, in an app session of its own (StatsDirect for Windows 5.4.12 closes the connection
+# before its process ends). Once the process has gone, Google's program must have stopped, the connection's private folder must
+# have gone and the sign-in must still be kept. The session also checks that a folder an earlier StatsDirect abandoned, made
+# here before the start, goes at start-up. Everything is in folders of this run; the stand-in is the only program started.
+gemini_quit() {
+  local system quit abandoned status=0 running=0 left kept=0
+  system="$(getconf DARWIN_USER_TEMP_DIR)"
+  quit="$(mktemp -d "${system%/}/statsdirect-gemini-quit.XXXXXX")"
+  abandoned="${system%/}/StatsDirect-Gemini-abandoned-$$-$RANDOM"
+  mkdir -m 700 "$abandoned"
+  : > "$abandoned/owner.lock"
+  STATSDIRECT_GEMINI_QUIT="$quit" STATSDIRECT_GEMINI_ABANDONED="$abandoned" \
+    "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --gemini-quit || status=$?
+  if pgrep -f "$quit/profile" >/dev/null; then running=1; pkill -9 -f "$quit/profile" || true; fi
+  left="$({ find "$quit/connections" -mindepth 1 -maxdepth 1 2>/dev/null || true; } | wc -l | tr -d ' ')"
+  if [[ -s "$quit/profile/kept-sign-in" ]]; then kept=1; fi
+  rm -rf "${quit:?}" "${abandoned:?}"
+  if [[ "$status" != 0 || "$running" != 0 || "$left" != 0 || "$kept" != 1 ]]; then
+    echo "FAIL: quitting with Google Gemini connected (session status $status, Google's program still running $running, private folders left $left, sign-in kept $kept)"
+    exit 1
+  fi
+  echo "PASS: quitting with Google Gemini connected stops Google's program, removes the connection's private folder and keeps the sign-in"
+}
+if [[ "${2:-}" == "--gemini-quit" ]]; then gemini_quit; exit 0; fi
 "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests "${@:2}"
+if [[ "${2:-}" == "--gemini-only" ]]; then gemini_quit; fi
 # Streamed replies from Claude and Microsoft Copilot are checked in an app session of their own.
 if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == 'Tests/copilot-driver.swift' && "$#" -lt 2 ]]; then
   "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --streaming-only
   "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --gemini-only
+  gemini_quit
   "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --measure-economy
   "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --guide-workflow
 fi

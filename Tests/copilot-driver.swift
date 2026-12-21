@@ -168,7 +168,7 @@ extension CopilotRegistration {
         UserDefaults.standard.set(false,forKey:"DisableOnlineTutor")
         AIProviderPreference.defaultProvider = .chatGPT
         let v = Viewer()
-        let mode = ["--streaming-only","--gemini-only","--guide-workflow","--measure-economy"].first { CommandLine.arguments.contains($0) }
+        let mode = ["--streaming-only","--gemini-only","--gemini-quit","--guide-workflow","--measure-economy"].first { CommandLine.arguments.contains($0) }
         let scratch = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(mode.map { String($0.dropFirst(2)) } ?? "copilot-tests")
         v.learningStorageOverride = scratch.appendingPathComponent("Learning")
         v.chatGPTTutor = ChatGPTTutor(executable:scratch.appendingPathComponent("no-chatgpt"),
@@ -190,6 +190,12 @@ extension CopilotRegistration {
                     if CommandLine.arguments.contains("--measure-economy") || CommandLine.arguments.contains("--guide-workflow") {
                         try await integration(v, scratch:scratch)
                         fflush(stdout)
+                        v.closeApproved = true; app.terminate(nil); return
+                    }
+                    if CommandLine.arguments.contains("--gemini-quit") {
+                        // The connection is live as StatsDirect quits: the script looks at what is left once this process has gone.
+                        try await geminiQuit(v)
+                        print("PASS: \(count) Gemini checks before quitting with the connection live"); fflush(stdout)
                         v.closeApproved = true; app.terminate(nil); return
                     }
                     if CommandLine.arguments.contains("--gemini-only") {

@@ -12,6 +12,65 @@ final class GeminiFileKeeper: GeminiSignInKeeper {
 }
 
 extension CopilotChecks {
+    /// Quitting with a live connection, in an app session of its own: StatsDirect for Windows 5.4.12 closes the connection before
+    /// its process ends, and StatsDirect for Mac does so as it quits. This connects and leaves the connection live. The script that
+    /// started the session then looks at what is left once the process has gone: Google's program stopped, no private folder, the
+    /// sign-in still kept. The same session checks that a folder which an earlier StatsDirect abandoned, made by the script before
+    /// the start, went at start-up with another AI provider chosen.
+    static func geminiQuit(_ v: Viewer) async throws {
+        let fm = FileManager.default, environment = ProcessInfo.processInfo.environment
+        guard let fake = environment["STATSDIRECT_GEMINI_FAKE"], fm.fileExists(atPath:fake),
+              let place = environment["STATSDIRECT_GEMINI_QUIT"], let left = environment["STATSDIRECT_GEMINI_ABANDONED"]
+        else { throw CopilotFailure.changed }
+        let abandoned = URL(fileURLWithPath:left)
+        try check(abandoned.deletingLastPathComponent().resolvingSymlinksInPath().path == fm.temporaryDirectory.resolvingSymlinksInPath().path
+                  && abandoned.lastPathComponent.hasPrefix(AntigravityProcess.folderPrefix) && v.aiService.provider == .chatGPT,
+                  "the abandoned folder of this check is where StatsDirect keeps a Gemini connection's private folder")
+        try await wait("abandoned Gemini folder removed at start-up") { !fm.fileExists(atPath:abandoned.path) }
+        try check(v.aiService.provider == .chatGPT,
+                  "a Gemini folder that an earlier StatsDirect abandoned is removed at start-up, whichever AI provider is chosen")
+        let root = URL(fileURLWithPath:place), profile = root.appendingPathComponent("profile")
+        let temp = root.appendingPathComponent("connections")
+        for folder in [profile,temp] {
+            try fm.createDirectory(at:folder,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        }
+        let keeper = GeminiFileKeeper(profile.appendingPathComponent("kept-sign-in"))
+        let transport = GeminiConfiguration(executable:URL(fileURLWithPath:"/usr/bin/python3"),arguments:[fake,profile.path],
+                                            idle:4,reply:12,restore:8,signIn:12,temp:temp,keeper:keeper) { _ in
+            let file = profile.appendingPathComponent("opened.jsonl")
+            let text = ((try? String(contentsOf:file,encoding:.utf8)) ?? "") + "\"opened\"\n"
+            try? Data(text.utf8).write(to:file,options:.atomic)
+            return true
+        }
+        let mock = FixtureHTTP()
+        v.aiService = AIService(v,credentials:FixtureCredentials(),http:mock,claudeHTTP:mock,geminiConfiguration:transport,policy:{
+            AIProviderPolicy(managed:[:],preferred:AIProviderPreference.defaultProvider)
+        })
+        let options = v.aiOptions, title = "Google Gemini (via Antigravity)"
+        options.openBrowser = { _ in true }
+        guard let item = options.providerPopup.item(withTitle:title), let action = options.providerPopup.action else { throw CopilotFailure.changed }
+        options.providerPopup.select(item)
+        _ = options.providerPopup.sendAction(action,to:options.providerPopup.target)
+        v.openAIOptions()
+        try await wait("sign-in offered before the quit") {
+            !v.openingTutorConnection && options.primary.isEnabled && options.primary.title == "Continue with Google…"
+        }
+        options.primary.performClick(nil)
+        try await wait("connection before the quit") {
+            !v.openingTutorConnection && v.aiService.recipient != nil && options.primary.title == "Disconnect"
+        }
+        options.window.performClose(nil)
+        let folders = ((try? fm.contentsOfDirectory(atPath:temp.path)) ?? []).filter { $0.hasPrefix(AntigravityProcess.folderPrefix) }
+        let running = Process()
+        running.executableURL = URL(fileURLWithPath:"/usr/bin/pgrep")
+        running.arguments = ["-f",profile.path]
+        running.standardOutput = FileHandle.nullDevice
+        try running.run()
+        running.waitUntilExit()
+        try check(folders.count == 1 && running.terminationStatus == 0 && keeper.exists && mock.requests.isEmpty,
+                  "a live Gemini connection has its private folder, Google's program running and its sign-in kept")
+    }
+
     static func geminiIntegration(_ v: Viewer, scratch: URL) async throws {
         guard let fake = ProcessInfo.processInfo.environment["STATSDIRECT_GEMINI_FAKE"],
               FileManager.default.fileExists(atPath: fake) else { throw CopilotFailure.changed }

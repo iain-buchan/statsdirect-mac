@@ -3,10 +3,10 @@ import Foundation
 /// Where the checks keep Google's sign-in: a file of this run, never the Keychain.
 final class FileKeeper: GeminiSignInKeeper {
     let file: URL
-    var failRemove = false
+    var failRemove = false, failLoad = false
     init(_ file: URL) { self.file = file }
     var exists: Bool { FileManager.default.fileExists(atPath:file.path) }
-    func load() -> Data? { try? Data(contentsOf:file) }
+    func load() -> Data? { failLoad ? nil : try? Data(contentsOf:file) }
     func save(_ data: Data) -> Bool { (try? data.write(to:file,options:.atomic)) != nil }
     func remove() -> Bool {
         if failRemove { return false }
@@ -350,6 +350,67 @@ final class FileKeeper: GeminiSignInKeeper {
         try await unreadable.refreshAccount()
         expect(unreadable.snapshot().state == .signedOut && !keeper.exists && state.opened.count == 6 && unreadable.detail == nil && folders().isEmpty,
                "an unreadable saved sign-in is forgotten, and no page opens")
+        // A saved sign-in that cannot be put back into the connection's folder (here it cannot be fetched from where it is kept)
+        // opens no page when first checked, says nothing, stays kept and is not tried again unasked (Windows 5.4.12).
+        try put("next-token.txt","token-5")
+        let keptOne = try await connected()
+        keptOne.reset()
+        keeper.failLoad = true
+        let stuck = client()
+        let stepsBefore = logins(), startsBefore = starts(), pagesBefore = state.opened.count
+        try await stuck.refreshAccount()
+        try await stuck.refreshAccount()
+        expect(stuck.snapshot().state == .signedOut && stuck.detail == nil && keeper.exists && logins() == stepsBefore
+               && starts() == startsBefore && state.opened.count == pagesBefore && folders().isEmpty,
+               "a saved sign-in that cannot be put back opens no page at the first check, stays kept and is not tried again")
+        try put("next-token.txt","token-6")
+        try await stuck.signIn()
+        expect(stuck.snapshot().state == .connected && state.opened.count == pagesBefore + 1 && logins() == stepsBefore + 1
+               && lines("tokens.jsonl").last == "\"token-6\"","Continue with Google then signs in with Google's page, as at a first connection")
+        keeper.failLoad = false
+        try await stuck.signOut()
+        expect(!keeper.exists && folders().isEmpty,"and Disconnect forgets it")
+
+        // Keeping the sign-in, with the files that Google's program was seen to write on 21 December 2026 (by Windows): one with
+        // the sign-in and an empty one beside it. The checks of StatsDirect for Windows 5.4.12, on the Mac's keeper.
+        let storeKeeper = FileKeeper(root.appendingPathComponent("store-kept-sign-in"))
+        let store = GeminiSignIn(keeper:storeKeeper)
+        let unified = "antigravity-oauth-token-unified"
+        func storeProfile(_ name: String) -> URL { root.appendingPathComponent("store-" + name) }
+        func storeHome(_ name: String) -> URL { storeProfile(name).appendingPathComponent(".gemini/antigravity-cli") }
+        func storeText(_ name: String) -> String? { try? String(contentsOf:storeHome(name).appendingPathComponent(unified),encoding:.utf8) }
+        func storePut(_ name: String, _ file: String, _ bytes: Data) throws { try bytes.write(to:storeHome(name).appendingPathComponent(file)) }
+        expect(!store.exists && !store.save(storeProfile("first")) && !store.restore(storeProfile("first")) && !storeKeeper.exists,
+               "no sign-in files: nothing is kept or restored")
+        try fm.createDirectory(at:storeHome("empty"),withIntermediateDirectories:true)
+        try storePut("empty",unified + "-session",Data())
+        expect(!store.save(storeProfile("empty")) && !store.exists,"an empty file alone is no sign-in to keep")
+        try fm.createDirectory(at:storeHome("first"),withIntermediateDirectories:true)
+        try storePut("first",unified,Data("MADE-UP-SIGN-IN-PELICAN-58".utf8))
+        try storePut("first",unified + "-session",Data())
+        try storePut("first","antigravity-oauth-token.copy of mine",Data("MADE-UP-OTHER-NAME".utf8))
+        try storePut("first","settings.json",Data("MADE-UP-OTHER-FILE".utf8))
+        expect(store.save(storeProfile("first")) && store.exists,"the sign-in files of a connection are kept")
+        let second = store.restore(storeProfile("second"))
+        let beside = try? Data(contentsOf:storeHome("second").appendingPathComponent(unified + "-session"))
+        expect(second && storeText("second") == "MADE-UP-SIGN-IN-PELICAN-58" && beside?.isEmpty == true
+               && (try? fm.contentsOfDirectory(atPath:storeHome("second").path))?.count == 2
+               && (try? fm.contentsOfDirectory(atPath:storeProfile("second").appendingPathComponent(".gemini").path))?.count == 1,
+               "the next connection's folder gets the sign-in file, the empty file beside it and nothing else")
+        try storePut("second",unified,Data("MADE-UP-ALREADY-THERE".utf8))
+        expect(!store.restore(storeProfile("second")) && store.exists && storeText("second") == "MADE-UP-ALREADY-THERE",
+               "a file already in the folder is neither written over nor removed, and the kept sign-in stays")
+        try storePut("first",unified,Data("MADE-UP-RENEWED-HERON-41".utf8))
+        let renewedKept = store.save(storeProfile("first")) && store.restore(storeProfile("third"))
+        expect(renewedKept && storeText("third") == "MADE-UP-RENEWED-HERON-41","a renewed sign-in replaces the kept one")
+        try storePut("first",unified,Data(count:70_000))
+        let oversized = store.save(storeProfile("first"))
+        expect(!oversized && store.restore(storeProfile("fourth")) && storeText("fourth") == "MADE-UP-RENEWED-HERON-41",
+               "an oversized file is not kept, and the kept sign-in stays as it was")
+        _ = storeKeeper.save(Data("not a saved sign-in".utf8))
+        expect(!store.restore(storeProfile("fifth")) && !store.exists && !fm.fileExists(atPath:storeHome("fifth").path),
+               "a kept sign-in that cannot be read is removed and nothing is written")
+        expect(store.remove() && !store.exists,"removing a sign-in that is not kept is no fault")
 
         // The fixed model.
         try mode("low-only")

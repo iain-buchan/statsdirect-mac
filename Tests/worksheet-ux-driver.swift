@@ -49,15 +49,20 @@ extension AnalysisWorkflowTests {
         try await wait { saved && !grid.fileBusy && !grid.gridDirty }
         try check(try Data(contentsOf:target).prefix(2) == Data([0x50,0x4b]), "Excel Save captures a pending cell edit and writes a real XLSX")
         let delayed = folder.appendingPathComponent("Snapshot before next edit.xlsx")
-        _ = try await js(grid,"""
-        const snapshot=statsDirectGrid.excelSnapshot;
-        statsDirectGrid.excelSnapshot=async (...args)=>{
-          statsDirectGrid.excelSnapshot=snapshot;
+        // The first snapshot after this is held once it has been taken; later ones pass straight through.
+        try await swapGridFunction(grid,"excelSnapshot","""
+        snapshot=>async (...args)=>{
+          if(window.worksheetSaveHeld) return snapshot(...args);
+          window.worksheetSaveHeld=true;
           const captured=await snapshot(...args);
           await new Promise(resolve=>{window.releaseWorksheetSave=resolve;});
           return captured;
-        };true
+        }
         """)
+        // The page builds its bridge object afresh after every redraw. One is forced here, so the hold is tested across a
+        // redraw on every run (on the hosted runner one landed here by chance; see swapGridFunction).
+        _ = try await js(grid,"window.bridgeBeforeRedraw=window.statsDirectGrid;statsDirectGrid.setStatus('Redrawn before the held save');true")
+        try await wait { try await yes(grid,"window.statsDirectGrid!==window.bridgeBeforeRedraw") }
         saved = false
         viewer.saveExcel(grid,to:delayed) { viewer.closeSavedWorksheet(grid); saved = true }
         try await wait { try await yes(grid,"typeof window.releaseWorksheetSave==='function'") }

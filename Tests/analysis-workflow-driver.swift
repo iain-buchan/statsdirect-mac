@@ -29,6 +29,22 @@ private final class WorksheetMenuProbe: NSObject {
     }
     @MainActor static func js(_ doc: Document, _ script: String) async throws -> Any? { try await doc.web.evaluateJavaScript(script) }
     @MainActor static func yes(_ doc: Document, _ script: String) async throws -> Bool { try await js(doc, script) as? Bool == true }
+    /// The worksheet page builds `window.statsDirectGrid` afresh after every redraw, so a function swapped on that object is lost
+    /// when a redraw lands between the swap and the app's next call. Hosted run 50771471819 lost the hold in
+    /// worksheet-ux-driver.swift in that way: the save it was to hold completed and closed the worksheet, and the wait for the
+    /// hold timed out. This applies the swap to the object in use and to every object the page builds after it. `replacement`
+    /// is a JavaScript expression for a function that takes the page's own function and returns the one to use in its place.
+    @MainActor static func swapGridFunction(_ doc: Document, _ name: String, _ replacement: String) async throws {
+        _ = try await js(doc, """
+        (()=>{
+          const make=\(replacement);
+          let live=window.statsDirectGrid;
+          const swap=api=>{ if(api) api.\(name)=make(api.\(name)); return api; };
+          Object.defineProperty(window,'statsDirectGrid',{configurable:true,get:()=>live,set:api=>{live=swap(api);}});
+          swap(live);
+        })();true
+        """)
+    }
     @MainActor static func item(_ menu: NSMenu, _ operation: String) -> NSMenuItem? {
         for item in menu.items {
             if item.representedObject as? String == operation { return item }
@@ -271,7 +287,7 @@ private final class WorksheetMenuProbe: NSObject {
         defer { viewer.remove(waitingForm) }
         try await wait { waitingForm.operationSnapshotSourceID == grid.id && waitingForm.operationSourceSnapshot != nil }
         viewer.tabs.selectTabViewItem(grid.item)
-        _ = try await js(grid,"statsDirectGrid.excelSnapshot=()=>new Promise(resolve=>{window.finishInterruptedExport=resolve});true")
+        try await swapGridFunction(grid,"excelSnapshot","()=>()=>new Promise(resolve=>{window.finishInterruptedExport=resolve})")
         viewer.saveExcel(grid,to:target)
         try await wait { try await yes(grid,"typeof window.finishInterruptedExport==='function'") }
         // WebKit owns this PID and provides it directly on its test window. Never select a process by name.
@@ -356,7 +372,7 @@ private final class WorksheetMenuProbe: NSObject {
         // renderer exit. Exercise that order for the legacy XLS exporter too.
         let legacy = directory.appendingPathComponent("Existing.xls")
         try saved.write(to: legacy)
-        _ = try await js(formulas, "statsDirectGrid.excelSnapshot=async()=>{throw new Error('interrupted test read')};true")
+        try await swapGridFunction(formulas,"excelSnapshot","()=>async()=>{throw new Error('interrupted test read')}")
         viewer.exportLegacyExcel(formulas, to: legacy)
         try await wait { formulas.gridReadErrorPanel?.sheetParent === viewer.window && !formulas.fileBusy }
         viewer.webViewWebContentProcessDidTerminate(formulas.web)

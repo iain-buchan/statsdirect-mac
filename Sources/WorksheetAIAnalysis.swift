@@ -82,18 +82,23 @@ private struct WorksheetAISelection: Decodable, Equatable {
     let range: Rectangle?
     let ranges: [Rectangle]
 
+    /// One kind of selection: cells, worksheet columns or consecutive rows. Cells may be several ranges chosen separately
+    /// (`ranges`, in the order chosen, then `range`): the method opens with each range's columns, as Analyse opens it
+    /// (analysis-source.mjs worksheetSlices), and as Windows opens a method for the selection as it stands
+    /// (frmMain.OpenReviewedWorksheetCommand). Since Windows 5.4.12 a card reads two columns chosen so.
     var canOpenAnalysis: Bool {
         let selectionTypes = [!columns.isEmpty, rowCount > 0, range != nil]
-        guard ranges.isEmpty, selectionTypes.filter({ $0 }).count <= 1 else { return false }
+        guard ranges.isEmpty || range != nil, selectionTypes.filter({ $0 }).count <= 1 else { return false }
         if let firstRow, let lastRow { return lastRow - firstRow + 1 == rowCount }
         return rowCount == 0
     }
 
     var label: String {
         if let range {
-            let first = Self.columnName(range.x) + String(range.y + 1)
-            let last = Self.columnName(range.x + range.width - 1) + String(range.y + range.height)
-            return first == last ? first : first + ":" + last
+            // Several ranges read as the pane's Selection line gives them (ai-selection.mjs selectionAddress): in the order
+            // chosen, the first four, then an ellipsis.
+            let all = ranges + [range]
+            return all.prefix(4).map(Self.address).joined(separator: ",") + (all.count > 4 ? ",…" : "")
         }
         if !columns.isEmpty {
             var groupStarts: [Int] = [], groupEnds: [Int] = []
@@ -114,6 +119,12 @@ private struct WorksheetAISelection: Decodable, Equatable {
             return first == last ? "Row \(first + 1)" : "Rows \(first + 1)–\(last + 1)"
         }
         return "Choose data in the analysis form"
+    }
+
+    private static func address(_ range: Rectangle) -> String {
+        let first = columnName(range.x) + String(range.y + 1)
+        let last = columnName(range.x + range.width - 1) + String(range.y + range.height)
+        return first == last ? first : first + ":" + last
     }
 
     private static func columnName(_ index: Int) -> String {
@@ -153,7 +164,7 @@ extension Viewer {
         let destination = worksheetAIReportDestination
         let (selection, fingerprint, _) = try await worksheetAIAnalysisSource(workbook, includeSource: false)
         guard selection.canOpenAnalysis else {
-            throw ConversationRScript.Failure(message: "Select one rectangle, worksheet columns, or consecutive rows before choosing a method.")
+            throw ConversationRScript.Failure(message: "Select worksheet cells, worksheet columns, or consecutive rows before choosing a method. Use one kind of selection.")
         }
         guard destination == worksheetAIReportDestination else { throw worksheetAIAnalysisChanged }
         return WorksheetAIAnalysisOffer(method: method, workbook: workbook, selection: selection, fingerprint: fingerprint,

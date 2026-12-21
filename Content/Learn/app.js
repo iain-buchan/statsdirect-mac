@@ -27375,6 +27375,19 @@ Teaching rationale: ${item.explanation}` : "";
   // Learn/Upstream/Learning/connection.mjs
   var disconnected = { state: "signedOut", provider: { id: "chatgpt", name: "ChatGPT" }, account: null, recipient: null, label: "Not connected" };
   var isConnected = (settings2) => settings2.state === "connected" && typeof settings2.recipient === "string" && settings2.recipient !== "";
+  var isGemini = (settings2) => settings2.provider?.id === "gemini";
+  var suggestionAction = (settings2) => !isConnected(settings2) ? "connect" : isGemini(settings2) ? "draft" : "send";
+  var tutorContext = (settings2, text3, ordinary) => isGemini(settings2) ? { profile: "", stage: "", practiceContext: "", learningGoals: {}, messages: [{ role: "user", text: text3 }] } : ordinary();
+  var geminiSharing = "StatsDirect sends only your current question to Google Gemini. It leaves out earlier messages, documents, lessons and settings. Leave out confidential information and anything that could identify someone.";
+  var geminiDocuments = "Google Gemini receives your current question. Choose documents in Tutor context and confirm sharing to include names and excerpts. With one workbook, Send includes the sheet name, range, row 1 headings and the selected block of cells, or the whole worksheet in view when no block is selected (at most 4,000 cells in up to 32 columns). Earlier messages, lessons and learning settings stay here. Leave out confidential or identifying information.";
+  function tutorWorkspace(settings2, workspace2) {
+    if (!isGemini(settings2)) return { none: "Lessons only \xB7 no documents", label: workspace2.label };
+    if (settings2.state === "disabled") return { locked: true, label: settings2.label || help.disabled() };
+    if (workspace2.guidanceOnly || settings2.sharingRestriction?.trim()) {
+      return { locked: true, label: workspace2.guidanceOnly && workspace2.label || settings2.sharingRestriction?.trim() || geminiSharing };
+    }
+    return { none: "Question only \xB7 no documents", label: workspace2.choice === "__none__" ? "Open documents are not shared" : workspace2.label };
+  }
   var providerName = (settings2) => settings2.provider?.name || disconnected.provider.name;
   var accountName = ({ account }) => account?.display ? account.display + (account.workspace ? ` (${account.workspace})` : "") : "";
   var noDetails = "Account details unavailable.";
@@ -27417,7 +27430,12 @@ Teaching rationale: ${item.explanation}` : "";
   };
   var sendHelp = (settings2) => settings2.state === "connected" ? withAccount(`Send to ${providerName(settings2)}`, settings2) : helpWords(settings2);
   var connectionHelp = (settings2) => settings2.state === "connected" ? withAccount(`Connected to ${providerName(settings2)}`, settings2) : helpWords(settings2);
-  var sharingNote = (settings2) => settings2.state === "connected" ? settings2.sharingRestriction?.trim() || `Sending shares learning context and up to 40 recent messages with ${providerName(settings2)}. Use Tutor context to choose which open StatsDirect documents to share. Earlier shared content can remain in the conversation. Do not include person identifiers.` : helpWords(settings2);
+  function sharingNote(settings2, workspace2) {
+    if (settings2.state !== "connected") return helpWords(settings2);
+    if (settings2.sharingRestriction?.trim()) return settings2.sharingRestriction.trim();
+    if (isGemini(settings2)) return workspace2?.guidanceOnly ? geminiSharing : geminiDocuments;
+    return `Sending shares learning context and up to 40 recent messages with ${providerName(settings2)}. Use Tutor context to choose which open StatsDirect documents to share. Earlier shared content can remain in the conversation. Do not include person identifiers.`;
+  }
   var bundled = (entry) => entry.role === "assistant" && entry.source === "Study guide";
   function currentFrom(entries2, recipient) {
     const account = recipient || entries2.findLast((entry) => !bundled(entry))?.recipient;
@@ -34457,8 +34475,9 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     const links = (entry.courseSources ?? []).filter((s) => safeURL(s.url));
     return links.length ? `<div class="small context-used">Further reading: ${links.map((s) => `<a href="${esc3(safeURL(s.url))}" target="_blank" rel="noopener">${esc3(s.title)}</a>`).join("; ")}</div>` : "";
   };
-  var composerLabel = () => awaitingAnswer(currentThread().at(-1)) ? "Answer the question above, or ask your own" : "Ask a question, explain your thinking, or paste a small R example";
+  var composerLabel = () => isGemini(settings) ? "Ask a complete question without confidential information" : awaitingAnswer(currentThread().at(-1)) ? "Answer the question above, or ask your own" : "Ask a question, explain your thinking, or paste a small R example";
   var composerPlaceholder = () => {
+    if (isGemini(settings)) return "For example, when should I use a paired t test?";
     const last = currentThread().at(-1);
     if (!awaitingAnswer(last)) return "For example: why do we analyse the differences?";
     return optionLetters(last.text).length >= 3 ? "For example: C, because \u2026" : "Type your answer here";
@@ -34529,14 +34548,16 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     document.querySelectorAll("[data-action]").forEach((b) => b.onclick = () => openActivity(b.dataset.action));
     document.querySelectorAll("[data-prompt]").forEach((button) => {
       button.onclick = () => {
-        if (isConnected(settings)) send(button.dataset.prompt);
+        const action = suggestionAction(settings);
+        if (action === "send") send(button.dataset.prompt);
         else {
           const question = $2("question");
           if (!question.value.trim()) {
             question.value = state.draft = button.dataset.prompt;
             save();
           }
-          connect();
+          if (action === "connect") connect();
+          else question.focus();
         }
       };
     });
@@ -34579,7 +34600,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     button.textContent = sendButton(settings);
     button.disabled = off;
     $2("sendHelp").textContent = sendHelp(settings);
-    $2("connectionPrivacy").textContent = sharingNote(settings);
+    $2("connectionPrivacy").textContent = sharingNote(settings, workspace);
     $2("tutorBadge").textContent = settings.label;
     document.querySelector("label[for=question]").textContent = composerLabel();
     $2("question").placeholder = composerPlaceholder();
@@ -34634,7 +34655,12 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   function renderWorkspace() {
     const element = $2("workspaceContext");
     if (!element) return;
-    element.innerHTML = `<label for="workspaceChoice">Tutor context</label><div class="workspace-controls"><select id="workspaceChoice" ${pending || independent() || settings.state === "disabled" ? "disabled" : ""}><option value="__none__">Lessons only \xB7 no documents</option><option value="">All open documents \xB7 focus active</option>${workspace.choices.map((d) => `<option value="${esc3(d.id)}">${esc3(d.title)}</option>`).join("")}</select><button id="refreshWorkspace" class="link-button" ${pending ? "disabled" : ""}>Refresh</button></div><small id="workspaceLabel" role="status" title="${esc3(workspace.label)}">${esc3(workspace.label)}</small>`;
+    const { locked, label, none } = tutorWorkspace(settings, workspace);
+    if (locked) {
+      element.innerHTML = `<span>Tutor context</span><small id="workspaceLabel" role="status" title="${esc3(label)}">${esc3(label)}</small>`;
+      return;
+    }
+    element.innerHTML = `<label for="workspaceChoice">Tutor context</label><div class="workspace-controls"><select id="workspaceChoice" ${pending || independent() || settings.state === "disabled" ? "disabled" : ""}><option value="__none__">${esc3(none)}</option><option value="">All open documents \xB7 focus active</option>${workspace.choices.map((d) => `<option value="${esc3(d.id)}">${esc3(d.title)}</option>`).join("")}</select><button id="refreshWorkspace" class="link-button" ${pending ? "disabled" : ""}>Refresh</button></div><small id="workspaceLabel" role="status" title="${esc3(label)}">${esc3(label)}</small>`;
     $2("workspaceChoice").value = workspace.choice;
     $2("workspaceChoice").onchange = () => post({ action: "workspace", choice: $2("workspaceChoice").value });
     $2("refreshWorkspace").onclick = () => post({ action: "workspace" });
@@ -34671,7 +34697,14 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     asked = true;
     save();
     render3();
-    post({ action: "ask", id: pending, recipient, userMessageID: entry.id, lesson: lesson().id, profile: tracks[state.profile].title, stage: stages[state.stage], practiceContext: practiceContext(state), learningGoals: state.learning, messages: conversationForTutor(state, recipient) });
+    const context = tutorContext(settings, text3, () => ({
+      profile: tracks[state.profile].title,
+      stage: stages[state.stage],
+      practiceContext: practiceContext(state),
+      learningGoals: state.learning,
+      messages: conversationForTutor(state, recipient)
+    }));
+    post({ action: "ask", id: pending, recipient, userMessageID: entry.id, lesson: current.id, ...context });
   }
   function startQuiz(mode, source) {
     if (pending || state.quiz && !state.quiz.completedAt) return;
@@ -34728,7 +34761,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
         render3();
       };
       $2("discussResults").onclick = () => {
-        state.draft = "Help me understand these provisional practice results and plan my next study step:\n" + qz.answers.map((a) => {
+        state.draft = isGemini(settings) ? "How can I review a statistics practice test and plan what to study next?" : "Help me understand these provisional practice results and plan my next study step:\n" + qz.answers.map((a) => {
           const q2 = sessionQuestion(qz, a.questionId);
           return `${q2.topic}: chose ${a.choice}; key ${q2.correct}. ${q2.explanation}`;
         }).join("\n");
@@ -35005,6 +35038,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       workspace = value;
       renderWorkspace();
       refreshEvidenceChoices();
+      if (isGemini(settings) && $2("connectionPrivacy")) $2("connectionPrivacy").textContent = sharingNote(settings, workspace);
     },
     partial(value) {
       if (value.id !== pending) return;
@@ -35053,7 +35087,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
         state.conversation = state.conversation.filter((c) => c.id !== id);
         transcriptEntry(state, "assistant", streamedText + closingFence(streamedText) + "\n\n[Reply stopped before completion.]", "StatsDirect AI tutor", { id, lessonId: lesson().id, lessonTitle: lesson().title, recipient: question?.recipient });
       }
-      if (id && question && value.reason === "recipientChanged") {
+      if (id && question && (value.reason === "recipientChanged" || isGemini(settings))) {
         state.draft = state.draft.trim() ? question.text + "\n\n" + state.draft : question.text;
         if (value.sent === false) state.conversation = state.conversation.filter((c) => c !== question);
       }

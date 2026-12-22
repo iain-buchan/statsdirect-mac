@@ -816,7 +816,8 @@ import WebKit
         func sentBytes() -> Int {
             let system: String = transport.messages.last?["system"] as? String ?? ""
             let rows = transport.messages.last?["messages"] as? [[String:String]]
-            return system.utf8.count + (rows?.first?["content"]?.utf8.count ?? 0)
+            let first: Int = rows?.first?["content"]?.utf8.count ?? 0
+            return system.utf8.count + first
         }
         let ordinaryBytes = sentBytes()
         let unheaded: Bool = worksheet.aiWorksheet?.headerRow == false

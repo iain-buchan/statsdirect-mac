@@ -3,7 +3,37 @@ import WebKit
 
 // Parents use the recorded input fixtures. Every follow-on is launched by its real
 // WebKit button and completed through the rendered controls and native host.
+// Where the suite stands, for the line its time limit prints. Written on the main thread, read on the limit's own thread.
+final class FollowOnStage: @unchecked Sendable {
+    private let lock = NSLock()
+    private var text = "starting"
+    func set(_ value: String) { lock.lock(); text = value; lock.unlock() }
+    func get() -> String { lock.lock(); defer { lock.unlock() }; return text }
+}
+
 @main struct FollowOnWorkflowTests {
+    static let stage = FollowOnStage()
+    // A stall on a hosted runner used to leave only "timed out" (5, 18 and 22 December 2026). Say where the suite stood,
+    // whether the main thread still answers, and what the main thread was doing.
+    static func stalled() -> Never {
+        let answered = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async { answered.signal() }
+        let responsive = answered.wait(timeout: .now() + 5) == .success
+        print("FAIL: follow-on suite timed out at: \(stage.get()); the main thread \(responsive ? "answers" : "does not answer")"); fflush(stdout)
+        let file = NSTemporaryDirectory() + "follow-on-stall-\(getpid()).txt"
+        let sampler = Process()
+        sampler.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        sampler.arguments = ["\(getpid())", "2", "-file", file]
+        sampler.standardOutput = FileHandle.nullDevice; sampler.standardError = FileHandle.nullDevice
+        if (try? sampler.run()) != nil { sampler.waitUntilExit() }
+        if let text = try? String(contentsOfFile: file, encoding: .utf8) {
+            let lines = text.components(separatedBy: "\n")
+            let start = lines.firstIndex { $0.contains("Call graph:") } ?? 0
+            let end = min(lines.count, start + 70)
+            print(lines[start..<end].joined(separator: "\n")); fflush(stdout)
+        }
+        exit(1)
+    }
     @MainActor static func check(_ ok: Bool, _ message: String) throws {
         if !ok { throw NSError(domain: "FollowOnWorkflow", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
     }
@@ -40,7 +70,10 @@ import WebKit
                 v.closeApproved = true; app.terminate(nil)
             }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 600) { print("FAIL: follow-on suite timed out"); fflush(stdout); exit(1) }
+        // STATSDIRECT_FOLLOW_ON_LIMIT (seconds) shortens the limit so that the line it prints can itself be checked.
+        let configured = ProcessInfo.processInfo.environment["STATSDIRECT_FOLLOW_ON_LIMIT"].flatMap { Double($0) }
+        let limit: Double = configured ?? 600
+        DispatchQueue.global().asyncAfter(deadline: .now() + limit) { stalled() }
         app.run()
     }
     @MainActor static func run(_ v: Viewer) async throws {
@@ -54,6 +87,7 @@ import WebKit
         // Seed the full parent context through the real engine, without substituting
         // hand-made results. Its form remains open just as after a normal calculation.
         for fixture in fixtures where fixture["parent"] == nil {
+            stage.set("the parent \(fixture["operation"] as? String ?? "?")")
             let operation = fixture["operation"] as! String, id = UUID().uuidString
             _ = try await request(v, ["action": "start", "id": id, "operation": operation])
             var state = try await settled(v, id)
@@ -82,6 +116,7 @@ import WebKit
             let name = suggestion["operation"] as! String, title = suggestion["title"] as! String
             let fixture = byName[name]!, previous = Set(v.documents.map(\.id))
             let count = report.reportEntries!.count
+            stage.set("\(parent.operationName!) → \(name): looking for its button on the parent's form")
             v.tabs.selectTabViewItem(parent.item)
             do {
                 try await wait { try await parent.web.evaluateJavaScript("Array.from(document.querySelectorAll('.follow-on button')).some(b=>b.textContent===\(v.jsString(title)))") as? Bool == true }
@@ -89,15 +124,18 @@ import WebKit
                 print("Parent diagnostic \(parent.operationName!) → \(name):", (try? await parent.web.evaluateJavaScript("document.body.innerText")) ?? "no page"); fflush(stdout)
                 throw error
             }
+            stage.set("\(parent.operationName!) → \(name): pressing its button and waiting for its form")
             _ = try await parent.web.evaluateJavaScript("Array.from(document.querySelectorAll('.follow-on button')).find(b=>b.textContent===\(v.jsString(title))).click();true")
             try await wait { v.documents.contains { !previous.contains($0.id) && $0.operationName == name } }
             let child = v.documents.first { !previous.contains($0.id) && $0.operationName == name }!
             do {
+                stage.set("\(parent.operationName!) → \(name): waiting for its form to start")
                 try await wait { child.operationReady && !child.operationStarting && (child.completedJobID != nil || child.analysisJobID != nil) }
                 try check(child.parentJobID == parent.completedJobID, "\(name) opened on another parent's result")
                 var final: [String: Any] = [:]
                 for _ in 0..<30 {
                     guard let id = child.completedJobID ?? child.analysisJobID else { throw NSError(domain: name, code: 1) }
+                    stage.set("\(parent.operationName!) → \(name): reading the state of its run")
                     let state = try await settled(v, id)
                     if state["state"] as? String == "complete" { final = state; break }
                     try check(state["state"] as? String == "input", "\(name) failed: \(state)")
@@ -105,9 +143,11 @@ import WebKit
                     try check(prompt["error"] as? String == nil, "\(name) rejected its inputs: \(prompt)")
                     // Fill the visible React inputs using native setters/events. Never
                     // send a prepared answer directly across the operation bridge.
+                    stage.set("\(parent.operationName!) → \(name): filling its form")
                     _ = try await child.web.callAsyncJavaScript(Self.fillControls, arguments: ["prompt": prompt, "steps": fixture["steps"]!], in: nil, contentWorld: .page)
                     try await wait { try await child.web.evaluateJavaScript("!!document.querySelector('form button[type=submit]:not(:disabled)') && !document.querySelector('form fieldset:disabled')") as? Bool == true }
                     let token = state["token"] as! Int
+                    stage.set("\(parent.operationName!) → \(name): submitting its form and waiting for the next state")
                     _ = try await child.web.evaluateJavaScript("document.querySelector('form').requestSubmit();true")
                     try await wait {
                         if child.completedJobID != nil { return true }
@@ -116,6 +156,7 @@ import WebKit
                     }
                 }
                 try check(final["state"] as? String == "complete", "\(name) did not finish")
+                stage.set("\(parent.operationName!) → \(name): waiting for its report entry")
                 try await wait { child.completedJobID != nil && report.reportEntries!.count == count + 1 }
                 try check(v.active === report && report.reportEntries!.last!.operation == name, "\(name) did not append to the active report")
                 let html = final["html"] as? String ?? "", frames = final["frames"] as? [[String: Any]] ?? []
@@ -139,6 +180,7 @@ import WebKit
         }
 
         for fixture in fixtures where fixture["parent"] == nil {
+            stage.set("the parent \(fixture["operation"] as? String ?? "?")")
             let name = fixture["operation"] as! String, parent = parents[name]!, output = outputs[name]!
             for suggestion in output["suggestions"] as! [[String: Any]] {
                 let (child, result) = try await follow(parent, suggestion)
@@ -159,6 +201,7 @@ import WebKit
         // follow-on must still insert after its original selected columns.
         let source = v.newDocument(kind: "grid", title: "Original Cox data", url: v.root.appendingPathComponent("Grid/index.html"))
         try await wait { try await source.web.evaluateJavaScript("!!window.statsDirectGrid") as? Bool == true }
+        stage.set("the checks on the original worksheet after the follow-ons")
         let cox = parents["CoxRegression"]!, coxOutput = outputs["CoxRegression"]!
         let dataSteps = byName["CoxRegression"]!["steps"] as! [[String: Any]]
         let columns = ["times", "events", "predictors"].map { name in

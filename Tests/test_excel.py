@@ -140,6 +140,10 @@ try:
             key = lambda c: (c['col'], c['row'])
             assert sorted(decoded['cells'], key=key) == sorted(json_sheet['cells'], key=key), (json_sheet['name'], 'snapshot cells differ from JSON cells')
             assert (typed_sheet['rows'], typed_sheet['columns'], typed_sheet['count']) == (json_sheet['rows'], json_sheet['columns'], len(json_sheet['cells']))
+        # The reader's percentage flag travels in both forms of the open reply. The JSON form left it out in the first
+        # build of Mac 1.2.8, and the comparison above stopped at the Example's Nonparametric sheet (Codex, 22 December 2026).
+        percentages = [c for s in imported['sheets'] for c in s['cells'] if 'percent' in c]
+        assert percentages and all(c['percent'] is True and c['kind'] == 'number' for c in percentages), 'percentage flags in the JSON open reply'
         print('PASS: typed columnar snapshots hold exactly the cells, kinds, text and formulas of the JSON open reply')
         edits = Path(folder)/'edits.sdcol'
         encoded = json.loads(subprocess.check_output([sys.argv[2], str(ROOT/'Tests/encode-edits.mjs'), str(edits)], input=json.dumps(imported), text=True))

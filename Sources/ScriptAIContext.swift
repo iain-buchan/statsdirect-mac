@@ -387,6 +387,10 @@ struct WorksheetAIRead: Codable, Equatable {
                 // Without headings, or with an empty heading cell, a title is only a position ("Column A"). A real Copilot
                 // guessed which one was "After". `call` has already said so, as it does for ChatGPT's reads.
                 if let note = Self.titleNote(data) { data["columnTitles"] = note }
+                // The read's own header-row marker stays behind, as on Windows (5.4.13, d8977af0): a real Gemini told the
+                // user of it as a fault in the data. The sentence above has already said when a title is only a position.
+                // The local receipt and the R script were made from the full read.
+                data.removeValue(forKey: "headerRow")
                 if whole, !data.isEmpty {
                     // The assistant is told that these are not a choice of columns, and which cells are highlighted when
                     // that is more than the lone cell.
@@ -630,7 +634,11 @@ struct WorksheetAIRead: Codable, Equatable {
 
     func attachWorksheetInputs(to row: inout [String:String]) {
         guard !deliveredInputs.isEmpty else { return }
-        let code = ConversationRScript.blocks(row["text"] ?? "").map(\.code).joined(separator: "\n")
+        // A key that the assistant miscopied still names its snapshot, as it will when the code is opened, run or copied
+        // (Windows 5.4.13, AttachWorksheetReads).
+        let keys = deliveredInputs.map(\.id)
+        let code = ConversationRScript.blocks(row["text"] ?? "").map { ConversationRScript.correctedKeys($0.code, keys: keys) }
+            .joined(separator: "\n")
         guard !code.isEmpty else { return }
         let references = referencedInputs(code)
         let inputs: [WorksheetInput]

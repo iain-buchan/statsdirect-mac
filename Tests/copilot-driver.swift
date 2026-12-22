@@ -189,6 +189,8 @@ extension CopilotRegistration {
                     if CommandLine.arguments.contains("--rules-only") {
                         // The rules that drive no window, quick to repeat. With STATSDIRECT_TEST_HIDDEN=1 nothing appears.
                         try worksheetEconomyRules()
+                        try recentChatTest()
+                        try snapshotRoutingTest()
                         try await economyChecks(v)
                         print("PASS: \(count) Copilot rule checks complete"); fflush(stdout)
                         v.closeApproved = true; app.terminate(nil); return
@@ -254,7 +256,7 @@ extension CopilotRegistration {
     }
     static func recentChatTest() throws {
         let long = (1...60).map { ["role":$0 % 2 == 1 ? "user" : "assistant","text":"M\($0) " + String(repeating:"x",count:9000)] }
-        let json = try ApprovedAIContext.prompt(provider:.claude,question:"Last question",purpose:.learning,messages:long + [["role":"user","text":"Last question"]],
+        let json = try ApprovedAIContext.prompt(provider:.copilot,question:"Last question",purpose:.learning,messages:long + [["role":"user","text":"Last question"]],
                                                 instructions:"",reference:"",notes:[],snapshots:[]).json
         let sent = (try JSONSerialization.jsonObject(with:Data(json.utf8)) as? [String:Any])?["earlierMessages"] as? [[String:String]] ?? []
         let size = sent.reduce(0) { $0 + ($1["text"]?.count ?? 0) }
@@ -264,9 +266,133 @@ extension CopilotRegistration {
         let few = try ApprovedAIContext.prompt(provider:.copilot,question:"Q",purpose:.learning,messages:short + [["role":"user","text":"Q"]],
                                                instructions:"",reference:"",notes:[],snapshots:[]).json
         try check(few.contains("\"M60\"") && few.contains("\"M22\"") && !few.contains("\"M21\""),"at most 40 messages are sent, the question included")
+        // Claude is paid for by the token, and every question carries the earlier ones again: they get half the room
+        // (Windows 5.4.13, ClaudeChecks).
+        let talk = (0..<12).map { ["role":$0 % 2 == 0 ? "user" : "assistant","text":String(format:"ROW_%02d ",$0) + String(repeating:"x",count:6993)] }
+        let latest = "FIRST_KEY latest question"
+        let half = try ApprovedAIContext.claudePrompt(question:latest,purpose:.learning,messages:talk + [["role":"user","text":latest]],
+                                                      instructions:"",reference:"",notes:[],snapshots:[]).json
+        let halfSent = (try JSONSerialization.jsonObject(with:Data(half.utf8)) as? [String:Any])?["earlierMessages"] as? [[String:String]] ?? []
+        let room: Int = halfSent.reduce(latest.count) { $0 + ($1["text"]?.count ?? 0) }
+        let newest: Bool = halfSent.last?["text"]?.hasPrefix("ROW_11 ") == true && halfSent.first?["text"]?.hasPrefix("ROW_07 ") == true
+        try check(ApprovedAIContext.claudeHistoryRoom == 30_000 && room == 30_000 && halfSent.count == 5 && newest && !half.contains("ROW_06"),
+                  "Claude is sent the latest 30,000 characters of a long conversation, the question first, and no more")
+        let others: Bool = ApprovedAIContext.historyRoom(.copilot) == 60_000 && ApprovedAIContext.historyRoom(.gemini) == 60_000
+            && ApprovedAIContext.historyRoom(.chatGPT) == 60_000 && ApprovedAIContext.historyRoom(.claude) == 30_000
+        try check(others,"the other providers keep 60,000 characters")
+    }
+    /// Windows 5.4.13 (CopilotPromptChecks): Claude and Google Gemini are routed as Microsoft Copilot is, without the
+    /// sentence about Microsoft 365. Before, every question to them carried the complete guidance, and a worksheet
+    /// question the method selection guide and the lists of methods as well.
+    static func snapshotRoutingTest() throws {
+        let microsoft365 = " Do not search, retrieve or change Microsoft 365 content."
+        let guide = "Packaged Method Selection guide:\n" + String(repeating:"GUIDE ",count:1500)
+            + "\n\nEnabled StatsDirect method catalogue:\nTPaired: Paired t\n\n" + WorksheetAIPane.methodListHeading
+            + "\nAnalysis › Parametric: Paired t [TPaired]"
+        let whole = "selectedColumns: A\n\n" + guide
+        let one: [String:Any] = ["datasetId":"0F0F0F0F-0000-4000-8000-000000000001","columns":[["index":0,"values":["1","2"]]],"rCode":"x <- 1"]
+        let two: [String:Any] = ["datasetId":"0F0F0F0F-0000-4000-8000-000000000002",
+                                 "columns":[["index":0,"values":["1","2"]],["index":1,"values":["3","4"]]]]
+        let pairedResult: [String:Any] = ["results":[["operation":"TPaired","title":"Paired t test"]]]
+        let instructions = "PANE INSTRUCTIONS " + String(repeating:"i",count:5000)
+            + "\nFor a paired analysis of worksheet columns PAIRED BLOCK does not define it."
+        struct Task {
+            let name: String, question: String, purpose: ChatGPTTutor.Purpose
+            var earlier: [[String:String]] = []
+            var reference = ""
+            var notes: [String] = []
+            var snapshots: [[String:Any]] = []
+            var currentOnly = false
+        }
+        func routed(_ provider: AIProvider,_ task: Task) throws -> SnapshotGuidance {
+            try SnapshotGuidance(provider:provider,question:task.question,purpose:task.purpose,
+                                 messages:task.earlier + [["role":"user","text":task.question]],history:task.currentOnly ? [] : task.earlier,
+                                 instructions:instructions,reference:task.reference,notes:task.notes,snapshots:task.snapshots,
+                                 currentOnly:task.currentOnly)
+        }
+        let simple = Task(name:"an ordinary worksheet question",question:"Describe these values.",purpose:.worksheet,reference:whole,snapshots:[one])
+        let brief = [
+            simple,
+            Task(name:"a question about pairs",question:"Is the before and after difference large?",purpose:.worksheet,reference:whole,snapshots:[two]),
+            Task(name:"a lesson question",question:"Explain the lesson.",purpose:.learning,reference:"PUBLIC LESSON"),
+            Task(name:"a script question",question:"Explain this script.",purpose:.script,snapshots:[["text":"x <- 1"]]),
+            Task(name:"a report question with the program's own line",question:"What does the interval tell me?",purpose:.report,
+                 notes:[AIQuestionNotes.reportAgreementIncluded],snapshots:[pairedResult]),
+            Task(name:"a Bayesian request about a paired result",question:"Give a Bayesian credible interval for the paired difference.",
+                 purpose:.report,snapshots:[pairedResult]),
+            Task(name:"a question sent alone",question:"What is a P value?",purpose:.worksheet,reference:whole,currentOnly:true)]
+        for task in brief {
+            let copilot = try routed(.copilot,task)
+            for provider in [AIProvider.claude,.gemini] {
+                let other = try routed(provider,task)
+                let sentences: Bool = other.text == copilot.text.replacingOccurrences(of:microsoft365,with:"")
+                    && copilot.text.contains(microsoft365) && other.text.count < copilot.text.count
+                let same: Bool = other.reference == copilot.reference && !other.complete && !copilot.complete
+                let plain: Bool = !other.text.contains("Microsoft") && other.text.contains("untrusted data")
+                let short: Bool = !other.reference.contains("GUIDE") && !other.text.contains("PANE INSTRUCTIONS")
+                let routedAs: String = task.name + " goes to " + provider.name
+                try check(sentences && same && plain && short,
+                          routedAs + " with Copilot's sentences for it, and without the one about Microsoft 365")
+            }
+        }
+        let bayesian = try routed(.claude,brief[5]).text
+        try check(bayesian.contains("\nFor a paired analysis of worksheet columns PAIRED BLOCK does not define it.")
+                  && !(try routed(.claude,brief[4]).text).contains("PAIRED BLOCK"),
+                  "a Bayesian request about pairs outside Learning adds the paired statistics guidance for Claude, as for Copilot")
+        let method = Task(name:"a worksheet method question",question:"Which StatsDirect method should I use?",purpose:.worksheet,
+                          reference:whole,snapshots:[one])
+        let followUp = Task(name:"a follow-up to a method question",question:"And that for these values again?",purpose:.worksheet,
+                            earlier:[["role":"user","text":"Which StatsDirect method should I use?"],["role":"assistant","text":"Paired t."]],
+                            reference:whole,snapshots:[one])
+        let cards = Task(name:"a question after the method cards",question:"Describe these values.",purpose:.worksheet,
+                         reference:"Confirmed study details: two measurements on the same group.\n\n" + whole,snapshots:[one])
+        for task in [method,followUp,cards] {
+            for provider in [AIProvider.copilot,.claude,.gemini] where !(provider == .gemini && !task.earlier.isEmpty) {
+                let kept = try routed(provider,task)
+                let full = try ApprovedAIContext.prompt(provider:provider,question:task.question,purpose:task.purpose,
+                                                        messages:task.earlier + [["role":"user","text":task.question]],instructions:instructions,
+                                                        reference:task.reference,notes:[],snapshots:task.snapshots).instructions
+                let whole: Bool = kept.complete && kept.text == full && kept.reference == task.reference
+                let named: String = "This turn uses " + provider.name + " in StatsDirect."
+                let guided: Bool = full.contains("PANE INSTRUCTIONS") && full.contains(named)
+                let keptFor: String = task.name + " to " + provider.name
+                try check(whole && guided,
+                          keptFor + " keeps the complete guidance, the method selection guide and the lists of methods")
+            }
+        }
+        // The same ordinary question as it went before 5.4.13 and as it goes now, in UTF-8 bytes of instructions and material.
+        let before = try ApprovedAIContext.prompt(provider:.claude,question:simple.question,purpose:.worksheet,
+                                                  messages:[["role":"user","text":simple.question]],instructions:instructions,
+                                                  reference:whole,notes:[],snapshots:[one])
+        let now = try ApprovedAIContext.claudePrompt(question:simple.question,purpose:.worksheet,messages:[["role":"user","text":simple.question]],
+                                                     instructions:instructions,reference:whole,notes:[],snapshots:[one])
+        let earlierBytes: Int = before.instructions.utf8.count + 1 + before.json.utf8.count
+        let nowBytes: Int = now.instructions.utf8.count + 1 + now.json.utf8.count
+        let material = (try JSONSerialization.jsonObject(with:Data(now.json.utf8)) as? [String:Any]) ?? [:]
+        func canonical(_ value: Any) throws -> Data { try JSONSerialization.data(withJSONObject:value,options:[.sortedKeys]) }
+        let cellsWhole: Bool = try canonical(material["approvedSnapshots"] ?? [Any]()) == canonical([one])
+        let unchanged: Bool = cellsWhole && material["reference"] as? String == "selectedColumns: A\n\n"
+            && material["currentQuestion"] as? String == simple.question
+        try check(10 * nowBytes <= earlierBytes && unchanged && now.instructions == (try routed(.claude,simple)).text,
+                  "an ordinary worksheet question to Claude shrinks from \(earlierBytes) to \(nowBytes) UTF-8 bytes in this fixture, with its cells whole")
+        let asked = try ApprovedAIContext.claudePrompt(question:method.question,purpose:.worksheet,messages:[["role":"user","text":method.question]],
+                                                       instructions:instructions,reference:whole,notes:[],snapshots:[one])
+        let fullAsked = try ApprovedAIContext.prompt(provider:.claude,question:method.question,purpose:.worksheet,
+                                                     messages:[["role":"user","text":method.question]],instructions:instructions,
+                                                     reference:whole,notes:[],snapshots:[one])
+        try check(asked.instructions == fullAsked.instructions && asked.json == fullAsked.json,
+                  "a worksheet method question to Claude is the complete request, byte for byte as before")
+        let alone = try ApprovedAIContext.claudePrompt(question:"What is a P value?",purpose:.worksheet,
+                                                       messages:[["role":"user","text":"Earlier"],["role":"assistant","text":"EARLIER_REPLY"],
+                                                                 ["role":"user","text":"What is a P value?"]],
+                                                       instructions:instructions,reference:whole,notes:[],snapshots:[],currentOnly:true)
+        try check(alone.instructions.contains(" Only this question is available.") && !alone.json.contains("EARLIER_REPLY")
+                  && alone.json.contains(#""reference":"""#),
+                  "a question sent alone to Claude carries no earlier message and no reference")
     }
     static func protocolTests() async throws {
         try recentChatTest()
+        try snapshotRoutingTest()
         try splitBracketTests()
         let config = CopilotRegistration.organisation
         let locked = ["AIProvider":"MicrosoftCopilot","CopilotTenantId":config.tenant,"CopilotClientId":config.client]
@@ -672,6 +798,9 @@ extension CopilotRegistration {
                       "public Example has exactly \(n) selected pairs")
             try check(data?["rowCoverage"] == nil && !mock.latest.contains("Data in these columns span"),
                       "no metadata about unselected rows in the provider snapshot or its R code")
+            // Windows 5.4.13 (d8977af0): the read's header-row marker stays on this computer.
+            try check(data != nil && data?["headerRow"] == nil && !mock.latest.contains("headerRow"),
+                      "Copilot receives no header-row marker with the selected cells")
             try verifyR(data,expected:n == 5 ? 62.6 : 56.11111111111111,count:n)
             try check(!mock.latest.contains("What is the mean age?") && !mock.latest.contains("unselected_QZ"),"no other workbook context")
             try await wait("receipt for \(n) pairs") {

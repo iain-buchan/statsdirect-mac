@@ -39,7 +39,8 @@ public static partial class WorkbookIO {
     static readonly JsonSerializerOptions json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
     // SavedEmpty marks empty saved text, including an array/spill or data-table result without its own formula element.
     public sealed record Cell(int Col, int Row, string Text, string Kind, string Formula = "",
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SavedEmpty = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SavedEmpty = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Percent = null);
     // Formula result regions are inclusive and zero-based. They stay separate from cell formula expressions, and from the
     // sparse snapshot cells, so a missing dependent needs no materialised cell to retain its formula origin.
     public sealed record FormulaRegion(int FirstRow, int LastRow, int FirstColumn, int LastColumn);
@@ -190,9 +191,12 @@ public static partial class WorkbookIO {
     static IEnumerable<Cell> Cells(SheetData sheet) {
         foreach (var col in sheet.Columns.Values) {
             var formulas = col.Formulas.ToDictionary(p => p.Key, p => p.Value);
-            var savedEmpty = col.Extras.Where(p => p.Value == SavedEmptyExtra).Select(p => p.Key).ToHashSet();
-            for (int i = 0; i < col.Rows.Count; i++)
-                yield return new Cell(col.Col, col.Rows[i], col.TextAt(i), KindNames[col.Kinds[i]], formulas.TryGetValue(i, out var f) ? f : "", savedEmpty.Contains(i) ? true : (bool?)null);
+            var extras = col.Extras.ToDictionary(p => p.Key, p => p.Value);
+            for (int i = 0; i < col.Rows.Count; i++) {
+                extras.TryGetValue(i, out var extra);
+                yield return new Cell(col.Col, col.Rows[i], col.TextAt(i), KindNames[col.Kinds[i]], formulas.TryGetValue(i, out var f) ? f : "",
+                    extra == SavedEmptyExtra ? true : null, extra == PercentExtra ? true : null);
+            }
         }
     }
     static SheetData FromCells(string name, IEnumerable<Cell> cells) {

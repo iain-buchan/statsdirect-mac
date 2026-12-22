@@ -97,7 +97,8 @@ import WebKit
         // These take the keyboard, as AI Assist's do and as on Windows: refusing it kept the account control, its note and the sharing
         // options out of a keyboard user's reach (Claude's retest, 12 December 2026).
         for button in [close,fresh,connection,contextButton] { button.controlSize = .small }
-        // More, for Microsoft Copilot only: quick answers on this computer, a draft for Copilot and the requests since launch.
+        // More, for Microsoft Copilot, Claude and Google Gemini: quick answers on this computer and a draft for the provider.
+        // For Copilot alone, the requests since launch.
         copilotMore.identifier=NSUserInterfaceItemIdentifier("script-ai-more");copilotMore.controlSize = .small
         copilotMore.autoenablesItems=false;copilotMore.setAccessibilityLabel("More");copilotMore.toolTip="More"
         let title=NSMenuItem(title:"More",action:nil,keyEquivalent:"");copilotMore.menu?.addItem(title)
@@ -389,15 +390,17 @@ import WebKit
         let submitted=input.string, question=submitted.trimmingCharacters(in:.whitespacesAndNewlines)
         // A Quick answers draft that was edited, or that would now go to another provider, is not sent on the first press
         // (Windows ConfirmEditedQuickDraft).
-        if let quick=chat.quickDraft, viewer.aiService.provider != .copilot || submitted != quick {
+        if let quick=chat.quickDraft, viewer.aiService.isChatGPT || submitted != quick {
             chat.quickDraft=nil;showNotice(WorksheetEconomy.changedNotice);return
         }
         guard !question.isEmpty else { warn("Enter a question for AI.");return }
         guard question.count<=8000 else { showNotice("Please shorten this question to 8,000 characters.");return }
         let reportMode=source.kind=="report"
-        // Microsoft Copilot's shortcuts (Windows TryCopilotShortcut): with or without a connected account, and nothing is sent.
-        if viewer.aiService.provider == .copilot {
-            if WorksheetEconomy.asksForSummary(question) { showNotice(WorksheetEconomy.summaryElsewhere);return }
+        // The shortcuts of Microsoft Copilot, Claude and Google Gemini (Windows TryCopilotShortcut, 5.4.13): with or without
+        // a connected account, and nothing is sent. Outside the worksheet pane Claude and Gemini are asked for a summary
+        // as before: only Copilot is spared that request.
+        if !viewer.aiService.isChatGPT {
+            if viewer.aiService.provider == .copilot, WorksheetEconomy.asksForSummary(question) { showNotice(WorksheetEconomy.summaryElsewhere);return }
             if let answer=WorksheetEconomy.definition(question) { answerLocally(question,answer,submitted:submitted,in:chat);return }
         }
         chat.quickDraft=nil
@@ -436,7 +439,7 @@ import WebKit
         chat.sharedHistoryRevision = sharing ? viewer.aiSharing.historyRevision : nil
         // Neither a question answered or kept on this computer nor one Microsoft Copilot did not answer goes with a later question.
         let messages=chat.binding.shareable(chat.messages).filter { $0["localOnly"] != "true" && $0[WorksheetAIPane.unansweredAttempt] != "true" }+[questionRow]
-        let provider=viewer.aiService.provider, thisReply=replyID
+        let thisReply=replyID
         chat.binding.bind(recipient)
         partial="";answeringModel="";showNotice(sharing ? "Sending the approved context to " + viewer.aiService.provider.name + "…" : "Sending your question and conversation only…")
         var sent=false
@@ -492,9 +495,10 @@ import WebKit
             } catch {
                 let accountChanged = error is AIRecipientChanged
                 let returned = !sent && takeBack(question,submitted:submitted,id:questionRow["id"],request:token,in:chat,accountChanged:accountChanged)
-                // A question Microsoft Copilot was sent and did not answer stays in the transcript and does not go before the same
-                // question sent again (Windows 5.4.13). Stop has already kept any part of the reply, under this reply's ID.
-                if sent, !accountChanged, provider == .copilot, partial.isEmpty, !chat.messages.contains(where:{ $0["id"]==thisReply }),
+                // A question that Microsoft Copilot, Claude or Google Gemini was sent and did not answer stays in the transcript and
+                // does not go before the same question sent again (Windows 5.4.13). Stop has already kept any part of the reply,
+                // under this reply's ID.
+                if sent, !accountChanged, usesSnapshots, partial.isEmpty, !chat.messages.contains(where:{ $0["id"]==thisReply }),
                    let row=chat.messages.firstIndex(where:{ $0["id"]==questionRow["id"] }) {
                     chat.messages[row][WorksheetAIPane.unansweredAttempt]="true"
                 }
@@ -526,15 +530,16 @@ import WebKit
         }
         updateControls()
     }
-    /// A question answered on this computer for Microsoft Copilot. Neither row ever travels (Windows FinishLocal).
+    /// A question answered on this computer for Microsoft Copilot, Claude or Google Gemini. Neither row ever travels
+    /// (Windows FinishLocal).
     private func answerLocally(_ question: String, _ answer: String, submitted: String, in chat: Conversation) {
         chat.quickDraft=nil
         chat.messages.append(["id":UUID().uuidString,"role":"user","text":question,"localOnly":"true",
-                              "context":WorksheetAIPane.localContext])
+                              "context":WorksheetAIPane.localContext(viewer.aiService.provider)])
         chat.messages.append(["id":UUID().uuidString,"role":"assistant","text":WorksheetEconomy.heading+answer,"localOnly":"true"])
         if conversation === chat, input.string == submitted { input.string="" }
         if chat.draft == submitted { chat.draft="" }
-        showNotice(WorksheetEconomy.localNotice)
+        showNotice(WorksheetEconomy.localNotice(for:viewer.aiService.provider))
         render();updateControls()
     }
     /// In the report pane "this" means the result in focus, even with a newer one below. "Latest" means the newest.
@@ -573,34 +578,41 @@ import WebKit
         updateControls()
     }
     private func updateCopilotMenu() {
-        let tutor=viewer.aiService, show=tutor.provider == .copilot && !TutorPolicy.disabled
+        let tutor=viewer.aiService, provider=tutor.provider
+        let show = !tutor.isChatGPT && !TutorPolicy.disabled
         copilotMore.isHidden = !show
         guard show else { return }
-        copilotUsageItem.title=tutor.copilotUsageText
+        copilotUsageItem.isHidden = provider != .copilot
+        if provider == .copilot { copilotUsageItem.title=tutor.copilotUsageText }
+        copilotDraftItem.title=WorksheetEconomy.draftTitle(for:provider)
+        copilotDraftItem.toolTip=WorksheetEconomy.draftHelp(for:provider)
         let report=viewer.documents.first { $0.id==scriptID }?.kind == "report"
-        // Explain the latest paired t test belongs to a report, with a connected account, as on Windows.
-        for item in (quickItem.submenu?.items ?? []).prefix(2) { item.isHidden = !report || tutor.account == nil }
+        // Explain the latest paired t test is Copilot's and belongs to a report, with a connected account, as on Windows.
+        // The separator that follows it goes with it.
+        let explains = provider == .copilot && report && tutor.account != nil
+        for item in (quickItem.submenu?.items ?? []).prefix(2) { item.isHidden = !explains }
         let draft=input.string.trimmingCharacters(in:.whitespacesAndNewlines)
         quickItem.isEnabled = !isBusy && input.string.isEmpty && conversation != nil
         copilotDraftItem.isEnabled = !isBusy && !draft.isEmpty && conversation != nil
-            && !draft.lowercased().hasPrefix(WorksheetEconomy.prefix.lowercased())
+            && !draft.lowercased().hasPrefix(WorksheetEconomy.prefix(for:provider).lowercased())
     }
     @objc private func useQuickDraft(_ item: NSMenuItem) {
-        guard viewer.aiService.provider == .copilot, !TutorPolicy.disabled, !isBusy, input.string.isEmpty,
+        guard !viewer.aiService.isChatGPT, !TutorPolicy.disabled, !isBusy, input.string.isEmpty,
               let question=item.representedObject as? String, let chat=conversation else { return }
         input.string=question;chat.draft=question;chat.quickDraft=question
         viewer.window.makeFirstResponder(input)
         showNotice(WorksheetEconomy.quickNotice)
     }
-    /// Stage the draft for Copilot itself. The user still chooses Send, with the current sharing choices in force.
+    /// Stage the draft for the provider itself: Copilot, Claude or Gemini. The user still chooses Send, with the current
+    /// sharing choices in force.
     @objc private func prepareCopilotDraft() {
-        let draft=input.string
-        guard viewer.aiService.provider == .copilot, !TutorPolicy.disabled, !isBusy,
+        let draft=input.string, provider=viewer.aiService.provider
+        guard !viewer.aiService.isChatGPT, !TutorPolicy.disabled, !isBusy,
               !draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, let chat=conversation else { return }
         chat.quickDraft=nil
-        input.string=WorksheetEconomy.prefix+draft;chat.draft=input.string
+        input.string=WorksheetEconomy.prefix(for:provider)+draft;chat.draft=input.string
         viewer.window.makeFirstResponder(input)
-        showNotice(WorksheetEconomy.draftNotice)
+        showNotice(WorksheetEconomy.draftNotice(for:provider))
     }
     private func draftEdited() {
         defer { updateCopilotMenu() }

@@ -190,10 +190,21 @@ for line in sys.stdin:
         if which in ("idle", "blank"):
             if which == "idle":
                 update("agent_message_chunk", content=dict(type="text", text="first"))
+            # Blank text is not activity. Thoughts and plans are (see "thinking"), so none are sent here.
             while True:
-                update("agent_thought_chunk", content=dict(type="text", text="PRIVATE_THOUGHT"))
                 update("agent_message_chunk", content=dict(type="text", text=" \n"))
                 time.sleep(0.1)
+        if which in ("thinking", "thinking-elsewhere"):
+            # A model that thinks before it answers: a plan and seven thoughts, 0.2 s apart, come before the first
+            # word. That is 1.6 s, longer than the checks' inactivity limit of 1 s. Thoughts of another chat are not
+            # activity in this one.
+            to = "wrong" if which == "thinking-elsewhere" else None
+            for frame in range(8):
+                time.sleep(0.2)
+                if frame == 0:
+                    update("plan", to=to, entries=[dict(content="PRIVATE_PLAN")])
+                else:
+                    update("agent_thought_chunk", to=to, content=dict(type="text", text="PRIVATE_THOUGHT"))
         if which == "slow":
             while True:
                 update("agent_message_chunk", content=dict(type="text", text="more "))

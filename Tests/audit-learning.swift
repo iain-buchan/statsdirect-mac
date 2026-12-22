@@ -120,13 +120,8 @@ extension CopilotChecks {
             else { return false }
             return (hint as? String)?.contains(name) == true
         }
-        if v.aiService.provider == .copilot {
-            // A lesson other than the first, as in Windows' own check (AuditLessonReuse). The first lesson's conversation
-            // opens with the page's welcome and then its challenge: two answers in a row, which cannot be matched to a
-            // Work IQ conversation on either platform, so each of its questions opens a conversation of its own.
-            _ = try await doc.web.evaluateJavaScript("document.querySelector('[data-lesson=precision]').click(); true")
-            try await wait("the precision lesson") { doc.learningState?["lesson"] as? String == "precision" }
-        }
+        // The first lesson, whose record opens with the page's welcome and then the lesson's challenge: neither goes to
+        // Microsoft Copilot, so its questions continue one conversation (Windows 5.4.13, second candidate).
         if doc.learningSourceID != "__none__" { try await select("__none__") }
         let firstOpen = previousOpens
         let firstRequest = requestStart
@@ -207,7 +202,13 @@ extension CopilotChecks {
                 print("SIMULATED Learning \(tag) chats=\(connection.count-before) creates=\(creates) requests=\(work.count) bytes=\(bytes) referenceBytes=\(refBytes) earlierMessages=\(earlier.count) roles=\(earlier.compactMap { (($0 as? [String:String])?["role"] ?? "?").prefix(1) }.joined()) snapshots=\(records.count)")
                 fflush(stdout)
                 observe(creates == (continues ? 0 : 1) && work.count == creates + 1,tag + " opens or reuses the correct conversation")
-                if tag == "A" { fullReference = reference }
+                if tag == "A" {
+                    fullReference = reference
+                    // The first question of the first lesson: the lesson once and the question alone, with neither the
+                    // page's welcome nor the lesson's challenge before it as an earlier message.
+                    let welcome: Bool = raw.contains("Welcome. We can start")
+                    observe(earlier.isEmpty && !welcome, "A goes alone, without the page's welcome or the lesson's challenge as earlier messages")
+                }
                 if continues {
                     observe(reference.isEmpty && earlier.isEmpty && !raw.contains("CURRENT TEACHING LEVEL") &&
                             raw.contains("No tools"), tag + " preserves instructions without repeating the lesson or earlier exchanges")

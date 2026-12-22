@@ -3,6 +3,9 @@ import Foundation
 /// Microsoft Copilot's routine answers on this computer, by Windows' rules and in Windows' words (5.4.12:
 /// ScriptAIPane.Copilot.cs, CopilotLocalSummary.cs, CopilotLocalResult.cs). Only complete, unambiguous requests
 /// qualify: additional words can change the statistical question, so anything else goes to the provider as usual.
+/// From Windows 5.4.13 Claude and Google Gemini are answered here too: what a common term means, and what the selected
+/// numbers come to. Two things stay Copilot's: the explanation of a paired t test, because Claude and Gemini explain a
+/// result of any kind themselves and a fixed text in its place would be a loss, and the count of Copilot requests.
 enum WorksheetEconomy {
     static let prefix = "Ask Copilot: "
     static let heading = "**StatsDirect · on this computer**\n\n"
@@ -12,6 +15,28 @@ enum WorksheetEconomy {
     static let localNotice = "Answered on this computer. Nothing was sent to Copilot."
     static let draftNotice = "Review sharing before pressing Send. This request can use Copilot credits."
     static let draftHelp = "Review the draft and sharing choices before sending. A Copilot request can use credits."
+    /// The provider as these texts name it (Windows LocalProvider).
+    static func localProvider(_ provider: AIProvider) -> String {
+        provider == .copilot ? "Copilot" : provider == .claude ? "Claude" : "Gemini"
+    }
+    /// "Ask Claude: " in front of a question sends it to the provider (Windows ProviderPrefix).
+    static func prefix(for provider: AIProvider) -> String { "Ask " + localProvider(provider) + ": " }
+    static func localNotice(for provider: AIProvider) -> String {
+        "Answered on this computer. Nothing was sent to " + localProvider(provider) + "."
+    }
+    static func draftTitle(for provider: AIProvider) -> String { "Prepare draft for " + localProvider(provider) }
+    /// What a request costs, under the box after Prepare draft (Windows RequestCost).
+    static func draftNotice(for provider: AIProvider) -> String {
+        let cost: String = provider == .copilot ? "This request can use Copilot credits."
+            : provider == .claude ? "This request is charged to your Claude API key." : "This request counts towards Google's usage limits."
+        return "Review sharing before pressing Send. " + cost
+    }
+    /// The draft item's tool tip (Windows DraftCost).
+    static func draftHelp(for provider: AIProvider) -> String {
+        let cost: String = provider == .copilot ? "A Copilot request can use credits."
+            : provider == .claude ? "A Claude request is charged to your API key." : "A Gemini request counts towards Google's usage limits."
+        return "Review the draft and sharing choices before sending. " + cost
+    }
     static let pairedOfferAnswer = "Yes, read the report and interpret the results of the Paired Student t test analysis."
     static let needsReport = "For a local explanation, bring the paired t test report to the front and check that it is available to AI Assist."
     static let staysHere = "This explanation stays on this computer."

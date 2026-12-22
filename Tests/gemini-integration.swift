@@ -271,10 +271,54 @@ extension CopilotChecks {
         try await wait("interruptible answer") { pane.isBusy && pane.stopButton.isEnabled && recorded().count == previous+3 }
         pane.stopButton.performClick(nil)
         try await wait("stop") { !pane.isBusy }
+        // A cancelled stream leaves the worker due to restart. Hold that next worker in
+        // startup, before session/prompt, and let the user compose a different question.
+        let starts = recorded("tokens").count, sentBeforeStop = recorded().count
+        let pending = "PRIVATE_UNSENT_GEMINI_OLD", draft = "NEW_GEMINI_DRAFT_ONLY"
+        try "startup-idle".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+        pane.input.string = pending
+        pane.send()
+        try await wait("waiting for a fresh Gemini worker before question dispatch") {
+            pane.isBusy && pane.stopButton.isEnabled && recorded("tokens").count == starts + 1
+        }
+        pane.input.string = draft
+        pane.stopButton.performClick(nil)
+        try await wait("cancel before dispatch with another draft") { !pane.isBusy }
+        let keptRows = pane.conversationMessages.filter { $0["text"] == WorksheetAIPane.unsentDraft + pending }
+        try check(recorded().count == sentBeforeStop && pane.input.string == draft &&
+                  keptRows.count == 1 && keptRows.first?["role"] == "user" && keptRows.first?["localOnly"] == "true" &&
+                  keptRows.first?["context"] == nil && keptRows.first?["pendingDelivery"] == nil,
+                  "Stop before Gemini dispatch keeps the old question locally and the new draft untouched")
+        try await wait("readable unsent question in chat") {
+            let text = try? await pane.transcript.web.evaluateJavaScript("document.getElementById('messages').innerText")
+            return (text as? String)?.contains(pending) == true && (text as? String)?.contains("Unsent draft") == true
+        }
         try "".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
-        try await ask("A new question after Stop")
-        try check(recorded().count == previous+4 && recorded().last == "A new question after Stop",
-                  "Stop is bounded, does not retry and leaves the next question usable")
+        pane.send()
+        try await wait("new draft sent explicitly") { !pane.isBusy }
+        try check(recorded().count == previous+4 && recorded().last == draft && !recorded().contains(where: { $0.contains(pending) }),
+                  "Stop is bounded and only the explicitly submitted newer draft reaches Gemini")
+        let ordinary = "PRIVATE_UNSENT_GEMINI_SINGLE"
+        // Same MainActor turn. The cancelled task cannot have started its request.
+        pane.input.string = ordinary
+        pane.send()
+        try check(pane.isBusy && pane.input.string.isEmpty, "ordinary Gemini question is waiting to send")
+        pane.stop()
+        try await wait("ordinary stop before dispatch") { !pane.isBusy }
+        try check(pane.input.string == ordinary && !pane.conversationMessages.contains(where: { $0["text"] == ordinary }) &&
+                  recorded().count == previous+4, "without a newer draft Stop restores the unsent question in the composer only")
+        let hidden = "PRIVATE_UNSENT_WORKSHEET_CLOSED", waiting = "PRIVATE_UNSENT_WORKSHEET_DRAFT"
+        pane.input.string = hidden
+        pane.send()
+        pane.input.string = waiting
+        pane.hide()
+        try await wait("closed Gemini pane settles") { !pane.visible && !pane.isBusy }
+        pane.open(book)
+        try await wait("reopened Gemini pane") { pane.visible && pane.workbookID == book.id && pane.sendButton.isEnabled }
+        try check(pane.input.string == waiting && pane.conversationMessages.contains {
+                      $0["text"] == WorksheetAIPane.unsentDraft + hidden && $0["localOnly"] == "true" && $0["pendingDelivery"] == nil
+                  } && recorded().count == previous+4, "closing and reopening the pane keeps both drafts locally without sending")
+        pane.input.string = ""
         let ai = v.scriptAI
         ai.open(report)
         try await wait("Gemini report pane") { ai.visible && !ai.isBusy && v.aiService.account != nil }
@@ -292,7 +336,54 @@ extension CopilotChecks {
         }
         let reportPrompt = try await sendFromPane("Explain the report QZ_REPORT_ONLY")
         try check(reportPrompt.contains("QZ_LATEST_RESULT") && !reportPrompt.contains("EDIT_PRIVATE_SENTINEL") &&
-                  !reportPrompt.contains("A new question after Stop"), "Report AI uses only its own approved material")
+                  !reportPrompt.contains(draft) && !reportPrompt.contains(pending) && !reportPrompt.contains(ordinary),
+                  "Report AI uses only its own approved material")
+        func documentStop(_ name:String) async throws {
+            // Let the service deliver a real partial response first. Stop leaves its
+            // worker due to restart on the next explicit question.
+            let before = recorded().count
+            try "partial".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+            ai.input.string = "Interrupt this \(name) answer"
+            ai.send()
+            try await wait("\(name) partial answer") {
+                guard ai.isBusy, recorded().count == before+1 else { return false }
+                let shown = try? await ai.transcript.web.evaluateJavaScript("Array.from(document.querySelectorAll('article.assistant')).at(-1)?.textContent")
+                return (shown as? String)?.contains("first") == true
+            }
+            ai.stopButton.performClick(nil)
+            try await wait("\(name) stream ended") {
+                !ai.isBusy && v.aiService.gemini?.isBusy == false && ai.notice.stringValue.hasPrefix("Reply stopped.")
+            }
+            try check(ai.conversation?.messages.last?["incomplete"] == "true" &&
+                      ai.conversation?.messages.last?["text"]?.contains("first") == true,
+                      "\(name) Stop after dispatch keeps the interrupted answer")
+            let starts = recorded("tokens").count
+            let old = "PRIVATE_UNSENT_\(name)", newer = "EXPLICIT_NEW_\(name)"
+            try "startup-idle".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+            ai.input.string = old
+            ai.send()
+            try await wait("\(name) worker before question dispatch") {
+                ai.isBusy && ai.input.string.isEmpty && recorded("tokens").count == starts+1
+            }
+            ai.input.string = newer
+            ai.stopButton.performClick(nil)
+            try await wait("\(name) Stop with a second draft") {
+                !ai.isBusy && v.aiService.gemini?.isBusy == false && ai.notice.stringValue.hasPrefix("Reply stopped.")
+            }
+            let rows = ai.conversation?.messages.filter { $0["text"] == WorksheetAIPane.unsentDraft + old } ?? []
+            try check(rows.count == 1 && rows.first?["localOnly"] == "true" &&
+                      rows.first?["context"] == nil && rows.first?["pendingDelivery"] == nil &&
+                      ai.input.string == newer && recorded().count == before+1,
+                      "\(name) Stop before dispatch keeps the old question locally and the new draft untouched")
+            try "".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+            ai.send()
+            try await wait("\(name) explicit newer question") { !ai.isBusy }
+            let payload = try lastPayload()
+            try check(recorded().count == before+2 && payload["currentQuestion"] as? String == newer &&
+                      !recorded().contains(where: { $0.contains(old) }),
+                      "\(name) only the newer question reaches Gemini after an explicit Send")
+        }
+        try await documentStop("Report")
         let script = v.makeRScript(script:"print('QZ_SCRIPT_ONLY')",saved:true)
         ai.open(script)
         ai.shareScript.state = .on
@@ -302,10 +393,25 @@ extension CopilotChecks {
         let scriptPrompt = try await sendFromPane("Talk me through this script")
         try check(scriptPrompt.contains("QZ_SCRIPT_ONLY") && !scriptPrompt.contains("QZ_REPORT_ONLY") &&
                   !scriptPrompt.contains("QZ_LATEST_RESULT"), "Script AI keeps the approved script separate from Report AI")
+        try await documentStop("Script")
         ai.shareScript.state = .off
         ai.sharingChanged()
         let plain = try await sendFromPane("What else should I learn?")
         try check(plain == "What else should I learn?", "with script sharing off the question alone is sent")
+        // Change documents as the request is preparing its context, before it can append its usual outgoing row.
+        let switching = "PRIVATE_UNSENT_SWITCH_SCRIPT", newer = "PRIVATE_UNSENT_SWITCH_NEWER", atSwitch = recorded().count
+        ai.input.string = switching
+        ai.send()
+        ai.input.string = newer
+        ai.open(report)
+        try await wait("Script AI cancellation on switching to Report") {
+            ai.conversations[script.id]?.messages.contains { $0["text"] == WorksheetAIPane.unsentDraft + switching && $0["localOnly"] == "true" } == true
+        }
+        try check(ai.input.string.isEmpty && ai.conversation?.messages.contains(where: { $0["text"]?.contains(switching) == true }) == false,
+                  "switching to Report keeps both unsent drafts in Script AI")
+        ai.open(script)
+        try check(ai.input.string == newer && recorded().count == atSwitch,
+                  "returning to Script restores the newer draft without submitting either question")
         v.openLearning()
         guard let learning = v.documents.first(where:{$0.kind == "learn"}) else { throw CopilotFailure.changed }
         try await wait("Gemini Learning") { learning.learningRendererReady }
@@ -344,6 +450,10 @@ extension CopilotChecks {
         }
         let lessonB = try await lesson("Discuss standard deviation QZ_LESSON_B")
         try check(lessonB == "Discuss standard deviation QZ_LESSON_B", "nothing of the earlier connection goes with the next question")
+        try await auditProviderSheet(v,connection:.gemini({ recorded() }),returningTo:learning)
+        try await auditGeminiLearning(v,recorded:{ recorded() },learning:learning)
+        try check(!recorded().contains(where: { $0.contains("PRIVATE_UNSENT_") }),
+                  "no unsent question or private draft accompanied a later question or a different Gemini recipient")
         managed = ["AIProvider":"MicrosoftCopilot","CopilotTenantId":mock.config.tenant,"CopilotClientId":mock.config.client]
         v.aiService.synchronise()
         try check(v.aiService.provider == .copilot && v.aiService.recipient == nil && mock.requests.isEmpty && opened.isEmpty && pages.opened.count == 2,

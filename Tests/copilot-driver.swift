@@ -168,7 +168,7 @@ extension CopilotRegistration {
         UserDefaults.standard.set(false,forKey:"DisableOnlineTutor")
         AIProviderPreference.defaultProvider = .chatGPT
         let v = Viewer()
-        let mode = ["--streaming-only","--gemini-only","--gemini-quit","--guide-workflow","--measure-economy"].first { CommandLine.arguments.contains($0) }
+        let mode = ["--streaming-only","--gemini-only","--gemini-quit","--guide-workflow","--measure-economy","--rules-only","--audit-unshared","--audit-worksheet","--audit-script","--audit-learning"].first { CommandLine.arguments.contains($0) }
         let scratch = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(mode.map { String($0.dropFirst(2)) } ?? "copilot-tests")
         v.learningStorageOverride = scratch.appendingPathComponent("Learning")
         v.chatGPTTutor = ChatGPTTutor(executable:scratch.appendingPathComponent("no-chatgpt"),
@@ -186,8 +186,15 @@ extension CopilotRegistration {
                         app.terminate(nil)
                         return
                     }
+                    if CommandLine.arguments.contains("--rules-only") {
+                        // The rules that drive no window, quick to repeat. With STATSDIRECT_TEST_HIDDEN=1 nothing appears.
+                        try worksheetEconomyRules()
+                        try await economyChecks(v)
+                        print("PASS: \(count) Copilot rule checks complete"); fflush(stdout)
+                        v.closeApproved = true; app.terminate(nil); return
+                    }
                     if CommandLine.arguments.contains("--request-only") { try await requestChecks(v, scratch: scratch); try await requestAccountChecks(v, scratch: scratch); print("PASS: \(count) request checks complete"); v.closeApproved = true; app.terminate(nil); return }
-                    if CommandLine.arguments.contains("--measure-economy") || CommandLine.arguments.contains("--guide-workflow") {
+                    if mode?.hasPrefix("--audit-") == true || CommandLine.arguments.contains("--measure-economy") || CommandLine.arguments.contains("--guide-workflow") {
                         try await integration(v, scratch:scratch)
                         fflush(stdout)
                         v.closeApproved = true; app.terminate(nil); return
@@ -570,7 +577,10 @@ extension CopilotRegistration {
                 && g.tutorData({columns:[0],firstRow:1,lastRow:5}).columns[0].values.join(',') === 'QZAGE,26,53,68,unselected_QZ'; })()
             """)
         try check(fixture as? Bool == true, "the local synthetic sheet has three selected numbers and both outside markers")
-        let measure = CommandLine.arguments.contains("--measure-economy")
+        if CommandLine.arguments.contains("--audit-unshared") { try await auditUnshared(pane,mock:mock); return }
+        if CommandLine.arguments.contains("--audit-script") { try await auditScriptHistory(v,mock:mock); return }
+        let measure = CommandLine.arguments.contains("--measure-economy") || CommandLine.arguments.contains("--audit-worksheet")
+            || CommandLine.arguments.contains("--audit-learning")
         if !measure {
             try await submit("Private turn")
             try check(mock.latestJSON["currentQuestion"] as? String == "Private turn" && noCellData(),"sharing off sends no worksheet details")
@@ -595,6 +605,8 @@ extension CopilotRegistration {
             pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled &&
                 pane.sharingButton.title == "Workbook shared" && worksheet.aiWorksheet?.label == "A2:A4"
         }
+        if CommandLine.arguments.contains("--audit-worksheet") { try await auditWorksheet(v,worksheet,pane,mock); return }
+        if CommandLine.arguments.contains("--audit-learning") { try await auditLearning(v,mock:mock,book:worksheet); return }
         if measure { try await measureWorksheetTraffic(pane, mock); return }
         let asked = mock.chats.count, question = "What is the mean age?"
         try await submit(question)
@@ -870,7 +882,8 @@ extension CopilotRegistration {
         try await wait("learning reply") {
             guard let question = mock.latestJSON["currentQuestion"] as? String,
                   let messages = learning.learningState?["conversation"] as? [[String:Any]] else { return false }
-            return learning.learningTask == nil && question.hasPrefix("[Lesson context: ") && question.hasSuffix("]\nExplain variation")
+            // The lesson's context gives its title, so the question goes without the page's label (Windows 5.4.13).
+            return learning.learningTask == nil && question == "Explain variation"
                 && messages.last?["text"] as? String == "Reply from Copilot \(mock.chats.count)"
         }
         try check(mock.snapshots.isEmpty && !mock.latest.contains("SYNTHETIC_SCRIPT_41") && !mock.latest.contains("QZVISIBLE_RESULT"),

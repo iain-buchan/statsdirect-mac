@@ -224,7 +224,7 @@ import Foundation
                                    reference:reference,notes:notes,worksheetScope:worksheetScope,context:context)
             // Check the complete request against the ordinary size limit even if a
             // verified continuation will let us leave out the previous messages.
-            request = try turn.body(continuing:false)
+            request = try turn.whole()
         } catch {
             continuation = nil
             throw error
@@ -260,17 +260,19 @@ import Foundation
             let initial = try verify()
             used = initial.grant
             let id: String, number: Int, payload: Data
-            if let turn, let prior, try turn.matches(prior, grant:initial.grant.revision) {
-                id = prior.id
-                number = prior.turn + 1
-                payload = try turn.body(continuing:true)
+            let plan = try turn?.plan(after:prior, grant:initial.grant.revision)
+            if let plan, let session = plan.session {
+                id = session.id
+                number = session.turn + 1
+                payload = plan.body
             } else {
                 let creation = try await self.http.send(CopilotRequest.workIQ(initial.access)) {}
                 let started = try CopilotRequest.result(creation, creating:true)
                 guard let fresh = started["id"] as? String else { throw CopilotFailure.invalidReply }
                 id = fresh
                 number = 1
-                payload = body
+                // At a history limit a conversation that may be continued starts with the latest complete pairs alone.
+                payload = plan?.body ?? body
             }
             try self.check(version)
             try await context.validate()
@@ -304,7 +306,7 @@ import Foundation
             if let other { _ = try CopilotRequest.result(other,creating:false); throw CopilotFailure.invalidReply }
             let answer = try reply.finish()
             if self.identity?.grant == current.grant {
-                self.continuation = turn?.completed(id:id,turn:number,grant:current.grant.revision,answer:answer)
+                self.continuation = plan.flatMap { turn?.completed($0,id:id,turn:number,grant:current.grant.revision,answer:answer) }
             }
             return answer
         }

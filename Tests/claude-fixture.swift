@@ -936,6 +936,8 @@ import WebKit
                   "focused Learning report excludes all unrelated scripts from the request and R replay")
         learning.learningSourceID = "__none__"
         try verifyLearningReplay(v,learning)
+        try await CopilotChecks.auditProviderSheet(v,connection:.claude(transport),returningTo:learning)
+        try await CopilotChecks.auditClaudeLearning(v,transport:transport,learning:learning)
         v.aiSharing.approve()
         transport.hook = { try store.store(nil) }
         do {

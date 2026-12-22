@@ -434,7 +434,9 @@ import WebKit
             chat.binding.keepHistoryLocal(through:chat.messages.count)
         }
         chat.sharedHistoryRevision = sharing ? viewer.aiSharing.historyRevision : nil
-        let messages=chat.binding.shareable(chat.messages)+[questionRow]
+        // Neither a question answered or kept on this computer nor one Microsoft Copilot did not answer goes with a later question.
+        let messages=chat.binding.shareable(chat.messages).filter { $0["localOnly"] != "true" && $0[WorksheetAIPane.unansweredAttempt] != "true" }+[questionRow]
+        let provider=viewer.aiService.provider, thisReply=replyID
         chat.binding.bind(recipient)
         partial="";answeringModel="";showNotice(sharing ? "Sending the approved context to " + viewer.aiService.provider.name + "…" : "Sending your question and conversation only…")
         var sent=false
@@ -443,6 +445,12 @@ import WebKit
             defer { if requestID==token { task=nil;requestID=nil;activeContext=nil;render();updateConnection() } }
             do {
                 var approved = usesSnapshots ? try await context.approvedSnapshot() : nil
+                // Microsoft Copilot's questions in one conversation continue one Work IQ conversation while nothing is
+                // shared with it (Windows 5.4.13, CopilotScope). The transport still checks every earlier turn.
+                if !sharing && viewer.aiService.provider == .copilot && approved?.records.isEmpty == true {
+                    approved?.conversationKey = UUID(uuidString: chat.generation)
+                    approved?.conversationRevision = String(viewer.aiSharing.historyRevision)
+                }
                 if let deliver = approved?.delivered {
                     approved?.delivered = {
                         deliver()
@@ -465,7 +473,11 @@ import WebKit
                     guard let self,self.requestID==token else { return };self.partial=text;self.render()
                 },toolHandler:{ name,args in try await context.call(name,args) },questionNotes:context.questionNotes,recipient:recipient,providerContext:approved,
                 modelReported:{[weak self] model in if let self,self.requestID==token { self.answeringModel=model } },
-                questionSent:{ sent=true })
+                questionSent:{ [weak self] in
+                    sent=true
+                    // A shared workbook whose cells could not go with the question is said as the question goes (Windows 5.4.13).
+                    if let self, self.requestID==token, self.conversation===chat, let omitted=context.snapshotNotice { self.warn(omitted) }
+                })
                 try context.check()
                 // The reply names the model that answered, as Learning's does; it stays with the reply and is not sent on.
                 var replyRow = ["id":replyID,"rData":context.rData,"role":"assistant","text":reply.text,"model":reply.model]
@@ -473,16 +485,24 @@ import WebKit
                 chat.messages.append(replyRow);partial=""
                 // The early line about the allowance, once for each window, takes the status line when it is due. Otherwise a
                 // shared workbook whose cells could not go with the question is said here, where the reply ends.
-                if let allowance = viewer.aiService.takeAllowanceWarning(for:recipient) { showNotice(allowance) }
-                else if let unsent = context.snapshotNotice { warn(unsent) }
+                let allowance = viewer.aiService.takeAllowanceWarning(for:recipient)
+                if let unsent = context.snapshotNotice { warn(allowance.map { unsent + " " + $0 } ?? unsent) }
+                else if let allowance { showNotice(allowance) }
                 else { showNotice(reportMode ? "Reply received. Ask a follow-up about the interpretation or method." : "Reply received. Review suggested code before running it in R.") }
             } catch {
-                let returned = !sent && takeBack(question,id:questionRow["id"],in:chat)
+                let accountChanged = error is AIRecipientChanged
+                let returned = !sent && takeBack(question,submitted:submitted,id:questionRow["id"],request:token,in:chat,accountChanged:accountChanged)
+                // A question Microsoft Copilot was sent and did not answer stays in the transcript and does not go before the same
+                // question sent again (Windows 5.4.13). Stop has already kept any part of the reply, under this reply's ID.
+                if sent, !accountChanged, provider == .copilot, partial.isEmpty, !chat.messages.contains(where:{ $0["id"]==thisReply }),
+                   let row=chat.messages.firstIndex(where:{ $0["id"]==questionRow["id"] }) {
+                    chat.messages[row][WorksheetAIPane.unansweredAttempt]="true"
+                }
                 if stoppedRequest==token {
                     // Stop has kept the part that came. As on Windows and in Worksheet AI Assist, the question waits in its box
                     // unless something else was typed since, and the status line says so, unless a newer question is on its way.
                     stoppedRequest=nil
-                    guard requestID==nil else { return }
+                    guard requestID==nil, conversation===chat else { return }
                     var back=returned
                     if !back, conversation===chat, input.string.isEmpty { input.string=question;chat.draft=question;back=true }
                     showNotice(back ? "Reply stopped. Your question is kept here." : "Reply stopped.")
@@ -590,15 +610,31 @@ import WebKit
     }
     /// A question that never left this Mac is not part of the conversation, so no later question takes it along. It waits in
     /// its box instead, whatever stopped it: Stop, sharing withdrawn, a connection that failed or another account.
+    /// The box can already hold the user's next draft, or a newer question can be on its way: a copy of this question then
+    /// stays in its own conversation, marked as never sent (Windows 5.4.13): before, it was lost. Text typed after the
+    /// question while the shared content was read still begins with it (audit D5), so nothing is lost and no copy is made.
     /// True when the question went back into the box on screen.
-    private func takeBack(_ question: String, id: String?, in chat: Conversation) -> Bool {
-        guard let row=chat.messages.firstIndex(where:{ $0["id"]==id }) else { return false }
-        chat.messages.remove(at:row)
-        guard conversation === chat else { if chat.draft.isEmpty { chat.draft=question };return false }
-        defer { render() }
-        guard input.string.isEmpty else { return false }
-        input.string=question;chat.draft=question
-        return true
+    private func takeBack(_ question: String, submitted: String, id: String?, request: UUID, in chat: Conversation, accountChanged: Bool) -> Bool {
+        guard let id else { return false }
+        let active = conversation === chat
+        let draft = active ? input.string : chat.draft
+        let row = chat.messages.firstIndex { $0["id"] == id }
+        defer { if active { render() } }
+        let another = !draft.isEmpty && draft != question && !draft.hasPrefix(submitted)
+        let newer = active && requestID != nil && requestID != request
+        if !accountChanged, another || newer {
+            // The box already holds this very question again: nothing is lost, and no copy is made.
+            if row == nil && draft == submitted { return false }
+            let local = WorksheetAIPane.unsentQuestion(question,id:id)
+            if let row { chat.messages[row] = local } else { chat.messages.append(local) }
+            return false
+        }
+        if let row { chat.messages.remove(at:row) }
+        // The box keeps what it holds: this question still, text that begins with it, or another account's next draft.
+        guard draft.isEmpty else { return false }
+        chat.draft=question
+        if active { input.string=question }
+        return active
     }
     @objc func stop() { stoppedRequest=requestID;endReply(keepingPartial:true) }
     private func endReply(keepingPartial: Bool) {

@@ -38,6 +38,9 @@ enum AIDataFailure: Error, LocalizedError {
     /// Host-only permission to continue this particular conversation. Leave nil for
     /// one-off grants, current-question mode and hosts without a scope change token.
     var conversationKey: UUID? = nil
+    /// The host's own mark of what `conversationKey` stands for, such as its sharing revision: a change starts another
+    /// conversation. No part of this value goes into a prompt.
+    var conversationRevision: String? = nil
 
     // These providers cannot request a tool. Only a question about the foreground
     // result can trigger the native permission card. The card still owns consent.
@@ -50,6 +53,11 @@ enum AIDataFailure: Error, LocalizedError {
     /// record among approvedSnapshots is Windows' selectedData.
     static let cellsGuidance = "Use only this turn's worksheet record in approvedSnapshots for cell values. It holds the block of cells the user selected. When its scope is \"worksheet\" the user selected no block and it holds the whole worksheet in view: its columns are everything on the worksheet, not a choice of columns to analyse together. Then work out from the question, the headings and any highlighted cells which columns the user means, say which you used, and ask only when you cannot tell. If cell values are needed but missing, ask the user to select the cells the question is about, at most 4,000 cells in up to 32 columns of one shared workbook."
 
+    /// A row's mark for a question Microsoft Copilot was sent and did not answer, and for what was kept of that turn. It
+    /// stays in the transcript and goes with no later question (Windows 5.4.13, Conversation.Unanswered). It is named
+    /// here because this file is also compiled without the panes (the Gemini client's own checks).
+    static let unansweredAttempt = "unansweredAttempt"
+
     static func recent(question: String, messages: [[String:String]]) -> [[String:String]] {
         // Native row dictionaries also hold private receipts, bindings and
         // local IDs. Select the allowed text and role only.
@@ -58,7 +66,7 @@ enum AIDataFailure: Error, LocalizedError {
         return Array(messages.dropLast().suffix(39).reversed().compactMap { row -> [String:String]? in
             guard let role = row["role"], ["assistant","user"].contains(role), let text = row["text"],
                   !text.isEmpty, row["local"] != "true", row["localOnly"] != "true", row["permissionAcknowledgment"] != "true",
-                  row["pendingDelivery"] != "true", remaining > 0 else { return nil }
+                  row["pendingDelivery"] != "true", row[unansweredAttempt] != "true", remaining > 0 else { return nil }
             let content = String(text.prefix(min(8000,remaining))); remaining -= content.count
             return ["role":role, "text":content]
         }.reversed())

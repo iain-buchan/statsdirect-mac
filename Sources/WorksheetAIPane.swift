@@ -653,6 +653,12 @@ final class WorksheetAIPlotLabel: NSTextField {
 
     static let guidanceQuestion = "Help me choose a statistical method."
     static let stoppedBeforeText = "[Reply stopped before any text.]"
+    /// A question that came back unsent while the box already held the user's next draft stays readable in its own
+    /// conversation, under Windows' words, and goes with no later question (Windows 5.4.13). The row is rebuilt without any
+    /// sharing label, pending delivery, R binding or permission from the attempted send.
+    static func unsentQuestion(_ question: String, id: String) -> [String: String] {
+        ["id": id, "role": "user", "text": unsentDraft + question, "localOnly": "true"]
+    }
     /// Windows' texts around the question about a report (ScriptAIPane.WorksheetAnalysis.cs:267-268).
     static let reportNotReadReply = "I have not read the report."
     static let continueQuestion = "Continue to analysis."
@@ -696,6 +702,10 @@ final class WorksheetAIPlotLabel: NSTextField {
     private let copilotDraftItem = NSMenuItem(title: "Prepare draft for Copilot", action: nil, keyEquivalent: "")
     private let copilotUsageItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     static let localContext = "On this computer · Nothing sent to Copilot"
+    /// The first line of a question that was stopped before it went, kept beside the draft typed since (Windows 5.4.13).
+    static let unsentDraft = "Unsent draft\n"
+    /// The mark of a question Microsoft Copilot did not answer (see ApprovedAIContext.unansweredAttempt).
+    static let unansweredAttempt = ApprovedAIContext.unansweredAttempt
     let sharingButton = WorksheetAIWrappingButton(title: "Workbook not shared", target: nil, action: nil)
     private let sharingPanel = NSStackView()
     private static let sharingWarningText = "Remove names, IDs and anything else that could identify someone before sharing."
@@ -2034,7 +2044,9 @@ final class WorksheetAIPlotLabel: NSTextField {
         }
         let questionID = resuming?.questionID ?? visibleID
         // Only the part of the conversation that went to this account travels with the question.
-        var history = chat.binding.shareable(chat.messages).filter { $0["permissionAcknowledgment"] != "true" && $0["localOnly"] != "true" }
+        var history = chat.binding.shareable(chat.messages).filter {
+            $0["permissionAcknowledgment"] != "true" && $0["localOnly"] != "true" && $0[Self.unansweredAttempt] != "true"
+        }
         let messages: [[String: String]]
         if let resuming {
             guard let index = history.firstIndex(where: {
@@ -2247,16 +2259,16 @@ final class WorksheetAIPlotLabel: NSTextField {
             do {
                 try context.check()
                 if localSummary {
-                    // The same consent-checked read an online question would carry, a selected block only. It is never
-                    // dispatched, and no receipt is written for it.
                     var block: [String:Any]?
                     if shared {
+                        // The selected block alone, read on this Mac with its cells' own kinds: with no block selected
+                        // nothing is read, and the worksheet is not looked through (Windows 5.4.13). Nothing is
+                        // dispatched, and no receipt is written.
                         try await context.prepareWorksheetRead(for: question)
-                        let approved = try await context.approvedSnapshot()
-                        try await approved.validate()
-                        block = approved.records.first { $0["datasetId"] != nil && $0["scope"] == nil }
+                        block = try await context.localSelection()
                     }
-                    try answerLocally(WorksheetEconomy.summary(question, block, includesText: context.selectionIncludesText))
+                    let text = (block?["columns"] as? [[String:Any]])?.contains { $0["rText"] as? Bool == true } ?? false
+                    try answerLocally(WorksheetEconomy.summary(question, block, includesText: text))
                     return
                 }
                 if localExplanation, reportInFront == nil {
@@ -2328,7 +2340,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                     reference = "Only the latest displayed analysis result was approved for this question. No workbook data or earlier chat is available."
                 } else {
                     reference = answersReference
-                        + (await selectionReference(workbook, shared: shared, questionOnly: currentQuestionOnly, notTwoColumns: notTwoColumns))
+                        + (await selectionReference(workbook, shared: shared && context.snapshotNotice == nil, questionOnly: currentQuestionOnly, notTwoColumns: notTwoColumns))
                         + methodReference(helpTopic:helpTopic)
                 }
                 try context.check()
@@ -2341,7 +2353,14 @@ final class WorksheetAIPlotLabel: NSTextField {
                     questionNotes: questionNotes, recipient: recipient, providerContext: approved,
                     modelReported: { [weak self] model in
                         if let self, self.acceptsRequest(token) { self.answeringModel = model }
-                    }, questionSent: { sent = true })
+                    }, questionSent: { [weak self] in
+                        sent = true
+                        // A shared workbook whose cells could not go with the question is said as the question goes
+                        // (Windows 5.4.13), and again where the reply ends.
+                        if let self, self.requestID == token, self.workbookID == workbook.id, let omitted = context.snapshotNotice {
+                            self.warn(omitted)
+                        }
+                    })
                 try context.check()
                 if usesSnapshots, shared, let reportInFront { chat.reportForNotes = reportInFront.id }
                 // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
@@ -2381,8 +2400,9 @@ final class WorksheetAIPlotLabel: NSTextField {
                 }
                 // The early line about the allowance, once for each window, shows under the conversation when it is due.
                 // A shared workbook whose cells could not go with the question is said here, where the reply ends.
-                if let allowance = viewer.aiService.takeAllowanceWarning(for: recipient) { showNotice(allowance) }
-                else if let unsent = context.snapshotNotice { warn(unsent) }
+                let allowance = viewer.aiService.takeAllowanceWarning(for: recipient)
+                if let unsent = context.snapshotNotice { warn(allowance.map { unsent + " " + $0 } ?? unsent) }
+                else if let allowance { showNotice(allowance) }
                 else { showNotice("") }
             } catch {
                 // The receipt survives a reply that stops or fails once cells have been read, as on Windows. Its fields
@@ -2390,9 +2410,24 @@ final class WorksheetAIPlotLabel: NSTextField {
                 let stopped = Task.isCancelled || error is CancellationError
                 // A question that never left this Mac is not part of the conversation, so no later question takes it along,
                 // whatever stopped it. A question about a report stays on this Mac until its own Yes, as on Windows.
-                if !sent, resuming == nil || error is AIRecipientChanged {
-                    chat.messages.removeAll { $0["id"] == visibleID }
-                    if workbookID != workbook.id, chat.draft.isEmpty { chat.draft = question }
+                let accountChanged = error is AIRecipientChanged
+                if !sent, resuming == nil || accountChanged {
+                    // The box can already hold the user's next draft. A copy of this question then stays in its own
+                    // conversation, marked as never sent (Windows 5.4.13): before, it was lost.
+                    let draft = conversation === chat ? input.string : chat.draft
+                    if !accountChanged, typed, resuming == nil, !draft.isEmpty, draft != question,
+                       let index = chat.messages.firstIndex(where: { $0["id"] == visibleID }) {
+                        chat.messages[index] = Self.unsentQuestion(question, id: visibleID)
+                    } else {
+                        chat.messages.removeAll { $0["id"] == visibleID }
+                    }
+                    if conversation !== chat, chat.draft.isEmpty { chat.draft = question }
+                }
+                // A question Microsoft Copilot was sent and did not answer stays in the transcript, with any receipt of what was
+                // read for it. Neither goes before the same question sent again (Windows 5.4.13).
+                let unanswered = sent && !accountChanged && provider == .copilot && partial.isEmpty
+                if unanswered, let index = chat.messages.firstIndex(where: { $0["id"] == questionID }) {
+                    chat.messages[index][Self.unansweredAttempt] = "true"
                 }
                 if stopped, let report = staged.reportToAsk {
                     // StatsDirect stopped the turn itself, to ask whether the report may be read.
@@ -2418,8 +2453,10 @@ final class WorksheetAIPlotLabel: NSTextField {
                     chat.messages.append(["id": replyID, "role": "assistant", "text": geminiReason, "incomplete": "true",
                                           "permissionAcknowledgment": "true"])
                 } else if !context.reads.isEmpty {
-                    chat.messages.append(["id": replyID, "role": "assistant", "text": stopped ? Self.stoppedBeforeText : Self.noReply,
-                                          "incomplete": "true", "reads": reads])
+                    var row = ["id": replyID, "role": "assistant", "text": stopped ? Self.stoppedBeforeText : Self.noReply,
+                               "incomplete": "true", "reads": reads]
+                    if unanswered { row[Self.unansweredAttempt] = "true" }
+                    chat.messages.append(row)
                 }
                 if stopped {
                     // An example workbook that changed during the reply stopped it (reviewExampleSharing). The notice that
@@ -2432,7 +2469,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                     } else if !explainsSharing { showNotice("Reply stopped.") }
                 } else {
                     // The allowance and busy sentences say that the question is back only when it has been put back.
-                    let back = input.string.isEmpty
+                    let back = conversation === chat && input.string.isEmpty
                     if back { input.string = question; chat.draft = question }
                     // A question that never left says so where it cannot be missed.
                     showNotice(AIConnectionText.failure(error, questionBack: back), warning: !sent)

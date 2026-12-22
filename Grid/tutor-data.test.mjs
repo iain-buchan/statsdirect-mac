@@ -216,8 +216,9 @@ test('With no block selected the whole worksheet in view goes to Claude, Copilot
   const columns=copilotSelection(w,0,{columns:[1,0]});
   assert.deepEqual(columns,{columns:[0,1],firstRow:1,lastRow:10,sheetIndex:0});
   assert.deepEqual(worksheetAIData(w,0,{columns:[1,0]},columns,{selectedOnly:true}).columns.map(c=>c.values),[a,b].map(v=>v.map(String)));
-  // Whole rows are their used columns.
+  // Whole rows are their used columns: Other holds nothing in rows 3 and 4 and still goes with them.
   assert.deepEqual(copilotSelection(w,0,{rows:[2,1,3]}),{columns:[0,1,2],firstRow:2,lastRow:4,sheetIndex:0});
+  assert.deepEqual(copilotSelection(w,0,{rows:[2,3]}),{columns:[0,1,2],firstRow:3,lastRow:4,sheetIndex:0});
   const range={x:0,y:1,width:2,height:5};
   assert.deepEqual(copilotSelection(w,1,{range}),{blocked:'rectangle'});
   const options=copilotSelection(w,0,{range});
@@ -238,7 +239,7 @@ test('A worksheet that cannot be sent whole sends no cells and says why',()=>{
   sheet.hiddenSpans=[{columns:false,first:0,last:0}];
   assert.deepEqual(copilotSelection(w,0,{}),{empty:true,notice:'hidden'});
   sheet.hiddenSpans=[];
-  // More than 4,000 cells, more than 32 columns, or a used range of more than 40,000 cells.
+  // More than 4,000 cells or more than 32 columns that hold anything.
   const tall=book(),t=tall.sheets[0].store;
   t.apply([[0,2500,'1']]);
   assert.deepEqual(copilotSelection(tall,0,{}),{empty:true,notice:'large'});
@@ -255,4 +256,57 @@ test('Copilot refuses hidden columns, filtered rows and hidden headers before an
   assert.equal(take(0,1,2,1).lastRow,2);
   sheet.hiddenSpans.push({columns:false,first:0,last:0});
   assert.deepEqual(take(0,4,2,2),{blocked:'hidden'});
+});
+
+test('Whole columns and rows that cells elsewhere would refuse are bounded by what they hold (Windows 5.4.13)',()=>{
+  const sheetOf=(columns,cells)=>{const w=new WorkbookStore();w.load({name:'far.xlsx',sheets:[{name:'S',rows:5000,columns,headerRow:true,cells}]});return w;};
+  const cell=(col,row,text,kind='number')=>({col,row,text,kind});
+  const small=[cell(0,0,'Before','text'),cell(1,0,'After','text'),cell(0,1,'1'),cell(1,1,'2'),cell(0,2,'3'),cell(1,2,'4')];
+  // A:B with a value in C2001: the two columns end at row 3. Before, the block ran to row 2001 and was refused as too large.
+  let w=sheetOf(40,[...small,cell(2,2000,'9')]);
+  assert.deepEqual(copilotSelection(w,0,{columns:[0,1]}),{columns:[0,1],firstRow:1,lastRow:3,sheetIndex:0});
+  assert.deepEqual(copilotSelection(w,0,{range:{x:0,y:0,width:2,height:3}}),{columns:[0,1],firstRow:1,lastRow:3,sheetIndex:0});
+  // The block that can be sent as it is stays as it was: with the value in C1500, A:B still runs to row 1500.
+  w=sheetOf(40,[...small,cell(2,1499,'9')]);
+  assert.deepEqual(copilotSelection(w,0,{columns:[0,1]}),{columns:[0,1],firstRow:1,lastRow:1500,sheetIndex:0});
+  // Row 2 with a value in AG11: the row is its columns A and B. Before, it spanned 33 columns and was refused.
+  w=sheetOf(40,[...small,cell(32,10,'9')]);
+  assert.deepEqual(copilotSelection(w,0,{rows:[1]}),{columns:[0,1],firstRow:2,lastRow:2,sheetIndex:0});
+  // Rows bounded by what they hold start at their first held column: D6 and F7 on a worksheet used out to AN.
+  w=sheetOf(40,[...small,cell(3,5,'7'),cell(5,6,'8'),cell(39,20,'9')]);
+  assert.deepEqual(copilotSelection(w,0,{rows:[5,6]}),{columns:[3,4,5],firstRow:6,lastRow:7,sheetIndex:0});
+  // Rows that can be sent with the worksheet's used columns keep them, as before.
+  w=sheetOf(40,[...small,cell(3,5,'7'),cell(5,6,'8')]);
+  assert.deepEqual(copilotSelection(w,0,{rows:[5,6]}),{columns:[0,1,2,3,4,5],firstRow:6,lastRow:7,sheetIndex:0});
+  // A cell far away inside the selection still counts, and the limits refuse the block.
+  w=sheetOf(40,[...small,cell(32,1,'9')]);
+  assert.deepEqual(copilotSelection(w,0,{rows:[1]}),{blocked:'rectangle'});
+  w=sheetOf(40,[...small,cell(1,4500,'9')]);
+  assert.deepEqual(copilotSelection(w,0,{columns:[0,1]}),{blocked:'cells'});
+  // Rows that hold nothing, on a worksheet too wide to send, are still refused.
+  w=sheetOf(40,[...small,cell(32,10,'9')]);
+  assert.deepEqual(copilotSelection(w,0,{rows:[20,21]}),{blocked:'rectangle'});
+  // A hidden row inside the bounded columns is refused, never left out; hidden rows below what they hold are not in the block.
+  w=sheetOf(40,[...small,cell(2,2000,'9')]);
+  w.sheets[0].hiddenSpans=[{columns:false,first:2,last:2}];
+  assert.deepEqual(copilotSelection(w,0,{columns:[0,1]}),{blocked:'hidden'});
+  w.sheets[0].hiddenSpans=[{columns:false,first:10,last:12}];
+  assert.equal(copilotSelection(w,0,{columns:[0,1]}).lastRow,3);
+  // A formula with no saved result at the end of a bounded column is inside the block (reliability audit A3).
+  w=sheetOf(40,[...small,{col:0,row:3,text:'',kind:'blank',formula:'A2+A3'},cell(2,2000,'9')]);
+  assert.equal(copilotSelection(w,0,{columns:[0,1]}).lastRow,4);
+});
+test('The whole worksheet counts the columns that hold anything, however far apart (Windows 5.4.13)',()=>{
+  const w=new WorkbookStore();
+  w.load({name:'apart.xlsx',sheets:[{name:'S',rows:100,columns:16384,headerRow:false,cells:[
+    ...[0,1,2].map(row=>({col:0,row,text:String(row+1),kind:'number'})),{col:16383,row:2,text:'9',kind:'number'}]}]});
+  // A1:A3 and XFD3: two columns of three rows. Before, the rectangle around them (49,152 positions) sent no cells.
+  const whole=copilotSelection(w,0,{});
+  assert.deepEqual(whole,{columns:[0,16383],firstRow:1,lastRow:3,sheetIndex:0,whole:true});
+  const read=worksheetAIData(w,0,{},whole,{selectedOnly:true});
+  assert.deepEqual(read.columns.map(c=>c.values),[['1','2','3'],[null,null,'9']]);
+  // Thirty-three columns that hold something are still too many.
+  const many=new WorkbookStore();
+  many.load({name:'many.xlsx',sheets:[{name:'S',rows:100,columns:40,headerRow:false,cells:Array.from({length:33},(_,col)=>({col,row:0,text:'1',kind:'number'}))}]});
+  assert.deepEqual(copilotSelection(many,0,{}),{empty:true,notice:'large'});
 });

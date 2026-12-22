@@ -386,9 +386,19 @@ enum ConversationRScript {
         return result + "\""
     }
     /// Removes what a worksheet read carries for the local R binding only (each column's rText) before it goes to an AI provider.
-    static func removeLocalFields(_ data: inout [String:Any]) {
+    /// A column whose numbers all have a percentage format goes to a provider that is sent the cells with the question
+    /// as "unit":"percent","valuesAreFractions":true, so that 0.25 is read as 25% (Windows 5.4.13, WorksheetValueFormat.Project).
+    /// ChatGPT, which reads cells itself, has no unit, as on Windows.
+    static func removeLocalFields(_ data: inout [String:Any], units: Bool = false) {
         guard let columns = data["columns"] as? [[String:Any]] else { return }
-        data["columns"] = columns.map { column in var column = column; column.removeValue(forKey: "rText"); return column }
+        data["columns"] = columns.map { column in
+            var column = column
+            column.removeValue(forKey: "rText")
+            column.removeValue(forKey: "valuesAreFractions")
+            if units, column["unit"] as? String == "percent" { column["valuesAreFractions"] = true }
+            else { column.removeValue(forKey: "unit") }
+            return column
+        }
     }
     static func literal(_ value: Any) throws -> String {
         if value is NSNull { return "NA" }

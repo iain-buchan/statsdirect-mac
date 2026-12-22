@@ -97,6 +97,9 @@ public static partial class WorkbookIO {
     // value; every other kind carries text. An extras entry is a JSON object: the loader writes
     // {"savedEmpty":true} for a formula whose saved result is empty text (the grid's col.extra).
     static readonly string[] KindNames = { "blank", "number", "text", "datetime", "timespan", "boolean", "error" };
+    // A percentage remains a number everywhere. The local worksheet summary needs the
+    // original display unit, without changing the value, saved style or analysis input.
+    const string PercentExtra = "{\"percent\":true}";
     const string SavedEmptyExtra = "{\"savedEmpty\":true}";
     public sealed class ColumnData {
         public int Col;
@@ -836,33 +839,39 @@ public static partial class WorkbookIO {
     // second for a negative one and the third for zero, where they exist (zero takes the first when there is no third, and a
     // negative the first when there is no second).
     public sealed class NumberFormat {
-        readonly List<(byte kind, Func<double, bool> condition)> sections;
-        internal NumberFormat(List<(byte kind, Func<double, bool> condition)> sections) { this.sections = sections; }
-        public byte KindFor(double value) {
+        readonly List<(byte kind, Func<double, bool> condition, bool percent)> sections;
+        internal NumberFormat(List<(byte kind, Func<double, bool> condition, bool percent)> sections) { this.sections = sections; }
+        public byte KindFor(double value) => KindFor(value, out _);
+        public byte KindFor(double value, out bool percent) {
+            percent = false;
             if (sections.Count == 0) return FormatNumber;
             if (sections[0].condition != null || sections.Count > 1 && sections[1].condition != null) {
-                var (first, firstCondition) = sections[0];
-                if (firstCondition != null ? firstCondition(value) : value > 0) return first;
+                var (first, firstCondition, firstPercent) = sections[0];
+                if (firstCondition != null ? firstCondition(value) : value > 0) { percent = firstPercent; return first; }
                 if (sections.Count == 1) return FormatNumber;
-                var (second, secondCondition) = sections[1];
-                if (sections.Count == 2 || (secondCondition != null ? secondCondition(value) : value < 0)) return second;
+                var (second, secondCondition, secondPercent) = sections[1];
+                if (sections.Count == 2 || (secondCondition != null ? secondCondition(value) : value < 0)) { percent = secondPercent; return second; }
+                percent = sections[2].percent;
                 return sections[2].kind;
             }
             int index = value < 0 ? 1 : value == 0 ? 2 : 0;
-            return (index < sections.Count && index < 3 ? sections[index] : sections[0]).kind;
+            var section = index < sections.Count && index < 3 ? sections[index] : sections[0];
+            percent = section.percent;
+            return section.kind;
         }
         // Whether any section is a date, time or duration format.
         public bool DateLike => sections.Any(s => s.kind != FormatNumber);
     }
     static readonly Regex Condition = new(@"^\s*(<=|>=|<>|<|>|=)\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     public static NumberFormat ParseFormat(int id, string code) {
-        if (code == null) return new NumberFormat(new() { (BuiltInKind(id), null) });
-        var sections = new List<(byte kind, Func<double, bool> condition)>();
+        if (code == null) return new NumberFormat(new() { (BuiltInKind(id), null, id is 9 or 10) });
+        var sections = new List<(byte kind, Func<double, bool> condition, bool percent)>();
         int start = 0;
         Func<double, bool> condition = null;
         for (int i = 0; i <= code.Length; i++) {
             if (i == code.Length || code[i] == ';') {
-                sections.Add((SectionKind(code.Substring(start, i - start)), condition));
+                var kind = SectionKind(code.Substring(start, i - start), out var percent);
+                sections.Add((kind, condition, kind == FormatNumber && percent));
                 start = i + 1; condition = null; continue;
             }
             char ch = code[i];
@@ -896,7 +905,8 @@ public static partial class WorkbookIO {
     // The class of one section: y, d, h, s; m for m or mm, M for mmm and longer (always the month), a for AM/PM or A/P; m or mm
     // is the minute after an h or before an s, otherwise the month. Quoted text, \x escapes, _x and *x padding and [...]
     // blocks (colours, conditions, locales) are not tokens, except [h], [m] and [s] repeated, which make an elapsed time.
-    static byte SectionKind(string code) {
+    static byte SectionKind(string code, out bool percent) {
+        percent = false;
         var tokens = new List<char>();
         for (int i = 0; i < code.Length; i++) {
             char ch = code[i];
@@ -909,6 +919,7 @@ public static partial class WorkbookIO {
                 if (inner.Length > 0 && inner[0] is 'h' or 'm' or 's' && inner.All(c => c == inner[0])) return FormatElapsed;
                 i = end; continue;
             }
+            if (ch == '%') { percent = true; continue; }
             if (string.Compare(code, i, "AM/PM", 0, 5, StringComparison.OrdinalIgnoreCase) == 0) { tokens.Add('a'); i += 4; continue; }
             if (string.Compare(code, i, "A/P", 0, 3, StringComparison.OrdinalIgnoreCase) == 0) { tokens.Add('a'); i += 2; continue; }
             char l = char.ToLowerInvariant(ch);
@@ -1012,7 +1023,9 @@ public static partial class WorkbookIO {
                 if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out num) || !double.IsFinite(num)) { kind = 2; cellText = value; num = double.NaN; }
                 else {
                     // Only the section of the number format that applies to this value counts (RULES 3.9, amendment 1).
-                    byte format = style != null && int.TryParse(style, NumberStyles.None, CultureInfo.InvariantCulture, out var sx) && sx < package.StyleFormats.Count ? package.StyleFormats[sx].KindFor(num) : FormatNumber;
+                    bool percent = false;
+                    byte format = style != null && int.TryParse(style, NumberStyles.None, CultureInfo.InvariantCulture, out var sx) && sx < package.StyleFormats.Count ? package.StyleFormats[sx].KindFor(num, out percent) : FormatNumber;
+                    if (percent) extra = PercentExtra;
                     kind = 1; cellText = "";
                     // A number with date/time formatting can exceed that format's
                     // representable range. Keep the numeric value readable instead

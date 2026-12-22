@@ -5,6 +5,7 @@ import WebKit
 extension CopilotChecks {
     static func worksheetEconomyRules() throws {
         for q in ["What is a p-value?", "What is statistical power?", "What is a mean?", "What is the median?",
+                  "What is the arithmetic mean?", "What does arithmetic mean mean?", "What is the standard error of the mean?",
                   "What is a standard deviation?", "What is a confidence interval?", "define IQR", "Please explain correlation.",
                   "What is the difference between the mean and median?", "What does standard error mean?", "what's   a P value?!"] {
             try check(WorksheetEconomy.definition(q)?.isEmpty == false, "local meaning for " + q)
@@ -13,6 +14,13 @@ extension CopilotChecks {
         try check(WorksheetEconomy.definition("What is a P value?")?.hasPrefix("The P value is the probability, under the null hypothesis") == true
                   && WorksheetEconomy.definition("What is the mean?") == "Add the observations and divide by their number. An extreme value can shift the mean substantially.",
                   "the meanings are Windows' sentences")
+        // Windows 5.4.13: a term that ends in "mean" keeps its last word.
+        try check(WorksheetEconomy.definition("What is the arithmetic mean?") == WorksheetEconomy.definition("What is the mean?")
+                  && WorksheetEconomy.definition("What is the standard error of the mean?") == WorksheetEconomy.definition("What is a standard error?")
+                  && WorksheetEconomy.definition("What does the standard error of the mean mean?") == WorksheetEconomy.definition("What is a standard error?")
+                  && WorksheetEconomy.definition("define arithmetic mean")?.hasPrefix("Add the observations") == true
+                  && WorksheetEconomy.definition("What does arithmetic mean?") == nil,
+                  "the arithmetic mean and the standard error of the mean are answered on this computer")
         for q in ["What does power mean?", "How does power depend on the prevalence?", "What does a difference of 2 mean?",
                   "What is the mean age?", "Explain why this p-value changed", "What is a variance?",
                   "What is a confidence interval? " + String(repeating: "x", count: 160)] {

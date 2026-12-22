@@ -85,7 +85,7 @@ public static partial class WorkbookIO {
                         if (value == null && error == null) continue;
                         if (row < 0 || row >= MaxRows || col >= MaxCols)
                             throw new Exception("The workbook contains data outside Excel's worksheet dimensions.");
-                        byte kind; double num = double.NaN; string text = "";
+                        byte kind; double num = double.NaN; string text = ""; bool percent = false;
                         if (error != null) { kind = 6; text = ErrorText(error.Value); }
                         else switch (value) {
                             case double or int or DateTime or TimeSpan:
@@ -95,14 +95,14 @@ public static partial class WorkbookIO {
                                 if (value is DateTime or TimeSpan) exact = (own ??= LegacyNumbers.Read(path, password)).Find(sheets.Count, reader.Name, row, col);
                                 double serial = exact ?? ReaderSerial(value, date1904);
                                 // Only the section of the format that applies to the value counts (RULES 3.9, amendment 1).
-                                ClassifyNumber(serial, double.IsFinite(serial) ? numberFormat.KindFor(serial) : FormatNumber, date1904, out kind, out num, out text);
+                                ClassifyNumber(serial, double.IsFinite(serial) ? numberFormat.KindFor(serial, out percent) : FormatNumber, date1904, out kind, out num, out text);
                                 break;
                             case bool b: kind = 5; text = b ? "TRUE" : "FALSE"; break;
                             case string s: kind = 2; text = s; break;
                             default: throw new Exception("The workbook contains an unrecognised cell value.");
                         }
                         if (kind == 2 && text.Length == 0) continue;
-                        data.Column(col).Add(row, kind, num, text, "");
+                        data.Column(col).Add(row, kind, num, text, "", percent ? PercentExtra : "");
                         count++; rows = Math.Max(rows, row + 1); cols = Math.Max(cols, col + 1);
                     }
                 }

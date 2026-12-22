@@ -57,14 +57,16 @@ enum WorksheetEconomy {
     private static let guide = regex(#"\A(?:please )?help me choose (?:a )?(?:statistical )?(?:method|test)[.?!]*\z"#)
     static func asksForGuide(_ question: String) -> Bool { question.count <= 100 && match(guide, question) != nil }
 
-    private static let defined = regex(#"\A(?:please )?(?:what is|what's|define|explain|what does) (?:(?:a|an|the) )?(.+?)(?: mean)?\z"#)
+    // Only "what does … mean" ends in a verb. "Arithmetic mean" and "standard error of the mean" keep their last word
+    // (Windows 5.4.13, ScriptAIPane.Copilot.cs): the term is the first group, or the second after "what does".
+    private static let defined = regex(#"\A(?:please )?(?:(?:what is|what's|define|explain) (?:(?:a|an|the) )?(.+)|what does (?:(?:a|an|the) )?(.+) mean)\z"#)
     /// The meaning of one of twelve terms, for a question that asks for nothing else.
     static func definition(_ question: String) -> String? {
         guard question.count <= 160 else { return nil }
         var q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         while let last = q.last, "?!.".contains(last) { q.removeLast() }
         q = collapsed(q.lowercased())
-        guard let found = match(defined, q), let term = Range(found.range(at: 1), in: q) else { return nil }
+        guard let found = match(defined, q), let term = Range(found.range(at: 1), in: q) ?? Range(found.range(at: 2), in: q) else { return nil }
         switch String(q[term]) {
         case "mean", "arithmetic mean":
             return "Add the observations and divide by their number. An extreme value can shift the mean substantially."
@@ -107,7 +109,7 @@ enum WorksheetEconomy {
 
     static let summaryUnavailable = "I need one available selection of numeric cells. You can also use the worksheet’s summary statistics directly."
     static let summaryInvalid = "I could not summarise this selection. Check for text, errors or stale formulas and select only numeric data."
-    /// The summary of the selected block, from the same consent-checked read an online question would carry: no other
+    /// The summary of the selected block uses a consent-checked, local typed read. No unselected
     /// cell is looked up. `includesText` is the read's own mark of a cell that is not a number (the Mac sends numbers as
     /// their text). With First row has column names ticked the read leaves row 1 out and says so.
     static func summary(_ question: String, _ data: [String: Any]?, includesText: Bool) -> String {
@@ -124,6 +126,10 @@ enum WorksheetEconomy {
         for column in columns {
             guard column["index"] as? Int == start + lines.count, let cells = column["values"] as? [Any], cells.count == rows
             else { return summaryInvalid }
+            let kind = column["localKind"] as? String ?? "number"
+            guard ["number","datetime","percent"].contains(kind), column["rText"] as? Bool != true else { return summaryInvalid }
+            let dates = kind == "datetime" ? CalendarValues() : nil
+            if dates != nil && stat == "sum" { return "A sum of calendar dates is not meaningful. Ask for a mean or median instead." }
             var numbers = [Double](), total = 0.0, correction = 0.0
             numbers.reserveCapacity(rows)
             for cell in cells {
@@ -131,7 +137,10 @@ enum WorksheetEconomy {
                 guard let text = cell as? String else { return summaryInvalid }
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { blanks = true; continue }
                 // StatsDirect's own missing value is not a measurement.
-                guard let x = Double(text), x.isFinite, x != -Double.greatestFiniteMagnitude else { return summaryInvalid }
+                guard let raw = dates == nil ? Double(text) : dates?.seconds(text), raw.isFinite,
+                      raw != -Double.greatestFiniteMagnitude else { return summaryInvalid }
+                let x = kind == "percent" ? raw * 100 : raw
+                guard x.isFinite else { return summaryInvalid }
                 // The engine's compensated sum (AccurateSum).
                 let next = total + x
                 correction += abs(total) >= abs(x) ? (total - next) + x : (x - next) + total
@@ -139,7 +148,7 @@ enum WorksheetEconomy {
                 numbers.append(x)
             }
             if numbers.isEmpty { return "At least one selected column has no numeric values. Select columns with numeric data." }
-            guard let result = describe(stat, numbers, total + correction) else {
+            guard let result = describe(stat, numbers, total + correction, dates, kind == "percent") else {
                 return "These numbers exceed the range of this calculation. Check their scale before trying again."
             }
             lines.append("Column " + WorksheetAIRead.columnName(start + lines.count) + " — " + result + ".")
@@ -151,7 +160,44 @@ enum WorksheetEconomy {
 
     /// Fifteen significant figures in the user's number format, as Windows writes them ("G15").
     private static func show(_ value: Double) -> String { String(format: "%.15G", locale: Locale.current, value) }
-    private static func describe(_ stat: String, _ numbers: [Double], _ sum: Double) -> String? {
+    // Excel dates are civil times. Use a fixed calendar clock so daylight-saving transitions do not shift the mean.
+    // Match only the engine's typed date representation, never parse ordinary text as a calendar value.
+    private final class CalendarValues {
+        private let clock = DateFormatter()
+        init() {
+            clock.locale = Locale(identifier:"en_US_POSIX")
+            clock.calendar = Calendar(identifier:.gregorian)
+            clock.timeZone = TimeZone(secondsFromGMT:0)
+            clock.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            clock.isLenient = false
+        }
+        func seconds(_ value: String) -> Double? {
+            let parts = value.split(separator:".", omittingEmptySubsequences:false)
+            guard parts.count == 1 || parts.count == 2 else { return nil }
+            let full = String(parts[0]) + (parts[0].count == 10 ? " 00:00:00" : "")
+            guard full.count == 19, let date = clock.date(from:full), clock.string(from:date) == full else { return nil }
+            var time = date.timeIntervalSinceReferenceDate
+            if parts.count == 2 {
+                guard (1...7).contains(parts[1].count), parts[1].allSatisfy(\.isNumber),
+                      let fraction = Double("0." + parts[1]) else { return nil }
+                time += fraction
+            }
+            return time
+        }
+        func display(_ seconds: Double) -> String {
+            let milliseconds = (seconds * 1000).rounded()
+            let whole = floor(milliseconds / 1000)
+            let full = clock.string(from:Date(timeIntervalSinceReferenceDate:whole))
+            let fraction = Int(milliseconds - whole * 1000)
+            if fraction != 0 { return full + String(format:".%03d", fraction) }
+            return full.hasSuffix(" 00:00:00") ? String(full.prefix(10)) : full
+        }
+    }
+
+    private static func describe(_ stat: String, _ numbers: [Double], _ sum: Double, _ dates: CalendarValues?, _ percent: Bool) -> String? {
+        func show(_ x: Double) -> String {
+            dates?.display(x) ?? (WorksheetEconomy.show(x) + (percent ? "%" : ""))
+        }
         let n = numbers.count
         if stat == "count" { return "count = \(n)" }
         let values = numbers.sorted()
@@ -167,7 +213,7 @@ enum WorksheetEconomy {
         if stat == "sum" { return "sum = " + show(sum) }
         let mean = sum / Double(n)
         if stat == "mean" || stat == "average" { return "mean = " + show(mean) }
-        return "count = \(n), mean = \(show(mean)), median = \(show(median)), minimum = \(show(values[0])), maximum = \(show(values[n - 1])), sum = \(show(sum))"
+        return "count = \(n), mean = \(show(mean)), median = \(show(median)), minimum = \(show(values[0])), maximum = \(show(values[n - 1]))" + (dates == nil ? ", sum = \(show(sum))" : "")
     }
 
     // The paired t test's result as displayed in the editor. No heading, label, chart or other free text of an editable

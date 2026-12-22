@@ -2,7 +2,7 @@ import {identifierHeading,identifierWarning} from './tutor-privacy.mjs';
 import {columnName} from './store.mjs';
 import {cellKind} from './workbook.mjs';
 import {worksheetSelection} from './operation-data.mjs';
-import {populatedBounds} from './worksheet-r.mjs';
+import {hasData,populatedBounds} from './worksheet-r.mjs';
 
 // A formula result that may be out of date or was never saved reads as empty text, so the used range alone can end above such
 // a cell or leave out its column. The extent reaches it, so that a whole column and the overview's last data row include the
@@ -41,16 +41,32 @@ export function copilotSelection(workbook, index, selection = {}, highlighted = 
   if (!sheet || sheet.hidden) return selection.multipleAreas || (!cols.length && !rows.length && !multiCell(selection.range))
     ? {empty:true} : {blocked:'rectangle'};
   const adjacent = list => list.every((v,i) => v === list[0]+i);
-  // Whole columns run to the last used row and whole rows are their used columns, as on Windows.
+  // Whole columns run to the last used row and whole rows are their used columns, as on Windows. That block is kept
+  // when it can be sent. When cells elsewhere on the worksheet would refuse it (A:B for a value in C2001, row 2 for a
+  // value in AG11), the block is bounded by what it holds itself, as on Windows from 5.4.13
+  // (frmSpreadsheetGear.CheckSnapshotBlock): whole columns end at the last row that holds anything in them, and whole
+  // rows run from the first to the last column that holds anything in them. A cell far away inside the selection still
+  // counts, and the limits below then refuse the block. Hidden rows and columns inside it are refused there too: the
+  // bounds are read from every cell, hidden or not, so nothing hidden is left out unseen. A formula whose result is
+  // missing counts as held (reliability audit A3).
   let r = null;
   if (!selection.multipleAreas) {
-    if (cols.length && !rows.length && adjacent(cols)) r = {x:cols[0],y:0,width:cols.length,height:extent(sheet.store).lastRow};
-    else if (rows.length && !cols.length && bottom-top+1 === rows.length) {
+    if (cols.length && !rows.length && adjacent(cols)) {
+      r = {x:cols[0],y:0,width:cols.length,height:extent(sheet.store).lastRow};
+      if (r.width * r.height > 4000) r.height = (populatedBounds(sheet.store, cols)?.last ?? 0) + 1;
+    } else if (rows.length && !cols.length && bottom-top+1 === rows.length) {
       const used = extent(sheet.store).columns;
-      if (used.length) r = {x:used[0],y:top,width:used.at(-1)-used[0]+1,height:rows.length};
+      if (used.length) {
+        r = {x:used[0],y:top,width:used.at(-1)-used[0]+1,height:rows.length};
+        const held = (r.width > 32 || r.width * r.height > 4000) && r.height <= 4000 ? heldColumns(sheet.store, top, bottom) : null;
+        if (held) r = {x:held.left,y:top,width:held.right-held.left+1,height:rows.length};
+      }
     } else if (!cols.length && !rows.length && multiCell(selection.range)) r = selection.range;
   }
   if (!r) return wholeWorksheet(sheet, index, highlighted);
+  return checkedBlock(sheet, index, r);
+}
+function checkedBlock(sheet, index, r) {
   const {x,y,width,height} = r;
   if (![x,y,width,height].every(Number.isSafeInteger) || x < 0 || y < 0 || width < 1 || height < 1 ||
       width > 32 || x+width > sheet.store.columns.length || y+height > sheet.store.rows ||
@@ -64,6 +80,74 @@ export function copilotSelection(workbook, index, selection = {}, highlighted = 
   return {columns:Array.from({length:width},(_,i)=>x+i), firstRow:y+1, lastRow:y+height, sheetIndex:index};
 }
 function multiCell(range) { return !!range && (range.width > 1 || range.height > 1); }
+// The first and last columns that hold anything in rows top to bottom, or null.
+function heldColumns(store, top, bottom) {
+  let left = -1, right = -1;
+  for (let c = 0; c < store.columns.length; c++) {
+    const bounds = populatedBounds(store, [c], top);
+    if (!bounds || bounds.first > bottom) continue;
+    if (left < 0) left = c;
+    right = c;
+  }
+  return left < 0 ? null : {left, right};
+}
+// A local summary never asks for worksheet-wide bounds. Even for a whole row or column,
+// only the selected cells can set its extent. Other selections have no local data.
+function localBlock(sheet, index, selection) {
+  if (selection.multipleAreas) return null;
+  const cols = [...selection.columns ?? []].sort((a,b) => a-b), rows = selection.rows ?? [];
+  if (!cols.length && !rows.length && !multiCell(selection.range)) return null;
+  if (!sheet || sheet.hidden) return {blocked:'rectangle'};
+  const store = sheet.store;
+  let r = selection.range;
+  if (cols.length && !rows.length) {
+    if (!cols.every((c,i) => c === cols[0]+i)) return null;
+    if (cols.length > 32 || !Number.isSafeInteger(cols[0]) || cols[0] < 0 || cols.at(-1) >= store.columns.length)
+      return {blocked:'rectangle'};
+    // Whole columns start at row 1. Only the selected columns can set their last row. Include missing formula results.
+    const height = (populatedBounds(store, cols)?.last ?? -1) + 1;
+    r = {x:cols[0],y:0,width:cols.length,height};
+  } else if (rows.length && !cols.length) {
+    let top = Infinity, bottom = -1;
+    for (const row of rows) { if (row < top) top = row; if (row > bottom) bottom = row; }
+    if (bottom-top+1 !== rows.length) return null;
+    if (top < 0 || bottom >= store.rows) return {blocked:'rectangle'};
+    if (rows.length > 4000) return {blocked:'cells'};
+    // Keep the rectangle between the outermost populated columns in these rows, including any blank columns inside.
+    let left = 0, right = store.columns.length-1;
+    while (left <= right && !hasData(store,left,top,bottom)) left++;
+    while (right > left && !hasData(store,right,top,bottom)) right--;
+    r = {x:left,y:top,width:right-left+1,height:rows.length};
+  } else if (cols.length || rows.length) return null;
+  return checkedBlock(sheet, index, r);
+}
+// Local Copilot summaries have no need for a whole-sheet fallback, worksheet names, headings, coverage, or R bindings.
+// Keep the original cell types local. Only an actual imported percentage format distinguishes 25% from the number 0.25.
+export function localSummaryData(workbook, index, selection = {}) {
+  const sheet = workbook.sheets[index], area = localBlock(sheet, index, selection);
+  if (!area) return {empty:true};
+  if (area.blocked) return area;
+  const store = sheet.store, headings = store.headerRow && area.firstRow === 1;
+  const firstRow = headings ? 2 : area.firstRow, lastRow = area.lastRow, rowCount = lastRow-firstRow+1;
+  let hasErrors = false, hasStaleFormulas = false;
+  const columns = area.columns.map(c => {
+    let unit, text = false;
+    const values = Array.from({length:rowCount}, (_,i) => {
+      const row = firstRow-1+i, kind = cellKind(store,c,row);
+      if (store.formulaUnavailable(c,row)) hasStaleFormulas = true;
+      if (kind === 'blank') return null;
+      if (kind === 'error') hasErrors = true;
+      if (kind !== 'number' && kind !== 'datetime') { text = true; return null; }
+      const current = kind === 'number' && store.cols[c]?.extra.get(row)?.percent === true ? 'percent' : kind;
+      unit = unit && unit !== current ? 'mixed' : current;
+      return store.get(c,row);
+    });
+    return {index:c,values,localKind:unit ?? 'number',...(text ? {rText:true} : {})};
+  });
+  return {firstRow,lastRow,rowCount,columns,headerRow:!!store.headerRow,complete:true,hasErrors,hasStaleFormulas,
+    ...(headings ? {headingsOmitted:true} : {})};
+}
+
 // The worksheet in view, whole. `whole` marks the read; `notice` is 'large' or 'hidden' when no cells can go.
 function wholeWorksheet(sheet, index, highlighted) {
   const store = sheet.store, columns = [];
@@ -75,9 +159,9 @@ function wholeWorksheet(sheet, index, highlighted) {
   }
   // Nothing on the worksheet, or only the column names in row 1: no cells go and nothing is said.
   if (!columns.length || (store.headerRow && last === 0)) return {empty:true};
-  // Windows does not read a used range of more than ten times what can be sent.
-  if ((last-first+1) * (columns.at(-1)-columns[0]+1) > 40000 || columns.length > 32 || (last-first+1) * columns.length > 4000)
-    return {empty:true, notice:'large'};
+  // More columns or more cells than can be sent. The columns counted are those that hold anything, so a little data in
+  // two columns far apart is sent (Windows from 5.4.13); the rectangle around them is not what is measured.
+  if (columns.length > 32 || (last-first+1) * columns.length > 4000) return {empty:true, notice:'large'};
   for (const span of sheet.hiddenSpans ?? []) {
     if (span.columns) {
       if (store.inserts?.length || columns.some(c => c >= span.first && c <= span.last)) return {empty:true, notice:'hidden'};
@@ -196,13 +280,17 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   // rText marks a column holding any cell that is not a number (text such as 01, 1 and 001, categories, dates, logicals).
   // It is for the local R binding only (ConversationRScript.dataset), which makes such a column character, as the
   // worksheet's own route to R does, and is removed before a read goes to an AI provider.
-  const data=columns.map(c=>{let text=false;const values=Array.from({length:rowCount},(_,i)=>{
+  // unit says that every number in the column's read cells has a percentage format, so that 0.25 stands for 25%
+  // (Windows 5.4.13, WorksheetValueFormat: a unit only where all the numbers agree; the format itself never goes).
+  // ConversationRScript.removeLocalFields decides which providers have it.
+  const data=columns.map(c=>{let text=false,numbers=0,percentages=0;const values=Array.from({length:rowCount},(_,i)=>{
     const r=firstRow+i-1,value=store.get(c,r),kind=cellKind(store,c,r);
     characters+=value.length;if(kind==='error')hasErrors=true;
     if(!unavailable&&store.formulaUnavailable(c,r))unavailable=[c,r];
     if(value!==''&&kind!=='number')text=true;
+    if(kind==='number'){numbers++;if(store.cols[c]?.extra.get(r)?.percent===true)percentages++;}
     return value===''?null:value;
-  });return {index:c,title:aiTitle(store,c),values,...(text?{rText:true}:{})};});
+  });return {index:c,title:aiTitle(store,c),values,...(text?{rText:true}:{}),...(numbers&&percentages===numbers?{unit:'percent'}:{})};});
   if(characters>50000)throw Error('The selected text is too large for the tutor. Choose a smaller range.');
   const columnLabel=columns.map(c=>columnName(c)).join(', ');
   return {workbook:workbook.name,sheet:sheet.name,sheetIndex:index,headerRow:!!store.headerRow,firstRow,lastRow,rowCount,columns:data,range:`${columnLabel} · rows ${firstRow}–${lastRow}`,complete:true,hasErrors,hasStaleFormulas:!!unavailable,

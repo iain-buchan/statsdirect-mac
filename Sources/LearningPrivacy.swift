@@ -44,8 +44,13 @@ extension Viewer {
         if !aiService.isChatGPT {
             alert.informativeText = "Allow sharing across Report, Script and Learning for this app session. " + AIConnectionText.snapshotDocuments(aiService.provider) + AIConnectionText.snapshotSharing(aiService.provider) + " Changing provider, account or data document requires new confirmation. Remove names, dates of birth, postcodes, NHS or hospital numbers, contact details and identifying free text."
         }
+        if aiService.provider == .gemini {
+            // Google Gemini is sent the question and the confirmed documents: never a lesson or an earlier message (Windows 5.4.12).
+            alert.informativeText = "Allow sharing across Report, Script and Learning for this app session. " + AIConnectionText.snapshotDocuments(.gemini)
+                + " " + AIConnectionText.snapshotWorkbooks + AIConnectionText.geminiLearning + " Changing provider, account or data document requires new confirmation."
+        }
         alert.addButton(withTitle:"Share for This Session")
-        alert.addButton(withTitle:"Use Lessons Only")
+        alert.addButton(withTitle:aiService.provider == .gemini ? "Send Question Only" : "Use Lessons Only")
         alert.addButton(withTitle:"Cancel")
         let confirmation = SharingConfirmation(button:alert.buttons[0])
         let accessory = NSView(frame:NSRect(x:0,y:0,width:420,height:180))

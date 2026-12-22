@@ -26,9 +26,11 @@ extension CopilotRegistration {
     var tokenStatus = 200
     var createStatus = 201
     var chatStatus = 200
+    var workIQFailureBody: Data?
     var requests = [URLRequest]()
     var chats = [[String:Any]]()
     var opened = 0
+    private var turnsByConversation = [String:Int]()
     var nextAnswer: String?
     var answer: (() -> String)?
     var beforeChat: (() async throws -> Void)?
@@ -68,6 +70,7 @@ extension CopilotRegistration {
             guard body.isEmpty else { throw CopilotFailure.invalidReply }
             opened += 1
             if let hook = beforeChat { beforeChat = nil; try await hook() }
+            if createStatus == 403, let workIQFailureBody { return (403,workIQFailureBody) }
             return (createStatus,try JSONSerialization.data(withJSONObject:["id":conversation ?? "session-\(opened)"]))
         }
         // A question no longer comes this way: its answer is a stream of events.
@@ -109,10 +112,10 @@ extension CopilotRegistration {
                "messages":[message(prompt,id:"question-1"),message(text,id:"answer-1")]])
     }
     /// The answer as Work IQ sends it: every update repeats the text so far, and the last event has the whole conversation.
-    static func usual(_ conversation: String, prompt: String, answer: String) -> [String] {
+    static func usual(_ conversation: String, prompt: String, answer: String, turns: Int = 1) -> [String] {
         var so = "", out = [String]()
         for part in SyntheticStream.parts(answer,of:max(24,answer.count / 6)) { so += part; out.append(update(conversation,so)) }
-        return out + [last(conversation,prompt:prompt,answer)]
+        return out + [last(conversation,prompt:prompt,answer,turns:turns)]
     }
     func stream(_ request: URLRequest, dispatched: () -> Void, piece: @MainActor (Data) throws -> Bool) async throws -> (Int,Data)? {
         guard request.httpMethod == "POST", let url = request.url else { throw CopilotFailure.invalidReply }
@@ -126,11 +129,12 @@ extension CopilotRegistration {
               url.path == "/rest/conversations/\(id)/chatOverStream" else { throw CopilotFailure.invalidReply }
         chats.append(body)
         if let hook = duringChat { duringChat = nil; try await hook() }
-        if chatStatus != 200 { return (chatStatus,Data("PRIVATE_BODY".utf8)) }
+        if chatStatus != 200 { return (chatStatus,workIQFailureBody ?? Data("PRIVATE_BODY".utf8)) }
         let reply = nextAnswer ?? answer?() ?? "Reply from Copilot \(chats.count)"
         nextAnswer = nil
         if let whole { return (200,whole) }
-        let stream: [String] = events?(id,latest) ?? Self.usual(id,prompt:latest,answer:reply)
+        turnsByConversation[id,default:0] += 1
+        let stream: [String] = events?(id,latest) ?? Self.usual(id,prompt:latest,answer:reply,turns:turnsByConversation[id]!)
         let text: String = stream.joined()
         return try await SyntheticStream.send(Data(text.utf8),cut:cut,before:beforePiece,late:late,to:piece)
     }
@@ -164,8 +168,8 @@ extension CopilotRegistration {
         UserDefaults.standard.set(false,forKey:"DisableOnlineTutor")
         AIProviderPreference.defaultProvider = .chatGPT
         let v = Viewer()
-        let scratch = Bundle.main.bundleURL.deletingLastPathComponent()
-            .appendingPathComponent(CommandLine.arguments.contains("--streaming-only") ? "streaming-tests" : "copilot-tests")
+        let mode = ["--streaming-only","--gemini-only","--gemini-quit","--guide-workflow","--measure-economy"].first { CommandLine.arguments.contains($0) }
+        let scratch = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(mode.map { String($0.dropFirst(2)) } ?? "copilot-tests")
         v.learningStorageOverride = scratch.appendingPathComponent("Learning")
         v.chatGPTTutor = ChatGPTTutor(executable:scratch.appendingPathComponent("no-chatgpt"),
                                      storage:scratch.appendingPathComponent("ChatGPT"),resources:v.root.appendingPathComponent("Tutor"))
@@ -183,7 +187,24 @@ extension CopilotRegistration {
                         return
                     }
                     if CommandLine.arguments.contains("--request-only") { try await requestChecks(v, scratch: scratch); try await requestAccountChecks(v, scratch: scratch); print("PASS: \(count) request checks complete"); v.closeApproved = true; app.terminate(nil); return }
+                    if CommandLine.arguments.contains("--measure-economy") || CommandLine.arguments.contains("--guide-workflow") {
+                        try await integration(v, scratch:scratch)
+                        fflush(stdout)
+                        v.closeApproved = true; app.terminate(nil); return
+                    }
+                    if CommandLine.arguments.contains("--gemini-quit") {
+                        // The connection is live as StatsDirect quits: the script looks at what is left once this process has gone.
+                        try await geminiQuit(v)
+                        print("PASS: \(count) Gemini checks before quitting with the connection live"); fflush(stdout)
+                        v.closeApproved = true; app.terminate(nil); return
+                    }
+                    if CommandLine.arguments.contains("--gemini-only") {
+                        try await geminiIntegration(v, scratch: scratch)
+                        print("PASS: \(count) Gemini app checks complete"); fflush(stdout)
+                        v.closeApproved = true; app.terminate(nil); return
+                    }
                     try await protocolTests()
+                    try await economyChecks(v)
                     try await integration(v, scratch:scratch)
                     try check(!FileManager.default.fileExists(atPath:scratch.appendingPathComponent("ChatGPT").path),
                               "no ChatGPT runtime started or profile created under Copilot")
@@ -247,7 +268,7 @@ extension CopilotRegistration {
         try check(AIProviderPolicy(managed:locked,preferred:.copilot,disabled:true).blocked,"DisableOnlineTutor has priority")
         try check(AIProviderPolicy(managed:["AIProvider":"ChatGPT"],preferred:.copilot).allows(.chatGPT),"managed ChatGPT only")
         let none = AIProviderPolicy(managed:[:],preferred:.copilot)
-        try check(none.registration == nil && none.needsChoice && !none.blocked && none.offered == [.chatGPT,.claude] &&
+        try check(none.registration == nil && none.needsChoice && !none.blocked && none.offered == [.chatGPT,.claude,.gemini] &&
                   !AIProvider.available.contains(where:none.allows),"without an organisation's set-up a saved Copilot choice starts no provider")
         let own = AIProviderPolicy(managed:["CopilotTenantId":config.tenant,"CopilotClientId":config.client],preferred:.copilot)
         try check(!own.locked && !own.needsChoice && own.allows(.copilot) && own.registration == config && own.offered == AIProvider.available,
@@ -343,6 +364,42 @@ extension CopilotRegistration {
             do { _ = try await ask(); throw CopilotFailure.invalidReply }
             catch let e as CopilotFailure { try check(e == reason && !e.localizedDescription.contains("PRIVATE_BODY"),"safe HTTP \(status) error, no fallback") }
         }
+        // Windows' rule (CopilotClient.Chat.cs): exactly one "error" field whose value is the string QuotaExhausted, in a
+        // body of at most 1,024 bytes. The first line is the reply Microsoft sent on 21 December 2026.
+        let codes: [(String,CopilotFailure)] = [
+            (#"{"error":"QuotaExhausted","message":"PRIVATE_BODY"}"#, .quota),
+            (#"{"message":"PRIVATE_BODY","error":"QuotaExhausted","extra":{"error":"Other"}}"#, .quota),
+            (#"{"\u0065rror":"QuotaExhausted"}"#, .quota),
+            (#"{"error":"QuotaExhausted","error":"QuotaExhausted"}"#, .denied),
+            (#"{"error":"Other","error":"QuotaExhausted"}"#, .denied),
+            (#"{"error":"quotaexhausted"}"#, .denied),
+            (#"{"Error":"QuotaExhausted"}"#, .denied),
+            (#"{"error":{"code":"QuotaExhausted","message":"PRIVATE_BODY"}}"#, .denied),
+            (#"{"error":{"code":"Forbidden","innerError":{"code":"QuotaExhausted"}}}"#, .denied),
+            (#"{"error":"Forbidden","message":"QuotaExhausted PRIVATE_BODY"}"#, .denied),
+            (#"[{"error":"QuotaExhausted"}]"#, .denied),
+            (#"{"error":"QuotaExhausted","message":""# + String(repeating:"x",count:1000) + #""}"#, .denied),
+            ("QuotaExhausted PRIVATE_BODY", .denied)
+        ]
+        for creating in [true,false] {
+            mock.createStatus = creating ? 403 : 201
+            mock.chatStatus = creating ? 200 : 403
+            for (json,reason) in codes {
+                let prior = store.items[config.key], initial = mock.requests.count, before = sent
+                mock.workIQFailureBody = Data(json.utf8)
+                do { _ = try await ask(); throw CopilotFailure.invalidReply }
+                catch let e as CopilotFailure {
+                    try check(e == reason && !e.localizedDescription.contains("PRIVATE_BODY") &&
+                              e.localizedDescription.contains("Work IQ quota is exhausted") == (reason == .quota) &&
+                              e.localizedDescription.contains("spending limit"),
+                              "only Work IQ's exact quota code gives the exhausted quota message at \(creating ? "creation" : "chat")")
+                    try check(mock.requests.count == initial + (creating ? 1 : 2) && sent == before + (creating ? 0 : 1) &&
+                              relaunched.recipient == expected && prior != nil && store.items[config.key] == prior,
+                              "no automatic retry, receipt only after dispatch and Microsoft account retained")
+                }
+            }
+        }
+        mock.workIQFailureBody = nil
         mock.chatStatus = 200
         mock.duringChat = { relaunched.cancelReply(); try Task.checkCancellation() }
         do { _ = try await ask(); throw CopilotFailure.invalidReply }
@@ -513,10 +570,16 @@ extension CopilotRegistration {
                 && g.tutorData({columns:[0],firstRow:1,lastRow:5}).columns[0].values.join(',') === 'QZAGE,26,53,68,unselected_QZ'; })()
             """)
         try check(fixture as? Bool == true, "the local synthetic sheet has three selected numbers and both outside markers")
-        try await submit("Private turn")
-        try check(mock.latestJSON["currentQuestion"] as? String == "Private turn" && noCellData(),"sharing off sends no worksheet details")
-        try check(CopilotChecks.carriesMethodList(mock.latestJSON["reference"] as? String),
-                  "a worksheet question to Copilot carries the list of StatsDirect's methods by menu, in the request's reference")
+        let measure = CommandLine.arguments.contains("--measure-economy")
+        if !measure {
+            try await submit("Private turn")
+            try check(mock.latestJSON["currentQuestion"] as? String == "Private turn" && noCellData(),"sharing off sends no worksheet details")
+            try check(!CopilotChecks.carriesMethodList(mock.latestJSON["reference"] as? String),
+                      "an ordinary question leaves out the method list")
+            try await submit("Which StatsDirect method compares these groups?")
+            try check(CopilotChecks.carriesMethodList(mock.latestJSON["reference"] as? String),
+                      "a worksheet question to Copilot carries the list of StatsDirect's methods by menu, in the request's reference")
+        }
         try await openSharing()
         if pane.share.state == .off { pane.share.performClick(nil) }
         try await wait("pending sharing approval with Send disabled") {
@@ -532,6 +595,7 @@ extension CopilotRegistration {
             pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled &&
                 pane.sharingButton.title == "Workbook shared" && worksheet.aiWorksheet?.label == "A2:A4"
         }
+        if measure { try await measureWorksheetTraffic(pane, mock); return }
         let asked = mock.chats.count, question = "What is the mean age?"
         try await submit(question)
         // !isBusy also holds after a refusal. Never read the previous private turn as this reply.
@@ -547,6 +611,17 @@ extension CopilotRegistration {
         try check(pane.share.title.contains("Microsoft Copilot") && pane.sendButton.toolTip?.contains("demo@example.invalid") == true,
                   "worksheet sharing and Send identify Microsoft Copilot and the account")
         try verifyR(data,expected:49,count:3)
+        // Windows 5.4.12: with no block selected the whole worksheet in view goes, and its record says so.
+        try await grid(worksheet,"statsDirectGrid.selectCells({x:2,y:7,width:1,height:1})")
+        try await wait("a cursor on the synthetic sheet") { worksheet.aiWorksheet?.singleCell == true }
+        try await submit("What does the worksheet hold?")
+        let whole = mock.snapshots.first, held = ((whole?["columns"] as? [[String:Any]])?.first?["values"] as? [Any])?.compactMap { $0 as? String } ?? []
+        try check(mock.snapshots.count == 1 && whole?["scope"] as? String == "worksheet" && whole?["highlighted"] == nil
+                  && (whole?["columns"] as? [[String:Any]])?.count == 1 && held.contains("26") && held.contains("68") && held.contains("unselected_QZ")
+                  && StreamingChecks.label(pane.view, "worksheet-ai-notice").isEmpty,
+                  "with only a cursor the whole worksheet in view goes, marked as such (snapshots \(mock.snapshots.count), values \(held), notice \(StreamingChecks.label(pane.view, "worksheet-ai-notice")))")
+        try await grid(worksheet,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:3})")
+        try await wait("A2:A4 selected again") { worksheet.aiWorksheet?.label == "A2:A4" }
         try await openSharing()
         if pane.share.state == .on { pane.share.performClick(nil) }
         try await submit("Follow-up without sharing")
@@ -568,6 +643,10 @@ extension CopilotRegistration {
         try check(v.documents.first(where: { $0.kind == "grid" }) === worksheet,
                   "opening the Example retained the synthetic worksheet for Claude")
         guard let book = v.active else { throw CopilotFailure.changed }
+        if CommandLine.arguments.contains("--guide-workflow") {
+            try await localPairedWorkflow(v,pane:pane,book:book,mock:mock)
+            return
+        }
         func cells(_ height: Int) async throws {
             try await grid(book,"statsDirectGrid.selectCells({x:0,y:1,width:2,height:\(height)})")
             try await wait("A2:B\(height+1)") { book.aiWorksheet?.label.contains("A2:B\(height+1)") == true }
@@ -605,7 +684,11 @@ extension CopilotRegistration {
         try await grid(book,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1})")
         try await wait("cursor") { book.aiWorksheet?.singleCell == true }
         try await submit("Only a cursor")
-        try check(mock.snapshots.isEmpty && mock.latestJSON["currentQuestion"] as? String == "Only a cursor","cursor never expands to a workbook read")
+        // Windows 5.4.12: with no block selected the whole worksheet in view goes. The Example is too large to go whole,
+        // so no cells go and the status line says why, where it cannot be missed.
+        try check(mock.snapshots.isEmpty && mock.latestJSON["currentQuestion"] as? String == "Only a cursor"
+                  && StreamingChecks.label(pane.view, "worksheet-ai-notice") == ScriptAIContext.snapshotTooLarge && pane.noticeWarns,
+                  "with only a cursor in a worksheet too large to send whole, the question goes without cells and the status line says so (snapshots \(mock.snapshots.count), notice \(StreamingChecks.label(pane.view, "worksheet-ai-notice")))")
         let report = v.makeReport()
         report.title = "PRIVATE_REPORT_TITLE"
         v.appendReport(ReportEntry(id:UUID().uuidString,title:"Paired Student t test",operation:"TPaired",
@@ -629,13 +712,15 @@ extension CopilotRegistration {
                   !mock.latest.contains("Interpret these results") && !mock.latest.contains("QZ_DISMISSED") &&
                   !mock.latest.contains(WorksheetAIPane.reportNotReadReply) && !mock.latest.contains("Stale selection"),
                   "declined, dismissed and unsent questions stay local on a later turn")
-        try await submit("Explain these results")
+        // A plain request to explain stays on this computer for Copilot (worksheetEconomyChecks). Asked of Copilot in so
+        // many words, it goes with the approved results.
+        try await submit("Ask Copilot: Explain these results")
         mock.nextAnswer = "QZ_WORKSHEET_QUOTED_542"
         try await submit("Yes.")
-        try check(mock.latestJSON["currentQuestion"] as? String == "Explain these results" && mock.latest.contains("QZVISIBLE_RESULT") &&
+        try check(mock.latestJSON["currentQuestion"] as? String == "Ask Copilot: Explain these results" && mock.latest.contains("QZVISIBLE_RESULT") &&
                   !mock.latest.contains("PRIVATE_REPORT_TITLE"),"typed Yes resumes the exact question with approved visible results only")
         try await submit("How can I get help?")
-        try check(mock.snapshots.isEmpty && mock.latest.contains("QZ_WORKSHEET_QUOTED_542") &&
+        try check(!mock.snapshots.contains { $0["results"] != nil } && !mock.latest.contains("QZVISIBLE_RESULT") && mock.latest.contains("QZ_WORKSHEET_QUOTED_542") &&
                   !mock.latest.contains("QZ_DISMISSED"),"same consent preserves history without attaching an unrelated report")
         func changeSharing(_ enabled: Bool) {
             if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
@@ -644,14 +729,15 @@ extension CopilotRegistration {
         }
         changeSharing(false)
         changeSharing(true)
-        try await submit("What does power mean?")
-        try check(mock.latestJSON["currentQuestion"] as? String == "What does power mean?" &&
+        try await submit("Ask Copilot: What does power mean?")
+        try check(mock.latestJSON["currentQuestion"] as? String == "Ask Copilot: What does power mean?" &&
                   !mock.latest.contains("QZ_WORKSHEET_QUOTED_542") && !mock.latest.contains("Explain these results"),
                   "switching workbook sharing off and on before Send leaves report quotations local")
         let priorReapproval = mock.requests.count
         try await submit("Explain that report again")
         try check(pane.clarification?.card.reportID == report.id && mock.requests.count == priorReapproval,"renewed sharing still needs report approval")
         try await submit("No")
+        try await worksheetEconomyChecks(v,pane:pane,mock:mock,book:book,report:report)
         try await moreSurfaces(v,pane:pane,mock:mock,report:report)
         v.aiSharing.approve()
         let last = mock.requests.count
@@ -664,7 +750,7 @@ extension CopilotRegistration {
         managed.removeAll()
         v.aiService.synchronise()
         v.openAIOptions()
-        try check(options.providerPopup.itemTitles == ["ChatGPT, from OpenAI","Claude (API key)"] && options.providerPopup.indexOfSelectedItem == -1 &&
+        try check(options.providerPopup.itemTitles == ["ChatGPT, from OpenAI","Claude (API key)","Google Gemini (via Antigravity)"] && options.providerPopup.indexOfSelectedItem == -1 &&
                   options.providerPopup.isEnabled && options.primary.isHidden && options.secondary.isHidden &&
                   options.detail.stringValue == "Microsoft Copilot is available only where your organisation has set it up. Choose a provider above." &&
                   options.paragraphs.allSatisfy(\.isHidden),"Copilot no longer set up: it is not listed and another provider is asked for")
@@ -727,9 +813,25 @@ extension CopilotRegistration {
         ai.shareScript.state = .on; ai.sharingChanged()
         v.aiSharing.approve();ai.updateConnection()
         mock.nextAnswer = "QZ_REPORT_QUOTED_232"
-        ai.input.string="Explain my report";ai.send()
+        ai.input.string="What does my report show about the difference?";ai.send()
         try await wait("report reply") { !ai.isBusy }
-        try check(mock.latestJSON["currentQuestion"] as? String == "Explain my report" && mock.latest.contains("QZVISIBLE_RESULT"),"Report AI passes approved snapshot")
+        try check(mock.latestJSON["currentQuestion"] as? String == "What does my report show about the difference?" && mock.latest.contains("QZVISIBLE_RESULT"),"Report AI passes approved snapshot")
+        // Windows 5.4.12: with Copilot a plain request to explain is answered on this computer from the report in front, a
+        // term's meaning likewise, and a summary of selected cells belongs to the worksheet pane. None of them sends anything.
+        let reportChats = mock.chats.count, reportRequests = mock.requests.count
+        func last() -> [String:String] { ai.conversation?.messages.last ?? [:] }
+        ai.input.string="Explain the latest result.";ai.send()
+        try await wait("local report explanation") { !ai.isBusy && last()["role"] == "assistant" && last()["localOnly"] == "true" }
+        try check(mock.requests.count == reportRequests && last()["text"] == WorksheetEconomy.heading + WorksheetEconomy.otherResult
+                  && ai.notice.stringValue == WorksheetEconomy.localNotice && ai.input.string.isEmpty,
+                  "Report AI answers a plain request to explain on this computer, and offers Copilot for a result that is not a paired t test (\(last()["text"] ?? ""))")
+        ai.input.string="What is a P value?";ai.send()
+        try check(mock.requests.count == reportRequests && last()["text"]?.hasPrefix(WorksheetEconomy.heading + "The P value is the probability") == true
+                  && ai.notice.stringValue == WorksheetEconomy.localNotice, "Report AI gives a term's meaning on this computer")
+        ai.input.string="Summarise my selection.";ai.send()
+        try check(mock.requests.count == reportRequests && ai.notice.stringValue == WorksheetEconomy.summaryElsewhere && ai.input.string == "Summarise my selection."
+                  && mock.chats.count == reportChats, "Report AI sends a request for a selection summary to the worksheet pane")
+        ai.input.string=""
         ai.input.string="An ordinary follow-up"; ai.send()
         try await wait("report follow-up") { !ai.isBusy }
         try check(mock.latestJSON["currentQuestion"] as? String == "An ordinary follow-up" && mock.latest.contains("QZ_REPORT_QUOTED_232"),

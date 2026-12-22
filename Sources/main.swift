@@ -333,8 +333,12 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         // have ended, the private folders of console workers that have gone, and the R session folders of a StatsDirect
         // that has ended. Nothing a running R uses is touched. Then what an earlier version left in its R Sessions
         // folders (RSessionFolders.removeLegacySessionFiles), while no other StatsDirect or R console runs.
+        // And the private folders of Google Gemini connections whose StatsDirect ended without removing them, whichever AI
+        // provider is chosen now (Windows 5.4.12): a running StatsDirect's own folder is left.
         let roots = externalRSessionRoots, scripts = RExternalScript.scriptsFolder
+        let geminiFolders = GeminiConfiguration.standard.temp.resolvingSymlinksInPath()
         DispatchQueue.global(qos: .utility).async {
+            AntigravityProcess.sweepAbandoned(geminiFolders, unowned: 600)
             RExternalScript.removeLeftovers(in: roots)
             RExternalScript.removeStaleTemporaries(in: scripts)
             RConsoleSession.removeLeftoverPrivateFolders()

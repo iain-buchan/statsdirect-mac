@@ -8,12 +8,13 @@ import {selectionFingerprint} from './ai-selection.mjs';
 import {worksheetAreas} from './worksheet-selection-policy.mjs';
 
 // Windows frmSpreadsheetGear.MeasurementDiagnostics.cs: MeasurementDistributionDiagnostics.LargeSampleThreshold and the
-// texts of CheckSelectedPairedDifferences and CheckSelectedIndependentSamples. The Mac grid hides no columns, but the
-// texts keep "visible": one text on both platforms.
+// texts of CheckSelectedPairedDifferences and CheckSelectedIndependentSamples (those of Windows 5.4.12, which reads two
+// columns chosen separately as well). The Mac grid hides no columns, but the texts keep "visible": one text on both
+// platforms.
 const LARGE_SAMPLE_THRESHOLD = 100;
 const SELECTION = {
-  paired: 'Select two adjacent, visible columns of matched measurements in one worksheet range.',
-  independent: 'Select the two adjacent, visible sample columns in one worksheet range.'
+  paired: 'Select two visible columns of matched measurements, over the same rows.',
+  independent: 'Select the two visible sample columns, over the same rows.'
 };
 const TOO_LARGE = 'A paired difference is too large to check. Rescale the measurements and try again.';
 // Windows SelectedPairedDifferencePlot's refusal of a selection with no complete pair.
@@ -98,19 +99,26 @@ export function layoutCaution(first, second) {
   return profileCaution(a, 1, b) ?? profileCaution(b, 2, a);
 }
 
-// The selection the card reads: one rectangle exactly two columns wide, or exactly two adjacent whole columns, inside the
-// grid; null for anything else, whole rows and several areas included. Select All on a two-column sheet is a rectangle two
-// columns wide, which a Windows sheet, 16,384 columns wide, never has.
+// The selection the card reads (Windows 5.4.12 SelectedColumnPair), the left column first: one rectangle exactly two columns
+// wide; or two single columns chosen separately over the same rows, in whichever order they were chosen, as two
+// rectangles one column wide or as two whole columns, which need not be next to each other. Null for anything else: whole
+// rows, more areas, areas over different rows, and a whole column with a rectangle. Select All on a two-column sheet is a
+// rectangle two columns wide, which a Windows sheet, 16,384 columns wide, never has.
 function selectedPair(selection, store) {
   const current = selection?.current, columns = selection?.columns, rows = selection?.rows;
+  if (rows?.length) return null;
   if (current?.range) {
-    const {x, y, width, height} = current.range;
-    if (current.rangeStack?.length || columns?.length || rows?.length || width !== 2 || ![x, y, height].every(Number.isInteger)
-      || x < 0 || y < 0 || height < 1 || x + 1 >= store.columns.length || y >= store.rows) return null;
-    return {left: x, top: y, bottom: y + height - 1};
+    if (columns?.length) return null;
+    const areas = worksheetAreas(selection);
+    if (areas.length > 2 || areas.some(({x, y, width, height}) => ![x, y, width, height].every(Number.isInteger)
+      || x < 0 || y < 0 || height < 1 || x + width > store.columns.length || y >= store.rows)) return null;
+    const [one, other] = areas;
+    if (!other) return one.width === 2 ? {left: one.x, right: one.x + 1, top: one.y, bottom: one.y + one.height - 1} : null;
+    if (one.width !== 1 || other.width !== 1 || one.x === other.x || one.y !== other.y || one.height !== other.height) return null;
+    return {left: Math.min(one.x, other.x), right: Math.max(one.x, other.x), top: one.y, bottom: one.y + one.height - 1};
   }
-  if (rows?.length || columns?.length !== 2 || columns.last() !== columns.first() + 1 || columns.last() >= store.columns.length) return null;
-  return {left: columns.first(), top: 0, bottom: MAX_ROWS - 1};
+  if (columns?.length !== 2 || columns.last() >= store.columns.length) return null;
+  return {left: columns.first(), right: columns.last(), top: 0, bottom: MAX_ROWS - 1};
 }
 
 // A column's stored chunks that meet rows first to last, by chunk index; rows in no chunk are blank.
@@ -217,7 +225,7 @@ export function measurementColumns(workbook, sheetIndex, selection, design) {
     return {sheet: sheetIndex, sheetName: sheet.name, design, left: null, right: null, headerRow, firstRow: null, lastRow: null, fingerprint,
       error: SELECTION[design], ...(count >= SEVERAL_MEASUREMENT_COLUMNS ? {several: severalColumnsFeedback(count, design)} : {})};
   }
-  const left = pair.left, right = left + 1;
+  const {left, right} = pair;
   // The rows an analysis reads: from row 2 when row 1 holds the column names, to the last row of either column that holds
   // a value or a formula result it refuses (analysis-source.mjs columnEnd); the rows after it are blank in both columns.
   const first = Math.max(pair.top, headerRow ? 1 : 0);

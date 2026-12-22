@@ -196,18 +196,28 @@ test('identifier headings are withheld and their values cannot be read, includin
  assert.throws(()=>tutorData(w,0,{}, {columns:[139],firstRow:2,lastRow:2}),/cannot be shared/);
 });
 
-test('Copilot never expands a cursor or multiple selections into a worksheet read',()=>{
+test('With no block selected the whole worksheet in view goes to Claude, Copilot and Gemini',()=>{
   const w=book();
-  for(const choice of [{},{range:{x:1,y:2,width:1,height:1}}]) assert.deepEqual(copilotSelection(w,0,choice),{empty:true});
-  for(const choice of [{multipleAreas:true},{rows:[0,1]},{columns:[0,2]},
-    {range:{x:0,y:0,width:2,height:1}},
+  // One cell, nothing, several areas, separate columns and separate rows are not a block (Windows 5.4.12).
+  // The third column holds only its heading, Other: everything on the worksheet goes, not a choice of columns.
+  const whole={columns:[0,1,2],firstRow:1,lastRow:10,sheetIndex:0,whole:true};
+  for(const choice of [{},{range:{x:1,y:2,width:1,height:1}},{multipleAreas:true},{columns:[0,2]},{rows:[1,3]}])
+    assert.deepEqual(copilotSelection(w,0,choice),whole);
+  // What is highlighted travels with the whole worksheet when it is more than the lone cell.
+  assert.deepEqual(copilotSelection(w,0,{multipleAreas:true},'A2:A6,C2:C6'),{...whole,highlighted:'A2:A6,C2:C6'});
+  const read=worksheetAIData(w,0,{},whole,{selectedOnly:true});
+  assert.deepEqual(read.columns.slice(0,2).map(c=>c.values),[a,b].map(v=>v.map(String)));
+  // A block is sent as it is, or refused with the reason.
+  for(const choice of [{range:{x:0,y:0,width:2,height:1}},
     {range:{x:0,y:0,width:33,height:2}},{range:{x:-1,y:0,width:3,height:2}}])
     assert.deepEqual(copilotSelection(w,0,choice),{blocked:'rectangle'});
   assert.deepEqual(copilotSelection(w,0,{range:{x:0,y:0,width:32,height:126}}),{blocked:'cells'});
   // Columns chosen by their headings run from row 1 to the last used row, in sheet order, as on Windows.
-  const whole=copilotSelection(w,0,{columns:[1,0]});
-  assert.deepEqual(whole,{columns:[0,1],firstRow:1,lastRow:10,sheetIndex:0});
-  assert.deepEqual(worksheetAIData(w,0,{columns:[1,0]},whole,{selectedOnly:true}).columns.map(c=>c.values),[a,b].map(v=>v.map(String)));
+  const columns=copilotSelection(w,0,{columns:[1,0]});
+  assert.deepEqual(columns,{columns:[0,1],firstRow:1,lastRow:10,sheetIndex:0});
+  assert.deepEqual(worksheetAIData(w,0,{columns:[1,0]},columns,{selectedOnly:true}).columns.map(c=>c.values),[a,b].map(v=>v.map(String)));
+  // Whole rows are their used columns.
+  assert.deepEqual(copilotSelection(w,0,{rows:[2,1,3]}),{columns:[0,1,2],firstRow:2,lastRow:4,sheetIndex:0});
   const range={x:0,y:1,width:2,height:5};
   assert.deepEqual(copilotSelection(w,1,{range}),{blocked:'rectangle'});
   const options=copilotSelection(w,0,{range});
@@ -215,6 +225,24 @@ test('Copilot never expands a cursor or multiple selections into a worksheet rea
   const data=worksheetAIData(w,0,{range},options,{selectedOnly:true});
   assert.equal(data.rowCount,5);
   assert.deepEqual(data.columns.map(c=>c.values),[a,b].map(v=>v.slice(0,5).map(String)));
+});
+test('A worksheet that cannot be sent whole sends no cells and says why',()=>{
+  const w=book(),sheet=w.sheets[0],store=sheet.store;
+  sheet.hiddenSpans=[{columns:false,first:3,last:4}];
+  assert.deepEqual(copilotSelection(w,0,{}),{empty:true,notice:'hidden'});
+  sheet.hiddenSpans=[{columns:true,first:1,last:1}];
+  assert.deepEqual(copilotSelection(w,0,{multipleAreas:true},'A1,B3'),{empty:true,notice:'hidden'});
+  // A hidden column that holds nothing, and hidden rows below the data, do not stop it.
+  sheet.hiddenSpans=[{columns:true,first:5,last:5},{columns:false,first:40,last:50}];
+  assert.equal(copilotSelection(w,0,{}).whole,true);
+  sheet.hiddenSpans=[{columns:false,first:0,last:0}];
+  assert.deepEqual(copilotSelection(w,0,{}),{empty:true,notice:'hidden'});
+  sheet.hiddenSpans=[];
+  // More than 4,000 cells, more than 32 columns, or a used range of more than 40,000 cells.
+  const tall=book(),t=tall.sheets[0].store;
+  t.apply([[0,2500,'1']]);
+  assert.deepEqual(copilotSelection(tall,0,{}),{empty:true,notice:'large'});
+  assert.equal(copilotSelection(tall,0,{range:{x:0,y:1,width:2,height:5}}).firstRow,2);
 });
 test('Copilot refuses hidden columns, filtered rows and hidden headers before any values travel',()=>{
   const w=book(),sheet=w.sheets[0];

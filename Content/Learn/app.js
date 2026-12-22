@@ -25938,7 +25938,7 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     schemaVersion: 1,
     format: "statsdirect-builtin-tutor",
     publisher: "StatsDirectHelpEditor",
-    publishedAtUtc: "2026-12-20T23:14:02.6481535+00:00",
+    publishedAtUtc: "2026-12-21T20:10:57.0169315+00:00",
     sourceCourseId: "statsdirect-health-foundations",
     sourceCourseVersion: "2026-11-15-biostatistics",
     sourceCourseSha256: "d583144f77226c6371d14cef3e021a82e4db6fd484091b07e70b4a146748bb80",
@@ -27004,11 +27004,11 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     schemaVersion: 1,
     format: "statsdirect-builtin-tutor-import",
     repository: "https://github.com/iain-buchan/statisticalhelp",
-    commit: "ef22a19b5b4ab19ecd02bc5189ae50bf1b94a49e",
+    commit: "9abed980dcaf9dc69b9dd1489754d5b4fb5ed81d",
     source: "Published/Tutor",
     publisher: "StatsDirectHelpEditor",
     producerSchemaVersion: 1,
-    producerManifestSHA256: "0375ae41cdfd08f1a6aa3ef8fc45e9366d4c1bf0357da6ab675e2f82970b5430",
+    producerManifestSHA256: "9f0a2b20a532da15e9cad7a49c2d035e4fdd851acb3e7398b08f02536e3d1ffe",
     sourceCourseId: "statsdirect-health-foundations",
     sourceCourseVersion: "2026-11-15-biostatistics",
     bankVersion: "2026-11-15-biostatistics-cc2d92a4dc90",
@@ -27016,16 +27016,16 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     reviewWarningCount: 47,
     sha256: {
       "Content/Learn/lessons.json": "2b4c12848181707cc616bc1ec2ef6189aa40355bb3b3c657a7ef26a6c4808424",
-      "Content/learning-source-manifest.json": "334d89b8ab55c429a449a358eb0b16a2ea561409fba5cd07848ab823ca16f734",
+      "Content/learning-source-manifest.json": "f94399eafbd2e38bebf64e684b21e36085a99ecc520c13b918851cc092399d89",
       "Learn/AuthoredTutor/README.md": "d1882f2adea41402cb0e661534eb8b4be05752ec60b9f5e3fe6598d2532e87b4",
       "Learn/AuthoredTutor/bank.mjs": "f7a8616ef676737e836ce85270309f8ee02e3cb8e90817c26f22b86c4b9a2800",
       "Learn/AuthoredTutor/lessons.json": "2b4c12848181707cc616bc1ec2ef6189aa40355bb3b3c657a7ef26a6c4808424",
-      "Learn/AuthoredTutor/manifest.json": "0375ae41cdfd08f1a6aa3ef8fc45e9366d4c1bf0357da6ab675e2f82970b5430",
+      "Learn/AuthoredTutor/manifest.json": "9f0a2b20a532da15e9cad7a49c2d035e4fdd851acb3e7398b08f02536e3d1ffe",
       "Learn/AuthoredTutor/questions.json": "c3340cd7cd055ad399e499a18529c7f6b20c8c3a3ea040e0d5c18fd89ab0c5ea",
       "Learn/AuthoredTutor/tracks.json": "4d55754bb0de19338402aca455546d77dad4c09eb7edefff70478d342c88bdd2",
       "Learn/lessons.json": "2b4c12848181707cc616bc1ec2ef6189aa40355bb3b3c657a7ef26a6c4808424"
     },
-    publicationManifestSHA256: "334d89b8ab55c429a449a358eb0b16a2ea561409fba5cd07848ab823ca16f734",
+    publicationManifestSHA256: "f94399eafbd2e38bebf64e684b21e36085a99ecc520c13b918851cc092399d89",
     publicationManifestPath: "Published/content-manifest.json",
     publicationTutorReviewProofBinding: "authoring-source-before-generated-sync-v1"
   };
@@ -27375,6 +27375,19 @@ Teaching rationale: ${item.explanation}` : "";
   // Learn/Upstream/Learning/connection.mjs
   var disconnected = { state: "signedOut", provider: { id: "chatgpt", name: "ChatGPT" }, account: null, recipient: null, label: "Not connected" };
   var isConnected = (settings2) => settings2.state === "connected" && typeof settings2.recipient === "string" && settings2.recipient !== "";
+  var isGemini = (settings2) => settings2.provider?.id === "gemini";
+  var suggestionAction = (settings2) => !isConnected(settings2) ? "connect" : isGemini(settings2) ? "draft" : "send";
+  var tutorContext = (settings2, text3, ordinary) => isGemini(settings2) ? { profile: "", stage: "", practiceContext: "", learningGoals: {}, messages: [{ role: "user", text: text3 }] } : ordinary();
+  var geminiSharing = "StatsDirect sends only your current question to Google Gemini. It leaves out earlier messages, documents, lessons and settings. Leave out confidential information and anything that could identify someone.";
+  var geminiDocuments = "Google Gemini receives your current question. Choose documents in Tutor context and confirm sharing to include names and excerpts. With one workbook, Send includes the sheet name, range, row 1 headings and the selected block of cells, or the whole worksheet in view when no block is selected (at most 4,000 cells in up to 32 columns). Earlier messages, lessons and learning settings stay here. Leave out confidential or identifying information.";
+  function tutorWorkspace(settings2, workspace2) {
+    if (!isGemini(settings2)) return { none: "Lessons only \xB7 no documents", label: workspace2.label };
+    if (settings2.state === "disabled") return { locked: true, label: settings2.label || help.disabled() };
+    if (workspace2.guidanceOnly || settings2.sharingRestriction?.trim()) {
+      return { locked: true, label: workspace2.guidanceOnly && workspace2.label || settings2.sharingRestriction?.trim() || geminiSharing };
+    }
+    return { none: "Question only \xB7 no documents", label: workspace2.choice === "__none__" ? "Open documents are not shared" : workspace2.label };
+  }
   var providerName = (settings2) => settings2.provider?.name || disconnected.provider.name;
   var accountName = ({ account }) => account?.display ? account.display + (account.workspace ? ` (${account.workspace})` : "") : "";
   var noDetails = "Account details unavailable.";
@@ -27417,7 +27430,12 @@ Teaching rationale: ${item.explanation}` : "";
   };
   var sendHelp = (settings2) => settings2.state === "connected" ? withAccount(`Send to ${providerName(settings2)}`, settings2) : helpWords(settings2);
   var connectionHelp = (settings2) => settings2.state === "connected" ? withAccount(`Connected to ${providerName(settings2)}`, settings2) : helpWords(settings2);
-  var sharingNote = (settings2) => settings2.state === "connected" ? settings2.sharingRestriction?.trim() || `Sending shares learning context and up to 40 recent messages with ${providerName(settings2)}. Use Tutor context to choose which open StatsDirect documents to share. Earlier shared content can remain in the conversation. Do not include person identifiers.` : helpWords(settings2);
+  function sharingNote(settings2, workspace2) {
+    if (settings2.state !== "connected") return helpWords(settings2);
+    if (settings2.sharingRestriction?.trim()) return settings2.sharingRestriction.trim();
+    if (isGemini(settings2)) return workspace2?.guidanceOnly ? geminiSharing : geminiDocuments;
+    return `Sending shares learning context and up to 40 recent messages with ${providerName(settings2)}. Use Tutor context to choose which open StatsDirect documents to share. Earlier shared content can remain in the conversation. Do not include person identifiers.`;
+  }
   var bundled = (entry) => entry.role === "assistant" && entry.source === "Study guide";
   function currentFrom(entries2, recipient) {
     const account = recipient || entries2.findLast((entry) => !bundled(entry))?.recipient;
@@ -34457,8 +34475,9 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     const links = (entry.courseSources ?? []).filter((s) => safeURL(s.url));
     return links.length ? `<div class="small context-used">Further reading: ${links.map((s) => `<a href="${esc3(safeURL(s.url))}" target="_blank" rel="noopener">${esc3(s.title)}</a>`).join("; ")}</div>` : "";
   };
-  var composerLabel = () => awaitingAnswer(currentThread().at(-1)) ? "Answer the question above, or ask your own" : "Ask a question, explain your thinking, or paste a small R example";
+  var composerLabel = () => isGemini(settings) ? "Ask a complete question without confidential information" : awaitingAnswer(currentThread().at(-1)) ? "Answer the question above, or ask your own" : "Ask a question, explain your thinking, or paste a small R example";
   var composerPlaceholder = () => {
+    if (isGemini(settings)) return "For example, when should I use a paired t test?";
     const last = currentThread().at(-1);
     if (!awaitingAnswer(last)) return "For example: why do we analyse the differences?";
     return optionLetters(last.text).length >= 3 ? "For example: C, because \u2026" : "Type your answer here";
@@ -34529,14 +34548,16 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     document.querySelectorAll("[data-action]").forEach((b) => b.onclick = () => openActivity(b.dataset.action));
     document.querySelectorAll("[data-prompt]").forEach((button) => {
       button.onclick = () => {
-        if (isConnected(settings)) send(button.dataset.prompt);
+        const action = suggestionAction(settings);
+        if (action === "send") send(button.dataset.prompt);
         else {
           const question = $2("question");
           if (!question.value.trim()) {
             question.value = state.draft = button.dataset.prompt;
             save();
           }
-          connect();
+          if (action === "connect") connect();
+          else question.focus();
         }
       };
     });
@@ -34579,7 +34600,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     button.textContent = sendButton(settings);
     button.disabled = off;
     $2("sendHelp").textContent = sendHelp(settings);
-    $2("connectionPrivacy").textContent = sharingNote(settings);
+    $2("connectionPrivacy").textContent = sharingNote(settings, workspace);
     $2("tutorBadge").textContent = settings.label;
     document.querySelector("label[for=question]").textContent = composerLabel();
     $2("question").placeholder = composerPlaceholder();
@@ -34634,7 +34655,12 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
   function renderWorkspace() {
     const element = $2("workspaceContext");
     if (!element) return;
-    element.innerHTML = `<label for="workspaceChoice">Tutor context</label><div class="workspace-controls"><select id="workspaceChoice" ${pending || independent() || settings.state === "disabled" ? "disabled" : ""}><option value="__none__">Lessons only \xB7 no documents</option><option value="">All open documents \xB7 focus active</option>${workspace.choices.map((d) => `<option value="${esc3(d.id)}">${esc3(d.title)}</option>`).join("")}</select><button id="refreshWorkspace" class="link-button" ${pending ? "disabled" : ""}>Refresh</button></div><small id="workspaceLabel" role="status" title="${esc3(workspace.label)}">${esc3(workspace.label)}</small>`;
+    const { locked, label, none } = tutorWorkspace(settings, workspace);
+    if (locked) {
+      element.innerHTML = `<span>Tutor context</span><small id="workspaceLabel" role="status" title="${esc3(label)}">${esc3(label)}</small>`;
+      return;
+    }
+    element.innerHTML = `<label for="workspaceChoice">Tutor context</label><div class="workspace-controls"><select id="workspaceChoice" ${pending || independent() || settings.state === "disabled" ? "disabled" : ""}><option value="__none__">${esc3(none)}</option><option value="">All open documents \xB7 focus active</option>${workspace.choices.map((d) => `<option value="${esc3(d.id)}">${esc3(d.title)}</option>`).join("")}</select><button id="refreshWorkspace" class="link-button" ${pending ? "disabled" : ""}>Refresh</button></div><small id="workspaceLabel" role="status" title="${esc3(label)}">${esc3(label)}</small>`;
     $2("workspaceChoice").value = workspace.choice;
     $2("workspaceChoice").onchange = () => post({ action: "workspace", choice: $2("workspaceChoice").value });
     $2("refreshWorkspace").onclick = () => post({ action: "workspace" });
@@ -34671,7 +34697,14 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
     asked = true;
     save();
     render3();
-    post({ action: "ask", id: pending, recipient, userMessageID: entry.id, lesson: lesson().id, profile: tracks[state.profile].title, stage: stages[state.stage], practiceContext: practiceContext(state), learningGoals: state.learning, messages: conversationForTutor(state, recipient) });
+    const context = tutorContext(settings, text3, () => ({
+      profile: tracks[state.profile].title,
+      stage: stages[state.stage],
+      practiceContext: practiceContext(state),
+      learningGoals: state.learning,
+      messages: conversationForTutor(state, recipient)
+    }));
+    post({ action: "ask", id: pending, recipient, userMessageID: entry.id, lesson: current.id, ...context });
   }
   function startQuiz(mode, source) {
     if (pending || state.quiz && !state.quiz.completedAt) return;
@@ -34728,7 +34761,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
         render3();
       };
       $2("discussResults").onclick = () => {
-        state.draft = "Help me understand these provisional practice results and plan my next study step:\n" + qz.answers.map((a) => {
+        state.draft = isGemini(settings) ? "How can I review a statistics practice test and plan what to study next?" : "Help me understand these provisional practice results and plan my next study step:\n" + qz.answers.map((a) => {
           const q2 = sessionQuestion(qz, a.questionId);
           return `${q2.topic}: chose ${a.choice}; key ${q2.correct}. ${q2.explanation}`;
         }).join("\n");
@@ -35005,6 +35038,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
       workspace = value;
       renderWorkspace();
       refreshEvidenceChoices();
+      if (isGemini(settings) && $2("connectionPrivacy")) $2("connectionPrivacy").textContent = sharingNote(settings, workspace);
     },
     partial(value) {
       if (value.id !== pending) return;
@@ -35053,7 +35087,7 @@ ${pack ? `<details><summary>Included materials</summary><ul>${pack.documents.map
         state.conversation = state.conversation.filter((c) => c.id !== id);
         transcriptEntry(state, "assistant", streamedText + closingFence(streamedText) + "\n\n[Reply stopped before completion.]", "StatsDirect AI tutor", { id, lessonId: lesson().id, lessonTitle: lesson().title, recipient: question?.recipient });
       }
-      if (id && question && value.reason === "recipientChanged") {
+      if (id && question && (value.reason === "recipientChanged" || isGemini(settings))) {
         state.draft = state.draft.trim() ? question.text + "\n\n" + state.draft : question.text;
         if (value.sent === false) state.conversation = state.conversation.filter((c) => c !== question);
       }

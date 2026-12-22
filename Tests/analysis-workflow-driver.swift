@@ -476,6 +476,48 @@ private final class WorksheetMenuProbe: NSObject {
         try await wait { form.completedJobID != nil && report.reportEntries?.count == 2 }
         try check(try pointers(report.reportEntries![1]) == [[1,2,5], [2,10,13]],
                   "the repeat uses the newly acquired slices in the new order")
+
+        // An answer the engine refuses must not strand the run. Two answers can reach the engine for one step, as when the
+        // form's own reading of the selected data and a press of its button meet: hosted run 50929195085 left the Friedman
+        // form of the worksheet AI suite at "Starting analysis…" for a result that had already come, because the host stopped
+        // asking for the run's state once the second answer was refused. Here the page's first answer is sent twice.
+        try await select(before, then: after)
+        viewer.openAnalysisOperation("TPaired", label: "Paired Student t test", sourceID: grid.id)
+        guard let twice = viewer.active, twice.kind == "operation", twice !== form else {
+            try check(false, "the repeat fixture opens a second paired t form"); return
+        }
+        defer { viewer.remove(twice) }
+        try await wait {
+            try await yes(twice, """
+            [...document.querySelectorAll('.worksheet-slice legend')].map(item => item.textContent.trim()).join('|') === '1. A2:A5|2. B10:B13'
+              && !document.body.innerText.includes('Reading these rows…')
+              && !!document.querySelector('.paired-inputs button[type=submit]:not(:disabled)')
+            """)
+        }
+        let entriesBefore = viewer.documents.reduce(0) { $0 + ($1.reportEntries?.count ?? 0) }
+        _ = try await js(twice, """
+        (() => {
+          const handler = window.webkit.messageHandlers.statsDirectOperation, post = handler.postMessage.bind(handler);
+          window.answersSent = 0; window.refusals = [];
+          Object.getPrototypeOf(handler).postMessage = function (message) {
+            post(message);
+            if (message && message.action === 'answer' && ++window.answersSent === 1) post(message);
+          };
+          const operation = window.statsDirectOperation, error = operation.error;
+          operation.error = text => { window.refusals.push(text); error(text); };
+          document.querySelector('.paired-inputs button[type=submit]:not(:disabled)').click();
+          return true;
+        })()
+        """)
+        try await wait { try await yes(twice, "window.refusals.length > 0") }
+        try check(try await yes(twice, "window.refusals.length === 1 && window.refusals[0] === 'That input step has already changed. Use the current form.'"),
+                  "the engine refuses a second answer to a step that it has already taken")
+        try await wait { twice.completedJobID != nil && viewer.documents.reduce(0) { $0 + ($1.reportEntries?.count ?? 0) } == entriesBefore + 1 }
+        try await wait {
+            try await yes(twice, "document.querySelector('main').dataset.operationState === 'complete' && !document.body.innerText.includes('That input step has already changed')")
+        }
+        try check(twice.analysisJobID == nil && report.reportEntries?.count == 3 && (try pointers(report.reportEntries![2])) == [[1,2,5], [2,10,13]],
+                  "and the run goes on to its result all the same: one report entry, the form complete, and the refusal no longer shown")
     }
 
     @MainActor static func run(_ v: Viewer) async throws {

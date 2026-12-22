@@ -13,15 +13,17 @@ struct AIProvider: Equatable, Hashable {
     var company: String = ""
     static let chatGPT = AIProvider(id: "chatgpt", name: "ChatGPT", company: "OpenAI")
     static let claude = AIProvider(id:"claude",name:"Claude",company:"Anthropic")
+    static let gemini = AIProvider(id: "gemini", name: "Google Gemini", company: "Google")
     static let copilot = AIProvider(id: "microsoftcopilot", name: "Microsoft Copilot", company: "Microsoft")
     /// The provider as AI Options lists it: "ChatGPT, from OpenAI".
     var optionTitle: String {
+        if self == .gemini { return name + " (via Antigravity)" }
         if self == .copilot { return "Microsoft Copilot (work or school)" }
         if self == .claude { return "Claude (API key)" }
         return company.isEmpty ? name : name + ", from " + company
     }
     /// The providers the chooser offers, in order.
-    static let available: [AIProvider] = [.chatGPT, .copilot, .claude]
+    static let available: [AIProvider] = [.chatGPT, .copilot, .claude, .gemini]
     static func named(_ id: String?) -> AIProvider? { available.first { $0.id == id } }
 }
 
@@ -67,14 +69,20 @@ enum AIConnectionText {
     static func finishSignIn(_ provider: AIProvider) -> String { "Finish \(provider.name) sign-in…" }
     static let retry = "Retry"
     static let disabled = "AI restricted by policy"
+    /// Google Gemini, in Windows' words (5.4.12).
+    static let geminiReview = "Google may review shared content. Leave out confidential information. Earlier messages are not sent again."
+    static let geminiDocuments = "Gemini receives your current question. Worksheet AI automatically shares the unchanged public Example workbook, but asks before it first reads a report. Other documents require confirmation. Shared names and excerpts may be included. Earlier messages and lessons stay here. Leave out confidential or identifying information."
+    static let geminiLearning = " Google may review shared content. Leave out confidential information and anything that could identify someone. Each question starts a new chat."
     static let copilotContext = "Copilot may also use Microsoft 365 content you can access."
-    static let snapshotWorkbooks = "Sharing includes workbook names. With one workbook, Send includes the selected range, sheet name and row 1 headings. Select one visible rectangle of 2 to 4,000 cells in up to 32 columns."
+    static let snapshotWorkbooks = "Sharing includes workbook names. With one workbook, Send includes the selected block of cells, or the whole worksheet in view when no block is selected, with the sheet name and row 1 headings. At most 4,000 cells in up to 32 columns are sent."
     static func snapshotDocuments(_ provider: AIProvider) -> String {
         provider.name + " receives the shared document names and may receive excerpts of shared scripts, output and reports."
     }
     /// What a provider without StatsDirect's tools is sent, said wherever sharing is confirmed. Empty for ChatGPT.
     static func snapshotSharing(_ provider: AIProvider) -> String {
-        provider == .chatGPT ? "" : " " + snapshotWorkbooks + (provider == .copilot ? " " + copilotContext : "")
+        if provider == .chatGPT { return "" }
+        let extra = provider == .copilot ? " " + copilotContext : provider == .gemini ? " " + geminiReview : ""
+        return " " + snapshotWorkbooks + extra
     }
     static let disabledHelp = "Online AI is disabled by your organisation. Local analysis, R, lessons and help remain available."
 
@@ -151,7 +159,7 @@ enum AIConnectionText {
     }
     /// A reply stopped because the same account signed in again (host contract 2, the last row of its table).
     static func signedInAgain(_ provider: AIProvider) -> String {
-        (provider == .claude ? "Your Claude connection changed" : "You signed in to \(provider.name) again")
+        (provider == .claude || provider == .gemini ? "Your \(provider.name) connection changed" : "You signed in to \(provider.name) again")
             + ", so the reply was stopped. Your question is back in the question box."
     }
     static func signInAgain(_ provider: AIProvider) -> String { "Sign in again…" }

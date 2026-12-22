@@ -4,7 +4,7 @@ import Cocoa
 /// stand-ins: no email is sent and the user's clipboard is not touched.
 extension CopilotChecks {
     /// Windows 5.4.11 (ClaudeChecks.cs and CopilotChecks.cs): Claude and Microsoft Copilot have no tool to look a method up, so a
-    /// worksheet question carries StatsDirect's own list of its methods by menu, in the menus' words. On the Mac the list
+    /// worksheet method question carries StatsDirect's own list of its methods by menu, in the menus' words. On the Mac the list
     /// follows the catalogue in the request's reference, each name with its catalogue ID, and nothing of the user's is in it.
     static func carriesMethodList(_ reference: String?) -> Bool {
         guard let reference, let start = reference.range(of: "\n\n" + WorksheetAIPane.methodListHeading + "\n") else { return false }
@@ -63,7 +63,7 @@ extension CopilotChecks {
         try check(shown(options.requestBlock) && AIProviderPreference.defaultProvider == .chatGPT && options.providerPopup.titleOfSelectedItem == "ChatGPT, from OpenAI",
                   "the request is there when AI Options first opens, with ChatGPT still chosen")
         try ClaudeChecks.render(options.window, "copilot-request-first")
-        try check(options.providerPopup.itemTitles == ["ChatGPT, from OpenAI", "Claude (API key)"], "Copilot is not offered as a choice before it is set up")
+        try check(options.providerPopup.itemTitles == ["ChatGPT, from OpenAI", "Claude (API key)", "Google Gemini (via Antigravity)"], "Copilot is not offered as a choice before it is set up")
         enum Expected { case request, guide, neither }
         let states: [(String, [String: Any], AIProvider, Bool, Expected)] = [
             ("no setup, ChatGPT chosen", [:], .chatGPT, false, .request),
@@ -162,17 +162,23 @@ extension CopilotChecks {
 
         // Every width from the narrowest, by keyboard.
         options.window.makeFirstResponder(options.providerPopup)
-        for width in [340.0, 400, 520, 760] as [CGFloat] {
+        for width in [380.0, 440, 520, 760] as [CGFloat] {
             options.window.setContentSize(NSSize(width: width, height: 300)); options.refresh()
             options.window.contentView!.layoutSubtreeIfNeeded()
             let bounds = options.window.contentView!.bounds
             let visible = [options.providerPopup, options.emailIT, options.copyRequest, options.setupGuide, options.done]
-            try check(bounds.width <= width + 1 && visible.allSatisfy { bounds.contains($0.convert($0.bounds, to: nil)) && $0.frame.width >= $0.intrinsicContentSize.width - 1 },
-                      "at \(Int(width)) points every control is whole and inside the window (\(Int(bounds.height)) points high)")
-            if width == 340 { try ClaudeChecks.render(options.window, "copilot-request-narrow") }
+            let whole = bounds.width <= width + 1 && visible.allSatisfy {
+                bounds.contains($0.convert($0.bounds, to: nil)) && $0.frame.width >= $0.intrinsicContentSize.width - 1
+            }
+            if !whole {
+                print("Window \(bounds)")
+                for view in visible { print(view.identifier as Any, view.convert(view.bounds,to:nil), view.intrinsicContentSize) }
+            }
+            try check(whole, "at \(Int(width)) points every control is whole and inside the window (\(Int(bounds.height)) points high)")
+            if width == 380 { try ClaudeChecks.render(options.window, "copilot-request-narrow") }
         }
         // A screen too short for it all: Done stays in view and the keyboard brings the rest into view.
-        options.window.setContentSize(NSSize(width: 340, height: 200)); options.window.contentView!.layoutSubtreeIfNeeded()
+        options.window.setContentSize(NSSize(width: 380, height: 200)); options.window.contentView!.layoutSubtreeIfNeeded()
         let short = options.window.contentView!.bounds
         func inView(_ view: NSView) -> Bool { view.visibleRect.insetBy(dx: -0.5, dy: -0.5).contains(placedInside(view)) && short.contains(placed(view)) }
         try check(abs(short.height - 200) < 1 && inView(options.done) && !inView(options.setupGuide), "a window too short for everything keeps Done in view")

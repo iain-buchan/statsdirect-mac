@@ -43,8 +43,8 @@ import WebKit
         "Check selected pairs", "Check two sample columns", "Change design",
         "Large sample (n > 100)", "Small to medium sample from a normal distribution",
         "Small to medium sample from a non-normal distribution", "Non-normal differences", "Non-normal distributions within groups",
-        "Select two adjacent, visible columns of matched measurements in one worksheet range.",
-        "Select the two adjacent, visible sample columns in one worksheet range.",
+        "Select two visible columns of matched measurements, over the same rows.",
+        "Select the two visible sample columns, over the same rows.",
         "The worksheet could not be read. Try again.", "The measurements to check are not in a recognised form.", "Set design to paired or independent."]
     /// Windows 5.4.11's caution for a card's two columns (frmSpreadsheetGear.MeasurementDiagnostics.cs ColumnProfile and
     /// SelectedMeasurementLayoutCaution), worked out here from the cells as the fixtures write them, apart from the page: no
@@ -921,7 +921,7 @@ import WebKit
     /// AI Assist, once the worksheet toolbar has opened it (it is never replaced).
     var pane: WorksheetAIPane { viewer.worksheetAI! }
     let checkbox = "document.querySelector('.worksheet-options input[type=checkbox]').click()"
-    let unpaired = "Select two adjacent, visible columns of matched measurements in one worksheet range."
+    let unpaired = "Select two visible columns of matched measurements, over the same rows."
     let chooseLine = "Were these measurements taken from the same people or units?"
 
     init(viewer: Viewer, directory: URL, storage: URL, root: URL) {
@@ -4310,12 +4310,12 @@ extension WorksheetAIHarness {
         // Selections that cannot be read leave the card unread; Check gives Windows' text, which each new selection clears.
         // Since Windows 5.4.11 a selection with three or more columns of measurements is named as that, on the card as it is
         // drawn and at its Check: rows 1 to 13 hold numbers in 31 of the sheet's columns. A1:C13 holds them in two of its
-        // three columns, and the two areas are two columns that are not one range: both keep the selection's refusal.
+        // three columns, and the two areas are single columns over different rows: both keep the selection's refusal.
         let rowsOfMany = "31 columns of measurements are selected. This card compares two sets of matched measurements: select the two columns to compare."
             + " To compare all 31, type your question below."
         for (script, caption, refusal) in [("selectCells({x:0,y:0,width:1,height:1})", "Current cell: Cards!A1", unpaired),
                                            ("selectCells({x:0,y:0,width:3,height:13})", "Selection: Cards!A1:C13", unpaired),
-                                           ("selectCells({x:1,y:0,width:1,height:13,stack:[{x:0,y:0,width:1,height:13}]})", "Selection: Cards!A1:A13,B1:B13", unpaired),
+                                           ("selectCells({x:1,y:1,width:1,height:12,stack:[{x:0,y:0,width:1,height:13}]})", "Selection: Cards!A1:A13,B2:B13", unpaired),
                                            ("selectRows([[0,13]])", "Selection: Cards!1:13", rowsOfMany)] {
             try await select(cards, script, caption)
             try await waitCard("paired-interval", ["How many complete pairs are there?", "Check selected pairs"] + (refusal == unpaired ? [] : [refusal]),
@@ -4325,6 +4325,31 @@ extension WorksheetAIHarness {
         }
         try check(pane.offer == nil && dataTraffic() == trafficBeforeChecks,
                   "with sharing confirmed, single-cell, three-column, disjoint and whole-row checks refuse locally without offering a method or contacting the provider")
+        // Since Windows 5.4.12 two single columns chosen separately over the same rows are read as the two columns of one
+        // range are, in whichever order they were chosen: A1:A13 with B1:B13 is checked as A1:B13 was.
+        for (script, caption) in [("selectCells({x:1,y:0,width:1,height:13,stack:[{x:0,y:0,width:1,height:13}]})", "Selection: Cards!A1:A13,B1:B13"),
+                                  ("selectCells({x:0,y:0,width:1,height:13,stack:[{x:1,y:0,width:1,height:13}]})", "Selection: Cards!B1:B13,A1:A13")] {
+            try await select(cards, script, caption)
+            try await waitCard("paired-interval", ["Local check found 12 complete pairs. Shapiro–Wilk W = 0.9669, P = 0.8757."],
+                               caption + " was not checked as two columns of one range are", absent: [unpaired])
+        }
+        try check(dataTraffic() == trafficBeforeChecks, "two columns chosen separately over the same rows are checked on this Mac, the left one first")
+        // The card's branch then offers its method for both ranges, in the order they were chosen, as Windows opens a method
+        // for the selection as it stands (frmMain.OpenReviewedWorksheetCommand); Change sample choice returns to the card.
+        // The first signed candidate of Mac 1.2.7 refused the branch: AI Assist offered a method for one rectangle only.
+        // Both selections give the same reading, so the card is awaited by the live selection's fingerprint before the click:
+        // a click on the card drawn for the selection before is refused and the card read again.
+        let chosenSecond = try await cards.web.evaluateJavaScript("window.statsDirectGrid.aiSelectionFingerprint()") as? String
+        try await wait("The card was not read for B1:B13 with A1:A13") { chosenSecond != nil && pane.guidanceFingerprint == chosenSecond }
+        try await waitCard("paired-interval", ["Local check found 12 complete pairs. Shapiro–Wilk W = 0.9669, P = 0.8757."],
+                           "B1:B13 with A1:A13 was not read before the branch")
+        try click("normal")
+        let separate = try await offered("Paired Student t test")
+        try check(separate.contains("\nSelection: B1:B13,A1:A13\n") && dataTraffic() == trafficBeforeChecks,
+                  "the card's branch for two columns chosen separately offers the paired t test for both ranges, in the order chosen")
+        _ = await pane.changeSample()
+        try await waitCard("paired-interval", ["Local check found 12 complete pairs. Shapiro–Wilk W = 0.9669, P = 0.8757."],
+                           "Change sample choice did not return to the card for the two ranges")
         try await select(cards, "selectCells({x:36,y:0,width:2,height:2})", "Selection: Cards!AK1:AL2")
         try await waitCard("paired-interval", ["How many complete pairs are there?"], "AK1:AL2 did not leave the card unread", absent: [unpaired])
         try click("check")
@@ -4356,7 +4381,7 @@ extension WorksheetAIHarness {
                                        "Separate groups did not give the unread independent card")
         try check(unread.choices == ["check", "large", "normal", "non-normal", "back"], "an unread card offers all three Help choices")
         try click("check")
-        try await feedback("Select the two adjacent, visible sample columns in one worksheet range.", "The independent Check was not refused")
+        try await feedback("Select the two visible sample columns, over the same rows.", "The independent Check was not refused")
         try await select(cards, "selectCells({x:24,y:0,width:2,height:8})", "Selection: Cards!Y1:Z8")
         let counts = try await waitCard("independent-interval", ["Column 1: n = 7. Shapiro–Wilk W = 0.978, P = 0.9493.\nColumn 2: n = 4. Shapiro–Wilk W = 0.9929, P = 0.9719.\nNo evidence against a normal distribution in either column.\nSelect one:\nAlso look at plots of the data."],
                                         "Y1:Z8 was not counted as two samples")
@@ -4446,6 +4471,30 @@ extension WorksheetAIHarness {
         try check(pane.distribution == nil && card() == nil, "Cancel dismisses the offer and the card it came from")
         try checkFocus(cancelFocus, viewer.window.firstResponder === pane.helpChoose,
                        "the keyboard focus on Cancel moves to Help me choose a method, the first of the general choices")
+        // Continue for two ranges chosen separately: the method opens with each range's column, in the order chosen, as
+        // Analyse opens it for separate ranges. Asked of the viewer as the pane asks it for a card's branch, for Browse
+        // methods and for a method the assistant proposes. Rows that are not consecutive are still refused.
+        try await select(cards, "selectCells({x:24,y:0,width:1,height:8,stack:[{x:25,y:0,width:1,height:8}]})", "Selection: Cards!Z1:Z8,Y1:Y8")
+        let twoRanges = try await viewer.prepareWorksheetAIAnalysis("TUnpaired", for: cards)
+        let beforeTwoRanges = viewer.documents.count
+        try await viewer.continueWorksheetAIAnalysis(twoRanges, for: cards, isCurrent: { true })
+        try await wait("Continue did not open the unpaired t test for two ranges") {
+            viewer.documents.count == beforeTwoRanges + 1 && viewer.active?.kind == "operation" && viewer.active?.operationSourceSnapshot != nil
+        }
+        let twoRangesRun = viewer.active!
+        let sliceList: [[String: Any]] = twoRangesRun.operationSourceSnapshot?["slices"] as? [[String: Any]] ?? []
+        let slices: [[Int]] = sliceList.map { [$0["column"] as? Int ?? -1, $0["firstRow"] as? Int ?? -1, $0["lastRow"] as? Int ?? -1] }
+        let twoRangesOpened: Bool = twoRangesRun.operationName == "TUnpaired" && twoRangesRun.operationSourceID == cards.id
+        try check(twoRanges.selectionLabel == "Z1:Z8,Y1:Y8" && twoRangesOpened && slices == [[25, 1, 8], [24, 1, 8]],
+                  "a method chosen in AI Assist for two ranges chosen separately opens with both, in the order chosen: \(twoRanges.selectionLabel) \(slices)")
+        viewer.remove(twoRangesRun)
+        viewer.tabs.selectTabViewItem(cards.item)
+        try await wait("AI Assist did not return to the card workbook") { viewer.active === cards && pane.workbookID == cards.id && !pane.isBusy }
+        try await grid(cards, "statsDirectGrid.selectRows([[0,2],[5,7]])")
+        var mixedRefusal = ""
+        do { _ = try await viewer.prepareWorksheetAIAnalysis("TUnpaired", for: cards) } catch { mixedRefusal = error.localizedDescription }
+        try check(mixedRefusal == "Select worksheet cells, worksheet columns, or consecutive rows before choosing a method. Use one kind of selection.",
+                  "rows that are not consecutive are refused before a method is offered: \(mixedRefusal.debugDescription)")
     }
 
     func stagedCards(_ cards: Document) async throws {
@@ -5922,7 +5971,7 @@ extension WorksheetAIHarness {
         try await select(cards, "selectCells({x:48,y:0,width:3,height:9})", "Selection: Cards!AW1:AY9")
         _ = try await waitCard("independent-interval", [], "The card was not drawn again for AW1:AY9", absent: ["columns of measurements are selected"])
         try click("check")
-        try await feedback("Select the two adjacent, visible sample columns in one worksheet range.", "Check did not refuse three columns of which two hold measurements")
+        try await feedback("Select the two visible sample columns, over the same rows.", "Check did not refuse three columns of which two hold measurements")
 
         // A column of group codes beside measurements: the card reads both, says what stands out, and stops no choice.
         let codes = "Column 1 holds only the values 1 and 2, so it may hold group codes and not measurements." + split

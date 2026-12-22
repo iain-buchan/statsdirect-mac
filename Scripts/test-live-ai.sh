@@ -4,8 +4,18 @@
 # method that fits each of fifteen made-up selections, as Windows' LiveAI.cs does, and STATSDIRECT_LIVE_ONLY_METHODS narrows those). Usage: test-live-ai.sh build|chatgpt|claude|copilot|forget-claude|forget-copilot <results folder>
 # [StatsDirect.app]. Copilot also needs STATSDIRECT_LIVE_CopilotTenantId and STATSDIRECT_LIVE_CopilotClientId. The test copy has its own
 # Keychain entries; the forget runs remove them. ChatGPT uses the installed app's sign-in: quit StatsDirect first. Its data
-# folder is put back as it was.
+# folder is put back as it was. A live run also requires STATSDIRECT_LIVE_OPT_IN equal to the provider argument.
 set -euo pipefail
+# Building a test app is offline. A live check requires consent to spend this specific provider's allowance.
+case "${1:-}" in
+  build|forget-claude|forget-copilot) ;;
+  chatgpt|copilot|claude)
+    if [[ "${STATSDIRECT_LIVE_OPT_IN:-}" != "$1" ]]; then
+      echo "No live questions sent. Set STATSDIRECT_LIVE_OPT_IN=$1 only to run this live check using your allowance." >&2
+      exit 2
+    fi ;;
+  *) echo "Choose build, chatgpt, claude, copilot, forget-claude or forget-copilot." >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/.."
 mkdir -p .build "$2"
 OUT="$(cd "$2" && pwd)"; COPY="$OUT/StatsDirect Live AI Test.app"

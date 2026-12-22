@@ -5,6 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build
+bash Scripts/test-gemini.sh
 TEST_WORK="$(mktemp -d "$PWD/.build/use-my-ai.XXXXXX")"
 trap 'rm -rf "$TEST_WORK"' EXIT
 SOURCES=(Sources/TutorRuntime.swift Sources/TutorRuntimeInstaller.swift Sources/AIConnection.swift Sources/AIProviderPolicy.swift Sources/ChatGPTTutor.swift)

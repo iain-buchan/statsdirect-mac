@@ -14,8 +14,8 @@ import {pairedDifferenceLayout} from '../Learn/paired-difference-plot.mjs';
 
 // The Windows texts (frmSpreadsheetGear.MeasurementDiagnostics.cs), the analysis's (operation-data.mjs worksheetInputFrom)
 // and the Mac card's for a cell the analysis refuses.
-const PAIRED_SELECTION = 'Select two adjacent, visible columns of matched measurements in one worksheet range.';
-const INDEPENDENT_SELECTION = 'Select the two adjacent, visible sample columns in one worksheet range.';
+const PAIRED_SELECTION = 'Select two visible columns of matched measurements, over the same rows.';
+const INDEPENDENT_SELECTION = 'Select the two visible sample columns, over the same rows.';
 const TOO_LARGE = 'A paired difference is too large to check. Rescale the measurements and try again.';
 const EXCEL_ERRORS = 'The selection contains Excel errors. Correct them in Excel and reopen the workbook.';
 const RECALCULATE = 'Recalculate and save this workbook in Excel, then reopen it before analysing formula cells.';
@@ -53,7 +53,7 @@ const titled = (cells = [], options = {}) => book([...TITLED.filter(c => !cells.
 const read = (w, selection, design = 'paired') => measurementColumns(w, 0, selection, design);
 const differences = result => Array.from(result.differences);
 
-test('the card reads one rectangle two columns wide, or two adjacent whole columns, down to the last value', () => {
+test('the card reads one rectangle two columns wide, or two whole columns side by side, down to the last value', () => {
   // Windows' A1:B6 example without its titles: the differences are 1, 3, 2, 2, 4.
   const w = book([...numbers(0, 0, [11, 14, 17, 22, 23]), ...numbers(1, 0, [10, 11, 15, 20, 19]), ...numbers(2, 0, [1, 2, 3, 4, 5])], {width: 3});
   const fields = {sheet: 0, sheetName: 'Data', design: 'paired', left: 0, right: 1, headerRow: false, firstRow: 1, lastRow: 5, pairs: 5};
@@ -69,19 +69,45 @@ test('the card reads one rectangle two columns wide, or two adjacent whole colum
   assert.deepEqual([below.firstRow, below.lastRow, below.pairs, below.error], [null, null, 0, undefined]);
 });
 
+test('two single columns chosen separately over the same rows are read too, the left one first (Windows 5.4.12)', () => {
+  const w = book([...numbers(0, 0, [11, 14, 17, 22, 23]), ...numbers(1, 0, [10, 11, 15, 20, 19]), ...numbers(2, 0, [1, 2, 3, 4, 5])], {width: 3});
+  const fields = {sheet: 0, sheetName: 'Data', design: 'paired', left: 0, right: 2, headerRow: false, firstRow: 1, lastRow: 5, pairs: 5};
+  const single = (x, y, height) => ({x, y, width: 1, height});
+  // Two whole columns, and two rectangles one column wide chosen in either order: column A less column C.
+  for (const selection of [columns([0, 1], [2, 3]), rect(2, 0, 1, 5, [single(0, 0, 5)]), rect(0, 0, 1, 5, [single(2, 0, 5)])]) {
+    const {fingerprint, differences: d, ...result} = read(w, selection);
+    assert.deepEqual([result, Array.from(d)], [fields, [10, 12, 14, 18, 18]]);
+    assert.equal(fingerprint, selectionFingerprint(w, 0, selection));
+  }
+  const {fingerprint, differences: d, ...part} = read(w, rect(1, 1, 1, 3, [single(2, 1, 3)]));
+  assert.deepEqual([part, Array.from(d)], [{...fields, left: 1, right: 2, firstRow: 2, lastRow: 4, pairs: 3}, [9, 12, 16]]);
+  // Each sample on its own, as for two columns side by side.
+  const samples = read(w, columns([0, 1], [2, 3]), 'independent').samples;
+  assert.deepEqual(samples.map(sample => [sample.count, sample.values]), [[5, [11, 14, 17, 22, 23]], [5, [1, 2, 3, 4, 5]]]);
+  // The plot names the two columns that were read.
+  const {plot} = pairedDifferencePlot(w, 0, columns([0, 1], [2, 3]));
+  assert.deepEqual([plot.first, plot.second, plot.count], ['A', 'C', 5]);
+});
+
 test('every other selection is refused with the Windows texts, and still carries the fields and the fingerprint', () => {
   const w = book([...numbers(0, 0, [1, 2, 3]), ...numbers(1, 0, [4, 5, 6]), ...numbers(2, 0, [7, 8, 9])], {width: 3});
   const refused = {
     'a single cell': rect(0, 0, 1, 1), 'one column': rect(0, 0, 1, 3), 'three columns': rect(0, 0, 3, 3),
     'two rectangles': rect(0, 0, 2, 3, [{x: 0, y: 5, width: 2, height: 2}]),
-    'one whole column': columns([0, 1]), 'three whole columns': columns([0, 3]), 'whole columns apart': columns([0, 1], [2, 3]),
+    'one whole column': columns([0, 1]), 'three whole columns': columns([0, 3]),
+    'single columns over different rows': rect(0, 0, 1, 3, [{x: 2, y: 1, width: 1, height: 3}]),
+    'single columns of different lengths': rect(0, 0, 1, 3, [{x: 2, y: 0, width: 1, height: 2}]),
+    'one column chosen twice': rect(0, 0, 1, 3, [{x: 0, y: 0, width: 1, height: 3}]),
+    'three single columns': rect(0, 0, 1, 3, [{x: 1, y: 0, width: 1, height: 3}, {x: 2, y: 0, width: 1, height: 3}]),
+    'a single column beside two': rect(0, 0, 1, 3, [{x: 1, y: 0, width: 2, height: 3}]),
+    'a whole column with a single column': {...rect(2, 0, 1, 3), columns: pieces([0, 1])},
     'whole rows': rows([0, 3]), 'every row (the corner)': rows([0, 100]), 'nothing': {columns: CompactSelection.empty(), rows: CompactSelection.empty()},
     'a right column beyond the sheet': rect(2, 0, 2, 3), 'whole columns beyond the sheet': columns([2, 4]),
     'the trailing "Add a row" row': rect(0, 100, 2, 1), 'a rectangle wholly outside the grid': rect(5, 0, 2, 1),
     'a rectangle with whole columns': {...rect(0, 0, 2, 3), columns: pieces([0, 2])}
   };
   // Windows 5.4.11: three or more selected columns of measurements are named as that, for the card to say.
-  const threeColumns = new Set(['three columns', 'three whole columns', 'whole rows', 'every row (the corner)']);
+  const threeColumns = new Set(['three columns', 'three whole columns', 'whole rows', 'every row (the corner)', 'three single columns', 'a single column beside two']);
   for (const [name, selection] of Object.entries(refused)) {
     assert.deepEqual(read(w, selection), {sheet: 0, sheetName: 'Data', design: 'paired', left: null, right: null, headerRow: false,
       firstRow: null, lastRow: null, fingerprint: selectionFingerprint(w, 0, selection), error: PAIRED_SELECTION,
@@ -328,7 +354,10 @@ test('the transfer posts the paired differences as one f64 snapshot column, and 
 
 test('the selection and overflow texts are word for word those of Windows', () => {
   const windows = readFileSync(new URL('../FullEngine/Upstream/StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs', import.meta.url), 'utf8');
-  for (const text of [PAIRED_SELECTION, INDEPENDENT_SELECTION, TOO_LARGE]) assert.ok(windows.includes(`"${text}"`), text);
+  assert.ok(windows.includes(`"${TOO_LARGE}"`), TOO_LARGE);
+  // The selection texts are those of Windows 5.4.12, which reads two columns chosen separately (SelectedColumnPair). A
+  // pinned engine older than that holds the texts for two adjacent columns, so they are compared from 5.4.12 on.
+  if (windows.includes('SelectedColumnPair')) for (const text of [PAIRED_SELECTION, INDEPENDENT_SELECTION]) assert.ok(windows.includes(`"${text}"`), text);
 });
 
 // The analysis's own path for the same selection, cell by cell: analysisMetadata, worksheetRows, columnValues and

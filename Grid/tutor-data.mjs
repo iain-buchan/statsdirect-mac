@@ -25,17 +25,32 @@ function selectionFor(store,selection={}) {
   if(rows.length){const ordered=[...rows].sort((a,b)=>a-b);if(ordered.at(-1)-ordered[0]+1!==ordered.length)return {...selected,noncontiguousRows:true};selected.range={first:ordered[0]+1,last:ordered.at(-1)+1};}
   return selected;
 }
-// Copilot receives a snapshot directly, without an interactive read tool.
-// A cursor must never silently give it the entire sheet. Do not even look up
-// headings until the visible rectangle has passed all the checks.
-export function copilotSelection(workbook, index, selection = {}) {
+// What Send gives an assistant that cannot read a workbook for itself (Claude, Microsoft Copilot, Google Gemini), as on
+// Windows from 5.4.12 (frmSpreadsheetGear.SnapshotRead). A selected block, one area of more than one cell, is sent as it is,
+// and refused with the reason when it cannot be sent. With no block selected (one cell, several separate areas or nothing)
+// the worksheet in view is sent whole: every column that holds anything, from the first row that holds anything to the
+// last. A worksheet that cannot be sent whole sends no cells, as a lone cell always did, and `notice` says why. Headings
+// are not looked up until every check has passed.
+export function copilotSelection(workbook, index, selection = {}, highlighted = '') {
   const sheet = workbook.sheets[index], cols = [...selection.columns ?? []].sort((a,b) => a-b);
+  // Whole rows can number a million: only their ends and their count are read.
+  const rows = selection.rows ?? [];
+  let top = Infinity, bottom = -1;
+  for (const row of rows) { if (row < top) top = row; if (row > bottom) bottom = row; }
   // The reason chooses the sentence the person sees (AIDataFailure).
-  if (!sheet || sheet.hidden || selection.multipleAreas || selection.rows?.length || cols.some((c,i) => c !== cols[0]+i))
-    return {blocked:'rectangle'};
-  // Whole columns run to the last used row, as on Windows.
-  const r = cols.length ? {x:cols[0],y:0,width:cols.length,height:extent(sheet.store).lastRow} : selection.range;
-  if (!r || (!cols.length && r.width === 1 && r.height === 1)) return {empty:true};
+  if (!sheet || sheet.hidden) return selection.multipleAreas || (!cols.length && !rows.length && !multiCell(selection.range))
+    ? {empty:true} : {blocked:'rectangle'};
+  const adjacent = list => list.every((v,i) => v === list[0]+i);
+  // Whole columns run to the last used row and whole rows are their used columns, as on Windows.
+  let r = null;
+  if (!selection.multipleAreas) {
+    if (cols.length && !rows.length && adjacent(cols)) r = {x:cols[0],y:0,width:cols.length,height:extent(sheet.store).lastRow};
+    else if (rows.length && !cols.length && bottom-top+1 === rows.length) {
+      const used = extent(sheet.store).columns;
+      if (used.length) r = {x:used[0],y:top,width:used.at(-1)-used[0]+1,height:rows.length};
+    } else if (!cols.length && !rows.length && multiCell(selection.range)) r = selection.range;
+  }
+  if (!r) return wholeWorksheet(sheet, index, highlighted);
   const {x,y,width,height} = r;
   if (![x,y,width,height].every(Number.isSafeInteger) || x < 0 || y < 0 || width < 1 || height < 1 ||
       width > 32 || x+width > sheet.store.columns.length || y+height > sheet.store.rows ||
@@ -47,6 +62,28 @@ export function copilotSelection(workbook, index, selection = {}) {
     } else if (span.first === 0 || (span.first < y+height && span.last >= y)) return {blocked:'hidden'};
   }
   return {columns:Array.from({length:width},(_,i)=>x+i), firstRow:y+1, lastRow:y+height, sheetIndex:index};
+}
+function multiCell(range) { return !!range && (range.width > 1 || range.height > 1); }
+// The worksheet in view, whole. `whole` marks the read; `notice` is 'large' or 'hidden' when no cells can go.
+function wholeWorksheet(sheet, index, highlighted) {
+  const store = sheet.store, columns = [];
+  let first = Infinity, last = -1;
+  for (let c = 0; c < store.columns.length; c++) {
+    const bounds = populatedBounds(store, [c]);
+    if (!bounds) continue;
+    columns.push(c); first = Math.min(first, bounds.first); last = Math.max(last, bounds.last);
+  }
+  // Nothing on the worksheet, or only the column names in row 1: no cells go and nothing is said.
+  if (!columns.length || (store.headerRow && last === 0)) return {empty:true};
+  // Windows does not read a used range of more than ten times what can be sent.
+  if ((last-first+1) * (columns.at(-1)-columns[0]+1) > 40000 || columns.length > 32 || (last-first+1) * columns.length > 4000)
+    return {empty:true, notice:'large'};
+  for (const span of sheet.hiddenSpans ?? []) {
+    if (span.columns) {
+      if (store.inserts?.length || columns.some(c => c >= span.first && c <= span.last)) return {empty:true, notice:'hidden'};
+    } else if (span.first === 0 || (span.first <= last && span.last >= first)) return {empty:true, notice:'hidden'};
+  }
+  return {columns, firstRow:first+1, lastRow:last+1, sheetIndex:index, whole:true, ...(highlighted ? {highlighted} : {})};
 }
 
 export function tutorInfo(workbook,sheetIndex,selection={}) {

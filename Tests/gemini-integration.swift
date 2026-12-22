@@ -1,0 +1,352 @@
+import Cocoa
+import WebKit
+
+/// Where this check keeps Google's sign-in: a file of the run, never the Keychain.
+final class GeminiFileKeeper: GeminiSignInKeeper {
+    let file: URL
+    init(_ file: URL) { self.file = file }
+    var exists: Bool { FileManager.default.fileExists(atPath:file.path) }
+    func load() -> Data? { try? Data(contentsOf:file) }
+    func save(_ data: Data) -> Bool { (try? data.write(to:file,options:.atomic)) != nil }
+    func remove() -> Bool { try? FileManager.default.removeItem(at:file); return !exists }
+}
+
+extension CopilotChecks {
+    /// Quitting with a live connection, in an app session of its own: StatsDirect for Windows 5.4.12 closes the connection before
+    /// its process ends, and StatsDirect for Mac does so as it quits. This connects and leaves the connection live. The script that
+    /// started the session then looks at what is left once the process has gone: Google's program stopped, no private folder, the
+    /// sign-in still kept. The same session checks that a folder which an earlier StatsDirect abandoned, made by the script before
+    /// the start, went at start-up with another AI provider chosen.
+    static func geminiQuit(_ v: Viewer) async throws {
+        let fm = FileManager.default, environment = ProcessInfo.processInfo.environment
+        guard let fake = environment["STATSDIRECT_GEMINI_FAKE"], fm.fileExists(atPath:fake),
+              let place = environment["STATSDIRECT_GEMINI_QUIT"], let left = environment["STATSDIRECT_GEMINI_ABANDONED"]
+        else { throw CopilotFailure.changed }
+        let abandoned = URL(fileURLWithPath:left)
+        try check(abandoned.deletingLastPathComponent().resolvingSymlinksInPath().path == fm.temporaryDirectory.resolvingSymlinksInPath().path
+                  && abandoned.lastPathComponent.hasPrefix(AntigravityProcess.folderPrefix) && v.aiService.provider == .chatGPT,
+                  "the abandoned folder of this check is where StatsDirect keeps a Gemini connection's private folder")
+        try await wait("abandoned Gemini folder removed at start-up") { !fm.fileExists(atPath:abandoned.path) }
+        try check(v.aiService.provider == .chatGPT,
+                  "a Gemini folder that an earlier StatsDirect abandoned is removed at start-up, whichever AI provider is chosen")
+        let root = URL(fileURLWithPath:place), profile = root.appendingPathComponent("profile")
+        let temp = root.appendingPathComponent("connections")
+        for folder in [profile,temp] {
+            try fm.createDirectory(at:folder,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        }
+        let keeper = GeminiFileKeeper(profile.appendingPathComponent("kept-sign-in"))
+        let transport = GeminiConfiguration(executable:URL(fileURLWithPath:"/usr/bin/python3"),arguments:[fake,profile.path],
+                                            idle:4,reply:12,restore:8,signIn:12,temp:temp,keeper:keeper) { _ in
+            let file = profile.appendingPathComponent("opened.jsonl")
+            let text = ((try? String(contentsOf:file,encoding:.utf8)) ?? "") + "\"opened\"\n"
+            try? Data(text.utf8).write(to:file,options:.atomic)
+            return true
+        }
+        let mock = FixtureHTTP()
+        v.aiService = AIService(v,credentials:FixtureCredentials(),http:mock,claudeHTTP:mock,geminiConfiguration:transport,policy:{
+            AIProviderPolicy(managed:[:],preferred:AIProviderPreference.defaultProvider)
+        })
+        let options = v.aiOptions, title = "Google Gemini (via Antigravity)"
+        options.openBrowser = { _ in true }
+        guard let item = options.providerPopup.item(withTitle:title), let action = options.providerPopup.action else { throw CopilotFailure.changed }
+        options.providerPopup.select(item)
+        _ = options.providerPopup.sendAction(action,to:options.providerPopup.target)
+        v.openAIOptions()
+        try await wait("sign-in offered before the quit") {
+            !v.openingTutorConnection && options.primary.isEnabled && options.primary.title == "Continue with Google…"
+        }
+        options.primary.performClick(nil)
+        try await wait("connection before the quit") {
+            !v.openingTutorConnection && v.aiService.recipient != nil && options.primary.title == "Disconnect"
+        }
+        options.window.performClose(nil)
+        let folders = ((try? fm.contentsOfDirectory(atPath:temp.path)) ?? []).filter { $0.hasPrefix(AntigravityProcess.folderPrefix) }
+        let running = Process()
+        running.executableURL = URL(fileURLWithPath:"/usr/bin/pgrep")
+        running.arguments = ["-f",profile.path]
+        running.standardOutput = FileHandle.nullDevice
+        try running.run()
+        running.waitUntilExit()
+        try check(folders.count == 1 && running.terminationStatus == 0 && keeper.exists && mock.requests.isEmpty,
+                  "a live Gemini connection has its private folder, Google's program running and its sign-in kept")
+    }
+
+    static func geminiIntegration(_ v: Viewer, scratch: URL) async throws {
+        guard let fake = ProcessInfo.processInfo.environment["STATSDIRECT_GEMINI_FAKE"],
+              FileManager.default.fileExists(atPath: fake) else { throw CopilotFailure.changed }
+        let profile = scratch.appendingPathComponent("synthetic-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at:profile,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        // The client refuses a private folder under a development project, so its folders go in the system's temporary folder.
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("statsdirect-gemini-app-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at:temp,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        defer { try? FileManager.default.removeItem(at:temp) }
+        let keeper = GeminiFileKeeper(profile.appendingPathComponent("kept-sign-in"))
+        final class Pages { var opened: [URL] = [] }
+        let pages = Pages()
+        let transport = GeminiConfiguration(executable:URL(fileURLWithPath:"/usr/bin/python3"),arguments:[fake,profile.path],
+                                            idle:4,reply:12,restore:8,signIn:12,temp:temp,keeper:keeper) { address in
+            pages.opened.append(address)
+            // The stand-in's sign-in step waits for this, as Google's waits for the browser.
+            let file = profile.appendingPathComponent("opened.jsonl")
+            let text = ((try? String(contentsOf:file,encoding:.utf8)) ?? "") + "\"opened\"\n"
+            try? Data(text.utf8).write(to:file,options:.atomic)
+            return true
+        }
+        let mock = FixtureHTTP()
+        var managed: [String:Any] = [:]
+        v.aiService = AIService(v,credentials:FixtureCredentials(),http:mock,claudeHTTP:mock,geminiConfiguration:transport,policy:{
+            AIProviderPolicy(managed:managed,preferred:AIProviderPreference.defaultProvider)
+        })
+        try check(AIProviderPolicy(managed:["AIProvider":"Gemini"],preferred:.chatGPT).allows(.gemini) &&
+                  !AIProviderPolicy(managed:["DisableOnlineTutor":true],preferred:.gemini).allows(.gemini),
+                  "Gemini can be managed and the disable policy always wins")
+        let options = v.aiOptions, title = "Google Gemini (via Antigravity)"
+        var opened: [URL] = []
+        options.openBrowser = { opened.append($0); return true }
+        guard let item = options.providerPopup.item(withTitle:title), let action = options.providerPopup.action else { throw CopilotFailure.changed }
+        options.providerPopup.select(item)
+        _ = options.providerPopup.sendAction(action,to:options.providerPopup.target)
+        v.openAIOptions()
+        try await wait("sign-in offered") { !v.openingTutorConnection && options.primary.isEnabled && options.primary.title == "Continue with Google…" }
+        try check(options.providerPopup.titleOfSelectedItem == title && opened.isEmpty && pages.opened.isEmpty && mock.requests.isEmpty &&
+                  options.secondary.isHidden && !FileManager.default.fileExists(atPath:profile.appendingPathComponent("calls.jsonl").path),
+                  "choosing Gemini without a saved sign-in does not start agy, a browser or a network request")
+        options.primary.performClick(nil)
+        try await wait("synthetic connection") { !v.openingTutorConnection && v.aiService.recipient != nil && options.primary.title == "Disconnect" }
+        try check(options.modelPopup.isHidden && !options.modelLoading.isHiddenOrHasHiddenAncestor
+                  && options.modelLoading.stringValue == "Gemini Helium", "the one Gemini model is shown, with no choice of it")
+        try check(options.status.stringValue.contains("Google account") && options.secondary.isHidden && pages.opened.count == 1
+                  && opened.isEmpty && keeper.exists,
+                  "connected as Google account after one sign-in page, with Disconnect the only button and the sign-in kept")
+        for width: CGFloat in [380,520] {
+            options.window.setContentSize(NSSize(width:width, height:440))
+            options.refresh()
+            guard let content = options.window.contentView else { throw CopilotFailure.changed }
+            content.layoutSubtreeIfNeeded()
+            let controls: [NSView] = [options.providerPopup,options.modelLoading,options.primary,options.done]
+            try check(content.bounds.width <= width+1 && controls.allSatisfy {
+                $0.frame.width >= $0.intrinsicContentSize.width-1 && content.bounds.contains($0.convert($0.bounds,to:nil))
+            }, "Gemini provider, model, Disconnect and Done fit at \(Int(width)) points")
+            try ClaudeChecks.render(options.window,"gemini-" + String(Int(width)))
+        }
+        options.window.performClose(nil)
+        func file(_ name:String) -> URL { profile.appendingPathComponent(name) }
+        func recorded(_ name:String = "prompts") -> [String] {
+            let data = (try? String(contentsOf:file(name + ".jsonl"), encoding:.utf8)) ?? ""
+            return data.split(separator:"\n").compactMap { try? JSONDecoder().decode(String.self, from:Data($0.utf8)) }
+        }
+        func lastPayload() throws -> [String:Any] {
+            guard let prompt = recorded().last, let line = prompt.split(separator:"\n").last,
+                  let payload = try JSONSerialization.jsonObject(with:Data(line.utf8)) as? [String:Any] else { throw CopilotFailure.invalidReply }
+            return payload
+        }
+        func grid(_ doc: Document,_ script: String) async throws {
+            _ = try await doc.web.callAsyncJavaScript(script + ";return true",arguments:[:],in:nil,contentWorld:.page)
+        }
+        guard let worksheet = v.active else { throw CopilotFailure.changed }
+        v.openWorksheetAI(worksheet)
+        guard let pane = v.worksheetAI else { throw CopilotFailure.changed }
+        func ask(_ text:String) async throws {
+            pane.input.string = text
+            pane.send()
+            try await wait("complete Gemini turn or permission card") { !pane.isBusy }
+        }
+        let starter = "document.querySelector('#messages .worksheet-starters [data-worksheet-starter=openExample]:enabled')"
+        try await wait("public Example starter") {
+            guard pane.visible, worksheet.gridPageReady, !worksheet.web.isLoading,
+                  worksheet.pendingWorkbook == nil, worksheet.aiWorksheet != nil, !v.aiService.isCheckingAccount else { return false }
+            return (try? await pane.transcript.web.evaluateJavaScript("!!" + starter)) as? Bool == true
+        }
+        _ = try await pane.transcript.web.evaluateJavaScript(starter + ".click()")
+        try await wait("Example sharing") {
+            guard let book = v.active, book.isDistributedExample, book.pendingWorkbook == nil, book.aiWorksheet?.hasData == true else { return false }
+            return pane.workbookID == book.id && pane.share.state == .on && pane.confirm.state == .on
+        }
+        guard let book = v.active else { throw CopilotFailure.changed }
+        try check(recorded().isEmpty && pane.sharingButton.title == "Sharing the public Example workbook",
+                  "the verified Example starts shared in this conversation only and has made no requests")
+        func select(_ n:Int) async throws {
+            try await grid(book,"statsDirectGrid.selectCells({x:0,y:1,width:2,height:\(n)})")
+            try await wait("PEFR selection") { book.aiWorksheet?.label.contains("A2:B\(n+1)") == true }
+        }
+        try await select(9)
+        pane.helpChoose.performClick(nil)
+        try await wait("local goal") { !pane.isBusy && pane.clarification?.card.dimension == "goal" && pane.guidanceFingerprint != nil }
+        _ = await pane.answerClarification("within",token:pane.guidanceToken)
+        try await wait("local scale") { pane.clarification?.card.dimension == "scale" && pane.guidanceFingerprint != nil }
+        _ = await pane.answerClarification("interval",token:pane.guidanceToken)
+        try await wait("local distribution") { pane.distribution?.card.check?.pairCount == 9 }
+        let decision = pane.distribution?.card.check
+        try check(recorded().isEmpty && decision?.suggestedBranch == "normal" && decision?.methods["normal"] == "TPaired",
+                  "local nine-pair diagnostics keep the paired t default without contacting Gemini")
+        // The method guide is StatsDirect's own (Windows 5.4.12): its question, typed, starts it; a typed answer is taken as the
+        // card's; and its end is a question in the box for the user to review. No card answer starts a Gemini turn.
+        pane.input.string = "Help me choose a method"
+        pane.send()
+        try await wait("typed guide") {
+            pane.clarification?.card.dimension == "goal" && pane.distribution == nil && pane.guidanceFingerprint != nil && pane.input.string.isEmpty
+        }
+        _ = await pane.answerClarification("association",token:pane.guidanceToken)
+        try await wait("local scale for a relationship") { pane.clarification?.card.dimension == "scale" && pane.guidanceFingerprint != nil }
+        pane.input.string = "Ordinal"
+        pane.send()
+        try await wait("typed answer, local design") {
+            pane.clarification?.card.dimension == "design" && pane.guidanceFingerprint != nil && pane.input.string.isEmpty
+        }
+        _ = await pane.answerClarification("paired",token:pane.guidanceToken)
+        try await wait("reviewable draft") {
+            let text = try? await pane.transcript.web.evaluateJavaScript("Array.from(document.querySelectorAll('article.assistant')).at(-1)?.textContent")
+            return pane.clarification == nil && (text as? String)?.contains(WorksheetAIPane.reviewDraft) == true
+        }
+        try check(recorded().isEmpty && pane.input.string.hasPrefix("Help me choose a statistical method. My investigation is the relationship between two variables measured on the same group. My outcome is measured on an ordinal scale. The measurements are matched"),
+                  "the guide's answers become one question to review, and nothing is sent")
+        pane.helpChoose.performClick(nil)
+        try await wait("guide again") { pane.clarification?.card.dimension == "goal" && pane.guidanceFingerprint != nil }
+        let kept = pane.input.string
+        _ = await pane.answerClarification("unsure",token:pane.guidanceToken)
+        try await wait("draft left alone") {
+            let text = try? await pane.transcript.web.evaluateJavaScript("Array.from(document.querySelectorAll('article.assistant')).at(-1)?.textContent")
+            return pane.clarification == nil && (text as? String)?.contains("Your draft is unchanged. You can use this question instead.") == true
+        }
+        try check(recorded().isEmpty && pane.input.string == kept, "a draft in the box is never replaced")
+        pane.input.string = ""
+        for n in [5,9] {
+            try await select(n)
+            let question = "Use just my selected \(n) pairs"
+            let count = recorded().count
+            try await ask(question)
+            try check(recorded().count == count+1 && recorded("models").last == "helium",
+                      "one request, Gemini Helium, no automatic retry")
+            let result = try lastPayload()
+            let snapshots = result["approvedSnapshots"] as? [[String:Any]] ?? []
+            try check(result["currentQuestion"] as? String == question && snapshots.count == 1 &&
+                      (result["earlierMessages"] as? [Any])?.isEmpty == true && (result["reference"] as? String)?.hasPrefix(WorksheetAIPane.methodListHeading) == true &&
+                      snapshots.first?["rowCount"] as? Int == n && snapshots.first?["lastRow"] as? Int == n+1 &&
+                      snapshots.first?["rowCoverage"] == nil,
+                      "only the selected \(n) pairs, the method list and no earlier message")
+            try verifyR(snapshots.first,expected:n == 5 ? 62.6 : 56.11111111111111,count:n)
+            try await wait("local dispatch receipt") {
+                let text = try? await pane.transcript.web.evaluateJavaScript("Array.from(document.querySelectorAll('article.assistant')).at(-1)?.textContent")
+                return (text as? String)?.contains("A2:B\(n+1)") == true
+            }
+        }
+        try await grid(book,"statsDirectGrid.setCellText({col:0,row:2,text:'EDIT_PRIVATE_SENTINEL'})")
+        try await wait("Example sharing withdrawn") { book.gridDirty && pane.share.state == .off && pane.confirm.state == .off }
+        try await ask("Teach me about sample designs")
+        try check(recorded().last == "Teach me about sample designs",
+                  "editing the public Example ends approval: the question alone is sent")
+        let report = v.makeReport()
+        report.title = "PRIVATE_REPORT_TITLE"
+        for marker in ["QZ_OLDER_RESULT","QZ_LATEST_RESULT"] {
+            v.appendReport(ReportEntry(id:UUID().uuidString,title:"Paired Student t test",operation:"TPaired",
+                body:"<p>Mean of differences = 56.111111 (n = 9)</p><p>\(marker)</p>",record:nil),to:report)
+            try await wait("new visible result") {
+                let text = try? await report.web.evaluateJavaScript("document.body.innerText")
+                return v.active === report && (text as? String)?.contains(marker) == true && pane.visible
+            }
+        }
+        let previous = recorded().count
+        try await ask("Interpret these results")
+        try check(pane.clarification?.card.reportID == report.id && recorded().count == previous &&
+                  pane.clarification?.card.question == "Share the latest analysis result in “PRIVATE_REPORT_TITLE” with Google Gemini for this question only? Check the result for personal details first. The workbook stays private.",
+                  "no report read before permission, asked in Windows' words")
+        try await ask("No.")
+        try check(pane.clarification == nil && recorded().count == previous, "declining the report stays local")
+        try await ask("Explain these results")
+        try check(pane.clarification?.card.reportID == report.id && recorded().count == previous, "a new request needs its own approval")
+        try await ask("Yes.")
+        let reply = try lastPayload(), request = recorded().last ?? ""
+        try check(recorded().count == previous + 1 && reply["currentQuestion"] as? String == "Explain these results" &&
+                  request.contains("QZ_LATEST_RESULT") && !request.contains("QZ_OLDER_RESULT") && !request.contains("PRIVATE_REPORT_TITLE") &&
+                  !request.contains("EDIT_PRIVATE_SENTINEL") && !request.contains("Interpret these results") &&
+                  (reply["earlierMessages"] as? [Any])?.isEmpty == true && reply["reference"] as? String == "" &&
+                  request.hasPrefix(GeminiText.resultInstructions) && pane.share.state == .off,
+                  "independent one-use approval resumes the question with one result and no workbook or history")
+        try await ask("What is the purpose of a protocol?")
+        try check(recorded().count == previous + 2 && recorded().last == "What is the purpose of a protocol?",
+                  "the one-use result does not accompany a later turn")
+        try "partial".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+        pane.input.string = "Partial response"
+        pane.send()
+        try await wait("interruptible answer") { pane.isBusy && pane.stopButton.isEnabled && recorded().count == previous+3 }
+        pane.stopButton.performClick(nil)
+        try await wait("stop") { !pane.isBusy }
+        try "".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+        try await ask("A new question after Stop")
+        try check(recorded().count == previous+4 && recorded().last == "A new question after Stop",
+                  "Stop is bounded, does not retry and leaves the next question usable")
+        let ai = v.scriptAI
+        ai.open(report)
+        try await wait("Gemini report pane") { ai.visible && !ai.isBusy && v.aiService.account != nil }
+        ai.shareScript.state = .on
+        ai.sharingChanged()
+        v.aiSharing.approve()
+        ai.updateConnection()
+        func sendFromPane(_ question:String) async throws -> String {
+            let old = recorded().count
+            ai.input.string = question
+            ai.send()
+            try await wait("Gemini document reply") { !ai.isBusy }
+            try check(recorded().count == old + 1, "quick Send dispatches once after opening the document (\(ai.notice.stringValue))")
+            return recorded().last ?? ""
+        }
+        let reportPrompt = try await sendFromPane("Explain the report QZ_REPORT_ONLY")
+        try check(reportPrompt.contains("QZ_LATEST_RESULT") && !reportPrompt.contains("EDIT_PRIVATE_SENTINEL") &&
+                  !reportPrompt.contains("A new question after Stop"), "Report AI uses only its own approved material")
+        let script = v.makeRScript(script:"print('QZ_SCRIPT_ONLY')",saved:true)
+        ai.open(script)
+        ai.shareScript.state = .on
+        ai.sharingChanged()
+        v.aiSharing.approve()
+        ai.updateConnection()
+        let scriptPrompt = try await sendFromPane("Talk me through this script")
+        try check(scriptPrompt.contains("QZ_SCRIPT_ONLY") && !scriptPrompt.contains("QZ_REPORT_ONLY") &&
+                  !scriptPrompt.contains("QZ_LATEST_RESULT"), "Script AI keeps the approved script separate from Report AI")
+        ai.shareScript.state = .off
+        ai.sharingChanged()
+        let plain = try await sendFromPane("What else should I learn?")
+        try check(plain == "What else should I learn?", "with script sharing off the question alone is sent")
+        v.openLearning()
+        guard let learning = v.documents.first(where:{$0.kind == "learn"}) else { throw CopilotFailure.changed }
+        try await wait("Gemini Learning") { learning.learningRendererReady }
+        learning.learningSourceID = "__none__"
+        try await wait("Gemini Learning account on Send") {
+            let hint = try? await learning.web.evaluateJavaScript("document.getElementById('sendHelp')?.textContent")
+            return (hint as? String)?.contains("Google Gemini as Google account") == true
+        }
+        func lesson(_ text:String) async throws -> String {
+            let sent = recorded().count
+            _ = try await v.learningJavaScript(learning,"({ok:(document.getElementById('question').value='\(text)',document.getElementById('send').click(),true)})")
+            try await wait("Gemini lesson answer") {
+                guard let messages = learning.learningState?["conversation"] as? [[String:Any]] else { return false }
+                return learning.learningTask == nil && recorded().count == sent+1 && messages.last?["text"] as? String == "Synthetic Gemini reply."
+            }
+            return recorded().last ?? ""
+        }
+        let lessonA = try await lesson("What is variation QZ_LESSON_A?")
+        try check(lessonA == "What is variation QZ_LESSON_A?", "a Learning question with no documents is sent alone, without the lesson")
+        let original = v.aiService.recipient
+        v.openAIOptions()
+        try await wait("disconnect available") { !v.openingTutorConnection && options.primary.title == "Disconnect" && options.primary.isEnabled }
+        options.primary.performClick(nil)
+        try await wait("Gemini disconnected") { v.aiService.recipient == nil && options.primary.title == "Continue with Google…" }
+        try check(!keeper.exists && options.detail.stringValue == GeminiText.disconnected && pages.opened.count == 1,
+                  "Disconnect forgets the saved sign-in and says so")
+        options.primary.performClick(nil)
+        try await wait("second Gemini connection") {
+            !v.openingTutorConnection && v.aiService.recipient != nil && v.aiService.recipient != original && options.primary.title == "Disconnect"
+        }
+        try check(pages.opened.count == 2 && keeper.exists, "after Disconnect, Continue with Google opens Google's page again")
+        options.window.performClose(nil)
+        try await wait("Learning after reconnecting") {
+            let hint = try? await learning.web.evaluateJavaScript("document.getElementById('sendHelp')?.textContent")
+            return (hint as? String)?.contains("Google Gemini as Google account") == true
+        }
+        let lessonB = try await lesson("Discuss standard deviation QZ_LESSON_B")
+        try check(lessonB == "Discuss standard deviation QZ_LESSON_B", "nothing of the earlier connection goes with the next question")
+        managed = ["AIProvider":"MicrosoftCopilot","CopilotTenantId":mock.config.tenant,"CopilotClientId":mock.config.client]
+        v.aiService.synchronise()
+        try check(v.aiService.provider == .copilot && v.aiService.recipient == nil && mock.requests.isEmpty && opened.isEmpty && pages.opened.count == 2,
+                  "Copilot-only policy retires the Gemini connection without transferring or retrying the turn")
+    }
+}

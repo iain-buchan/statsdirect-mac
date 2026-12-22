@@ -75,12 +75,57 @@ struct CopilotRequest {
         request.httpBody = body
         return request
     }
+    /// Whether a 403's body is Work IQ's exhausted quota, by Windows' rule: at most 1,024 bytes, an object at the root, and
+    /// exactly one "error" field whose value is the string QuotaExhausted. Every other field is ignored. A repeated "error"
+    /// field is not trusted, whatever its values.
+    static func quotaExhausted(_ body: Data) -> Bool {
+        guard body.count <= 1024, let root = try? JSONSerialization.jsonObject(with:body) as? [String:Any],
+              let code = root["error"] as? String, code == "QuotaExhausted" else { return false }
+        return rootFields(body)?.filter { $0 == "error" }.count == 1
+    }
+    /// The names of the root object's fields as written, repeats included. JSONSerialization keeps one of a repeated name
+    /// and does not say so. Nil when the text nests more than eight levels, as Windows' reader refuses it.
+    private static func rootFields(_ body: Data) -> [String]? {
+        let bytes = [UInt8](body)
+        var names = [String](), depth = 0, quoted = false, escaped = false, wantsName = false, start = 0
+        for (i,byte) in bytes.enumerated() {
+            if quoted {
+                if escaped { escaped = false }
+                else if byte == 0x5C { escaped = true }
+                else if byte == 0x22 {
+                    quoted = false
+                    guard depth == 1, wantsName else { continue }
+                    wantsName = false
+                    guard let name = try? JSONSerialization.jsonObject(with:Data(bytes[start...i]),options:.fragmentsAllowed) as? String
+                    else { return nil }
+                    names.append(name)
+                }
+                continue
+            }
+            switch byte {
+            case 0x22: quoted = true; start = i
+            case 0x7B, 0x5B:
+                depth += 1
+                if depth > 8 { return nil }
+                if depth == 1 { wantsName = byte == 0x7B }
+            case 0x7D, 0x5D: depth -= 1
+            case 0x2C: if depth == 1 { wantsName = true }
+            default: break
+            }
+        }
+        return names
+    }
     static func result(_ response: (Int,Data), creating: Bool) throws -> [String:Any] {
         switch response.0 {
         case 200: break
         case 201 where creating: break
         case 401: throw CopilotFailure.expired
-        case 403, 404: throw CopilotFailure.denied
+        case 403:
+            // A 403 has several causes. Only Work IQ's exact code names an exhausted quota (Windows CopilotClient.Chat.cs,
+            // QuotaExhaustedAsync). The reply recorded on 21 December 2026 is {"error":"QuotaExhausted","message":"..."}.
+            // Only the code is read: the server's text is never shown or kept, and a word in it is never taken for a code.
+            throw quotaExhausted(response.1) ? CopilotFailure.quota : CopilotFailure.denied
+        case 404: throw CopilotFailure.denied
         case 413: throw CopilotFailure.size
         case 429: throw CopilotFailure.busy
         default: throw CopilotFailure.unavailable
@@ -108,6 +153,7 @@ struct CopilotReplyStream {
     let conversation: String
     /// What was sent: the guidance, the material and the question, as UTF-16 units, which is how Windows compares it.
     private let prompt: [UInt16]
+    private let expectedTurn: Int
     // Every update repeats the text so far, so a stream is far larger than its answer: about 500 times, for an answer of
     // 2,600 characters. The time allowed, not this size, is what ends a long answer.
     private var events = ServerSentEvents(streamLimit:1_073_741_824,eventLimit:4_194_304)
@@ -115,7 +161,8 @@ struct CopilotReplyStream {
     /// The answer so far.
     private(set) var text = ""
 
-    init(conversation: String, prompt: String) {
+    init(conversation: String, prompt: String, expectedTurn: Int = 1) {
+        self.expectedTurn = expectedTurn
         self.conversation = conversation
         self.prompt = Array(prompt.utf16)
     }
@@ -133,7 +180,7 @@ struct CopilotReplyStream {
     /// closing event. A turn is complete when the stream ends after the event that counts the turn, which holds the
     /// question and then the answer; one that ends on an update was cut short, and what it showed is not an answer.
     func finish() throws -> String {
-        guard let newest, newest.turns == 1 else { throw CopilotFailure.interrupted }
+        guard let newest, newest.turns == expectedTurn else { throw CopilotFailure.interrupted }
         guard let texts = newest.texts, texts.count >= 2, let answer = answer(newest,complete:true) else { throw CopilotFailure.invalidReply }
         return answer
     }
@@ -154,8 +201,9 @@ struct CopilotReplyStream {
             guard let message = message as? [String:Any] else { throw StreamJSON.Mismatch() }
             return try StreamJSON.string(message,"text")
         }
-        // Each question has its own conversation, and its turn is the first: any other id or count is not this reply.
-        guard id == conversation, turns == nil || turns == 0 || turns == 1 else { throw CopilotFailure.invalidReply }
+        // Work IQ's updates count zero even on a follow-up. A counted event must
+        // close exactly our turn, never an earlier reply or a skipped turn.
+        guard id == conversation, turns == nil || turns == 0 || turns == expectedTurn else { throw CopilotFailure.invalidReply }
         return Conversation(turns:turns,texts:texts)
     }
 }

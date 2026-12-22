@@ -8,6 +8,8 @@ import Cocoa
     private var chat: ChatGPTTutor { viewer.chatGPTTutor }
     private var copilot: CopilotClient?
     private(set) var claude: ClaudeClient?
+    private(set) var gemini: GeminiClient?
+    private let geminiConfiguration: GeminiConfiguration
     private let claudeCredentials: ClaudeCredentials
     private let claudeHTTP: AIProviderHTTP
     private let policySource: () -> AIProviderPolicy
@@ -19,8 +21,10 @@ import Cocoa
 
     init(_ viewer: Viewer, credentials: CopilotCredentials? = nil, http: AIProviderHTTP? = nil,
          claudeCredentials: ClaudeCredentials? = nil, claudeHTTP: AIProviderHTTP? = nil,
+         geminiConfiguration: GeminiConfiguration = .standard,
          policy: @escaping () -> AIProviderPolicy = { .current }) {
         self.viewer = viewer
+        self.geminiConfiguration = geminiConfiguration
         self.credentials = credentials ?? CopilotKeychain()
         self.http = http ?? AIProviderNetwork(provider:.copilot)
         self.claudeCredentials = claudeCredentials ?? ClaudeKeychain()
@@ -38,6 +42,16 @@ import Cocoa
     private func configure() {
         guard !current.blocked, current.provider != .chatGPT else { return }
         let store = AIConnectionStore(folder:chat.storage.deletingLastPathComponent().appendingPathComponent("AI Connection"))
+        if current.allows(.gemini) {
+            let client = GeminiClient(configuration: geminiConfiguration) { [weak self] in
+                guard let self, !self.ended else { return false }
+                let policy = self.policySource()
+                return policy.allows(.gemini) && policy == self.current
+            }
+            client.changed = { [weak viewer] in viewer?.connectionChanged() }
+            gemini = client
+            return
+        }
         if current.allows(.claude) {
             let client = ClaudeClient(store:claudeCredentials,http:claudeHTTP,secret:store.secret()) { [weak self] in
                 guard let self, !self.ended else { return false }
@@ -69,6 +83,8 @@ import Cocoa
         copilot = nil
         claude?.reset()
         claude = nil
+        gemini?.reset()
+        gemini = nil
         configure()
         viewer.connectedAIRecipient = nil
         viewer.lastAIRecipient = nil
@@ -83,26 +99,31 @@ import Cocoa
     var provider: AIProvider { policy.provider }
     var isChatGPT: Bool { policy.allows(.chatGPT) }
     var runtime: TutorRuntimeInstaller? { isChatGPT ? chat.runtime : nil }
-    var recipient: String? { isChatGPT ? chat.recipient : (copilot?.recipient ?? claude?.recipient) }
+    var recipient: String? { isChatGPT ? chat.recipient : (copilot?.recipient ?? claude?.recipient ?? gemini?.recipient) }
     var account: ChatGPTTutor.Account? {
         if isChatGPT { return chat.account }
         if let claude { return claude.recipient == nil ? nil : .init(email:"",plan:"") }
-        return copilot?.account
+        return copilot?.account ?? gemini?.account
     }
-    var isCheckingAccount: Bool { isChatGPT ? chat.isCheckingAccount : (copilot?.isChecking == true || claude?.isChecking == true) }
+    var isCheckingAccount: Bool { isChatGPT ? chat.isCheckingAccount : (copilot?.isChecking == true || claude?.isChecking == true || gemini?.isChecking == true) }
     var loginURL: URL? { isChatGPT ? chat.loginURL : copilot?.loginURL }
-    var loginID: String? { isChatGPT ? chat.loginID : (copilot?.loginURL == nil ? nil : "pending") }
+    var loginID: String? {
+        if isChatGPT { return chat.loginID }
+        return copilot?.loginURL != nil || gemini?.isSigningIn == true ? "pending" : nil
+    }
     var signInEnded: Bool { isChatGPT && chat.signInEnded }
     var status: String {
         if isChatGPT { return chat.status }
+        if let detail = gemini?.detail { return detail }
         if let error = claude?.failure { return error.localizedDescription }
         if let error = copilot?.failure { return error.localizedDescription }
         return current.blocked ? current.explanation : current.needsChoice ? AIProviderPolicy.copilotNotSetUp : "Not connected"
     }
-    var connectionError: String? { isChatGPT ? nil : copilot?.failure?.localizedDescription }
+    var connectionError: String? { isChatGPT ? nil : (copilot?.failure?.localizedDescription ?? gemini?.detail) }
 
     func snapshot(checking: Bool = false) -> AIConnectionSnapshot {
         if isChatGPT { return chat.snapshot(checking:checking) }
+        if let gemini { return gemini.snapshot(checking:checking) }
         if let claude { return claude.snapshot(checking:checking) }
         return copilot?.snapshot(checking:checking)
             ?? .init(provider:current.provider,state:current.needsChoice ? .signedOut : .disabled,account:nil,workspace:nil,recipient:nil)
@@ -115,6 +136,7 @@ import Cocoa
     }
     func refreshAccount() async throws {
         if isChatGPT { try await chat.refreshAccount() }
+        else if let gemini { try await gemini.refreshAccount() }
         else if let claude { try await claude.verify() }
         else if let copilot { try await copilot.refreshAccount() }
         else { throw ChatGPTTutor.Failure(message:current.needsChoice ? "Choose an AI provider in AI Options to reconnect." : current.explanation) }
@@ -126,23 +148,25 @@ import Cocoa
     }
     func cancelSignIn() async {
         if isChatGPT { await chat.cancelSignIn() }
-        else { copilot?.cancelSignIn() }
+        else { copilot?.cancelSignIn(); gemini?.cancelSignIn() }
     }
-    /// Sign Out was chosen: ChatGPT questions already prepared are retired at once (ChatGPTTutor.signOutChosen).
-    func signOutChosen() { if isChatGPT { chat.signOutChosen() } }
+    /// Retire a pending question as soon as the user chooses to disconnect.
+    func signOutChosen() { if isChatGPT { chat.signOutChosen() } else { gemini?.cancelReply() } }
     func signOut() async throws {
         if isChatGPT { try await chat.signOut() }
+        else if let gemini { try await gemini.signOut() }
         else if let claude { try claude.remove() }
         else { try copilot?.signOut() }
     }
+    var copilotUsageText: String { CopilotClient.usageText }
     func takeAllowanceWarning(for expected: String?) -> String? {
         isChatGPT ? chat.takeAllowanceWarning(for:expected) : nil
     }
     func cancelReply() {
         if isChatGPT { chat.cancelReply() }
-        else { copilot?.cancelReply(); claude?.cancelReply() }
+        else { copilot?.cancelReply(); claude?.cancelReply(); gemini?.cancelReply() }
     }
-    func shutdown() { ended = true; copilot?.reset(); claude?.reset() }
+    func shutdown() { ended = true; copilot?.reset(); claude?.reset(); gemini?.reset() }
 
     func converse(context: String, messages: [[String:String]], tools: [[String:Any]], purpose: ChatGPTTutor.Purpose = .learning,
                   progress: ChatGPTTutor.ProgressHandler?, toolHandler: ChatGPTTutor.ToolHandler?,
@@ -175,21 +199,32 @@ import Cocoa
                 show(ConversationRScript.joinSplitBrackets(text))
             }
         }
-        if let claude {
-            let prompt = try ApprovedAIContext.prompt(provider:.claude,question:question,purpose:purpose,messages:messages,
-                                                       instructions:instructions,reference:context,notes:notes,snapshots:approved.records)
-            let reply = try await claude.ask(expected:expected,context:approved,prompt:prompt,progress:shown)
-            guard self.claude === claude, recipient == expected else {
+        if claude != nil || gemini != nil {
+            let reply: ChatGPTTutor.Reply
+            let sameClient: Bool
+            if let client = gemini {
+                // Google Gemini is sent the current question, and nothing of the conversation before it.
+                let text = try GeminiClient.currentQuestion(messages)
+                let prompt = try ApprovedAIContext.geminiPrompt(question:text,purpose:purpose,instructions:instructions,
+                                                                 methods:purpose == .worksheet ? context : "",snapshots:approved.records)
+                reply = try await client.ask(expected:expected,context:approved,prompt:prompt,progress:shown)
+                sameClient = self.gemini === client
+            } else if let client = claude {
+                let prompt = try ApprovedAIContext.prompt(provider:current.provider,question:question,purpose:purpose,messages:messages,
+                                                           instructions:instructions,reference:context,notes:notes,snapshots:approved.records)
+                reply = try await client.ask(expected:expected,context:approved,prompt:prompt,progress:shown)
+                sameClient = self.claude === client
+            } else { throw AIDataFailure.changed }
+            guard sameClient, recipient == expected else {
                 throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:true),sent:true)
             }
             return ChatGPTTutor.Reply(text:ConversationRScript.joinSplitBrackets(reply.text),model:reply.model,responseID:reply.responseID,
                                       promptVersion:reply.promptVersion)
         }
         guard let copilot else { throw AIDataFailure.changed }
-        let body = try CopilotClient.body(question:question,purpose:purpose,messages:messages,instructions:instructions,
-                                          reference:context,notes:notes,
-                                          snapshots:approved.records)
-        let text = try await copilot.ask(expected:expected,question:question,body:body,context:approved,progress:shown)
+        let text = try await copilot.ask(expected:expected, question:question, purpose:purpose, messages:messages,
+                                         instructions:instructions, reference:context, notes:notes, worksheetScope:worksheetScope,
+                                         context:approved, progress:shown)
         guard self.copilot === copilot, recipient == expected else {
             throw AIRecipientChanged(message:AIConnectionText.destinationChanged(snapshot(),sent:true),sent:true)
         }

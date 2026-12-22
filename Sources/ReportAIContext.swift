@@ -17,16 +17,18 @@ import Foundation
         ["offset": ["type": "integer", "minimum": 0]]
     )
 
-    static func analysisResults(viewer: Viewer, document: Document, offset: Int) async throws -> [String:Any] {
+    static func analysisResults(viewer: Viewer, document: Document, offset: Int, latestOnly: Bool = false) async throws -> [String:Any] {
         guard offset >= 0 else { throw ChatGPTTutor.Failure(message: "Choose a non-negative result offset.") }
         guard !document.web.isLoading, let entries = document.reportEntries else {
             throw ChatGPTTutor.Failure(message: "The report is still loading. Please try again.")
         }
         // Only native result entries qualify. A report may also contain editable notes and imported free text.
-        let analyses = entries.reversed().filter {
+        let analyses = entries.reversed().lazy.filter {
             !$0.operation.isEmpty || $0.record != nil || $0.title.hasPrefix("R output · ")
         }
-        let page = Array(analyses.dropFirst(offset).prefix(4))
+        // The independent one-question grant covers just one result. Restrict
+        // the WebKit read itself and withhold even the number of other entries.
+        let page = latestOnly ? Array(analyses.prefix(1)) : Array(analyses.dropFirst(offset).prefix(4))
         var results: [[String:Any]] = []
         if !page.isEmpty {
             let ids = String(decoding: try JSONEncoder().encode(page.map(\.id)), as: UTF8.self)
@@ -76,6 +78,13 @@ import Foundation
                 addPairedLevels(to:&result, operation:entry.operation, displayed:text, truncated:truncated)
                 return result
             }
+        }
+        if latestOnly {
+            guard var latest = results.first, let body = latest["text"] as? String, !body.isEmpty else {
+                throw ChatGPTTutor.Failure(message: "The report has no visible analysis result to interpret.")
+            }
+            latest.removeValue(forKey: "title")
+            return ["results": [latest], "chartImagesIncluded": false]
         }
         let next = offset + results.count
         return ["total": analyses.count, "offset": offset, "nextOffset": next < analyses.count ? next as Any : NSNull(),

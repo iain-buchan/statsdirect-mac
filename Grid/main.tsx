@@ -8,6 +8,8 @@ import {WorksheetRangePicker, type RangePickRequest} from './WorksheetRangePicke
 import {Toolbar} from './toolbar';
 import {worksheetCommands} from './worksheet-commands.mjs';
 import {worksheetRImport} from './worksheet-r.mjs';
+import {graphicalBook, storeGraphicalModel, graphicalSnapshot, canSaveTabularDocument} from './graphical-book.mjs';
+import {graphicalSheets, graphicalHeadings} from './graphical-headings.mjs';
 import type {WorksheetCommand} from './WorksheetAnalysis';
 import {findCell} from './find.mjs';
 import { columnName, delimitedText, MAX_ROWS, MAX_COLS } from './store.mjs';
@@ -368,6 +370,16 @@ function App() {
         attempt(()=>{if(store.apply(pending.edits))changed();setMessage('Selection cut to clipboard · Undo restores the cells');});
       },
       isWorkbookEdited: () => workbook.edited,
+      graphicalBook: (name: string) => graphicalBook(workbook, name),
+      storeGraphicalModel: (request: any) => {
+        if (valueEdit.current || inlineEdit.current) throw new Error('Finish editing the worksheet before saving the diagram.');
+        return storeGraphicalModel(workbook, request);
+      },
+      graphicalSheets: () => graphicalSheets(workbook, sheetIndex),
+      graphicalHeadings: (sheet: number, row: number, from: string, to: string, expected?: object) => {
+        if (valueEdit.current || inlineEdit.current) throw new Error('Finish editing the worksheet before reading headings.');
+        return graphicalHeadings(workbook, sheet, row, from, to, expected);
+      },
       matchesWorksheetNames: (names: string[]) =>
         names.length === workbook.sheets.length && names.every((name, index) => workbook.sheets[index].name === name),
       // The cells that go with a question to Claude, Copilot or Gemini: the selected block, or the whole worksheet in view,
@@ -405,13 +417,14 @@ function App() {
       columnValues: (request: any) => { commitForRead(); return columnValues(workbook, sheetIndex, request); },
       snapshotColumns: (request: any) => postSnapshot([{name: workbook.sheets[Number.isInteger(request?.sheet) ? request.sheet : sheetIndex]?.name ?? '', columns: snapshotColumns(workbook, sheetIndex, request)}]),
       // The snapshot carries the cells; columns inserted before existing ones since the file was loaded travel beside it.
-      excelSnapshot: async (allValues = false) => {
+      excelSnapshot: async (allValues = false, outputName?: string) => {
         commitForRead();
         let sheets;
         // A data copy's refusal (stale or missing formula results) is shown here too: the XLS export reports only that the grid could not be read.
         try { sheets = workbook.exportColumns(allValues).sheets; } catch (error) { setMessage((error as Error).message); throw error; }
+        const models = allValues ? {} : graphicalSnapshot(workbook, outputName);
         const stored = await postSnapshot(sheets);
-        return {...stored, inserts: sheets.filter((sh: any) => sh.inserts?.length).map((sh: any) => ({name: sh.name, inserts: sh.inserts}))};
+        return {...stored, ...models, inserts: sheets.filter((sh: any) => sh.inserts?.length).map((sh: any) => ({name: sh.name, inserts: sh.inserts}))};
       },
       // Output frames of an analysis written into a worksheet as the Windows grid writes them (write-back.mjs):
       // one undo step, the written columns selected when the sheet is the one shown.
@@ -445,14 +458,14 @@ function App() {
       csvData: () => store.csv(),
       csvSnapshot: (delimiter = ',') => {
         commitForRead();
-        return {text: store.csvFile(delimiter), canSaveDocument: !workbook.backed && workbook.sheets.length === 1 && !workbook.formulaCount && !workbook.sheets.some((s:any) => s.rColumns)};
+        return {text: store.csvFile(delimiter), canSaveDocument: canSaveTabularDocument(workbook, 'csv')};
       },
       // R tables: the manifest travels as JSON, the cells as a typed snapshot stored with the application.
       rDataSnapshot: async (currentOnly: boolean) => {
         commitForRead();
         const {tables, sheets} = rDataTables(workbook, currentOnly ? sheetIndex : undefined);
         const stored = await postSnapshot(sheets);
-        return {id: stored.id, tables, canSaveDocument: !workbook.backed && !workbook.formulaCount && (!currentOnly || workbook.sheets.length === 1)};
+        return {id: stored.id, tables, canSaveDocument: canSaveTabularDocument(workbook, currentOnly ? 'rds' : 'rdata')};
       },
       excelData: () => workbook.export(),
       // Sheets may name a snapshot file (sdsnapshot:// URL) holding their cells in typed
@@ -472,7 +485,7 @@ function App() {
         finishValueEdit();
         setSheetIndex(workbook.load(data));
         setSelection(empty);
-        setMessage(`Opened ${data.name} · ${data.sheets.length} worksheet${data.sheets.length === 1 ? '' : 's'}${data.warnings?.length ? '. Not imported: ' + data.warnings.join('; ') : ''}`);
+        setMessage(workbook.graphicalModelsWarning || `Opened ${data.name} · ${data.sheets.length} worksheet${data.sheets.length === 1 ? '' : 's'}${data.warnings?.length ? '. Not imported: ' + data.warnings.join('; ') : ''}`);
         refresh(n => n + 1);
       },
       loadCSV: (text: string, name: string) => {

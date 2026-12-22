@@ -45,11 +45,13 @@ public static partial class WorkbookIO {
     public sealed record FormulaRegion(int FirstRow, int LastRow, int FirstColumn, int LastColumn);
     public sealed record Sheet(string Name, int Rows, int Columns, bool Hidden, List<Cell> Cells, int Count, int FormulaCount, string Snapshot,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<FormulaRegion> FormulaRegions = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<HiddenSpan> HiddenSpans = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<HiddenSpan> HiddenSpans = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<FormulaRegion> MergedRegions = null);
     // Zero-based inclusive row/column intervals. These never change calculations or Save As.
     public sealed record HiddenSpan(bool Columns, int First, int Last);
     public sealed record Patch(string Name, List<Cell> Cells);
-    public sealed record Request(string Action, string Path, string Id, List<Patch> Sheets, string Snapshot, bool Stream = false, List<SheetInserts> Inserts = null, string Password = null, bool? Existing = null, ChosenFile Chosen = null);
+    public sealed record Request(string Action, string Path, string Id, List<Patch> Sheets, string Snapshot, bool Stream = false, List<SheetInserts> Inserts = null, string Password = null, bool? Existing = null, ChosenFile Chosen = null,
+        JsonElement? GraphicalModels = null, Dictionary<string, GraphicalAnchor> GraphicalAnchors = null);
     // What the app found at the name as its save panel closed (Sources/FileReplacement.swift, ChosenName.engineRequest).
     public sealed record ChosenFile(long Size, long Seconds, long Nanoseconds, string Sha256);
     // Columns inserted into an opened worksheet by the grid (a write-back placed before existing columns), in the
@@ -123,6 +125,8 @@ public static partial class WorkbookIO {
         public string Name;
         public readonly SortedDictionary<int, ColumnData> Columns = new();
         public readonly List<FormulaRegion> FormulaRegions = new();
+        // The same zero-based rectangle shape, kept separate from formula and value data.
+        public readonly List<FormulaRegion> MergedRegions = new();
         public readonly List<HiddenSpan> HiddenSpans = new();
         public void Hide(bool columns, int first, int last) {
             if (HiddenSpans.Count > 0 && HiddenSpans[^1] is var span && span.Columns == columns &&
@@ -247,8 +251,10 @@ public static partial class WorkbookIO {
             written.Add(copy);
             CopyContents(path, copy);
         }
+        GraphicalAttachment attachment = null;
         using (var zip = ZipFile.OpenRead(copy ?? path)) {
             var package = new Package(zip);
+            if (!dataCopy) attachment = ReadGraphicalModels(zip, package);
             int index = 0;
             foreach (var info in package.Sheets) {
                 var data = new SheetData { Name = info.Name };
@@ -265,7 +271,8 @@ public static partial class WorkbookIO {
                 } else cells = Cells(data).ToList();
                 sheets.Add(new Sheet(info.Name, rows, cols, info.Hidden, cells, count, formulas, snapshot,
                     data.FormulaRegions.Count == 0 ? null : data.FormulaRegions,
-                    data.HiddenSpans.Count == 0 ? null : data.HiddenSpans));
+                    data.HiddenSpans.Count == 0 ? null : data.HiddenSpans,
+                    data.MergedRegions.Count == 0 ? null : data.MergedRegions));
                 index++;
             }
         }
@@ -276,7 +283,12 @@ public static partial class WorkbookIO {
                 cellCount = sheets.Sum(s => (long)s.Count), dataCopy = true, importNotice = DataCopyNotice };
         }
         originals[id] = (copy, sheets.Sum(x => (long)x.Count), sheets.Any(x => x.FormulaCount > 0));
-        return new { id, name = System.IO.Path.GetFileName(path), sheets, formulaCount = sheets.Sum(s => s.FormulaCount), cellCount = sheets.Sum(s => s.Count) };
+        var result = new { id, name = System.IO.Path.GetFileName(path), sheets, formulaCount = sheets.Sum(s => s.FormulaCount), cellCount = sheets.Sum(s => s.Count) };
+        if (attachment == null) return result;
+        if (attachment.Warning != null)
+            return new { id, result.name, sheets, result.formulaCount, result.cellCount, graphicalModelsWarning = attachment.Warning };
+        return new { id, result.name, sheets, result.formulaCount, result.cellCount,
+            graphicalModels = attachment.Models, graphicalAnchors = attachment.Anchors };
         } catch {
             foreach (var file in written) { try { File.Delete(file); } catch { } }
             if (madeFolder) { try { Directory.Delete(snapshotDir); } catch { } }   // only while it is empty
@@ -778,9 +790,12 @@ public static partial class WorkbookIO {
         public readonly List<string> SharedStrings = new();
         public readonly List<NumberFormat> StyleFormats = new();   // per cellXfs index, its number format's sections and their classes
         public bool Date1904;
+        public readonly bool HasGraphAnchors;
         public Package(ZipArchive zip, bool structureOnly = false) {
             XDocument Read(string name) { var entry = Entry(zip, name) ?? throw new Exception("The workbook is missing " + name + "."); using var s = entry.Open(); return XDocument.Load(s); }
             var book = Read("xl/workbook.xml");
+            HasGraphAnchors = book.Root.Elements(S+"definedNames").Elements(S+"definedName")
+                .Any(n => GraphHidden(n) && GraphAnchorName((string)n.Attribute("name")));
             var rels = Read("xl/_rels/workbook.xml.rels").Root.Elements(PackageRel + "Relationship")
                 .ToDictionary(e => (string)e.Attribute("Id"), e => (target: (string)e.Attribute("Target"), type: (string)e.Attribute("Type") ?? ""));
             Date1904 = (string)book.Root.Element(S + "workbookPr")?.Attribute("date1904") is "1" or "true";
@@ -960,7 +975,10 @@ public static partial class WorkbookIO {
             }
         }
         if (reader.EOF) return;
-        if (reader.IsEmptyElement) return;
+        if (reader.IsEmptyElement) {
+            if (!valuesOnly) ReadMergedRegions(reader, data);
+            return;
+        }
         int depth = reader.Depth;
         while (reader.Read()) {
             if (reader.NodeType == XmlNodeType.EndElement && reader.Depth == depth) break;
@@ -1041,6 +1059,23 @@ public static partial class WorkbookIO {
             data.Column(col0).Add(row0, kind, num, cellText, formula, extra);
             count++; if (formula.Length > 0) formulaCount++;
             rows = Math.Max(rows, row0 + 1); cols = Math.Max(cols, col0 + 1);
+        }
+        if (!valuesOnly) ReadMergedRegions(reader, data);
+    }
+    // Excel stores merges after sheetData. Graphical models must skip the entire merged heading, including its anchor.
+    // Keep rectangles in the file's coordinates without materialising cells or changing the sheet's used dimensions.
+    static void ReadMergedRegions(XmlReader reader, SheetData data) {
+        if (!reader.ReadToFollowing("mergeCells", MainNs)) return;
+        using var merges = reader.ReadSubtree();
+        while (merges.ReadToFollowing("mergeCell", MainNs)) {
+            var region = FormulaResultRegion(merges.GetAttribute("ref"));
+            if (region == null) {
+                // An unreadable merge makes heading positions uncertain. Keep ordinary workbook handling intact.
+                data.MergedRegions.Clear();
+                data.MergedRegions.Add(new FormulaRegion(0, MaxRows - 1, 0, MaxCols - 1));
+                return;
+            }
+            data.MergedRegions.Add(region);
         }
     }
     static FormulaRegion FormulaResultRegion(string reference) {
@@ -1313,6 +1348,10 @@ public static partial class WorkbookIO {
                 }
                 sheetCount = CountSheets(temporary);
             }
+            // The normal copy/patch paths preserve custom parts. InsertWorkbookColumns has already
+            // shifted defined names. An explicit replacement uses the grid's final coordinates.
+            if (request.GraphicalModels is JsonElement models)
+                WriteGraphicalModels(temporary, models, request.GraphicalAnchors);
             if (OperatingSystem.IsMacOS()) InstallWorkbook(temporary, opened, destination, chosen);
             else {
                 if (!OperatingSystem.IsWindows()) SetSavedWorkbookPermissions(temporary, opened, destination);

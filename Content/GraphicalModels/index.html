@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graphical models</title><link rel="stylesheet" href="editor.css"><script defer src="editor.js"></script></head>
+<body>
+<header>
+ <svg viewBox="0 0 31 31" width="31" height="31" aria-hidden="true"><path d="M7 25 15 6 25 25H7" stroke="currentColor" stroke-width="1.6" fill="none"/><g fill="currentColor"><circle cx="15" cy="6" r="4.4"/><circle cx="7" cy="25" r="4.4"/><circle cx="25" cy="25" r="4.4"/></g></svg>
+ <label class="name">Diagram name<input id="title" maxlength="100" value="Untitled"></label>
+ <button id="how">How to</button><i></i>
+ <button id="new">New</button><button id="example">Example</button><button id="open">Open JSON</button><button id="save">Save JSON</button><button id="svg">Export SVG</button>
+</header>
+<div class="library" role="group" aria-label="Workbook diagrams">
+ <label for="diagrams">In workbook</label><select id="diagrams" aria-label="Stored diagrams"></select>
+ <span class="spacer" id="bookStatus"></span>
+ <button id="keep" class="primary">Keep in workbook</button>
+ <button id="saveBook">Save workbook…</button>
+</div>
+<main>
+ <aside id="sources">
+  <section class="source-top">
+   <div class="row"><h2>Workbook</h2><button id="refresh" class="link">Refresh</button></div>
+   <select id="book" aria-label="Workbook"></select>
+   <label>Worksheet<select id="sheet"></select></label>
+   <div class="row"><label>Row<input id="row" type="number" min="0" max="1048576" value="1"></label><label>From<input id="from" value="A" maxlength="3"></label><label>To<input id="to" value="E" maxlength="3"></label></div>
+   <div class="hint" id="rowHint">Use row 0 for letters only.</div>
+   <button id="read" class="wide">Read headings</button>
+  </section>
+  <section id="list"><div class="row"><h2>Columns</h2><button class="link" id="remaining">Add remaining</button></div>
+   <button class="wide" id="review" hidden>Confirm matching links</button><div id="headings"></div></section>
+  <section class="manual"><h2>New variable</h2><input id="manual" placeholder="Variable name" aria-label="New variable name" maxlength="160">
+   <label class="check"><input type="checkbox" id="latent">Unmeasured</label>
+   <button id="add" class="wide">Add variable</button>
+  </section>
+ </aside>
+ <article aria-label="Diagram">
+  <div class="bar"><button id="connect" aria-pressed="false">Connect</button><button id="arrange">Arrange</button>
+   <button id="groups" aria-pressed="true">Groups</button>
+   <span class="spacer"></span><button id="undo" aria-label="Undo" title="Undo (⌘Z)"></button><button id="redo" aria-label="Redo" title="Redo (⇧⌘Z)"></button>
+  </div>
+  <div id="viewport">
+   <svg id="canvas" role="group" tabindex="0" aria-label="Causal diagram. Tab to a variable. Press Return to select and use the arrow keys to move it."></svg>
+   <div id="empty">
+    <svg viewBox="0 0 180 86" width="168" aria-hidden="true"><g stroke="currentColor" stroke-width="1.6" fill="none"><path d="M36 58 72 28M108 28l36 30M48 64h83M61 29l11-1-3 11m64 18 11 1-3-11m-18 10 8 7-8 7"/><rect x="70" y="6" width="40" height="21" rx="7"/><rect x="5" y="55" width="40" height="21" rx="7"/><rect x="135" y="55" width="40" height="21" rx="7"/></g></svg>
+    <h1>Draw a causal diagram</h1>
+    <p>Add variables from the left, then connect each cause to its effect.</p>
+    <button id="start" class="primary">Try the coaching example</button>
+   </div>
+   <div class="zoom"><button id="out" aria-label="Zoom out">−</button><output id="scale">100%</output><button id="in" aria-label="Zoom in">+</button><i></i><button id="fit">Fit</button></div>
+  </div>
+  <div class="arrows">
+   <div class="row"><label>Cause<select id="cause"></select></label><span aria-hidden="true">→</span><label>Effect<select id="effect"></select></label></div>
+   <div class="row"><button id="addEdge">Add arrow</button><button id="removeEdge">Remove arrow</button></div>
+  </div>
+ </article>
+ <aside id="inspector">
+  <div class="tabs"><button id="total" aria-pressed="true">Total effect</button><button id="variable" aria-pressed="false">Variable</button></div>
+  <div id="totalBody">
+   <section><h2>Effect of interest</h2><label>Exposure<select id="exposure"></select></label>
+    <label>Outcome<select id="outcome"></select></label></section>
+   <section><h2>Adjustment sets</h2><div id="sets"></div></section>
+   <section id="proposal"><h2>Test an adjustment</h2><div id="checks"></div><div id="verdict" role="status"></div></section>
+   <section id="pathPanel"><h2>Paths</h2><div id="paths"></div></section>
+  </div>
+  <div id="variableBody" hidden>
+   <section><label>Variable<select id="selected"></select></label>
+    <div id="prop">
+     <label>Display name<input id="label" maxlength="160"></label>
+     <label>Role<select id="role"><option value="measured">Measured</option><option value="exposure">Exposure</option><option value="outcome">Outcome</option><option value="hidden">Unmeasured</option></select></label>
+     <label>Group<input id="group" maxlength="40" placeholder="Optional"></label>
+     <label>Time order<input type="number" id="time" min="0" max="999" placeholder="Optional integer"></label>
+     <label class="check"><input type="checkbox" id="pin">Pin position</label>
+     <div class="hint">Groups affect appearance only. An arrow cannot point back in time.</div>
+    </div>
+   </section>
+   <section id="links"><h2>Worksheet link</h2><div id="linkInfo"></div>
+    <label>Column<select id="column"></select></label>
+    <div class="row"><button id="link">Link</button><button id="unlink">Unlink</button></div>
+   </section>
+   <section><button id="delete" class="danger wide">Remove variable</button></section>
+  </div>
+ </aside>
+</main>
+<footer><button id="return" class="link">Back to workbook</button><i></i><span id="notice" role="status" aria-live="polite">This diagram stays on your Mac.</span><span id="count"></span></footer>
+<dialog id="dialog" aria-labelledby="question"><h2 id="question"></h2><div id="detail"></div><div id="actions"></div></dialog>
+</body></html>

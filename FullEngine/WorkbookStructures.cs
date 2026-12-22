@@ -248,6 +248,9 @@ public static partial class WorkbookIO {
         // ClosedXML's evaluation, which sends the save to streaming, and a link no formula
         // reads does no harm.)
         using var zip = ZipFile.OpenRead(path);
+        // Broken, external or deleted model names must remain inert. ClosedXML attempts
+        // to parse even unused defined names and can reject an unrelated worksheet edit.
+        if (zip.Entries.Any(GraphCandidate)) return true;
         var worksheets = new Package(zip, true).Sheets.Select(s => s.Entry).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in zip.Entries) {
             string name = entry.FullName.ToLowerInvariant();

@@ -1,0 +1,139 @@
+{
+  "format": "StatsDirect-DAG",
+  "version": 1,
+  "title": "Coaching – progrès",
+  "nodes": [
+    {
+      "id": "prior",
+      "label": "Résultat initial",
+      "x": 360,
+      "y": 68,
+      "group": "Baseline",
+      "time": 1,
+      "pin": true,
+      "hidden": false,
+      "link": {
+        "workbook": "Coaching study.xlsx",
+        "sheet": "Study",
+        "row": 1,
+        "column": "A",
+        "heading": "Prior score"
+      }
+    },
+    {
+      "id": "coaching",
+      "label": "Coaching",
+      "x": 110,
+      "y": 218,
+      "group": "Étude",
+      "time": 2,
+      "pin": false,
+      "hidden": false,
+      "link": {
+        "workbook": "Coaching study.xlsx",
+        "sheet": "Study",
+        "row": 1,
+        "column": "B",
+        "heading": "Coaching"
+      }
+    },
+    {
+      "id": "practice",
+      "label": "Practice – Windows",
+      "x": 360,
+      "y": 218,
+      "group": "Étude",
+      "time": 3,
+      "pin": false,
+      "hidden": false,
+      "link": {
+        "workbook": "Coaching study.xlsx",
+        "sheet": "Study",
+        "row": 1,
+        "column": "C",
+        "heading": "Practice"
+      }
+    },
+    {
+      "id": "exam",
+      "label": "Exam score",
+      "x": 610,
+      "y": 218,
+      "group": "Étude",
+      "time": 4,
+      "pin": false,
+      "hidden": false,
+      "link": {
+        "workbook": "Coaching study.xlsx",
+        "sheet": "Study",
+        "row": 1,
+        "column": "D",
+        "heading": "Exam score"
+      }
+    },
+    {
+      "id": "survey",
+      "label": "Survey reply",
+      "x": 360,
+      "y": 368,
+      "group": "Étude",
+      "time": 5,
+      "pin": false,
+      "hidden": false,
+      "link": {
+        "workbook": "Coaching study.xlsx",
+        "sheet": "Study",
+        "row": 1,
+        "column": "E",
+        "heading": "Survey reply"
+      }
+    },
+    {
+      "id": "motivation",
+      "label": "Motivation",
+      "x": -90,
+      "y": 68,
+      "group": "Baseline",
+      "time": 0,
+      "pin": false,
+      "hidden": true,
+      "link": null
+    }
+  ],
+  "edges": [
+    [
+      "prior",
+      "coaching"
+    ],
+    [
+      "prior",
+      "exam"
+    ],
+    [
+      "coaching",
+      "practice"
+    ],
+    [
+      "practice",
+      "exam"
+    ],
+    [
+      "coaching",
+      "survey"
+    ],
+    [
+      "exam",
+      "survey"
+    ],
+    [
+      "motivation",
+      "prior"
+    ]
+  ],
+  "exposure": "coaching",
+  "outcome": "exam",
+  "adjust": [
+    "prior"
+  ],
+  "groups": true
+}

@@ -40,6 +40,9 @@ final class Document {
     var workbookName = "Untitled.xlsx"
     var workbookSourceURL: URL?
     var workbookDataCopy = false
+    var hasGraphicalModels = false
+    var graphicalModelsWarning: String?
+    var preparingGraphicalSave = false
     var pendingWorkbook: [String: Any]?
     var snapshotIDs: [String] = []
     var pendingCSV: String?
@@ -199,6 +202,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     let workspaceSplit = NSSplitView()
     let documentSplit = NSSplitView()
     lazy var helpPane = HelpPane(root: root.appendingPathComponent("Help"))
+    var graphicalModels: GraphicalModelsWindow?
     let calculatorPane = CalculatorPane()
     let aiSharing=AISharingConsent()
     lazy var scriptAI = ScriptAIPane(viewer: self)
@@ -433,6 +437,12 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         for title in ["Data", "Analysis", "Graphics"] {
             let operations = menu(title)
             populateOperationMenu(operations)   // the Windows menu places the Calculator in its own section before Options
+            if title == "Graphics", let histogram = operations.items.firstIndex(where: { $0.representedObject as? String == "HistogramPlot" }) {
+                // A local editor with no data requirement. Deliberately outside the analysis and AI catalogues.
+                let item = NSMenuItem(title: "Graphical models", action: #selector(showGraphicalModels), keyEquivalent: "")
+                item.target = self
+                operations.insertItem(item, at: histogram)
+            }
             if title == "Analysis" {
                 let search=NSMenuItem(title:"Search Worksheet Commands…",action:#selector(searchWorksheetCommands),keyEquivalent:"A")
                 search.target=self;search.keyEquivalentModifierMask=[.command,.shift]
@@ -470,6 +480,12 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         updateWindowMenu()
     }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if let editor = activeGraphEditor {
+            if menuItem.action == #selector(saveDocument) { menuItem.title = "Save Diagram…"; return editor.ready }
+            if menuItem.action == #selector(saveDocumentAs) { menuItem.title = "Save Diagram As…"; return editor.ready }
+            if menuItem.action == #selector(editCommand(_:)) { return editor.ready }
+            if menuItem.action == #selector(printPage) { return false }
+        }
         if menuItem.action == #selector(searchWorksheetCommands) {
             return active?.kind == "grid" && active?.gridUnavailable == false && active?.web.isLoading == false && window.attachedSheet == nil && NSApp.modalWindow == nil
         }
@@ -597,6 +613,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         tabs.selectTabViewItem(documents[(index + delta + documents.count) % documents.count].item)
     }
     func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        graphicalModels?.workbooksChanged()
         let learningIsActive = active?.kind == "learn"
         if status.isHidden != learningIsActive {
             (learningIsActive ? workspaceAboveStatus : workspaceBottomEdge)?.isActive = false
@@ -664,6 +681,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
     @objc func editCommand(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? String else { return }
+        if let editor = activeGraphEditor, ["undo","redo"].contains(command) {
+            editor.command(command)
+            return
+        }
         let fallback = { NSApp.sendAction(NSSelectorFromString(command + ":"), to: nil, from: self) }
         if window.attachedSheet != nil || NSApp.modalWindow != nil { _ = fallback(); return }
         // AI Options, floating tools and every other window in front keep Edit in their own responder chain. An unsupported
@@ -771,7 +792,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         closeDocument(doc)
     }
     func closeDocument(_ doc: Document, sourceRead: Bool = false, tableConfirmed: Bool = false) {
-        if doc.fileBusy { showError("Please wait for the file save to finish."); return }
+        if doc.fileBusy || doc.preparingGraphicalSave { showError("Please wait for the file save to finish."); return }
         // The unsaved-edits check of an R console reads its editor afresh first (reliability audit R1).
         if let pane = doc.rConsolePane, !sourceRead {
             pane.readSource { [weak self] in
@@ -825,10 +846,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             alert.beginSheetModal(for: window) { response in if response == .alertFirstButtonReturn { self.remove(doc) } }
         } else if doc.gridUnavailable {
             remove(doc)
-        } else if doc.gridDirty {
+        } else if doc.gridDirty || graphicalModels?.hasUnsavedDiagram(in: doc) == true {
             let alert = NSAlert()
             alert.messageText = "Save changes to \(doc.title)?"
-            alert.informativeText = "Save your worksheet edits before closing this document."
+            alert.informativeText = doc.hasGraphicalModels ? "Save your worksheet and diagrams before closing this document." : "Save your worksheet edits before closing this document."
             alert.addButton(withTitle: "Save…")
             alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true
             alert.addButton(withTitle: "Cancel")
@@ -850,7 +871,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
     }
     func closeSavedWorksheet(_ doc: Document) {
-        if !doc.gridDirty && !doc.gridValuePending && documents.contains(where: { $0 === doc }) { remove(doc) }
+        if !doc.gridDirty && !doc.gridValuePending && graphicalModels?.hasUnsavedDiagram(in: doc) != true && documents.contains(where: { $0 === doc }) { remove(doc) }
     }
     func remove(_ doc: Document) {
         if let pick = doc.worksheetRangePick, let form = documents.first(where: { $0.id == pick.formID }) {
@@ -874,11 +895,13 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         scriptAI.documentClosed(doc)
         worksheetAI?.documentClosed(doc)
         tabs.removeTabViewItem(doc.item)
+        graphicalModels?.workbooksChanged()
         updateWindowMenu(); status.stringValue = "\(documents.count) open documents"
     }
     @objc func back() { helpPane.back() }
     @objc func forward() { helpPane.forward() }
     @objc func openFile() {
+        if let editor = activeGraphEditor { editor.command("open"); return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = (Self.excelExtensions + ["csv", "tsv", "rds", "rdata", "rda", "r", "cs", "vb", "html", "htm", "rtf", "txt", "ipynb", "sdw", RSessionFormat.fileExtension]).compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = true; panel.canChooseDirectories = false
@@ -920,6 +943,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
     /// Save As always asks where: for a report with the format choice (HTML, or a Word or PDF copy), for anything else as Save does.
     @objc func saveDocumentAs() {
+        if let editor = activeGraphEditor { editor.command("save"); return }
         if let svg = NSApp.keyWindow?.windowController as? RConsoleSVGWindow { svg.saveSVG(); return }
         if let pdf = NSApp.keyWindow?.windowController as? RConsolePDFWindow { pdf.savePDF(); return }
         if let doc = active, doc.kind == "report" { saveReportAs(doc); return }
@@ -927,6 +951,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         saveDocument()
     }
     @objc func saveDocument() {
+        if let editor = activeGraphEditor { editor.command("save"); return }
         if let svg = NSApp.keyWindow?.windowController as? RConsoleSVGWindow { svg.saveSVG(); return }
         if let pdf = NSApp.keyWindow?.windowController as? RConsolePDFWindow { pdf.savePDF(); return }
         // A console that shows a session file saves the session; one that shows an R file, or none, saves its script (Windows 5.4.10).
@@ -1019,6 +1044,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if !allowed { endRSessionReview() }
         closeApproved = allowed
         if allowed {
+            // Discard has already been confirmed. Do not leave an editable
+            // window behind once the document host has shut down.
+            graphicalModels?.window?.close()
             stopUpdateHost()
             helpPane.shutdown(); calculatorPane.shutdown(); scriptAI.shutdown()
         }
@@ -1047,9 +1075,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         return true
     }
     private func approveApplicationClose() -> Bool {
-        if documents.contains(where: { $0.fileBusy }) { showError("Please wait for the file save to finish."); return false }
+        if documents.contains(where: { $0.fileBusy || $0.preparingGraphicalSave }) { showError("Please wait for the file save to finish."); return false }
         if running { showError("Please wait for the running analysis to finish, or cancel it from its form."); return false }
         if closeApproved { return true }
+        if graphicalModels?.allowsDiscard() == false { return false }
         if documents.contains(where: { $0.rConsolePane?.asksAtQuit == true || $0.rPane?.hasUnsavedChanges == true || $0.rPane?.isRunning == true || (!$0.gridUnavailable && ($0.gridDirty || $0.gridValuePending)) || $0.reportDirty || $0.analysisJobID != nil }) {
             let alert = NSAlert(); alert.messageText = "Quit with unsaved work?"
             alert.informativeText = "Unsaved report, worksheet and R script edits will be lost. Open analyses and R sessions will stop."

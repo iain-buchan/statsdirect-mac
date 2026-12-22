@@ -397,6 +397,13 @@ extension Viewer {
                     self.operationScript(doc, "update", ["state": "failed", "error": error.localizedDescription, "history": []])
                     if let owner = doc.scriptOwner { owner.rPane?.finishManagedScript("", error: error.localizedDescription, cancelled: true); self.remove(doc) }
                     else if doc.operationClosing { self.remove(doc) }
+                } else if request["action"] as? String == "answer" {
+                    // An answer the engine refuses leaves the run as it was, and this request has ended the earlier ones
+                    // (operationRevision). Two answers can reach the engine for one step, as when the form's own reading of
+                    // the selected data and a press of its button meet; the second is refused, and without this the form
+                    // waited at "Starting analysis…" for a result that had already come. Ask for the run's state again: the
+                    // form then shows the step the engine is at, or the result.
+                    self.operationRequest(["action": "poll", "id": id], doc: doc, id: id)
                 }
             case .success(let output):
                 if starting && (doc.operationClosing || doc.analysisCancelled) { self.operationRequest(["action": "cancel", "id": id], doc: doc, id: id); return }

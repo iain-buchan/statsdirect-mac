@@ -21,7 +21,9 @@ concurrency:
 jobs:
   mac:
     runs-on: macos-15
-    timeout-minutes: 120
+    # The whole job took 116 minutes on cee81688 (run 50949772132). On a slower runner it was cancelled at the old
+    # limit of 120 with every completed step passing (run 50982336255), so the limit leaves room for a slow runner.
+    timeout-minutes: 180
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
       DOTNET_NOLOGO: 1

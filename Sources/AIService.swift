@@ -210,8 +210,13 @@ import Cocoa
                 reply = try await client.ask(expected:expected,context:approved,prompt:prompt,progress:shown)
                 sameClient = self.gemini === client
             } else if let client = claude {
-                let prompt = try ApprovedAIContext.prompt(provider:current.provider,question:question,purpose:purpose,messages:messages,
-                                                           instructions:instructions,reference:context,notes:notes,snapshots:approved.records)
+                // Routed as a question to Microsoft Copilot is, with Claude's room for earlier messages (Windows 5.4.13).
+                // A question that goes alone has nothing approved with it. Should anything be approved, it is routed as
+                // any other question, so that the sentences about cells and results are never left out.
+                let alone = worksheetScope == .questionOnly && approved.records.isEmpty && notes.isEmpty
+                let prompt = try ApprovedAIContext.claudePrompt(question:question,purpose:purpose,messages:messages,
+                                                                 instructions:instructions,reference:context,notes:notes,
+                                                                 snapshots:approved.records,currentOnly:alone)
                 reply = try await client.ask(expected:expected,context:approved,prompt:prompt,progress:shown)
                 sameClient = self.claude === client
             } else { throw AIDataFailure.changed }

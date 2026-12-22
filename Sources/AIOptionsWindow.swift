@@ -62,8 +62,8 @@ import Cocoa
 
     /// For Claude and Copilot, which have none of StatsDirect's tools: the same words as Windows (frmAIOptions).
     static let claudeUse = "Claude uses a workspace API key. Anthropic bills API usage separately from Claude chat. Check credits and spending limits in Claude Console."
-    /// For Google Gemini: the same words as Windows (frmAIOptions, 5.4.12).
-    static let geminiUse = "Google Gemini works through Google Antigravity, which you install yourself from Google (see Help). If you are 18 or over, sign in with a free personal Google account. Continue with Google opens your usual browser. No API key or billing setup is needed. Google’s usage limits apply."
+    /// For Google Gemini: the same words as Windows (frmAIOptions, 5.4.13), with the Mac's account and its size of download.
+    static let geminiUse = "Google Gemini works through the Antigravity CLI, a program from Google. If it is not installed for your Mac account, Continue with Google first downloads it from Google, about 110 MB, and installs it. If you are 18 or over, sign in with a free personal Google account. Continue with Google opens your usual browser. No API key or billing setup is needed. Google’s usage limits apply."
     static let geminiPrivacy = "Google may review what you share and the replies to improve its services. Disconnect ends the StatsDirect connection. Google may keep you signed in."
     static let documentSharing = "Send includes your question and recent chat. Learning can add course material. You choose which documents to share. Workbook sharing includes selected cells and headings. Leave out identifying information."
     static let documentPrivacy = "Worksheet AI shares the unchanged public Example workbook automatically and asks before reading a report. Switching account or provider clears sharing permissions and keeps previous messages local."
@@ -300,6 +300,8 @@ import Cocoa
     private var chatGPT: ChatGPTTutor { viewer.chatGPTTutor }
     /// Opens the provider's sign-in page in the user's browser. Tests record it instead, so that none opens a real page.
     var openBrowser: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    /// The set-up window of Google's Antigravity CLI, which Continue with Google opens when the CLI has to be got.
+    let geminiSetup = AntigravitySetupWindow()
     /// Hands the draft to the user's email app, and the request to the clipboard. Tests record them instead.
     var openEmail: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     var copyText: (String) -> Bool = { NSPasteboard.general.clearContents(); return NSPasteboard.general.setString($0, forType: .string) }
@@ -335,6 +337,7 @@ import Cocoa
         let provider = snapshot.provider
         let policy = tutor.policy
         if window.attachedSheet != nil { claudeSetup.closeIfChanged(tutor.claude) }
+        if tutor.gemini == nil { geminiSetup.shutdown() }
         list(policy.offered)
         providerPopup.selectItem(at: policy.needsChoice ? -1 : providerPopup.itemArray.firstIndex { $0.representedObject as? String == provider.id } ?? -1)
         providerPopup.isEnabled = !policy.locked && !policy.blocked && !viewer.openingTutorConnection
@@ -493,6 +496,12 @@ import Cocoa
             detail.stringValue = tutor.connectionError ?? AIConnectionText.controlHelp(tutor.snapshot())
             primary.title = "Continue with Google…"
             primary.toolTip = "Opens Google sign-in in your browser, unless a saved sign-in connects without it. No question or document is sent."
+            // The Antigravity CLI is missing: Google's page with the steps for installing it is one click away (Windows 5.4.13).
+            if tutor.connectionError == GeminiText.missing {
+                secondary.isHidden = false
+                secondary.title = GeminiText.getCLI
+                secondary.toolTip = GeminiText.getCLIHelp
+            }
         case .signingIn:
             primary.isHidden = true
         case .connected:
@@ -696,7 +705,13 @@ import Cocoa
             refresh()
             return
         }
-        switch tutor.snapshot().state {
+        let state = tutor.snapshot().state
+        if tutor.provider == .gemini, state == .signedOut, tutor.connectionError == GeminiText.missing {
+            // Google's page with the steps for the Antigravity CLI, in the user's browser, for whoever installs it themselves.
+            if let page = URL(string: GeminiText.getStarted), !openBrowser(page) { message.stringValue = GeminiText.pageNotOpened }
+            return
+        }
+        switch state {
         case .signingIn: Task { @MainActor in await tutor.cancelSignIn(); refresh() }
         case .offline: connect(.signInAgain)
         case .connected:
@@ -771,6 +786,21 @@ import Cocoa
             if let runtime = tutor.runtime {
                 guard await runtime.ensureAvailable() else {
                     message.stringValue = TutorPolicy.disabled ? AIConnectionText.disabledHelp : "AI setup cancelled. Your drafts are kept."
+                    if showUnlessConnected { show() }
+                    return
+                }
+            }
+            guard selected == tutor.policy, !TutorPolicy.disabled else { return }
+            // Google Gemini works through Google's Antigravity CLI. When it is missing it is got in its own window, at the user's
+            // Continue with Google, as the ChatGPT component is got above (Windows 5.4.13, SetUpAsync). Sign-in follows. Never at a
+            // check, which also follows the mere choice of a provider: looking at AI Options downloads nothing.
+            if attempt != .check, let client = tutor.gemini, client.programMissing, let setup = client.setup {
+                let ready = await geminiSetup.ensure(setup) { [weak self] in
+                    guard let self else { return false }
+                    return !TutorPolicy.disabled && self.tutor.gemini === client
+                }
+                guard ready else {
+                    if tutor.gemini === client { client.setupStopped() }
                     if showUnlessConnected { show() }
                     return
                 }

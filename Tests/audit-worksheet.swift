@@ -153,19 +153,31 @@ extension CopilotChecks {
         func mean(_ col:Int, _ width:Int, _ height:Int, _ label:String) async throws -> String {
             _ = try await doc.web.evaluateJavaScript("statsDirectGrid.selectCells({x:\(col),y:1,width:\(width),height:\(height)});true")
             try await wait(label) { doc.aiWorksheet?.label == label }
+            // The page publishes a new statsDirectGrid object at every render, so a wrapper put on the object of this
+            // moment is lost at the next one (hosted run 51025246292: a render came between the wrapping and the
+            // question, and the read went unrecorded). Every object the page publishes while the check listens is
+            // wrapped as it is set.
             _ = try await doc.web.evaluateJavaScript("""
-                (() => { const g = window.statsDirectGrid;
-                  window.readAudit = {g,calls:[],originals:{}};
-                  for(const key of ['copilotSelection','worksheetAIData','tutorInfo','tutorData','aiHeadingCells','localSummaryData']){
-                    const old=g[key]; if(!old)continue;
-                    readAudit.originals[key]=old; g[key]=(...a)=>{readAudit.calls.push(key);return old(...a)};
-                  }
+                (() => { const calls = [];
+                  const keys = ['copilotSelection','worksheetAIData','tutorInfo','tutorData','aiHeadingCells','localSummaryData'];
+                  const wrap = g => { if (!g) return g;
+                    for (const key of keys) { const old = g[key]; if (!old || old.readAudit) continue;
+                      const counted = (...a) => { calls.push(key); return old(...a) };
+                      counted.readAudit = old; g[key] = counted; }
+                    return g; };
+                  let current = wrap(window.statsDirectGrid);
+                  Object.defineProperty(window,'statsDirectGrid',{configurable:true,enumerable:true,
+                    get:() => current, set:g => { current = wrap(g) }});
+                  window.readAudit = {calls,keys};
                   return true; })()
                 """)
             pane.input.string="What is the mean of the selected values?";pane.send()
             try await wait("local mean " + label) { !pane.isBusy }
             let calls = try await doc.web.evaluateJavaScript("""
-                (() => { const {g,calls,originals}=window.readAudit; Object.assign(g,originals);
+                (() => { const {calls,keys} = window.readAudit, g = window.statsDirectGrid;
+                    delete window.statsDirectGrid;
+                    for (const key of keys) if (g && g[key] && g[key].readAudit) g[key] = g[key].readAudit;
+                    window.statsDirectGrid = g;
                     delete window.readAudit; return calls; })()
                 """) as? [String] ?? []
             let row = pane.conversationMessages.last ?? [:]

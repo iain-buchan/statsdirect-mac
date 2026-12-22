@@ -4,6 +4,36 @@ import WebKit
 /// Microsoft Copilot's routine answers on this computer, by Windows' rules and in Windows' words (5.4.12).
 extension CopilotChecks {
     static func worksheetEconomyRules() throws {
+        // Windows 5.4.13: the words for Claude and Google Gemini, and Copilot's own unchanged.
+        let copilotTexts: Bool = WorksheetEconomy.prefix(for: .copilot) == WorksheetEconomy.prefix
+            && WorksheetEconomy.localNotice(for: .copilot) == WorksheetEconomy.localNotice
+        let copilotCosts: Bool = WorksheetEconomy.draftNotice(for: .copilot) == WorksheetEconomy.draftNotice
+            && WorksheetEconomy.draftHelp(for: .copilot) == WorksheetEconomy.draftHelp
+        let copilotLabels: Bool = WorksheetEconomy.draftTitle(for: .copilot) == "Prepare draft for Copilot"
+            && WorksheetAIPane.localContext(.copilot) == "On this computer · Nothing sent to Copilot"
+        try check(copilotTexts && copilotCosts && copilotLabels, "Copilot's words for the answers on this computer are unchanged")
+        let claudeTexts: Bool = WorksheetEconomy.prefix(for: .claude) == "Ask Claude: "
+            && WorksheetEconomy.localNotice(for: .claude) == "Answered on this computer. Nothing was sent to Claude."
+        let claudeNotice: String = "Review sharing before pressing Send. This request is charged to your Claude API key."
+        let claudeHelp: String = "Review the draft and sharing choices before sending. A Claude request is charged to your API key."
+        let claudeCosts: Bool = WorksheetEconomy.draftNotice(for: .claude) == claudeNotice && WorksheetEconomy.draftHelp(for: .claude) == claudeHelp
+        let claudeLabels: Bool = WorksheetEconomy.draftTitle(for: .claude) == "Prepare draft for Claude"
+            && WorksheetAIPane.localContext(.claude) == "On this computer · Nothing sent to Claude"
+        try check(claudeTexts && claudeCosts && claudeLabels, "the words for Claude are Windows' (5.4.13)")
+        let geminiTexts: Bool = WorksheetEconomy.prefix(for: .gemini) == "Ask Gemini: "
+            && WorksheetEconomy.localNotice(for: .gemini) == "Answered on this computer. Nothing was sent to Gemini."
+        let geminiNotice: String = "Review sharing before pressing Send. This request counts towards Google's usage limits."
+        let geminiHelp: String = "Review the draft and sharing choices before sending. A Gemini request counts towards Google's usage limits."
+        let geminiCosts: Bool = WorksheetEconomy.draftNotice(for: .gemini) == geminiNotice && WorksheetEconomy.draftHelp(for: .gemini) == geminiHelp
+        let geminiLabels: Bool = WorksheetEconomy.draftTitle(for: .gemini) == "Prepare draft for Gemini"
+            && WorksheetAIPane.localContext(.gemini) == "On this computer · Nothing sent to Gemini"
+        try check(geminiTexts && geminiCosts && geminiLabels, "the words for Google Gemini are Windows' (5.4.13)")
+        for lead in ["Ask Claude: ", "Ask Gemini: "] {
+            let sentOn: Bool = WorksheetEconomy.definition(lead + "What is a P value?") == nil
+                && !WorksheetEconomy.asksForSummary(lead + "Summarise my selection.")
+                && !WorksheetEconomy.asksForGuide(lead + "Help me choose a statistical method.")
+            try check(sentOn, "a question that starts with “" + lead + "” is not answered on this computer")
+        }
         for q in ["What is a p-value?", "What is statistical power?", "What is a mean?", "What is the median?",
                   "What is the arithmetic mean?", "What does arithmetic mean mean?", "What is the standard error of the mean?",
                   "What is a standard deviation?", "What is a confidence interval?", "define IQR", "Please explain correlation.",
@@ -254,5 +284,147 @@ extension CopilotChecks {
                   && !mock.latest.contains("Explain the latest result") && !mock.latest.contains("StatsDirect · on this computer"),
                   "a later question carries no local question, answer or result (chats \(mock.chats.count - sent), question \(mock.latestJSON["currentQuestion"] as? String ?? "none"), notice \(notice()))")
         share(true)
+    }
+}
+
+/// Claude and Google Gemini answer on this computer what Microsoft Copilot does (Windows 5.4.13, LocalAnswerChecks.cs):
+/// what a common term means and what the selected numbers come to. Nothing is sent for such a question, and the user can
+/// still send it to the provider. The explanation of a paired t test and the count of requests stay Copilot's.
+extension CopilotChecks {
+    private static func found(_ view: NSView, _ id: String) -> NSView? {
+        if view.identifier?.rawValue == id { return view }
+        for child in view.subviews { if let inside = found(child, id) { return inside } }
+        return nil
+    }
+    private static func moreMenu(_ pane: WorksheetAIPane) throws -> NSMenu {
+        guard let more = found(pane.view, "worksheet-ai-more") as? NSPopUpButton, let menu = more.menu else {
+            throw ChatGPTTutor.Failure(message: "the More menu is present")
+        }
+        return menu
+    }
+    private static func paneNotice(_ pane: WorksheetAIPane) -> String { StreamingChecks.label(pane.view, "worksheet-ai-notice") }
+    private static func paneAsk(_ pane: WorksheetAIPane, _ question: String) async throws {
+        pane.input.string = question
+        pane.send()
+        try await wait(question) { !pane.isBusy }
+    }
+    static func setWorkbookSharing(_ pane: WorksheetAIPane, _ yes: Bool) {
+        if pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+        if (pane.share.state == .on) != yes { pane.share.performClick(nil) }
+        if yes && pane.confirm.state == .off { pane.confirm.performClick(nil) }
+    }
+
+    /// The caller has the provider connected, the worksheet pane open on a workbook that is shared and confirmed, and one
+    /// block of numbers selected. `summary` is a part of the summary that only the selected numbers give.
+    static func providerLocalAnswers(pane: WorksheetAIPane, provider: AIProvider, summary: String,
+                                     requests: () -> Int, lastRequest: () -> String) async throws {
+        let name: String = provider == .claude ? "Claude" : "Gemini"
+        let cost: String = provider == .claude ? "This request is charged to your Claude API key."
+                                               : "This request counts towards Google's usage limits."
+        func last() -> [String:String] { pane.conversationMessages.last ?? [:] }
+        let menu = try moreMenu(pane)
+        func item(_ id: String) -> NSMenuItem? { menu.items.first { $0.identifier?.rawValue == id } }
+        func quick(_ title: String) -> NSMenuItem? { item("copilot-quick")?.submenu?.items.first { $0.title == title } }
+        let start = requests()
+        pane.input.string = ""
+        menu.delegate?.menuNeedsUpdate?(menu)
+        let offered: Bool = item("copilot-quick")?.isHidden == false && item("copilot-quick")?.isEnabled == true
+        let draftShown: Bool = item("copilot-draft")?.isHidden == false && item("copilot-draft")?.isEnabled == false
+        let named: Bool = item("copilot-draft")?.title == "Prepare draft for " + name
+        let copilotsOwn: Bool = item("copilot-usage")?.isHidden == true && quick("Explain the latest paired t test")?.isHidden == true
+        let terms: Bool = quick("Summarise the selection")?.isHidden == false && quick("P value")?.isHidden == false
+        try check(offered && draftShown && named && copilotsOwn && terms,
+                  "the More menu offers " + name + " the quick answers and a draft for " + name
+                  + ", without Copilot's count of requests or its paired t test explanation")
+
+        guard let term = quick("Standard deviation"), let choose = term.action else {
+            throw ChatGPTTutor.Failure(message: "Quick answers lists Standard deviation for " + name)
+        }
+        NSApp.sendAction(choose, to: term.target, from: term)
+        let drafted: Bool = pane.input.string == "What is a standard deviation?" && paneNotice(pane) == WorksheetEconomy.quickNotice
+        try check(drafted && requests() == start, "choosing a quick answer with " + name + " prepares a draft without sending")
+        let edited: String = pane.input.string + " How should I handle clustering?"
+        pane.input.string = edited
+        let rows = pane.conversationMessages.count
+        pane.send()
+        let held: Bool = pane.input.string == edited && pane.conversationMessages.count == rows
+        try check(held && requests() == start && paneNotice(pane) == WorksheetEconomy.changedNotice,
+                  "an edited quick draft does not silently become a request to " + name)
+
+        try await paneAsk(pane, "What is a standard deviation?")
+        let meaning = last()
+        let meaningText: String = meaning["text"] ?? ""
+        let defined: Bool = meaning["localOnly"] == "true" && meaningText.hasPrefix(WorksheetEconomy.heading)
+            && meaningText.contains("spread of individual observations")
+        let saidSo: Bool = paneNotice(pane) == "Answered on this computer. Nothing was sent to " + name + "."
+        let questionRow = pane.conversationMessages.dropLast().last ?? [:]
+        let labelled: Bool = questionRow["text"] == "What is a standard deviation?" && questionRow["localOnly"] == "true"
+            && questionRow["context"] == "On this computer · Nothing sent to " + name
+        try check(defined && saidSo && labelled && requests() == start && pane.input.string.isEmpty,
+                  "a definition is answered on this computer, sends nothing to " + name + " and says so")
+
+        try await paneAsk(pane, "Summarise my selection.")
+        let summed = last()
+        let sum: String = summed["text"] ?? ""
+        let local: Bool = summed["localOnly"] == "true" && summed["reads"] == nil && sum.hasPrefix(WorksheetEconomy.heading)
+        try check(local && sum.contains(summary) && requests() == start && saidSo,
+                  "the selected numbers are summarised on this computer with " + name + ", and nothing is sent (" + sum + ")")
+
+        // The same question goes to the provider when the user asks for that.
+        pane.input.string = "What is a median?"
+        menu.delegate?.menuNeedsUpdate?(menu)
+        guard let draft = item("copilot-draft"), let prepare = draft.action else {
+            throw ChatGPTTutor.Failure(message: "the draft item for " + name + " is present")
+        }
+        try check(draft.isEnabled && item("copilot-quick")?.isEnabled == false, "a typed question can be prepared as a draft for " + name)
+        NSApp.sendAction(prepare, to: draft.target, from: draft)
+        let staged: String = "Ask " + name + ": What is a median?"
+        let costSaid: Bool = paneNotice(pane) == "Review sharing before pressing Send. " + cost
+        let helpSaid: Bool = draft.toolTip?.hasPrefix("Review the draft and sharing choices before sending. A " + name + " request ") == true
+        try check(pane.input.string == staged && requests() == start && costSaid && helpSaid,
+                  "the draft for " + name + " names the provider and says what a request costs")
+        menu.delegate?.menuNeedsUpdate?(menu)
+        try check(item("copilot-draft")?.isEnabled == false, "a draft for " + name + " is not prepared twice")
+        pane.send()
+        try await wait("the prepared draft is sent to " + name) { !pane.isBusy && requests() == start + 1 }
+        let sent: String = lastRequest()
+        let reply = last()
+        // Nothing of the exchanges that stayed here: neither question, neither answer, nor their heading.
+        let stayed: [String] = ["What is a standard deviation?", "spread of individual observations", "Summarise my selection",
+                                summary, "on this computer**", "clustering"]
+        let travelled: [String] = stayed.filter { sent.range(of: $0, options: .caseInsensitive) != nil }
+        let answered: Bool = reply["role"] == "assistant" && reply["localOnly"] != "true"
+        try check(sent.contains("What is a median?") && answered && travelled.isEmpty,
+                  "the question sent to " + name + " carries none of the exchanges that stayed on this computer ("
+                  + travelled.joined(separator: ", ") + ")")
+    }
+
+    /// With the workbook not shared no summary is made, and nothing is sent. The caller has ended the sharing.
+    static func providerSummaryNeedsSharing(pane: WorksheetAIPane, provider: AIProvider, requests: () -> Int) async throws {
+        let name: String = provider == .claude ? "Claude" : "Gemini"
+        let start = requests()
+        try await paneAsk(pane, "Summarise my selection.")
+        let row = pane.conversationMessages.last ?? [:]
+        let refused: Bool = row["text"] == WorksheetEconomy.heading + WorksheetEconomy.summaryUnavailable && row["localOnly"] == "true"
+        try check(refused && requests() == start,
+                  "with the workbook not shared no summary is made, and nothing is sent to " + name)
+    }
+
+    /// With Claude the typed request for help in choosing a method opens the method guide, as with Copilot. A new
+    /// conversation offers the guide; the conversation is new again afterwards.
+    static func claudeTypedGuide(pane: WorksheetAIPane, requests: () -> Int) async throws {
+        let menu = try moreMenu(pane)
+        guard let fresh = menu.items.first(where: { $0.title == "New conversation" }), let begin = fresh.action else {
+            throw ChatGPTTutor.Failure(message: "New conversation is in the More menu")
+        }
+        NSApp.sendAction(begin, to: fresh.target, from: fresh)
+        let start = requests()
+        pane.input.string = "Help me choose a statistical method."
+        pane.send()
+        try await wait("the method guide with Claude") { !pane.isBusy && pane.clarification?.card.dimension == "goal" }
+        let answers: Int = pane.clarification?.card.options.count ?? 0
+        try check(requests() == start && answers > 1 && pane.input.string.isEmpty,
+                  "the typed request for a method opens the method guide with Claude and sends nothing")
+        NSApp.sendAction(begin, to: fresh.target, from: fresh)
     }
 }

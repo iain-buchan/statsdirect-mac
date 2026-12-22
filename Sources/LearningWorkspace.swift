@@ -87,9 +87,9 @@ import WebKit
     /// before it stay on this Mac unless that permission still stands. The page also saves a question before its sharing is
     /// confirmed, so an earlier question without an answer may never have been sent: it stays in the learning record alone.
     /// `copilotChallenge`: for a lesson's conversation with Microsoft Copilot that shares no document, the lesson's opening
-    /// challenge. The page repeats the lesson's title on every turn and begins with that challenge, and both already travel
-    /// in the lesson's context: the copy that goes leaves out only those confirmed repeats, and the saved record is unchanged
-    /// (Windows 5.4.13, LessonHistory).
+    /// challenge. The page repeats the lesson's title on every turn and begins with that challenge (after its welcome, on
+    /// the first lesson), and the title and challenge already travel in the lesson's context: the copy that goes leaves out
+    /// only those confirmed repeats and the welcome, and the saved record is unchanged (Windows 5.4.13, LessonHistory).
     func sharedHistory(_ messages: [[String:String]], lesson: String, userMessageID: String,
                        copilotChallenge: String? = nil) -> [[String:String]] {
         lessonHistoryWhole = false
@@ -124,8 +124,14 @@ import WebKit
             if !title.isEmpty, saved["role"] as? String == message["role"], message["text"] == "[Lesson context: \(title)]\n\(text)" {
                 message["text"] = text
             }
-            if outgoing.isEmpty, index < messages.count - 1, saved["lessonPrompt"] as? Bool == true,
-               message["role"] == "assistant", !copilotChallenge.isEmpty, message["text"] == copilotChallenge { continue }
+            // A leading answer that is not the last row, with nothing kept before it, is left out when it is the lesson's own
+            // challenge, or the page's welcome before it on the first lesson: a "Study guide" row of no lesson, sent as saved.
+            if outgoing.isEmpty, index < messages.count - 1, message["role"] == "assistant" {
+                let challenge: Bool = !copilotChallenge.isEmpty && message["text"] == copilotChallenge
+                let welcome: Bool = saved["source"] as? String == "Study guide" && (saved["lessonId"] as? String ?? "").isEmpty
+                    && message["text"] == text
+                if saved["lessonPrompt"] as? Bool == true ? challenge : welcome { continue }
+            }
             outgoing.append(message)
         }
         return outgoing

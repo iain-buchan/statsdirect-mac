@@ -137,8 +137,15 @@ extension GeminiChecks {
         expect(await refusal(table) == AntigravitySetupText.unexpected, "A release list beyond any size that Google's has is not read")
         for elsewhere in ["https://example.com/cli_mac_arm64.tar.gz", "http://storage.googleapis.com/antigravity-public/cli_mac_arm64.tar.gz"] {
             table = [list: AntigravityStandIn.release(archive, url: elsewhere), elsewhere: Answer(body: archive)]
-            expect(await refusal(table) == AntigravitySetupText.unexpected && AntigravityStandIn.requests == [list],
-                   "A release list that names a download at " + (URL(string: elsewhere)?.scheme ?? "") + "://" + (URL(string: elsewhere)?.host ?? "") + " is not acted on")
+            // Short typed statements: the hosted runner's Swift 6.1 gives up on this check written as one expression.
+            let outcome: String = await refusal(table)
+            let asked: [String] = AntigravityStandIn.requests
+            let scheme: String = URL(string: elsewhere)?.scheme ?? ""
+            let host: String = URL(string: elsewhere)?.host ?? ""
+            let refused: Bool = outcome == AntigravitySetupText.unexpected
+            let listOnly: Bool = asked == [list]
+            let named: String = "A release list that names a download at " + scheme + "://" + host + " is not acted on"
+            expect(refused && listOnly, named)
         }
 
         table = good

@@ -268,12 +268,19 @@ extension CopilotRegistration {
         try check(few.contains("\"M60\"") && few.contains("\"M22\"") && !few.contains("\"M21\""),"at most 40 messages are sent, the question included")
         // Claude is paid for by the token, and every question carries the earlier ones again: they get half the room
         // (Windows 5.4.13, ClaudeChecks).
-        let talk = (0..<12).map { ["role":$0 % 2 == 0 ? "user" : "assistant","text":String(format:"ROW_%02d ",$0) + String(repeating:"x",count:6993)] }
+        let talk: [[String:String]] = (0..<12).map { (index: Int) -> [String:String] in
+            let role: String = index % 2 == 0 ? "user" : "assistant"
+            let text: String = String(format:"ROW_%02d ",index) + String(repeating:"x",count:6993)
+            return ["role":role,"text":text]
+        }
         let latest = "FIRST_KEY latest question"
         let half = try ApprovedAIContext.claudePrompt(question:latest,purpose:.learning,messages:talk + [["role":"user","text":latest]],
                                                       instructions:"",reference:"",notes:[],snapshots:[]).json
         let halfSent = (try JSONSerialization.jsonObject(with:Data(half.utf8)) as? [String:Any])?["earlierMessages"] as? [[String:String]] ?? []
-        let room: Int = halfSent.reduce(latest.count) { $0 + ($1["text"]?.count ?? 0) }
+        let room: Int = halfSent.reduce(latest.count) { (sum: Int, row: [String:String]) -> Int in
+            let size: Int = row["text"]?.count ?? 0
+            return sum + size
+        }
         let newest: Bool = halfSent.last?["text"]?.hasPrefix("ROW_11 ") == true && halfSent.first?["text"]?.hasPrefix("ROW_07 ") == true
         try check(ApprovedAIContext.claudeHistoryRoom == 30_000 && room == 30_000 && halfSent.count == 5 && newest && !half.contains("ROW_06"),
                   "Claude is sent the latest 30,000 characters of a long conversation, the question first, and no more")

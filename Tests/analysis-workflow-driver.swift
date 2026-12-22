@@ -509,15 +509,21 @@ private final class WorksheetMenuProbe: NSObject {
           return true;
         })()
         """)
-        try await wait { try await yes(twice, "window.refusals.length > 0") }
-        try check(try await yes(twice, "window.refusals.length === 1 && window.refusals[0] === 'That input step has already changed. Use the current form.'"),
-                  "the engine refuses a second answer to a step that it has already taken")
+        // The host passes the two answers to the engine on separate threads, so either may arrive first. The engine takes one
+        // and refuses the other. When it refuses the later one the form is told, and the host asks for the run's state again
+        // (the fault was a form left waiting at that point). When it refuses the earlier one the host has already moved on
+        // from that request, and the form is told nothing. Hosted run 50972411964 met the second order, which this check
+        // did not allow for at first. In either order the run ends once.
         try await wait { twice.completedJobID != nil && viewer.documents.reduce(0) { $0 + ($1.reportEntries?.count ?? 0) } == entriesBefore + 1 }
+        let refusalText = "That input step has already changed. Use the current form."
+        let refusals = try await js(twice, "window.refusals.join('|')") as? String ?? "?"
+        try check(refusals.isEmpty || refusals == refusalText,
+                  "of two answers to one step the engine takes one, and the form is told of the refusal at most once (told: \(refusals.isEmpty ? "no" : "yes"))")
         try await wait {
             try await yes(twice, "document.querySelector('main').dataset.operationState === 'complete' && !document.body.innerText.includes('That input step has already changed')")
         }
         try check(twice.analysisJobID == nil && report.reportEntries?.count == 3 && (try pointers(report.reportEntries![2])) == [[1,2,5], [2,10,13]],
-                  "and the run goes on to its result all the same: one report entry, the form complete, and the refusal no longer shown")
+                  "and the run goes on to its result all the same: one report entry, the form complete, and no refusal left showing")
     }
 
     @MainActor static func run(_ v: Viewer) async throws {

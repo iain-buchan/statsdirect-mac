@@ -191,9 +191,9 @@ extension Viewer {
                 self.didOpenDocument(doc)
                 if let warning = doc.graphicalModelsWarning { self.gridStatus(doc, warning) }
                 if doc.hasGraphicalModels && self.active === doc {
-                    // A workbook that holds a diagram opens with the pane; the keyboard stays with the worksheet.
+                    // A workbook that holds a diagram opens with the Graphical models tab behind it.
                     if self.graphicalModels == nil {
-                        self.graphicalModels = GraphicalModelsPane(viewer: self)
+                        self.graphicalModels = GraphicalModelsEditor(viewer: self)
                         self.graphicalModels?.show(focus: false)
                     }
                     else { self.graphicalModels?.openWorkbook(doc) }
@@ -239,7 +239,7 @@ extension Viewer {
                 guard self.documents.contains(where: { $0 === doc }) else { return }
                 guard ok else {
                     self.gridStatus(doc, "Workbook not saved. Finish the diagram edit in Graphical models and try again.")
-                    editor.window?.makeKeyAndOrderFront(nil)
+                    editor.show()
                     return
                 }
                 self.writeExcel(doc, to:url, chosen:chosen, onSaved:onSaved)

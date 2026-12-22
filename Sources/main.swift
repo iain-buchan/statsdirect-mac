@@ -202,7 +202,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     let workspaceSplit = NSSplitView()
     let documentSplit = NSSplitView()
     lazy var helpPane = HelpPane(root: root.appendingPathComponent("Help"))
-    var graphicalModels: GraphicalModelsPane?
+    var graphicalModels: GraphicalModelsEditor?
     let calculatorPane = CalculatorPane()
     let aiSharing=AISharingConsent()
     lazy var scriptAI = ScriptAIPane(viewer: self)
@@ -288,8 +288,6 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         documentSplit.addArrangedSubview(tabs)
         workspaceSplit.addArrangedSubview(documentSplit)
         helpPane.attach(to: workspaceSplit, owner: window)
-        helpPane.keepsClear = { [weak self] in self?.graphicalModels?.docked == true }
-        helpPane.narrowestSide = { [weak self] in self?.graphicalModels?.docked == true ? GraphicalModelsPane.narrowest : 340 }
         helpPane.willShow = { [weak self] in
             self?.scriptAI.hide()
             self?.worksheetAI?.hide()
@@ -485,8 +483,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if let editor = activeGraphEditor {
             if menuItem.action == #selector(saveDocument) { menuItem.title = "Save Diagram…"; return editor.ready }
             if menuItem.action == #selector(saveDocumentAs) { menuItem.title = "Save Diagram as JSON…"; return editor.ready }
-            if menuItem.action == #selector(editCommand(_:)) { return editor.ready }
-            if menuItem.action == #selector(printPage) { return false }
+            if menuItem.action == #selector(editCommand(_:)), editor.hasKeyboard { return editor.ready }
+            if menuItem.action == #selector(printPage), !helpPane.isFocused { return false }
         }
         if menuItem.action == #selector(searchWorksheetCommands) {
             return active?.kind == "grid" && active?.gridUnavailable == false && active?.web.isLoading == false && window.attachedSheet == nil && NSApp.modalWindow == nil
@@ -632,7 +630,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
                 } else if doc.operationReady && doc.repeatAnalysis { refreshOperationSource(doc) }
             }
             if doc.kind == "learn" { recoverLearningRenderer(doc); refreshLearningWorkspace(doc) }
-            else { learningLastDocumentID = doc.id }
+            else if !doc.isDiagram { learningLastDocumentID = doc.id }
         }
         if let doc = active, doc.kind == "grid" { analysisSourceID = doc.id }
         if let doc = active, doc.reportEntries != nil { activeReportID = doc.id }
@@ -683,7 +681,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
     @objc func editCommand(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? String else { return }
-        if let editor = activeGraphEditor, ["undo","redo"].contains(command) {
+        if let editor = activeGraphEditor, editor.hasKeyboard, ["undo","redo"].contains(command) {
             editor.command(command)
             return
         }
@@ -794,6 +792,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         closeDocument(doc)
     }
     func closeDocument(_ doc: Document, sourceRead: Bool = false, tableConfirmed: Bool = false) {
+        // The Graphical models tab asks about its own unsaved diagram.
+        if doc.isDiagram { graphicalModels?.requestClose(); return }
         if doc.fileBusy || doc.preparingGraphicalSave { showError("Please wait for the file save to finish."); return }
         // The unsaved-edits check of an R console reads its editor afresh first (reliability audit R1).
         if let pane = doc.rConsolePane, !sourceRead {

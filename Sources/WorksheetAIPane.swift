@@ -1090,7 +1090,6 @@ final class WorksheetAIPlotLabel: NSTextField {
         guard doc.kind == "grid", !TutorPolicy.disabled else { return }
         viewer.scriptAI.hide()
         viewer.helpPane.hide()
-        viewer.graphicalModels?.giveWay()
         let reopened = !visible
         if !visible {
             visible = true

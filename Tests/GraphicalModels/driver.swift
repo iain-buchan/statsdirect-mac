@@ -78,7 +78,7 @@ struct GraphicalChecks {
         v.window.makeKeyAndOrderFront(nil)
         v.openExcelURL(url)
         try await wait("the native import of \(url.lastPathComponent)") {
-            guard let doc = v.active, v.documents.count == 1, doc.workbookName == url.lastPathComponent,
+            guard let doc = v.active, v.documents.filter({ !$0.isDiagram }).count == 1, doc.workbookName == url.lastPathComponent,
                   doc.gridPageReady, !doc.gridUnavailable, doc.pendingWorkbook == nil, !doc.web.isLoading else { return false }
             return try await js(doc.web, "return window.statsDirectGrid?.graphicalSheets()?.length > 0") as? Bool == true
         }
@@ -126,13 +126,13 @@ struct GraphicalChecks {
         try check(v.active == nil && v.documents.isEmpty && items[i].isEnabled && v.validateMenuItem(items[i]),
                   "The menu command is enabled with no workbook")
         graphics.performActionForItem(at: i)
-        try await wait("modeless editor") { v.graphicalModels?.ready == true && v.graphicalModels?.window?.isVisible == true }
-        guard let editor = v.graphicalModels else { throw failure("Missing model editor") }
-        let web = editor.web
-        try check(try await js(web, """
+        try await wait("the editor in its tab") { v.graphicalModels?.ready == true && v.graphicalModels?.window?.isVisible == true }
+        guard let opened = v.graphicalModels else { throw failure("Missing model editor") }
+        try check(try await js(opened.web, """
             return (await window.webkit.messageHandlers.graphicalModels.postMessage({action:'catalog'})).length === 0;
             """) as? Bool == true, "A blank editor opens without a workbook")
-        try await paneChecks(v, editor)
+        let editor = try await tabChecks(v, opened)
+        let web = editor.web
         guard let testGraph = Bundle.main.url(forResource:"windows-return", withExtension:"json", subdirectory:"GraphicalFixtures") else { throw failure("Missing return file") }
         let model = try editor.read(testGraph)
         let detached = try await web.callAsyncJavaScript("""
@@ -219,10 +219,10 @@ struct GraphicalChecks {
         try check(try await js(web, bridge + """
             return await refused(window.oldRequest) && (await send(read(1,'A','A'))).entries[0].heading === 'Prior score';
             """) as? Bool == true, "Same-name reopen leaves the old document request invalid")
-        try check(try Data(contentsOf: url) == original && !fresh.gridDirty && v.active === fresh && v.documents.count == 1,
+        try check(try Data(contentsOf: url) == original && !fresh.gridDirty && v.active === fresh && v.documents.filter({ !$0.isDiagram }).count == 1,
                   "The source file is byte-identical and only its pristine worksheet is open")
-        editor.window?.makeKeyAndOrderFront(nil)
-        try await wait("graphical window to regain focus") { editor.window?.isKeyWindow == true }
+        editor.show()
+        try await wait("the diagram's tab in front again") { editor.inFront && editor.window?.isKeyWindow == true }
         try await editorChecks(v, editor, fresh)
     }
 }

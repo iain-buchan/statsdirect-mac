@@ -588,6 +588,7 @@ function applyRole(value) {
     if(value==='exposure'||value==='outcome')assign(m,value,n.id);
   });
 }
+click('help',()=>post('help'));
 click('how',()=>dialog('How to draw a causal diagram',[
   'Choose an exposure and an outcome to ask about a total effect. Try the example, or build a diagram from variable names.',
   'For worksheet links, confirm a row of headings or use row 0 for letters only. Drag a column onto the canvas to add it, or onto a variable to link it. Review links after workbook changes.',
@@ -597,7 +598,7 @@ click('how',()=>dialog('How to draw a causal diagram',[
   'Save in workbook saves the diagram and all other changes to the Excel workbook. File, Save also includes edits to an attached diagram. Select a diagram under Workbook diagrams to switch. The diagram selected at save time reopens with its linked columns. A missing column needs a new link.',
   'Add to report puts the picture, the minimal adjustment sets, your adjustment test and the variables with their worksheet columns into the report that receives results. Use Save in workbook to keep the diagram itself for later editing.',
   'Save JSON keeps a separate editable diagram. Export SVG makes a picture. Links store source names and saved headings. Diagrams do not contain observations.',
-  'Drag the left edge of the pane to resize it. Pop out opens it as a separate window and Dock returns it. Close keeps your diagram until StatsDirect closes. Help opens the full Help page.'
+  'Graphical models is a tab beside your workbooks and reports. Closing the tab closes the diagram, and StatsDirect asks first when it has unsaved changes. Help opens the full Help page.'
 ],[['','Done','primary']]));
 click('new',async()=>{if(await canReplace())replace(blank(),true,'New diagram.');});
 click('start',()=>sample(false));
@@ -915,7 +916,7 @@ function command(name) {
 }
 window.onkeydown=e=>{
   if(e.key==='Escape'&&connecting&&!$('dialog').open)$('connect').click();
-  // F1 opens the short guide; the pane's Help button opens the full Help page.
+  // F1 opens the short guide; the Help button opens the full Help page.
   if(e.key==='F1') {e.preventDefault();if(!$('dialog').open)$('how').click();}
 };
 

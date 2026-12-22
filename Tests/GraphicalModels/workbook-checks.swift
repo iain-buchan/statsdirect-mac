@@ -12,7 +12,7 @@ extension GraphicalChecks {
         let fixtures = Bundle.main.resourceURL!.appendingPathComponent("GraphicalFixtures")
         let common = try String(contentsOf:fixtures.appendingPathComponent("ui-common.js"),encoding:.utf8)
         let test = try String(contentsOf:fixtures.appendingPathComponent("ui-workbook.js"),encoding:.utf8)
-        func exercise(_ editor: GraphicalModelsPane, _ route: String) async throws {
+        func exercise(_ editor: GraphicalModelsEditor, _ route: String) async throws {
             let switching = ["switch", "switch-failed", "switch-update", "switch-dirty", "saved-switch",
                              "switch-keyboard", "switch-escape", "switch-restored"].contains(route)
             let body = switching ? try String(contentsOf:fixtures.appendingPathComponent("ui-switch.js"),encoding:.utf8) : test
@@ -23,7 +23,7 @@ extension GraphicalChecks {
         }
         // Send only to this test window's focused WebKit view. Never post to
         // the system or whichever app or window happens to be in front.
-        func press(_ editor:GraphicalModelsPane, _ key:String, _ code:UInt16) throws {
+        func press(_ editor:GraphicalModelsEditor, _ key:String, _ code:UInt16) throws {
             guard let window=editor.window, let target=window.firstResponder as? NSView,
                   target === editor.web || target.isDescendant(of:editor.web) else {
                 throw failure("The diagram editor does not have keyboard focus")
@@ -36,7 +36,7 @@ extension GraphicalChecks {
                 if type == .keyDown { target.keyDown(with:event) } else { target.keyUp(with:event) }
             }
         }
-        func capture(_ editor:GraphicalModelsPane, _ route:String) async throws {
+        func capture(_ editor:GraphicalModelsEditor, _ route:String) async throws {
             let image = try await editor.web.takeSnapshot(configuration:nil)
             guard let bytes=image.tiffRepresentation,let data=NSBitmapImageRep(data:bytes)?.representation(using:.png,properties:[:])
             else { throw failure("Missing image") }
@@ -99,7 +99,8 @@ extension GraphicalChecks {
                 try await wait("empty editor") { v.graphicalModels?.ready == true }
                 guard let editor=v.graphicalModels else {throw failure("No editor")}
                 try await exercise(editor,route)
-                guard let created=v.active else {throw failure("No sample workbook")}
+                // The example's workbook opens behind the diagram that asked for it.
+                guard editor.inFront, let created=v.documents.first(where:{$0.kind=="grid"}) else {throw failure("No sample workbook behind the diagram")}
                 doc=created
                 try check(doc.hasGraphicalModels && doc.gridDirty && doc.workbookID == nil,"Attached a model before the first Excel save")
                 let csv=try await js(doc.web,"return window.statsDirectGrid.csvSnapshot()") as? [String:Any]
@@ -127,11 +128,11 @@ extension GraphicalChecks {
                 try await wait("the workbook's save panel") {v.window.attachedSheet is NSSavePanel}
                 let panel=v.window.attachedSheet as? NSSavePanel
                 let named=panel?.nameFieldStringValue.hasSuffix(".xlsx") == true
-                let stored = !editor.hasUnsavedDiagram(in:doc) && doc.gridDirty && v.active===doc
+                let stored = !editor.hasUnsavedDiagram(in:doc) && doc.gridDirty && editor.inFront
                 panel?.cancel(nil)
                 try await wait("save panel closed") {v.window.attachedSheet == nil}
                 let kept=try await js(editor.web,"return statsDirectDAG.stored() && \(third).label==='Pressed save'") as? Bool == true
-                try check(named && stored && kept,"Save in workbook puts the diagram's edits into the workbook and opens the workbook's save, in one step")
+                try check(named && stored && kept,"Save in workbook puts the diagram's edits into the workbook and asks for the workbook's file name over the diagram, in one step")
                 let routed=try await saveRouting(editor)
                 try check(routed=="saveBook,save","With a workbook to take the diagram, Save goes into the workbook and Save As keeps a JSON copy, as on Windows")
                 try await rename(was)
@@ -163,7 +164,19 @@ extension GraphicalChecks {
                 try await wait("automatic editor") { v.graphicalModels?.ready == true }
                 guard let editor=v.graphicalModels else { throw failure("No editor") }
                 try await wait("local editor bridge") { try await js(editor.web,"return !!window.statsDirectDAG") as? Bool==true }
-                if route=="switch-keyboard" { editor.window?.makeFirstResponder(editor.web) }
+                // A workbook that holds a diagram opens with the Graphical models tab behind it.
+                let behind = v.active === doc && editor.document != nil && !editor.inFront
+                try check(behind, route+" opens with the Graphical models tab behind its workbook, which stays in front")
+                // The keyboard reaches the diagram once its tab is chosen.
+                if route=="switch-keyboard" {
+                    editor.show()
+                    // The tab coming to the front refreshes the workbook list, and the selector waits while it does. The first call
+                    // lets that refresh start; the key is typed once it has finished.
+                    _ = try await js(editor.web,"return true")
+                    try await wait("the workbook list refreshed") {
+                        try await js(editor.web,"return !document.getElementById('diagrams').disabled&&!document.getElementById('refresh').disabled") as? Bool == true
+                    }
+                }
                 try await exercise(editor,route)
                 if route=="switch" {
                     try check(!doc.gridDirty && !editor.hasUnsavedDiagram(in:doc),

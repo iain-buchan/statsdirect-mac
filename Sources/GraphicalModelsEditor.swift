@@ -3,47 +3,45 @@ import WebKit
 import UniformTypeIdentifiers
 
 extension Viewer {
-    /// The editor takes Open, Save, Undo and Redo while the keyboard is in it: in its own window when popped out, in its page
-    /// when docked.
-    var activeGraphEditor: GraphicalModelsPane? {
-        guard let editor = graphicalModels, editor.hasKeyboard else { return nil }
+    /// The editor takes Open, Save and Save As while its tab is the document in front.
+    var activeGraphEditor: GraphicalModelsEditor? {
+        guard let editor = graphicalModels, editor.inFront else { return nil }
         return editor
     }
     @objc func showGraphicalModels() {
-        if graphicalModels == nil { graphicalModels = GraphicalModelsPane(viewer: self) }
+        if graphicalModels == nil { graphicalModels = GraphicalModelsEditor(viewer: self) }
         graphicalModels?.show()
     }
 }
 
-/// The Graphical models editor: a pane at the right of the main window that can be popped out as a window, as Windows 5.4.15
-/// has it (GraphicalModelsView.cs). Close hides it and keeps the diagram until StatsDirect closes, which is when an unsaved
-/// diagram is asked about, once. It is local: it never registers a tutor, analysis, generic grid or file URL message handler.
-@MainActor final class GraphicalModelsPane: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+extension Document {
+    /// The kind of the Graphical models tab. No other document has it.
+    static let diagramKind = "diagram"
+    /// The Graphical models tab is never data: no analysis, assistant or Learning question reads it, and it is not offered to them.
+    var isDiagram: Bool { kind == Document.diagramKind }
+}
+
+/// The Graphical models editor: one document tab, as wide as the window, beside workbooks, reports and scripts. Iain's ruling of
+/// 22 December 2026: the pane docked at the right in Windows 5.4.15 left a diagram too little room; Windows 5.4.16 has the
+/// same tab. Closing the tab closes the editor, after a question when the diagram has unsaved changes. It is local: it never
+/// registers a tutor, analysis, generic grid or file URL message handler.
+@MainActor final class GraphicalModelsEditor: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
     static let caption = "Graphical models"
     static let closeQuestion = "Discard your unsaved diagram changes and close? Choose No to return to the diagram and save it."
-    /// Windows' lengths: docked, the pane opens at the larger of half the window and 860 and is never dragged narrower than 420;
-    /// popped out, its window opens at 1460 by 950 where the screen has the room.
-    static let dockWidth: CGFloat = 860
-    static let narrowest: CGFloat = 420
     /// graphics/graphical_models.htm, by its Help context number.
     static let helpTopic = "1407"
 
     private weak var viewer: Viewer?
-    let view = NSView(frame: NSRect(x: 0, y: 0, width: 860, height: 600))
     let web: WKWebView
-    let heading = NSTextField(labelWithString: GraphicalModelsPane.caption)
-    let helpButton = NSButton(title: "Help", target: nil, action: nil)
-    let modeButton = NSButton(title: "Pop out", target: nil, action: nil)
-    let closeButton = NSButton(title: "×", target: nil, action: nil)
-    private(set) var visible = false
-    private(set) var floating = false
-    private(set) var floatingWindow: NSWindow?
-    private var width: CGFloat = 0
+    /// The editor's tab, while it is open.
+    private(set) var document: Document?
     private let page: URL
     private(set) var ready = false
     private var recovery: String?
     private(set) var changed = false
     private var boundWorkbook: String?
+    /// The workbook that was last in front. The editor's own tab in front is no other workbook: the page keeps reading this one.
+    private weak var lastWorkbook: Document?
     func hasUnsavedDiagram(in doc: Document) -> Bool { changed && boundWorkbook == doc.id }
 
     private var reloading = false
@@ -63,57 +61,34 @@ extension Viewer {
         }
     }
 
-    /// Docked beside the documents and showing.
-    var docked: Bool { visible && !floating }
-    /// The window the pane is in, which takes its file panels: the main window when docked, its own when popped out, none when closed.
-    var window: NSWindow? { visible ? (floating ? floatingWindow : viewer?.window) : nil }
-    var hasKeyboard: Bool {
-        guard visible, let window = view.window, window.isKeyWindow else { return false }
-        if window === floatingWindow { return true }
-        guard let responder = window.firstResponder as? NSView else { return false }
-        return responder.isDescendant(of: view)
+    var visible: Bool { document != nil }
+    /// The window the tab is in, which takes its file panels and its question.
+    var window: NSWindow? { visible ? viewer?.window : nil }
+    /// The tab is the document in front, and no other window has the keyboard.
+    var inFront: Bool {
+        guard let viewer, let doc = document, viewer.active === doc else { return false }
+        guard let key = NSApp.keyWindow else { return true }
+        return key === viewer.window || key === viewer.window.attachedSheet
     }
+    /// The keyboard is in the diagram's page: Undo and Redo then belong to the diagram.
+    var hasKeyboard: Bool {
+        guard inFront, let viewer, let responder = viewer.window.firstResponder as? NSView else { return false }
+        return responder.isDescendant(of: web)
+    }
+    /// The tab's caption, marked while the diagram has unsaved changes.
+    var title: String { changed ? Self.caption + " *" : Self.caption }
 
     init(viewer: Viewer) {
         self.viewer = viewer
         page = viewer.root.appendingPathComponent("GraphicalModels/index.html").standardizedFileURL
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        web = WKWebView(frame: .zero, configuration: config)
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // As for every document page: no http(s) or ws(s) load, whatever the page holds.
+        if let block = Document.networkBlock { config.userContentController.add(block) }
+        // The page lays its diagram out as it loads, which may be behind a workbook: it is given the room a tab has.
+        web = WKWebView(frame: viewer.tabs.bounds, configuration: config)
         super.init()
-        heading.font = .systemFont(ofSize: 12, weight: .semibold)
-        heading.lineBreakMode = .byTruncatingTail
-        heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        heading.setAccessibilityIdentifier("graphical-models-heading")
-        helpButton.target = self; helpButton.action = #selector(showHelp)
-        helpButton.toolTip = "Open the Help page on Graphical models"
-        modeButton.target = self; modeButton.action = #selector(toggleMode)
-        closeButton.target = self; closeButton.action = #selector(hide)
-        closeButton.setAccessibilityLabel("Close Graphical models")
-        closeButton.toolTip = "Close Graphical models. The diagram is kept until StatsDirect closes."
-        let top = NSStackView()
-        top.spacing = 6
-        top.addView(heading, in: .leading)
-        for button in [helpButton, modeButton, closeButton] {
-            button.controlSize = .small
-            top.addView(button, in: .trailing)
-        }
-        top.translatesAutoresizingMaskIntoConstraints = false
-        web.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(top); view.addSubview(web)
-        // The pane can be dragged or laid out narrower than its heading row for a moment: the row gives way, not the layout.
-        let trailing = top.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6)
-        trailing.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            top.topAnchor.constraint(equalTo: view.topAnchor, constant: 5),
-            top.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8), trailing,
-            web.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 5),
-            web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            web.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            web.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        ])
-        view.autoresizingMask = [.width, .height]
-        showMode()
         web.navigationDelegate = self
         web.configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: Self.channel)
         load()
@@ -131,106 +106,80 @@ extension Viewer {
         if !reloading { reloading = true; load() }
     }
 
-    private func showMode() {
-        modeButton.title = floating ? "Dock" : "Pop out"
-        modeButton.toolTip = floating ? "Dock Graphical models beside the workspace" : "Open Graphical models in a separate window"
+    private func noteWorkbook(_ viewer: Viewer) {
+        if let doc = viewer.active, doc.kind == "grid" { lastWorkbook = doc }
     }
     private func showChanged() {
-        heading.stringValue = changed ? Self.caption + " *" : Self.caption
-        floatingWindow?.isDocumentEdited = changed
+        guard let viewer, let doc = document, doc.title != title else { return }
+        viewer.retitleDocument(doc, title)
     }
-    private func makeWindow(_ viewer: Viewer) -> NSWindow {
-        let display = viewer.window.screen?.visibleFrame.size ?? NSSize(width: 1250, height: 800)
-        let size = NSSize(width: min(1460, display.width - 32), height: min(950, display.height - 70))
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = Self.caption
-        window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: Self.narrowest, height: 360)
-        window.tabbingMode = .disallowed
-        window.delegate = self
-        window.center()
-        floatingWindow = window
-        return window
-    }
-    /// Puts the pane where it is to show: beside the documents, or in its own window. The page is moved, never loaded again.
-    private func place() {
-        guard let viewer else { return }
-        let split = viewer.workspaceSplit
-        if view.superview === split { width = view.frame.width }
-        view.removeFromSuperview()
-        view.translatesAutoresizingMaskIntoConstraints = true
-        view.autoresizingMask = [.width, .height]
-        if floating {
-            let window = floatingWindow ?? makeWindow(viewer)
-            window.contentView = view
-            window.orderFront(nil)
-        } else {
-            floatingWindow?.contentView = nil
-            floatingWindow?.orderOut(nil)
-            // One pane is docked beside the documents at a time on the Mac: AI Assist and a docked Help give way to the diagram,
-            // as they do to each other. Help asked for while the diagram is docked opens in its own window (HelpPane.keepsClear).
-            viewer.scriptAI.hide()
-            viewer.worksheetAI?.hide()
-            if viewer.helpPane.visible && viewer.helpPane.view.superview === split { viewer.helpPane.hide() }
-            split.addArrangedSubview(view)
-            split.adjustSubviews()
-            let whole = split.bounds.width, bar = split.dividerThickness
-            let wanted = width > 0 ? width : max(whole / 2, Self.dockWidth)
-            let given = min(wanted, whole - 320 - bar)
-            split.setPosition(max(320, whole - given - bar), ofDividerAt: 0)
-        }
-        split.adjustSubviews()
-        showMode(); showChanged()
-    }
-    /// Shows the pane where it last was. Asked for from the menu it takes the keyboard; opened with a workbook it does not.
+    /// Opens the tab, or selects it. Asked for from the menu it comes to the front and takes the keyboard; opened with a
+    /// workbook that holds a diagram it is added behind that workbook.
     func show(focus: Bool = true) {
         guard let viewer else { return }
-        if !visible { visible = true; place() }
-        if focus {
-            let window = floating ? floatingWindow : viewer.window
-            window?.makeKeyAndOrderFront(nil)
-            if window?.attachedSheet == nil { window?.makeFirstResponder(web) }
-        } else if floating { floatingWindow?.orderFront(nil) }
+        noteWorkbook(viewer)
+        if document == nil {
+            let doc = Document(kind: Document.diagramKind, title: title, access: viewer.root)
+            // The tab shows the editor's own page, which answers to this class alone.
+            doc.web = web
+            doc.item.view = web
+            document = doc
+            viewer.documents.append(doc)
+            viewer.tabs.addTabViewItem(doc.item)
+            viewer.updateWindowMenu()
+        }
+        if focus, let doc = document {
+            viewer.tabs.selectTabViewItem(doc.item)
+            if viewer.window.isMiniaturized { viewer.window.deminiaturize(nil) }
+            viewer.window.makeKeyAndOrderFront(nil)
+            if viewer.window.attachedSheet == nil { viewer.window.makeFirstResponder(web) }
+        }
         workbooksChanged()
     }
-    /// Close: the pane goes and the diagram stays, until StatsDirect closes.
-    @objc func hide() {
-        guard visible, let viewer else { return }
-        let split = viewer.workspaceSplit
-        visible = false
-        if floating { floatingWindow?.orderOut(nil) } else {
-            if view.superview === split { width = view.frame.width }
-            view.removeFromSuperview()
-            split.adjustSubviews()
-        }
-        if viewer.window.isVisible { (viewer.window.attachedSheet ?? viewer.window).makeKeyAndOrderFront(nil) }
+    private func discardQuestion() -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = Self.closeQuestion
+        // No is the answer Return gives: it loses nothing.
+        alert.addButton(withTitle: "No")
+        alert.addButton(withTitle: "Yes").hasDestructiveAction = true
+        return alert
     }
-    /// Another pane is taking the place beside the documents. A popped-out editor stays where it is.
-    func giveWay() { if docked { hide() } }
-    @objc func toggleMode() {
-        guard visible, window?.attachedSheet == nil else { return }
-        floating.toggle()
-        place()
+    /// The tab's close button, or Close in the File menu. An unsaved diagram is asked about first, in its tab; No leaves it open.
+    func requestClose() {
+        guard let viewer, let doc = document else { return }
+        guard !requestInFlight, !reporting, viewer.window.attachedSheet == nil else { NSSound.beep(); return }
+        guard changed else { shutdown(); return }
+        viewer.tabs.selectTabViewItem(doc.item)
+        discardQuestion().beginSheetModal(for: viewer.window) { [weak self] response in
+            if response == .alertSecondButtonReturn { self?.shutdown() }
+        }
+    }
+    /// Asked once more when StatsDirect closes with an unsaved diagram. No returns to the diagram, to be saved.
+    func allowsDiscard() -> Bool {
+        guard visible else { return true }
+        guard !requestInFlight, !reporting, window?.attachedSheet == nil else { show(); return false }
+        guard changed else { return true }
         show()
+        return discardQuestion().runModal() == .alertSecondButtonReturn
+    }
+    /// The tab has closed, or StatsDirect is closing: the page goes, and its tab with it.
+    func shutdown() {
+        ready = false
+        web.configuration.userContentController.removeScriptMessageHandler(forName: Self.channel, contentWorld: .page)
+        let doc = document
+        document = nil
+        guard let viewer else { return }
+        if viewer.graphicalModels === self { viewer.graphicalModels = nil }
+        if let doc, viewer.documents.contains(where: { $0 === doc }) { viewer.remove(doc) }
     }
     @objc func showHelp() { viewer?.helpPane.showTopic(Self.helpTopic) }
-    /// StatsDirect is closing, or a test has finished with the editor: the page and its window go.
-    func shutdown() {
-        ready = false; visible = false
-        web.configuration.userContentController.removeScriptMessageHandler(forName: Self.channel, contentWorld: .page)
-        view.removeFromSuperview()
-        floatingWindow?.delegate = nil
-        floatingWindow?.close()
-        viewer?.workspaceSplit.adjustSubviews()
-        if viewer?.graphicalModels === self { viewer?.graphicalModels = nil }
-    }
 
     func command(_ name: String) {
         guard ready, let viewer else { return }
         web.evaluateJavaScript("window.statsDirectDAG.command(\(viewer.jsString(name)))")
     }
     func workbooksChanged() {
+        if let viewer { noteWorkbook(viewer) }
         guard ready, !queued else { return }
         queued = true
         DispatchQueue.main.async { [weak self] in
@@ -239,7 +188,7 @@ extension Viewer {
             self.command("catalog")
         }
     }
-    /// A workbook that holds a diagram opens with the pane.
+    /// A workbook that holds a diagram has opened while the editor is open: the page takes its diagram, if nothing unsaved is lost.
     func openWorkbook(_ doc:Document) {
         guard ready else { return }
         web.callAsyncJavaScript("await window.statsDirectDAG.openWorkbook(id)", arguments:["id":doc.id], in:nil, in:.page) { [weak self] result in
@@ -255,23 +204,6 @@ extension Viewer {
             completion((try? result.get()) as? Bool == true)
         }
     }
-    func windowDidBecomeKey(_ notification: Notification) { workbooksChanged() }
-    func windowShouldClose(_ sender: NSWindow) -> Bool { hide(); return false }
-    /// Asked once, when StatsDirect closes (GraphicalModelsView.cs:130). No shows the diagram again, to be saved.
-    func allowsDiscard() -> Bool {
-        guard !requestInFlight, !reporting, window?.attachedSheet == nil else { show(); return false }
-        guard changed else { return true }
-        show()
-        let alert = NSAlert()
-        alert.messageText = Self.closeQuestion
-        // No is the answer Return gives: it loses nothing.
-        alert.addButton(withTitle: "No")
-        alert.addButton(withTitle: "Yes").hasDestructiveAction = true
-        if alert.runModal() == .alertSecondButtonReturn { return true }
-        show()
-        return false
-    }
-
     /// The picture, the adjustment check and the variables go into the report that receives results, as one item
     /// (GraphicalModelsView.AddToReport). One thing at a time: a save or a file panel that is open, or an item on its way, is
     /// finished first. The answer is the report's name; a refusal says why, in the page's status line.
@@ -291,9 +223,11 @@ extension Viewer {
     }
 
     private func books(_ viewer: Viewer) -> [[String: Any]] {
-        viewer.documents.filter { $0.kind == "grid" }.map { doc in
+        noteWorkbook(viewer)
+        let current = viewer.documents.first { $0 === lastWorkbook }
+        return viewer.documents.filter { $0.kind == "grid" }.map { doc in
             ["id": doc.id, "name": (doc.workbookName as NSString).lastPathComponent,
-             "revision": doc.gridVersion, "active": doc === viewer.active,
+             "revision": doc.gridVersion, "active": doc === current,
              "hasModels":doc.hasGraphicalModels, "warning":doc.graphicalModelsWarning ?? "",
              "canEmbed":doc.csvSaveName == nil && doc.rDataFormat == nil && doc.graphicalModelsWarning == nil,
              "available": doc.gridPageReady && !doc.gridUnavailable && doc.pendingWorkbook == nil && !doc.web.isLoading]
@@ -414,6 +348,8 @@ extension Viewer {
             let cells: [[String:Any]] = labels.enumerated().map { ["col":$0.offset,"row":0,"kind":"text","text":$0.element] }
             doc.pendingWorkbook = ["name":name, "formulaCount":0,
                 "sheets":[["name":"Study","rows":100,"columns":8,"headerRow":true,"cells":cells]]]
+            // The example's workbook opens behind the diagram that asked for it.
+            if let own = document { viewer.tabs.selectTabViewItem(own.item) }
             reply(doc.id,nil)
         case "return":
             if let id = body["id"] as? String, let doc = viewer.documents.first(where: { $0.id == id && $0.kind == "grid" }) {
@@ -426,9 +362,12 @@ extension Viewer {
                   doc.hasGraphicalModels, !doc.fileBusy, !doc.gridUnavailable, window?.attachedSheet == nil,
                   viewer.window.attachedSheet == nil else { reply(nil,Failure.stale.localizedDescription);return }
             reply(true,nil)
-            viewer.tabs.selectTabViewItem(doc.item)
+            // The file name is asked for over the diagram, which stays in front.
             viewer.window.makeKeyAndOrderFront(nil)
             viewer.saveExcel(doc)
+        case "help":
+            showHelp()
+            reply(true,nil)
         case "report":
             Task { @MainActor in
                 do { reply(try await self.addToReport(body["item"], viewer: viewer), nil) }

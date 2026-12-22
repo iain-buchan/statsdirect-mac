@@ -295,12 +295,6 @@ final class HelpPane: NSObject, WKNavigationDelegate, WKUIDelegate, NSSplitViewD
         if indexPicker.isVisible, NSApp.keyWindow === indexPicker.panel { indexPicker.close(returnFocus:true) } else { hide() }
     }
     var hasModal: Bool { owner?.attachedSheet != nil || (NSApp.modalWindow != nil && NSApp.modalWindow !== floatingWindow) }
-    /// A wide pane docked beside the documents (Graphical models) leaves Help no room next to it. While this answers true Help
-    /// opens in its own window, as it does over a sheet, and docks again when that pane has closed or popped out.
-    var keepsClear: () -> Bool = { false }
-    /// The least width the divider leaves the pane docked beside the documents.
-    var narrowestSide: () -> CGFloat = { 340 }
-    var mustFloat: Bool { hasModal || keepsClear() }
     /// HelpCatalog.Resolve: the packaged page named by a help ID or alias name, compared without regard to case, by a page's
     /// path, or by its address under statsdirect.com/help/, on the help's GitHub pages or at the Windows help origin; else nil.
     func url(for topic: String) -> URL? {
@@ -366,7 +360,7 @@ final class HelpPane: NSObject, WKNavigationDelegate, WKUIDelegate, NSSplitViewD
         }
         // Each topic request clears the status line, even for the page already shown, as the Windows help window's ShowTopic does.
         notice.stringValue = ""
-        if !visible { visible = true; place(floating:prefersFloating || mustFloat,activate:false); temporarilyFloating = mustFloat && !prefersFloating; restorePosition() }
+        if !visible { visible = true; place(floating:prefersFloating || hasModal,activate:false); temporarilyFloating = hasModal && !prefersFloating; restorePosition() }
         refreshModalPresentation()
         if web.url != target || needsReload { needsReload = false; web.load(URLRequest(url:target)) }
     }
@@ -533,16 +527,16 @@ final class HelpPane: NSObject, WKNavigationDelegate, WKUIDelegate, NSSplitViewD
         web.printOperation(with:info).runModal(for:floatingWindow?.isVisible == true ? floatingWindow! : owner!,delegate:nil,didRun:nil,contextInfo:nil)
     }
     @objc func toggleMode() {
-        guard !mustFloat, !moving else { return }
+        guard !hasModal, !moving else { return }
         prefersFloating.toggle(); move(floating:prefersFloating,activate:prefersFloating)
     }
     func refreshModalPresentation() {
         guard visible, !moving else { return }
-        let modal = mustFloat
+        let modal = hasModal
         modeButton.isEnabled = !modal
         if modal && view.window === owner { temporarilyFloating = !prefersFloating; move(floating:true,activate:false) }
         else if !modal && temporarilyFloating { temporarilyFloating = false; move(floating:prefersFloating,activate:false) }
-        floatingWindow?.level = hasModal ? .modalPanel : .normal
+        floatingWindow?.level = modal ? .modalPanel : .normal
     }
     private func move(floating: Bool, activate: Bool) {
         cancelHelpCommands()
@@ -583,7 +577,7 @@ final class HelpPane: NSObject, WKNavigationDelegate, WKUIDelegate, NSSplitViewD
             split.setPosition(max(320,split.bounds.width - min(dockWidth,split.bounds.width - 320) - split.dividerThickness),ofDividerAt:0)
             modeButton.title = "Pop out"
         }
-        split.adjustSubviews(); modeButton.isEnabled = !mustFloat
+        split.adjustSubviews(); modeButton.isEnabled = !hasModal
         linkNavigationKeyViews()
         if restoreOwner { (owner.attachedSheet ?? owner).makeKeyAndOrderFront(nil) }
     }
@@ -599,7 +593,7 @@ final class HelpPane: NSObject, WKNavigationDelegate, WKUIDelegate, NSSplitViewD
     }
     func windowShouldClose(_ sender:NSWindow) -> Bool { hide(); return false }
     func splitView(_ splitView:NSSplitView,constrainMinCoordinate proposedMinimumPosition:CGFloat,ofSubviewAt dividerIndex:Int) -> CGFloat { 320 }
-    func splitView(_ splitView:NSSplitView,constrainMaxCoordinate proposedMaximumPosition:CGFloat,ofSubviewAt dividerIndex:Int) -> CGFloat { max(320,splitView.bounds.width - narrowestSide()) }
+    func splitView(_ splitView:NSSplitView,constrainMaxCoordinate proposedMaximumPosition:CGFloat,ofSubviewAt dividerIndex:Int) -> CGFloat { max(320,splitView.bounds.width - 340) }
     func splitView(_ splitView:NSSplitView,shouldAdjustSizeOfSubview view:NSView) -> Bool { view !== self.view }
     func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }

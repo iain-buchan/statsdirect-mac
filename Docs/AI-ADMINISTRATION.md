@@ -36,6 +36,16 @@ If an organisation withdraws its IDs, AI Options no longer lists Copilot. It ask
 
 Claude receives a fresh [Messages request](https://platform.claude.com/docs/en/api/messages/create) with approved context for each turn. The app offers no external tools or web search. A response may use up to 16,000 tokens, including the model’s thinking, and take up to 10 minutes. An answer appears as Claude writes it. Suggested R code stays folded, and its buttons wait until the answer is complete. **Stop** ends the answer at once. An answer that was stopped, cut off by the network or ended at Claude’s output limit is kept as incomplete, and its R code cannot be run from the conversation. StatsDirect shows only Claude’s answer text, never its reasoning. The Send tooltip identifies the saved key as the connection method without showing a key fragment or inferring an email address.
 
+## Google Gemini
+
+Google Gemini works through the Antigravity CLI, a program from Google that runs on the user's Mac. When it is not installed for the user's account, **Continue with Google** opens a set-up window, downloads the program from Google (about 110 MB) and installs it as `~/.local/bin/agy`, where Google's own installer puts it. Sign-in in the browser follows.
+
+- StatsDirect reads Google's release list at `antigravity-cli-auto-updater-974169037036.us-central1.run.app` and downloads the one file that the list names, from `storage.googleapis.com` on 22 December 2026. Only Google's addresses over HTTPS are accepted, also when a download is sent on to another address.
+- The download must match the SHA-512 in Google's list, and the program is installed only if it carries Google's Developer ID signature. Nothing of a failed or cancelled download is kept.
+- Nothing is downloaded before the user chooses Continue with Google: choosing Google Gemini in AI Options downloads nothing. A program that is already there is never replaced.
+- Where the download is blocked, **Get Antigravity CLI…** in AI Options opens Google's Get started page for installing it by hand (choose Antigravity CLI there, not the Antigravity app).
+- **DisableOnlineTutor** turns Google Gemini off with every other online assistant, and then nothing is downloaded.
+
 ## What travels
 
 The Mac stores a refresh grant for the registration in the signed-in user's Keychain. The user can sign out of StatsDirect independently of their browser. A change of provider or recipient withdraws document permissions. The identity for saved conversation boundaries includes the provider, tenant, client and Microsoft user ID.

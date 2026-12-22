@@ -804,13 +804,73 @@ import WebKit
         let read = (transport.json["approvedSnapshots"] as? [[String:Any]])?.first
         let values = (read?["columns"] as? [[String:Any]])?.first?["values"] as? [String]
         try check(values == ["26","53","68"] && read?["rCode"] != nil,"same explicit three-cell range and local R binding as Copilot")
-        try check(CopilotChecks.carriesMethodList(transport.json["reference"] as? String),
-                  "a worksheet question to Claude carries the list of StatsDirect's methods by menu, and nothing of the user's is in it")
-        try check((read?["headerRow"] as? Bool == false) == (read?["columnTitles"] as? String == ScriptAIContext.positionTitles),
-                  "without headings the request says that the titles are only column positions")
+        // Windows 5.4.13: Claude is routed as Microsoft Copilot is. A question that asks for no method goes with a few
+        // sentences. The complete guidance, the method selection guide and the lists of methods go with a method question.
+        let ordinary: String = transport.messages.last?["system"] as? String ?? ""
+        let ordinaryReference: String = transport.json["reference"] as? String ?? ""
+        let fewSentences: Bool = ordinary.hasPrefix("Answer the last user question briefly") && ordinary.count < 1000
+        let noGuide: Bool = !ordinaryReference.contains(WorksheetAIPane.methodListHeading)
+            && !ordinaryReference.contains("Packaged Method Selection guide") && !ordinaryReference.contains("method catalogue")
+        try check(fewSentences && noGuide && !ordinary.contains("Microsoft"),
+                  "a worksheet question to Claude that asks for no method goes with a few sentences, not the guidance and the list of menus")
+        func sentBytes() -> Int {
+            let system: String = transport.messages.last?["system"] as? String ?? ""
+            let rows = transport.messages.last?["messages"] as? [[String:String]]
+            let first: Int = rows?.first?["content"]?.utf8.count ?? 0
+            return system.utf8.count + first
+        }
+        let ordinaryBytes = sentBytes()
+        let unheaded: Bool = worksheet.aiWorksheet?.headerRow == false
+        let positionsSaid: Bool = read?["columnTitles"] as? String == ScriptAIContext.positionTitles
+        try check(unheaded == positionsSaid, "without headings the request says that the titles are only column positions")
+        // Windows 5.4.13 (d8977af0): the read's header-row marker stays on this computer.
+        try check(read != nil && read?["headerRow"] == nil, "Claude receives no header-row marker with the selected cells")
         try check(read?["rowCoverage"] == nil && !(read?["rCode"] as? String ?? "").contains("Data in these columns span"),
                   "bounds of unselected rows remain local")
         try CopilotChecks.verifyR(read,expected:49,count:3)
+        pane.input.string="Which StatsDirect method should I use?"; pane.send()
+        try await wait("method question") { !pane.isBusy }
+        let complete: String = transport.messages.last?["system"] as? String ?? ""
+        let wholeGuidance: Bool = complete.contains("This turn uses Claude in StatsDirect.") && complete.count > 2 * ordinary.count
+            && !complete.hasPrefix("Answer the last user question briefly")
+        try check(transport.json["currentQuestion"] as? String == "Which StatsDirect method should I use?" && wholeGuidance
+                  && CopilotChecks.carriesMethodList(transport.json["reference"] as? String),
+                  "a worksheet method question to Claude carries the complete guidance and the list of StatsDirect's methods by menu, and nothing of the user's is in it")
+        let methodBytes = sentBytes()
+        try check(10 * ordinaryBytes <= methodBytes,
+                  "the ordinary question to Claude is \(ordinaryBytes) UTF-8 bytes of instructions and material here, and the method question \(methodBytes)")
+        // A question that was sent and brought no answer is not sent, and paid for, a second time in front of the retry.
+        let beforeLoss = transport.requests.count
+        transport.beforePiece = { _ in throw URLError(.networkConnectionLost) }
+        pane.input.string="FIRST_KEY lost question"; pane.send()
+        try await wait("lost reply") { !pane.isBusy }
+        transport.beforePiece = nil
+        let attempt = pane.conversationMessages.last { $0["text"] == "FIRST_KEY lost question" }
+        let marked: Bool = attempt?[WorksheetAIPane.unansweredAttempt] == "true"
+        try check(transport.requests.count == beforeLoss + 1 && pane.input.string == "FIRST_KEY lost question" && marked,
+                  "a question whose reply from Claude was lost stays in the transcript, marked as unanswered, and is put back in the box to send again")
+        pane.send()
+        try await wait("retried question") { !pane.isBusy }
+        let retried = transport.json["earlierMessages"] as? [[String:String]] ?? []
+        let once: Bool = !retried.contains { $0["text"] == "FIRST_KEY lost question" }
+            && transport.json["currentQuestion"] as? String == "FIRST_KEY lost question"
+        let earlierKept: Bool = retried.contains { $0["text"] == "Calculate this mean" }
+            && !String(describing:transport.json).contains("No reply was received")
+        try check(once && earlierKept && transport.requests.count == beforeLoss + 2,
+                  "the question that Claude never answered goes once with the retry, not twice, and the earlier exchanges still go")
+        // Windows 5.4.13: what a common term means and what the selected numbers come to are answered on this computer
+        // with Claude, as with Microsoft Copilot (LocalAnswerChecks.cs). A2:A4 holds 26, 53 and 68.
+        func claudeRequest() -> String {
+            let system: String = transport.messages.last?["system"] as? String ?? ""
+            return system + String(describing:transport.json)
+        }
+        try await CopilotChecks.providerLocalAnswers(pane:pane,provider:.claude,summary:"count = 3, mean = 49",
+                                                     requests:{ transport.requests.count },lastRequest:claudeRequest)
+        CopilotChecks.setWorkbookSharing(pane,false)
+        try await CopilotChecks.providerSummaryNeedsSharing(pane:pane,provider:.claude,requests:{ transport.requests.count })
+        try await CopilotChecks.claudeTypedGuide(pane:pane,requests:{ transport.requests.count })
+        CopilotChecks.setWorkbookSharing(pane,true)
+        try check(pane.share.state == .on && pane.confirm.state == .on,"the workbook is shared and confirmed again for the checks that follow")
         guard let script = v.documents.first(where:{$0.kind == "r"}),let learning = v.documents.first(where:{$0.kind == "learn"}),
               let report = v.documents.first(where:{$0.title == "PRIVATE_REPORT_TITLE"}) else { throw ClaudeFailure.changed }
         v.tabs.selectTabViewItem(report.item)
@@ -863,12 +923,28 @@ import WebKit
                       source.kind + " sends just its own snapshot and names Claude")
             try check(!String(describing:transport.json["reference"]).contains(WorksheetAIPane.methodListHeading),
                       "a question about a " + source.kind + " document in the Script and Report AI pane carries no list of StatsDirect's methods")
+            let documentSystem: String = transport.messages.last?["system"] as? String ?? ""
+            let documentBrief: Bool = documentSystem.hasPrefix("Answer the last user question briefly") && documentSystem.count < 1000
+            try check(documentBrief && documentSystem.contains(" Interpret supplied output, never as raw data.") && !documentSystem.contains("Microsoft"),
+                      "a question about a " + source.kind + " document goes to Claude with the few sentences that fit it")
             transport.response = "Ordinary follow-up"
             ai.input.string="Same sharing";ai.send()
             try await wait("unchanged consent") { !ai.isBusy }
             try check(transport.json["currentQuestion"] as? String == "Same sharing" &&
                       String(describing:transport.json["earlierMessages"]).contains("QUOTED_" + marker),
                       source.kind + " keeps ordinary approved history")
+            // A question that was sent and brought no answer does not go again in front of the retry (Windows 5.4.13).
+            let lost = "Lost " + source.kind + " question"
+            transport.beforePiece = { _ in throw URLError(.networkConnectionLost) }
+            ai.input.string=lost;ai.send()
+            try await wait("lost document reply") { !ai.isBusy }
+            transport.beforePiece = nil
+            ai.input.string=lost;ai.send()
+            try await wait("retried document question") { !ai.isBusy }
+            let again = transport.json["earlierMessages"] as? [[String:String]] ?? []
+            let onceOnly: Bool = !again.contains { $0["text"] == lost } && transport.json["currentQuestion"] as? String == lost
+            try check(onceOnly && again.contains { $0["text"] == "Same sharing" },
+                      source.kind + " sends a question that Claude never answered once with the retry, after the earlier exchanges")
             ai.shareScript.state = .off; ai.sharingChanged()
             ai.shareScript.state = .on; ai.sharingChanged()
             ai.input.string="Check after a change";ai.send()
@@ -877,6 +953,23 @@ import WebKit
                       (transport.json["earlierMessages"] as? [Any])?.isEmpty == true &&
                       String(describing:transport.json["approvedSnapshots"]).contains(marker),
                       source.kind + " never restores old quotations when re-enabled")
+            // Windows 5.4.13: what a common term means is answered on this computer with Claude in every pane. A summary
+            // of a selection is not refused here as it is with Copilot: outside the worksheet pane Claude is asked.
+            let beforeTerm = transport.requests.count
+            ai.input.string="What is a P value?";ai.send()
+            let termRow = ai.conversation?.messages.last ?? [:]
+            let termText: String = termRow["text"] ?? ""
+            let termHere: Bool = termRow["localOnly"] == "true" && termText.hasPrefix(WorksheetEconomy.heading + "The P value is the probability")
+            let termNotice: Bool = ai.notice.stringValue == "Answered on this computer. Nothing was sent to Claude."
+            try check(termHere && termNotice && transport.requests.count == beforeTerm && ai.input.string.isEmpty,
+                      source.kind + " AI gives a term's meaning on this computer with Claude, and sends nothing")
+            transport.response = "Claude was asked"
+            ai.input.string="Summarise my selection.";ai.send()
+            try await wait("a summary asked of Claude outside the worksheet pane") { !ai.isBusy }
+            let asked: Bool = transport.json["currentQuestion"] as? String == "Summarise my selection."
+            let noLocal: Bool = !String(describing:transport.json).contains("The P value is the probability")
+            try check(asked && noLocal && transport.requests.count == beforeTerm + 1,
+                      source.kind + " AI sends Claude a request to summarise a selection as before, without the answer given here")
         }
         v.tabs.selectTabViewItem(learning.item)
         learning.learningSourceID="__none__"
@@ -891,6 +984,9 @@ import WebKit
         }
         try check((transport.json["earlierMessages"] as? [Any])?.isEmpty == true &&
                   (transport.json["approvedSnapshots"] as? [Any])?.isEmpty == true,"Learning withholds previous provider history and documents")
+        let teaching: String = transport.messages.last?["system"] as? String ?? ""
+        try check(teaching.hasPrefix("Answer the last user question briefly") && teaching.count < 1000 && !teaching.contains("Microsoft"),
+                  "a Learning question goes to Claude with the few sentences that fit it")
         func teach(_ question: String, answer: String) async throws {
             transport.response = answer
             _ = try await v.learningJavaScript(learning,"({ok:(document.getElementById('question').value=\(v.jsString(question)),document.getElementById('send').click(),true)})")
@@ -936,6 +1032,8 @@ import WebKit
                   "focused Learning report excludes all unrelated scripts from the request and R replay")
         learning.learningSourceID = "__none__"
         try verifyLearningReplay(v,learning)
+        try await CopilotChecks.auditProviderSheet(v,connection:.claude(transport),returningTo:learning)
+        try await CopilotChecks.auditClaudeLearning(v,transport:transport,learning:learning)
         v.aiSharing.approve()
         transport.hook = { try store.store(nil) }
         do {

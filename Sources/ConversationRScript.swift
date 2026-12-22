@@ -239,14 +239,18 @@ enum ConversationRScript {
             result += "\n# " + label + "\n" + code + "\n"
         }
         let first = currentReplyOnly ? messageIndex : replayStart(messages,at:messageIndex)
+        // The keys of the snapshots read so far, against which each block's lookups are checked (Windows 5.4.13, CorrectKeys).
+        var keys: [String] = []
         for i in first...messageIndex {
             let message = messages[i], source = message["rSource"] ?? ""
             if !source.isEmpty && source != previousSource { try append("Source script snapshot shared for this question",source); previousSource = source }
             try append("Worksheet values read for this reply (fixed snapshot)",message["rData"] ?? "")
+            addKeys(&keys,message["rData"] ?? "")
             guard ["user","assistant"].contains(message["role"] ?? "") else { continue }
             let code = blocks(message["text"] ?? "")
             for b in 0..<(i == messageIndex && blockIndex >= 0 ? blockIndex + 1 : code.count) {
-                try append((i == messageIndex ? "Selected message" : "Earlier conversation") + " — R block \(b + 1)",code[b].code)
+                try append((i == messageIndex ? "Selected message" : "Earlier conversation") + " — R block \(b + 1)",
+                           correctedKeys(code[b].code,keys:keys))
             }
         }
         return result
@@ -266,9 +270,11 @@ enum ConversationRScript {
             throw Failure(message:"This reply contains no R code to run.")
         }
         let first = replayStart(messages,at:messageIndex)
-        let bindings = messages[first...messageIndex].filter { $0["role"] == "assistant" && $0["incomplete"] != "true" }
-            .compactMap { $0["rData"] }.filter { !$0.isEmpty }
-        let parts = bindings + code
+        let replies = messages[first...messageIndex].filter { $0["role"] == "assistant" && $0["incomplete"] != "true" }
+        let bindings = replies.compactMap { $0["rData"] }.filter { !$0.isEmpty }
+        var keys: [String] = []
+        for binding in bindings { addKeys(&keys,binding) }
+        let parts = bindings + code.map { correctedKeys($0,keys:keys) }
         let size = parts.reduce(0) { $0 + $1.utf8.count + 2 }
         guard size <= 2_000_000, !parts.contains(where:{$0.utf8.contains(0)}) else {
             throw Failure(message:"This R submission is too large or contains a null character.")
@@ -317,6 +323,76 @@ enum ConversationRScript {
         return (!ids.isEmpty, ids)
     }
 
+    // MARK: A miscopied snapshot key (Windows 5.4.13, ConversationRScript.CorrectKeys)
+
+    /// The comment line above a block of R code in which a miscopied key was put right.
+    static let correctedNotice = "# Corrected here: the assistant miscopied the name of the worksheet values that this code reads."
+    /// A lookup of the worksheet values by a quoted name, as Windows' Lookup reads it.
+    private static let keyLookup = try! NSRegularExpression(pattern:
+        #"\.statsdirect_data"# + lookupSpace + #"\[\["# + lookupSpace + #"(["'])([^"'\\\r\n]{1,64})\1"# + lookupSpace + #"\]"# + lookupSpace + #"\]"#)
+
+    /// Adds the keys that a reply's fixed worksheet values define.
+    static func addKeys(_ keys: inout [String], _ rData: String) {
+        for piece in snapshots(rData) {
+            if let id = piece.id, !keys.contains(id) { keys.append(id) }
+        }
+    }
+    /// A key without what says nothing about which key is meant: capitals, a GUID's dashes and braces, and spaces.
+    private static func plainKey(_ key: String) -> [UInt16] {
+        let dropped: [UInt16] = [45, 123, 125, 32]
+        return key.utf16.filter { !dropped.contains($0) }.map { (65...90).contains($0) ? $0 + 32 : $0 }
+    }
+    /// How many characters must be dropped, added or changed to make one text of the other; a difference in length of more
+    /// than three is not counted further.
+    private static func slips(_ a: [UInt16], _ b: [UInt16]) -> Int {
+        guard abs(a.count - b.count) <= 3 else { return Int.max }
+        var previous: [Int] = Array(0...b.count)
+        for i in a.indices {
+            var current: [Int] = [i + 1] + Array(repeating: 0, count: b.count)
+            for j in b.indices {
+                let changed: Int = previous[j] + (a[i] == b[j] ? 0 : 1)
+                current[j + 1] = min(min(current[j], previous[j + 1]) + 1, changed)
+            }
+            previous = current
+        }
+        return previous[b.count]
+    }
+    /// The snapshot key that a written key means, or nil when it is one of the keys already, or could mean none or two.
+    private static func meant(_ written: String, _ keys: [String]) -> String? {
+        if keys.contains(written) { return nil }
+        let plain = plainKey(written)
+        guard plain.count >= 8 else { return nil }
+        var meant: String? = nil
+        for key in keys {
+            // The Mac writes a key as a UUID in capitals with dashes, Windows as 32 digits: both are compared plain.
+            let whole = plainKey(key)
+            if !whole.starts(with: plain) && slips(plain, whole) > 3 { continue }
+            if meant != nil { return nil }
+            meant = key
+        }
+        return meant
+    }
+    /// The code with the key of a worksheet lookup put right where the assistant miscopied it, under a line that says so:
+    /// at Open in R, Run and Copy, where a reply's code leaves the conversation (the saved reply is not changed). A key
+    /// means nothing to read, and an assistant now and then drops or changes a character of it (the real Microsoft Copilot
+    /// on Windows, 22 December 2026): the lookup then gives NULL and the script stops far from the cause. A key that is none
+    /// of the snapshots' keys is put right only when exactly one of them can be meant: that key in other capitals or with or
+    /// without a GUID's dashes and braces, its beginning of eight characters or more, or the key with up to three characters
+    /// dropped, added or changed. Every other key, a lookup by position and all other code are left as they are.
+    static func correctedKeys(_ code: String, keys: [String]) -> String {
+        guard !keys.isEmpty, code.contains(".statsdirect_data") else { return code }
+        let text = NSMutableString(string: code)
+        var changed = false
+        // The last lookup first, so that the places still to be read do not move.
+        for lookup in keyLookup.matches(in: code, range: NSRange(location: 0, length: text.length)).reversed() {
+            let written = lookup.range(at: 2)
+            guard let key = meant(text.substring(with: written), keys) else { continue }
+            text.replaceCharacters(in: written, with: key)
+            changed = true
+        }
+        return changed ? correctedNotice + "\n" + (text as String) : code
+    }
+
     /// A reply's worksheet snapshots, one piece of R code for each as `dataset` writes them, each with the key it defines.
     static func snapshots(_ rData: String) -> [(id: String?, code: String)] {
         let text = rData as NSString, openingLength = (snapshotOpening as NSString).length
@@ -348,10 +424,17 @@ enum ConversationRScript {
     /// the fixed values read in this conversation before it, so that it runs wherever it is pasted: the snapshots it names
     /// by their quoted keys, or every one when it reads the list another way. Other code is copied as it is.
     static func forClipboard(_ messages: [[String:String]], messageIndex: Int, code: String) -> String {
-        let (usesData, ids) = referencedDatasets([code])
+        var (usesData, ids) = referencedDatasets([code])
         guard usesData, messages.indices.contains(messageIndex) else { return code }
+        let first = replayStart(messages, at: messageIndex)
+        // A miscopied key is put right, so that the snapshot it means is the one that goes with the code (Windows 5.4.13).
+        var keys: [String] = []
+        for i in first...messageIndex { addKeys(&keys, messages[i]["rData"] ?? "") }
+        let corrected = correctedKeys(code, keys: keys)
+        if corrected != code { ids = referencedDatasets([corrected]).ids }
+        let code = corrected
         var data = "", copied = Set<String>()
-        for i in replayStart(messages, at: messageIndex)...messageIndex {
+        for i in first...messageIndex {
             for (id, snapshot) in snapshots(messages[i]["rData"] ?? "") {
                 // A piece that does not show which snapshot it defines is kept: leaving it out could leave the code without its data.
                 if let id {
@@ -386,9 +469,19 @@ enum ConversationRScript {
         return result + "\""
     }
     /// Removes what a worksheet read carries for the local R binding only (each column's rText) before it goes to an AI provider.
-    static func removeLocalFields(_ data: inout [String:Any]) {
+    /// A column whose numbers all have a percentage format goes to a provider that is sent the cells with the question
+    /// as "unit":"percent","valuesAreFractions":true, so that 0.25 is read as 25% (Windows 5.4.13, WorksheetValueFormat.Project).
+    /// ChatGPT, which reads cells itself, has no unit, as on Windows.
+    static func removeLocalFields(_ data: inout [String:Any], units: Bool = false) {
         guard let columns = data["columns"] as? [[String:Any]] else { return }
-        data["columns"] = columns.map { column in var column = column; column.removeValue(forKey: "rText"); return column }
+        data["columns"] = columns.map { column in
+            var column = column
+            column.removeValue(forKey: "rText")
+            column.removeValue(forKey: "valuesAreFractions")
+            if units, column["unit"] as? String == "percent" { column["valuesAreFractions"] = true }
+            else { column.removeValue(forKey: "unit") }
+            return column
+        }
     }
     static func literal(_ value: Any) throws -> String {
         if value is NSNull { return "NA" }

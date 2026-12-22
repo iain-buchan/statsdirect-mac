@@ -231,7 +231,7 @@ function forEachFilledRow(column, first, last, visit, formulas = true) {
   }
   if (formulas) for (const r of column.formula.keys()) if (r >= first && r <= last) visit(r);
 }
-function hasData(store, c, first, last) {
+export function hasData(store, c, first, last) {
   if (store.formulaResultIn(c, first, last)) return true;
   const column = store.cols[c];
   if (!column) return false;

@@ -1917,6 +1917,16 @@ extension WorksheetAIHarness {
         try check(literal["subsetNotice"] == nil && literal["rData"]?.contains(prior) == false &&
                   literal["rData"]?.contains(full) == true,
                   "comments and strings mentioning a preview do not override a full executable binding")
+        // A miscopied key names the snapshot it means (Windows 5.4.13, AttachWorksheetReads).
+        let slipped = String(full.dropLast())
+        let oneRight = reply("a <- .statsdirect_data[['\(shorter)']]\nb <- .statsdirect_data[[\"\(slipped)\"]]")
+        let keepsBoth: Bool = oneRight["rData"]?.contains(shorter) == true && oneRight["rData"]?.contains(full) == true
+        try check(keepsBoth && oneRight["rData"]?.contains(prior) == false && oneRight["rData"]?.contains(reversed) == false,
+                  "a reply whose code names one read correctly and miscopies the key of another keeps both snapshots and no other")
+        let oneSlip = reply("b <- .statsdirect_data[[\"\(slipped)\"]]")
+        let keepsMeant: Bool = oneSlip["rData"]?.contains(full) == true && oneSlip["rData"]?.contains(shorter) == false
+        try check(keepsMeant && oneSlip["rData"]?.contains(prior) == false && oneSlip["text"]?.contains(slipped + "\"") == true,
+                  "a reply whose code miscopies the key of one read keeps only the snapshot that the code means, and its text is unchanged")
         let dynamic = reply("a <- .statsdirect_data[[key]]\nb <- .statsdirect_data[['\(full)']]")
         try check(dynamic["checkSubset"] == "true" && dynamic["rData"]?.contains(prior) == true &&
                   dynamic["rData"]?.contains(full) == true,

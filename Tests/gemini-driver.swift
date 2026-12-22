@@ -134,8 +134,30 @@ final class FileKeeper: GeminiSignInKeeper {
         let shared = try ApprovedAIContext.geminiPrompt(question:"Which test?",purpose:.worksheet,instructions:"INSTRUCTIONS",
                                                         methods:"METHOD LIST",snapshots:[cells])
         expect(shared.contains("INSTRUCTIONS") && shared.contains(GeminiText.snapshotOnly) && shared.contains("METHOD LIST")
-               && shared.contains(#""currentQuestion":"Which test?""#) && shared.contains(#""earlierMessages":[]"#),
-               "a confirmed worksheet question carries its snapshot and the method list")
+               && shared.contains(#""currentQuestion":"Which test?""#) && shared.contains(#""earlierMessages":[]"#)
+               && !shared.contains("Answer the last user question briefly"),
+               "a confirmed worksheet question that asks for a method carries its snapshot, the complete guidance and the method list")
+        // Windows 5.4.13: routed as a question to Microsoft Copilot is. Any other question goes with a few sentences.
+        let plain = try ApprovedAIContext.geminiPrompt(question:"Describe these observations.",purpose:.worksheet,
+                                                       instructions:"INSTRUCTIONS",methods:"METHOD LIST",snapshots:[cells])
+        let briefly: Bool = plain.hasPrefix("Answer the last user question briefly") && !plain.contains("INSTRUCTIONS")
+        let unlisted: Bool = !plain.contains("METHOD LIST") && !plain.contains("Microsoft 365") && plain.contains(#""reference":"""#)
+        let whole: Bool = plain.contains(GeminiText.snapshotOnly) && plain.contains(#"a\u0040b.example"#) && !plain.contains("@")
+            && plain.contains(#""currentQuestion":"Describe these observations.""#) && plain.contains(#""earlierMessages":[]"#)
+        expect(briefly && unlisted && whole && plain.contains("Use only the current worksheet record in approvedSnapshots for cells.")
+               && plain.contains(" Omit code."),
+               "a confirmed worksheet question that asks for no method goes with a few sentences, its snapshot and no method list")
+        expect(10 * plain.utf8.count < shared.utf8.count + 10 * 4_096 && plain.utf8.count < shared.utf8.count,
+               "the ordinary question is smaller than the method question (\(plain.utf8.count) against \(shared.utf8.count) UTF-8 bytes here)")
+        let longList = String(repeating:"X",count:200_001)
+        let listRefused = await refused("too much material") {
+            _ = try ApprovedAIContext.geminiPrompt(question:"Which StatsDirect method should I use for the selected observations?",
+                                                   purpose:.worksheet,instructions:"I",methods:longList,snapshots:[cells])
+        }
+        let notListed = try ApprovedAIContext.geminiPrompt(question:"Describe these observations.",purpose:.worksheet,instructions:"I",
+                                                           methods:longList,snapshots:[cells])
+        expect(listRefused == "There is too much material for Google Gemini. Select fewer cells or start a new conversation."
+               && notListed.utf8.count < 2_000,"the list of menus counts towards the size limit with a method question only")
         expect(!shared.contains("@") && shared.contains(#"a\u0040b.example"#),"an at sign in shared material is escaped")
         expect(!(try ApprovedAIContext.geminiPrompt(question:"Which test?",purpose:.script,instructions:"I",methods:"METHOD LIST",
                                                    snapshots:[cells])).contains("METHOD LIST"),"only a worksheet question carries the method list")
@@ -146,7 +168,10 @@ final class FileKeeper: GeminiSignInKeeper {
                && explained.contains(GeminiText.snapshotOnly),"a request to explain an approved result has its own short instructions")
         let asked = try ApprovedAIContext.geminiPrompt(question:"Is the difference clinically important?",purpose:.report,
                                                        instructions:"INSTRUCTIONS",snapshots:[result])
-        expect(asked.contains("INSTRUCTIONS") && asked.contains(GeminiText.fromResults),"another question about approved results is answered from them")
+        let fromResults: Bool = asked.hasPrefix("Answer the last user question briefly") && !asked.contains("INSTRUCTIONS")
+            && asked.contains(" Interpret supplied output, never as raw data.") && !asked.contains("Microsoft 365")
+        expect(fromResults && asked.contains("\n" + GeminiText.fromResults + "\n" + GeminiText.snapshotOnly + "\n"),
+               "another question about approved results is answered from them, with the brief instructions and Gemini's two sentences")
         let large = await refused("too much material") {
             _ = try ApprovedAIContext.geminiPrompt(question:"Q",purpose:.script,instructions:"I",
                                                    snapshots:[["text":String(repeating:"x",count:200_000)]])
@@ -239,6 +264,21 @@ final class FileKeeper: GeminiSignInKeeper {
         let before = logins()
         expect(try await ask(app).text == "Synthetic Gemini reply." && logins() == before && state.opened.count == 2,
                "after a failed exchange the next question works, with no new sign-in")
+        // A model that thinks for longer than the inactivity limit before its first word is waited for (Windows 5.4.13):
+        // its plan and its thoughts for this chat are activity. They are never shown or sent back.
+        try mode("thinking")
+        var seenWhileThinking = [String]()
+        let thinkingFrom = ProcessInfo.processInfo.systemUptime
+        let thoughtful = try await ask(app) { seenWhileThinking.append($0) }
+        let waited: TimeInterval = ProcessInfo.processInfo.systemUptime - thinkingFrom
+        let answered: Bool = thoughtful.text == "Synthetic Gemini reply." && waited > 1 && app.snapshot().state == .connected
+        let unseen: Bool = !seenWhileThinking.contains { $0.contains("PRIVATE") } && !prompts().contains { $0.contains("PRIVATE") }
+        expect(answered && unseen,
+               "a reply that Gemini thinks about for longer than the inactivity limit is waited for, and its thoughts are not shown or sent back")
+        try mode("thinking-elsewhere")
+        let elsewhere = await refused("thoughts of another chat") { _ = try await ask(app) }
+        expect(elsewhere == GeminiText.stoppedResponding && app.snapshot().state == .connected,
+               "thoughts of another chat are not activity in this one: silence in this chat still ends the reply")
         try mode("partial")
         var stoppedAt = ""
         let stopping = Task { try await ask(app) { stoppedAt = $0 } }
@@ -457,6 +497,7 @@ final class FileKeeper: GeminiSignInKeeper {
         expect(try await ask(owned).text == "Synthetic Gemini reply.","the connection in use is unharmed")
         try await owned.signOut()
         expect(folders().isEmpty && !keeper.exists,"nothing is left behind")
+        try await antigravityInstallChecks(root)
         print("\(count) Gemini checks complete")
     }
 }

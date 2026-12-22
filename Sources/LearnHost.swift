@@ -306,8 +306,23 @@ extension Viewer {
                 // Snapshot providers capture only what this request delivers.
                 // The interactive tutor can request additional documents later.
                 if aiService.isChatGPT { keepRContext() }
-                let approved = !aiService.isChatGPT ? try await workspace.approvedSnapshot() : nil
-                let history = workspace.sharedHistory(messages,lesson:lessonID,userMessageID:body["userMessageID"] as? String ?? "")
+                var approved = !aiService.isChatGPT ? try await workspace.approvedSnapshot() : nil
+                // Microsoft Copilot's questions about one lesson continue one conversation while no document is shared with
+                // it (Windows 5.4.13). The transport still checks the whole lesson context and every earlier turn.
+                let lessonOnly = aiService.provider == .copilot && workspace.allowed.isEmpty && !lessonID.isEmpty
+                    && approved?.records.isEmpty == true
+                let history = workspace.sharedHistory(messages,lesson:lessonID,userMessageID:body["userMessageID"] as? String ?? "",
+                                                      copilotChallenge:lessonOnly ? lesson["challenge"] as? String ?? "" : nil)
+                if lessonOnly, workspace.lessonHistoryWhole {
+                    let sharing = aiSharing.revision, shared = aiSharing.historyRevision
+                    if let held = doc.learningCopilotScopes[lessonID], held.sharing == sharing, held.history == shared {
+                        approved?.conversationKey = held.key
+                    } else {
+                        let key = UUID()
+                        doc.learningCopilotScopes[lessonID] = (key, sharing, shared)
+                        approved?.conversationKey = key
+                    }
+                } else { doc.learningCopilotScopes[lessonID] = nil }
                 let overview = approved == nil ? try await workspace.overview() : [:]
                 let metadata = String(decoding:try JSONSerialization.data(withJSONObject:overview,options:[.sortedKeys]),as:UTF8.self)
                 let tools = TutorTools.definitions.filter { !workspace.allowed.isEmpty || ["statsdirect_method_help","statsdirect_workspace"].contains($0["name"] as? String ?? "") }
@@ -318,13 +333,20 @@ extension Viewer {
                 },toolHandler:{ name, arguments in
                     let value = try await workspace.call(name,arguments)
                     keepRContext(); return value
-                },recipient:recipient,providerContext:approved)
+                },recipient:recipient,providerContext:approved,questionSent:{ [weak self,weak doc] in
+                    // An approved workbook whose cells could not go with the question is said as the question goes (Windows 5.4.13).
+                    guard let self,let doc,doc.learningRequestID==id,let omitted=workspace.snapshotNotice else { return }
+                    self.learningScript(doc,"notice",omitted)
+                })
                 if approved != nil { keepRContext() }
                 try Task.checkCancellation()
                 guard doc.learningRequestID == id else { return }
                 self.learningScript(doc,"reply",["id":id,"recipient":recipient,"text":result.text,"model":result.model,"responseID":result.responseID,"promptVersion":result.promptVersion,"courseSources":self.aiService.provider == .gemini ? [] : courseSources,"workspaceSources":workspace.sources,"diagnostics":diagnostics])
                 // The early line about the allowance, once for each window, is a notice on the page when it is due.
-                if let warning = self.aiService.takeAllowanceWarning(for:recipient) { self.learningScript(doc,"notice",warning) }
+                // That, or a workbook whose cells could not go, is said again where the reply ends, the cells first.
+                let allowance = self.aiService.takeAllowanceWarning(for:recipient)
+                if let omitted = workspace.snapshotNotice { self.learningScript(doc,"notice",allowance.map { omitted + " " + $0 } ?? omitted) }
+                else if let allowance { self.learningScript(doc,"notice",allowance) }
             } catch {
                 if !Task.isCancelled, doc.learningRequestID == id {
                     var stopped: [String:Any] = ["id":id,"diagnostics":diagnostics]

@@ -2,13 +2,23 @@ import AppKit
 import Foundation
 import Security
 
-/// Google Gemini through Google Antigravity, as on Windows from 5.4.12 (GeminiAcp.cs, AntigravityProcess.cs, GeminiSignInStore.cs and
+/// Google Gemini through Google's Antigravity CLI, as on Windows from 5.4.12 (GeminiAcp.cs, AntigravityProcess.cs, GeminiSignInStore.cs and
 /// ChatGPTTutor.Gemini.cs). The words are Windows' own, except the one sentence that names the system.
 enum GeminiText {
-    static let missing = "Google Antigravity is not installed for this Mac user account. Install it from Google (see Help), then choose Continue with Google again."
-    static let notGoogles = "The Antigravity program on this computer is not signed by Google, so StatsDirect has not started it. Install Antigravity again from Google."
-    static let notSupported = "StatsDirect cannot use this version of Google Antigravity: it does not offer the expected connection with Google sign-in. Check for a StatsDirect update."
-    static let tooOld = "Google Antigravity on this computer is older than version 1.6.1. Update it, then choose Continue with Google again."
+    // Google's Get started page offers six things to set up, the Antigravity app first. A Windows user who was told to install
+    // "Google Antigravity" installed the app (22 December 2026), so every sentence names the CLI, as on Windows from 5.4.13.
+    // Continue with Google gets the CLI itself when it is missing (AntigravityInstallation), as on Windows from 5.4.13. This sentence
+    // shows when that set-up was stopped or could not finish; Google's page is one click away in AI Options.
+    static let missing = "The Antigravity CLI is not installed for this Mac user account. Choose Continue with Google again to let StatsDirect install it, or install it yourself: on Google's Get started page choose Antigravity CLI, not the Antigravity app, which StatsDirect cannot use."
+    static let notGoogles = "The Antigravity CLI on this computer is not signed by Google, so StatsDirect has not started it. Install the Antigravity CLI again from Google."
+    static let notSupported = "StatsDirect cannot use this version of the Antigravity CLI: it does not offer the expected connection with Google sign-in. Check for a StatsDirect update."
+    static let tooOld = "The Antigravity CLI on this computer is older than version 1.6.1. Update it, then choose Continue with Google again."
+    /// Google's page with the steps for installing the Antigravity CLI: the address that Help gives.
+    static let getStarted = "https://antigravity.google/docs/getting-started"
+    /// The button that opens it, as on Windows, when the CLI is missing.
+    static let getCLI = "Get Antigravity CLI…"
+    static let getCLIHelp = "Opens Google's Get started page in your browser. Choose Antigravity CLI there."
+    static let pageNotOpened = "The browser could not open. Google's Get started page is at antigravity.google/docs/getting-started."
     static let toolBlocked = "Gemini requested a tool or permission. StatsDirect blocked the request. Ask a self-contained question or approve a result for interpretation."
     static let limit = "Gemini’s free allowance may be exhausted. Check your Google account and try again later."
     static let incomplete = "Gemini did not finish the reply. Review your question and try again."
@@ -64,7 +74,7 @@ struct GeminiFailure: LocalizedError, Equatable {
 }
 /// The limit of a whole step passed: a reply's three minutes, a restore's one, a sign-in's five.
 private struct GeminiDeadline: Error {}
-/// No reply text for the inactivity limit.
+/// No reply text, thought or plan for the inactivity limit.
 private struct GeminiIdle: Error {}
 /// The connection, the provider or the policy is no longer the one this step started with.
 private struct GeminiSuperseded: Error {}
@@ -205,6 +215,8 @@ struct GeminiConfiguration {
     let keeper: GeminiSignInKeeper
     /// Opens Google's sign-in page in the user's browser, from StatsDirect's own environment.
     let open: @MainActor (URL) -> Bool
+    /// How Google's program is got when it is missing. Nil where a check stands in for the program and names no set-up of its own.
+    let setup: AntigravityInstallation?
     fileprivate let verifyGoogle: Bool
 
     static let standard = GeminiConfiguration()
@@ -216,13 +228,15 @@ struct GeminiConfiguration {
         temp = FileManager.default.temporaryDirectory
         keeper = GeminiKeychain()
         open = { NSWorkspace.shared.open($0) }
+        setup = AntigravityInstallation(root: AntigravitySetupText.folder, program: executable)
         verifyGoogle = true
     }
 
     /// The checks name their own stand-in for Google's program and their own keeper. StatsDirect itself uses only the installed one.
     init(executable: URL, arguments: [String] = [], idle: TimeInterval = 60, reply: TimeInterval = 180, restore: TimeInterval = 60,
          signIn: TimeInterval = 300, temp: URL = FileManager.default.temporaryDirectory, keeper: GeminiSignInKeeper,
-         open: @escaping @MainActor (URL) -> Bool = { _ in false }) {
+         open: @escaping @MainActor (URL) -> Bool = { _ in false }, setup: AntigravityInstallation? = nil) {
+        self.setup = setup
         self.executable = executable
         self.arguments = arguments
         self.idle = idle; self.reply = reply; self.restore = restore; self.signIn = signIn
@@ -739,12 +753,15 @@ enum GeminiFolderNames { static let prefix = "StatsDirect-Gemini-", owner = "own
     private func prompt(_ question: String, _ check: @MainActor () throws -> Void, _ sent: @MainActor () -> Void,
                         _ progress: @MainActor (String) throws -> Void, _ deadline: TimeInterval) async throws -> String {
         var answer = ""
-        // The overall deadline still applies. Only actual reply text resets the inactivity limit.
+        // The overall deadline still applies. Reply text resets the inactivity limit, and so do Gemini's thoughts and plan
+        // for this chat: a model that says it is still thinking has not stopped responding. A question that needs more
+        // than the limit of thinking before its first word would otherwise fail every time it is asked (Windows 5.4.13).
         var idle = uptime + idleTimeout
         let result: Object
         do {
             result = try await request("session/prompt",["sessionId":session ?? "","prompt":[["type":"text","text":question]]],
-                                       check,deadline,idle:{ idle },sent:sent,prompting:true) { chunk in
+                                       check,deadline,idle:{ idle },sent:sent,prompting:true,
+                                       alive:{ idle = self.uptime + self.idleTimeout }) { chunk in
                 guard answer.utf16.count + chunk.utf16.count <= 100_000 else { throw GeminiFailure.plain(GeminiText.incomplete) }
                 if !chunk.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { idle = self.uptime + self.idleTimeout }
                 answer += chunk
@@ -758,7 +775,8 @@ enum GeminiFolderNames { static let prefix = "StatsDirect-Gemini-", owner = "own
 
     private func request(_ method: String, _ parameters: Object, _ check: @MainActor () throws -> Void, _ deadline: TimeInterval,
                          idle: @MainActor () -> TimeInterval = { .infinity }, sent: @MainActor () -> Void = {},
-                         prompting: Bool = false, append: @MainActor (String) throws -> Void = { _ in }) async throws -> Object {
+                         prompting: Bool = false, alive: @MainActor () -> Void = {},
+                         append: @MainActor (String) throws -> Void = { _ in }) async throws -> Object {
         sequence += 1
         let id = sequence
         let json = try JSONSerialization.data(withJSONObject:["jsonrpc":"2.0","id":id,"method":method,"params":parameters] as Object)
@@ -805,6 +823,9 @@ enum GeminiFolderNames { static let prefix = "StatsDirect-Gemini-", owner = "own
                     if options.contains(where:{ $0["id"] as? String == "model" && $0["currentValue"] as? String != modelId }) {
                         throw GeminiFailure.connection(GeminiText.modelChanged)
                     }
+                } else if kind == "agent_thought_chunk" || kind == "plan", let session, source == session {
+                    // Thoughts and a plan for the chat in hand say only that Gemini is still working.
+                    alive()
                 }
                 // No other stream data is shown or sent back, including thoughts and metadata.
                 continue
@@ -995,6 +1016,16 @@ enum GeminiFolderNames { static let prefix = "StatsDirect-Gemini-", owner = "own
     func cancelSignIn() { login?.cancel() }
     func cancelReply() { reply?.cancel() }
     func signOut() async throws { disconnect() }
+
+    /// How Google's program is got, and whether it has still to be got. Looking never downloads.
+    var setup: AntigravityInstallation? { configuration.setup }
+    var programMissing: Bool { configuration.setup?.isInstalled == false }
+    /// The set-up of Google's program was stopped or could not finish: the state says how to go on (Windows' GeminiSetupStopped).
+    func setupStopped() {
+        guard permitted(), active == nil, login == nil else { return }
+        detail = GeminiText.missing
+        changed()
+    }
 
     /// The provider is no longer in use here, or StatsDirect is closing. The saved sign-in stays for the next session.
     func reset() {

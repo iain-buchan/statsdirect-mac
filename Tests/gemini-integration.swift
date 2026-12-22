@@ -71,6 +71,167 @@ extension CopilotChecks {
                   "a live Gemini connection has its private folder, Google's program running and its sign-in kept")
     }
 
+    /// Windows 5.4.13 (b48c6024): Continue with Google gets Google's Antigravity CLI when it is missing, in its own window, and the
+    /// sign-in follows. Google's servers are a stand-in in this process and the program that is installed is the stand-in for
+    /// Google's, in a folder of this run: nothing is downloaded, and nothing of Google's is run or touched.
+    static func antigravitySetup(_ v: Viewer, fake: String, temp: URL) async throws {
+        let fm = FileManager.default
+        let base = temp.appendingPathComponent("setup-check")
+        let profile = base.appendingPathComponent("profile"), home = base.appendingPathComponent("AntigravitySetup")
+        let agy = base.appendingPathComponent("home/.local/bin/agy")
+        try fm.createDirectory(at:profile,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        let connections = base.appendingPathComponent("connections")
+        try fm.createDirectory(at:connections,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        let keeper = GeminiFileKeeper(profile.appendingPathComponent("kept-sign-in"))
+        final class Pages { var opened: [URL] = [] }
+        let pages = Pages()
+        let quoted = "'" + fake.replacingOccurrences(of:"'",with:"'\\''") + "'"
+        let program = Data(("#!/bin/sh\nexec /usr/bin/python3 " + quoted + " \"$@\"\n").utf8)
+        let archive = try AntigravityStandIn.archive(program,in:base)
+        let list = AntigravityStandIn.list, payload = AntigravityStandIn.payload
+        let good: [String:AntigravityStandIn.Answer] = [list:AntigravityStandIn.release(archive),payload:.init(body:archive)]
+        let setup = AntigravityInstallation(root:home,program:agy,idle:5,limit:60,signer:{ _ in true },configuration:AntigravityStandIn.configuration)
+        let transport = GeminiConfiguration(executable:agy,arguments:[profile.path],idle:4,reply:12,restore:8,signIn:12,temp:connections,
+                                            keeper:keeper,open:{ address in
+            pages.opened.append(address)
+            let file = profile.appendingPathComponent("opened.jsonl")
+            let text = ((try? String(contentsOf:file,encoding:.utf8)) ?? "") + "\"opened\"\n"
+            try? Data(text.utf8).write(to:file,options:.atomic)
+            return true
+        },setup:setup)
+        let silent = FixtureHTTP()
+        var managed: [String:Any] = [:]
+        v.aiService = AIService(v,credentials:FixtureCredentials(),http:silent,claudeHTTP:silent,geminiConfiguration:transport,policy:{
+            AIProviderPolicy(managed:managed,preferred:AIProviderPreference.defaultProvider)
+        })
+        let options = v.aiOptions, popup = options.providerPopup, window = options.geminiSetup
+        var opened: [URL] = []
+        options.openBrowser = { opened.append($0); return true }
+        guard let gemini = popup.item(withTitle:AIProvider.gemini.optionTitle), let claude = popup.item(withTitle:AIProvider.claude.optionTitle),
+              let action = popup.action else { throw CopilotFailure.changed }
+        func left() -> [String] { ((try? fm.contentsOfDirectory(atPath:home.path)) ?? []).filter { $0 != "install.lock" } }
+        func offered() -> Bool { !v.openingTutorConnection && options.primary.isEnabled && options.primary.title == "Continue with Google…" }
+        AntigravityStandIn.serve(good)
+        v.openAIOptions()
+        // Google Gemini is chosen afresh, as a user chooses it: from another provider.
+        popup.select(claude)
+        _ = popup.sendAction(action,to:popup.target)
+        try await wait("Claude chosen first") { !v.openingTutorConnection && v.aiService.provider == .claude }
+        popup.select(gemini)
+        _ = popup.sendAction(action,to:popup.target)
+        try await wait("sign-in offered without the CLI") { v.aiService.provider == .gemini && offered() }
+        let use: String = options.paragraphs.first?.stringValue ?? ""
+        let named: Bool = use.hasPrefix("Google Gemini works through the Antigravity CLI, a program from Google.")
+            && use.contains("If it is not installed for your Mac account, Continue with Google first downloads it from Google, about 110 MB, and installs it.")
+        try check(named && !use.contains("Google Antigravity") && options.secondary.isHidden,
+                  "AI Options names the Antigravity CLI and says beforehand that Continue with Google gets it")
+        try await Task.sleep(nanoseconds:500_000_000)
+        let quiet: Bool = window.panel == nil && AntigravityStandIn.requests.isEmpty
+        let absent: Bool = !fm.fileExists(atPath:agy.path)
+        try check(quiet && absent && pages.opened.isEmpty,
+                  "Choosing Google Gemini and looking at AI Options downloads nothing")
+
+        var slow = good
+        slow[payload]?.pause = 0.5
+        AntigravityStandIn.serve(slow)
+        options.primary.performClick(nil)
+        try await wait("the set-up window shows the download") {
+            window.panel != nil && window.status.stringValue.hasPrefix("Downloading the Antigravity CLI from Google: ")
+        }
+        let words = "Setting up Google Gemini for first use. This downloads Google's Antigravity CLI, about 110 MB, from Google and installs it for your Mac account. Your work stays open. Sign-in follows setup."
+        let shown: Bool = window.panel?.title == "Set up Google Gemini" && window.intro.stringValue == words && window.panel?.isVisible == true
+        let coming: Bool = window.status.stringValue.hasSuffix(" MB") && !window.progress.isIndeterminate && window.retry.isHidden
+        try check(shown && coming && pages.opened.isEmpty && v.aiService.recipient == nil,
+                  "Continue with Google without the CLI opens a set-up window that says what it downloads, before any sign-in")
+        window.cancel.performClick(nil)
+        try await wait("the set-up window closes at Cancel") { window.panel == nil && offered() }
+        let both: Bool = options.detail.stringValue == GeminiText.missing
+            && GeminiText.missing.contains("Choose Continue with Google again to let StatsDirect install it, or install it yourself")
+        let page: Bool = !options.secondary.isHidden && options.secondary.title == "Get Antigravity CLI…"
+        let nothing: Bool = !fm.fileExists(atPath:agy.path) && left().isEmpty
+        let unstarted: Bool = pages.opened.isEmpty && !keeper.exists && silent.requests.isEmpty
+        try check(both && page && nothing && unstarted,
+                  "A cancelled set-up installs and starts nothing, and AI Options says both ways to go on")
+        options.secondary.performClick(nil)
+        let started: [String] = opened.map(\.absoluteString)
+        let onePage: Bool = started == ["https://antigravity.google/docs/getting-started"]
+        try check(onePage && options.message.stringValue.isEmpty && window.panel == nil,
+                  "Get Antigravity CLI… opens Google's Get started page in the browser, for whoever installs the CLI themselves")
+        options.openBrowser = { _ in false }
+        options.secondary.performClick(nil)
+        try check(options.message.stringValue == GeminiText.pageNotOpened, "if the browser cannot open, AI Options gives the page's address")
+        options.openBrowser = { opened.append($0); return true }
+
+        var wrong = good
+        wrong[list] = AntigravityStandIn.release(archive,sha512:String(repeating:"0",count:128))
+        AntigravityStandIn.serve(wrong)
+        options.primary.performClick(nil)
+        try await wait("the set-up window says why it could not finish") { window.panel != nil && !window.retry.isHidden }
+        let reason = "Google Gemini setup could not finish: The download does not match Google's checksum, so StatsDirect has not installed it. Please retry."
+        let said: Bool = window.status.stringValue == reason
+        let offers: Bool = window.cancel.title == "Not Now" && window.progress.isHidden
+        let refused: Bool = !fm.fileExists(atPath:agy.path) && left().isEmpty && pages.opened.isEmpty
+        try check(said && offers && refused,
+                  "A download that does not match Google's checksum is not installed, and the set-up window says so and offers Retry and Not Now")
+        AntigravityStandIn.serve(good)
+        window.retry.performClick(nil)
+        try await wait("Retry installs and the sign-in follows") {
+            window.panel == nil && !v.openingTutorConnection && v.aiService.recipient != nil && options.primary.title == "Disconnect"
+        }
+        let installed: Data? = try? Data(contentsOf:agy)
+        let inPlace: Bool = installed == program && left().isEmpty
+        let connected: Bool = pages.opened.count == 1 && keeper.exists
+        let cleared: Bool = options.secondary.isHidden && !options.detail.stringValue.contains("not installed")
+        try check(inPlace && connected && cleared,
+                  "Retry installs Google's Antigravity CLI and connects, and the message and the offer of Google's page are gone")
+
+        try await wait("disconnect available") { !v.openingTutorConnection && options.primary.title == "Disconnect" && options.primary.isEnabled }
+        options.primary.performClick(nil)
+        try await wait("disconnected") { offered() && !keeper.exists }
+        AntigravityStandIn.serve([:])
+        options.primary.performClick(nil)
+        func linked() -> Bool {
+            let free: Bool = !v.openingTutorConnection
+            let known: Bool = v.aiService.recipient != nil
+            let button: Bool = options.primary.title == "Disconnect" && options.primary.isEnabled
+            return free && known && button
+        }
+        try await wait("connected again") { linked() }
+        try check(window.panel == nil && AntigravityStandIn.requests.isEmpty && pages.opened.count == 2,
+                  "After the set-up, Continue with Google goes straight on to the sign-in, and Google is not asked for the program again")
+        options.primary.performClick(nil)
+        try await wait("disconnected at the end") { offered() && !keeper.exists }
+
+        // One click, as a new user has it: the program comes, and the sign-in follows.
+        try fm.removeItem(at:agy)
+        AntigravityStandIn.serve(good)
+        options.primary.performClick(nil)
+        try await wait("one click installs and connects") { window.panel == nil && linked() }
+        let asked: [String] = AntigravityStandIn.requests
+        let once: Bool = asked == [list,payload]
+        let ready: Bool = fm.isExecutableFile(atPath:agy.path) && left().isEmpty
+        try check(ready && once && pages.opened.count == 3,
+                  "One click on Continue with Google installs Google's Antigravity CLI and connects")
+        options.primary.performClick(nil)
+        try await wait("disconnected after one click") { offered() && !keeper.exists }
+
+        // The organisation chooses another provider while the program is coming: the set-up stops, and nothing of it is kept.
+        try fm.removeItem(at:agy)
+        AntigravityStandIn.serve(slow)
+        options.primary.performClick(nil)
+        try await wait("the set-up window is open again") {
+            window.panel != nil && window.status.stringValue.hasPrefix("Downloading the Antigravity CLI from Google: ")
+        }
+        managed = ["AIProvider":"MicrosoftCopilot","CopilotTenantId":silent.config.tenant,"CopilotClientId":silent.config.client]
+        v.aiService.synchronise()
+        try await wait("the set-up stops with the provider") { window.panel == nil && !v.openingTutorConnection && left().isEmpty }
+        let moved: Bool = v.aiService.provider == .copilot
+        let untouched: Bool = !fm.fileExists(atPath:agy.path) && pages.opened.count == 3 && !keeper.exists
+        try check(moved && untouched,
+                  "When Google Gemini is no longer the provider, the set-up stops, its window closes and nothing is installed")
+        options.window.performClose(nil)
+    }
+
     static func geminiIntegration(_ v: Viewer, scratch: URL) async throws {
         guard let fake = ProcessInfo.processInfo.environment["STATSDIRECT_GEMINI_FAKE"],
               FileManager.default.fileExists(atPath: fake) else { throw CopilotFailure.changed }
@@ -212,29 +373,47 @@ extension CopilotChecks {
         pane.input.string = ""
         for n in [5,9] {
             try await select(n)
-            let question = "Use just my selected \(n) pairs"
+            // A worksheet question that asks for a method carries the complete guidance and the list of menus. Any other
+            // goes with a few sentences (Windows 5.4.13).
+            let method = n == 9
+            let question = method ? "Which StatsDirect method fits just my selected \(n) pairs?" : "Use just my selected \(n) pairs"
             let count = recorded().count
             try await ask(question)
             try check(recorded().count == count+1 && recorded("models").last == "helium",
                       "one request, Gemini Helium, no automatic retry")
             let result = try lastPayload()
             let snapshots = result["approvedSnapshots"] as? [[String:Any]] ?? []
-            try check(result["currentQuestion"] as? String == question && snapshots.count == 1 &&
-                      (result["earlierMessages"] as? [Any])?.isEmpty == true && (result["reference"] as? String)?.hasPrefix(WorksheetAIPane.methodListHeading) == true &&
-                      snapshots.first?["rowCount"] as? Int == n && snapshots.first?["lastRow"] as? Int == n+1 &&
-                      snapshots.first?["rowCoverage"] == nil,
-                      "only the selected \(n) pairs, the method list and no earlier message")
+            let sentText: String = recorded().last ?? ""
+            let listed: Bool = (result["reference"] as? String)?.hasPrefix(WorksheetAIPane.methodListHeading) == true
+            let briefly: Bool = sentText.hasPrefix("Answer the last user question briefly")
+            let noReference: Bool = method || result["reference"] as? String == ""
+            let ownSentences: Bool = !sentText.contains("Microsoft 365") && sentText.contains(GeminiText.snapshotOnly)
+            let routed: Bool = listed == method && briefly != method && noReference && ownSentences
+            let alone: Bool = result["currentQuestion"] as? String == question && snapshots.count == 1
+            let noEarlier: Bool = (result["earlierMessages"] as? [Any])?.isEmpty == true
+            let rows: Bool = snapshots.first?["rowCount"] as? Int == n && snapshots.first?["lastRow"] as? Int == n+1
+            let unmarked: Bool = snapshots.first?["headerRow"] == nil
+            let uncovered: Bool = snapshots.first?["rowCoverage"] == nil && unmarked
+            let pairs: String = "only the selected \(n) pairs, "
+            let routing: String = method ? "the complete guidance with the method list for a method question"
+                                         : "a few sentences without the method list"
+            try check(alone && noEarlier && routed && rows && uncovered, pairs + routing + ", and no earlier message")
             try verifyR(snapshots.first,expected:n == 5 ? 62.6 : 56.11111111111111,count:n)
             try await wait("local dispatch receipt") {
                 let text = try? await pane.transcript.web.evaluateJavaScript("Array.from(document.querySelectorAll('article.assistant')).at(-1)?.textContent")
                 return (text as? String)?.contains("A2:B\(n+1)") == true
             }
         }
+        // Windows 5.4.13: what a common term means and what the selected numbers come to are answered on this computer
+        // with Gemini, as with Microsoft Copilot (LocalAnswerChecks.cs). A2:B10 of the Example is selected and shared.
+        try await providerLocalAnswers(pane:pane,provider:.gemini,summary:"count = 9, mean = ",
+                                       requests:{ recorded().count },lastRequest:{ recorded().last ?? "" })
         try await grid(book,"statsDirectGrid.setCellText({col:0,row:2,text:'EDIT_PRIVATE_SENTINEL'})")
         try await wait("Example sharing withdrawn") { book.gridDirty && pane.share.state == .off && pane.confirm.state == .off }
         try await ask("Teach me about sample designs")
         try check(recorded().last == "Teach me about sample designs",
                   "editing the public Example ends approval: the question alone is sent")
+        try await providerSummaryNeedsSharing(pane:pane,provider:.gemini,requests:{ recorded().count })
         let report = v.makeReport()
         report.title = "PRIVATE_REPORT_TITLE"
         for marker in ["QZ_OLDER_RESULT","QZ_LATEST_RESULT"] {
@@ -271,10 +450,54 @@ extension CopilotChecks {
         try await wait("interruptible answer") { pane.isBusy && pane.stopButton.isEnabled && recorded().count == previous+3 }
         pane.stopButton.performClick(nil)
         try await wait("stop") { !pane.isBusy }
+        // A cancelled stream leaves the worker due to restart. Hold that next worker in
+        // startup, before session/prompt, and let the user compose a different question.
+        let starts = recorded("tokens").count, sentBeforeStop = recorded().count
+        let pending = "PRIVATE_UNSENT_GEMINI_OLD", draft = "NEW_GEMINI_DRAFT_ONLY"
+        try "startup-idle".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+        pane.input.string = pending
+        pane.send()
+        try await wait("waiting for a fresh Gemini worker before question dispatch") {
+            pane.isBusy && pane.stopButton.isEnabled && recorded("tokens").count == starts + 1
+        }
+        pane.input.string = draft
+        pane.stopButton.performClick(nil)
+        try await wait("cancel before dispatch with another draft") { !pane.isBusy }
+        let keptRows = pane.conversationMessages.filter { $0["text"] == WorksheetAIPane.unsentDraft + pending }
+        try check(recorded().count == sentBeforeStop && pane.input.string == draft &&
+                  keptRows.count == 1 && keptRows.first?["role"] == "user" && keptRows.first?["localOnly"] == "true" &&
+                  keptRows.first?["context"] == nil && keptRows.first?["pendingDelivery"] == nil,
+                  "Stop before Gemini dispatch keeps the old question locally and the new draft untouched")
+        try await wait("readable unsent question in chat") {
+            let text = try? await pane.transcript.web.evaluateJavaScript("document.getElementById('messages').innerText")
+            return (text as? String)?.contains(pending) == true && (text as? String)?.contains("Unsent draft") == true
+        }
         try "".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
-        try await ask("A new question after Stop")
-        try check(recorded().count == previous+4 && recorded().last == "A new question after Stop",
-                  "Stop is bounded, does not retry and leaves the next question usable")
+        pane.send()
+        try await wait("new draft sent explicitly") { !pane.isBusy }
+        try check(recorded().count == previous+4 && recorded().last == draft && !recorded().contains(where: { $0.contains(pending) }),
+                  "Stop is bounded and only the explicitly submitted newer draft reaches Gemini")
+        let ordinary = "PRIVATE_UNSENT_GEMINI_SINGLE"
+        // Same MainActor turn. The cancelled task cannot have started its request.
+        pane.input.string = ordinary
+        pane.send()
+        try check(pane.isBusy && pane.input.string.isEmpty, "ordinary Gemini question is waiting to send")
+        pane.stop()
+        try await wait("ordinary stop before dispatch") { !pane.isBusy }
+        try check(pane.input.string == ordinary && !pane.conversationMessages.contains(where: { $0["text"] == ordinary }) &&
+                  recorded().count == previous+4, "without a newer draft Stop restores the unsent question in the composer only")
+        let hidden = "PRIVATE_UNSENT_WORKSHEET_CLOSED", waiting = "PRIVATE_UNSENT_WORKSHEET_DRAFT"
+        pane.input.string = hidden
+        pane.send()
+        pane.input.string = waiting
+        pane.hide()
+        try await wait("closed Gemini pane settles") { !pane.visible && !pane.isBusy }
+        pane.open(book)
+        try await wait("reopened Gemini pane") { pane.visible && pane.workbookID == book.id && pane.sendButton.isEnabled }
+        try check(pane.input.string == waiting && pane.conversationMessages.contains {
+                      $0["text"] == WorksheetAIPane.unsentDraft + hidden && $0["localOnly"] == "true" && $0["pendingDelivery"] == nil
+                  } && recorded().count == previous+4, "closing and reopening the pane keeps both drafts locally without sending")
+        pane.input.string = ""
         let ai = v.scriptAI
         ai.open(report)
         try await wait("Gemini report pane") { ai.visible && !ai.isBusy && v.aiService.account != nil }
@@ -292,7 +515,54 @@ extension CopilotChecks {
         }
         let reportPrompt = try await sendFromPane("Explain the report QZ_REPORT_ONLY")
         try check(reportPrompt.contains("QZ_LATEST_RESULT") && !reportPrompt.contains("EDIT_PRIVATE_SENTINEL") &&
-                  !reportPrompt.contains("A new question after Stop"), "Report AI uses only its own approved material")
+                  !reportPrompt.contains(draft) && !reportPrompt.contains(pending) && !reportPrompt.contains(ordinary),
+                  "Report AI uses only its own approved material")
+        func documentStop(_ name:String) async throws {
+            // Let the service deliver a real partial response first. Stop leaves its
+            // worker due to restart on the next explicit question.
+            let before = recorded().count
+            try "partial".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+            ai.input.string = "Interrupt this \(name) answer"
+            ai.send()
+            try await wait("\(name) partial answer") {
+                guard ai.isBusy, recorded().count == before+1 else { return false }
+                let shown = try? await ai.transcript.web.evaluateJavaScript("Array.from(document.querySelectorAll('article.assistant')).at(-1)?.textContent")
+                return (shown as? String)?.contains("first") == true
+            }
+            ai.stopButton.performClick(nil)
+            try await wait("\(name) stream ended") {
+                !ai.isBusy && v.aiService.gemini?.isBusy == false && ai.notice.stringValue.hasPrefix("Reply stopped.")
+            }
+            try check(ai.conversation?.messages.last?["incomplete"] == "true" &&
+                      ai.conversation?.messages.last?["text"]?.contains("first") == true,
+                      "\(name) Stop after dispatch keeps the interrupted answer")
+            let starts = recorded("tokens").count
+            let old = "PRIVATE_UNSENT_\(name)", newer = "EXPLICIT_NEW_\(name)"
+            try "startup-idle".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+            ai.input.string = old
+            ai.send()
+            try await wait("\(name) worker before question dispatch") {
+                ai.isBusy && ai.input.string.isEmpty && recorded("tokens").count == starts+1
+            }
+            ai.input.string = newer
+            ai.stopButton.performClick(nil)
+            try await wait("\(name) Stop with a second draft") {
+                !ai.isBusy && v.aiService.gemini?.isBusy == false && ai.notice.stringValue.hasPrefix("Reply stopped.")
+            }
+            let rows = ai.conversation?.messages.filter { $0["text"] == WorksheetAIPane.unsentDraft + old } ?? []
+            try check(rows.count == 1 && rows.first?["localOnly"] == "true" &&
+                      rows.first?["context"] == nil && rows.first?["pendingDelivery"] == nil &&
+                      ai.input.string == newer && recorded().count == before+1,
+                      "\(name) Stop before dispatch keeps the old question locally and the new draft untouched")
+            try "".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+            ai.send()
+            try await wait("\(name) explicit newer question") { !ai.isBusy }
+            let payload = try lastPayload()
+            try check(recorded().count == before+2 && payload["currentQuestion"] as? String == newer &&
+                      !recorded().contains(where: { $0.contains(old) }),
+                      "\(name) only the newer question reaches Gemini after an explicit Send")
+        }
+        try await documentStop("Report")
         let script = v.makeRScript(script:"print('QZ_SCRIPT_ONLY')",saved:true)
         ai.open(script)
         ai.shareScript.state = .on
@@ -302,10 +572,25 @@ extension CopilotChecks {
         let scriptPrompt = try await sendFromPane("Talk me through this script")
         try check(scriptPrompt.contains("QZ_SCRIPT_ONLY") && !scriptPrompt.contains("QZ_REPORT_ONLY") &&
                   !scriptPrompt.contains("QZ_LATEST_RESULT"), "Script AI keeps the approved script separate from Report AI")
+        try await documentStop("Script")
         ai.shareScript.state = .off
         ai.sharingChanged()
         let plain = try await sendFromPane("What else should I learn?")
         try check(plain == "What else should I learn?", "with script sharing off the question alone is sent")
+        // Change documents as the request is preparing its context, before it can append its usual outgoing row.
+        let switching = "PRIVATE_UNSENT_SWITCH_SCRIPT", newer = "PRIVATE_UNSENT_SWITCH_NEWER", atSwitch = recorded().count
+        ai.input.string = switching
+        ai.send()
+        ai.input.string = newer
+        ai.open(report)
+        try await wait("Script AI cancellation on switching to Report") {
+            ai.conversations[script.id]?.messages.contains { $0["text"] == WorksheetAIPane.unsentDraft + switching && $0["localOnly"] == "true" } == true
+        }
+        try check(ai.input.string.isEmpty && ai.conversation?.messages.contains(where: { $0["text"]?.contains(switching) == true }) == false,
+                  "switching to Report keeps both unsent drafts in Script AI")
+        ai.open(script)
+        try check(ai.input.string == newer && recorded().count == atSwitch,
+                  "returning to Script restores the newer draft without submitting either question")
         v.openLearning()
         guard let learning = v.documents.first(where:{$0.kind == "learn"}) else { throw CopilotFailure.changed }
         try await wait("Gemini Learning") { learning.learningRendererReady }
@@ -344,9 +629,14 @@ extension CopilotChecks {
         }
         let lessonB = try await lesson("Discuss standard deviation QZ_LESSON_B")
         try check(lessonB == "Discuss standard deviation QZ_LESSON_B", "nothing of the earlier connection goes with the next question")
+        try await auditProviderSheet(v,connection:.gemini({ recorded() }),returningTo:learning)
+        try await auditGeminiLearning(v,recorded:{ recorded() },learning:learning)
+        try check(!recorded().contains(where: { $0.contains("PRIVATE_UNSENT_") }),
+                  "no unsent question or private draft accompanied a later question or a different Gemini recipient")
         managed = ["AIProvider":"MicrosoftCopilot","CopilotTenantId":mock.config.tenant,"CopilotClientId":mock.config.client]
         v.aiService.synchronise()
         try check(v.aiService.provider == .copilot && v.aiService.recipient == nil && mock.requests.isEmpty && opened.isEmpty && pages.opened.count == 2,
                   "Copilot-only policy retires the Gemini connection without transferring or retrying the turn")
+        try await antigravitySetup(v, fake: fake, temp: temp)
     }
 }

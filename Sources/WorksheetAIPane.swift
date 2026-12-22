@@ -653,6 +653,12 @@ final class WorksheetAIPlotLabel: NSTextField {
 
     static let guidanceQuestion = "Help me choose a statistical method."
     static let stoppedBeforeText = "[Reply stopped before any text.]"
+    /// A question that came back unsent while the box already held the user's next draft stays readable in its own
+    /// conversation, under Windows' words, and goes with no later question (Windows 5.4.13). The row is rebuilt without any
+    /// sharing label, pending delivery, R binding or permission from the attempted send.
+    static func unsentQuestion(_ question: String, id: String) -> [String: String] {
+        ["id": id, "role": "user", "text": unsentDraft + question, "localOnly": "true"]
+    }
     /// Windows' texts around the question about a report (ScriptAIPane.WorksheetAnalysis.cs:267-268).
     static let reportNotReadReply = "I have not read the report."
     static let continueQuestion = "Continue to analysis."
@@ -695,7 +701,14 @@ final class WorksheetAIPlotLabel: NSTextField {
     private let quickItem = NSMenuItem(title: "Quick answers on this computer", action: nil, keyEquivalent: "")
     private let copilotDraftItem = NSMenuItem(title: "Prepare draft for Copilot", action: nil, keyEquivalent: "")
     private let copilotUsageItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    static let localContext = "On this computer · Nothing sent to Copilot"
+    /// Under a question that stayed here: "On this computer · Nothing sent to Copilot", or to Claude or Gemini.
+    static func localContext(_ provider: AIProvider) -> String {
+        "On this computer · Nothing sent to " + WorksheetEconomy.localProvider(provider)
+    }
+    /// The first line of a question that was stopped before it went, kept beside the draft typed since (Windows 5.4.13).
+    static let unsentDraft = "Unsent draft\n"
+    /// The mark of a question Microsoft Copilot did not answer (see ApprovedAIContext.unansweredAttempt).
+    static let unansweredAttempt = ApprovedAIContext.unansweredAttempt
     let sharingButton = WorksheetAIWrappingButton(title: "Workbook not shared", target: nil, action: nil)
     private let sharingPanel = NSStackView()
     private static let sharingWarningText = "Remove names, IDs and anything else that could identify someone before sharing."
@@ -1738,7 +1751,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         // A Quick answers draft that was edited, or that would now go to another provider, is not sent on the first press
         // (Windows ConfirmEditedQuickDraft).
         if !isBusy, let chat = conversation, let quick = chat.quickDraft,
-           viewer.aiService.provider != .copilot || draft != quick {
+           viewer.aiService.isChatGPT || draft != quick {
             chat.quickDraft = nil
             showNotice(WorksheetEconomy.changedNotice)
             return
@@ -1793,10 +1806,11 @@ final class WorksheetAIPlotLabel: NSTextField {
                 return
             }
         }
-        // Microsoft Copilot's shortcuts (Windows TryCopilotShortcut): the method guide and the meaning of a term are given
-        // on this computer, with or without a connected account, and send nothing.
-        if viewer.aiService.provider == .copilot, visible, !isBusy, !TutorPolicy.disabled, let chat = conversation, !question.isEmpty {
-            if WorksheetEconomy.asksForGuide(question), chat.scope != .questionOnly {
+        // The shortcuts of Microsoft Copilot, Claude and Google Gemini (Windows TryCopilotShortcut, 5.4.13): the method guide
+        // and the meaning of a term are given on this computer, with or without a connected account, and send nothing.
+        // Gemini's typed start of the method guide is its own, above.
+        if !viewer.aiService.isChatGPT, visible, !isBusy, !TutorPolicy.disabled, let chat = conversation, !question.isEmpty {
+            if viewer.aiService.provider != .gemini, WorksheetEconomy.asksForGuide(question), chat.scope != .questionOnly {
                 guard let workbook, hasData(workbook) else { showNotice(WorksheetEconomy.guideNeedsData); return }
                 guard viewer.active === workbook else { showNotice(WorksheetEconomy.guideNeedsWorksheet); return }
                 if chat.showsMethodChoices, clarification == nil, distribution == nil, offer == nil {
@@ -1871,36 +1885,45 @@ final class WorksheetAIPlotLabel: NSTextField {
         input.setSelectedRange(NSRange(location: (input.string as NSString).length, length: 0))
     }
 
-    /// A question answered on this computer for Microsoft Copilot. Neither row ever travels: no account, later message
-    /// or later grant promotes a local exchange to outbound history (Windows FinishLocal).
+    /// A question answered on this computer for Microsoft Copilot, Claude or Google Gemini. Neither row ever travels: no
+    /// account, later message or later grant promotes a local exchange to outbound history (Windows FinishLocal).
     private func appendLocalAnswer(_ question: String, _ answer: String, in chat: Conversation) {
         chat.messages.append(["id": UUID().uuidString, "role": "user", "text": question, "localOnly": "true",
-                              "context": Self.localContext])
+                              "context": Self.localContext(viewer.aiService.provider)])
         chat.messages.append(["id": UUID().uuidString, "role": "assistant", "text": WorksheetEconomy.heading + answer,
                               "local": "true", "localOnly": "true"])
         chat.awaitsStudyDescription = false
         chat.awaitsMethodDetail = false
-        showNotice(WorksheetEconomy.localNotice)
+        showNotice(WorksheetEconomy.localNotice(for: viewer.aiService.provider))
         render()
         if !nativeActionFallback { reveal(transcript.view) }
     }
 
+    /// The More menu's items for the answers on this computer: for Microsoft Copilot, Claude and Google Gemini (Windows
+    /// 5.4.13). The count of requests and the paired t test's explanation are Copilot's alone.
     private func updateCopilotMenu() {
-        let tutor = viewer.aiService, show = tutor.provider == .copilot && !TutorPolicy.disabled
-        for item in [quickItem, copilotDraftItem, copilotUsageItem] { item.isHidden = !show }
+        let tutor = viewer.aiService, provider = tutor.provider
+        let show = !tutor.isChatGPT && !TutorPolicy.disabled
+        for item in [quickItem, copilotDraftItem] { item.isHidden = !show }
+        copilotUsageItem.isHidden = !show || provider != .copilot
         guard show else { return }
-        copilotUsageItem.title = tutor.copilotUsageText
-        // Summarise the selection and Explain the latest paired t test need a connected account, as on Windows.
+        if provider == .copilot { copilotUsageItem.title = tutor.copilotUsageText }
+        copilotDraftItem.title = WorksheetEconomy.draftTitle(for: provider)
+        copilotDraftItem.toolTip = WorksheetEconomy.draftHelp(for: provider)
+        // Summarise the selection and Explain the latest paired t test need a connected account, as on Windows. They are
+        // the first two items, and the separator follows them.
         let connected = tutor.account != nil
-        for item in (quickItem.submenu?.items ?? []).prefix(3) { item.isHidden = !connected }
+        for (index, item) in (quickItem.submenu?.items ?? []).prefix(3).enumerated() {
+            item.isHidden = !connected || (index == 1 && provider != .copilot)
+        }
         let draft = input.string.trimmingCharacters(in: .whitespacesAndNewlines)
         quickItem.isEnabled = !isBusy && input.string.isEmpty && conversation != nil
         copilotDraftItem.isEnabled = !isBusy && !draft.isEmpty && conversation != nil
-            && !draft.lowercased().hasPrefix(WorksheetEconomy.prefix.lowercased())
+            && !draft.lowercased().hasPrefix(WorksheetEconomy.prefix(for: provider).lowercased())
     }
 
     @objc private func useQuickDraft(_ item: NSMenuItem) {
-        guard visible, viewer.aiService.provider == .copilot, !TutorPolicy.disabled, !isBusy, input.string.isEmpty,
+        guard visible, !viewer.aiService.isChatGPT, !TutorPolicy.disabled, !isBusy, input.string.isEmpty,
               let question = item.representedObject as? String, let chat = conversation else { return }
         input.string = question
         chat.draft = question
@@ -1909,16 +1932,17 @@ final class WorksheetAIPlotLabel: NSTextField {
         showNotice(WorksheetEconomy.quickNotice)
     }
 
-    /// Stage the draft for Copilot itself. The user still chooses Send, with the current sharing choices in force.
+    /// Stage the draft for the provider itself: Copilot, Claude or Gemini. The user still chooses Send, with the current
+    /// sharing choices in force.
     @objc private func prepareCopilotDraft() {
-        let draft = input.string
-        guard visible, viewer.aiService.provider == .copilot, !TutorPolicy.disabled, !isBusy,
+        let draft = input.string, provider = viewer.aiService.provider
+        guard visible, !viewer.aiService.isChatGPT, !TutorPolicy.disabled, !isBusy,
               !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let chat = conversation else { return }
         chat.quickDraft = nil
-        input.string = WorksheetEconomy.prefix + draft
+        input.string = WorksheetEconomy.prefix(for: provider) + draft
         chat.draft = input.string
         viewer.window.makeFirstResponder(input)
-        showNotice(WorksheetEconomy.draftNotice)
+        showNotice(WorksheetEconomy.draftNotice(for: provider))
     }
 
     private func draftEdited() {
@@ -2011,9 +2035,11 @@ final class WorksheetAIPlotLabel: NSTextField {
         let currentQuestionOnly = scope == .questionOnly
         let recipient = viewer.aiService.recipient
         let provider = viewer.aiService.provider
-        // Microsoft Copilot's routine answers are given on this computer (Windows 5.4.12): a summary of the selected
-        // block for a typed request that names the selection, and the explanation of the paired t test in front.
-        let localSummary = provider == .copilot && typed && resuming == nil && latestGrant == nil && WorksheetEconomy.asksForSummary(question)
+        // Routine answers are given on this computer (Windows 5.4.12 for Microsoft Copilot, 5.4.13 for Claude and Google
+        // Gemini): a summary of the selected block for a typed request that names the selection. The numbers are worked
+        // out here, exact, and nothing leaves the computer. The explanation of the paired t test in front is Copilot's.
+        let localSummary = !viewer.aiService.isChatGPT && typed && resuming == nil && latestGrant == nil
+            && WorksheetEconomy.asksForSummary(question)
         let localExplanation = provider == .copilot && latestGrant == nil && WorksheetEconomy.asksForExplanation(question)
         let singleResult = latestGrant != nil
         if let latestGrant {
@@ -2034,7 +2060,9 @@ final class WorksheetAIPlotLabel: NSTextField {
         }
         let questionID = resuming?.questionID ?? visibleID
         // Only the part of the conversation that went to this account travels with the question.
-        var history = chat.binding.shareable(chat.messages).filter { $0["permissionAcknowledgment"] != "true" && $0["localOnly"] != "true" }
+        var history = chat.binding.shareable(chat.messages).filter {
+            $0["permissionAcknowledgment"] != "true" && $0["localOnly"] != "true" && $0[Self.unansweredAttempt] != "true"
+        }
         let messages: [[String: String]]
         if let resuming {
             guard let index = history.firstIndex(where: {
@@ -2231,32 +2259,33 @@ final class WorksheetAIPlotLabel: NSTextField {
             }
             @MainActor func answerLocally(_ text: String) throws {
                 try context.check()
-                guard viewer.aiService.provider == .copilot, viewer.aiService.recipient == recipient else { throw AIDataFailure.changed }
+                guard viewer.aiService.provider == provider, !viewer.aiService.isChatGPT,
+                      viewer.aiService.recipient == recipient else { throw AIDataFailure.changed }
                 // The question, the Yes that allowed its report and the answer all stay on this computer.
                 for i in chat.messages.indices where [questionID, visibleID].contains(chat.messages[i]["id"] ?? "") {
                     chat.messages[i]["localOnly"] = "true"
                     chat.messages[i]["pendingDelivery"] = nil
-                    if chat.messages[i]["id"] == questionID { chat.messages[i]["context"] = Self.localContext }
+                    if chat.messages[i]["id"] == questionID { chat.messages[i]["context"] = Self.localContext(provider) }
                 }
                 chat.messages.append(["id":replyID, "role":"assistant", "text":WorksheetEconomy.heading + text, "local":"true",
                                       "localOnly":"true"])
                 chat.awaitsStudyDescription = false
                 chat.awaitsMethodDetail = false
-                showNotice(WorksheetEconomy.localNotice)
+                showNotice(WorksheetEconomy.localNotice(for: provider))
             }
             do {
                 try context.check()
                 if localSummary {
-                    // The same consent-checked read an online question would carry, a selected block only. It is never
-                    // dispatched, and no receipt is written for it.
                     var block: [String:Any]?
                     if shared {
+                        // The selected block alone, read on this Mac with its cells' own kinds: with no block selected
+                        // nothing is read, and the worksheet is not looked through (Windows 5.4.13). Nothing is
+                        // dispatched, and no receipt is written.
                         try await context.prepareWorksheetRead(for: question)
-                        let approved = try await context.approvedSnapshot()
-                        try await approved.validate()
-                        block = approved.records.first { $0["datasetId"] != nil && $0["scope"] == nil }
+                        block = try await context.localSelection()
                     }
-                    try answerLocally(WorksheetEconomy.summary(question, block, includesText: context.selectionIncludesText))
+                    let text = (block?["columns"] as? [[String:Any]])?.contains { $0["rText"] as? Bool == true } ?? false
+                    try answerLocally(WorksheetEconomy.summary(question, block, includesText: text))
                     return
                 }
                 if localExplanation, reportInFront == nil {
@@ -2328,7 +2357,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                     reference = "Only the latest displayed analysis result was approved for this question. No workbook data or earlier chat is available."
                 } else {
                     reference = answersReference
-                        + (await selectionReference(workbook, shared: shared, questionOnly: currentQuestionOnly, notTwoColumns: notTwoColumns))
+                        + (await selectionReference(workbook, shared: shared && context.snapshotNotice == nil, questionOnly: currentQuestionOnly, notTwoColumns: notTwoColumns))
                         + methodReference(helpTopic:helpTopic)
                 }
                 try context.check()
@@ -2341,7 +2370,14 @@ final class WorksheetAIPlotLabel: NSTextField {
                     questionNotes: questionNotes, recipient: recipient, providerContext: approved,
                     modelReported: { [weak self] model in
                         if let self, self.acceptsRequest(token) { self.answeringModel = model }
-                    }, questionSent: { sent = true })
+                    }, questionSent: { [weak self] in
+                        sent = true
+                        // A shared workbook whose cells could not go with the question is said as the question goes
+                        // (Windows 5.4.13), and again where the reply ends.
+                        if let self, self.requestID == token, self.workbookID == workbook.id, let omitted = context.snapshotNotice {
+                            self.warn(omitted)
+                        }
+                    })
                 try context.check()
                 if usesSnapshots, shared, let reportInFront { chat.reportForNotes = reportInFront.id }
                 // A turn that ended on StatsDirect's question about the report shows that question, not the assistant's words.
@@ -2381,8 +2417,9 @@ final class WorksheetAIPlotLabel: NSTextField {
                 }
                 // The early line about the allowance, once for each window, shows under the conversation when it is due.
                 // A shared workbook whose cells could not go with the question is said here, where the reply ends.
-                if let allowance = viewer.aiService.takeAllowanceWarning(for: recipient) { showNotice(allowance) }
-                else if let unsent = context.snapshotNotice { warn(unsent) }
+                let allowance = viewer.aiService.takeAllowanceWarning(for: recipient)
+                if let unsent = context.snapshotNotice { warn(allowance.map { unsent + " " + $0 } ?? unsent) }
+                else if let allowance { showNotice(allowance) }
                 else { showNotice("") }
             } catch {
                 // The receipt survives a reply that stops or fails once cells have been read, as on Windows. Its fields
@@ -2390,9 +2427,25 @@ final class WorksheetAIPlotLabel: NSTextField {
                 let stopped = Task.isCancelled || error is CancellationError
                 // A question that never left this Mac is not part of the conversation, so no later question takes it along,
                 // whatever stopped it. A question about a report stays on this Mac until its own Yes, as on Windows.
-                if !sent, resuming == nil || error is AIRecipientChanged {
-                    chat.messages.removeAll { $0["id"] == visibleID }
-                    if workbookID != workbook.id, chat.draft.isEmpty { chat.draft = question }
+                let accountChanged = error is AIRecipientChanged
+                if !sent, resuming == nil || accountChanged {
+                    // The box can already hold the user's next draft. A copy of this question then stays in its own
+                    // conversation, marked as never sent (Windows 5.4.13): before, it was lost.
+                    let draft = conversation === chat ? input.string : chat.draft
+                    if !accountChanged, typed, resuming == nil, !draft.isEmpty, draft != question,
+                       let index = chat.messages.firstIndex(where: { $0["id"] == visibleID }) {
+                        chat.messages[index] = Self.unsentQuestion(question, id: visibleID)
+                    } else {
+                        chat.messages.removeAll { $0["id"] == visibleID }
+                    }
+                    if conversation !== chat, chat.draft.isEmpty { chat.draft = question }
+                }
+                // A question that Microsoft Copilot, Claude or Google Gemini was sent and did not answer stays in the transcript,
+                // with any receipt of what was read for it. Neither goes before the same question sent again, so that it is not
+                // sent, and paid for, a second time (Windows 5.4.13).
+                let unanswered = sent && !accountChanged && usesSnapshots && partial.isEmpty
+                if unanswered, let index = chat.messages.firstIndex(where: { $0["id"] == questionID }) {
+                    chat.messages[index][Self.unansweredAttempt] = "true"
                 }
                 if stopped, let report = staged.reportToAsk {
                     // StatsDirect stopped the turn itself, to ask whether the report may be read.
@@ -2418,8 +2471,10 @@ final class WorksheetAIPlotLabel: NSTextField {
                     chat.messages.append(["id": replyID, "role": "assistant", "text": geminiReason, "incomplete": "true",
                                           "permissionAcknowledgment": "true"])
                 } else if !context.reads.isEmpty {
-                    chat.messages.append(["id": replyID, "role": "assistant", "text": stopped ? Self.stoppedBeforeText : Self.noReply,
-                                          "incomplete": "true", "reads": reads])
+                    var row = ["id": replyID, "role": "assistant", "text": stopped ? Self.stoppedBeforeText : Self.noReply,
+                               "incomplete": "true", "reads": reads]
+                    if unanswered { row[Self.unansweredAttempt] = "true" }
+                    chat.messages.append(row)
                 }
                 if stopped {
                     // An example workbook that changed during the reply stopped it (reviewExampleSharing). The notice that
@@ -2432,7 +2487,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                     } else if !explainsSharing { showNotice("Reply stopped.") }
                 } else {
                     // The allowance and busy sentences say that the question is back only when it has been put back.
-                    let back = input.string.isEmpty
+                    let back = conversation === chat && input.string.isEmpty
                     if back { input.string = question; chat.draft = question }
                     // A question that never left says so where it cannot be missed.
                     showNotice(AIConnectionText.failure(error, questionBack: back), warning: !sent)

@@ -67,6 +67,99 @@ import Foundation
         }
         let unknown=ConversationRScript.forClipboard(two,messageIndex:1,code:"x <- .statsdirect_data[[\"ffffffffffffffffffffffffffffffff\"]]")
         try check(unknown=="x <- .statsdirect_data[[\"ffffffffffffffffffffffffffffffff\"]]","a key that no snapshot of the conversation defines brings no values")
+        // A miscopied key (Windows 5.4.13, TestMiscopiedDataKey). The code is the reply the real Microsoft Copilot gave on
+        // Windows on 22 December 2026, which dropped the last character of its key, with the made-up values it was given.
+        let key="df1203ddc74249d0adf8e88353479fcf", note=ConversationRScript.correctedNotice, k=Array(key)
+        func part(_ range: Range<Int>) -> String { String(k[range]) }
+        func values(_ id: String) throws -> String {
+            try ConversationRScript.dataset(["datasetId":id,"columns":[["index":0,"values":[310,242,340,388,294,253,391,401,287]],
+                                                                       ["index":1,"values":[212,188,260,371,271,238,285,310,266]]]])
+        }
+        func tTest(_ written: String,_ quote: String="\"") -> String {
+            "# Selected worksheet data\nd <- .statsdirect_data[[" + quote + written + quote + "]]\n\nbefore <- d$column_0\nafter <- d$column_1\n\n"
+            + "complete <- complete.cases(before, after)\nbefore <- before[complete]\nafter <- after[complete]\n\n"
+            + "result <- t.test(\n  before,\n  after,\n  paired = TRUE,\n  conf.level = 0.95\n)\n\nprint(result)"
+        }
+        func answer(_ code: String,_ rData: String) -> [String:String] { ["role":"assistant","rData":rData,"text":"```r\n" + code + "\n```"] }
+        func opened(_ written: String,_ rData: String?=nil) throws -> String {
+            try ConversationRScript.build([answer(tTest(written),try rData ?? values(key))],messageIndex:0,currentReplyOnly:true)
+        }
+        let miscopied=part(0..<31), right=tTest(key)
+        let script=try opened(miscopied)
+        try check(script.contains(note + "\n" + right + "\n") && !script.contains(miscopied + "\""),
+                  "Open in R corrects a worksheet lookup whose key the assistant miscopied by one character, and says so above the code")
+        try runR(script,"miscopied-data-key",
+                 "stopifnot(identical(before, c(310, 242, 340, 388, 294, 253, 391, 401, 287)), abs(unname(result$estimate) - 505 / 9) < 1e-9)")
+        let dashed: String=[part(0..<8),part(8..<12),part(12..<16),part(16..<20),part(20..<32)].joined(separator:"-")
+        let braced: String="{" + dashed.uppercased() + "}"
+        let changed: String=part(0..<10) + "0" + part(11..<32)
+        let doubled: String=part(0..<5) + part(4..<32)
+        let dropped: String=[part(1..<9),part(10..<20),part(21..<32)].joined()
+        let added: String=part(0..<12) + "xyz" + part(12..<32)
+        let slips: [(String,String)]=[
+            (key.uppercased(),"in capitals"),(dashed,"with a GUID's dashes"),(braced,"as a GUID in braces"),
+            (part(0..<8),"cut to its first eight characters"),(part(0..<20),"cut to its first twenty characters"),
+            (changed,"with one character changed"),(doubled,"with one character doubled"),
+            (dropped,"with three characters dropped"),(added,"with three characters added")]
+        for (written, how) in slips {
+            try check(try opened(written).contains(note + "\n" + right + "\n"),"a worksheet lookup whose key is written " + how + " is corrected")
+        }
+        try check(ConversationRScript.correctedKeys(tTest(miscopied,"'"),keys:[key])==note + "\n" + tTest(key,"'"),
+                  "a miscopied key between single quotes is corrected, and the quotes stay")
+        let head="# AI suggestion — review before running. Nothing has been run automatically.\n# Frozen worksheet data and R code from this reply.\n"
+        let unchanged=head + "\n# Worksheet values read for this reply (fixed snapshot)\n" + (try values(key)) + "\n\n# Selected message — R block 1\n" + right + "\n"
+        try check(try opened(key)==unchanged,"code that names its worksheet values correctly opens exactly as before, with no note")
+        let alone: [(String,String)]=[(part(0..<7),"a beginning of seven characters"),(part(4..<32),"a key with four characters dropped"),
+                                      ("paired_data","another name"),("<datasetId>","the placeholder"),(windowsKey,"the key of values that were not read")]
+        for (written, why) in alone {
+            let left=try opened(written)
+            try check(left.contains("\n" + tTest(written) + "\n") && !left.contains(note),"a worksheet lookup by " + why + " is left as the assistant wrote it")
+        }
+        let twin=miscopied + "0"
+        try check(!(try opened(miscopied,try values(key) + "\n" + (try values(twin)))).contains(note),
+                  "a miscopied key that could mean either of two snapshots is left as the assistant wrote it")
+        let positional="x <- .statsdirect_data[[1]]$column_0\ny <- get(\".statsdirect_data\")"
+        try check(ConversationRScript.correctedKeys(positional,keys:[key])==positional
+                  && ConversationRScript.correctedKeys(tTest(miscopied),keys:[])==tTest(miscopied),
+                  "a lookup by position, an indirect lookup and code in a conversation without snapshots are left as they are")
+        // The Mac writes a key as a UUID in capitals with dashes: the same slips are read against it.
+        let lowerMac=macKey.lowercased().replacingOccurrences(of:"-",with:""), cutMac=String(macKey.dropLast(2))
+        for written in [lowerMac,cutMac,macKey.lowercased()] {
+            try check(ConversationRScript.correctedKeys(readsMac.replacingOccurrences(of:macKey,with:written),keys:[windowsKey,macKey])==note + "\n" + readsMac,
+                      "a Mac key miscopied as " + written.prefix(13) + "… is corrected to the key as the Mac wrote it")
+        }
+        let other=windowsKey
+        let conversation=[answer("first <- .statsdirect_data[[\"" + String(other.dropLast(2)) + "\"]]$column_0",try values(other)),
+                          answer(tTest(miscopied),try values(key))]
+        let whole=try ConversationRScript.build(conversation,messageIndex:1)
+        let earlierCorrected: String=note + "\nfirst <- .statsdirect_data[[\"" + other + "\"]]$column_0\n"
+        let selectedCorrected: String=note + "\n" + right + "\n"
+        let bothCorrected: Bool=whole.contains(earlierCorrected) && whole.contains(selectedCorrected)
+        try check(bothCorrected,
+                  "a script of the whole conversation corrects the miscopied key of an earlier reply's code and of the selected reply's code")
+        let session=try ConversationRScript.executionCode(conversation,messageIndex:1,blockIndex:0)
+        try check(session.contains(note + "\n" + right) && session.contains(try values(other)) && conversation[1]["text"]!.contains(miscopied + "\""),
+                  "Run in this R session corrects a miscopied key, and the saved reply keeps what the assistant wrote")
+        let fixedCopy=ConversationRScript.forClipboard(conversation,messageIndex:1,code:tTest(miscopied))
+        try check(fixedCopy==heading + (try values(key)) + "\n" + note + "\n" + right,
+                  "Copy corrects a miscopied key and takes only the worksheet values that the code means")
+        try runR(fixedCopy,"copied-miscopied-data-key","stopifnot(length(.statsdirect_data) == 1, abs(unname(result$estimate) - 505 / 9) < 1e-9)")
+        // One reply, two reads, and code that names one read correctly and miscopies the key of the other.
+        func oneColumn(_ id: String,_ index: Int,_ numbers: [Int]) throws -> String {
+            try ConversationRScript.dataset(["datasetId":id,"columns":[["index":index,"values":numbers]]])
+        }
+        let firstRead="0A1B2C3D-1111-4111-8111-111111111111", secondRead="4E5F6A7B-2222-4222-8222-222222222222"
+        let twoReads="before <- .statsdirect_data[[\"" + firstRead + "\"]]$column_0\nafter <- .statsdirect_data[[\"" + String(secondRead.dropLast())
+            + "\"]]$column_1"
+        let twoData=try oneColumn(firstRead,0,[312,242,340]) + "\n" + (try oneColumn(secondRead,1,[300,201,232]))
+        let twoScript=try ConversationRScript.build([answer(twoReads,twoData)],messageIndex:0,currentReplyOnly:true)
+        try check(twoScript.contains(note + "\nbefore <- .statsdirect_data[[\"" + firstRead + "\"]]$column_0\nafter <- .statsdirect_data[[\""
+                                     + secondRead + "\"]]$column_1\n"),
+                  "code that names one read correctly and miscopies the key of another is corrected for the one, and keeps both")
+        try runR(twoScript,"two-reads-one-miscopied","stopifnot(identical(before, c(312, 242, 340)), identical(after, c(300, 201, 232)))")
+        let comment="# d <- .statsdirect_data[[\"" + miscopied + "\"]]\ny <- 1"
+        try check(ConversationRScript.forClipboard(conversation,messageIndex:1,code:comment)==comment,
+                  "Copy leaves code whose only mention of the worksheet values is a comment as it is")
         let later=[["role":"assistant","rData":macData,"text":"```r\n1\n```"],["role":"user","text":"New","aiBoundary":"true"],
                    ["role":"assistant","rData":windowsData,"text":"```r\n2\n```"]]
         try check(ConversationRScript.forClipboard(later,messageIndex:2,code:"x <- .statsdirect_data[[1]]")==heading + windowsData + "\nx <- .statsdirect_data[[1]]",
@@ -248,7 +341,7 @@ import Foundation
         let long=String(repeating:"# full local source\n",count:1000) + source
         try runR(ConversationRScript.build([["role":"user","text":"Long source","rSource":long],["role":"assistant","text":"```r\nd <- before-after\n```"]],messageIndex:1),"full-local-source","stopifnot(length(d)==9)")
         try recipientBoundaries()
-        print("PASS: \(checks) conversation R checks, including fifteen fresh real-R executions")
+        print("PASS: \(checks) conversation R checks, including eighteen fresh real-R executions")
     }
     static func recipientBoundaries() throws {
         func fence(_ code:String) -> String { "```r\n" + code + "\n```" }

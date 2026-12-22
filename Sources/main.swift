@@ -76,6 +76,9 @@ final class Document {
     }
     // The documents that each reply of this session could use: proof of continuing permission. Never saved in a portfolio.
     var learningSharedReplies: [String:(documents: Set<String>, revision: Int)] = [:]
+    // Each lesson's conversation with Microsoft Copilot, while no document is shared with it and sharing has not changed
+    // (Windows 5.4.13, LearningService.tutorScopes). Held in memory only: neither the key nor Microsoft's ID is saved.
+    var learningCopilotScopes: [String:(key: UUID, sharing: Int, history: Int)] = [:]
     var learningContextRevision = 0
     var learningState: [String: Any]?
     /// The Learning record as this window last read or wrote it, and the separate copy it saves when another window has saved the

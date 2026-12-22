@@ -63,13 +63,7 @@ struct WorksheetAIRead: Codable, Equatable {
     private let worksheetReportRevision: Int?
     /// Supplied only by the source note of this question's approved foreground report.
     var reportRange: AIQuestionNotes.RecordedRange?
-    private var selectionFingerprint: String?
-    /// For numeric summaries on this Mac. Treat a text cell holding, for
-    /// example, the category “001” as text even when Double would parse it.
-    private(set) var selectionIncludesText = false
-    /// The grid omits trailing all-blank rows from the bounded read. Local
-    /// summaries still count these missing positions within the selection.
-    private(set) var selectionLastRow: Int?
+    private(set) var selectionFingerprint: String?
     private enum RowRequest: Equatable {
         case automatic, selection, all, count(Int)
 
@@ -113,7 +107,7 @@ struct WorksheetAIRead: Codable, Equatable {
     private struct WorksheetInput {
         let id: String
         let code: String
-        let receipt: WorksheetAIRead?
+        var receipt: WorksheetAIRead?
         let subset: String?
         let selected: Bool
         let matchesReport: Bool
@@ -226,6 +220,27 @@ struct WorksheetAIRead: Codable, Equatable {
 
     private func checkSelection(_ result: [String:Any]) throws {
         if let problem = result["selectionError"] as? String { throw ChatGPTTutor.Failure(message: problem) }
+    }
+
+    /// A local statistic requires an explicit block. It must not fetch an implicit whole
+    /// worksheet, names, column coverage, a report, or an R binding to discover that fact.
+    func localSelection() async throws -> [String:Any]? {
+        try check()
+        guard worksheetAssist, let workbook, initialSelection == workbook.aiWorksheet else { throw AIDataFailure.changed }
+        let read = try await viewer.learningJavaScript(workbook, """
+            (() => { const grid = window.statsDirectGrid; \(exampleReadGuard)\(selectionGuard)
+              return grid.localSummaryData(); })()
+            """)
+        try check()
+        try checkSelection(read)
+        guard initialSelection == workbook.aiWorksheet else { throw AIDataFailure.changed }
+        switch read["blocked"] as? String {
+        case nil: break
+        case "hidden": throw AIDataFailure.hidden
+        case "cells": throw AIDataFailure.cells(viewer.aiService.provider.name)
+        default: throw AIDataFailure.selection(viewer.aiService.provider.name)
+        }
+        return read["empty"] as? Bool == true ? nil : read
     }
 
     func overview() async throws -> [String:Any] {
@@ -346,10 +361,13 @@ struct WorksheetAIRead: Codable, Equatable {
                 let asked = rowRequest
                 if whole { rowRequest = .automatic }
                 defer { rowRequest = asked }
+                let previousBindings = rData
                 var data = try await call("statsdirect_read_data",args)
                 if whole, data["hasStaleFormulas"] as? Bool != true, data["hasErrors"] as? Bool == true {
                     // Nothing selected asked for these cells: the question goes without them and the pane says why.
                     if let id = data["datasetId"] as? String { pendingReads.removeValue(forKey:id) }
+                    // The Script host builds a local R replay binding as it reads, before this omission decision.
+                    rData = previousBindings
                     snapshotNotice = Self.snapshotErrors
                     data = [:]
                 }
@@ -365,14 +383,23 @@ struct WorksheetAIRead: Codable, Equatable {
                    let end = code.firstIndex(of: "\n") {
                     data["rCode"] = String(code[code.index(after: end)...])
                 }
-                ConversationRScript.removeLocalFields(&data)
+                ConversationRScript.removeLocalFields(&data, units: true)
                 // Without headings, or with an empty heading cell, a title is only a position ("Column A"). A real Copilot
                 // guessed which one was "After". `call` has already said so, as it does for ChatGPT's reads.
                 if let note = Self.titleNote(data) { data["columnTitles"] = note }
+                // The read's own header-row marker stays behind, as on Windows (5.4.13, d8977af0): a real Gemini told the
+                // user of it as a fault in the data. The sentence above has already said when a title is only a position.
+                // The local receipt and the R script were made from the full read.
+                data.removeValue(forKey: "headerRow")
                 if whole, !data.isEmpty {
                     // The assistant is told that these are not a choice of columns, and which cells are highlighted when
                     // that is more than the lone cell.
                     data["scope"] = "worksheet"
+                    // Empty leading rows are outside the compact whole-sheet read. They do not make it a subset.
+                    if let id = data["datasetId"] as? String, let receipt = pendingReads[id]?.receipt, receipt.partial {
+                        pendingReads[id]?.receipt = WorksheetAIRead(workbook:receipt.workbook, sheet:receipt.sheet,
+                                                                   ranges:receipt.ranges, partial:false)
+                    }
                     if let highlighted = area["highlighted"] as? String, !highlighted.isEmpty { data["highlighted"] = highlighted }
                 }
                 if !data.isEmpty { records.append(data); read = data }
@@ -499,7 +526,7 @@ struct WorksheetAIRead: Codable, Equatable {
                 result["datasetId"]=UUID().uuidString
                 let code=try ConversationRScript.dataset(result)
                 result["rCode"]=code; rData += code + "\n"
-                ConversationRScript.removeLocalFields(&result)
+                ConversationRScript.removeLocalFields(&result, units: !viewer.aiService.isChatGPT)
                 if let note = Self.titleNote(result) { result["columnTitles"] = note }
                 return result
             }
@@ -531,11 +558,7 @@ struct WorksheetAIRead: Codable, Equatable {
             let subset = Self.subsetDescription(result)
             let code = (subset.map { "# " + $0 + "\n" } ?? "") + (try ConversationRScript.dataset(result))
             result["rCode"]=code
-            // Whole-column selection is bounded by every sheet column's extent.
-            // Only a user-selected row range explicitly includes trailing blanks.
-            selectionLastRow = evaluated["selectedRows"] as? Bool == true ? options["lastRow"] as? Int : nil
-            selectionIncludesText = (result["columns"] as? [[String: Any]])?.contains { $0["rText"] as? Bool == true } ?? true
-            ConversationRScript.removeLocalFields(&result)
+            ConversationRScript.removeLocalFields(&result, units: !viewer.aiService.isChatGPT)
             // Held until ChatGPTTutor reports the result sent (as Windows does, pull request 44): a result it refuses as
             // larger than 200,000 bytes, or holds back because Stop came first, adds neither R data nor a receipt line.
             let receipt = Self.receipt(result, used: evaluated["used"] as? [String:Any], headings: evaluated["headings"] as? [Int] ?? [],
@@ -611,7 +634,11 @@ struct WorksheetAIRead: Codable, Equatable {
 
     func attachWorksheetInputs(to row: inout [String:String]) {
         guard !deliveredInputs.isEmpty else { return }
-        let code = ConversationRScript.blocks(row["text"] ?? "").map(\.code).joined(separator: "\n")
+        // A key that the assistant miscopied still names its snapshot, as it will when the code is opened, run or copied
+        // (Windows 5.4.13, AttachWorksheetReads).
+        let keys = deliveredInputs.map(\.id)
+        let code = ConversationRScript.blocks(row["text"] ?? "").map { ConversationRScript.correctedKeys($0.code, keys: keys) }
+            .joined(separator: "\n")
         guard !code.isEmpty else { return }
         let references = referencedInputs(code)
         let inputs: [WorksheetInput]

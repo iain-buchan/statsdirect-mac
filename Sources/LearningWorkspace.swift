@@ -18,6 +18,12 @@ import WebKit
     private var scriptSnapshots: [String:[String:Any]] = [:]
     private(set) var rSource = ""
     private(set) var rData = ""
+    /// Why the question went without the cells of its approved workbook, for the page to say as the question goes and where
+    /// the reply ends (Windows 5.4.13, QuestionContext.SnapshotNotice).
+    private(set) var snapshotNotice: String?
+    /// True once `sharedHistory` has returned the lesson's own part of the conversation, which a conversation with Microsoft
+    /// Copilot about the lesson may continue.
+    private(set) var lessonHistoryWhole = false
     var calculationBusy = false
     init(_ viewer: Viewer, _ learner: Document, _ requestID: String) {
         self.viewer = viewer; self.learner = learner; self.requestID = requestID
@@ -80,7 +86,13 @@ import WebKit
     /// lesson that went to this account. A reply can still quote a document that has since been deselected: it and what came
     /// before it stay on this Mac unless that permission still stands. The page also saves a question before its sharing is
     /// confirmed, so an earlier question without an answer may never have been sent: it stays in the learning record alone.
-    func sharedHistory(_ messages: [[String:String]], lesson: String, userMessageID: String) -> [[String:String]] {
+    /// `copilotChallenge`: for a lesson's conversation with Microsoft Copilot that shares no document, the lesson's opening
+    /// challenge. The page repeats the lesson's title on every turn and begins with that challenge (after its welcome, on
+    /// the first lesson), and the title and challenge already travel in the lesson's context: the copy that goes leaves out
+    /// only those confirmed repeats and the welcome, and the saved record is unchanged (Windows 5.4.13, LessonHistory).
+    func sharedHistory(_ messages: [[String:String]], lesson: String, userMessageID: String,
+                       copilotChallenge: String? = nil) -> [[String:String]] {
+        lessonHistoryWhole = false
         let question = Array(messages.suffix(1))
         guard let learner, !userMessageID.isEmpty,
               let saved = learner.learningState?["conversation"] as? [[String:Any]] else { return question }
@@ -98,11 +110,31 @@ import WebKit
             return (entry["workspaceSources"] as? [String] ?? []).isEmpty && !confirmed.contains(id)
         }
         let start = rows.lastIndex { !mayGo($0) }.map { $0 + 1 } ?? 0
-        return rows.indices[start...].filter { index in
+        let going = rows.indices[start...].filter { index in
             guard index + 1 < rows.count, rows[index]["role"] as? String == "user" else { return true }
             let next = rows[index + 1]
             return next["role"] as? String == "assistant" && next["lessonPrompt"] as? Bool != true
-        }.map { messages[$0] }
+        }
+        lessonHistoryWhole = true
+        guard let copilotChallenge else { return going.map { messages[$0] } }
+        var outgoing = [[String:String]]()
+        for index in going {
+            var message = messages[index]
+            let saved = rows[index], text = saved["text"] as? String ?? "", title = saved["lessonTitle"] as? String ?? ""
+            if !title.isEmpty, saved["role"] as? String == message["role"], message["text"] == "[Lesson context: \(title)]\n\(text)" {
+                message["text"] = text
+            }
+            // A leading answer that is not the last row, with nothing kept before it, is left out when it is the lesson's own
+            // challenge, or the page's welcome before it on the first lesson: a "Study guide" row of no lesson, sent as saved.
+            if outgoing.isEmpty, index < messages.count - 1, message["role"] == "assistant" {
+                let challenge: Bool = !copilotChallenge.isEmpty && message["text"] == copilotChallenge
+                let welcome: Bool = saved["source"] as? String == "Study guide" && (saved["lessonId"] as? String ?? "").isEmpty
+                    && message["text"] == text
+                if saved["lessonPrompt"] as? Bool == true ? challenge : welcome { continue }
+            }
+            outgoing.append(message)
+        }
+        return outgoing
     }
 
     /// A provider without tools receives one approved, focused document. Never dump the
@@ -127,6 +159,7 @@ import WebKit
             workbook:doc.kind == "grid" ? doc : nil, report:doc.kind == "report" ? doc : nil,
             usesSessionConsent:false,active:{ [weak self] in self?.allowed.contains(sourceID) == true })
         let snapshot = try await source.approvedSnapshot()
+        snapshotNotice = source.snapshotNotice
         try check()
         return ApprovedAIContext(records:snapshot.records,validate:{ [self] in
             try await snapshot.validate()
@@ -136,11 +169,15 @@ import WebKit
             _ = try document(sourceID)
         },delivered:{ [self] in
             snapshot.delivered()
-            rSource = source.rSource
-            rData = source.rData
             if !snapshot.records.isEmpty {
+                // R code and data are kept for a reply only with what was sent for it: a worksheet left out leaves none.
+                rSource = source.rSource
+                rData = source.rData
                 learner?.learningSharedReplies[requestID] = ([doc.id], viewer.aiSharing.historyRevision)
                 remember(doc.title)
+            } else if doc.kind == "grid", source.snapshotNotice != nil {
+                // The reply names the workbook that was approved and says that none of its cells went (Windows 5.4.13).
+                remember(doc.title + " (no cells sent)")
             }
         })
     }

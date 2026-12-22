@@ -13,7 +13,7 @@ import {findCell} from './find.mjs';
 import { columnName, delimitedText, MAX_ROWS, MAX_COLS } from './store.mjs';
 import { rDataTables } from './r-data.mjs';
 import { csvWorkbook } from './csv.mjs';
-import { tutorInfo, tutorData, worksheetAIData, copilotSelection } from './tutor-data.mjs';
+import { tutorInfo, tutorData, worksheetAIData, copilotSelection, localSummaryData } from './tutor-data.mjs';
 import { aiWorksheetState, selectionAddress, selectionFingerprint, headingCells, worksheetAISelection } from './ai-selection.mjs';
 import { measurementColumns, measurementTransfer, pairedDifferencePlot, selectedMeasurementColumns } from './measurement-columns.mjs';
 import { decodeSnapshot, encodeSnapshot } from './snapshot.mjs';
@@ -377,6 +377,7 @@ function App() {
         const shown = selectionAddress(selectionRef.current, {columns: store.columns.length, rows: store.rows});
         return copilotSelection(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), shown.singleCell ? '' : shown.label);
       },
+      localSummaryData: () => localSummaryData(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current)),
       tutorInfo: () => tutorInfo(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current)),
       tutorData: (options: any = {}) => tutorData(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), options),
       worksheetAIData: (options: any = {}, scope = {}) => worksheetAIData(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), options, scope),

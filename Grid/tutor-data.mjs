@@ -3,6 +3,7 @@ import {columnName} from './store.mjs';
 import {cellKind} from './workbook.mjs';
 import {worksheetSelection} from './operation-data.mjs';
 import {hasData,populatedBounds} from './worksheet-r.mjs';
+import {indexRuns} from './worksheet-selection-policy.mjs';
 
 // A formula result that may be out of date or was never saved reads as empty text, so the used range alone can end above such
 // a cell or leave out its column. The extent reaches it, so that a whole column and the overview's last data row include the
@@ -18,11 +19,35 @@ function extent(store) {
 function aiTitle(store,c) {
   return store.headerRow&&store.excelRows&&store.formulaUnavailable(c,0)?`Column ${columnName(c)}`:store.columnTitle(c);
 }
+// An area as a worksheet address, for the assistant: A1:B2, A1, A:C or 2:5.
+function areaName(area) {
+  if (area.wholeColumns) return `${columnName(area.x)}:${columnName(area.x+area.width-1)}`;
+  if (area.wholeRows) return Number.isInteger(area.y) ? `${area.y+1}:${area.y+area.height}` : `${area.count} whole rows`;
+  const first = `${columnName(area.x)}${area.y+1}`;
+  return area.width === 1 && area.height === 1 ? first : `${first}:${columnName(area.x+area.width-1)}${area.y+area.height}`;
+}
+// What the assistant is told when the selected areas cannot go in one read: which they are, to read each one. It is never
+// told to have the user select one rectangle: a real ChatGPT passed that on to the user (the rule of 22 December 2026,
+// Windows 5.4.15, WorksheetContext.LearningRead; the same words).
+function separateAreas(names = []) {
+  const listed = names.length ? ': ' + names.slice(0,8).join(', ') + (names.length > 8 ? `, and ${names.length-8} more` : '') : '';
+  return `The selection has separate areas on different rows${listed}. Read each area in its own read, with its columns, firstRow and lastRow.`;
+}
 function selectionFor(store,selection={}) {
-  if (selection.multipleAreas) return {multipleAreas:true};
+  if (selection.multipleAreas) {
+    // Several separate areas on the same rows (two columns picked with Command, say) are read as they are selected: their
+    // columns in the order selected, and nothing that lies between them (Windows 5.4.15).
+    const areas = selection.areas ?? [], top = areas[0];
+    const together = areas.length > 1 && areas.every(area => !area.wholeColumns && !area.wholeRows && area.y === top.y && area.height === top.height);
+    if (together) {
+      const columns = [...new Set(areas.flatMap(area => Array.from({length:area.width},(_,i)=>area.x+i)))];
+      return {selection:columns, range:{first:top.y+1,last:top.y+top.height}};
+    }
+    return {multipleAreas:true, areaNames:areas.map(areaName)};
+  }
   const cols=selection.columns??[],rows=selection.rows??[],range=selection.range;
   const selected=worksheetSelection(cols,range);
-  if(rows.length){const ordered=[...rows].sort((a,b)=>a-b);if(ordered.at(-1)-ordered[0]+1!==ordered.length)return {...selected,noncontiguousRows:true};selected.range={first:ordered[0]+1,last:ordered.at(-1)+1};}
+  if(rows.length){const ordered=[...rows].sort((a,b)=>a-b);if(ordered.at(-1)-ordered[0]+1!==ordered.length)return {...selected,noncontiguousRows:true,areaNames:indexRuns(ordered).map(([first,last])=>`${first+1}:${last+1}`)};selected.range={first:ordered[0]+1,last:ordered.at(-1)+1};}
   return selected;
 }
 // What Send gives an assistant that cannot read a workbook for itself (Claude, Microsoft Copilot, Google Gemini), as on
@@ -180,8 +205,9 @@ export function tutorInfo(workbook,sheetIndex,selection={}) {
 // arguments. Check the requested coordinates *before* collecting any values, including
 // on a second read. A literal request for a preview is never widened to the selection.
 function selectionProblem(workbook, sheetIndex, selected, options, scope) {
-  if (selected.multipleAreas || selected.noncontiguousRows)
-    return scope.selectedOnly ? 'Ask the user to select one continuous range. Do not fill gaps between selected areas.' : null;
+  // Areas on different rows bound no read, as on Windows (SelectionBounds): a read without its own columns and rows is then
+  // refused with the areas named (tutorData), and the assistant reads each one.
+  if (selected.multipleAreas || selected.noncontiguousRows) return null;
   const range = selected.range;
   if (!range || (range.first === range.last && selected.selection.length === 1)) return null;
   const sheet = workbook.sheets[sheetIndex];
@@ -240,8 +266,8 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   if(sheet.hidden)throw Error('Show this worksheet in StatsDirect before using it with the tutor.');
   const bounds=extent(store),selected=index===sheetIndex?selectionFor(store,selection):{};
   if (selected.multipleAreas && !(Array.isArray(options.columns) && Number.isInteger(options.firstRow) && Number.isInteger(options.lastRow)))
-    throw Error('Select one worksheet area, or specify columns and their first and last worksheet rows.');
-  if(selected.noncontiguousRows&&options.firstRow===undefined)throw Error('Select one continuous row range, or specify its first and last worksheet rows.');
+    throw Error(separateAreas(selected.areaNames));
+  if(selected.noncontiguousRows&&options.firstRow===undefined)throw Error(separateAreas(selected.areaNames));
   const columns=options.columns??(selected.selection?.length?selected.selection:bounds.columns);
   if(!Array.isArray(columns)||!columns.length||columns.length>32||new Set(columns).size!==columns.length||columns.some(c=>!Number.isInteger(c)||c<0||c>=store.columns.length))throw Error('Choose 1–32 distinct column indexes from the worksheet metadata.');
   if(columns.some(c=>identifierHeading(store.columnTitle(c))))throw Error(identifierWarning);

@@ -16,9 +16,9 @@ if(route==='create') {
  await until(()=>!by('refresh').disabled,'empty worksheet list');
  click('example');await confirm('sample');
  await until(()=>data().nodes.length===5&&data().nodes.every(n=>dag.reviewed(n.id)),'linked example');
- check(!by('keep').disabled,'supports a new example');
- click('keep');await confirm('yes');
- await until(()=>by('diagrams').options.length===1&&by('diagrams').value&&by('keep').textContent==='Update in workbook','embedded model');
+ check(!by('saveBook').disabled&&!by('report').disabled,'supports a new example');
+ await dag.keep();
+ await until(()=>by('diagrams').options.length===1&&by('diagrams').value&&dag.stored(),'embedded model');
  check(data().nodes.every(n=>dag.reviewed(n.id)),'all five example columns are attached');
 } else {
  await until(()=>!by('refresh').disabled&&by('diagrams').value&&data().nodes.length>=5,'automatic diagram restoration');
@@ -28,7 +28,7 @@ if(route==='create') {
  const expected=route==='saved-repair'?4:({repair:3,broken:3,unsafe:0,external:2,'excel-deleted':4})[name]??5;
  check(links.length===5&&ok.length===expected,'automatically restores '+expected+' named links');
  check(ok.every(n=>n.link.workbook===(route==='repair'?'Coaching study.xlsx':route+'.xlsx')),'confirmed links refer to the newly opened workbook');
- check(by('diagrams').value.length===32&&by('keep').textContent==='Update in workbook','editor is bound to the saved model');
+ check(by('diagrams').value.length===32&&dag.stored(),'editor is bound to the saved model');
  if(['windows-origin','windows-return','mac-origin'].includes(name)){
    check(ok.every((n,i)=>n.link.sheet==='Study'&&n.link.row===1&&n.link.column==='ABCDE'[i]),'ordered Study links A1 to E1');
    check(d.adjust.length===1&&d.adjust[0]===d.nodes[0].id&&assertText('verdict','sufficient'),'the single Prior score adjustment still suffices');
@@ -122,8 +122,8 @@ if(route!=='create'){
      await until(()=>data().title==='Coaching – progrès','first diagram');
      check(data().adjust[0]==='prior'&&dag.reviewed('practice'),'other diagram has its own links and adjustment');
      focus('practice');change('label','Time practising');
-     click('keep');await confirm('yes');
-     await until(()=>!by('keep').disabled&&assertText('notice','Diagram kept'),'updated first model');
+     await dag.keep();
+     await until(()=>!by('saveBook').disabled&&assertText('notice','Diagram kept'),'updated first model');
    } else {
      check(d.title==='Coaching – progrès'&&practice.label==='Time practising'&&d.adjust[0]==='prior','active diagram and edit survive the save');
      chooseDiagram(1);

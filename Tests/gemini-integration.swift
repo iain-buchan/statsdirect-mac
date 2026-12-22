@@ -149,7 +149,7 @@ extension CopilotChecks {
             && GeminiText.missing.contains("Choose Continue with Google again to let StatsDirect install it, or install it yourself")
         let page: Bool = !options.secondary.isHidden && options.secondary.title == "Get Antigravity CLI…"
         let nothing: Bool = !fm.fileExists(atPath:agy.path) && left().isEmpty
-        let unstarted: Bool = pages.opened.isEmpty && !keeper.exists && silent.requests.isEmpty
+        let unstarted: Bool = pages.opened.isEmpty && !keeper.exists && silent.requests.isEmpty && options.failed == nil
         try check(both && page && nothing && unstarted,
                   "A cancelled set-up installs and starts nothing, and AI Options says both ways to go on")
         options.secondary.performClick(nil)
@@ -159,7 +159,9 @@ extension CopilotChecks {
                   "Get Antigravity CLI… opens Google's Get started page in the browser, for whoever installs the CLI themselves")
         options.openBrowser = { _ in false }
         options.secondary.performClick(nil)
-        try check(options.message.stringValue == GeminiText.pageNotOpened, "if the browser cannot open, AI Options gives the page's address")
+        let marked: Bool = options.failed == GeminiText.pageNotOpened && options.message.textColor == AIOptionsWindow.failedAction
+        try check(options.message.stringValue == GeminiText.pageNotOpened && marked,
+                  "if the browser cannot open, AI Options gives the page's address, in the strong colour of an action that failed")
         options.openBrowser = { opened.append($0); return true }
 
         var wrong = good
@@ -214,6 +216,23 @@ extension CopilotChecks {
                   "One click on Continue with Google installs Google's Antigravity CLI and connects")
         options.primary.performClick(nil)
         try await wait("disconnected after one click") { offered() && !keeper.exists }
+
+        // A refused Continue with Google says why in a strong colour: a user took it for a button that did nothing
+        // (22 December 2026, Windows 5.4.14). Here a file that Google's program would read stands above the temporary folder.
+        let obstacle = connections.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("AGENTS.md")
+        try Data("SYNTHETIC".utf8).write(to:obstacle)
+        let sofar: Int = pages.opened.count
+        options.primary.performClick(nil)
+        try await wait("Continue with Google is refused") { offered() && options.failed != nil }
+        let why: String = GeminiText.inherits(obstacle.path)
+        let reasons = options.detail.attributedStringValue
+        let start: Int = (reasons.string as NSString).range(of:why).location
+        let colour: NSColor? = start == NSNotFound ? nil : reasons.attribute(.foregroundColor,at:start,effectiveRange:nil) as? NSColor
+        let told: Bool = options.detail.stringValue.contains(why) && options.failed == why && colour == AIOptionsWindow.failedAction
+        let idle: Bool = pages.opened.count == sofar && !keeper.exists && v.aiService.recipient == nil
+        try check(told && idle,
+                  "A refused Continue with Google says which file stops it and what to do, in the strong colour of an action that failed")
+        try fm.removeItem(at:obstacle)
 
         // The organisation chooses another provider while the program is coming: the set-up stops, and nothing of it is kept.
         try fm.removeItem(at:agy)

@@ -1,6 +1,6 @@
 import {decodeDiagram,encodeDiagram} from './graphical-file.mjs';
 import {blank, example, validate, analyse, cycle} from '../Content/GraphicalModels/model.mjs';
-import {diagram, exportSVG, bounds, arrange} from './graphical-diagram.mjs';
+import {diagram, exportSVG, reportSVG, bounds, arrange} from './graphical-diagram.mjs';
 
 const $ = id => document.getElementById(id);
 const post = (action,fields={}) => window.webkit.messageHandlers.graphicalModels.postMessage({...fields,action});
@@ -29,7 +29,7 @@ for (const [key,d] of Object.entries(icons)) {
 }
 
 let model=blank(), result=analyse(model), saved=JSON.stringify(model);
-let selected='', pending='', connecting=false, fileBusy=false;
+let selected='', pending='', connecting=false, fileBusy=false, reporting=false;
 let history=[], future=[], entries=[], books=[], sheets=[], book=null, sheet=null, readStamp='', epoch=0;
 let readGeneration=0, editGeneration=0;
 const verified = new Map();
@@ -147,7 +147,7 @@ async function canReplace({checkTarget,changingBook=false}={}) {
   if(!choice)return false;
   if(before!==editGeneration||stamp()!==versions)throw Error('The workbook or diagram changed. Check it and try again.');
   checkTarget?.();
-  return choice==='discard'||(choice==='save' && await (embedded?keepModel(false):save()));
+  return choice==='discard'||(choice==='save' && await (embedded?keepModel():save()));
 }
 
 function show(which) {
@@ -164,7 +164,7 @@ function results() {
   $('proposal').hidden=$('pathPanel').hidden=result.status!=='ready';
   if (result.status!=='ready') return;
   for (const set of result.sets) {
-    const choice=element('button',set.map(id=>caption(find(id))).join(' + ')||'No adjustment');
+    const choice=element('button',set.map(id=>caption(find(id))).join(' + ')||'No adjustment needed');
     choice.onclick=()=>edit(m=>{m.adjust=[...set];},'Proposed adjustment updated.');
     $('sets').append(choice);
   }
@@ -324,7 +324,8 @@ async function updateCatalog(generation, preferred, force) {
   options('book',candidates.map(b=>[b.id,b.name+(b.active?' · current':'')]),book?.id,
     book?undefined:'No workbook available');
   const same=old===stamp();
-  if (!same || (!keepSource && last && last!==active)) invalidate();
+  // A report or script in front is no other workbook: the editor keeps its worksheet, its headings and its confirmed links.
+  if (!same || (!keepSource && last && active && last!==active)) invalidate();
   if(!book) {
     sheets=[];sheet=null;options('sheet',[],null,'No worksheet');sourceChanged();return;
   }
@@ -588,13 +589,15 @@ function applyRole(value) {
   });
 }
 click('how',()=>dialog('How to draw a causal diagram',[
-  'Choose an exposure and an outcome to ask about a total effect. Try the coaching example, or build a diagram from variable names.',
+  'Choose an exposure and an outcome to ask about a total effect. Try the example, or build a diagram from variable names.',
   'For worksheet links, confirm a row of headings or use row 0 for letters only. Drag a column onto the canvas to add it, or onto a variable to link it. Review links after workbook changes.',
   'Choose Connect, then select a cause followed by its effect. You can also use the Cause and Effect menus. Select any arrow to remove it.',
   'Drag variables to move them. Drag the background to pan. Tab to a variable, press Return to select it, then use the arrow keys to move it. Option and an arrow key pan the view.',
-  'Under Total effect, choose a suggested set or check variables to test your own adjustment. Open Paths for explanations. The diagram represents assumptions, not estimates.',
-  'Choose Keep in workbook then Save workbook to keep a diagram in an Excel file. Select a diagram under In workbook to switch. Save the workbook with the diagram you want to see on reopening. A missing column needs a new link.',
-  'Save JSON keeps a separate editable diagram. Export SVG makes a picture. Links store source names and saved headings. Diagrams do not contain observations.'
+  'Under Total effect, choose a suggested set or tick variables under Adjust for to check a set of your own. Open Paths for explanations. The diagram represents assumptions, not estimates.',
+  'Save in workbook saves the diagram and all other changes to the Excel workbook. File, Save also includes edits to an attached diagram. Select a diagram under Workbook diagrams to switch. The diagram selected at save time reopens with its linked columns. A missing column needs a new link.',
+  'Add to report puts the picture, the minimal adjustment sets, your adjustment test and the variables with their worksheet columns into the report that receives results. Use Save in workbook to keep the diagram itself for later editing.',
+  'Save JSON keeps a separate editable diagram. Export SVG makes a picture. Links store source names and saved headings. Diagrams do not contain observations.',
+  'Drag the left edge of the pane to resize it. Pop out opens it as a separate window and Dock returns it. Close keeps your diagram until StatsDirect closes. Help opens the full Help page.'
 ],[['','Done','primary']]));
 click('new',async()=>{if(await canReplace())replace(blank(),true,'New diagram.');});
 click('start',()=>sample(false));
@@ -705,8 +708,9 @@ function updateLibrary() {
   options('diagrams',records.map((r,i)=>[r.id,(i+1)+'. '+(r.diagram.title||'Untitled')]),chosen?.id||'',placeholder);
   if(!chosen)selector.options[0].disabled=true;
   selector.disabled=writing||$('refresh').disabled||!records.length;
-  $('keep').disabled=$('saveBook').disabled=writing||!book?.canEmbed||!model.nodes.length;
-  $('keep').textContent=chosen?'Update in workbook':'Keep in workbook';
+  // One thing at a time: while a save or a report item is on its way, the action that would cross it waits.
+  $('saveBook').disabled=writing||reporting||!book?.canEmbed||!model.nodes.length;
+  $('report').disabled=writing||reporting||!model.nodes.length;
   const message=book?.warning||(!book?'Open an Excel workbook to keep a diagram.':!book.canEmbed?
     'Use an Excel workbook for diagrams.':boundHere()?'Editing '+book.name:binding?'Linked to another workbook.':'');
   $('bookStatus').textContent=message;$('bookStatus').title=message;
@@ -757,11 +761,11 @@ async function openWorkbook(id) {
   try {
     if(pendingLinks()&&id!==book.id){
       await catalog('',true);
-      notice('The current diagram has unsaved worksheet links. Choose Update in workbook to keep them before switching workbooks.');return;
+      notice('The current diagram has unsaved worksheet links. Choose Save in workbook to keep them before switching workbooks.');return;
     }
     if(fileBusy||writing||switching||$('dialog').open||hasChanges()) {
       await catalog(id,true);
-      notice('Your edits have been kept. Select a diagram under In workbook to switch.');return;
+      notice('Your edits have been kept. Select a diagram under Workbook diagrams to switch.');return;
     }
     const before=editGeneration;
     await catalog(id,true);
@@ -769,16 +773,11 @@ async function openWorkbook(id) {
     loadRecord(library.models.find(r=>r.id===library.active));
   } catch(e) {fail(e);}
 }
-async function keepModel(ask) {
+async function keepModel() {
   if(writing || fileBusy || !book?.canEmbed)throw Error('Choose an available Excel workbook.');
   const target=book, previous=boundHere()?binding.record:null;
   const before=editGeneration;
   const versions=stamp();
-  if(ask && !await confirmAction(previous?'Update this workbook diagram?':'Keep a diagram in '+target.name+'?',
-     [previous?'Replace “'+previous.diagram.title+'” in '+target.name+' with the current diagram.':
-        'Store “'+model.title+'” as a separate diagram. Only confirmed columns in this workbook can be attached.',
-      'Anyone who receives this workbook can read the diagram, source names and saved headings. Save the workbook as .xlsx to keep the change on disk.'],
-     previous?'Update diagram':'Keep diagram'))return false;
   if(before!==editGeneration||stamp()!==versions)throw Error('The workbook or diagram changed. Check it and try again.');
   const retain=[], confirmed=[];
   for(const n of model.nodes) if(n.link) {
@@ -812,12 +811,12 @@ async function keepModel(ask) {
 }
 async function prepareWorkbookSave(id) {
   if(binding?.source!==id)return true;
-  if(fileBusy||writing||switching||$('dialog').open)return false;
+  if(fileBusy||writing||reporting||switching||$('dialog').open)return false;
   if(document.activeElement?.tagName==='INPUT')document.activeElement.blur();
   const dirty=pendingLinks()||JSON.stringify(model)!==JSON.stringify(validate(binding.record.diagram));
   if(!dirty && (!boundHere()||binding.record.id===library?.active))return true;
   if(book?.id!==id) {notice('Select the workbook that owns this diagram before saving.',true);return false;}
-  try {return await keepModel(false);} catch(e){fail(e);return false;}
+  try {return await keepModel();} catch(e){fail(e);return false;}
 }
 async function workbookSaved(id) {
   try {
@@ -825,12 +824,58 @@ async function workbookSaved(id) {
     if(book?.id===id&&binding?.source===id)notice('Workbook saved with its diagrams.');
   } catch(e) {fail(e);}
 }
-click('keep',()=>keepModel(true));
+// Save in workbook, as Windows has it: the diagram goes into the workbook and the workbook is saved, in one step.
 click('saveBook',async()=>{
-  if(!book)return;
+  if(!book||reporting)return;
   const target=book.id;
-  if(!boundHere()&&!await keepModel(true))return;
+  if(!boundHere()) {
+    const from=binding&&books.find(b=>b.id===binding.source)?.name;
+    if(binding&&!await confirmAction('Save a separate copy?',
+      ['This diagram came from '+(from||'another workbook')+'. Save it in '+book.name+' with that workbook’s other changes?'],'Save copy'))return;
+    if(book?.id!==target)throw Error('The workbook or diagram changed. Check it and try again.');
+    if(!await keepModel())return;
+  }
   if(await prepareWorkbookSave(target))await post('saveWorkbook',{id:target});
+});
+// One report item, as Windows 5.4.15 has it: the picture, what the Total effect tab states, and the variables with their
+// worksheet columns. The host checks every part and writes the item itself: nothing from here reaches a report as markup.
+function reportItem() {
+  const current=validate(model), found=analyse(current);
+  const plain=n=>n.label+(current.nodes.some(o=>o!==n&&o.label===n.label)?' ('+(current.nodes.indexOf(n)+1)+')':'');
+  const by=id=>plain(current.nodes.find(n=>n.id===id));
+  const role=n=>n.hidden?'Unmeasured':n.id===current.exposure?'Exposure':n.id===current.outcome?'Outcome':
+    current.adjust.includes(n.id)?'Adjusted':'Measured';
+  const review=n=>{const live=find(n.id);return !!(live?.link&&!reviewed(live));};
+  const pair=!!current.exposure&&!!current.outcome&&current.exposure!==current.outcome;
+  const title=current.title.trim();
+  const item={title:title&&title!==blank().title?title:'Untitled diagram',svg:reportSVG(current),
+    exposure:pair?by(current.exposure):'',outcome:pair?by(current.outcome):'',sets:[],own:null,notes:[],
+    unmeasured:current.nodes.filter(n=>n.hidden).map(plain),
+    variables:current.nodes.map(n=>({name:plain(n),role:role(n),column:n.link?n.link.sheet+'!'+n.link.column+(n.link.row||''):'',
+      heading:n.link?n.link.heading:'',workbook:n.link?n.link.workbook:'',review:review(n)}))};
+  if(found.status==='ready') {
+    item.sets=found.sets.slice(0,12).map(set=>set.map(by));
+    if(!found.sets.length||found.truncated)item.notes.push(found.message);
+    if(found.sets.length>12)item.notes.push('Showing 12 of '+found.sets.length+' sets.');
+    item.notes.push('These conclusions depend on the arrows you draw. They do not estimate the effect.');
+    if(current.adjust.length)item.own={names:current.adjust.map(by),verdict:found.proposedMessage};
+  } else if(found.status==='incomplete')
+    item.notes.push('Adjustment was not checked: the diagram needs two different measured variables as exposure and outcome.');
+  else item.notes.push('Adjustment was not checked. '+found.message);
+  const stale=item.variables.filter(v=>v.review).map(v=>v.name);
+  if(stale.length)item.notes.push('Column links to review: '+stale.join(', ')+'.');
+  return item;
+}
+click('report',async()=>{
+  if(reporting||writing||fileBusy||switching||$('dialog').open||!model.nodes.length)return;
+  if(document.activeElement?.tagName==='INPUT')document.activeElement.blur();
+  let item;
+  try {item=reportItem();}
+  catch {throw Error('Cannot add this diagram to a report. Check variable names and positions.');}
+  reporting=true;updateLibrary();
+  notice('Adding the diagram to a report…');
+  try {notice('Added to '+await post('report',{item})+'.');}
+  finally {reporting=false;updateLibrary();}
 });
 $('diagrams').onchange=run(async()=>{
   const selector=$('diagrams'), id=selector.value, source=book?.id;
@@ -863,16 +908,21 @@ function command(name) {
     document.execCommand(name);return;
   }
   if(document.activeElement?.tagName==='INPUT')document.activeElement.blur();
-  if(name==='save'&&boundHere()) { $('saveBook').click();return; }
+  // As on Windows: Save goes into the workbook when one can take the diagram; Save As keeps a JSON copy.
+  if(name==='save'&&!$('saveBook').disabled) { $('saveBook').click();return; }
+  if(name==='saveCopy') name='save';
   if(['undo','redo','open','save'].includes(name))$(name).click();
 }
 window.onkeydown=e=>{
   if(e.key==='Escape'&&connecting&&!$('dialog').open)$('connect').click();
+  // F1 opens the short guide; the pane's Help button opens the full Help page.
+  if(e.key==='F1') {e.preventDefault();if(!$('dialog').open)$('how').click();}
 };
 
 // Only the bundled page has the native message channel. Expose the same import/export
 // functions to the native integration driver, without granting any filesystem access.
 window.statsDirectDAG=Object.freeze({command,openText,openWorkbook,prepareWorkbookSave,workbookSaved,encode:()=>encodeDiagram(model),
+  keep:()=>keepModel(),stored:()=>!!(boundHere()&&libraryDoc===book.id&&library?.models.some(r=>r.id===binding.record.id)),reportItem,
   svg:()=>exportSVG(model),reviewed:id=>!!(find(id)&&reviewed(find(id)))});
 async function start() {
   const state=await post('ready');

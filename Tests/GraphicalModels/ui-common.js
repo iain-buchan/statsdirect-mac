@@ -26,6 +26,8 @@ async function selectBook(name) {
  await until(()=>!by('refresh').disabled&&!by('read').disabled&&by('book').selectedOptions[0]?.textContent.includes(name)&&by('sheet').selectedOptions[0]?.textContent==='Study','Workbook '+name);
 }
 async function read(to='E',row=1) {
+ // An edit in the worksheet starts a refresh, and Read headings waits for it.
+ await until(()=>!by('refresh').disabled&&!by('read').disabled,'the refresh before a read');
  by('row').value=row;by('from').value='A';by('to').value=to;
  by('row').dispatchEvent(new Event('input'));
  click('read');await confirm('yes');

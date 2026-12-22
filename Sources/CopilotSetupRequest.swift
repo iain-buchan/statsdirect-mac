@@ -4,6 +4,10 @@ import Foundation
 /// about the user, their work or this computer is ever added to it.
 enum CopilotSetupRequest {
     static let subject = "Enable Microsoft Copilot in StatsDirect"
+    static let explanation = "Your organisation needs to set up Microsoft Copilot for StatsDirect. You can send a request to your IT team or copy it into a support ticket."
+    /// Said below the request. Looking at it changes nothing: the provider chosen before stays chosen (Windows 5.4.15).
+    static func stillUses(_ provider: String) -> String { "Your AI provider is still " + provider + ". Choose it above to return to its account and settings." }
+    static let noneChosen = "No AI provider is chosen yet. To use AI in StatsDirect now, choose another provider above."
     static let body = """
         Dear IT Support,
 

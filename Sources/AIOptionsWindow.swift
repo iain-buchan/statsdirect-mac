@@ -39,6 +39,21 @@ import Cocoa
     let requestText = NSTextField(wrappingLabelWithString: CopilotSetupRequest.text)
     /// The same guide beside the explanation of an incomplete or invalid policy, where there is nothing to request.
     let policyGuide = NSButton(title: "IT setup guide", target: nil, action: nil)
+    /// The picker shows Microsoft Copilot where the organisation has not set it up: the window holds the request for IT, and the
+    /// provider chosen before stays in use. Nothing about it is saved, so the window opens on the provider in use (Windows 5.4.15).
+    private(set) var asking = false
+    /// Said below the request: which provider is still chosen.
+    let inUse = NSTextField(wrappingLabelWithString: "")
+    /// What the window says about the action that just failed. It stands out while it is shown: a user took a refused Continue
+    /// with Google for a button that did nothing (22 December 2026, Windows 5.4.14).
+    private(set) var failed: String?
+    /// Windows' colour on a light window. A dark window needs a lighter red to be read, and with Increase contrast the reason
+    /// is in the strongest text colour, as Windows leaves it in the text colour in high contrast.
+    static let failedAction = NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast { return dark ? .white : .black }
+        return dark ? NSColor(srgbRed: 1, green: 105.0 / 255, blue: 97.0 / 255, alpha: 1) : NSColor(srgbRed: 176.0 / 255, green: 0, blue: 32.0 / 255, alpha: 1)
+    }
     /// One opening checks the saved sign-in first, then reads the confirmed account's two rows.
     /// Bringing the window forward (even closing and reopening during a read) shares that work.
     private var checkingOnOpen = false
@@ -122,6 +137,8 @@ import Cocoa
         status.setAccessibilityLabel("Connection")
         detail.identifier = NSUserInterfaceItemIdentifier("ai-options-detail")
         message.identifier = NSUserInterfaceItemIdentifier("ai-options-message")
+        inUse.identifier = NSUserInterfaceItemIdentifier("ai-options-in-use")
+        inUse.isHidden = true
         message.textColor = .secondaryLabelColor
         primary.identifier = NSUserInterfaceItemIdentifier("ai-options-primary")
         secondary.identifier = NSUserInterfaceItemIdentifier("ai-options-secondary")
@@ -191,7 +208,7 @@ import Cocoa
         bottom.distribution = .fill
 
         buildRequestBlock()
-        let stack = NSStackView(views: [headingRow, providerRow, requestBlock, status, detail, modelRow, modelNote, advancedSlot, effortRow,
+        let stack = NSStackView(views: [headingRow, providerRow, requestBlock, inUse, status, detail, modelRow, modelNote, advancedSlot, effortRow,
                                        allowanceRow, actions, message] + notes)
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -236,7 +253,7 @@ import Cocoa
                 view.scrollToVisible(view.bounds.insetBy(dx: 0, dy: -6))
             }
         }
-        for view in [requestBlock, status, detail, modelNote, message] + notes {
+        for view in [requestBlock, inUse, status, detail, modelNote, message] + notes {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         allowanceRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
@@ -244,13 +261,13 @@ import Cocoa
         modelPopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         effortRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
         effortPopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for field in [status, detail, modelNote, allowance, message] + notes { field.setContentCompressionResistancePriority(.required, for: .vertical) }
+        for field in [inUse, status, detail, modelNote, allowance, message] + notes { field.setContentCompressionResistancePriority(.required, for: .vertical) }
     }
 
     private func buildRequestBlock() {
-        let title = NSTextField(labelWithString: AIProvider.copilot.optionTitle)
-        title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-        let text = NSTextField(wrappingLabelWithString: "Your organisation needs to set up Microsoft Copilot for StatsDirect. You can send a request to your IT team or copy it into a support ticket.")
+        // The picker names Microsoft Copilot while the request shows, so the block has no heading of its own.
+        let text = NSTextField(wrappingLabelWithString: CopilotSetupRequest.explanation)
+        text.identifier = NSUserInterfaceItemIdentifier("ai-options-request-explanation")
         for (button, name, help, action) in [
             (emailIT, "email", "Opens an email for you to address, check and send. StatsDirect sends nothing.", #selector(emailRequest)),
             (copyRequest, "copy", "Copies the request, to paste into a support ticket.", #selector(copyRequestText)),
@@ -278,8 +295,8 @@ import Cocoa
         requestBlock.alignment = .leading
         requestBlock.spacing = 6
         requestBlock.setAccessibilityRole(.group)
-        requestBlock.setAccessibilityLabel(title.stringValue)
-        for view in [title, text, requestButtons, requestResult, requestText] { requestBlock.addArrangedSubview(view) }
+        requestBlock.setAccessibilityLabel(AIProvider.copilot.optionTitle)
+        for view in [text, requestButtons, requestResult, requestText] { requestBlock.addArrangedSubview(view) }
         for field in [text, requestResult, requestText] {
             field.widthAnchor.constraint(equalTo: requestBlock.widthAnchor).isActive = true
             field.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -336,18 +353,25 @@ import Cocoa
         let state: AIConnectionState = checking && snapshot.state == .connected ? .restoring : snapshot.state
         let provider = snapshot.provider
         let policy = tutor.policy
+        // The request no longer applies once IT has set Copilot up, fixed a provider or turned online AI off.
+        if asking && !policy.asksForCopilot { asking = false }
         if window.attachedSheet != nil { claudeSetup.closeIfChanged(tutor.claude) }
         if tutor.gemini == nil { geminiSetup.shutdown() }
         list(policy.offered)
-        providerPopup.selectItem(at: policy.needsChoice ? -1 : providerPopup.itemArray.firstIndex { $0.representedObject as? String == provider.id } ?? -1)
+        let chosen: String? = asking ? AIProvider.copilot.id : policy.needsChoice ? nil : provider.id
+        let place: Int? = chosen.flatMap { id in providerPopup.itemArray.firstIndex { $0.representedObject as? String == id } }
+        providerPopup.selectItem(at: place ?? -1)
         providerPopup.isEnabled = !policy.locked && !policy.blocked && !viewer.openingTutorConnection
         providerPopup.setAccessibilityHelp(policy.explanation.isEmpty ? providerPopup.toolTip : policy.explanation)
         for (paragraph, text) in zip(paragraphs, Self.notes(provider)) { paragraph.stringValue = text }
-        requestBlock.isHidden = !policy.canRequestCopilot
+        requestBlock.isHidden = !asking
         if requestBlock.isHidden { requestResult.stringValue = ""; requestText.isHidden = true }
         requestResult.isHidden = requestResult.stringValue.isEmpty
         policyGuide.isHidden = !policy.invalidConfiguration
         arrangeRequestButtons()
+        if asking { showRequestAlone(policy, provider); return }
+        inUse.isHidden = true
+        status.isHidden = false
         detail.stringValue = ""
         primary.isHidden = false; secondary.isHidden = true
         primary.isEnabled = true; secondary.isEnabled = true
@@ -477,15 +501,63 @@ import Cocoa
             button.setAccessibilityHelp(button.toolTip)
             button.isEnabled = button.isEnabled && !(viewer.openingTutorConnection && snapshot.state != .signingIn)
         }
-        if let content = window.contentView, window.isVisible {
-            content.layoutSubtreeIfNeeded()
-            let screen = window.screen?.visibleFrame
-            let height = min(content.fittingSize.height, screen.map { $0.height - (window.frame.height - content.frame.height) } ?? .infinity)
-            if height > content.frame.height {
-                window.setContentSize(NSSize(width: content.frame.width, height: height))
-                if let screen, window.frame.minY < screen.minY { window.setFrameOrigin(NSPoint(x: window.frame.minX, y: screen.minY)) }
-            }
+        markFailedAction()
+        fitWindow()
+    }
+
+    /// The window grows to hold what it shows, as far as the screen allows. It never shrinks: its size is the user's.
+    private func fitWindow() {
+        guard let content = window.contentView, window.isVisible else { return }
+        content.layoutSubtreeIfNeeded()
+        let screen = window.screen?.visibleFrame
+        let height = min(content.fittingSize.height, screen.map { $0.height - (window.frame.height - content.frame.height) } ?? .infinity)
+        if height > content.frame.height {
+            window.setContentSize(NSSize(width: content.frame.width, height: height))
+            if let screen, window.frame.minY < screen.minY { window.setFrameOrigin(NSPoint(x: window.frame.minX, y: screen.minY)) }
         }
+    }
+
+    /// While the picker shows Microsoft Copilot where the organisation has not set it up, the window holds the request for IT
+    /// and Done. Every other row and button belongs to the provider that is still in use, and waits out of sight (Windows 5.4.15).
+    private func showRequestAlone(_ policy: AIProviderPolicy, _ provider: AIProvider) {
+        let rest: [NSView] = [status, detail, modelRow, modelNote, advancedSlot, effortRow, allowanceRow, primary, secondary, policyGuide, message] + paragraphs
+        let focus = window.firstResponder as? NSView
+        let leaves: Bool = focus.map { view in rest.contains { view.isDescendant(of: $0) } } ?? false
+        for view in rest { view.isHidden = true }
+        // The next look at the provider in use starts its progress indicator afresh.
+        showProgress("")
+        inUse.stringValue = policy.needsChoice ? CopilotSetupRequest.noneChosen : CopilotSetupRequest.stillUses(provider.name)
+        inUse.isHidden = false
+        // The way back to the provider in use is always open.
+        providerPopup.isEnabled = true
+        providerPopup.setAccessibilityHelp(CopilotSetupRequest.explanation)
+        done.title = "Done"
+        if leaves { window.makeFirstResponder(done) }
+        fitWindow()
+    }
+
+    /// The reason for the failure of an action that a button of this window started, on the message line.
+    private func fail(_ reason: String) {
+        message.stringValue = reason
+        failed = reason.isEmpty ? nil : reason
+    }
+
+    /// A new action starts: what the last one said is gone.
+    private func clearMessage() {
+        message.stringValue = ""
+        failed = nil
+    }
+
+    /// The reason for the action that just failed stands out, on the message line or among the connection's own lines.
+    private func markFailedAction() {
+        let strong = Self.failedAction
+        message.textColor = failed != nil && message.stringValue == failed ? strong : .secondaryLabelColor
+        let text = detail.stringValue
+        guard let failed, let found = text.range(of: failed) else { return }
+        let font = detail.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let shown = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        shown.addAttribute(.foregroundColor, value: strong, range: NSRange(found, in: text))
+        detail.attributedStringValue = shown
     }
 
     /// Google Gemini as Windows' AI Options has it: one button, Continue with Google… or Disconnect, Cancel Sign-in while Google's
@@ -591,8 +663,8 @@ import Cocoa
         guard modelPopup.isEnabled, tutor.gemini == nil else { return }
         if let client = tutor.claude {
             guard let id = modelPopup.selectedItem?.representedObject as? String else { return }
-            do { try client.choose(id); message.stringValue = "" }
-            catch { message.stringValue = error.localizedDescription }
+            do { try client.choose(id); clearMessage() }
+            catch { fail(error.localizedDescription) }
             refresh()
             return
         }
@@ -639,8 +711,8 @@ import Cocoa
         guard effortPopup.isEnabled else { return }
         let level = effortPopup.selectedItem?.representedObject as? String
         if let client = tutor.claude {
-            do { try client.chooseEffort(level); message.stringValue = "" }
-            catch { message.stringValue = error.localizedDescription }
+            do { try client.chooseEffort(level); clearMessage() }
+            catch { fail(error.localizedDescription) }
             refresh()
             return
         }
@@ -651,12 +723,20 @@ import Cocoa
 
     @objc private func providerChanged() {
         guard let id = providerPopup.selectedItem?.representedObject as? String, let provider = AIProvider.named(id) else { return }
+        // Microsoft Copilot where nobody has set it up: the request for IT shows, and the provider in use stays as it is.
+        let ask = provider == .copilot && tutor.policy.asksForCopilot
+        if ask || asking {
+            asking = ask
+            requestResult.stringValue = ""; requestText.isHidden = true
+            refresh()
+            if ask { return }
+        }
         guard !tutor.policy.locked, !tutor.policy.blocked, !viewer.openingTutorConnection, provider != tutor.provider || tutor.policy.needsChoice else {
             refresh()
             return
         }
         reads = nil
-        message.stringValue = ""
+        clearMessage()
         expanded = false
         tutor.select(provider)
         // Selecting a provider may restore a saved connection. Installation
@@ -666,15 +746,15 @@ import Cocoa
     }
 
     @objc private func primaryAction() {
-        message.stringValue = ""
+        clearMessage()
         if tutor.provider == .claude, let client = tutor.claude {
-            if tutor.snapshot().state == .offline { connect(.check) }
+            if tutor.snapshot().state == .offline { connect(.check, pressed: true) }
             else { claudeSetup.present(for:client) }
             return
         }
         if tutor.provider == .gemini {
             switch tutor.snapshot().state {
-            case .signedOut: connect(.signInAgain)
+            case .signedOut: connect(.signInAgain, pressed: true)
             case .connected:
                 tutor.signOutChosen()
                 Task { @MainActor in
@@ -687,10 +767,10 @@ import Cocoa
             return
         }
         switch tutor.snapshot().state {
-        case .signedOut: connect(tutor.connectionError == nil ? .signIn : .signInAgain)
-        case .setup, .offline: connect(.check)
+        case .signedOut: connect(tutor.connectionError == nil ? .signIn : .signInAgain, pressed: true)
+        case .setup, .offline: connect(.check, pressed: true)
         case .signingIn:
-            if let url = tutor.loginURL, !openBrowser(url) { message.stringValue = "The browser could not open. Choose Open Browser again." }
+            if let url = tutor.loginURL, !openBrowser(url) { fail("The browser could not open. Choose Open Browser again.") }
         case .connected: confirmSwitch()
         case .restoring, .disabled: break
         }
@@ -698,26 +778,28 @@ import Cocoa
     }
 
     @objc private func secondaryAction() {
-        message.stringValue = ""
+        clearMessage()
         if tutor.provider == .claude, let client = tutor.claude {
             do { try client.remove(); message.stringValue = "Claude API key removed from this computer." }
-            catch { message.stringValue = error.localizedDescription }
+            catch { fail(error.localizedDescription) }
             refresh()
             return
         }
         let state = tutor.snapshot().state
         if tutor.provider == .gemini, state == .signedOut, tutor.connectionError == GeminiText.missing {
             // Google's page with the steps for the Antigravity CLI, in the user's browser, for whoever installs it themselves.
-            if let page = URL(string: GeminiText.getStarted), !openBrowser(page) { message.stringValue = GeminiText.pageNotOpened }
+            if let page = URL(string: GeminiText.getStarted), !openBrowser(page) { fail(GeminiText.pageNotOpened) }
+            // The message line shows, or goes, with what was just said.
+            refresh()
             return
         }
         switch state {
         case .signingIn: Task { @MainActor in await tutor.cancelSignIn(); refresh() }
-        case .offline: connect(.signInAgain)
+        case .offline: connect(.signInAgain, pressed: true)
         case .connected:
             tutor.signOutChosen()
             Task { @MainActor in
-                do { try await tutor.signOut() } catch { message.stringValue = error.localizedDescription }
+                do { try await tutor.signOut() } catch { fail(error.localizedDescription) }
                 refresh()
             }
         default: break
@@ -728,19 +810,19 @@ import Cocoa
 
     // Reading the policy again before each action also brings a window that is out of date up to date.
     @objc private func emailRequest() {
-        guard tutor.policy.canRequestCopilot else { refresh(); return }
+        guard asking, tutor.policy.asksForCopilot else { refresh(); return }
         showRequestResult(openEmail(CopilotSetupRequest.draft) ? "" : "Couldn’t open your email app. Use Copy request to paste this into a support ticket.")
     }
 
     @objc private func copyRequestText() {
-        guard tutor.policy.canRequestCopilot else { refresh(); return }
+        guard asking, tutor.policy.asksForCopilot else { refresh(); return }
         let copied = copyText(CopilotSetupRequest.text)
         showRequestResult(copied ? "Request copied" : "Couldn’t copy the request. Select the text below for your support ticket.", withText: !copied)
     }
 
     @objc private func openSetupGuide() {
         let policy = tutor.policy
-        guard policy.canRequestCopilot || policy.invalidConfiguration else { refresh(); return }
+        guard asking && policy.asksForCopilot || policy.invalidConfiguration else { refresh(); return }
         viewer.openHelp(viewer.root.appendingPathComponent(CopilotSetupRequest.guide), title: CopilotSetupRequest.guideTitle)
     }
 
@@ -753,13 +835,16 @@ import Cocoa
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
-    private func checkAccount() async -> Bool {
+    private func checkAccount(pressed: Bool = false) async -> Bool {
         do { try await tutor.refreshAccount(); return true }
         catch {
             // The offline state already explains Retry. Avoid a second instruction to open this same window.
             // Keep local component repair instructions and specific service failures.
             if let failure = error as? ChatGPTTutor.Failure, failure.kind == nil { message.stringValue = "" }
-            else if window.isVisible || viewer.openingTutorConnection { message.stringValue = error.localizedDescription }
+            else if window.isVisible || viewer.openingTutorConnection {
+                // What a check on opening finds is said plainly. What stops an action of this window's buttons stands out.
+                if pressed { fail(error.localizedDescription) } else { message.stringValue = error.localizedDescription }
+            }
             return false
         }
     }
@@ -773,7 +858,7 @@ import Cocoa
         case signInAgain
     }
     /// One attempt serves every pane and AI Options. Nothing is sent when it finishes.
-    func connect(_ attempt: Attempt, showUnlessConnected: Bool = false) {
+    func connect(_ attempt: Attempt, showUnlessConnected: Bool = false, pressed: Bool = false) {
         guard !TutorPolicy.disabled, !viewer.openingTutorConnection else { return }
         guard !tutor.policy.needsChoice else { show(); return }
         let selected = tutor.policy
@@ -781,7 +866,15 @@ import Cocoa
         refresh()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { viewer.openingTutorConnection = false; refresh(); viewer.connectionChanged() }
+            // A set-up that the user stopped is their own choice, not a failure.
+            var stopped = false
+            defer {
+                // A connection's own reason (Google Gemini, Microsoft Copilot, Claude) shows with its state: after a button of
+                // this window, it is the reason for the action that just failed.
+                let reason: String? = tutor.connectionError ?? tutor.claude?.failure?.localizedDescription
+                if pressed, !stopped, failed == nil, selected == tutor.policy, tutor.snapshot().state != .connected, let reason { failed = reason }
+                viewer.openingTutorConnection = false; refresh(); viewer.connectionChanged()
+            }
             guard selected == tutor.policy else { return }
             if let runtime = tutor.runtime {
                 guard await runtime.ensureAvailable() else {
@@ -800,6 +893,7 @@ import Cocoa
                     return !TutorPolicy.disabled && self.tutor.gemini === client
                 }
                 guard ready else {
+                    stopped = true
                     if tutor.gemini === client { client.setupStopped() }
                     if showUnlessConnected { show() }
                     return
@@ -807,7 +901,7 @@ import Cocoa
             }
             guard selected == tutor.policy, !TutorPolicy.disabled else { return }
             if attempt != .signInAgain {
-                guard await checkAccount() else {
+                guard await checkAccount(pressed: pressed) else {
                     if showUnlessConnected { show() }
                     return
                 }
@@ -827,7 +921,9 @@ import Cocoa
             } catch is CancellationError {
                 return
             } catch {
-                if selected == tutor.policy { message.stringValue = error.localizedDescription }
+                if selected == tutor.policy {
+                    if pressed { fail(error.localizedDescription) } else { message.stringValue = error.localizedDescription }
+                }
             }
         }
     }
@@ -843,7 +939,7 @@ import Cocoa
             if self.tutor.provider == provider, self.tutor.recipient == original { self.tutor.signOutChosen() }
             Task { @MainActor in
                 guard self.tutor.provider == provider, self.tutor.recipient == original else { return }
-                do { try await self.tutor.signOut() } catch { self.message.stringValue = error.localizedDescription; self.refresh(); return }
+                do { try await self.tutor.signOut() } catch { self.fail(error.localizedDescription); self.refresh(); return }
                 self.connect(.signIn)
             }
         }
@@ -854,6 +950,9 @@ import Cocoa
         expanded = false
         showProgress("")
         message.stringValue = ""; chatGPT.modelNotice = nil
+        failed = nil
+        // Nothing about the request is kept: the window opens on the provider in use.
+        asking = false
         requestResult.stringValue = ""; requestText.isHidden = true
     }
 }

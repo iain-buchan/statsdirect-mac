@@ -202,7 +202,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     let workspaceSplit = NSSplitView()
     let documentSplit = NSSplitView()
     lazy var helpPane = HelpPane(root: root.appendingPathComponent("Help"))
-    var graphicalModels: GraphicalModelsWindow?
+    var graphicalModels: GraphicalModelsPane?
     let calculatorPane = CalculatorPane()
     let aiSharing=AISharingConsent()
     lazy var scriptAI = ScriptAIPane(viewer: self)
@@ -288,6 +288,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         documentSplit.addArrangedSubview(tabs)
         workspaceSplit.addArrangedSubview(documentSplit)
         helpPane.attach(to: workspaceSplit, owner: window)
+        helpPane.keepsClear = { [weak self] in self?.graphicalModels?.docked == true }
+        helpPane.narrowestSide = { [weak self] in self?.graphicalModels?.docked == true ? GraphicalModelsPane.narrowest : 340 }
         helpPane.willShow = { [weak self] in
             self?.scriptAI.hide()
             self?.worksheetAI?.hide()
@@ -482,7 +484,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if let editor = activeGraphEditor {
             if menuItem.action == #selector(saveDocument) { menuItem.title = "Save Diagram…"; return editor.ready }
-            if menuItem.action == #selector(saveDocumentAs) { menuItem.title = "Save Diagram As…"; return editor.ready }
+            if menuItem.action == #selector(saveDocumentAs) { menuItem.title = "Save Diagram as JSON…"; return editor.ready }
             if menuItem.action == #selector(editCommand(_:)) { return editor.ready }
             if menuItem.action == #selector(printPage) { return false }
         }
@@ -943,7 +945,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
     /// Save As always asks where: for a report with the format choice (HTML, or a Word or PDF copy), for anything else as Save does.
     @objc func saveDocumentAs() {
-        if let editor = activeGraphEditor { editor.command("save"); return }
+        if let editor = activeGraphEditor { editor.command("saveCopy"); return }
         if let svg = NSApp.keyWindow?.windowController as? RConsoleSVGWindow { svg.saveSVG(); return }
         if let pdf = NSApp.keyWindow?.windowController as? RConsolePDFWindow { pdf.savePDF(); return }
         if let doc = active, doc.kind == "report" { saveReportAs(doc); return }
@@ -1046,7 +1048,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if allowed {
             // Discard has already been confirmed. Do not leave an editable
             // window behind once the document host has shut down.
-            graphicalModels?.window?.close()
+            graphicalModels?.shutdown()
             stopUpdateHost()
             helpPane.shutdown(); calculatorPane.shutdown(); scriptAI.shutdown()
         }

@@ -3,7 +3,7 @@ import WebKit
 import CryptoKit
 
 extension GraphicalChecks {
-    static func editorChecks(_ v: Viewer, _ editor: GraphicalModelsWindow, _ doc: Document) async throws {
+    static func editorChecks(_ v: Viewer, _ editor: GraphicalModelsPane, _ doc: Document) async throws {
         let web = editor.web
         let fixtures = Bundle.main.resourceURL!.appendingPathComponent("GraphicalFixtures")
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory:true)
@@ -60,13 +60,14 @@ extension GraphicalChecks {
         try await test("pending")
         try await test("editing")
         try await test("invalid")
-        if let window=editor.window {
-            let frame=window.frame
-            window.setFrame(NSRect(origin:frame.origin,size:window.minSize),display:true)
-            try await test("narrow")
-            try await capture("narrow")
-            window.setFrame(frame,display:true)
-        }
+        // The narrowest the divider leaves the docked pane, where the diagram is stacked above the two side panels.
+        let split=v.workspaceSplit, kept=editor.view.frame.width, least=GraphicalModelsPane.narrowest
+        split.setPosition(split.bounds.width-least-split.dividerThickness,ofDividerAt:0)
+        try await wait("narrowest pane") {abs(editor.view.frame.width-least)<1.5}
+        try await test("narrow")
+        try await capture("narrow")
+        split.setPosition(split.bounds.width-kept-split.dividerThickness,ofDividerAt:0)
+        try await wait("pane as before") {abs(editor.view.frame.width-kept)<1.5}
         v.remove(doc)
         let studyURL = temp.appendingPathComponent("Coaching study.xlsx")
         try FileManager.default.copyItem(at:fixtures.appendingPathComponent("Coaching study.xlsx"),to:studyURL)
@@ -112,7 +113,8 @@ extension GraphicalChecks {
         try await test("changed")
         try await test("sample")
         try await capture("linked")
-        try await wait("edited mark on model") {editor.window?.isDocumentEdited==true}
-        try check(editor.window?.isDocumentEdited==true && v.graphicalModels===editor, "A changed graph is visibly marked as unsaved")
+        try await wait("edited mark on model") {editor.changed}
+        let marked=editor.heading.stringValue==GraphicalModelsPane.caption+" *"
+        try check(marked && v.graphicalModels===editor, "A changed graph is visibly marked as unsaved")
     }
 }

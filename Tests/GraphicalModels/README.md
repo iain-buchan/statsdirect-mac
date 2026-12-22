@@ -40,7 +40,7 @@ The native suite exercises automatic reopen without reading headings, the active
 
 The switching checks include a real busy-workbook refusal, a delayed update reply, simulated loss of the workbook during confirmation and direct AppKit key events sent only to the test window. With the stored diagram selector focused, typing 2 selects the second diagram. Escape cancels a pending switch.
 
-To try this manually, open a copy of `Workbooks/trial.xlsx` from StatsDirect. The active diagram should be **Coaching and exam scores**. Select **Coaching – progrès** under **In workbook**. It opens immediately. Both diagrams should have five links. The second also has an unmeasured variable named Motivation.
+To try this manually, open a copy of `Workbooks/trial.xlsx` from StatsDirect. The active diagram should be **Coaching and exam scores**. Select **Coaching – progrès** under **Workbook diagrams**. It opens immediately. Both diagrams should have five links. The second also has an unmeasured variable named Motivation.
 
 Move Practice, then select the first diagram. **Cancel** or Escape keeps the edit and its Undo history. **Discard** leaves the stored diagram unchanged. **Update in workbook** keeps the edit in the diagram you are leaving, then opens the one you chose. Switching between unedited diagrams needs no confirmation, even before the workbook has been saved to disk. Choose **Save workbook…** and reopen the copy to check both the saved position and the active diagram. Use **Keep in workbook** to attach a new diagram in memory and then save the workbook to disk. CSV and R exports contain only the data.
 

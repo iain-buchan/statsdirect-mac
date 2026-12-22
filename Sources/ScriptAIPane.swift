@@ -216,6 +216,7 @@ import WebKit
         refreshWorkbooks();offerResultWorkbook(doc,resultID:reportResultID);setContextExpanded(!viewer.aiSharing.accepted);render();updateConnection();linkKeyViews()
         if !visible {
             if viewer.helpPane.visible && viewer.helpPane.view.superview === viewer.workspaceSplit { viewer.helpPane.hide() }
+            viewer.graphicalModels?.giveWay()
             visible=true;view.autoresizingMask=[.width,.height];view.translatesAutoresizingMaskIntoConstraints=true
             viewer.workspaceSplit.addArrangedSubview(view);viewer.workspaceSplit.adjustSubviews()
             viewer.workspaceSplit.setPosition(max(320,viewer.workspaceSplit.bounds.width-min(dockWidth,viewer.workspaceSplit.bounds.width-320)-viewer.workspaceSplit.dividerThickness),ofDividerAt:0)

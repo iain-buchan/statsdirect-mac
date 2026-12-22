@@ -132,6 +132,7 @@ struct GraphicalChecks {
         try check(try await js(web, """
             return (await window.webkit.messageHandlers.graphicalModels.postMessage({action:'catalog'})).length === 0;
             """) as? Bool == true, "A blank editor opens without a workbook")
+        try await paneChecks(v, editor)
         guard let testGraph = Bundle.main.url(forResource:"windows-return", withExtension:"json", subdirectory:"GraphicalFixtures") else { throw failure("Missing return file") }
         let model = try editor.read(testGraph)
         let detached = try await web.callAsyncJavaScript("""

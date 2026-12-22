@@ -126,6 +126,16 @@ export function diagram(model, {selected='', pending='', reviewed=()=>true, pict
   return root;
 }
 
+// The picture for a report: the drawing alone, sized, with its corner at 0 0, as a report's pictures are.
+export function reportSVG(model) {
+  const b=bounds(model.nodes), w=Math.ceil(b.width), h=Math.ceil(b.height);
+  const root=svg('svg',{width:w,height:h,viewBox:'0 0 '+w+' '+h});
+  const content=svg('g',{transform:'translate('+(-b.left)+' '+(-b.top)+')'});
+  content.append(diagram(model,{picture:true}));
+  root.append(svg('title',{},model.title),svg('rect',{x:0,y:0,width:w,height:h,fill:'#fff'}),content);
+  return new XMLSerializer().serializeToString(root);
+}
+
 export function exportSVG(model) {
   const b=bounds(model.nodes);
   const root=svg('svg',{width:b.width,height:b.height,viewBox:[b.left,b.top,b.width,b.height].join(' ')});

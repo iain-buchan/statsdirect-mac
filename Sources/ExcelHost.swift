@@ -191,7 +191,11 @@ extension Viewer {
                 self.didOpenDocument(doc)
                 if let warning = doc.graphicalModelsWarning { self.gridStatus(doc, warning) }
                 if doc.hasGraphicalModels && self.active === doc {
-                    if self.graphicalModels == nil { self.showGraphicalModels() }
+                    // A workbook that holds a diagram opens with the pane; the keyboard stays with the worksheet.
+                    if self.graphicalModels == nil {
+                        self.graphicalModels = GraphicalModelsPane(viewer: self)
+                        self.graphicalModels?.show(focus: false)
+                    }
                     else { self.graphicalModels?.openWorkbook(doc) }
                 } else { self.graphicalModels?.workbooksChanged() }
             }

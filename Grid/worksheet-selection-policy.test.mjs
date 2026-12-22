@@ -30,7 +30,15 @@ test('mixed axes are explicit and analysis does not materialise a million row in
   assert.deepEqual(analysisWorksheetSelection({...empty, rows}, revision), {
     columns: [], range: undefined, rowCount: 1048576, revision,
   });
-  assert.deepEqual(singleWorksheetSelection(multi), {multipleAreas: true});
+  assert.deepEqual(singleWorksheetSelection(multi), {multipleAreas: true, areas: [one, two, {wholeColumns: true, x: 3, width: 1}, {wholeRows: true, count: 1048576}]});
+});
+
+test('a compound selection lists its areas for the AI read: rectangles in the order selected, then whole columns in runs, then whole rows', () => {
+  assert.deepEqual(singleWorksheetSelection(cellSelection(one, [two, overlap])).areas, [two, overlap, one]);
+  const rows = {length: 3, toArray: () => assert.fail('must not materialise row indexes'), first: () => 4, last: () => 6};
+  assert.deepEqual(singleWorksheetSelection({...cellSelection(two), columns: compact(0, 1, 5), rows}).areas,
+    [two, {wholeColumns: true, x: 0, width: 2}, {wholeColumns: true, x: 5, width: 1}, {wholeRows: true, count: 3, y: 4, height: 3}]);
+  assert.deepEqual(singleWorksheetSelection({...cellSelection(two), rows: {...rows, last: () => 9}}).areas, [two, {wholeRows: true, count: 3}]);
 });
 
 test('single-area operations still accept legacy selections and refuse all compound shapes', () => {
@@ -44,7 +52,8 @@ test('single-area operations still accept legacy selections and refuse all compo
   ]) {
     assert.equal(hasMultipleWorksheetAreas(selected), true);
     assert.throws(() => requireOneWorksheetArea(selected, 'copy'), /Select one worksheet area to copy/);
-    assert.deepEqual(singleWorksheetSelection(selected), {multipleAreas: true});
+    assert.equal(singleWorksheetSelection(selected).multipleAreas, true);
+    assert.equal(singleWorksheetSelection(selected).columns, undefined);
   }
 });
 

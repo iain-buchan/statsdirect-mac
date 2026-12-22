@@ -28,7 +28,15 @@ enum GeminiText {
     static let couldNotConnect = "Antigravity could not connect. Check the installation and your Google account."
     static let cancelled = "Google sign-in was cancelled or timed out."
     static let notCompleted = "Google sign-in was not completed."
-    static let inherits = "The temporary folder inherits project instructions. Choose an isolated temporary folder."
+    /// What stops the connection when Google's program would read instructions from above its working folder: the user is told
+    /// which file or repository, and what to do (Windows 5.4.14; TMPDIR is what Windows calls TEMP).
+    static func inherits(_ found: String) -> String {
+        let place = (found as NSString).deletingLastPathComponent
+        if (found as NSString).lastPathComponent == ".git" {
+            return "Google Gemini was not started, because this Mac’s temporary folder is inside the Git repository \(place), and Google’s program would read that project’s instructions. Set the temporary folder (TMPDIR) outside it, then choose Continue with Google again."
+        }
+        return "Google Gemini was not started, because Google’s program would read \(found) as instructions for StatsDirect’s conversations. Move or rename that file, or set the temporary folder (TMPDIR) outside \(place), then choose Continue with Google again."
+    }
     static let workspaceChanged = "Antigravity’s isolated workspace or permissions changed. Reconnect before sending."
     static let signInFirst = "Sign in to Google first."
     static let didNotStop = "Antigravity did not stop. Reconnect before sending another question."
@@ -409,6 +417,24 @@ enum GeminiFolderNames { static let prefix = "StatsDirect-Gemini-", owner = "own
     var settingsFile: URL { profile.appendingPathComponent(".gemini/antigravity-cli/settings.json") }
     private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
+    /// The first file or repository above `folder` that Google's program would read as instructions: AGENTS.md, GEMINI.md or a
+    /// Git repository. The folders .gemini, .agents and .agent are no obstacle: Google's Antigravity app and other tools keep
+    /// them in the user's home folder, above every temporary folder, and until Windows 5.4.13 they refused every such user
+    /// (a user's report of 22 December 2026; Windows 5.4.14).
+    static func inheritedInstructions(_ folder: String) -> String? {
+        let fm = FileManager.default
+        var parent = (folder as NSString).deletingLastPathComponent
+        while true {
+            for name in ["AGENTS.md","GEMINI.md",".git"] {
+                let path = (parent as NSString).appendingPathComponent(name)
+                if fm.fileExists(atPath:path) { return path }
+            }
+            let next = (parent as NSString).deletingLastPathComponent
+            if next == parent || next.isEmpty { return nil }
+            parent = next
+        }
+    }
+
     init(_ configuration: GeminiConfiguration) throws {
         guard configuration.installed else { throw GeminiFailure.plain(GeminiText.missing) }
         self.configuration = configuration
@@ -426,16 +452,7 @@ enum GeminiFolderNames { static let prefix = "StatsDirect-Gemini-", owner = "own
             guard owner >= 0 else { throw GeminiFailure.stream }
             try fm.createDirectory(at:workspace,withIntermediateDirectories:false,attributes:mine)
             // Never run in a document directory or under a development project.
-            var parent = (folder.path as NSString).deletingLastPathComponent
-            while true {
-                for name in ["AGENTS.md","GEMINI.md",".agents",".gemini",".agent",".git"]
-                where fm.fileExists(atPath:(parent as NSString).appendingPathComponent(name)) {
-                    throw GeminiFailure.plain(GeminiText.inherits)
-                }
-                let next = (parent as NSString).deletingLastPathComponent
-                if next == parent || next.isEmpty { break }
-                parent = next
-            }
+            if let found = Self.inheritedInstructions(folder.path) { throw GeminiFailure.plain(GeminiText.inherits(found)) }
             let temporary = folder.appendingPathComponent("tmp")
             try fm.createDirectory(at:settingsFile.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:mine)
             try fm.createDirectory(at:temporary,withIntermediateDirectories:false,attributes:mine)

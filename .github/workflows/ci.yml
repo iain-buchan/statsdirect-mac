@@ -1,9 +1,16 @@
 name: Build and test
 
-# Every push to main and every pull request builds the application on an Apple Silicon runner
+# Every push to main and every pull request builds the application on Apple Silicon runners
 # and runs the suites the handovers describe: the engine and R comparison tests, the JavaScript
 # tests, the Excel and data-file tests, the report export and the WebKit integration driver.
 # The committed grid, report and learning bundles are checked against their sources.
+#
+# The suites run as four groups side by side, each on its own runner with its own build of the
+# application, so a run takes as long as its longest group (about 35 minutes) and not as long as
+# all of them together (116 minutes as one job on cee81688, which a slower runner could not
+# finish inside the limit). A failure in one group does not stop the others, so one run shows
+# every failure. The check that main requires, `mac`, passes only when every group has passed.
+# A step belongs to the group named in its `if`; steps without one prepare every group.
 
 on:
   push:
@@ -19,11 +26,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  mac:
+  tests:
+    name: tests (${{ matrix.group }})
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [ai, engine, forms, r]
     runs-on: macos-15
-    # The whole job took 116 minutes on cee81688 (run 50949772132). On a slower runner it was cancelled at the old
-    # limit of 120 with every completed step passing (run 50982336255), so the limit leaves room for a slow runner.
-    timeout-minutes: 180
+    # A group takes 31 to 37 minutes with its build, by the step times of run 50949772132; the WebKit driver may
+    # run twice. The limit leaves more than twice that for a slow runner.
+    timeout-minutes: 90
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
       DOTNET_NOLOGO: 1
@@ -60,6 +72,7 @@ jobs:
       - name: Install document test dependencies
         run: python3 -m pip install openpyxl xlrd nbformat==5.11.1
       - name: Published help and tutor imports
+        if: matrix.group == 'engine'
         run: |
           python3 Tests/test_desktop_help_import.py
           python3 Tests/test_authored_tutor_import.py
@@ -71,41 +84,55 @@ jobs:
           .build/learning-library-test Content/Learn/lessons.json Content/analysis-menu.json
           python3 Tests/test_app_bundle_check.py
       - name: Build the application
-        run: DOTNET="$(command -v dotnet)" ./build.sh
+        run: |
+          mkdir -p .build/swift-cache
+          DOTNET="$(command -v dotnet)" ./build.sh
+      - name: R chart device for the tests
+        # The tests' own R library gets its SVG device here. As one job, the first R step installed it and the report,
+        # chart and R pane suites after it found it there; now every group has it before its own steps.
+        run: R_SCRIPT="$(command -v Rscript)" bash Scripts/prepare-r-console-svg.sh
       - name: Committed bundles match their sources
+        if: matrix.group == 'engine'
         run: |
           node Grid/build.mjs && node Report/build.mjs && node Learn/build.mjs
           git diff --exit-code --stat -- Content/Grid Content/Report Content/Learn Content/AI
           python3 Tests/test_packaged_content.py "$PWD/StatsDirect.app"
       - name: AppKit R quit lifecycle
+        if: matrix.group == 'r'
         run: bash Scripts/test-r-console-termination.sh "$PWD/StatsDirect.app/Contents/MacOS/RConsoleWorker"
       - name: Update discovery and installation
+        if: matrix.group == 'engine'
         run: |
           swiftc -g -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache Sources/UpdateService.swift Sources/UpdateDownload.swift Tests/update-service-test.swift -o .build/update-service-test
           .build/update-service-test --app "$PWD/StatsDirect.app"
           swiftc -g -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache Sources/UpdateService.swift Sources/UpdateDownload.swift Sources/UpdateInstaller.swift Tests/update-installer-test.swift -o .build/update-installer-test
           .build/update-installer-test
           bash Scripts/test-update-host.sh
-      # The provider suite, with the streamed answers, and the conversation and recovery suites come before the long
-      # suites: they hold the checks that change most often, and a failure there is then known about 20 minutes into
-      # the run and not 90. They need only the built application, Swift, Python and R.
       - name: Use my AI, the model choice and the allowance
+        if: matrix.group == 'ai'
         run: Scripts/test-use-my-ai.sh "$PWD/StatsDirect.app"
       - name: Conversation R replay and Learning recovery
+        if: matrix.group == 'engine'
         run: |
           RSCRIPT="$(command -v Rscript)" bash Scripts/test-conversation-r.sh
           bash Scripts/test-learning-recovery.sh
       - name: Engine and R comparison tests
+        if: matrix.group == 'engine'
         run: ./test.sh
       - name: Worksheet column selection gestures
+        if: matrix.group == 'forms'
         run: Scripts/test-grid-selection.sh
       - name: Mac parity workflows
+        if: matrix.group == 'forms'
         run: bash Scripts/test-mac-parity.sh
       - name: Paired t-test workflow
+        if: matrix.group == 'forms'
         run: Scripts/test-paired-workflow.sh
       - name: Analysis follow-on workflows
+        if: matrix.group == 'forms'
         run: bash Scripts/test-follow-on-workflow.sh
       - name: Excel and data file tests
+        if: matrix.group == 'engine'
         run: |
           clang++ -std=c++17 -arch arm64 Tests/workbook-driver.cpp -o .build/workbook-driver
           swiftc Sources/RInstallation.swift Sources/RConsoleSession.swift Sources/RSessionFolders.swift Sources/RDataFileIO.swift Sources/CSVFileIO.swift Sources/FileReplacement.swift Sources/Snapshot.swift Tests/data-file-driver.swift -o .build/data-file-driver
@@ -117,38 +144,49 @@ jobs:
           python3 Tests/test_excel_compatibility.py .build/workbook-driver "$(command -v node)"
           python3 Tests/test_data_files.py .build/data-file-driver "$(command -v node)"
       - name: Worksheet R import rules and examples
+        if: matrix.group == 'engine'
         # The shared rules' values in R, then every shared and Mac example from an Excel file through the loader, the grid,
         # the prompt and the script to R. The workbook driver is the one the step above built.
         run: |
           node Tests/worksheet-r-rules.mjs "$(command -v Rscript)"
           python3 Tests/test_worksheet_r_examples.py .build/workbook-driver "$(command -v node)" "$(command -v Rscript)"
       - name: Offline HTML5 help
+        if: matrix.group == 'engine'
         run: |
           python3 Tests/test_desktop_help.py
           dotnet run --project Tests/HelpKeywordIndexDotNet -c Release -- Tests/help-keyword-index-dotnet10.json
           Scripts/test-help-pane.sh
       - name: Calculator
+        if: matrix.group == 'engine'
         run: |
           clang++ -std=c++17 -arch arm64 Tests/calculator-driver.cpp -o .build/calculator-driver
           python3 Tests/test_calculator.py
           Scripts/test-calculator-pane.sh
       - name: Analysis selection and forms
+        if: matrix.group == 'forms'
         run: Scripts/test-analysis-workflow.sh
       - name: Report export
+        if: matrix.group == 'forms'
         run: Scripts/test-report-export.sh
       - name: Office SVG clipboard fonts
+        if: matrix.group == 'forms'
         run: bash Scripts/test-office-svg.sh
       - name: Chart PNG export cancellation and cleanup
+        if: matrix.group == 'r'
         run: bash Scripts/test-r-chart-export-lifetime.sh
       - name: Chart PNG export rendering
+        if: matrix.group == 'r'
         run: bash Scripts/test-r-chart-export-render.sh
       - name: Unified document toolbars
+        if: matrix.group == 'forms'
         run: Scripts/test-unified-toolbar.sh
       - name: Legacy R pane integration and output
+        if: matrix.group == 'r'
         run: |
           Scripts/test-r-integration.sh
           Scripts/test-r-pane.sh
       - name: Native R architecture and first-use setup
+        if: matrix.group == 'r'
         run: |
           R_SCRIPT="$(command -v Rscript)" bash Scripts/prepare-r-console-svg.sh
           python3 Tests/test_r_console_setup.py
@@ -156,11 +194,13 @@ jobs:
           swiftc -target arm64-apple-macosx14.0 Sources/RInstallation.swift Tests/r-runtime-architecture-checks.swift -o .build/r-runtime-architecture-checks -framework CryptoKit
           .build/r-runtime-architecture-checks
       - name: R+ delivery
+        if: matrix.group == 'r'
         # Worksheet R rules 6.1 and 6.2 without launching R.app or RStudio: the start-up file under Rscript, R+ file names
         # and leftover clean-up on fake folders, and the app's own console worker after its host is killed. R_SCRIPT also
         # reaches Scripts/prepare-r-console-svg.sh, which the script runs, as in the step above.
         run: R_SCRIPT="$(command -v Rscript)" bash Scripts/test-r-delivery.sh "$PWD/StatsDirect.app/Contents/MacOS/RConsoleWorker"
       - name: Interactive R console and vector charts
+        if: matrix.group == 'r'
         # The failing check and the runner's environment become annotations, which the public API shows without the job log.
         run: |
           echo "::notice title=Environment::image ${ImageOS:-unknown} ${ImageVersion:-unknown}; macOS $(sw_vers -productVersion); $(xcodebuild -version | tr '\n' ' '); $(R --version | head -1)"
@@ -171,8 +211,10 @@ jobs:
             exit 1
           fi
       - name: Startup, recent documents and guided R setup
+        if: matrix.group == 'r'
         run: bash Scripts/test-startup-r-setup.sh
       - name: Worksheet, Script and Report AI and sharing
+        if: matrix.group == 'ai'
         run: |
           swiftc -parse-as-library -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache Tests/live-ai-columns.swift Tests/live-ai-columns-checks.swift -o .build/live-ai-columns-checks
           .build/live-ai-columns-checks
@@ -181,13 +223,16 @@ jobs:
           Scripts/test-report-ai.sh
           Scripts/test-worksheet-ai.sh
       - name: Learning reads of approved documents
+        if: matrix.group == 'engine'
         run: bash Scripts/test-learning-workspace.sh "$PWD/StatsDirect.app"
       - name: First-use AI installation and protocol
+        if: matrix.group == 'engine'
         run: |
           Scripts/test-tutor-runtime.sh
           Scripts/test-tutor-protocol.sh
           Scripts/test-tutor-setup.sh
       - name: WebKit integration driver
+        if: matrix.group == 'r'
         run: |
           set -o pipefail
           for attempt in 1 2; do
@@ -211,10 +256,26 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mac-parity-diagnostics
+          name: mac-parity-diagnostics-${{ matrix.group }}
           path: |
             .build/mac-parity.*/native.log
             .build/mac-parity.*/sample*.txt
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
+
+  mac:
+    # The check that main requires. Its name is the one the branch rule knows, and it passes only when every group
+    # of tests has passed. `always()` makes it run, and fail, when a group failed or was cancelled: a job that is
+    # skipped would count as passed.
+    needs: tests
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every group of tests passed
+        env:
+          RESULT: ${{ needs.tests.result }}
+        run: |
+          echo "tests: $RESULT"
+          test "$RESULT" = success

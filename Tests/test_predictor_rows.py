@@ -13,7 +13,7 @@ others) the count alone decides. Otherwise the prompt is asked again with Window
   (Formatting.PredictorRowCountMessage), then the rows (Formatting.PredictorRowsMessage), before any reference-category question;
 - every other matched selection (HostParameters.CheckSelectedRows, after reading): the Mac's own count check, then the rows
   (Formatting.SelectedRowsMessage). In 5.3.35 these were the other row-matched columns of those five regressions; since 5.3.36
-  they are every selection that a template matches to an earlier one: 144 selections of 67 analyses, with no list of analyses.
+  they are every selection that a template matches to an earlier one: 145 selections of 68 analyses, with no list of analyses.
 
 The Mac differs from Windows where its worksheet does:
 - One answer has one row range for every column chosen, so a second predictor cannot be a row out from the first; a range one row
@@ -258,8 +258,9 @@ def paired_columns():
     session.finish()
 
 
-# By the templates of Windows 5.3.36: 144 selections of 67 analyses must have the length of an earlier selection.
-MATCHED_SELECTIONS, MATCHED_ANALYSES = 144, 67
+# By the templates of Windows 5.4.16: 145 selections of 68 analyses must have the length of an earlier selection (144 of 67
+# until the funnel plot that follows a logistic regression, whose unit column is matched to the regression's response).
+MATCHED_SELECTIONS, MATCHED_ANALYSES = 145, 68
 CODED_PREDICTORS = ['ConditionalLogisticRegression predictors', 'CoxRegression predictors', 'LogisticRegression predictors',
                     'MultipleLinearRegression predictors', 'PoissonRegression predictors']
 

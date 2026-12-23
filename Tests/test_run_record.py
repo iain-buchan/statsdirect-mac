@@ -1198,6 +1198,9 @@ plots_drawn = []
 # a parent run answered otherwise than its example, so that it offers the follow-on: the agreement analysis offers the exact P simulation
 # only when no observer is marked as the reference standard, and the example (2570f206) marks observer 1
 PARENT_ANSWERS = {'UniversalAgreementSimulateExactP': {'reference': None}}
+# a follow-on that asks for a column of its own beside the parent's rows carries the parent's data in its own example, and the parent is
+# run on those: the funnel plot's unit column (Windows 5.4.16) names the hospital of each row of the regression
+PARENT_FROM_OWN_EXAMPLE = {'LogisticRegressionFunnelPlot'}
 # follow-ons with no report step (they write their result to the worksheet alone) leave no record, as on Windows: they must run, and leave none
 FOLLOW_ON_NO_REPORT_STEP = {'CoxBaselineToWorksheet', 'LogisticRegressionFitToWorksheet', 'PoissonRegressionFitToWorksheet', 'SimpleLinearRegressionCI'}
 follow_on_problems = []; inherited_frames = 0; without_record = 0
@@ -1208,7 +1211,8 @@ for op, parent_op in follow_on_runs:
     if (op, parent_op) == ('KappaSimulateExactP', 'KappaScreen'):
         continue
     try:
-        parent_state = run_example(s, examples[parent_op], keep=True, extra=PARENT_ANSWERS.get(op))
+        parent_example = dict(examples[op], operation=parent_op) if op in PARENT_FROM_OWN_EXAMPLE else examples[parent_op]
+        parent_state = run_example(s, parent_example, keep=True, extra=PARENT_ANSWERS.get(op))
         try: child = run_example(s, examples[op], parent=parent_state['jobId'], extra=FOLLOW_ON_ANSWERS.get(op), preferences={'use-default-ci': False} if op in FOLLOW_ON_ANSWERS else None)   # a level given is asked, not the default taken
         finally: s.close(parent_state['jobId'])
         assert isinstance(parent_state.get('record'), str), 'the parent %s left no record at a report step' % parent_op

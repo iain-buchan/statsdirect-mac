@@ -135,7 +135,7 @@ public static class MeasurementChecks {
     sealed record IntervalCard(string Kind, IntervalDecision Interval) {
         internal JsonObject Display() {
             var card = new JsonObject { ["kind"] = Kind };
-            // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:341-346
+            // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:356-361
             Interval?.AddDetails(card);
             if (Kind == "paired-interval" && Interval?.Pairs is { } pairs)
             {
@@ -148,15 +148,22 @@ public static class MeasurementChecks {
         }
     }
 
-    // The decision behind an interval card, as the Windows pane keeps it, without ReadSelection (:174-181), which reads the Windows
+    // The decision behind an interval card, as the Windows pane keeps it, without ReadSelection (:181-192), which reads the Windows
     // grid; Execute builds the decision from the request instead.
-    // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:144-172
+    // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:144-179
     private sealed record IntervalDecision(bool Paired, PairedDifferenceDiagnostics Pairs = null,
         IndependentSampleDiagnostics Columns = null, bool SeparateSamples = false)
     {
+        /// <summary>
+        /// What the card says when one of the two columns it has read may hold group labels, group codes or row numbers
+        /// and not measurements. It stays on the card while nothing else is said there, and stops no choice.
+        /// </summary>
+        internal string LayoutCaution { get; init; }
+
         internal string Kind => Paired ? "paired-interval" : "independent-interval";
 
-        internal bool CanCheck => Paired ? Pairs == null : !SeparateSamples;
+        internal bool ChecksAllowed { get; init; } = true;
+        internal bool CanCheck => ChecksAllowed && (Paired ? Pairs == null : !SeparateSamples);
 
         internal bool? LargeSample => Pairs is { } pairs
             ? pairs.Count > MeasurementDistributionDiagnostics.LargeSampleThreshold
@@ -182,7 +189,7 @@ public static class MeasurementChecks {
             : null;
         // windows-copy end
 
-        // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:183-298
+        // windows-copy begin StatsDirectUI/UI/Learning/ScriptAIPane.WorksheetAnalysis.cs:194-309
         internal string Method(string branch) => (Paired, branch) switch
         {
             (true, "non-normal") => "Wilcoxon",
@@ -359,7 +366,7 @@ namespace StatsDirect.UI {
             return sample.Summarize();
         }
 
-        // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:141-230
+        // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:271-360
         private sealed class MeasurementAccumulator
         {
             private readonly List<double> smallSample = new(MeasurementDistributionDiagnostics.LargeSampleThreshold);

@@ -2083,6 +2083,53 @@
       ]
     },
     {
+      "operation": "LogisticRegressionFunnelPlot",
+      "parent": "LogisticRegression",
+      "steps": [
+        {
+          "name": "unit",
+          "kind": "grid",
+          "prompt": "Select the column that identifies the UNIT (e.g. hospital or surgeon) of each row",
+          "value": {
+            "source": "test.xlsx",
+            "columns": [
+              {
+                "title": "Clinic",
+                "values": [
+                  "North",
+                  "North",
+                  "South",
+                  "South",
+                  "East",
+                  "East",
+                  "West",
+                  "West"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "plot",
+          "kind": "option",
+          "prompt": "Plot",
+          "value": "proportion"
+        },
+        {
+          "name": "targetkind",
+          "kind": "option",
+          "prompt": "Target proportion",
+          "value": "overall"
+        },
+        {
+          "name": "overdispersion",
+          "kind": "boolean",
+          "prompt": "Allow for over-dispersion between units?",
+          "value": false
+        }
+      ]
+    },
+    {
       "operation": "LogisticRegressionBootstrap",
       "parent": "LogisticRegression",
       "steps": [

@@ -437,12 +437,6 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         for title in ["Data", "Analysis", "Graphics"] {
             let operations = menu(title)
             populateOperationMenu(operations)   // the Windows menu places the Calculator in its own section before Options
-            if title == "Graphics", let histogram = operations.items.firstIndex(where: { $0.representedObject as? String == "HistogramPlot" }) {
-                // A local editor with no data requirement. Deliberately outside the analysis and AI catalogues.
-                let item = NSMenuItem(title: "Graphical models", action: #selector(showGraphicalModels), keyEquivalent: "")
-                item.target = self
-                operations.insertItem(item, at: histogram)
-            }
             if title == "Analysis" {
                 let search=NSMenuItem(title:"Search Worksheet Commands…",action:#selector(searchWorksheetCommands),keyEquivalent:"A")
                 search.target=self;search.keyEquivalentModifierMask=[.command,.shift]

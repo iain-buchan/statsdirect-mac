@@ -5,10 +5,7 @@ mac-origin
 saved-mac-origin
 trial
 switch
-saved-switch
 switch-keyboard
-create
-saved-create
 repair
 saved-repair
 multiple

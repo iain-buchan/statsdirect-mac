@@ -8,8 +8,8 @@ import {WorksheetRangePicker, type RangePickRequest} from './WorksheetRangePicke
 import {Toolbar} from './toolbar';
 import {worksheetCommands} from './worksheet-commands.mjs';
 import {worksheetRImport} from './worksheet-r.mjs';
-import {graphicalBook, storeGraphicalModel, graphicalSnapshot, canSaveTabularDocument} from './graphical-book.mjs';
-import {graphicalSheets, graphicalHeadings} from './graphical-headings.mjs';
+import {graphicalBook, graphicalSnapshot, canSaveTabularDocument} from './graphical-book.mjs';
+import {graphicalSheets, graphicalHeadings, graphicalSelected} from './graphical-headings.mjs';
 import type {WorksheetCommand} from './WorksheetAnalysis';
 import {findCell} from './find.mjs';
 import { columnName, delimitedText, MAX_ROWS, MAX_COLS } from './store.mjs';
@@ -24,7 +24,7 @@ import {planWriteBack} from './write-back.mjs';
 import { WorkbookStore, cellKind } from './workbook.mjs';
 import { selectAdjacentCell, cellMovement, makeArrowKeyEditor } from './navigation';
 import { useColumnDragSelection } from './column-selection';
-import { activeAreaAlone, analysisWorksheetSelection, hasMultipleWorksheetAreas, requireOneWorksheetArea, singleWorksheetSelection, worksheetAreas } from './worksheet-selection-policy.mjs';
+import { activeAreaAlone, analysisWorksheetSelection, dataSelection, hasMultipleWorksheetAreas, noteSelection, requireOneWorksheetArea, singleWorksheetSelection, worksheetAreas } from './worksheet-selection-policy.mjs';
 declare global {
   interface Window {
     webkit?: any;
@@ -106,8 +106,16 @@ function App() {
     selectedAll = useRef<GridSelection | null>(null),
     extending = useRef<{event: Event; selection: GridSelection}>();
   const pickOrigin = useRef<{token:string, sheet:number, store:typeof store, version:number, selection:GridSelection}>();
-  selectionRef.current = selection;
-  const selectionForAnalysis = () => analysisWorksheetSelection(selectionRef.current,
+  // Each selection is noted with the one before it, so that its readers can leave out the cell where the cursor stood
+  // when areas were added to it (Windows 5.4.17; worksheet-selection-policy.mjs). Editing commands take the whole selection.
+  const lastNoted = useRef<GridSelection>(empty);
+  const note = (next: GridSelection): GridSelection => {
+    if (next !== lastNoted.current) { noteSelection(lastNoted.current, next); lastNoted.current = next; }
+    return next;
+  };
+  selectionRef.current = note(selection);
+  const readSelection = (): GridSelection => dataSelection(note(selectionRef.current));
+  const selectionForAnalysis = () => analysisWorksheetSelection(readSelection(),
     {workbook:workbook.revision, sheet:store.version, headerRow:!!store.headerRow});
   const endRangePick = (token:string, restore:boolean) => {
     const origin=pickOrigin.current;
@@ -115,7 +123,7 @@ function App() {
     pickOrigin.current=undefined;
     if (restore && workbook.sheets[origin.sheet]?.store === origin.store && origin.store.version === origin.version) {
       setSheetIndex(origin.sheet);
-      selectionRef.current=origin.selection;
+      selectionRef.current=note(origin.selection);
       setSelection(origin.selection);
     }
     setRangePick(null);
@@ -314,7 +322,7 @@ function App() {
     // Glide can replace the selection after its callback, using a selection
     // from the previous render. Settle the menu's selection after Glide runs.
     queueMicrotask(() => {
-      selectionRef.current = next;
+      selectionRef.current = note(next);
       setSelection(next);
       const token = crypto.randomUUID(), editable = !hasMultipleWorksheetAreas(next);
       pendingContext.current = {token, selection: next, store, version: store.version, revision: workbook.revision};
@@ -332,9 +340,9 @@ function App() {
       // Edit ▸ Select All, until the selection next changes, is the entire worksheet (rule 2.6).
       worksheetRImport: (scope?: 'entire'|'selected', options?: {headings?: boolean, list?: boolean}) => {
         commitForRead();
-        const selection = selectionRef.current;
+        const selection = readSelection();
         return worksheetRImport(workbook, sheetIndex, {columns:selection.columns.toArray(), rows:selection.rows.toArray(),
-          range:selection.current?.range, ranges:selection.current?.rangeStack ?? [], all:selection === selectedAll.current}, scope, options);
+          range:selection.current?.range, ranges:selection.current?.rangeStack ?? [], all:selectionRef.current === selectedAll.current}, scope, options);
       },
       finishValueEdit,
       editCommand: (command: string, clipboard?: string) => {
@@ -371,10 +379,8 @@ function App() {
       },
       isWorkbookEdited: () => workbook.edited,
       graphicalBook: (name: string) => graphicalBook(workbook, name),
-      storeGraphicalModel: (request: any) => {
-        if (valueEdit.current || inlineEdit.current) throw new Error('Finish editing the worksheet before saving the diagram.');
-        return storeGraphicalModel(workbook, request);
-      },
+      // The headings of the selected columns, for Graphical models (Windows 5.4.17). Nothing is read while a cell is being edited.
+      graphicalSelected: () => valueEdit.current || inlineEdit.current ? null : graphicalSelected(workbook, sheetIndex, readSelection()),
       graphicalSheets: () => graphicalSheets(workbook, sheetIndex),
       graphicalHeadings: (sheet: number, row: number, from: string, to: string, expected?: object) => {
         if (valueEdit.current || inlineEdit.current) throw new Error('Finish editing the worksheet before reading headings.');
@@ -386,27 +392,27 @@ function App() {
       // which then carries the address of what is highlighted when that is more than the lone cell.
       copilotSelection: () => {
         const store = workbook.sheets[sheetIndex].store;
-        const shown = selectionAddress(selectionRef.current, {columns: store.columns.length, rows: store.rows});
-        return copilotSelection(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), shown.singleCell ? '' : shown.label);
+        const shown = selectionAddress(readSelection(), {columns: store.columns.length, rows: store.rows});
+        return copilotSelection(workbook, sheetIndex, singleWorksheetSelection(readSelection()), shown.singleCell ? '' : shown.label);
       },
-      localSummaryData: () => localSummaryData(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current)),
-      tutorInfo: () => tutorInfo(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current)),
-      tutorData: (options: any = {}) => tutorData(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), options),
-      worksheetAIData: (options: any = {}, scope = {}) => worksheetAIData(workbook, sheetIndex, singleWorksheetSelection(selectionRef.current), options, scope),
+      localSummaryData: () => localSummaryData(workbook, sheetIndex, singleWorksheetSelection(readSelection())),
+      tutorInfo: () => tutorInfo(workbook, sheetIndex, singleWorksheetSelection(readSelection())),
+      tutorData: (options: any = {}) => tutorData(workbook, sheetIndex, singleWorksheetSelection(readSelection()), options),
+      worksheetAIData: (options: any = {}, scope = {}) => worksheetAIData(workbook, sheetIndex, singleWorksheetSelection(readSelection()), options, scope),
       // The selection a method offer is made for, with the click fingerprint of the same moment (ai-selection.mjs).
-      worksheetAISelection: () => worksheetAISelection(workbook, sheetIndex, selectionRef.current),
+      worksheetAISelection: () => worksheetAISelection(workbook, sheetIndex, readSelection()),
       // AI Assist's local view of the sheet: the selection as an A1 address and whether the workbook holds anything.
-      aiWorksheetState: () => aiWorksheetState(workbook, sheetIndex, selectionRef.current),
-      aiSelectionFingerprint: () => selectionFingerprint(workbook, sheetIndex, selectionRef.current),
+      aiWorksheetState: () => aiWorksheetState(workbook, sheetIndex, readSelection()),
+      aiSelectionFingerprint: () => selectionFingerprint(workbook, sheetIndex, readSelection()),
       aiHeadingCells: (sheet: number, columns: number[]) => headingCells(workbook, sheet, columns),
       // The distribution card's read of the two selected columns ('paired' or 'independent'), with the click fingerprint of
       // the same moment; the paired differences travel as a typed snapshot (measurement-columns.mjs). Returns a Promise.
-      aiMeasurementColumns: (design: string) => measurementTransfer(measurementColumns(workbook, sheetIndex, selectionRef.current, design), postSnapshot),
+      aiMeasurementColumns: (design: string) => measurementTransfer(measurementColumns(workbook, sheetIndex, readSelection(), design), postSnapshot),
       // Windows 5.4.11: how many selected columns hold measurements and how many columns the selection spans, with the click
       // fingerprint of the same moment. The card and the Help's two comparisons are for two sets of measurements.
-      aiSelectedMeasurementColumns: () => selectedMeasurementColumns(workbook, sheetIndex, selectionRef.current),
+      aiSelectedMeasurementColumns: () => selectedMeasurementColumns(workbook, sheetIndex, readSelection()),
       // The paired card's plot: the differences of the selection it reads, or their bin counts above 100 pairs.
-      aiPairedDifferencePlot: () => pairedDifferencePlot(workbook, sheetIndex, selectionRef.current),
+      aiPairedDifferencePlot: () => pairedDifferencePlot(workbook, sheetIndex, readSelection()),
       startWorksheetRangePick: (request:RangePickRequest) => {
         commitForRead();
         pickOrigin.current={token:request.token, sheet:sheetIndex, store, version:store.version, selection:selectionRef.current};
@@ -448,7 +454,7 @@ function App() {
         // The revision after the write: a follow-on of this analysis writes beside these results only while it holds.
         return {message: plan.message + where, written: plan.written, revision: readRevision(workbook, sheet)};
       },
-      clearSelection: () => { selectionRef.current = empty; setSelection(empty); },
+      clearSelection: () => { selectionRef.current = note(empty); setSelection(empty); },
       printHTML: () => {
         commitForRead();
         const selected = selectionRef.current;
@@ -509,19 +515,21 @@ function App() {
       // A test hook: `stack` holds preceding areas, as Glide does during a Command-drag of the current rectangle.
       selectCells: ({x, y, width, height, stack = []}: {x: number, y: number, width: number, height: number, stack?: any[]}) => {
         const next: GridSelection = {columns: CompactSelection.empty(), rows: CompactSelection.empty(), current: {cell: [x, y], range: {x, y, width, height}, rangeStack: stack}};
-        selectionRef.current = next;
+        selectionRef.current = note(next);
         setSelection(next);
       },
       // A test hook: selects whole rows given as 0-based [start, end) slices, as Command-clicks on row markers do.
       selectRows: (slices: [number, number][]) => {
         const next: GridSelection = {columns: CompactSelection.empty(), rows: slices.reduce((rows, slice) => rows.add(slice), CompactSelection.empty())};
-        selectionRef.current = next;
+        selectionRef.current = note(next);
         setSelection(next);
       },
-      // A test hook: selects whole columns given as 0-based [start, end) slices, as clicks on column headings do.
-      selectColumns: (slices: [number, number][]) => {
-        const next: GridSelection = {columns: slices.reduce((columns, slice) => columns.add(slice), CompactSelection.empty()), rows: CompactSelection.empty()};
-        selectionRef.current = next;
+      // A test hook: selects whole columns given as 0-based [start, end) slices, as clicks on column headings do. With `keep`,
+      // the cells that are selected stay, as they do when a column heading is Command-clicked.
+      selectColumns: (slices: [number, number][], keep = false) => {
+        const columns = slices.reduce((columns, slice) => columns.add(slice), CompactSelection.empty());
+        const next: GridSelection = {columns, rows: CompactSelection.empty(), current: keep ? selectionRef.current.current : undefined};
+        selectionRef.current = note(next);
         setSelection(next);
       },
       setStatus: setMessage
@@ -537,7 +545,7 @@ function App() {
   const postedAIState = useRef('');
   useEffect(() => {
     const timer = setTimeout(() => {
-      const state = aiWorksheetState(workbook, sheetIndex, selectionRef.current), key = JSON.stringify(state);
+      const state = aiWorksheetState(workbook, sheetIndex, readSelection()), key = JSON.stringify(state);
       if (key === postedAIState.current) return;
       postedAIState.current = key;
       native('aiWorksheet', state);
@@ -625,10 +633,10 @@ function App() {
   ]} commands={commandCatalogue} runAnalysis={(id, fromAssistant)=>native(fromAssistant ? 'worksheetAIMethod' : 'worksheetCommand',{id})}
     searchHelp={query=>native('worksheetSearchHelp',{query})}/>
   {rangePick&&<WorksheetRangePicker key={rangePick.token} request={rangePick}
-    selectionLabel={selectionAddress(selection,{columns:store.columns.length,rows:store.rows}).label}
+    selectionLabel={selectionAddress(dataSelection(selection),{columns:store.columns.length,rows:store.rows}).label}
     read={()=>pickedGroupRanges(workbook,sheetIndex,selectionForAnalysis())}
     readSource={()=>analysisMetadata(workbook,sheetIndex,selectionForAnalysis(),true)}
-    advance={()=>{selectionRef.current=empty;setSelection(empty);grid.current?.focus();}}
+    advance={()=>{selectionRef.current=note(empty);setSelection(empty);grid.current?.focus();}}
     finish={result=>{endRangePick(rangePick.token,!result);native('worksheetRangesPicked',{token:rangePick.token,...result});}}/>}
   {findOpen&&<div className="grid-find" role="search" aria-label="Find in worksheet">
     <label htmlFor="grid-find-text">Find</label><input ref={findInput} id="grid-find-text" value={findText} onChange={e=>setFindText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();findNext(e.shiftKey);}if(e.key==='Escape'){setFindOpen(false);grid.current?.focus();}}}/>
@@ -691,7 +699,7 @@ function App() {
     if (!bounds || event.clientX < bounds.x || event.clientX >= bounds.x + bounds.width ||
         event.clientY < bounds.y || event.clientY >= bounds.y + bounds.height) return;
     const next: GridSelection = {...empty, current};
-    selectionRef.current = next;
+    selectionRef.current = note(next);
     setSelection(next);
   }} onMouseUpCapture={stopControlClick} onClickCapture={stopControlClick} onContextMenu={event => {
     if (!editingText(event.target)) event.preventDefault();

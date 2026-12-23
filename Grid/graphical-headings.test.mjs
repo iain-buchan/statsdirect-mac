@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
-import {graphicalHeadings, graphicalSheets} from './graphical-headings.mjs';
+import {graphicalHeadings, graphicalSheets, graphicalSelected} from './graphical-headings.mjs';
+import {dataSelection, noteSelection} from './worksheet-selection-policy.mjs';
 import {MAX_ROWS, MAX_COLS, columnName} from './store.mjs';
 
 function book(sheet = {}, dataCopy = false) {
@@ -150,4 +151,88 @@ test('edited numeric and Boolean headings match Excel re-open while text stays l
   const w = book({cells:[cell(0,0,'TRUE','boolean'),cell(1,0,'2','number'),cell(2,0,'1.5000'),cell(3,0,'10','number'),cell(4,0,'12,375')]});
   w.sheets[0].store.apply([[0,0,'false'],[1,0,'1.5000'],[3,0,'10E-05']]);
   assert.deepEqual(read(w,1,'A','E').map(e=>e.heading), ['FALSE','1.5','1.5000','0.0001','12,375']);
+});
+
+// Windows 5.4.17 (tests/GraphicalModels: the selected columns' headings, GraphicalHeadings.ReadSelected).
+const none = {length: 0, toArray: () => [], first: () => undefined};
+const whole = (...indexes) => ({length: indexes.length, toArray: () => indexes, first: () => indexes[0]});
+const area = (x, y, width = 1, height = 1) => ({x, y, width, height});
+const picked = (areas = [], columns = [], rows = []) => ({
+  current: areas.length ? {cell: [areas.at(-1).x, areas.at(-1).y], range: areas.at(-1), rangeStack: areas.slice(0, -1)} : undefined,
+  columns: columns.length ? whole(...columns) : none, rows: rows.length ? whole(...rows) : none});
+const study = extra => book({cells: [cell(0,0,'Prior score'), cell(1,0,'Coaching'), cell(2,0,'Practice'), cell(3,0,'Exam score'),
+  cell(4,0,'Survey reply'), cell(0,1,'41'), cell(1,1,'1'), cell(2,1,'6'), cell(3,1,'57'), cell(4,1,'OBSERVATION'),
+  cell(1,3,'Second'), cell(2,3,'Third')], ...extra});
+const listed = found => found.entries.map(e => e.column + ':' + (e.skipped || e.heading)).join(' ');
+
+test('the selected columns are listed by row 1, in sheet order, whatever the order or kind of the areas', () => {
+  const w = study();
+  const found = graphicalSelected(w, 0, picked([], [3, 1]));
+  assert.deepEqual([found.sheet, found.index, found.row, found.limited, found.revision, found.version],
+    ['Study', 0, 1, false, w.revision, w.sheets[0].store.version]);
+  assert.equal(listed(found), 'B:Coaching D:Exam score');
+  // Rectangles of several rows, a rectangle and a whole column together, and columns chosen twice.
+  assert.equal(listed(graphicalSelected(w, 0, picked([area(2, 1, 2, 30)]))), 'C:Practice D:Exam score');
+  assert.equal(listed(graphicalSelected(w, 0, picked([area(0, 5, 2, 3), area(1, 9, 1, 2)], [4]))), 'A:Prior score B:Coaching E:Survey reply');
+  assert.equal(w.edited, false);
+});
+
+test('a selection within one row lists those cells, and whole rows list the used columns', () => {
+  const w = study();
+  const row = graphicalSelected(w, 0, picked([area(1, 3, 2, 1)]));
+  assert.equal(row.row, 4);
+  assert.equal(listed(row), 'B:Second C:Third');
+  // Two areas in the same row are one row; two rows are not, and row 1 is read.
+  assert.equal(graphicalSelected(w, 0, picked([area(1, 3), area(2, 3)])).row, 4);
+  assert.equal(graphicalSelected(w, 0, picked([area(1, 3), area(2, 4)])).row, 1);
+  const whole4 = graphicalSelected(w, 0, picked([], [], [3]));
+  assert.equal(whole4.row, 4);
+  assert.equal(listed(whole4), 'A: B:Second C:Third D: E:');
+  assert.equal(listed(graphicalSelected(w, 0, picked([], [], [1, 2]))), 'A:Prior score B:Coaching C:Practice D:Exam score E:Survey reply');
+  // A whole column is never one row.
+  assert.equal(graphicalSelected(w, 0, picked([area(1, 3)], [2])).row, 1);
+});
+
+test('nothing is listed for one cell, an empty selection, an empty sheet, columns outside the used part or a hidden heading row', () => {
+  const w = study();
+  assert.equal(graphicalSelected(w, 0, picked([area(1, 0)])), null);
+  assert.equal(graphicalSelected(w, 0, picked()), null);
+  assert.equal(graphicalSelected(w, 0, null), null);
+  assert.equal(graphicalSelected(w, 1, picked([], [0])), null);
+  assert.equal(graphicalSelected(w, 7, picked([], [0])), null);
+  assert.equal(graphicalSelected(book(), 0, picked([], [0, 1])), null);
+  const wide = book({columns: 12, cells: [cell(1,0,'Only')]});
+  assert.equal(graphicalSelected(wide, 0, picked([], [6, 7])), null);
+  assert.equal(listed(graphicalSelected(wide, 0, picked([area(0, 2, 9, 4)]))), 'B:Only');
+  const hidden = study({hiddenSpans: [{columns: false, first: 0, last: 0}]});
+  assert.equal(graphicalSelected(hidden, 0, picked([], [1, 2])), null);
+  assert.equal(listed(graphicalSelected(hidden, 0, picked([area(1, 3, 2, 1)]))), 'B:Second C:Third');
+});
+
+test('the listed headings follow the rules of a confirmed read, and only the first 256 columns are listed', () => {
+  const w = study({hiddenSpans: [{columns: true, first: 1, last: 1}]});
+  assert.equal(listed(graphicalSelected(w, 0, picked([], [0, 1, 2]))), 'A:Prior score B:Hidden C:Practice');
+  const copy = book({cells: [cell(0,0,'Shown'), cell(1,0,'As text')]}, true);
+  const letters = graphicalSelected(copy, 0, picked([], [0, 1]));
+  assert.equal(copy.sheets[0].lettersOnly ?? graphicalSheets(copy, 0)[0].lettersOnly, true);
+  assert.equal(letters.row, 0);
+  assert.equal(listed(letters), 'A: B:');
+  const many = book({columns: 300, cells: Array.from({length: 300}, (_, c) => cell(c, 0, 'H' + c))});
+  const first = graphicalSelected(many, 0, picked([area(0, 0, 300, 5)]));
+  assert.equal(first.entries.length, 256);
+  assert.equal(first.limited, true);
+  assert.equal(first.entries.at(-1).heading, 'H255');
+  assert.equal(graphicalSelected(many, 0, picked([area(0, 0, 256, 5)])).limited, false);
+});
+
+test('the cell where the cursor stood when columns were added is not a column of the list', () => {
+  const w = study();
+  const cursor = picked([area(4, 6)]), added = {...picked([area(4, 6)], [1, 2])};
+  noteSelection({columns: none, rows: none}, cursor);
+  noteSelection(cursor, added);
+  assert.equal(listed(graphicalSelected(w, 0, dataSelection(added))), 'B:Coaching C:Practice');
+  // The same areas with no cursor cell among them: a cell chosen after a column stays.
+  const chosen = picked([area(4, 6)], [1, 2]);
+  noteSelection(picked([], [1, 2]), chosen);
+  assert.equal(listed(graphicalSelected(w, 0, dataSelection(chosen))), 'B:Coaching C:Practice E:Survey reply');
 });

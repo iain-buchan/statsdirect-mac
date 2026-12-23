@@ -11,6 +11,23 @@ extension Viewer {
     @objc func showGraphicalModels() {
         if graphicalModels == nil { graphicalModels = GraphicalModelsEditor(viewer: self) }
         graphicalModels?.show()
+        // The columns that are selected in the worksheet are listed as headings, with no further request (Windows 5.4.17).
+        graphicalModels?.takeSelection()
+    }
+    /// A causal diagram that was kept as a file of its own, from File ▸ Open, Open Recent or a file given to StatsDirect: the
+    /// Graphical models tab takes it, and asks first when the diagram on screen has unsaved changes.
+    func openDiagramURL(_ url: URL) {
+        let text: String
+        do { text = try GraphicalModelsEditor.diagramText(url) }
+        catch {
+            let reason = (error as? GraphicalModelsEditor.NotDiagram)?.reason ?? "Check the file and try again."
+            showError("Could not open '" + url.path + "' as a causal diagram. " + reason)
+            return
+        }
+        if graphicalModels == nil { graphicalModels = GraphicalModelsEditor(viewer: self) }
+        graphicalModels?.show()
+        graphicalModels?.offer(url, text)
+        noteRecentDocument(url)
     }
 }
 
@@ -25,6 +42,9 @@ extension Document {
 /// 22 December 2026: the pane docked at the right in Windows 5.4.15 left a diagram too little room; Windows 5.4.16 has the
 /// same tab. Closing the tab closes the editor, after a question when the diagram has unsaved changes. It is local: it never
 /// registers a tutor, analysis, generic grid or file URL message handler.
+///
+/// As Windows 5.4.17 has it, a diagram is kept as a file of its own (Save Diagram, Open Diagram) or added to a report. A
+/// workbook that holds diagrams saved by an earlier version still shows them, and they are never written.
 @MainActor final class GraphicalModelsEditor: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
     static let caption = "Graphical models"
     static let closeQuestion = "Discard your unsaved diagram changes and close? Choose No to return to the diagram and save it."
@@ -39,24 +59,37 @@ extension Document {
     private(set) var ready = false
     private var recovery: String?
     private(set) var changed = false
-    private var boundWorkbook: String?
     /// The workbook that was last in front. The editor's own tab in front is no other workbook: the page keeps reading this one.
     private weak var lastWorkbook: Document?
-    func hasUnsavedDiagram(in doc: Document) -> Bool { changed && boundWorkbook == doc.id }
+    /// The diagram files of this session, by the token that the page holds for each: the page never learns where a file is.
+    private var files: [String: URL] = [:]
+    /// The token of the file that the diagram on screen is kept in, as the page last gave it.
+    private var fileToken = ""
+    /// The diagram on screen has a file of its own: Save writes to it without asking for a name.
+    var hasFile: Bool { files[fileToken] != nil }
+    /// A diagram file opened from the File menu, and the Graphical models command, while the page was still loading.
+    private var offered: (url: URL, text: String)?
+    private var selectionDue = false
+    /// A file that is no diagram, with the reason as the user reads it.
+    struct NotDiagram: Error { let reason: String }
 
     private var reloading = false
     private var requestInFlight = false
     private var reporting = false
     private var queued = false
-    private let limit = 2 << 20
+    private static let limit = 2 << 20
+    private var limit: Int { Self.limit }
     private static let channel = "graphicalModels"
     private enum Failure: LocalizedError {
-        case stale, invalid, file
+        case stale, invalid, file, large, stranger
         var errorDescription: String? {
             switch self {
             case .stale: return "The workbook changed or is unavailable. Finish any cell edit, refresh and read the headings again."
             case .invalid: return "This request cannot be completed. Check the worksheet and heading range."
             case .file: return "Choose a UTF-8 diagram file of at most 2 MB."
+            // Windows' sentences for a file that cannot be a diagram file (`GraphicalModelsView.ReadModelFile`), with the Mac's limit.
+            case .large: return "This diagram file is larger than 2 MB."
+            case .stranger: return "This is not a diagram file."
             }
         }
     }
@@ -195,14 +228,58 @@ extension Document {
             if case .success = result { self?.show(focus: false) }
         }
     }
-    func workbookSaved(_ doc:Document) {
-        guard ready else { return }
-        web.callAsyncJavaScript("await window.statsDirectDAG.workbookSaved(id)", arguments:["id":doc.id], in:nil, in:.page) { _ in }
+    private func token(_ url: URL) -> String {
+        let full = url.standardizedFileURL
+        if let known = files.first(where: { $0.value == full }) { return known.key }
+        let token = UUID().uuidString
+        files[token] = full
+        return token
     }
-    func prepareWorkbookSave(_ doc:Document, completion:@escaping (Bool)->Void) {
-        web.callAsyncJavaScript("return await window.statsDirectDAG.prepareWorkbookSave(id)", arguments:["id":doc.id], in:nil, in:.page) { result in
-            completion((try? result.get()) as? Bool == true)
+    /// The text of a diagram file, when the file is one: a StatsDirect causal diagram (GraphicalModelsView.ReadDiagramFile).
+    static func diagramText(_ url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: limit + 1) ?? Data()
+        guard data.count <= limit else { throw NotDiagram(reason: Failure.large.localizedDescription) }
+        // What is not text, or is JSON of another shape than an object, is no diagram file: Windows says the same of both.
+        let stranger = NotDiagram(reason: Failure.stranger.localizedDescription)
+        guard let text = String(data: data, encoding: .utf8) else { throw stranger }
+        // A file that is not JSON at all is refused as any unreadable file is.
+        let parsed = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
+        guard let model = parsed as? [String: Any] else { throw stranger }
+        guard model["format"] as? String == "StatsDirect-DAG" else {
+            throw NotDiagram(reason: "It is not a StatsDirect causal diagram.")
         }
+        return text
+    }
+    /// A diagram file opened from the main window: the page takes it as it takes one from Open diagram. A page that is still
+    /// loading takes it when it is ready.
+    func offer(_ url: URL, _ text: String) {
+        offered = (url, text)
+        guard ready, let given = offered else { return }
+        offered = nil
+        let arguments: [String: Any] = ["text": given.text, "name": given.url.lastPathComponent, "file": token(given.url)]
+        web.callAsyncJavaScript("return await window.statsDirectDAG.offer(text, name, file)", arguments: arguments, in: nil, in: .page) { _ in }
+    }
+    /// The Graphical models command was chosen: the headings of the columns that are selected in the worksheet are listed, with
+    /// no further request. A page that is still loading lists them when it is ready.
+    func takeSelection() {
+        guard ready else { selectionDue = true; return }
+        let current = viewer?.documents.first { $0 === lastWorkbook }
+        web.callAsyncJavaScript("await window.statsDirectDAG.selected(id)", arguments: ["id": current?.id ?? ""], in: nil, in: .page) { _ in }
+    }
+    /// The name that the save panel suggests: the diagram's title, as far as a file can be named by it.
+    static func suggestedName(_ title: String) -> String {
+        let unsafe = CharacterSet(charactersIn: "/:").union(.controlCharacters).union(.newlines)
+        let kept = title.unicodeScalars.filter { !unsafe.contains($0) }
+        func trimmed(_ text: String) -> String {
+            var name = text.trimmingCharacters(in: .whitespaces)
+            while name.hasSuffix(".") { name.removeLast() }
+            return name
+        }
+        var name = trimmed(String(String.UnicodeScalarView(kept)))
+        if name.count > 80 { name = trimmed(String(name.prefix(80))) }
+        return name.isEmpty || name == "Untitled" || name == "Untitled diagram" ? "Causal diagram" : name
     }
     /// The picture, the adjustment check and the variables go into the report that receives results, as one item
     /// (GraphicalModelsView.AddToReport). One thing at a time: a save or a file panel that is open, or an item on its way, is
@@ -228,8 +305,7 @@ extension Document {
         return viewer.documents.filter { $0.kind == "grid" }.map { doc in
             ["id": doc.id, "name": (doc.workbookName as NSString).lastPathComponent,
              "revision": doc.gridVersion, "active": doc === current,
-             "hasModels":doc.hasGraphicalModels, "warning":doc.graphicalModelsWarning ?? "",
-             "canEmbed":doc.csvSaveName == nil && doc.rDataFormat == nil && doc.graphicalModelsWarning == nil,
+             "hasModels":doc.hasGraphicalModels,
              "available": doc.gridPageReady && !doc.gridUnavailable && doc.pendingWorkbook == nil && !doc.web.isLoading]
         }
     }
@@ -250,21 +326,13 @@ extension Document {
                 guard doc.hasGraphicalModels else { return NSNull() }
                 result=try await doc.web.callAsyncJavaScript("return window.statsDirectGrid.graphicalBook(name)",
                     arguments:["name":(name as NSString).lastPathComponent],in:nil,contentWorld:.page)
-            } else if action == "storeModel" {
-                guard !doc.fileBusy, doc.rDataFormat == nil, doc.csvSaveName == nil, doc.graphicalModelsWarning == nil,
-                      var model = request["model"] as? [String:Any] else { throw Failure.stale }
-                model["workbookName"]=(name as NSString).lastPathComponent
-                doc.fileBusy=true
-                defer { doc.fileBusy=false }
-                let stored=try await doc.web.callAsyncJavaScript("return window.statsDirectGrid.storeGraphicalModel(model)",
-                    arguments:["model":model],in:nil,contentWorld:.page)
-                guard viewer.documents.contains(where: { $0 === doc }), let stored else { throw Failure.stale }
-                doc.hasGraphicalModels=true
-                doc.gridDirty=true
-                doc.gridVersion += 1
-                viewer.worksheetAI?.worksheetStateChanged(doc)
-                viewer.gridStatus(doc, "Diagram added to this workbook. Save the Excel workbook to keep it on disk.")
-                return ["library":stored, "revision":doc.gridVersion]
+            } else if action == "selected" {
+                // The headings of the columns that are selected in this workbook's worksheet, or nothing to list.
+                let found = try await doc.web.callAsyncJavaScript("return window.statsDirectGrid.graphicalSelected()",
+                    arguments: [:], in: nil, contentWorld: .page)
+                guard valid() else { throw Failure.stale }
+                if let found, !(found is NSNull) { return found }
+                return NSNull()
             } else if action == "sheets" {
                 result = try await doc.web.evaluateJavaScript("window.statsDirectGrid.graphicalSheets()")
             } else {
@@ -294,9 +362,18 @@ extension Document {
     func read(_ url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        guard let data = try handle.read(upToCount:limit + 1), data.count <= limit,
-              let result = String(data:data, encoding:.utf8) else { throw Failure.file }
+        let data = try handle.read(upToCount:limit + 1) ?? Data()
+        guard data.count <= limit else { throw Failure.large }
+        guard let result = String(data:data, encoding:.utf8) else { throw Failure.stranger }
         return result
+    }
+    /// The answer to a file panel of the diagram's. StatsDirect shows the panel; a check answers in its place, and sees how the
+    /// panel was set up.
+    var panelAnswer: ((NSSavePanel) -> URL?)?
+    private func choose(_ panel: NSSavePanel, _ window: NSWindow) async -> URL? {
+        if let panelAnswer { return panelAnswer(panel) }
+        guard await panel.beginSheetModal(for: window) == .OK else { return nil }
+        return panel.url
     }
     private func fileRequest(_ request: [String:Any], action: String) async throws -> Any {
         guard let window, !requestInFlight else { throw Failure.invalid }
@@ -307,19 +384,30 @@ extension Document {
             panel.allowedContentTypes = [.json]
             panel.allowsMultipleSelection = false
             panel.canChooseDirectories = false
-            guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return NSNull() }
-            return try read(url)
+            guard let url = await choose(panel, window) else { return NSNull() }
+            let opened: [String: Any] = ["text": try read(url), "name": url.lastPathComponent, "file": token(url)]
+            viewer?.noteRecentDocument(url)
+            return opened
         }
         guard let text = request["text"] as? String, let title = request["title"] as? String else { throw Failure.invalid }
         let svg = action == "svg"
+        // Save goes to the diagram's own file once it has one. Save As, and a diagram with no file yet, ask for a name.
+        let held = svg ? nil : request["file"] as? String
+        let own = held.flatMap { files[$0] }
+        if let own, request["another"] as? Bool != true {
+            try write(text, to: own, chosen: ChosenName(own))
+            return ["name": own.lastPathComponent, "file": token(own)]
+        }
         let panel = NSSavePanel()
         panel.allowedContentTypes = svg ? [.svg] : [.json]
-        let safe = title.components(separatedBy:CharacterSet(charactersIn:"/:\n\r")).joined(separator:"-")
-        panel.nameFieldStringValue = String(safe.prefix(64)) + (svg ? ".svg" : ".json")
+        panel.nameFieldStringValue = own?.lastPathComponent ?? Self.suggestedName(title) + (svg ? ".svg" : ".json")
+        if let own { panel.directoryURL = own.deletingLastPathComponent() }
         panel.title = svg ? "Export Diagram" : "Save Diagram"
-        guard await panel.beginSheetModal(for:window) == .OK, let url = panel.url else { return false }
+        guard let url = await choose(panel, window) else { return false }
         try write(text, to:url, chosen:ChosenName(url))
-        return true
+        if svg { return true }
+        viewer?.noteRecentDocument(url)
+        return ["name": url.lastPathComponent, "file": token(url)]
     }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler reply: @escaping @MainActor @Sendable (Any?,String?) -> Void) {
@@ -331,10 +419,16 @@ extension Document {
         switch action {
         case "ready":
             ready = true; reloading = false
-            reply(["recovery":recovery ?? "", "dirty":changed], nil)
+            var state: [String: Any] = ["recovery": recovery ?? "", "dirty": changed, "selected": selectionDue]
+            if let url = files[fileToken] { state["file"] = fileToken; state["fileName"] = url.lastPathComponent }
+            if let given = offered {
+                state["offered"] = ["text": given.text, "name": given.url.lastPathComponent, "file": token(given.url)]
+            }
+            offered = nil; selectionDue = false
+            reply(state, nil)
         case "state":
             if let text = body["text"] as? String, text.utf8.count <= limit { recovery = text }
-            boundWorkbook = body["source"] as? String
+            fileToken = body["file"] as? String ?? ""
             changed = body["dirty"] as? Bool == true
             showChanged()
             reply(true,nil)
@@ -357,14 +451,6 @@ extension Document {
             }
             viewer.window.makeKeyAndOrderFront(nil)
             reply(true,nil)
-        case "saveWorkbook":
-            guard let id=body["id"] as? String, let doc=viewer.documents.first(where: { $0.id == id && $0.kind == "grid" }),
-                  doc.hasGraphicalModels, !doc.fileBusy, !doc.gridUnavailable, window?.attachedSheet == nil,
-                  viewer.window.attachedSheet == nil else { reply(nil,Failure.stale.localizedDescription);return }
-            reply(true,nil)
-            // The file name is asked for over the diagram, which stays in front.
-            viewer.window.makeKeyAndOrderFront(nil)
-            viewer.saveExcel(doc)
         case "help":
             showHelp()
             reply(true,nil)
@@ -373,10 +459,10 @@ extension Document {
                 do { reply(try await self.addToReport(body["item"], viewer: viewer), nil) }
                 catch { reply(nil, error.localizedDescription) }
             }
-        case "sheets","headings","bookModels","storeModel","open","save","svg":
+        case "sheets","headings","bookModels","selected","open","save","svg":
             Task { @MainActor in
                 do {
-                    if ["sheets","headings","bookModels","storeModel"].contains(action) {
+                    if ["sheets","headings","bookModels","selected"].contains(action) {
                         reply(try await self.gridRequest(body,action:action,viewer:viewer), nil)
                     } else {
                         reply(try await self.fileRequest(body,action:action), nil)

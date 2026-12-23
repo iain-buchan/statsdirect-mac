@@ -11,6 +11,11 @@ name: Build and test
 # finish inside the limit). A failure in one group does not stop the others, so one run shows
 # every failure. The check that main requires, `mac`, passes only when every group has passed.
 # A step belongs to the group named in its `if`; steps without one prepare every group.
+#
+# The groups do not run where nothing that is built or tested has changed (`Scripts/ci-scope.sh`): a pull request
+# that changes only records such as Tests/verification.md, and the push to main that merges a pull request whose
+# head has the same files and has passed `mac` already. `mac` then passes on that decision alone. If the decision
+# cannot be made, every group runs.
 
 on:
   push:
@@ -20,14 +25,38 @@ on:
 
 permissions:
   contents: read
+  checks: read # to see that the head of a merged pull request passed `mac`
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: what this run needs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tests: ${{ steps.decide.outputs.tests }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the commit and its parents: a pull request's base, a merge's head
+          persist-credentials: false
+      - name: The rule for records holds
+        run: bash Scripts/ci-scope.sh check
+      - name: Decide whether the groups of tests are needed
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash Scripts/ci-scope.sh "$EVENT" >> "$GITHUB_OUTPUT"
+
   tests:
     name: tests (${{ matrix.group }})
+    # Skipped only on the decision "skip". If the decision failed or is missing, the groups run.
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.tests != 'skip' }}
     strategy:
       fail-fast: false
       matrix:
@@ -147,7 +176,7 @@ jobs:
           cp "$work/broken.xlsx" "$work/Coaching study.xlsx"
           STATSDIRECT_DAG_BOOK_TESTS="$work" bash Scripts/test-graphical-models.sh "$PWD/StatsDirect.app"
           python3 "$tests/workbook-check.py" --exchange "$work/windows-return.xlsx" --origin "$work/mac-origin.xlsx"
-          python3 "$tests/workbook-check.py" --exchange "$work"/result-*/saved-windows-origin.xlsx --origin "$work/windows-origin.xlsx"
+          python3 "$tests/workbook-check.py" --exchange "$work"/result-*/saved-windows-origin.xlsx --kept "$work/windows-origin.xlsx"
       - name: Excel and data file tests
         if: matrix.group == 'engine'
         run: |
@@ -283,16 +312,22 @@ jobs:
 
   mac:
     # The check that main requires. Its name is the one the branch rule knows, and it passes only when every group
-    # of tests has passed. `always()` makes it run, and fail, when a group failed or was cancelled: a job that is
-    # skipped would count as passed.
-    needs: tests
+    # of tests has passed, or when the decision above was that none is needed and none ran. `always()` makes it run,
+    # and fail, when a group failed or was cancelled: a job that is skipped would count as passed.
+    needs: [scope, tests]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Every group of tests passed
+      - name: Every group of tests passed, or none was needed
         env:
+          SCOPE: ${{ needs.scope.result }}
+          WANTED: ${{ needs.scope.outputs.tests }}
           RESULT: ${{ needs.tests.result }}
         run: |
-          echo "tests: $RESULT"
-          test "$RESULT" = success
+          echo "decision: $SCOPE, tests wanted: $WANTED, tests: $RESULT"
+          if test "$SCOPE" = success && test "$WANTED" = skip; then
+            test "$RESULT" = skipped
+          else
+            test "$RESULT" = success
+          fi

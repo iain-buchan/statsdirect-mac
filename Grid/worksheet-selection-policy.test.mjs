@@ -68,3 +68,59 @@ test('a plain press on the active cell starts again from the active range, dropp
   // Ticked columns and rows without a range are left to the grid.
   assert.equal(activeAreaAlone({columns: compact(1), rows: compact(2)}), null);
 });
+
+// Windows 5.4.17, tests/DataSelection/CursorCellChecks.cs: the same cases, with the selections made as the grid makes them.
+{
+  const {dataSelection, noteSelection, worksheetAreas} = await import('./worksheet-selection-policy.mjs');
+  const cell = (x, y) => ({x, y, width: 1, height: 1});
+  const column = (x, height = 13) => ({x, y: 0, width: 1, height});
+  // Each step is one selection the grid takes: [rectangles in the order made, whole columns, whole rows].
+  const steps = (...list) => {
+    let prior = {...empty};
+    for (const [rects, columns = [], rows = []] of list) {
+      const next = {columns: compact(...columns), rows: compact(...rows),
+        ...(rects.length ? {current: {cell: [rects.at(-1).x, rects.at(-1).y], range: rects.at(-1), rangeStack: rects.slice(0, -1)}} : {})};
+      noteSelection(prior, next);
+      prior = next;
+    }
+    return prior;
+  };
+  const shown = selection => JSON.stringify([worksheetAreas(selection), selection.columns.toArray(), selection.rows.toArray()]);
+  const reads = (selection, rects, columns = [], rows = []) =>
+    assert.equal(shown(dataSelection(selection)), JSON.stringify([rects, columns, rows]));
+
+  test('areas added to the cell where the cursor stood are read without that cell', () => {
+    // The user's report: two columns added with Command to the cursor's cell.
+    reads(steps([[cell(1, 0)]], [[cell(1, 0)], [2]], [[cell(1, 0)], [2, 3]]), [], [2, 3]);
+    reads(steps([[cell(2, 0)]], [[cell(2, 0), column(2)]], [[cell(2, 0), column(2), column(3)]]), [column(2), column(3)]);
+    reads(steps([[cell(1, 6)]], [[cell(1, 6), column(0)]]), [column(0)]);
+    reads(steps([[cell(1, 0)]], [[cell(1, 0)], [], [4]]), [], [], [4]);
+    // While the added rectangle is still one cell, in the middle of a drag, nothing is left out.
+    reads(steps([[cell(1, 0)]], [[cell(1, 0), cell(2, 0)]]), [cell(1, 0), cell(2, 0)]);
+  });
+  test('selections that do not begin with the cursor cell are read as they are', () => {
+    reads(steps([[cell(1, 0)]]), [cell(1, 0)]);
+    reads(steps([[column(1)]], [[column(1), column(3)]]), [column(1), column(3)]);
+    reads(steps([[cell(1, 0)]], [[cell(1, 0), cell(3, 0)]], [[cell(1, 0), cell(3, 0), cell(5, 0)]]), [cell(1, 0), cell(3, 0), cell(5, 0)]);
+    // A single cell added after a range, or after a column heading, was clicked with Command held, and stays.
+    reads(steps([[column(2)]], [[column(2), cell(1, 0)]]), [column(2), cell(1, 0)]);
+    reads(steps([[], [2]], [[cell(1, 0)], [2]]), [cell(1, 0)], [2]);
+    // The cursor's cell clicked again with Command held is chosen, and stays once.
+    reads(steps([[cell(1, 0)]], [[cell(1, 0), cell(1, 0)]], [[cell(1, 0), cell(1, 0), column(2)]]), [cell(1, 0), column(2)]);
+    // A first area of two cells is a range, and stays.
+    reads(steps([[{x: 0, y: 0, width: 2, height: 1}]], [[{x: 0, y: 0, width: 2, height: 1}], [2]]), [{x: 0, y: 0, width: 2, height: 1}], [2]);
+    // A selection made in one step, as a test hook or a restored selection makes it, has no cursor cell to leave out.
+    reads(steps([[cell(1, 0), column(2)]]), [cell(1, 0), column(2)]);
+  });
+  test('the cursor cell is forgotten once the selection starts again, and a selection keeps its own reading', () => {
+    reads(steps([[cell(1, 0)]], [[], [2]], [[cell(1, 0)], [2]]), [cell(1, 0)], [2]);
+    const led = steps([[cell(1, 0)]], [[cell(1, 0)], [2]]);
+    assert.equal(dataSelection(led), dataSelection(led));
+    assert.equal(dataSelection(led).current, undefined);
+    // The same selection taken again later, after others, is read as it was (a range pick that is cancelled).
+    noteSelection({...empty}, led);
+    reads(led, [], [2]);
+    const whole = steps([[column(1)]]);
+    assert.equal(dataSelection(whole), whole);
+  });
+}

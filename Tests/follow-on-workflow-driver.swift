@@ -331,8 +331,14 @@ final class FollowOnStage: @unchecked Sendable {
         }
         let (job, fitted) = try await calculated("LogisticRegression", parentSteps)
         let parent = v.newDocument(kind: "operation", title: "LogisticRegression", url: v.root.appendingPathComponent("Grid/operation.html"))
-        parent.operationSourceID = sheet.id; parent.operationSnapshotSourceID = sheet.id; parent.operationSourceSnapshot = snapshot
+        // The form is given its worksheet as StatsDirect gives it when a form is opened from one (`initialOperationSource`): the
+        // page's ready message then sets the source at once. Left to read the worksheet itself, the form ends that read by
+        // starting its analysis, and the read is asynchronous: when it ended after the completed job was bound below, the
+        // job was released and the fit begun again, and the follow-on's button never came (a hosted run of 23 December 2026).
+        parent.operationSourceID = sheet.id; parent.initialOperationSource = snapshot
         try await wait { parent.operationReady }
+        try check(parent.initialOperationSource == nil, "The form took the worksheet it was given when its page was ready")
+        parent.operationSnapshotSourceID = sheet.id; parent.operationSourceSnapshot = snapshot
         parent.operationName = "LogisticRegression"; parent.completedJobID = job
         parent.operationInputEntered = false; parent.operationInputRange = ["columns": [0, 1, 2, 3], "firstRow": 2, "lastRow": 33]
         v.operationScript(parent, "configure", v.analysisCatalog["LogisticRegression"]!)

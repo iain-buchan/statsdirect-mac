@@ -8,25 +8,26 @@
  <svg viewBox="0 0 31 31" width="31" height="31" aria-hidden="true"><path d="M7 25 15 6 25 25H7" stroke="currentColor" stroke-width="1.6" fill="none"/><g fill="currentColor"><circle cx="15" cy="6" r="4.4"/><circle cx="7" cy="25" r="4.4"/><circle cx="25" cy="25" r="4.4"/></g></svg>
  <label class="name">Diagram name<input id="title" maxlength="100" value="Untitled"></label>
  <button id="how" title="Using Graphical models (F1)">How to</button><button id="help" title="Open the Help page on Graphical models">Help</button><i></i>
- <button id="new">New</button><button id="example">Example</button><button id="open">Open JSON</button><button id="save">Save JSON</button><button id="svg">Export SVG</button>
+ <button id="new">New</button><button id="example">Example</button><button id="open" title="Open a diagram file">Open diagram</button><button id="save" title="Save the editable diagram as a file of its own (⌘S)">Save diagram</button><button id="svg">Export SVG</button>
 </header>
-<div class="library" role="group" aria-label="Workbook diagrams">
- <label for="diagrams">Workbook diagrams</label><select id="diagrams" aria-label="Stored diagrams"></select>
- <span class="spacer" id="bookStatus"></span>
- <button id="report" title="Add the picture, the adjustment check and the variables to a report" disabled>Add to report</button>
- <button id="saveBook" class="primary">Save in workbook</button>
+<div class="library" role="group" aria-label="Diagram">
+ <span class="spacer" id="subtitle" role="status"></span>
+ <button id="report" class="primary" title="Add the picture, the adjustment check and the variables to a report" disabled>Add to report</button>
 </div>
 <main>
  <aside id="sources">
   <section class="source-top">
    <div class="row"><h2>Workbook</h2><button id="refresh" class="link">Refresh</button></div>
    <select id="book" aria-label="Workbook"></select>
+   <label id="modelList" hidden>Diagrams in this workbook<select id="diagrams"></select></label>
+   <div id="modelNote" class="hint" hidden>An earlier version saved these here. Changes are not written to the workbook: Save diagram keeps one as a file.</div>
    <label>Worksheet<select id="sheet"></select></label>
    <div class="row"><label>Row<input id="row" type="number" min="0" max="1048576" value="1"></label><label>From<input id="from" value="A" maxlength="3"></label><label>To<input id="to" value="E" maxlength="3"></label></div>
    <div class="hint" id="rowHint">Use row 0 for letters only.</div>
    <button id="read" class="wide">Read headings</button>
   </section>
   <section id="list"><div class="row"><h2>Column headings</h2><button class="link" id="remaining">Add remaining</button></div>
+   <div id="scope" class="hint" hidden></div>
    <button class="wide" id="review" hidden>Confirm matching links</button><div id="headings"></div></section>
   <section class="manual"><h2>Other variables</h2><input id="manual" placeholder="Variable name" aria-label="New variable name" maxlength="160">
    <label class="check"><input type="checkbox" id="latent">Unmeasured</label>

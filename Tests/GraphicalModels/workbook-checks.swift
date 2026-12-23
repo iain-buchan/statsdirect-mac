@@ -2,7 +2,9 @@ import AppKit
 import WebKit
 
 extension GraphicalChecks {
-    // Only read prepared, synthetic fixtures. All XLSX writes go to a new directory.
+    // Only read prepared, synthetic fixtures. All XLSX writes go to a new directory. As Windows 5.4.17 has it, the diagrams
+    // that an earlier version saved in a workbook are shown and never written: an edit made in the editor stays there, and the
+    // workbook's own save keeps the stored diagrams as they were.
     static func workbookChecks(_ v: Viewer, _ path: String) async throws {
         let files = FileManager.default
         let source = URL(fileURLWithPath:path, isDirectory:true)
@@ -13,8 +15,7 @@ extension GraphicalChecks {
         let common = try String(contentsOf:fixtures.appendingPathComponent("ui-common.js"),encoding:.utf8)
         let test = try String(contentsOf:fixtures.appendingPathComponent("ui-workbook.js"),encoding:.utf8)
         func exercise(_ editor: GraphicalModelsEditor, _ route: String) async throws {
-            let switching = ["switch", "switch-failed", "switch-update", "switch-dirty", "saved-switch",
-                             "switch-keyboard", "switch-escape", "switch-restored"].contains(route)
+            let switching = ["switch", "switch-keyboard", "switch-escape", "switch-restored"].contains(route)
             let body = switching ? try String(contentsOf:fixtures.appendingPathComponent("ui-switch.js"),encoding:.utf8) : test
             let values = try await editor.web.callAsyncJavaScript(common+"\n"+body+"\nreturn passed;",
                 arguments:["route":route],in:nil,contentWorld:.page)
@@ -48,7 +49,7 @@ extension GraphicalChecks {
             v.saveExcel(doc,to:file) {done=true}
             try await wait("native Excel save "+name) {
                 if let sheet=v.window.attachedSheet {throw failure("Unexpected sheet during save: \(sheet.title)")}
-                if !done && !doc.fileBusy && !doc.preparingGraphicalSave {
+                if !done && !doc.fileBusy {
                     let notice=try await v.graphicalModels?.web.evaluateJavaScript("document.getElementById('notice').textContent")
                     throw failure("Save stopped: \(String(describing: notice))")
                 }
@@ -94,52 +95,7 @@ extension GraphicalChecks {
             let name=route.hasPrefix("saved-") ? String(route.dropFirst(6)) : route
             print("Loading "+route); fflush(stdout)
             let doc: Document
-            if route=="create" {
-                v.showGraphicalModels()
-                try await wait("empty editor") { v.graphicalModels?.ready == true }
-                guard let editor=v.graphicalModels else {throw failure("No editor")}
-                try await exercise(editor,route)
-                // The example's workbook opens behind the diagram that asked for it.
-                guard editor.inFront, let created=v.documents.first(where:{$0.kind=="grid"}) else {throw failure("No sample workbook behind the diagram")}
-                doc=created
-                try check(doc.hasGraphicalModels && doc.gridDirty && doc.workbookID == nil,"Attached a model before the first Excel save")
-                let csv=try await js(doc.web,"return window.statsDirectGrid.csvSnapshot()") as? [String:Any]
-                try check(csv?["canSaveDocument"] as? Bool == false,"CSV can export data without marking the new model saved")
-                for current in [true,false] {
-                    let r=try await js(doc.web,"return await window.statsDirectGrid.rDataSnapshot(\(current))") as? [String:Any]
-                    guard let id=r?["id"] as? String else { throw failure("Missing R snapshot") }
-                    SnapshotStore.shared.forget(id)
-                    try check(r?["canSaveDocument"] as? Bool == false && doc.gridDirty,"R export keeps the new model dirty, current sheet only = \(current)")
-                }
-                // Save in workbook is one step, as on Windows: the diagram's edits go into the workbook, then the workbook's own save opens.
-                let third="JSON.parse(statsDirectDAG.encode()).nodes[2]"
-                let was=try await js(editor.web,"return \(third).label") as? String ?? ""
-                func rename(_ label:String) async throws {
-                    let quoted=String(data:try JSONEncoder().encode(label),encoding:.utf8) ?? "''"
-                    _ = try await js(editor.web,"""
-                        const id=\(third).id, by=n=>document.getElementById(n);
-                        const set=(n,v)=>{by(n).value=v;by(n).dispatchEvent(new Event('change',{bubbles:true}));};
-                        by('variable').click();set('selected',id);set('label',\(quoted));return true;
-                        """)
-                }
-                try await rename("Pressed save")
-                try await wait("an unsaved diagram edit") {editor.hasUnsavedDiagram(in:doc)}
-                _ = try await js(editor.web,"document.getElementById('saveBook').click();return true;")
-                try await wait("the workbook's save panel") {v.window.attachedSheet is NSSavePanel}
-                let panel=v.window.attachedSheet as? NSSavePanel
-                let named=panel?.nameFieldStringValue.hasSuffix(".xlsx") == true
-                let stored = !editor.hasUnsavedDiagram(in:doc) && doc.gridDirty && editor.inFront
-                panel?.cancel(nil)
-                try await wait("save panel closed") {v.window.attachedSheet == nil}
-                let kept=try await js(editor.web,"return statsDirectDAG.stored() && \(third).label==='Pressed save'") as? Bool == true
-                try check(named && stored && kept,"Save in workbook puts the diagram's edits into the workbook and asks for the workbook's file name over the diagram, in one step")
-                let routed=try await saveRouting(editor)
-                try check(routed=="saveBook,save","With a workbook to take the diagram, Save goes into the workbook and Save As keeps a JSON copy, as on Windows")
-                try await rename(was)
-                try await wait("the earlier name, unsaved") {editor.hasUnsavedDiagram(in:doc)}
-                _ = try await js(editor.web,"await statsDirectDAG.keep();return true;")
-                try await wait("the diagram stored as before") {!editor.hasUnsavedDiagram(in:doc)}
-            } else {
+            do {
                 let input=["repair":"Coaching study","switch":"trial","switch-keyboard":"trial"][route] ?? route
                 let file=(route.hasPrefix("saved-") ? destination : source).appendingPathComponent(input+".xlsx")
                 guard files.fileExists(atPath:file.path) else { throw failure("Missing fixture "+route) }
@@ -177,25 +133,11 @@ extension GraphicalChecks {
                         try await js(editor.web,"return !document.getElementById('diagrams').disabled&&!document.getElementById('refresh').disabled") as? Bool == true
                     }
                 }
+                let opened=doc.gridVersion
                 try await exercise(editor,route)
                 if route=="switch" {
-                    try check(!doc.gridDirty && !editor.hasUnsavedDiagram(in:doc),
-                              "Clean switches, Cancel and Discard leave the stored workbook unchanged")
-                    let revision=doc.gridVersion
-                    do {
-                        // Decline an update through the real busy-document guard.
-                        doc.fileBusy=true
-                        defer { doc.fileBusy=false }
-                        try await exercise(editor,"switch-failed")
-                    }
-                    try check(!doc.gridDirty && doc.gridVersion==revision && editor.hasUnsavedDiagram(in:doc),
-                              "Refused update leaves the workbook unchanged and the original diagram dirty")
-                    try await exercise(editor,"switch-update")
-                    try check(doc.gridDirty && doc.gridVersion==revision+1 && !editor.hasUnsavedDiagram(in:doc),
-                              "Update commits once to the workbook and opens a clean diagram")
-                    try await exercise(editor,"switch-dirty")
-                    try check(doc.gridDirty && doc.gridVersion==revision+1 && !editor.hasUnsavedDiagram(in:doc),
-                              "Changing clean diagrams in a dirty workbook does not store another copy")
+                    try check(!doc.gridDirty && doc.gridVersion==opened && !editor.changed,
+                              "Choosing among the workbook's diagrams, Cancel and Discard leave the workbook unchanged and nothing unsaved")
                 }
                 if route=="switch-keyboard" {
                     try press(editor,"2",19)
@@ -207,13 +149,20 @@ extension GraphicalChecks {
                     try await capture(editor,route)
                 }
             }
-            if excelSheets[route] != nil || ["windows-origin","multiple","create","repair","broken","mac-origin","moved","letters","renamed","switch"].contains(route) {
-                if excelSheets[route] != nil || route=="windows-origin" || route=="repair" {
-                    try await wait("dirty diagram in its own document") {v.graphicalModels?.hasUnsavedDiagram(in:doc) == true}
-                    try check(!doc.gridDirty,"An uncommitted diagram edit alone requires a save before workbook close")
+            if excelSheets[route] != nil || ["windows-origin","multiple","repair","broken","mac-origin","moved","letters","renamed"].contains(route) {
+                if excelSheets[route] != nil || route=="windows-origin" || route=="multiple" {
+                    try await wait("an unsaved diagram edit") {v.graphicalModels?.changed == true}
+                    try check(!doc.gridDirty,"An edit to a diagram from the workbook changes nothing in the workbook, which is not asked to be saved for it")
                 }
                 try await save(doc,"saved-"+route)
                 if route=="mac-origin" {try await save(doc,"saved-"+route)}
+                if route=="windows-origin", let editor=v.graphicalModels {
+                    // The workbook's name changed with its save: the diagram is still that workbook's, and its edit is still unsaved.
+                    try await wait("the workbook's new name under the toolbar") {
+                        try await js(editor.web,"return document.getElementById('subtitle').textContent") as? String == "Unsaved changes · saved-windows-origin.xlsx"
+                    }
+                    try check(editor.changed && !doc.gridDirty,"After the workbook's own save the diagram's edit is still unsaved: Save diagram keeps it as a file")
+                }
             }
             if route=="trial", let editor=v.graphicalModels {
                 func openNext(_ name:String) async throws -> Document {
@@ -231,7 +180,7 @@ extension GraphicalChecks {
                 try await exercise(editor,"switch-to-new")
                 let third=try await openNext("windows-origin.xlsx")
                 try await exercise(editor,"keep-unsaved")
-                try check(editor.hasUnsavedDiagram(in:second) && !editor.hasUnsavedDiagram(in:third),"Unsaved work belongs to the original document")
+                try check(editor.changed && !second.gridDirty && !third.gridDirty,"Unsaved work stays in the editor: neither workbook is changed by it")
                 try await save(third,"different-workbook")
                 try await exercise(editor,"after-other-save")
                 v.remove(third)

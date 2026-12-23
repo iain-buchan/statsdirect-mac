@@ -42,7 +42,6 @@ final class Document {
     var workbookDataCopy = false
     var hasGraphicalModels = false
     var graphicalModelsWarning: String?
-    var preparingGraphicalSave = false
     var pendingWorkbook: [String: Any]?
     var snapshotIDs: [String] = []
     var pendingCSV: String?
@@ -257,6 +256,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     var engineVersion: String { engineInfo["version"] ?? "unknown" }
     var engineRevision: String { String((engineInfo["commit"] ?? "unknown").prefix(12)) }
     var active: Document? { documents.first { $0.item === tabs.selectedTabViewItem } }
+    /// The open tabs in the order in which they were last in front, the latest first: where a closing tab returns to.
+    var recentTabs: [NSTabViewItem] = []
     var worksheetNumber = 0
     var analysisCatalog: [String: [String: Any]] = [:]
     var worksheetCommands: [WorksheetCommand] = []
@@ -475,8 +476,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if let editor = activeGraphEditor {
-            if menuItem.action == #selector(saveDocument) { menuItem.title = "Save Diagram…"; return editor.ready }
-            if menuItem.action == #selector(saveDocumentAs) { menuItem.title = "Save Diagram as JSON…"; return editor.ready }
+            // Save asks for a name the first time, and then saves to the same file (Windows 5.4.17).
+            if menuItem.action == #selector(saveDocument) { menuItem.title = editor.hasFile ? "Save Diagram" : "Save Diagram…"; return editor.ready }
+            if menuItem.action == #selector(saveDocumentAs) { menuItem.title = "Save Diagram As…"; return editor.ready }
             if menuItem.action == #selector(editCommand(_:)), editor.hasKeyboard { return editor.ready }
             if menuItem.action == #selector(printPage), !helpPane.isFocused { return false }
         }
@@ -607,6 +609,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         tabs.selectTabViewItem(documents[(index + delta + documents.count) % documents.count].item)
     }
     func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        if let tabViewItem, recentTabs.first !== tabViewItem {
+            recentTabs.removeAll { $0 === tabViewItem }
+            recentTabs.insert(tabViewItem, at: 0)
+        }
         graphicalModels?.workbooksChanged()
         let learningIsActive = active?.kind == "learn"
         if status.isHidden != learningIsActive {
@@ -788,7 +794,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     func closeDocument(_ doc: Document, sourceRead: Bool = false, tableConfirmed: Bool = false) {
         // The Graphical models tab asks about its own unsaved diagram.
         if doc.isDiagram { graphicalModels?.requestClose(); return }
-        if doc.fileBusy || doc.preparingGraphicalSave { showError("Please wait for the file save to finish."); return }
+        if doc.fileBusy { showError("Please wait for the file save to finish."); return }
         // The unsaved-edits check of an R console reads its editor afresh first (reliability audit R1).
         if let pane = doc.rConsolePane, !sourceRead {
             pane.readSource { [weak self] in
@@ -842,10 +848,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             alert.beginSheetModal(for: window) { response in if response == .alertFirstButtonReturn { self.remove(doc) } }
         } else if doc.gridUnavailable {
             remove(doc)
-        } else if doc.gridDirty || graphicalModels?.hasUnsavedDiagram(in: doc) == true {
+        } else if doc.gridDirty {
             let alert = NSAlert()
             alert.messageText = "Save changes to \(doc.title)?"
-            alert.informativeText = doc.hasGraphicalModels ? "Save your worksheet and diagrams before closing this document." : "Save your worksheet edits before closing this document."
+            alert.informativeText = "Save your worksheet edits before closing this document."
             alert.addButton(withTitle: "Save…")
             alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true
             alert.addButton(withTitle: "Cancel")
@@ -867,7 +873,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
     }
     func closeSavedWorksheet(_ doc: Document) {
-        if !doc.gridDirty && !doc.gridValuePending && graphicalModels?.hasUnsavedDiagram(in: doc) != true && documents.contains(where: { $0 === doc }) { remove(doc) }
+        if !doc.gridDirty && !doc.gridValuePending && documents.contains(where: { $0 === doc }) { remove(doc) }
     }
     func remove(_ doc: Document) {
         if let pick = doc.worksheetRangePick, let form = documents.first(where: { $0.id == pick.formID }) {
@@ -890,6 +896,13 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         doc.web.stopLoading(); documents.removeAll { $0 === doc }
         scriptAI.documentClosed(doc)
         worksheetAI?.documentClosed(doc)
+        // Closing the tab in front returns to the tab that was in front before it, in order of use and for every kind of
+        // tab (Windows 5.4.17). An NSTabView left to itself chooses by position. The earlier tab is chosen first, so the
+        // tab view never makes a choice of its own that would bring some other tab forward for a moment.
+        recentTabs.removeAll { $0 === doc.item }
+        if tabs.selectedTabViewItem === doc.item, let earlier = recentTabs.first(where: { tabs.tabViewItems.contains($0) }) {
+            tabs.selectTabViewItem(earlier)
+        }
         tabs.removeTabViewItem(doc.item)
         graphicalModels?.workbooksChanged()
         updateWindowMenu(); status.stringValue = "\(documents.count) open documents"
@@ -900,9 +913,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     /// models tab's own Open JSON button.
     @objc func openFile() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = (Self.excelExtensions + ["csv", "tsv", "rds", "rdata", "rda", "r", "cs", "vb", "html", "htm", "rtf", "txt", "ipynb", "sdw", RSessionFormat.fileExtension]).compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = (Self.excelExtensions + ["csv", "tsv", "rds", "rdata", "rda", "r", "cs", "vb", "html", "htm", "rtf", "txt", "ipynb", "sdw", "json", RSessionFormat.fileExtension]).compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = true; panel.canChooseDirectories = false
-        panel.message = "Open Excel, CSV or R data, a script, an HTML or legacy RTF report, a StatsDirect Jupyter notebook or an R session."
+        panel.message = "Open Excel, CSV or R data, a script, an HTML or legacy RTF report, a StatsDirect Jupyter notebook, an R session or a causal diagram."
         panel.beginSheetModal(for: window) { response in
             guard response == .OK else { return }
             self.openDocumentURLs(panel.urls)
@@ -940,7 +953,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
     /// Save As always asks where: for a report with the format choice (HTML, or a Word or PDF copy), for anything else as Save does.
     @objc func saveDocumentAs() {
-        if let editor = activeGraphEditor { editor.command("saveCopy"); return }
+        if let editor = activeGraphEditor { editor.command("saveAs"); return }
         if let svg = NSApp.keyWindow?.windowController as? RConsoleSVGWindow { svg.saveSVG(); return }
         if let pdf = NSApp.keyWindow?.windowController as? RConsolePDFWindow { pdf.savePDF(); return }
         if let doc = active, doc.kind == "report" { saveReportAs(doc); return }
@@ -1072,7 +1085,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         return true
     }
     private func approveApplicationClose() -> Bool {
-        if documents.contains(where: { $0.fileBusy || $0.preparingGraphicalSave }) { showError("Please wait for the file save to finish."); return false }
+        if documents.contains(where: { $0.fileBusy }) { showError("Please wait for the file save to finish."); return false }
         if running { showError("Please wait for the running analysis to finish, or cancel it from its form."); return false }
         if closeApproved { return true }
         if graphicalModels?.allowsDiscard() == false { return false }

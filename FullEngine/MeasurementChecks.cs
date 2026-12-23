@@ -366,7 +366,7 @@ namespace StatsDirect.UI {
             return sample.Summarize();
         }
 
-        // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:271-360
+        // windows-copy begin StatsDirectUI/UI/frmSpreadsheetGear.MeasurementDiagnostics.cs:274-363
         private sealed class MeasurementAccumulator
         {
             private readonly List<double> smallSample = new(MeasurementDistributionDiagnostics.LargeSampleThreshold);

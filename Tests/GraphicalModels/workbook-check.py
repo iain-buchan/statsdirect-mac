@@ -3,6 +3,7 @@
 python3 Tests/GraphicalModels/workbook-check.py --fixtures /tmp/graph-examples
 python3 Tests/GraphicalModels/workbook-check.py --exchange /tmp/graph-examples/standard.xlsx
 python3 Tests/GraphicalModels/workbook-check.py --exchange windows-return.xlsx --origin mac-origin.xlsx
+python3 Tests/GraphicalModels/workbook-check.py --exchange saved-windows-origin.xlsx --kept windows-origin.xlsx
 """
 import argparse
 import base64
@@ -237,6 +238,21 @@ def check_edit(original, result):
     print('PASS expected Practice edit, workbook cells and link identities preserved')
 
 
+def check_kept(original, result):
+    """A workbook saved by a version that no longer writes the editor's changes: every diagram, the active one and the
+    anchors are as they were. A Save As may refresh the workbook name in the links."""
+    before, size = copy.deepcopy(original)
+    after, saved_size = result
+    require(size == saved_size, 'Worksheet size changed')
+    require(len(before['models']) == len(after['models']), 'The save added or removed a diagram')
+    for model, other in zip(before['models'], after['models']):
+        for node, peer in zip(model['diagram']['nodes'], other['diagram']['nodes']):
+            if node['link'] and peer['link']:
+                node['link']['workbook'] = peer['link']['workbook']
+    require(before == after, 'The save changed a diagram, the active model or an anchor')
+    print('PASS the save kept every diagram, the active model and the anchors: no edit made in the editor was written')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -244,12 +260,15 @@ if __name__ == '__main__':
     mode.add_argument('--exchange', type=Path, metavar='FILE')
     parser.add_argument('--expected', type=Path, metavar='JSON')
     parser.add_argument('--origin', type=Path, metavar='FILE', help='Verify the agreed Mac or Windows edit')
+    parser.add_argument('--kept', type=Path, metavar='FILE', help='Verify that the save changed no diagram of this workbook')
     args = parser.parse_args()
     if args.fixtures:
-        if args.expected or args.origin:
-            parser.error('--expected and --origin require --exchange')
+        if args.expected or args.origin or args.kept:
+            parser.error('--expected, --origin and --kept require --exchange')
         fixtures(args.fixtures)
     else:
         result = check_exchange(args.exchange, args.expected)
         if args.origin:
             check_edit(check_exchange(args.origin), result)
+        if args.kept:
+            check_kept(check_exchange(args.kept), result)

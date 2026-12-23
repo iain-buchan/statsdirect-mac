@@ -4,6 +4,45 @@ export function worksheetAreas(selection) {
   return current?.range ? [...(current.rangeStack ?? []), current.range] : [];
 }
 
+// Windows 5.4.17 (Range.DataAreas, SelectedAreas): a selection of several areas that begins with a single cell and also
+// holds an area of more than one cell was made by adding to the cell where the cursor stood, with Command held from the
+// first click. That cell is the cursor, not a column of one row, and the readers of the selection leave it out: the
+// analyses, AI Assist's reads and cards, the worksheet's data for R and the headings for Graphical models. A single cell
+// added later was chosen, and stays, as do selections of single cells only. Editing commands act on the whole selection.
+//
+// The grid library keeps rectangles in the order they were made, but whole columns and whole rows apart from them, so the
+// order of a cell and a column heading is not in the selection itself. The cell that was the whole selection when areas
+// began to be added is remembered here, per selection, for as long as it stays the first rectangle.
+const leads = new WeakMap(), read = new WeakMap();
+const singleCell = area => !!area && area.width === 1 && area.height === 1;
+
+// Called for every selection the grid takes, with the one before it.
+export function noteSelection(prior, next) {
+  if (!next || leads.has(next)) return next;
+  const areas = worksheetAreas(next), first = areas[0];
+  if (!singleCell(first)) return next;
+  const lead = prior && prior !== next ? leads.get(prior) : undefined;
+  if (areas.length === 1 && !next.columns.length && !next.rows.length) leads.set(next, {x: first.x, y: first.y});
+  else if (lead && lead.x === first.x && lead.y === first.y) leads.set(next, lead);
+  return next;
+}
+
+// The selection as its readers take it: without the cell where the cursor stood, when areas were added to that cell.
+export function dataSelection(selection) {
+  const lead = selection && leads.get(selection);
+  if (!lead) return selection;
+  if (read.has(selection)) return read.get(selection);
+  const current = selection.current, areas = worksheetAreas(selection);
+  const wider = areas.slice(1).some(area => !singleCell(area)) || selection.columns.length > 0 || selection.rows.length > 0;
+  let result = selection;
+  if (wider) {
+    const stack = current.rangeStack ?? [];
+    result = {...selection, current: stack.length ? {...current, rangeStack: stack.slice(1)} : undefined};
+  }
+  read.set(selection, result);
+  return result;
+}
+
 function mixesSelectionKinds(selection) {
   return Number(!!selection.current?.range) + Number(!!selection.columns.length) + Number(!!selection.rows.length) > 1;
 }

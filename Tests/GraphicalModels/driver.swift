@@ -131,7 +131,7 @@ struct GraphicalChecks {
         try check(try await js(opened.web, """
             return (await window.webkit.messageHandlers.graphicalModels.postMessage({action:'catalog'})).length === 0;
             """) as? Bool == true, "A blank editor opens without a workbook")
-        let editor = try await tabChecks(v, opened)
+        let editor = try await fileChecks(v, try await tabChecks(v, opened))
         let web = editor.web
         guard let testGraph = Bundle.main.url(forResource:"windows-return", withExtension:"json", subdirectory:"GraphicalFixtures") else { throw failure("Missing return file") }
         let model = try editor.read(testGraph)
@@ -221,6 +221,7 @@ struct GraphicalChecks {
             """) as? Bool == true, "Same-name reopen leaves the old document request invalid")
         try check(try Data(contentsOf: url) == original && !fresh.gridDirty && v.active === fresh && v.documents.filter({ !$0.isDiagram }).count == 1,
                   "The source file is byte-identical and only its pristine worksheet is open")
+        try await selectionChecks(v, editor, fresh)
         editor.show()
         try await wait("the diagram's tab in front again") { editor.inFront && editor.window?.isKeyWindow == true }
         try await editorChecks(v, editor, fresh)

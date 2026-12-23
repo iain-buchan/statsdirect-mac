@@ -736,6 +736,16 @@ function loadRecord(record) {
   notice(absent.length?'Review unconfirmed links. No column has been substituted for a missing or unavailable source.'
     :'Opened from '+book.name+'. Workbook links use named cells. Headings are the saved labels.',!!absent.length);
 }
+// A refresh that starts while the catalogue is being read replaces that read: the tab coming to the front asks for one, and
+// so does a change in the open workbooks. Whoever goes on to open the workbook's diagram reads again until its own read is
+// the one that finished, so the diagram still opens.
+async function settledCatalog(preferred='', force=false) {
+  for(let attempt=0;attempt<4;attempt++) {
+    const mine=epoch+1;
+    await catalog(preferred,force);
+    if(epoch===mine)return;
+  }
+}
 async function fetchLibrary(generation, target) {
   const next=target?.hasModels ? await post('bookModels',target) : null;
   if(epoch!==generation||target?.id!==book?.id)return;
@@ -769,7 +779,7 @@ async function openWorkbook(id) {
       notice('Your edits have been kept. Select a diagram under Workbook diagrams to switch.');return;
     }
     const before=editGeneration;
-    await catalog(id,true);
+    await settledCatalog(id,true);
     if(before!==editGeneration||book?.id!==id||libraryDoc!==id||!library)return;
     loadRecord(library.models.find(r=>r.id===library.active));
   } catch(e) {fail(e);}
@@ -929,7 +939,7 @@ async function start() {
   const state=await post('ready');
   if(state.recovery) replace(decodeDiagram(state.recovery),!state.dirty,'Restored this diagram. Review any worksheet links.');
   else {render();fit();track();}
-  await catalog();
+  await settledCatalog();
   if(!state.recovery && library?.active && !model.nodes.length && saved===JSON.stringify(model)) {
     loadRecord(library.models.find(r=>r.id===library.active));
   }

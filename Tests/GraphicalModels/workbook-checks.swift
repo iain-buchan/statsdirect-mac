@@ -227,6 +227,7 @@ extension GraphicalChecks {
                 }
                 let second=try await openNext("mac-origin.xlsx")
                 try check(editor===v.graphicalModels,"An existing clean editor is reused")
+                try await exercise(editor,"refresh-race")
                 try await exercise(editor,"switch-to-new")
                 let third=try await openNext("windows-origin.xlsx")
                 try await exercise(editor,"keep-unsaved")

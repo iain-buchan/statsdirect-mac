@@ -1,3 +1,19 @@
+if(route==='refresh-race'){
+ // The tab coming to the front asks for the workbook list again. On a hosted run of 23 December 2026 that refresh replaced
+ // the read that was about to show a workbook's diagram, and the diagram never appeared. Here both start in one turn.
+ const french=()=>data().title==='Coaching – progrès', settled=()=>!by('refresh').disabled&&!by('diagrams').disabled;
+ const idOf=name=>[...by('book').options].find(o=>o.textContent.includes(name))?.value;
+ await until(()=>french()&&settled()&&by('diagrams').options.length===1,'the second workbook’s diagram');
+ const first=idOf('trial.xlsx'),second=idOf('mac-origin.xlsx');
+ check(first&&second&&first!==second,'both workbooks are listed beside the diagram');
+ const opened=dag.openWorkbook(first);dag.command('catalog');await opened;
+ await until(()=>!french()&&settled()&&by('diagrams').options.length===2&&data().nodes.length>=5,
+   'the first workbook’s diagram after a list refresh raced its opening');
+ check(true,'a workbook list refresh that starts while a diagram is opening does not leave the old diagram in place');
+ await dag.openWorkbook(second);
+ await until(()=>french()&&settled()&&by('diagrams').options.length===1,'the second workbook’s diagram again');
+ return passed;
+}
 if(route==='switch-to-new'){
  await until(()=>data().title==='Coaching – progrès'&&by('diagrams').options.length===1&&data().nodes[0].link.workbook==='mac-origin.xlsx','new workbook appears in existing editor');
  check(data().nodes.slice(0,5).every(n=>dag.reviewed(n.id)),'automatically changes to the second workbook');

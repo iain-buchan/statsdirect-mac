@@ -412,11 +412,30 @@ final class FollowOnStage: @unchecked Sendable {
         }
         const names=root.querySelector('details');names.open=true;
         for(let i=0;i<100&&!names.querySelector('.field input');i++)await new Promise(r=>setTimeout(r,20));
+        const until=async(test,what)=>{
+          for(let i=0;i<400;i++){if(test())return;await new Promise(r=>setTimeout(r,25));}
+          throw new Error('Entering the column '+p.name+': '+what+' (the editor reads "'+editor.textContent+'" and holds "'+cell.value+'")');
+        };
+        const editor=root.querySelector('.cell-editor'),cell=editor.querySelector('input');
+        const at=row=>editor.textContent.startsWith('Row '+(row+1)+',');
+        const key=name=>cell.dispatchEvent(new KeyboardEvent('keydown',{key:name,bubbles:true}));
+        // The grid takes no typing while it loads.
+        await until(()=>!root.querySelector('fieldset:disabled'),'its grid is still loading');
         await change(names.querySelector('.field input'),v.columns[0].title);
-        const cell=root.querySelector('.cell-editor input');
-        for(const value of v.columns[0].values){
-          await change(cell,value);
-          cell.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await tick();
+        const values=v.columns[0].values.map(String);
+        await until(()=>at(0)&&cell.value==='','the editor does not start on an empty first row');
+        for(let i=0;i<values.length;i++){
+          await change(cell,values[i]);
+          key('Enter');await tick();
+          // Nothing more is typed until the editor shows the next row, empty. A value typed while it still shows the last one
+          // is not a change when the two are equal (North, North), and on a slow hosted runner of 23 December 2026 the column
+          // then reached the engine short of its rows.
+          await until(()=>at(i+1)&&cell.value==='','the editor did not move to an empty row '+(i+2));
+        }
+        // The column is read back from the grid, last row first, before the form is submitted.
+        for(let i=values.length-1;i>=0;i--){
+          key('ArrowUp');await tick();
+          await until(()=>at(i)&&cell.value===values[i],'row '+(i+1)+' does not hold '+values[i]);
         }
       } else await change(root.querySelector('.field input'),v);
     }

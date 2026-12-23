@@ -150,8 +150,9 @@ extension GraphicalChecks {
         try await wait("the Help page on Graphical models") {
             v.helpPane.visible && v.helpPane.web.url?.path.hasSuffix("/graphics/graphical_models.htm") == true
         }
+        // The address is the page's before its text has arrived: on a hosted run of 23 December 2026 the page had no body yet.
         try await wait("the page's words") {
-            try await js(v.helpPane.web, "return document.body.innerText.includes('Graphical models')") as? Bool == true
+            try await js(v.helpPane.web, "return document.body?.innerText.includes('Graphical models') === true") as? Bool == true
         }
         try check(v.active === last && v.graphicalModels === editor, "Help opens the Graphical models page, and the diagram's tab stays in front")
         v.helpPane.hide()

@@ -256,6 +256,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     var engineVersion: String { engineInfo["version"] ?? "unknown" }
     var engineRevision: String { String((engineInfo["commit"] ?? "unknown").prefix(12)) }
     var active: Document? { documents.first { $0.item === tabs.selectedTabViewItem } }
+    /// The open tabs in the order in which they were last in front, the latest first: where a closing tab returns to.
+    var recentTabs: [NSTabViewItem] = []
     var worksheetNumber = 0
     var analysisCatalog: [String: [String: Any]] = [:]
     var worksheetCommands: [WorksheetCommand] = []
@@ -607,6 +609,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         tabs.selectTabViewItem(documents[(index + delta + documents.count) % documents.count].item)
     }
     func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        if let tabViewItem, recentTabs.first !== tabViewItem {
+            recentTabs.removeAll { $0 === tabViewItem }
+            recentTabs.insert(tabViewItem, at: 0)
+        }
         graphicalModels?.workbooksChanged()
         let learningIsActive = active?.kind == "learn"
         if status.isHidden != learningIsActive {
@@ -890,6 +896,13 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         doc.web.stopLoading(); documents.removeAll { $0 === doc }
         scriptAI.documentClosed(doc)
         worksheetAI?.documentClosed(doc)
+        // Closing the tab in front returns to the tab that was in front before it, in order of use and for every kind of
+        // tab (Windows 5.4.17). An NSTabView left to itself chooses by position. The earlier tab is chosen first, so the
+        // tab view never makes a choice of its own that would bring some other tab forward for a moment.
+        recentTabs.removeAll { $0 === doc.item }
+        if tabs.selectedTabViewItem === doc.item, let earlier = recentTabs.first(where: { tabs.tabViewItems.contains($0) }) {
+            tabs.selectTabViewItem(earlier)
+        }
         tabs.removeTabViewItem(doc.item)
         graphicalModels?.workbooksChanged()
         updateWindowMenu(); status.stringValue = "\(documents.count) open documents"

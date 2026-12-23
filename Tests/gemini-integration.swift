@@ -517,6 +517,25 @@ extension CopilotChecks {
                       $0["text"] == WorksheetAIPane.unsentDraft + hidden && $0["localOnly"] == "true" && $0["pendingDelivery"] == nil
                   } && recorded().count == previous+4, "closing and reopening the pane keeps both drafts locally without sending")
         pane.input.string = ""
+        // A request for a tool, refused while the workbook is not shared, names the sharing step in the words on the pane
+        // (Windows 5.4.17: a user's selection with the workbook not shared; the message did not say how to share).
+        func lastReply(_ web: WKWebView) async -> String {
+            let text = try? await web.evaluateJavaScript("Array.from(document.querySelectorAll('article.assistant')).at(-1)?.textContent")
+            return text as? String ?? ""
+        }
+        try "tool".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+        let button = pane.sharingButton.title
+        pane.input.string = "What is in my data?"
+        pane.send()
+        try await wait("Gemini's request is blocked") { !pane.isBusy }
+        let workbookStep = GeminiText.toolBlocked + " To let Gemini see this workbook, choose " + button
+            + " below, tick Share open workbook data and confirm, then send your question again."
+        try await wait("the sharing step beside the question") { await lastReply(pane.transcript.web).contains(workbookStep) }
+        let named = ["Workbook not shared", "Question only"].contains(button) && pane.sharingButton.title == button
+        try check(named && pane.share.state == .off && pane.share.title.hasPrefix("Share open workbook data"),
+                  "a tool request refused while the workbook is not shared names the sharing step in the words on the pane")
+        try "".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+        pane.input.string = ""
         let ai = v.scriptAI
         ai.open(report)
         try await wait("Gemini report pane") { ai.visible && !ai.isBusy && v.aiService.account != nil }
@@ -596,6 +615,17 @@ extension CopilotChecks {
         ai.sharingChanged()
         let plain = try await sendFromPane("What else should I learn?")
         try check(plain == "What else should I learn?", "with script sharing off the question alone is sent")
+        try "tool".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+        ai.input.string = "What does my script do with my data?"
+        ai.send()
+        try await wait("Gemini's request is blocked in the script pane") { !ai.isBusy }
+        let scriptStep = GeminiText.toolBlocked
+            + " To let Gemini see your script or data, choose Sharing options below, tick what to share and confirm, then send your question again."
+        try await wait("the sharing step in the script pane") { await lastReply(ai.transcript.web).contains(scriptStep) }
+        try check(ai.contextButton.title.contains("Sharing options") && ai.shareScript.state == .off && ai.shareWorkbook.state == .off,
+                  "with nothing shared the script pane names Sharing options, which is what its button reads")
+        try "".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
+        ai.input.string = ""
         // Change documents as the request is preparing its context, before it can append its usual outgoing row.
         let switching = "PRIVATE_UNSENT_SWITCH_SCRIPT", newer = "PRIVATE_UNSENT_SWITCH_NEWER", atSwitch = recorded().count
         ai.input.string = switching

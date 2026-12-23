@@ -2470,7 +2470,12 @@ final class WorksheetAIPlotLabel: NSTextField {
                 }
                 let reads = Self.encode(context.reads)
                 // Why a Gemini reply ended stays beside its question (Windows 5.4.12). It is never sent with a later one.
-                let geminiReason = provider == .gemini && !stopped ? (error as? GeminiFailure).flatMap { $0.kind == .turn ? $0.message : nil } : nil
+                // A blocked request with nothing shared says how to share, naming the sharing button as it reads (Windows 5.4.17).
+                let turnReason = provider == .gemini && !stopped ? (error as? GeminiFailure).flatMap { $0.kind == .turn ? $0.message : nil } : nil
+                let sharingButtonWords = currentQuestionOnly ? "Question only" : "Workbook not shared"
+                let geminiReason = turnReason.map {
+                    GeminiText.failureText($0, nothingShared: !shared && !singleResult, worksheetButton: sharingButtonWords, report: false)
+                }
                 if !partial.isEmpty {
                     // An incomplete reply: its completed code can still be copied, or opened in R for review, as on Windows
                     // (ScriptAIPane.cs). It keeps the worksheet values read for it, which that code may use. A blank line puts

@@ -81,12 +81,15 @@ extension Document {
     private var limit: Int { Self.limit }
     private static let channel = "graphicalModels"
     private enum Failure: LocalizedError {
-        case stale, invalid, file
+        case stale, invalid, file, large, stranger
         var errorDescription: String? {
             switch self {
             case .stale: return "The workbook changed or is unavailable. Finish any cell edit, refresh and read the headings again."
             case .invalid: return "This request cannot be completed. Check the worksheet and heading range."
             case .file: return "Choose a UTF-8 diagram file of at most 2 MB."
+            // Windows' sentences for a file that cannot be a diagram file (`GraphicalModelsView.ReadModelFile`), with the Mac's limit.
+            case .large: return "This diagram file is larger than 2 MB."
+            case .stranger: return "This is not a diagram file."
             }
         }
     }
@@ -237,12 +240,14 @@ extension Document {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let data = try handle.read(upToCount: limit + 1) ?? Data()
-        guard data.count <= limit, let text = String(data: data, encoding: .utf8) else {
-            throw NotDiagram(reason: Failure.file.localizedDescription)
-        }
+        guard data.count <= limit else { throw NotDiagram(reason: Failure.large.localizedDescription) }
+        // What is not text, or is JSON of another shape than an object, is no diagram file: Windows says the same of both.
+        let stranger = NotDiagram(reason: Failure.stranger.localizedDescription)
+        guard let text = String(data: data, encoding: .utf8) else { throw stranger }
         // A file that is not JSON at all is refused as any unreadable file is.
         let parsed = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
-        guard let model = parsed as? [String: Any], model["format"] as? String == "StatsDirect-DAG" else {
+        guard let model = parsed as? [String: Any] else { throw stranger }
+        guard model["format"] as? String == "StatsDirect-DAG" else {
             throw NotDiagram(reason: "It is not a StatsDirect causal diagram.")
         }
         return text
@@ -357,8 +362,9 @@ extension Document {
     func read(_ url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        guard let data = try handle.read(upToCount:limit + 1), data.count <= limit,
-              let result = String(data:data, encoding:.utf8) else { throw Failure.file }
+        let data = try handle.read(upToCount:limit + 1) ?? Data()
+        guard data.count <= limit else { throw Failure.large }
+        guard let result = String(data:data, encoding:.utf8) else { throw Failure.stranger }
         return result
     }
     /// The answer to a file panel of the diagram's. StatsDirect shows the panel; a check answers in its place, and sees how the

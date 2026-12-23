@@ -251,8 +251,14 @@ extension GraphicalChecks {
         let broken = folder.appendingPathComponent("broken.json")
         try Data("{\"format\":".utf8).write(to: broken)
         let missing = folder.appendingPathComponent("missing.json")
+        let list = folder.appendingPathComponent("a-list.json")
+        try Data("[1, 2]".utf8).write(to: list)
+        let notText = folder.appendingPathComponent("not-text.json")
+        try Data([0x7B, 0xFF, 0xFE, 0x7D]).write(to: notText)
+        let large = folder.appendingPathComponent("large.json")
+        try Data(repeating: 0x20, count: (2 << 20) + 1).write(to: large)
         var reasons: [String] = []
-        for refusedFile in [stranger, broken, missing] {
+        for refusedFile in [stranger, broken, missing, list, notText, large] {
             v.openDocumentURLs([refusedFile])
             let said = try await answerSheet(v, "OK")
             let opening = "Could not open '" + refusedFile.path + "' as a causal diagram. "
@@ -260,10 +266,13 @@ extension GraphicalChecks {
             let rest = said.components(separatedBy: opening).last ?? ""
             reasons.append(said.contains(opening) ? rest.components(separatedBy: "\n").first ?? "" : said)
         }
-        let because = reasons == ["It is not a StatsDirect causal diagram.", "Check the file and try again.", "Check the file and try again."]
+        let retry = "Check the file and try again."
+        let noFile = "This is not a diagram file."
+        let expected = ["It is not a StatsDirect causal diagram.", retry, retry, noFile, noFile, "This diagram file is larger than 2 MB."]
+        let because = reasons == expected
         let intact = try await held(web) == "Kept study 2|Kept study.json|false"
         if !because { print("REASONS: \(reasons)") }
-        try check(because && intact, "A file that is no diagram, one that is not JSON and one that is missing are each refused with the reason, and the diagram stays")
+        try check(because && intact, "A file that is no diagram, one that is not JSON, one that is missing, a list, one that is not text and one over 2 MB are each refused with the reason, and the diagram stays")
 
         // With no Graphical models tab open, the file opens one.
         guard let tab = editor.document else { throw failure("No tab") }

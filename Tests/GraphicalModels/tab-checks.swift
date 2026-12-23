@@ -266,7 +266,27 @@ extension GraphicalChecks {
         item["title"] = "Untitled diagram"
         let unnamed = try GraphicalReport.html(item)
         try check(unnamed.hasPrefix("<h2>Graphical model</h2><figure><svg"), "A diagram that was given no name goes in under the heading alone")
+        // Closing the tab in front returns to the tab that was in front before it, in order of use (Windows 5.4.17). Iain's
+        // sequence on Windows: Graphical models, Add to report, close the report; the first workbook came forward.
+        guard let diagramTab = editor.document else { throw failure("No diagram tab") }
+        let second = v.newDocument(kind: "note", title: "Second", html: "<p>Second</p>")
+        let third = v.newDocument(kind: "note", title: "Third", html: "<p>Third</p>")
+        v.tabs.selectTabViewItem(diagramTab.item)
+        v.tabs.selectTabViewItem(report.item)
         v.remove(report)
+        try await wait("report closed") { !v.documents.contains { $0 === report } }
+        try check(v.active === diagramTab, "Closing the report returns to Graphical models, which was in front before it")
+        let fourth = v.newDocument(kind: "note", title: "Fourth", html: "<p>Fourth</p>")
+        v.tabs.selectTabViewItem(second.item)
+        v.tabs.selectTabViewItem(fourth.item)
+        v.remove(fourth)
+        try check(v.active === second, "A closed tab returns to the one used before it, which is neither the first tab nor a neighbour")
+        v.remove(second)
+        try check(v.active === diagramTab, "and then to the one used before that")
+        v.tabs.selectTabViewItem(third.item)
+        v.tabs.selectTabViewItem(diagramTab.item)
+        v.remove(third)
+        try check(v.active === diagramTab && v.recentTabs.count == 1, "Closing a tab that is not in front leaves the tab in front where it is")
         try await wait("report closed") { v.documents.count == 1 && v.active === editor.document }
     }
 

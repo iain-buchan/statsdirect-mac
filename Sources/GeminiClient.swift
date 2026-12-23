@@ -20,6 +20,20 @@ enum GeminiText {
     static let getCLIHelp = "Opens Google's Get started page in your browser. Choose Antigravity CLI there."
     static let pageNotOpened = "The browser could not open. Google's Get started page is at antigravity.google/docs/getting-started."
     static let toolBlocked = "Gemini requested a tool or permission. StatsDirect blocked the request. Ask a self-contained question or approve a result for interpretation."
+    /// What a pane shows for a reply that Gemini could not give (Windows 5.4.17, `ScriptAIPane.GeminiFailureText`). With
+    /// nothing shared Gemini receives the typed question alone, and a question about the user's data makes it ask for a
+    /// tool to look for them. StatsDirect blocks that request, so the message then names the step that lets Gemini see
+    /// the data. `worksheetButton` is what the worksheet pane's sharing button reads; nil in the report and script panes.
+    static func failureText(_ message: String, nothingShared: Bool, worksheetButton: String?, report: Bool) -> String {
+        guard message == toolBlocked, nothingShared else { return message }
+        if let worksheetButton {
+            return message + " To let Gemini see this workbook, choose " + worksheetButton
+                + " below, tick Share open workbook data and confirm, then send your question again."
+        }
+        let kind = report ? "report" : "script"
+        return message + " To let Gemini see your " + kind
+            + " or data, choose Sharing options below, tick what to share and confirm, then send your question again."
+    }
     static let limit = "Gemini’s free allowance may be exhausted. Check your Google account and try again later."
     static let incomplete = "Gemini did not finish the reply. Review your question and try again."
     static let signInExpired = "Google sign-in expired. Reconnect in AI Options."

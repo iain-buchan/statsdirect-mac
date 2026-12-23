@@ -514,8 +514,10 @@ import WebKit
                 }
                 guard requestID==token else { return }
                 // Why a Gemini reply ended stays beside its question (Windows 5.4.12). It is never sent with a later one.
+                // A blocked request with nothing shared says how to share (Windows 5.4.17); the notice keeps the short words.
                 let geminiReason = viewer.aiService.provider == .gemini && !(error is CancellationError)
-                    ? (error as? GeminiFailure).flatMap { $0.kind == .turn ? $0.message : nil } : nil
+                    ? (error as? GeminiFailure).flatMap { $0.kind == .turn ? $0.message : nil }
+                        .map { GeminiText.failureText($0, nothingShared: !sharing, worksheetButton: nil, report: reportMode) } : nil
                 if partial.isEmpty, sent, let geminiReason {
                     chat.messages.append(["id":replyID,"role":"assistant","text":geminiReason,"incomplete":"true","permissionAcknowledgment":"true"])
                 }

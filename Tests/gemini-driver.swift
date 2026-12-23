@@ -246,6 +246,24 @@ final class FileKeeper: GeminiSignInKeeper {
         expect(prompts().count == 2 && state.delivered == 2,"material that changed stops the question before anything is written")
         state.valid = true
 
+        // A blocked request with nothing shared names the sharing step, in each pane's own words (Windows 5.4.17).
+        do {
+            let blocked = GeminiText.toolBlocked
+            let inWorkbook = GeminiText.failureText(blocked, nothingShared: true, worksheetButton: "Workbook not shared", report: false)
+            let workbookWords = " To let Gemini see this workbook, choose Workbook not shared below, tick Share open workbook data and confirm, then send your question again."
+            let inReport = GeminiText.failureText(blocked, nothingShared: true, worksheetButton: nil, report: true)
+            let reportWords = " To let Gemini see your report or data, choose Sharing options below, tick what to share and confirm, then send your question again."
+            let inScript = GeminiText.failureText(blocked, nothingShared: true, worksheetButton: nil, report: false)
+            let questionOnly = GeminiText.failureText(blocked, nothingShared: true, worksheetButton: "Question only", report: false)
+            expect(inWorkbook == blocked + workbookWords, "a blocked request with the workbook not shared names the sharing step")
+            expect(inReport == blocked + reportWords, "in the report pane it names Sharing options and the report")
+            expect(inScript.contains(" To let Gemini see your script or data, choose Sharing options below,"), "in the script pane it names the script")
+            expect(questionOnly.contains(", choose Question only below, tick Share open workbook data and confirm,"), "the sharing button is named as it reads")
+            let shared = GeminiText.failureText(blocked, nothingShared: false, worksheetButton: "Workbook not shared", report: false)
+            let timedOut = GeminiText.failureText(GeminiText.timedOut, nothingShared: true, worksheetButton: "Workbook not shared", report: false)
+            expect(shared == blocked && timedOut == GeminiText.timedOut, "the step is named only for a blocked request with nothing shared")
+        }
+
         // What ends only the exchange: the connection stays, and the next question starts Antigravity's worker again.
         for (which, words) in [("tool",GeminiText.toolBlocked),("filesystem",GeminiText.toolBlocked),("tool-update",GeminiText.toolBlocked),
                                ("notify",GeminiText.unexpected),("malformed",GeminiText.unreadable),("interrupted",GeminiText.communication),

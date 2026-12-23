@@ -7,5 +7,6 @@ for (const [kind,change] of Object.entries({
  const copy=data();change(copy);let refused=false;try{dag.openText(JSON.stringify(copy));}catch{refused=true;}
  check(refused&&dag.encode()===before,'Invalid import leaves the edit intact · '+kind);
 }
-let invalid=false;try{dag.openText('{');}catch{invalid=true;}
-check(invalid&&dag.encode()===before,'Malformed JSON cannot clear the diagram');
+const refusal=text=>{try{dag.openText(text);return '';}catch(error){return error.message;}};
+const invalid=refusal('{')==='Invalid diagram file.'&&refusal('hospital,operations\nAshby,160')==='Invalid diagram file.';
+check(invalid&&dag.encode()===before,'Malformed JSON cannot clear the diagram, and a file that is not JSON is called an invalid diagram file');

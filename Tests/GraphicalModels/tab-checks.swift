@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 
 /// The editor as a document tab (Windows 5.4.16), and its report item (Windows 5.4.15: tests/GraphicalModels/ReportChecks.cs).
@@ -87,6 +88,15 @@ extension GraphicalChecks {
         let copies = menuTitle(v, #selector(Viewer.saveDocumentAs)) == "Save Diagram as JSON…"
         let printItem = NSMenuItem(title: "Print…", action: #selector(Viewer.printPage), keyEquivalent: "")
         try check(saves && copies && !v.validateMenuItem(printItem), "With the tab in front the File menu saves the diagram, and Print waits")
+        v.openFile()
+        try await wait("the Open panel") { v.window.attachedSheet is NSOpenPanel }
+        let openPanel = v.window.attachedSheet as? NSOpenPanel
+        let openTypes: [String] = (openPanel?.allowedContentTypes ?? []).map { $0.identifier }
+        let takesWorkbooks: Bool = openTypes.contains("public.comma-separated-values-text") && !openTypes.contains("public.json")
+        let takesSeveral: Bool = openPanel?.allowsMultipleSelection == true
+        openPanel?.cancel(nil)
+        try await wait("the Open panel closed") { v.window.attachedSheet == nil }
+        try check(takesWorkbooks && takesSeveral && v.active === tab, "With the tab in front File ▸ Open… still opens workbooks and other documents; Open JSON opens a diagram file")
 
         let buttons = try await js(opened.web, """
             const names=list=>[...list].map(b=>b.textContent.trim()+'/'+b.className+'/'+b.disabled).join(' | ');

@@ -896,8 +896,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
     @objc func back() { helpPane.back() }
     @objc func forward() { helpPane.forward() }
+    /// File ▸ Open… opens documents whatever tab is in front, as on Windows. A diagram file is opened with the Graphical
+    /// models tab's own Open JSON button.
     @objc func openFile() {
-        if let editor = activeGraphEditor { editor.command("open"); return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = (Self.excelExtensions + ["csv", "tsv", "rds", "rdata", "rda", "r", "cs", "vb", "html", "htm", "rtf", "txt", "ipynb", "sdw", RSessionFormat.fileExtension]).compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = true; panel.canChooseDirectories = false

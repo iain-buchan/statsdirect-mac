@@ -1,3 +1,4 @@
+import { loadGraphicalModels } from './graphical-book.mjs';
 import { GridStore, columnName, kindIndex } from './store.mjs';
 import { rTableFingerprint, rTableGuarded } from './r-data.mjs';
 // The kind rules live in the store now; this wrapper keeps the old call sites working.
@@ -74,12 +75,15 @@ export class WorkbookStore {
         name: sheet.name,
         hidden: sheet.hidden,
         hiddenSpans: sheet.hiddenSpans ?? [],
+        mergedRegions: sheet.mergedRegions ?? [],
+        lettersOnly: !!workbook.dataCopy,
         store
       };
     });
     if (!sheets.length) throw new Error('The workbook contains no worksheets.');
     this.sheets = sheets;
     this.name = workbook.name;
+    this.graphicalModelsWarning = loadGraphicalModels(this, workbook);
     this.imported = true;
     this.backed = !!workbook.id && !workbook.dataCopy;
     this.importNotice = workbook.importNotice ?? '';

@@ -27,6 +27,11 @@ extension Viewer {
                         // The Windows menu's own command item: the Mac's calculator pane, in the place Windows gives it (its own section before Options).
                         item.target = self; item.action = #selector(showCalculator)
                         worksheetCommands.append(WorksheetCommand(id: "calculator", label: title, title: title, path: path))
+                    } else if node["command"] as? String == "graphical-models" {
+                        // The Windows menu's own command item (5.4.14), in the place Windows gives it. A local editor with no data
+                        // requirement: deliberately outside the worksheet commands and the AI catalogues.
+                        item.target = self; item.action = #selector(showGraphicalModels)
+                        item.toolTip = "Draw a causal diagram and review adjustment sets"
                     } else if let operation = node["operation"] as? String {
                         item.toolTip = analysisCatalog[operation]?["unavailable"] as? String
                         item.target = self; item.action = #selector(openAnalysisOperation(_:)); item.representedObject = operation

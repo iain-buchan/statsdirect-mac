@@ -421,6 +421,21 @@ struct WorksheetAIDistribution {
     /// stages nothing: it names methods, and the user chooses one from the reply. So the Mac refuses that choice, and
     /// tells the user, in the card's words.
     static let twoColumnMethods: Set<String> = ["TPaired", "TUnpaired", "ZUnpaired", "Wilcoxon", "MannWhitney", "Smirnov", "VarianceRatio"]
+    /// What the card says when one of its branches is chosen for a selection it does not compare (Windows 5.4.11 and
+    /// 5.4.12, SeveralColumnsFeedback): three or more columns of measurements, counted on this Mac; or, where the cells
+    /// may not be read for the card (Google Gemini without the workbook's data), a selection whose address is not one
+    /// or two columns. Nil for a selection the card may compare.
+    static let notTwoColumnsUnread = "This card compares two sets of measurements. Select the two columns to compare, or type your question below."
+    static func severalColumnsFeedback(count: Int, span: Int?, paired: Bool, mayCheck: Bool) -> String? {
+        guard mayCheck else {
+            let wide = span.map { $0 >= severalMeasurementColumns } ?? true
+            return wide ? notTwoColumnsUnread : nil
+        }
+        guard count >= severalMeasurementColumns else { return nil }
+        let sets = paired ? "sets of matched measurements" : "groups"
+        let first = "\(count) columns of measurements are selected. This card compares two \(sets): select the two columns to compare. "
+        return first + "To compare all \(count), type your question below."
+    }
     static func twoColumnMethodNotice(_ columns: Int) -> String {
         "\(columns) columns of measurements are selected. This method compares two: select the two columns to compare. "
             + "To compare all \(columns), type your question below."
@@ -3152,6 +3167,23 @@ final class WorksheetAIPlotLabel: NSTextField {
             }
         default:
             guard let check = card.check else { return false }
+            // Windows 5.4.11 (ChooseWorksheetAction): a method for two sets of measurements is not offered for three or
+            // more. The columns are counted now, with the click fingerprint of the same call: a selection that is no
+            // longer the card's refuses the click, as it refuses the plot.
+            let mayCheck = await mayCheckSelection(workbook)
+            let selected = await selectedMeasurementColumns(workbook)
+            guard token == guidanceToken, offer == nil, distribution?.workbookID == workbook.id, distribution?.card.kind == card.kind else { return true }
+            guard inFront(workbook), let selected else { return false }
+            if let counted = selected.fingerprint, counted != expected {
+                issueGuidanceToken(changed: true)
+                renderGuidance()
+                return false
+            }
+            let paired = card.kind == .paired
+            if let several = WorksheetAIDistribution.severalColumnsFeedback(count: selected.count, span: selected.span, paired: paired, mayCheck: mayCheck) {
+                showCardFeedback(several)
+                return true
+            }
             if card.pairingQuestion != nil {
                 showCardFeedback("First say whether the two columns are independent groups or paired measurements.")
                 return true

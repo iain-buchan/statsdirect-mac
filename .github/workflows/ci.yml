@@ -131,6 +131,23 @@ jobs:
       - name: Analysis follow-on workflows
         if: matrix.group == 'forms'
         run: bash Scripts/test-follow-on-workflow.sh
+      - name: Graphical models
+        if: matrix.group == 'forms'
+        run: |
+          tests=Tests/GraphicalModels
+          node --test "$tests/model.test.mjs"
+          (cd Grid && node --test *.test.mjs)
+          clang++ -std=c++17 -arch arm64 Tests/workbook-driver.cpp -o .build/workbook-driver
+          python3 "$tests/workbook-engine.py" .build/workbook-driver
+          (cd "$tests/Workbooks" && shasum -a 256 -c SHA256SUMS)
+          bash Scripts/test-graphical-models.sh "$PWD/StatsDirect.app"
+          work="$(mktemp -d)"
+          python3 "$tests/workbook-check.py" --fixtures "$work"
+          cp "$tests"/Workbooks/*.xlsx "$tests/Workbooks/cases.txt" "$work/"
+          cp "$work/broken.xlsx" "$work/Coaching study.xlsx"
+          STATSDIRECT_DAG_BOOK_TESTS="$work" bash Scripts/test-graphical-models.sh "$PWD/StatsDirect.app"
+          python3 "$tests/workbook-check.py" --exchange "$work/windows-return.xlsx" --origin "$work/mac-origin.xlsx"
+          python3 "$tests/workbook-check.py" --exchange "$work"/result-*/saved-windows-origin.xlsx --origin "$work/windows-origin.xlsx"
       - name: Excel and data file tests
         if: matrix.group == 'engine'
         run: |

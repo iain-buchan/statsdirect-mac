@@ -5974,9 +5974,27 @@ extension WorksheetAIHarness {
                                             absent: ["Both columns hold", "Column 1: n ="])
             try check(unread.choices.contains("check") && label("worksheet-ai-distribution-feedback") == several(4, paired: false),
                       "the independent card says of four selected columns of measurements that it compares two groups (" + caption + ")")
+            // Windows 5.4.11 (ChooseWorksheetAction): a branch of the card offers no method for two on four columns.
+            for branch in ["large", "normal", "non-normal"] {
+                let taken = await pane.answerCard(branch, token: pane.guidanceToken)
+                let said = pane.distribution?.card.feedback
+                try check(taken && pane.offer == nil && said == several(4, paired: false),
+                          "the card's \(branch) branch offers no method for four columns of measurements and says that the card compares two (" + caption + ")")
+            }
             try click("check")
             try await feedback(several(4, paired: false), "Check did not say that four columns are selected (" + caption + ")")
         }
+        // The same rule where the cells may not be read for the card (Windows 5.4.12, Google Gemini without the workbook's
+        // data): only the selection's address is used, and whole rows name no columns.
+        let unreadText = "This card compares two sets of measurements. Select the two columns to compare, or type your question below."
+        func rule(_ count: Int, _ span: Int?, _ mayCheck: Bool) -> String? {
+            WorksheetAIDistribution.severalColumnsFeedback(count: count, span: span, paired: true, mayCheck: mayCheck)
+        }
+        let unreadWide = rule(0, 3, false) == unreadText && rule(9, nil, false) == unreadText
+        let unreadTwo = rule(9, 2, false) == nil && rule(0, 1, false) == nil
+        let readRule = rule(3, 3, true) == several(3, paired: true) && rule(2, 5, true) == nil && rule(2, nil, true) == nil
+        try check(unreadWide && unreadTwo && readRule,
+                  "a branch is refused for three or more columns of measurements where the cells are read, and by the selection's address alone where they may not be")
         // Three columns of which only two hold measurements are refused as any selection that is not two columns.
         try await select(cards, "selectCells({x:48,y:0,width:3,height:9})", "Selection: Cards!AW1:AY9")
         _ = try await waitCard("independent-interval", [], "The card was not drawn again for AW1:AY9", absent: ["columns of measurements are selected"])

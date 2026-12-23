@@ -408,13 +408,20 @@ extension CopilotRegistration {
         try check(AIProviderPolicy(managed:locked,preferred:.copilot,disabled:true).blocked,"DisableOnlineTutor has priority")
         try check(AIProviderPolicy(managed:["AIProvider":"ChatGPT"],preferred:.copilot).allows(.chatGPT),"managed ChatGPT only")
         let none = AIProviderPolicy(managed:[:],preferred:.copilot)
-        try check(none.registration == nil && none.needsChoice && !none.blocked && none.offered == [.chatGPT,.claude,.gemini] &&
+        try check(none.registration == nil && none.needsChoice && !none.blocked && none.choosable == [.chatGPT,.claude,.gemini] &&
                   !AIProvider.available.contains(where:none.allows),"without an organisation's set-up a saved Copilot choice starts no provider")
         let own = AIProviderPolicy(managed:["CopilotTenantId":config.tenant,"CopilotClientId":config.client],preferred:.copilot)
         try check(!own.locked && !own.needsChoice && own.allows(.copilot) && own.registration == config && own.offered == AIProvider.available,
                   "an organisation's own registration offers Copilot beside the others")
-        try check(!AIProviderPolicy(managed:[:],preferred:.chatGPT).offered.contains(.copilot) && AIProviderPolicy(managed:[:],preferred:.claude).allows(.claude),
-                  "Copilot is not listed where no organisation has set it up, and the others are unaffected")
+        let free = AIProviderPolicy(managed:[:],preferred:.chatGPT)
+        let listed: Bool = free.offered == AIProvider.available && none.offered == AIProvider.available && free.asksForCopilot && none.asksForCopilot
+        let unchosen: Bool = !free.choosable.contains(.copilot) && !free.offersCopilot && !free.allows(.copilot)
+        try check(listed && unchosen && !own.asksForCopilot && AIProviderPolicy(managed:[:],preferred:.claude).allows(.claude),
+                  "where no organisation has set Copilot up it is listed, to ask IT for it, and cannot be made the provider; the others are unaffected")
+        let fixed = AIProviderPolicy(managed:["AIProvider":"ChatGPT"],preferred:.chatGPT)
+        let off = AIProviderPolicy(managed:[:],preferred:.chatGPT,disabled:true)
+        try check(!fixed.offered.contains(.copilot) && !fixed.asksForCopilot && !off.asksForCopilot,
+                  "Copilot is not listed for the request where IT has fixed another provider, and is not asked for where online AI is off")
         try check(!AIProviderPolicy(managed:[:],preferred:.chatGPT).locked,"unmanaged user can choose")
         for key in ["CopilotTenantId","CopilotClientId"] {
             for bad in [nil, "", "not-a-guid", "00000000-0000-0000-0000-000000000000"] as [String?] {
@@ -898,10 +905,11 @@ extension CopilotRegistration {
         managed.removeAll()
         v.aiService.synchronise()
         v.openAIOptions()
-        try check(options.providerPopup.itemTitles == ["ChatGPT, from OpenAI","Claude (API key)","Google Gemini (via Antigravity)"] && options.providerPopup.indexOfSelectedItem == -1 &&
-                  options.providerPopup.isEnabled && options.primary.isHidden && options.secondary.isHidden &&
+        let titles: [String] = ["ChatGPT, from OpenAI","Microsoft Copilot (work or school)","Claude (API key)","Google Gemini (via Antigravity)"]
+        try check(options.providerPopup.itemTitles == titles && options.providerPopup.indexOfSelectedItem == -1 &&
+                  options.providerPopup.isEnabled && options.primary.isHidden && options.secondary.isHidden && options.requestBlock.isHidden &&
                   options.detail.stringValue == "Microsoft Copilot is available only where your organisation has set it up. Choose a provider above." &&
-                  options.paragraphs.allSatisfy(\.isHidden),"Copilot no longer set up: it is not listed and another provider is asked for")
+                  options.paragraphs.allSatisfy(\.isHidden),"Copilot no longer set up: no provider is chosen, another is asked for, and Copilot is listed only to ask IT for it")
         try ClaudeChecks.render(options.window,"copilot-not-set-up")
         v.aiService.select(.copilot)
         try await Task.sleep(nanoseconds:400_000_000)

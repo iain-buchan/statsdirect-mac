@@ -112,9 +112,10 @@ final class FollowOnStage: @unchecked Sendable {
             print("Prepared native parent: \(operation)"); fflush(stdout)
         }
 
-        func follow(_ parent: Document, _ suggestion: [String: Any], writesToSource: Bool = false) async throws -> (Document, [String: Any]) {
+        func follow(_ parent: Document, _ suggestion: [String: Any], writesToSource: Bool = false, answers: [[String: Any]]? = nil) async throws -> (Document, [String: Any]) {
             let name = suggestion["operation"] as! String, title = suggestion["title"] as! String
             let fixture = byName[name]!, previous = Set(v.documents.map(\.id))
+            let steps: Any = answers ?? fixture["steps"]!
             let count = report.reportEntries!.count
             stage.set("\(parent.operationName!) → \(name): looking for its button on the parent's form")
             v.tabs.selectTabViewItem(parent.item)
@@ -133,6 +134,8 @@ final class FollowOnStage: @unchecked Sendable {
                 try await wait { child.operationReady && !child.operationStarting && (child.completedJobID != nil || child.analysisJobID != nil) }
                 try check(child.parentJobID == parent.completedJobID, "\(name) opened on another parent's result")
                 var final: [String: Any] = [:]
+                var answered = Set<String>()
+                let ready = "!!document.querySelector('form button[type=submit]:not(:disabled)') && !document.querySelector('form fieldset:disabled')"
                 for _ in 0..<30 {
                     guard let id = child.completedJobID ?? child.analysisJobID else { throw NSError(domain: name, code: 1) }
                     stage.set("\(parent.operationName!) → \(name): reading the state of its run")
@@ -144,9 +147,29 @@ final class FollowOnStage: @unchecked Sendable {
                     // Fill the visible React inputs using native setters/events. Never
                     // send a prepared answer directly across the operation bridge.
                     stage.set("\(parent.operationName!) → \(name): filling its form")
-                    _ = try await child.web.callAsyncJavaScript(Self.fillControls, arguments: ["prompt": prompt, "steps": fixture["steps"]!], in: nil, contentWorld: .page)
-                    try await wait { try await child.web.evaluateJavaScript("!!document.querySelector('form button[type=submit]:not(:disabled)') && !document.querySelector('form fieldset:disabled')") as? Bool == true }
-                    let token = state["token"] as! Int
+                    var token = state["token"] as! Int
+                    if let answers, prompt["kind"] as? String == "form" {
+                        // Answers given for this run: one question at a time, reading the form again after each, because a choice
+                        // can change which questions the form asks (the funnel plot asks for a target only with its first plot).
+                        var form = prompt
+                        for step in answers {
+                            let wanted = step["name"] as? String ?? ""
+                            let fields = form["fields"] as? [[String: Any]] ?? []
+                            guard fields.contains(where: { $0["name"] as? String == wanted }) else { continue }
+                            _ = try await child.web.callAsyncJavaScript(Self.fillControls, arguments: ["prompt": form, "steps": steps, "only": wanted], in: nil, contentWorld: .page)
+                            try await wait { try await child.web.evaluateJavaScript(ready) as? Bool == true }
+                            let again = try await settled(v, id)
+                            try check(again["state"] as? String == "input", "\(name) left its form after \(wanted): \(again)")
+                            form = again["prompt"] as! [String: Any]; token = again["token"] as! Int
+                            answered.insert(wanted)
+                        }
+                        let asked = (form["fields"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+                        try check(Set(asked).isSubset(of: answered), "\(name) asks a question this run has no answer for: \(asked), answered \(answered.sorted())")
+                    } else {
+                        _ = try await child.web.callAsyncJavaScript(Self.fillControls, arguments: ["prompt": prompt, "steps": steps, "only": NSNull()], in: nil, contentWorld: .page)
+                        if let asked = prompt["name"] as? String { answered.insert(asked) }
+                        try await wait { try await child.web.evaluateJavaScript(ready) as? Bool == true }
+                    }
                     stage.set("\(parent.operationName!) → \(name): submitting its form and waiting for the next state")
                     _ = try await child.web.evaluateJavaScript("document.querySelector('form').requestSubmit();true")
                     try await wait {
@@ -156,6 +179,10 @@ final class FollowOnStage: @unchecked Sendable {
                     }
                 }
                 try check(final["state"] as? String == "complete", "\(name) did not finish")
+                if let answers {
+                    let given = Set(answers.compactMap { $0["name"] as? String })
+                    try check(answered == given, "\(name) asked for \(answered.sorted()), not for the answers of this run: \(given.sorted())")
+                }
                 stage.set("\(parent.operationName!) → \(name): waiting for its report entry")
                 try await wait { child.completedJobID != nil && report.reportEntries!.count == count + 1 }
                 try check(v.active === report && report.reportEntries!.last!.operation == name, "\(name) did not append to the active report")
@@ -245,8 +272,99 @@ final class FollowOnStage: @unchecked Sendable {
         try check(Array(headings.prefix(3)) == ["times", "events", "predictor"] && headings.count > 4 && headings.last == "note" && csv.contains("keep original note"), "Follow-on ignored the original selected columns: \(headings)")
         print("PASS: follow-on writes to the original worksheet/range after changing sheet and workbook; unrelated data preserved")
         v.remove(exported); v.remove(source); v.remove(unrelated)
+        try await funnelFromWorksheet(v, byName["LogisticRegression"]!, follow)
         print("PASS: \(paths) native parent/follow-on paths; all \(tested.count) follow-on operations; one active report; inherited help and worksheet output")
         for parent in parents.values { v.remove(parent) }
+    }
+
+    typealias Follow = @MainActor (Document, [String: Any], Bool, [[String: Any]]?) async throws -> (Document, [String: Any])
+
+    // The funnel plot that follows a logistic regression (Windows 5.4.16), from a worksheet: the eight invented hospitals of the
+    // Windows reference example. The regression is calculated from the worksheet's own values and its form stands on that
+    // worksheet, as after a run from it. Funnel plot is pressed three times: as offered, observed/expected with an allowance
+    // for over-dispersion, and about a typed target. Each time "hospital" is ticked under Worksheet columns. The numbers are
+    // those of the same runs with the column entered, which the engine and R suites check.
+    @MainActor static func funnelFromWorksheet(_ v: Viewer, _ regression: [String: Any], _ follow: Follow) async throws {
+        stage.set("the funnel plot from a worksheet")
+        let exampleURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Tests/RScriptExamples/LogisticRegressionFunnelPlot.json")
+        let example = try JSONSerialization.jsonObject(with: Data(contentsOf: exampleURL)) as! [String: Any]
+        var inputs: [String: [[String: Any]]] = [:]
+        for input in example["inputs"] as! [[String: Any]] { inputs[input["name"] as! String] = input["columns"] as? [[String: Any]] }
+        let order = ["total", "response", "predictors", "unit"]
+        let columns: [[String: Any]] = order.flatMap { inputs[$0]! }
+        let titles = columns.map { $0["title"] as! String }
+        try check(titles == ["operations", "deaths", "older", "urgent", "hospital"], "The Windows funnel plot example changed its columns: \(titles)")
+        let sheet = v.newDocument(kind: "grid", title: "Hospitals", url: v.root.appendingPathComponent("Grid/index.html"))
+        try await wait { try await sheet.web.evaluateJavaScript("!!window.statsDirectGrid") as? Bool == true }
+        _ = try await sheet.web.callAsyncJavaScript(#"""
+        const rows=columns[0].values.length+1;
+        await statsDirectGrid.loadWorkbook({name:'Hospitals',sheets:[{name:'Hospitals',rows,columns:columns.length,headerRow:true,cells:[
+          ...columns.map((c,col)=>({col,row:0,text:c.title,kind:'text'})),
+          ...columns.flatMap((c,col)=>c.values.map((n,i)=>({col,row:i+1,text:String(n),kind:typeof n==='number'?'number':'text'})))]}]});
+        return true;
+        """#, arguments: ["columns": columns], in: nil, contentWorld: .page)
+        try await wait { try await sheet.web.evaluateJavaScript("statsDirectGrid.analysisSource().sheetName==='Hospitals'") as? Bool == true }
+        var snapshot = try await sheet.web.evaluateJavaScript("statsDirectGrid.analysisSource()") as! [String: Any]
+        snapshot["selection"] = [0, 1, 2, 3]
+        // The regression of the worksheet's values, through the engine.
+        func calculated(_ operation: String, _ steps: [[String: Any]], parent: String? = nil) async throws -> (String, [String: Any]) {
+            let id = UUID().uuidString
+            var start: [String: Any] = ["action": "start", "id": id, "operation": operation]
+            if let parent { start["parent"] = parent }
+            _ = try await request(v, start)
+            var state = try await settled(v, id)
+            for step in steps {
+                let prompt = state["prompt"] as? [String: Any] ?? [:]
+                let asked = state["state"] as? String == "input" && prompt["name"] as? String == step["name"] as? String
+                try check(asked, "\(operation) did not ask for \(step["name"] ?? "?"): \(state)")
+                _ = try await request(v, ["action": "answer", "id": id, "token": state["token"]!, "value": step["value"]!])
+                state = try await settled(v, id)
+            }
+            try check(state["state"] as? String == "complete", "\(operation) did not finish: \(state)")
+            return (id, state)
+        }
+        var parentSteps: [[String: Any]] = []
+        for step in regression["steps"] as! [[String: Any]] {
+            var step = step
+            if let name = step["name"] as? String, let own = inputs[name] { step["value"] = ["source": "Hospitals", "columns": own] }
+            parentSteps.append(step)
+        }
+        let (job, fitted) = try await calculated("LogisticRegression", parentSteps)
+        let parent = v.newDocument(kind: "operation", title: "LogisticRegression", url: v.root.appendingPathComponent("Grid/operation.html"))
+        parent.operationSourceID = sheet.id; parent.operationSnapshotSourceID = sheet.id; parent.operationSourceSnapshot = snapshot
+        try await wait { parent.operationReady }
+        parent.operationName = "LogisticRegression"; parent.completedJobID = job
+        parent.operationInputEntered = false; parent.operationInputRange = ["columns": [0, 1, 2, 3], "firstRow": 2, "lastRow": 33]
+        v.operationScript(parent, "configure", v.analysisCatalog["LogisticRegression"]!)
+        v.operationScript(parent, "update", fitted)
+        let offered = (fitted["suggestions"] as! [[String: Any]]).first { $0["operation"] as? String == "LogisticRegressionFunnelPlot" }
+        guard let funnel = offered else { throw NSError(domain: "FollowOnWorkflow", code: 3, userInfo: [NSLocalizedDescriptionKey: "Funnel plot is not offered after a logistic regression"]) }
+        try check(funnel["title"] as? String == "Funnel plot", "The follow-on is called Funnel plot: \(funnel)")
+        let unit: [String: Any] = ["name": "unit", "kind": "grid", "value": ["source": "Hospitals", "columns": inputs["unit"]!]]
+        func option(_ name: String, _ value: String) -> [String: Any] { ["name": name, "kind": "option", "value": value] }
+        func dispersion(_ value: Bool) -> [String: Any] { ["name": "overdispersion", "kind": "boolean", "value": value] }
+        let target: [String: Any] = ["name": "target", "kind": "number", "value": 0.05]
+        let runs: [(String, [[String: Any]])] = [
+            ("as offered", [unit, option("plot", "proportion"), option("targetkind", "overall"), dispersion(false)]),
+            ("observed/expected with over-dispersion", [unit, option("plot", "ratio"), dispersion(true)]),
+            ("a typed target", [unit, option("plot", "proportion"), option("targetkind", "typed"), target, dispersion(false)])]
+        for (label, answers) in runs {
+            stage.set("the funnel plot from a worksheet, \(label)")
+            let (child, result) = try await follow(parent, funnel, false, answers)
+            let (reference, entered) = try await calculated("LogisticRegressionFunnelPlot", answers, parent: job)
+            let values = result["values"] as? NSDictionary, expected = entered["values"] as? NSDictionary
+            let html = result["html"] as? String ?? ""
+            let names = (inputs["unit"]![0]["values"] as! [String])
+            let listed = Set(names).allSatisfy { html.contains($0) }
+            try check(values != nil && values == expected, "The funnel plot \(label) from the worksheet differs from the same run with the column entered: \(String(describing: values)) against \(String(describing: expected))")
+            try check(values?["units"] as? Double == 8 && values?["unittitle"] as? String == "hospital", "The funnel plot \(label) reads eight hospitals from the worksheet column: \(String(describing: values))")
+            try check(listed && html.contains("<svg"), "The funnel plot \(label) lists the eight hospitals and draws its chart")
+            try check(child.operationSnapshotSourceID == sheet.id, "The funnel plot \(label) stands on the regression's worksheet")
+            _ = try await request(v, ["action": "release", "id": reference])
+            v.remove(child)
+            print("PASS: funnel plot from a worksheet, \(label): eight hospitals from the ticked column, the numbers of the entered run, table and chart"); fflush(stdout)
+        }
+        v.remove(parent); v.remove(sheet)
     }
 
     static let fillControls = #"""
@@ -260,7 +378,7 @@ final class FollowOnStage: @unchecked Sendable {
     async function fill(p,root){
       if(p.kind==='form'){
         const children=Array.from(root.children).filter(e=>e.classList.contains('embedded-prompt'));
-        for(let i=0;i<p.fields.length;i++)await fill(p.fields[i],children[i]);
+        for(let i=0;i<p.fields.length;i++)if(only==null||p.fields[i].name===only)await fill(p.fields[i],children[i]);
         return;
       }
       const step=steps.find(s=>s.kind===p.kind&&(s.name===p.name||(s.name==null&&s.prompt===p.prompt)));
@@ -279,6 +397,27 @@ final class FollowOnStage: @unchecked Sendable {
       } else if(p.kind==='fields'){
         const inputs=root.querySelectorAll('.fields input');
         for(let i=0;i<p.fields.length;i++)await change(inputs[i],v[p.fields[i].name]);
+      } else if(p.kind==='grid'){
+        // A follow-on that asks for a column of its own (the funnel plot's unit of each row). The parents here were entered,
+        // so the column is entered too: its name, then each cell typed in the cell editor with Return to move down.
+        if(v.columns.length!==1)throw new Error('The suite enters one column: '+p.name);
+        const chooser=root.querySelector('.column-chooser');
+        if(chooser){
+          // The parent came from a worksheet: the column is ticked under Worksheet columns, as a person does.
+          const wanted=' \u00b7 '+v.columns[0].title;
+          const label=Array.from(chooser.querySelectorAll('label')).find(l=>l.querySelector('span').textContent.endsWith(wanted));
+          if(!label)throw new Error('The worksheet offers no column '+v.columns[0].title+': '+chooser.textContent);
+          await change(label.querySelector('input'),true);
+          return;
+        }
+        const names=root.querySelector('details');names.open=true;
+        for(let i=0;i<100&&!names.querySelector('.field input');i++)await new Promise(r=>setTimeout(r,20));
+        await change(names.querySelector('.field input'),v.columns[0].title);
+        const cell=root.querySelector('.cell-editor input');
+        for(const value of v.columns[0].values){
+          await change(cell,value);
+          cell.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await tick();
+        }
       } else await change(root.querySelector('.field input'),v);
     }
     for(let attempt=0;attempt<100&&!document.querySelector('form');attempt++)await new Promise(r=>setTimeout(r,20));

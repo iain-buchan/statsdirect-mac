@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" data-help-target="desktop" data-help-skin="flare" data-help-root="../" data-current-topic="graphics/graphical_models.htm"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Graphical Models (Causal Diagrams) - StatsDirect</title><link rel="icon" type="image/x-icon" href="../resources/images/sd3.ico"><link rel="stylesheet" href="../help-viewer.css"><link rel="stylesheet" href="../resources/help-editor-runtime/topic.css"><style>#help-topic-body{margin:0;padding:1em;font:10pt Arial,sans-serif;line-height:normal;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}#help-topic-body img,#help-topic-body svg{max-width:100%;height:auto}#help-topic-body details.rcode{margin:1em 0}#help-topic-body details.rcode>div{margin-left:18px}#help-topic-body summary{cursor:pointer}#help-topic-body details.rcode>summary{font-weight:bold;color:#2c5f8a}#help-topic-body details.rcode>summary{list-style:none}#help-topic-body details.rcode>summary::-webkit-details-marker{display:none}#help-topic-body details.rcode>summary:before{content:"";display:inline-block;width:.45em;height:.45em;border-right:.15em solid #2c5f8a;border-bottom:.15em solid #2c5f8a;margin-left:.1em;margin-right:.65em;vertical-align:.12em;transform:rotate(-45deg);transition:transform .15s ease}#help-topic-body details.rcode[open]>summary:before{transform:rotate(45deg);vertical-align:.22em}#help-topic-body .help-topic-nav{font-size:9pt;margin-bottom:1em}#help-topic-body .help-equation{display:inline-block;max-width:100%;overflow:visible;vertical-align:middle}#help-topic-body mjx-container{max-width:100%}#help-topic-body .help-equation mjx-assistive-mml{width:1px!important;height:1px!important}#help-topic-body .help-equation.help-equation-artwork{display:inline!important;vertical-align:baseline!important;overflow:visible!important}
+#help-topic-body .help-equation-artwork>img.help-equation-original{display:inline;vertical-align:baseline;border:0;padding:0;margin:0;max-width:none;height:auto}
+#help-topic-body .help-equation-accessible{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}#help-topic-body .help-embedded .help-topic-nav{display:none}
+html[data-help-skin] #help-topic-body *,html[data-help-skin] #help-topic-body *::before,html[data-help-skin] #help-topic-body *::after{box-sizing:border-box}
+@media screen{html[data-help-skin] #help-topic-body{transform:translateZ(0);padding-top:calc(1em + .1px)}}
+html[data-help-skin="flare"] #help-topic-body img{max-width:none}
+html[data-help-skin="clean-blue"] #help-topic-body{background:#f4f8fc!important}
+html[data-help-skin="clean-blue"] #help-topic-body a:not(svg a):not(math a){color:#124f7c!important}
+html[data-help-skin="warm-paper"] #help-topic-body{background:#fffaf0!important}
+html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){color:#704310!important}
+@media print{html[data-help-skin] #help-topic-body{background:#fff!important}html[data-help-skin] #help-topic-body a:not(svg a):not(math a){color:#000!important}#help-topic-body .help-topic-nav{display:none}}</style><script>window.MathJax={tex:{inlineMath:[['$','$'],['\\(','\\)']],displayMath:[['$$','$$'],['\\[','\\]']]},options:{skipHtmlTags:['script','noscript','style','textarea','pre','code'],ignoreHtmlClass:'help-math-ignore',processHtmlClass:'help-equation-live'},svg:{fontCache:'local'}};</script><script defer src="../resources/help-editor-runtime/mathjax/tex-mml-svg.js"></script></head>
+<body><header><a class="help-identity" href="../contents.htm" aria-label="StatsDirect Help home"><img class="help-logo" src="../resources/images/sd3helplogo.png" width="228" height="33" alt="StatsDirect StatisticalHelp"></a><form id="search-form" role="search"><label class="visually-hidden" for="search">Search help</label><div class="search-row"><input id="search" type="search" placeholder="Search"><button type="submit" aria-label="Search"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4.5"/><path d="m10 10 4.5 4.5"/></svg></button></div></form><strong class="desktop-help-title">StatsDirect Help</strong><button id="navigation-toggle" type="button" aria-controls="help-navigation" aria-expanded="false" aria-label="Browse topics"><svg aria-hidden="true" viewBox="0 0 22 17"><path d="M0 1.5h22M0 8.5h22M0 15.5h22"/></svg>Browse topics</button></header>
+<main><aside id="help-navigation"><nav class="tabs" aria-label="Help navigation"><button id="contents-tab" class="active" aria-pressed="true">Contents</button><button id="index-tab" aria-pressed="false">Index</button></nav><nav id="contents" aria-label="Contents"></nav><section id="keyword-index" aria-label="Keyword index" hidden><label for="index-filter">Type a keyword</label><input id="index-filter" aria-controls="index-entries" type="search" placeholder="Keyword or topic title" autocomplete="off"><p id="index-status" role="status" aria-live="polite"></p><ul id="index-entries" aria-label="Index entries"></ul></section></aside><section id="results" aria-live="polite" hidden><p>Enter words to search all help pages.</p></section><article id="topic" class="help-article" aria-label="Help topic"><div id="help-topic-body" class="help-math-ignore">
+        <h1>
+            Graphical models</h1>
+        <p> </p>
+        <p>Menu location: <b>Graphics_Graphical models</b>.</p>
+        <p> </p>
+        <p>This function draws a causal diagram: a directed acyclic graph (DAG) in which each arrow runs from a cause to its effect. From your diagram StatsDirect lists the smallest sets of measured variables that are sufficient to adjust for when you estimate the total effect of one exposure on one outcome. It also checks any set that you choose yourself.</p>
+        <p>A causal diagram states your assumptions; it cannot show which of them are true. An arrow that you leave out is an assumption too: that the one variable has no direct effect on the other. The adjustment sets hold only under the diagram as you have drawn it.</p>
+        <p>Graphical models works on your computer. It uses no AI and no R. From a workbook it reads only the column headings that you choose: the observations stay in the worksheet.</p>
+        <p>Graphical models is in StatsDirect for Windows from version 5.4.14 and in StatsDirect for Mac from version 1.2.9. This page describes Windows version 5.4.16 and Mac version 1.2.9, where the editor opens as a tab with the full width of the main window. In Windows version 5.4.15 the editor is a pane at the right of the main window, and in version 5.4.14 it is a separate window without <b>Add to report</b>. Where the Mac differs, this page says so.</p>
+        <h2>The Graphical models tab</h2>
+        <p><b>Graphics_Graphical models</b> opens the editor as a tab beside your workbooks and reports, with the full width of the main window. There is one Graphical models tab: choosing the command again brings it to the front. The name on the tab ends in * while the diagram has changes that are not saved. In a narrow window the diagram is shown above the worksheet and effect panels.</p>
+        <ul>
+            <li>The editor works with the workbook that was last in front, and shows its name under <b>Workbook</b>. To work with another workbook, click its tab and then return to the Graphical models tab.</li>
+            <li><b>Help</b> opens this page. <b>How to</b> (F1) shows a short guide.</li>
+            <li>With the Graphical models tab in front, <b>File_Save</b> does what <b>Save in workbook</b> does where a workbook can take the diagram, and otherwise saves a JSON copy. <b>File_Save As</b> saves a JSON copy. On Mac these commands read <b>Save Diagram…</b> and <b>Save Diagram as JSON…</b> while the tab is in front. In StatsDirect for Windows, <b>File_Print</b> prints the diagram alone under its name.</li>
+            <li>Closing the tab ends the editor. If the diagram has changes that are not saved, StatsDirect asks before it discards them, both when you close the tab and when you close StatsDirect.</li>
+        </ul>
+        <p>A workbook that holds diagrams opens with the Graphical models tab behind it. Click that tab to see the workbook’s diagram.</p>
+        <h2>Drawing a diagram</h2>
+        <p>Choose <b>Example</b> to try a small diagram, or <b>New</b> to start an empty one. Click the title to name your diagram.</p>
+        <ul>
+            <li><b>Variables from a workbook.</b> Click the tab of the workbook in StatsDirect and return to the Graphical models tab. Choose <b>Refresh</b> to use the worksheet and its selection as they are now. Check the worksheet, the heading row and the column letters, then choose <b>Read headings</b>. Click a heading to add it to the diagram, or choose <b>Add remaining</b>. Row 0 uses the column letters in place of headings. Hidden, merged and formula headings are skipped.</li>
+            <li><b>Other variables.</b> Type a name under <b>Other variables</b> and choose <b>Add variable</b>. Tick <b>Unmeasured</b> for a cause that you have not measured.</li>
+            <li><b>Arrows.</b> Drag from the circle on a variable to its effect; or choose <b>Connect</b> and click the cause and then its effect; or pick the <b>Cause</b> and the <b>Effect</b> below the diagram and choose <b>Add arrow</b>. An arrow that would close a loop is refused, because a causal diagram has no cycles. Select an arrow to remove it.</li>
+            <li><b>Layout.</b> Drag a variable to move it, or drag empty space to move the picture. <b>Arrange</b> sets the diagram out from causes to effects and leaves pinned variables where they are. Display groups change only the picture.</li>
+            <li><b>Details.</b> Select a variable and choose the <b>Variable</b> tab to change its display name, role, display group and time order, or to remove it.</li>
+        </ul>
+        <p>Undo is Ctrl+Z and redo is Ctrl+Y (on Mac, Command+Z and Shift+Command+Z). A diagram can hold up to 80 variables and 400 arrows.</p>
+        <h2>Reviewing adjustment</h2>
+        <p>On the <b>Total effect</b> tab, choose one <b>Exposure</b> and one <b>Outcome</b>. Both must be measured variables.</p>
+        <p><b>Minimal adjustment</b> lists each minimal sufficient set. The sets are alternatives: adjusting for all the variables of any one set is enough, under your diagram, to estimate the total effect of the exposure on the outcome. Up to twelve sets are shown. <b>No adjustment needed</b> means that the total effect can be estimated without adjustment. <b>No sufficient set among measured variables</b> means that adjusting for the variables you have measured cannot remove the bias, for example when an unmeasured variable causes both the exposure and the outcome.</p>
+        <p>Under <b>Adjust for</b>, tick variables to check a set of your own. StatsDirect reports one of the following and, where one path decides the result, names that path and highlights it in the diagram:</p>
+        <ul>
+            <li><b>Sufficient under this DAG</b>: every non-causal path between exposure and outcome is blocked.</li>
+            <li><b>Open non-causal path</b>: a path that is not causal stays open, so the set does not remove confounding.</li>
+            <li><b>Open collider path</b>: the set includes a collider (a common effect of two variables) or a variable that the collider causes, and adjusting for it opens a path.</li>
+            <li><b>Blocks a causal path</b>: the set includes a variable through which the exposure acts on the outcome, so adjusting for it removes part of the total effect.</li>
+            <li><b>Invalid for the total effect</b>: the set includes a variable that is caused by a variable on a causal path.</li>
+        </ul>
+        <p>On Mac these results are given as sentences, such as “The proposed adjustment is sufficient under this model” or “A noncausal path remains open with this choice of adjustment”, and the <b>Paths</b> panel explains each path between the exposure and the outcome.</p>
+        <p>If you give variables a <b>Time order</b> and an arrow runs from a later variable to an earlier one, StatsDirect shows <b>Check time order</b> and asks you to revise the arrow or the time order before it lists adjustment sets.</p>
+        <p>This function reviews adjustment for the total effect. It does not fit a model, read your observations or test the diagram against data.</p>
+        <h2>Linking variables to worksheet columns</h2>
+        <p>A variable added from a heading is linked to its column. The link holds the workbook’s file name, the worksheet name, the heading row, the column letters and the heading text. To link a variable that is already in the diagram, drag a heading onto it, or select the variable, choose the heading under <b>Link to heading</b> on the <b>Variable</b> tab and choose <b>Link</b>. A column can be linked to one variable only. A display name can differ from the heading; changing it does not rename the worksheet column.</p>
+        <p>Links saved in a workbook follow their heading cells when a sheet is renamed, when columns are inserted and when a heading is edited. If a linked column is deleted, its link is shown as missing: StatsDirect never moves a link to a neighbouring column by itself. Choose <b>Read headings</b>, select the variable and link it to the correct column.</p>
+        <h2>Adding a diagram to a report</h2>
+        <p><b>Add to report</b> puts the diagram into the report that receives results, as an item headed <b>Graphical model</b>. A new report is made if none is open. The report comes to the front, so that you see what was added; click the Graphical models tab to return to the diagram. The item holds:</p>
+        <ul>
+            <li>the picture of the diagram, with its name if you gave it one;</li>
+            <li>the exposure and the outcome, and each minimal adjustment set for the total effect;</li>
+            <li>the set that you ticked under <b>Adjust for</b>, with its result;</li>
+            <li>any unmeasured variables, and a table of the variables with their roles and their linked worksheet columns.</li>
+        </ul>
+        <p>If adjustment could not be checked, because no exposure and outcome are chosen or because an arrow runs against the time order, the item says so. The item records the diagram as it was when you added it: it does not change when you edit the diagram. It holds headings and labels only, and no observations. To keep the diagram itself for later editing, use <b>Save in workbook</b> or <b>Save JSON</b>.</p>
+        <h2>Saving diagrams</h2>
+        <ul>
+            <li><b>Save in workbook</b> (Ctrl+S; on Mac, Command+S) saves the diagram, together with the workbook’s other changes, in the Excel workbook (.xlsx). On Mac it then asks for the file name, as saving a workbook there always does. <b>File_Save</b> does the same, with the Graphical models tab in front or with the workbook in front. A workbook can hold up to 32 diagrams; choose among them under <b>Workbook diagrams</b>. A diagram saved in a workbook reopens with its column links.</li>
+            <li><b>Save JSON</b> (Ctrl+Shift+S; on Mac, Shift+Command+S) keeps an editable copy of the diagram in a separate file, and <b>Open JSON</b> (Ctrl+O; on Mac, Command+O) opens one. The links of an opened file wait for your confirmation: with the workbook shown under <b>Workbook</b>, choose <b>Read headings</b>, review the matching links and confirm that the same variables are still in those columns. StatsDirect compares only the file name, the headings and their positions.</li>
+            <li><b>Export SVG</b> saves a picture of the diagram.</li>
+        </ul>
+        <p>Diagrams stay in the workbook when Excel saves it. A workbook that holds diagrams has to stay an Excel workbook (.xlsx): StatsDirect for Windows refuses to save it in another format, where the diagrams would be lost. You can still save one worksheet of several as an R data file (.rds). On Mac, saving in another format makes a copy of the data, and the workbook with its diagrams stays open, still to be saved as .xlsx. A version of StatsDirect for Windows earlier than 5.4.14, or for Mac earlier than 1.2.9, does not keep the diagrams when it saves the workbook, so keep a JSON copy before you share the workbook with someone who uses an earlier version.</p>
+        <p>A workbook that holds diagrams, and a JSON copy, carry the workbook’s file name, worksheet names, heading text and your labels. Neither a JSON copy nor an SVG picture holds worksheet observations. Check the names and labels before you share a diagram if any of them is confidential.</p>
+        <p> </p>
+    <footer class="help-shared-footer">
+      <p style="font-family:Arial,sans-serif;font-size:8pt;margin-top:20pt;">Copyright © 1987-2026 Iain E. Buchan. <a href="https://www.statsdirect.com/" target="_blank" rel="noopener noreferrer">StatsDirect website</a>.</p>
+    </footer></div></article></main><button class="navigation-shade" type="button" aria-label="Close Navigation Panel" hidden></button><script>
+if(new URLSearchParams(location.search).get('content')==='1'){
+  const topic=document.getElementById('help-topic-body');document.documentElement.classList.add('help-content-only');document.body.replaceChildren(...topic.childNodes);document.body.id='help-topic-body';document.body.className=topic.className;
+  const request=new URLSearchParams(location.search).get('sdHelpLoad');
+  if(request&&parent!==window)window.addEventListener('load',async()=>{
+    try{
+      await window.MathJax?.startup?.promise;
+      const base=new URL(location.href);base.searchParams.delete('content');base.searchParams.delete('sdHelpLoad');
+      const copy=document.body.cloneNode(true);copy.querySelectorAll('script').forEach(node=>node.remove());
+      for(const element of copy.querySelectorAll('*')){
+        for(const attribute of [...element.attributes]){
+          if(!['href','src','xlink:href'].includes(attribute.name))continue;
+          const value=attribute.value;if(!value||value.startsWith('#')&&element.closest('svg,math'))continue;
+          try{element.setAttributeNS(attribute.namespaceURI,attribute.name,new URL(value,base).href);}catch{/* Keep non-URL artwork attributes unchanged. */}
+        }
+        if(element.hasAttribute('style'))element.setAttribute('style',element.getAttribute('style').replace(/url\((['"]?)([^)'"\s]+)\1\)/gi,(all,quote,url)=>url.startsWith('#')?all:'url("'+new URL(url,base).href+'")'));
+      }
+      parent.postMessage({type:'statsdirect-help-content',request,url:base.href,html:copy.innerHTML},'*');
+    }catch{parent.postMessage({type:'statsdirect-help-content',request,error:true},'*');}
+  },{once:true});
+}
+</script><script src="../contents-data.js"></script><script src="../search-index.js"></script><script src="../keyword-index.js"></script><script src="../help-viewer.js"></script></body></html>

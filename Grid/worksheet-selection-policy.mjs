@@ -39,9 +39,33 @@ export function analysisWorksheetSelection(selection, revision) {
   };
 }
 
-// Legacy selected-area clients can operate on one kind of selection at a time.
+// Runs of consecutive indexes in a sorted list, as [first, last] pairs.
+export function indexRuns(list) {
+  const runs = [];
+  for (const value of list) {
+    if (runs.length && runs.at(-1)[1] === value - 1) runs.at(-1)[1] = value;
+    else runs.push([value, value]);
+  }
+  return runs;
+}
+
+// Every selected area of a compound selection, for a client that reads the areas as they are selected or names them:
+// the rectangles in the order selected, then whole columns in runs, then whole rows. Whole rows can number a million,
+// so their indexes are never listed: their count, and their ends where the grid gives them.
+function selectedAreas(selection) {
+  const areas = worksheetAreas(selection).map(({x, y, width, height}) => ({x, y, width, height}));
+  for (const [first, last] of indexRuns(selection.columns.toArray())) areas.push({wholeColumns: true, x: first, width: last - first + 1});
+  const rows = selection.rows;
+  if (rows.length) {
+    const first = rows.first?.(), last = rows.last?.();
+    areas.push({wholeRows: true, count: rows.length, ...(Number.isInteger(first) && last - first + 1 === rows.length ? {y: first, height: rows.length} : {})});
+  }
+  return areas;
+}
+
+// Legacy selected-area clients can operate on one kind of selection at a time. `areas` is for the AI read (tutor-data.mjs).
 export function singleWorksheetSelection(selection) {
-  return hasMultipleWorksheetAreas(selection) ? {multipleAreas: true} : {
+  return hasMultipleWorksheetAreas(selection) ? {multipleAreas: true, areas: selectedAreas(selection)} : {
     columns: selection.columns.toArray(),
     rows: selection.rows.toArray(),
     range: selection.current?.range,

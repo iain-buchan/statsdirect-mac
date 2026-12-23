@@ -99,7 +99,9 @@ function throwsLike(read,pattern){
 const before=statsDirectGrid.csvData();
 check(throwsLike(()=>statsDirectGrid.copyText(),/Select one worksheet area to copy/),'clipboard Copy refuses a compound selection');
 check(throwsLike(()=>statsDirectGrid.printHTML(),/Select one worksheet area to print/),'Print refuses before rendering a partial selection');
-check(throwsLike(()=>statsDirectGrid.tutorData(),/specify columns and their first and last worksheet rows/),'Tutor refuses an implicit compound selection read');
+// Areas on different rows are never read as one: the assistant is told which they are, to read each (Windows 5.4.15).
+check(throwsLike(()=>statsDirectGrid.tutorData(),/^The selection has separate areas on different rows: .*A2:A4.*\. Read each area in its own read, with its columns, firstRow and lastRow\.$/),
+  'Tutor refuses an implicit read of areas on different rows and names them');
 check(statsDirectGrid.tutorInfo().sheets[0].multipleAreas===true,'Tutor retains sheet metadata without a partial selected range');
 check(statsDirectGrid.tutorData({sheetIndex:0,columns:[1],firstRow:6,lastRow:8}).columns[0].values.join(',')==='21,,23',
   'an explicitly bounded Tutor read is still available');

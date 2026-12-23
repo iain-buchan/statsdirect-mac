@@ -55,9 +55,9 @@ final class FileKeeper: GeminiSignInKeeper {
             lines("prompts.jsonl").compactMap { try? JSONSerialization.jsonObject(with:Data($0.utf8),options:[.fragmentsAllowed]) as? String }
         }
         func folders() -> [String] { ((try? fm.contentsOfDirectory(atPath:temp.path)) ?? []).filter { $0.hasPrefix(AntigravityProcess.folderPrefix) } }
-        func configuration(_ program: String = "/usr/bin/python3", signIn: TimeInterval = 6) -> GeminiConfiguration {
+        func configuration(_ program: String = "/usr/bin/python3", signIn: TimeInterval = 6, temp place: URL? = nil) -> GeminiConfiguration {
             GeminiConfiguration(executable:URL(fileURLWithPath:program),arguments:[fixture,root.path],idle:1,reply:3,restore:5,
-                                signIn:signIn,temp:temp,keeper:keeper) { address in
+                                signIn:signIn,temp:place ?? temp,keeper:keeper) { address in
                 state.opened.append(address)
                 // The stand-in's sign-in step waits for this, as Google's waits for the browser.
                 let file = root.appendingPathComponent("opened.jsonl")
@@ -497,6 +497,51 @@ final class FileKeeper: GeminiSignInKeeper {
         expect(try await ask(owned).text == "Synthetic Gemini reply.","the connection in use is unharmed")
         try await owned.signOut()
         expect(folders().isEmpty && !keeper.exists,"nothing is left behind")
+
+        // A user's report of 22 December 2026 (Windows 5.4.14). Google's Antigravity app keeps a .gemini folder in the user's home
+        // folder, above every temporary folder, and other tools keep .agents and .agent there: none of them is an obstacle.
+        // Google's program reads GEMINI.md, AGENTS.md and a Git repository from the folders above its working folder: only those
+        // refuse, and the user is told which and what to do.
+        let profile = root.resolvingSymlinksInPath().appendingPathComponent("profile")
+        let library = profile.appendingPathComponent("Library")
+        let caches = library.appendingPathComponent("Caches")
+        let temporary = caches.appendingPathComponent("T")
+        let made = temporary.appendingPathComponent("private-folder")
+        try fm.createDirectory(at:made,withIntermediateDirectories:true)
+        for name in [".gemini/antigravity-cli",".agents/rules",".agent/skills"] {
+            try fm.createDirectory(at:profile.appendingPathComponent(name),withIntermediateDirectories:true)
+        }
+        for name in [".gemini/GEMINI.md",".gemini/antigravity-cli/settings.json",".agents/rules/AGENTS.md"] {
+            try Data("SYNTHETIC".utf8).write(to:profile.appendingPathComponent(name))
+        }
+        func entries() -> [String] { (try? fm.contentsOfDirectory(atPath:temporary.path)) ?? [] }
+        expect(AntigravityProcess.inheritedInstructions(made.path) == nil,
+               "the folders .gemini, .agents and .agent in the user's home folder are no obstacle to Continue with Google")
+        let started = try AntigravityProcess(configuration(temp:temporary))
+        let working: String = started.workspace.path
+        let within: Bool = working.hasPrefix(temporary.path + "/" + AntigravityProcess.folderPrefix) && working.hasSuffix("/empty")
+        started.close()
+        expect(within && entries() == ["private-folder"],
+               "with such a home folder the connection gets its private folder in the temporary folder, and removes it when it closes")
+        let obstacles: [(URL,String,Bool)] = [(profile,"AGENTS.md",false),(library,"GEMINI.md",false),(profile,".git",true),(caches,".git",false)]
+        for (place, name, isFolder) in obstacles {
+            let path: String = place.appendingPathComponent(name).path
+            if isFolder { try fm.createDirectory(atPath:path,withIntermediateDirectories:false) }
+            else { try Data("SYNTHETIC".utf8).write(to:URL(fileURLWithPath:path)) }
+            let found: String? = AntigravityProcess.inheritedInstructions(made.path)
+            let said: String = await refused(name + " above the temporary folder") { try AntigravityProcess(configuration(temp:temporary)).close() }
+            let repository: Bool = name == ".git"
+            let which: String = repository ? "inside the Git repository " + place.path + "," : "would read " + path + " as instructions"
+            let remedy: String = repository ? "Set the temporary folder (TMPDIR) outside it"
+                : "Move or rename that file, or set the temporary folder (TMPDIR) outside " + place.path + ","
+            let framed: Bool = said.hasPrefix("Google Gemini was not started, because ") && said.hasSuffix(", then choose Continue with Google again.")
+            let plain: Bool = !said.lowercased().contains("inherits") && !said.lowercased().contains("isolated") && !said.contains("Windows")
+            let told: Bool = found == path && said == GeminiText.inherits(path) && framed && said.contains(which) && said.contains(remedy) && plain
+            expect(told && entries() == ["private-folder"],
+                   "instructions that Google's program would read from above the temporary folder stop the connection, and the user is told which and what to do: "
+                    + name + (isFolder ? " folder" : " file"))
+            try fm.removeItem(atPath:path)
+        }
         try await antigravityInstallChecks(root)
         print("\(count) Gemini checks complete")
     }

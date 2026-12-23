@@ -371,7 +371,7 @@ MIRRORS = {
             {
                 var differences = new List<double>();
                 double min = double.PositiveInfinity, max = double.NegativeInfinity;
-                ReadSelectedMeasurementRows("Select two adjacent, visible columns of matched measurements in one worksheet range.", (before, after) =>
+                ReadSelectedMeasurementRows(PairSelectionError, (before, after) =>
                 {
                     if (RunRecord.Missing(before) || RunRecord.Missing(after)) return;
                     double difference = before - after;
@@ -390,18 +390,18 @@ MIRRORS = {
             {
                 var (values, min, max) = ReadPairedDifferences();
                 if (values.Count == 0) throw new InvalidOperationException("Select at least one complete pair to plot.");
-                var selection = workbookView.RangeSelection;
+                var selection = workbookView.WithLock(SelectedColumnPair) ?? throw new InvalidOperationException(PairSelectionError);
                 string Title(int column)
                 {
                     var selected = new CellColumnSelection(this) { ColumnIndex = column, RowIndex = selection.Row, RowCount = 1 };
                     string title = selected.ColumnTitle;
                     return title == ((IGetCells)this).GetColumnTitle(column) ? Utilities.Formatting.ToExcelColumnName(column) : title;
                 }
-                string first = Title(selection.Column), second = Title(selection.Column + 1);
+                string first = Title(selection.Left), second = Title(selection.Right);
                 if (string.Equals(first, second, StringComparison.OrdinalIgnoreCase))
                 {
-                    first += " (" + Utilities.Formatting.ToExcelColumnName(selection.Column) + ")";
-                    second += " (" + Utilities.Formatting.ToExcelColumnName(selection.Column + 1) + ")";
+                    first += " (" + Utilities.Formatting.ToExcelColumnName(selection.Left) + ")";
+                    second += " (" + Utilities.Formatting.ToExcelColumnName(selection.Right) + ")";
                 }
                 var plot = new JsonObject {
                     ["first"] = first, ["second"] = second,
@@ -431,7 +431,7 @@ MIRRORS = {
             {
                 var first = new MeasurementAccumulator();
                 var second = new MeasurementAccumulator();
-                ReadSelectedMeasurementRows("Select the two adjacent, visible sample columns in one worksheet range.", (left, right) =>
+                ReadSelectedMeasurementRows("Select the two visible sample columns, over the same rows.", (left, right) =>
                 {
                     if (!RunRecord.Missing(left)) first.Add(left);
                     if (!RunRecord.Missing(right)) second.Add(right);
@@ -445,10 +445,7 @@ MIRRORS = {
             private void ReadSelectedMeasurementRows(string selectionError, Action<double, double> collect) => workbookView.WithLock(() =>
             {
                 CheckWorksheetAnalysisReady();
-                IRange selection = workbookView.RangeSelection;
-                if (selection.AreaCount != 1 || selection.ColumnCount != 2
-                    || IsHiddenColumn(selection.Column) || IsHiddenColumn(selection.Column + 1))
-                    throw new InvalidOperationException(selectionError);
+                if (SelectedColumnPair() is not { } selection) throw new InvalidOperationException(selectionError);
 
                 IRange used = workbookView.ActiveWorksheet.UsedRange;
                 int first = Math.Max(selection.Row, used.Row);
@@ -461,8 +458,8 @@ MIRRORS = {
                 for (int start = first; start <= last; start += batchSize)
                 {
                     int end = Math.Min(last, start + batchSize - 1);
-                    var (left, rows) = grid.GetCellValues(selection.Column, start, end);
-                    var (right, _) = grid.GetCellValues(selection.Column + 1, start, end);
+                    var (left, rows) = grid.GetCellValues(selection.Left, start, end);
+                    var (right, _) = grid.GetCellValues(selection.Right, start, end);
                     for (int row = 0; row < rows; row++)
                         collect(left[row], right[row]);
                 }
@@ -554,11 +551,15 @@ MIRRORS = {
          '(WorksheetAIDistribution.pairingQuestion: two columns of the same size, until the user answers)', r'''
             internal IntervalDecision ReadSelection(frmSpreadsheetGear grid, bool confirmSeparateSamples = false)
             {
-                if (Paired) return this with { Pairs = grid.CheckSelectedPairedDifferences() };
+                if (Paired) return this with { Pairs = grid.CheckSelectedPairedDifferences(), LayoutCaution = grid.SelectedMeasurementLayoutCaution() };
                 var read = grid.CheckSelectedIndependentSamples();
                 // The user chose independent groups, so two selected columns are the two samples. Columns of the same size could be
                 // paired measurements: those wait for the answer to the pairing question, once.
-                return this with { Columns = read, SeparateSamples = confirmSeparateSamples || SeparateSamples || read.First.Count != read.Second.Count };
+                return this with
+                {
+                    Columns = read, LayoutCaution = grid.SelectedMeasurementLayoutCaution(),
+                    SeparateSamples = confirmSeparateSamples || SeparateSamples || read.First.Count != read.Second.Count
+                };
             }
             '''),
         ('WorksheetAction.DecisionRecord',
@@ -604,7 +605,8 @@ MIRRORS = {
                     card["canPlot"] = pairs.Count > 0;
                     if (Plot != null) card["plot"] = Plot.DeepClone();
                 }
-                if (Feedback != null) card["feedback"] = Feedback;
+                if ((Feedback ?? (Kind is "paired-interval" or "independent-interval" ? Interval?.LayoutCaution : null)) is { } said)
+                    card["feedback"] = said;
             '''),
         ("Display's interval advice", 'Sources/WorksheetAIPane.swift prepareAnalysis(_:from:) (offerDetails)', r'''
             if (Interval is { } interval) card["intervalAdvice"] = interval.Advice(IntervalBranch);
@@ -682,7 +684,17 @@ MIRRORS = {
         ('WithCurrentWorksheetSelection',
          'Sources/WorksheetAIPane.swift worksheetStateChanged and issueGuidanceToken (the card refresh: a new token, no '
          'feedback or plot, an interval card read again)', r'''
-            private static WorksheetAction WithCurrentWorksheetSelection(WorksheetAction action, bool newCard = false)
+            private bool CanCheckWorksheetSelection(frmSpreadsheetGear grid)
+            {
+                if (!service.Tutor.IsGemini) return true;
+                if (service.Tutor.DataSharingDisabled || grid != script || !ShareWorkbook.Checked
+                    || !HasSharingApproval([grid]) || grid.WorksheetSelectionInfo().SingleCell) return false;
+                // Only cells that Send would give Google are checked here: the selected block, or the whole worksheet in view.
+                try { return grid.SnapshotRead(service.Tutor.ProviderName).Read != null; }
+                catch (ArgumentException) { return false; }
+            }
+
+            private WorksheetAction WithCurrentWorksheetSelection(WorksheetAction action, bool newCard = false)
             {
                 // Guidance is still a question. A specific proposal keeps the cells and version the user saw. The question about a
                 // report does not depend on the worksheet selection.
@@ -692,16 +704,63 @@ MIRRORS = {
                 try { current = CaptureCurrentGuidanceTarget(action.Source); }
                 catch (InvalidOperationException) { return action; }
 
-                if (!newCard && current == action.Source) return action;
+                bool checksAllowed = action.Interval == null || CanCheckWorksheetSelection(current.Grid);
+                if (!newCard && current == action.Source && (action.Interval == null || action.Interval.ChecksAllowed == checksAllowed)) return action;
                 // A delayed click belongs to the selection and evidence the user saw.
                 var updated = action with { Source = current, Feedback = null, Plot = null, Token = Guid.NewGuid().ToString("N") };
                 if (action.Interval == null) return updated;
 
                 var interval = new IntervalDecision(action.Interval.Paired);
+                if (!checksAllowed) return updated with { Interval = interval with { ChecksAllowed = false } };
                 try { interval = interval.ReadSelection(current.Grid); }
                 catch (WorksheetNumberFormatException ex) { updated = updated with { Feedback = ex.Message }; }
-                catch (InvalidOperationException) { /* The user can describe the layout if it cannot be read as two columns. */ }
+                catch (InvalidOperationException)
+                {
+                    // The user can describe the layout if it cannot be read as two columns. Three or more columns of measurements
+                    // are named as that: the card compares two.
+                    if (SeveralColumnsFeedback(current.Grid, interval.Paired) is { } several) updated = updated with { Feedback = several };
+                }
                 return updated with { Interval = interval };
+            }
+
+            /// <summary>
+            /// The Help's two comparisons, and the size and distribution card, are for two sets of measurements. With this many
+            /// columns of measurements selected, or more, the card does not apply (Iain, 20 December 2026: four selected columns of
+            /// matched measurements were given the paired t test).
+            /// </summary>
+            internal const int SeveralMeasurementColumns = 3;
+
+            /// <summary>
+            /// What a tool tells the assistant of such a selection. It says only that the selection is not two columns: with the
+            /// workbook unshared the assistant is told nothing else of the selection.
+            /// </summary>
+            private static string TwoColumnsOnly(string notDone) => notDone + ", and the current selection is not two columns. "
+                + "If the user is comparing more than two groups or more than two sets of matched measurements, recommend a method for them all and stage it. "
+                + "If they want to compare two, ask them to select those two columns first.";
+
+            /// <summary>What goes with a comparison's answers that StatsDirect handed to the assistant in place of the card.</summary>
+            private const string SelectionNotTwoColumns = "StatsDirect's card for two sets of measurements was not shown, because the current selection is not two columns. "
+                + "If the user is comparing more than two groups or more than two sets of matched measurements, recommend a method for them all. "
+                + "If they want to compare two, ask them to select those two columns first.";
+
+            /// <summary>What the card says of a selection of three or more columns of measurements; null for any other selection.</summary>
+            // Without a data grant, the address can rule out a two-column card but cannot tell us
+            // which columns hold measurements. Keep even the selection width out of any draft.
+            private bool SeveralSetsSelected(frmSpreadsheetGear grid) => CanCheckWorksheetSelection(grid)
+                ? grid.CountSelectedMeasurementColumns() >= SeveralMeasurementColumns
+                : grid.SelectedColumnSpan() is null or >= SeveralMeasurementColumns;
+
+            private string SeveralColumnsFeedback(frmSpreadsheetGear grid, bool paired)
+            {
+                if (!CanCheckWorksheetSelection(grid))
+                    return grid.SelectedColumnSpan() is null or >= SeveralMeasurementColumns
+                        ? "This card compares two sets of measurements. Select the two columns to compare, or type your question below."
+                        : null;
+                int columns = grid.CountSelectedMeasurementColumns();
+                if (columns < SeveralMeasurementColumns) return null;
+                return $"{columns} columns of measurements are selected. This card compares two "
+                    + (paired ? "sets of matched measurements" : "groups") + ": select the two columns to compare. "
+                    + $"To compare all {columns}, type your question below.";
             }
             '''),
         ("ChooseWorksheetAction's token check", 'Sources/WorksheetAIPane.swift answerCard (the token and the live fingerprint, compared first)', r'''
@@ -741,14 +800,14 @@ MIRRORS = {
             '''),
         ('ApplyWorksheetAction paired plot',
          'Sources/WorksheetAIPane.swift answerCard (plot, including selection validation and token renewal)', r'''
-            case ("paired-interval", "plot") when action.Interval?.Pairs?.Count > 0:
+            case ("paired-interval", "plot") when action.Interval?.Pairs?.Count > 0 && CanCheckWorksheetSelection(grid):
                 grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
                 worksheetAction = action with { Plot = action.Plot == null ? grid.SelectedPairedDifferencePlot() : null,
                     Token = Guid.NewGuid().ToString("N") };
                 break;
             '''),
         ("ChooseWorksheetAction's check case", 'Sources/WorksheetAIPane.swift answerCard (check) and readCard', r'''
-            case ("paired-interval" or "independent-interval", "check") when action.Interval.CanCheck:
+            case ("paired-interval" or "independent-interval", "check") when action.Interval.CanCheck && CanCheckWorksheetSelection(grid):
                 try
                 {
                     var selected = grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: true).Source;
@@ -756,7 +815,8 @@ MIRRORS = {
                 }
                 catch (InvalidOperationException ex)
                 {
-                    ShowIntervalFeedback(action, ex.Message);
+                    ShowIntervalFeedback(action, ex is WorksheetNumberFormatException ? ex.Message
+                        : SeveralColumnsFeedback(grid, action.Interval.Paired) ?? ex.Message);
                     return;
                 }
                 break;
@@ -767,6 +827,12 @@ MIRRORS = {
             case ("paired-interval" or "independent-interval", "large" or "normal" or "non-normal"):
                 grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
                 var decision = action.Interval;
+                // A method for two sets of measurements is not offered for three or more.
+                if (SeveralColumnsFeedback(grid, decision.Paired) is { } severalColumns)
+                {
+                    ShowIntervalFeedback(action, severalColumns);
+                    return;
+                }
                 if (decision.PairingQuestion != null)
                 {
                     ShowIntervalFeedback(action, "First say whether the two columns are independent groups or paired measurements.");
@@ -796,7 +862,7 @@ MIRRORS = {
          'which retires the card)', r'''
             case ("clarify", _):
                 var answer = action.Clarification.Options.FirstOrDefault(option => option.Id == choice);
-                if (answer == null || service.Tutor.DataSharingDisabled) return;
+                if (answer == null || (!service.Tutor.IsGemini && service.Tutor.DataSharingDisabled)) return;
                 grid.ResolveWorksheetAnalysisTarget(action.Source, allowSelectionChanges: false);
                 if (typed) { Composer.Clear(); chat.Draft = ""; }
                 var clarification = action.Clarification;
@@ -811,24 +877,32 @@ MIRRORS = {
                 // StatsDirect follows the Help's tree itself for the two comparisons: the investigation, the measurement
                 // scale, then the size and distribution card, which uses the selection as it is now (the user may select
                 // cells between questions). The assistant takes over where the tree needs judgement.
+                // The size and distribution card compares two sets of measurements. With three or more columns of
+                // measurements selected it is not shown: the answer goes to the assistant with the others, and the
+                // assistant works out the method for them all (Iain, 20 December 2026).
+                bool severalSets = SeveralSetsSelected(grid);
                 if (dimension == "goal" && answer.Id is "independent" or "within")
                 {
-                    if (clarification.IntervalScaleConfirmed || answers.Value("scale") == "interval")
+                    bool intervalScale = clarification.IntervalScaleConfirmed || answers.Value("scale") == "interval";
+                    if (intervalScale) answers.Record("interval", "scale");
+                    if (intervalScale && !severalSets)
                     {
-                        answers.Record("interval", "scale");
                         chat.MethodAnswers = answers;
                         ShowIntervalDecision(action.Source, answer.Answer, answer.Id);
                         break;
                     }
-                    chat.MethodAnswers = answers;
-                    AddLocalExchange(answer.Answer, "Select a measurement scale for the outcome. Choose one of the answers below.");
-                    worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
-                        Clarification: AnalysisClarification.Create("scale") with { Investigation = answer.Id }), newCard: true);
-                    break;
+                    if (!intervalScale)
+                    {
+                        chat.MethodAnswers = answers;
+                        AddLocalExchange(answer.Answer, "Select a measurement scale for the outcome. Choose one of the answers below.");
+                        worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
+                            Clarification: AnalysisClarification.Create("scale") with { Investigation = answer.Id }), newCard: true);
+                        break;
+                    }
                 }
                 if (dimension == "scale" && answer.Id == "interval")
                 {
-                    if (answers.Value("goal") is "independent" or "within")
+                    if (answers.Value("goal") is "independent" or "within" && !severalSets)
                     {
                         chat.MethodAnswers = answers;
                         ShowIntervalDecision(action.Source, answer.Answer, answers.Value("goal"));
@@ -842,6 +916,28 @@ MIRRORS = {
                             Clarification: AnalysisClarification.Create("goal") with { IntervalScaleConfirmed = true }), newCard: true);
                         break;
                     }
+                }
+                if (service.Tutor.IsGemini)
+                {
+                    // The comparison branches above already establish the design. For other investigations,
+                    // complete the remaining questions locally before offering one editable draft.
+                    string next = dimension switch
+                    {
+                        "goal" when answer.Id is "association" or "agreement" => "scale",
+                        "scale" when answers.Value("design") == null && answer.Id != "unsure" => "design",
+                        _ => null
+                    };
+                    if (next == null)
+                    {
+                        DraftGeminiMethodQuestion(answer.Answer, answers);
+                        return;
+                    }
+                    chat.MethodAnswers = answers;
+                    var card = AnalysisClarification.Create(next);
+                    AddLocalExchange(answer.Answer, card.Question);
+                    worksheetAction = WithCurrentWorksheetSelection(new WorksheetAction("clarify", action.Source,
+                        Clarification: card with { Investigation = answers.Value("goal") }), newCard: true);
+                    break;
                 }
                 if (dimension == "goal" && answer.Id == "unsure")
                 {
@@ -879,7 +975,8 @@ MIRRORS = {
                 // The card stays until the question starts: with no account connected, or sharing still to confirm, the
                 // answer can then be chosen again.
                 _ = SendAsync(answer.Answer, isClarificationReply: true, helpTopics: helpTopics,
-                    methodInvestigation: dimension == "goal" ? answer.Id : clarification.Investigation, methodAnswers: answers);
+                    methodInvestigation: dimension == "goal" ? answer.Id : clarification.Investigation, methodAnswers: answers,
+                    notTwoColumns: severalSets && investigationSoFar is "independent" or "within");
                 return;
             '''),
         ("ChooseWorksheetAction's change case",
@@ -992,7 +1089,7 @@ MIRRORS = {
          'submit (its tools), and the copy in Tests/mock-worksheet-ai-server.py. The Mac names the scale card\'s optional '
          'argument goal (within or independent) where Windows names it design (paired or independent), with the same effect. Since Mac 1.2.6 the Mac\'s description of the card\'s tool is Windows 5.4.11\'s (of two groups or two sets of measurements, not for more than two); the engine pin is still v5.4.10, whose wording this is, and this snippet takes the new one when the pin moves', r'''
             tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetTTestChoiceTool,
-                "Open the Help decision tree for a quantitative comparison. Omit design when the study design is unclear. Use paired for matched pairs and independent for two independent samples. The card considers the relevant counts and distributions locally. This tool shares no diagnostic data and runs no analysis.",
+                "Open the Help decision tree for a quantitative comparison of two groups or two sets of measurements. It is not for more than two. Omit design when the study design is unclear. Use paired for matched pairs and independent for two independent samples. The card considers the relevant counts and distributions locally. This tool shares no diagnostic data and runs no analysis.",
                 new() { ["design"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("paired", "independent") } }));
             if (!guidanceOnly)
                 tools.Add(QuestionContext.Tool(ChatGPTTutor.WorksheetClarificationTool,
@@ -1033,6 +1130,10 @@ MIRRORS = {
                 string cardDesign = confirmedAnswers?.Value("design") ?? requestedDesign;
                 if (cardDesign is not (null or "paired" or "independent"))
                     return Task.FromResult(NotApplicable("No card was shown. The confirmed design needs a more specific question about repetitions or clusters."));
+                // Nor is it shown for three or more columns of measurements: it compares two. The assistant is told only
+                // that the selection is not the card's two columns.
+                if (analysisTarget.Grid.CountSelectedMeasurementColumns() >= SeveralMeasurementColumns)
+                    return Task.FromResult(NotApplicable(TwoColumnsOnly("No card was shown: the card compares two columns of measurements")));
                 IntervalDecision interval = cardDesign == null ? null : new IntervalDecision(cardDesign == "paired");
                 stagedAnalysis = new WorksheetAction(interval?.Kind ?? "choose", CaptureCurrentGuidanceTarget(analysisTarget), Interval: interval);
                 return Task.FromResult<JsonNode>(new JsonObject
@@ -1078,26 +1179,89 @@ MIRRORS = {
         ('HostResized and FitLength (the dock keeps its minimum length in a smaller window)',
          'Sources/WorksheetAIPane.swift keepNarrowest (the pane given back the narrowest width while the documents keep the '
          "split delegate's 320 points)", r'''
-            private void HostResized(object sender, EventArgs e) { if (Panel.Visible) FitLength(); }
+
+            // The dividers of hidden side tools stay docked and take no room, but a splitter counts them. The room that a divider is told
+            // to leave for the workspace is made smaller by as much, so that a drag ends where the fitting ends.
+            private int Unseen(ToolDockHost[] fitted) => host.Controls.Cast<Control>()
+                .Where(c => !c.Visible && (c.Dock is DockStyle.Left or DockStyle.Right) && !fitted.Any(tool => c == tool.Panel || c == tool.Divider))
+                .Sum(c => c.Width);
+
+            private ToolDockHost[] SideTools() => host.Controls.Cast<Control>()
+                .Where(c => c.Visible && c.Tag is ToolDockHost { edge: not DockStyle.Bottom }).Select(c => (ToolDockHost)c.Tag).ToArray();
+
+            private void HostResized(object sender, EventArgs e) { if (Panel.Visible) Fit(joining: false); }
             private void SplitterMoved(object sender, SplitterEventArgs e)
             {
-                if (!sizing) preferredLength = edge == DockStyle.Bottom ? Panel.Height : Panel.Width;
+                if (sizing) return;
+                if (edge == DockStyle.Bottom) preferredLength = Panel.Height;
+                // After a drag, the widths on screen are the ones the user wants, for every side tool that is showing.
+                else foreach (var tool in SideTools()) tool.preferredLength = tool.Panel.Width;
             }
-            private void FitLength()
+
+            // A tool alone is fitted as it always was. Side tools that show together share the width of the window: they leave the
+            // workspace its room, and when the window cannot hold them at their widths the widest give up width first, each down to its
+            // own minimum. A drag of one divider is limited by the splitter itself, which counts the other tools.
+            private void Fit(bool joining)
+            {
+                if (edge == DockStyle.Bottom)
+                {
+                    FitLength(host.ClientSize.Height - host.Controls.Cast<Control>().Where(c => c.Visible && c.Dock == DockStyle.Top).Sum(c => c.Height) - Divider.Height);
+                    return;
+                }
+                var tools = SideTools();
+                if (joining && !tools.Contains(this)) tools = [.. tools, this];
+                if (tools.Length <= 1) { FitLength(host.ClientSize.Width - Divider.Width); return; }
+                float scale = host.DeviceDpi / 96f;
+                int room = Math.Max(0, host.ClientSize.Width - tools.Sum(tool => tool.Divider.Width));
+                int workspace = Math.Min((int)(240 * scale), room / 2);
+                int budget = room - workspace;
+                int[] minimum = tools.Select(tool => (int)(tool.minimumLength * scale)).ToArray();
+                int[] length = tools.Select((tool, i) => Math.Max(tool.preferredLength, minimum[i])).ToArray();
+                int least = minimum.Sum(), unseen = Unseen(tools);
+                if (least >= budget)
+                {
+                    // Not even the minimums fit: each tool takes its share of what there is.
+                    for (int i = 0; i < length.Length; i++) length[i] = least == 0 ? 0 : (int)((long)budget * minimum[i] / least);
+                }
+                else
+                {
+                    for (int excess = length.Sum() - budget; excess > 0;)
+                    {
+                        int widest = -1;
+                        for (int i = 0; i < length.Length; i++)
+                            if (length[i] > minimum[i] && (widest < 0 || length[i] > length[widest])) widest = i;
+                        int give = Math.Min(excess, length[widest] - minimum[widest]);
+                        length[widest] -= give;
+                        excess -= give;
+                    }
+                }
+                for (int i = 0; i < tools.Length; i++)
+                {
+                    var tool = tools[i];
+                    tool.sizing = true;
+                    try
+                    {
+                        tool.Divider.MinSize = Math.Min(minimum[i], length[i]);
+                        tool.Divider.MinExtra = Math.Max(0, workspace - unseen);
+                        tool.Panel.Width = length[i];
+                    }
+                    finally { tool.sizing = false; }
+                }
+            }
+
+            private void FitLength(int available)
             {
                 sizing = true;
                 try
                 {
-                    int available = edge == DockStyle.Bottom
-                        ? host.ClientSize.Height - host.Controls.Cast<Control>().Where(c => c.Visible && c.Dock == DockStyle.Top).Sum(c => c.Height) - Divider.Height
-                        : host.ClientSize.Width - Divider.Width;
                     available = Math.Max(0, available);
                     // The drag limits must agree with the fitted size, including in a
                     // small window at high DPI. Keep room for both tool and workspace.
                     int minimum = Math.Min((int)(minimumLength * host.DeviceDpi / 96f), available / 2);
+                    int workspace = Math.Min((int)(240 * host.DeviceDpi / 96f), available / 2);
                     Divider.MinSize = minimum;
-                    Divider.MinExtra = Math.Min((int)(240 * host.DeviceDpi / 96f), available / 2);
-                    int maximum = available - Divider.MinExtra;
+                    Divider.MinExtra = edge == DockStyle.Bottom ? workspace : Math.Max(0, workspace - Unseen([this]));
+                    int maximum = available - workspace;
                     int length = Math.Clamp(preferredLength, minimum, maximum);
                     if (edge == DockStyle.Bottom) Panel.Height = length;
                     else Panel.Width = length;

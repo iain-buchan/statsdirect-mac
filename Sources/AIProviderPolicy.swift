@@ -58,10 +58,17 @@ struct AIProviderPolicy: Equatable {
     }
     static let copilotNotSetUp = "Microsoft Copilot is available only where your organisation has set it up."
     func allows(_ candidate: AIProvider) -> Bool { !blocked && !needsChoice && candidate == provider }
-    /// The providers AI Options lists: Copilot only where it is set up, or where it is the provider in use.
-    var offered: [AIProvider] { AIProvider.available.filter { $0 != .copilot || registration != nil || provider == .copilot } }
+    /// Copilot can be chosen only where an organisation has set it up, or where it is the provider in use.
+    var offersCopilot: Bool { registration != nil || provider == .copilot }
+    /// The providers that can be made the provider in use. Listing Copilot for the request never makes it one of them.
+    var choosable: [AIProvider] { AIProvider.available.filter { $0 != .copilot || offersCopilot } }
+    /// The providers AI Options lists. Microsoft Copilot is listed where it can be chosen, and also where the user is free to
+    /// ask IT for it: there, choosing it shows the request in place of a sign-in and changes no provider (Windows 5.4.15).
+    var offered: [AIProvider] { AIProvider.available.filter { $0 != .copilot || offersCopilot || asksForCopilot } }
     /// Nobody has set up Copilot here and the choice of provider is the user's, so AI Options helps them ask their IT team for it.
     var canRequestCopilot: Bool { registration == nil && !locked && !blocked }
+    /// Choosing Microsoft Copilot in AI Options shows the request for IT, and leaves the provider in use as it is.
+    var asksForCopilot: Bool { canRequestCopilot && !offersCopilot }
     var explanation: String {
         if invalidConfiguration { return "AI settings are incomplete or invalid. Ask IT to check AIProvider, CopilotTenantId and CopilotClientId." }
         if blocked { return AIConnectionText.disabledHelp }

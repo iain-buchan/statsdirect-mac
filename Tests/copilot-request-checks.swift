@@ -48,6 +48,14 @@ extension CopilotChecks {
         func placed(_ view: NSView) -> NSRect { view.superview.map { $0.convert(view.alignmentRect(forFrame: view.frame), to: nil) } ?? view.convert(view.bounds, to: nil) }
         func placedInside(_ view: NSView) -> NSRect { view.superview.map { view.convert(view.alignmentRect(forFrame: view.frame), from: $0) } ?? view.bounds }
         func settled() async throws { try await wait("AI Options to settle") { !v.openingTutorConnection && !v.aiService.isCheckingAccount && options.progress.isHidden }; options.window.layoutIfNeeded() }
+        // As the user chooses in the picker.
+        let copilot = "Microsoft Copilot (work or school)"
+        func choose(_ title: String) throws {
+            guard let item = options.providerPopup.item(withTitle: title), let action = options.providerPopup.action else { throw CopilotFailure.changed }
+            options.providerPopup.select(item)
+            _ = options.providerPopup.sendAction(action, to: options.providerPopup.target)
+            options.window.layoutIfNeeded()
+        }
 
         // Work that must not reach the request, and must still be there afterwards.
         let worksheet = v.makeRScript(script: "QZDOC_MARKER <- 1", saved: true)
@@ -60,10 +68,11 @@ extension CopilotChecks {
         // Every state in the handover's table, each applied while the window is open.
         v.openAIOptions()
         try await settled()
-        try check(shown(options.requestBlock) && AIProviderPreference.defaultProvider == .chatGPT && options.providerPopup.titleOfSelectedItem == "ChatGPT, from OpenAI",
-                  "the request is there when AI Options first opens, with ChatGPT still chosen")
+        try check(!shown(options.requestBlock) && !options.asking && AIProviderPreference.defaultProvider == .chatGPT && options.providerPopup.titleOfSelectedItem == "ChatGPT, from OpenAI",
+                  "AI Options first opens on ChatGPT, without the request for Microsoft Copilot")
         try ClaudeChecks.render(options.window, "copilot-request-first")
-        try check(options.providerPopup.itemTitles == ["ChatGPT, from OpenAI", "Claude (API key)", "Google Gemini (via Antigravity)"], "Copilot is not offered as a choice before it is set up")
+        try check(options.providerPopup.itemTitles == ["ChatGPT, from OpenAI", copilot, "Claude (API key)", "Google Gemini (via Antigravity)"],
+                  "Microsoft Copilot is listed before it is set up, to ask IT for it")
         enum Expected { case request, guide, neither }
         let states: [(String, [String: Any], AIProvider, Bool, Expected)] = [
             ("no setup, ChatGPT chosen", [:], .chatGPT, false, .request),
@@ -96,9 +105,28 @@ extension CopilotChecks {
             let done = placed(options.done), doneFrame = options.done.convert(options.done.bounds, to: nil)
             let top = window.height - options.providerPopup.convert(options.providerPopup.bounds, to: nil).minY
             let gap = options.providerPopup.convert(options.providerPopup.bounds, to: nil).minY - options.status.convert(options.status.bounds, to: nil).maxY
-            try check(abs(done.minY - 16) < 4 && window.contains(doneFrame) && top < 80 && (expected == .request || gap < 30),
+            try check(abs(done.minY - 16) < 4 && window.contains(doneFrame) && top < 80 && gap < 30,
                       "\(name): the controls keep together at the top and Done is at the foot (\(Int(top)), \(Int(gap)) of \(Int(window.height)) points)")
-            try check(controls.allSatisfy { shown($0) == (expected == .request) } && shown(options.policyGuide) == (expected == .guide), "\(name): \(expected)")
+            let lists: Bool = options.providerPopup.itemTitles.contains(copilot)
+            try check(controls.allSatisfy { !shown($0) } && !shown(options.inUse) && shown(options.policyGuide) == (expected == .guide) &&
+                      lists == (v.aiService.policy.offersCopilot || expected == .request),
+                      "\(name): \(expected == .request ? "Microsoft Copilot is listed and the request is kept back until it is chosen" : expected == .guide ? "the guide alone" : "neither the request nor the guide")")
+            if expected == .request {
+                let inUse = v.aiService.provider, needs: Bool = v.aiService.policy.needsChoice, before: String? = options.providerPopup.titleOfSelectedItem
+                try choose(copilot)
+                let words: String = needs ? CopilotSetupRequest.noneChosen : CopilotSetupRequest.stillUses(inUse.name)
+                let alone: Bool = controls.allSatisfy { shown($0) } && !shown(options.primary) && !shown(options.status) && !shown(options.detail) && !options.paragraphs.contains { shown($0) }
+                let kept: Bool = v.aiService.provider == inUse && v.aiService.policy.needsChoice == needs && AIProviderPreference.defaultProvider == preferred
+                let named: Bool = options.providerPopup.titleOfSelectedItem == copilot && options.providerPopup.isEnabled && shown(options.inUse) && options.inUse.stringValue == words
+                try check(options.asking && alone && kept && named,
+                          "\(name): choosing Microsoft Copilot shows the request in place of the account and sign-in, and changes no provider (\(options.inUse.stringValue))")
+                if name == "no setup, ChatGPT chosen" { try ClaudeChecks.render(options.window, "copilot-request-chosen") }
+                // Nothing about the request is kept: without a provider in use, the window opens again with none chosen.
+                if let before { try choose(before) } else { options.window.performClose(nil); v.openAIOptions(); try await settled() }
+                let away: Bool = !options.asking && controls.allSatisfy { !shown($0) } && !shown(options.inUse) && shown(options.status)
+                try check(away && options.providerPopup.titleOfSelectedItem == before && v.aiService.provider == inUse && AIProviderPreference.defaultProvider == preferred,
+                          "\(name): " + (before == nil ? "opening the window again" : "choosing the provider in use again") + " puts the request away")
+            }
             if let picture = ["Copilot set up and chosen": "copilot-configured", "Copilot required": "copilot-required", "only the tenant ID": "copilot-partial-setup"][name] {
                 try ClaudeChecks.render(options.window, picture)
             }
@@ -119,10 +147,13 @@ extension CopilotChecks {
                 let before = (drafts.count, copies.count)
                 managed = [:]; disabled = false; AIProviderPreference.defaultProvider = .chatGPT
                 v.aiService.synchronise(); try await settled(); options.refresh()
+                try choose(copilot)
+                let open: Bool = options.asking && shown(options.emailIT)
                 managed = keys; disabled = off; AIProviderPreference.defaultProvider = preferred
                 _ = options.emailIT.sendAction(options.emailIT.action, to: options.emailIT.target)
                 _ = options.copyRequest.sendAction(options.copyRequest.action, to: options.copyRequest.target)
-                try check(drafts.count == before.0 && copies.count == before.1 && !shown(options.requestBlock), "\(name): a window that is out of date prepares no request")
+                try check(open && drafts.count == before.0 && copies.count == before.1 && !shown(options.requestBlock) && !options.asking && !shown(options.inUse),
+                          "\(name): a window that is out of date prepares no request, and puts the request away")
             }
         }
 
@@ -134,6 +165,9 @@ extension CopilotChecks {
         original.synchronise()
         v.scriptAI.open(worksheet); v.scriptAI.input.string = "QZCHAT_MARKER"; v.aiSharing.approve()
         let calls = mock.requests.count, opened = browser.count
+        try choose(copilot)
+        try check(options.asking && shown(options.requestBlock) && options.inUse.stringValue == "Your AI provider is still ChatGPT. Choose it above to return to its account and settings.",
+                  "choosing Microsoft Copilot shows the request, and says that ChatGPT is still the provider")
         options.emailIT.performClick(nil)
         guard let draft = drafts.last, let parts = URLComponents(url: draft, resolvingAgainstBaseURL: false) else { throw CopilotFailure.changed }
         let fields = Dictionary(uniqueKeysWithValues: (parts.queryItems ?? []).map { ($0.name, $0.value ?? "") })
@@ -223,7 +257,8 @@ extension CopilotChecks {
                   v.aiSharing.shareDocument == sharing.0 && v.aiSharing.shareWorkbook == sharing.1, "the provider, the unsent question and the sharing choices are unchanged (\(v.aiService.provider.name); question kept \(v.scriptAI.input.string == "QZCHAT_MARKER"); sharing \(accepted) to \(v.aiSharing.accepted), \(sharing) to \((v.aiSharing.shareDocument, v.aiSharing.shareWorkbook)))")
         options.window.performClose(nil)
         v.openAIOptions(); try await settled()
-        try check(options.requestResult.isHidden && options.requestText.isHidden, "reopening AI Options starts without an old result")
+        try check(options.requestResult.isHidden && options.requestText.isHidden && !options.asking && !shown(options.requestBlock) &&
+                  options.providerPopup.titleOfSelectedItem == "ChatGPT, from OpenAI", "reopening AI Options starts on the provider in use, without the request or an old result")
         worksheet.title = "Script"; v.scriptAI.hide(); v.helpPane.hide(); v.aiSharing.revoke(); v.remove(worksheet)
         if let active { v.tabs.selectTabViewItem(active.item) }
     }
@@ -286,7 +321,28 @@ extension CopilotChecks {
         try await wait("AI Options to settle") { options.progress.isHidden && options.status.stringValue.contains("researcher-a@example.invalid") }
         try await Task.sleep(nanoseconds: 400_000_000)
         let opening = asked()
-        try check(options.requestBlock.window != nil && !options.requestBlock.isHidden && options.secondary.title == "Sign Out", "the request is beside a connected account, which keeps its controls")
+        let copilot = "Microsoft Copilot (work or school)", chatGPT = "ChatGPT, from OpenAI"
+        func shown(_ view: NSView) -> Bool { view.window != nil && !view.isHiddenOrHasHiddenAncestor }
+        func choose(_ title: String) throws {
+            guard let item = options.providerPopup.item(withTitle: title), let action = options.providerPopup.action else { throw CopilotFailure.changed }
+            options.providerPopup.select(item)
+            _ = options.providerPopup.sendAction(action, to: options.providerPopup.target)
+            options.window.layoutIfNeeded()
+        }
+        // Everything that belongs to the provider in use.
+        let rest: [NSView] = [options.status, options.detail, options.primary, options.secondary, options.modelPopup, options.allowance, options.message] + options.paragraphs
+        func look() -> [Bool] { rest.map { shown($0) } }
+        let under: [Bool] = look()
+        let account: Bool = shown(options.status) && shown(options.secondary) && options.secondary.title == "Sign Out" && !options.paragraphs.contains { !shown($0) }
+        try check(!shown(options.requestBlock) && !shown(options.inUse) && options.providerPopup.titleOfSelectedItem == chatGPT && options.providerPopup.itemTitles.contains(copilot) && account,
+                  "under ChatGPT the window shows the ChatGPT account and no request for Microsoft Copilot")
+        try choose(copilot)
+        try check(shown(options.requestBlock) && options.providerPopup.titleOfSelectedItem == copilot && options.providerPopup.isEnabled &&
+                  v.aiService.provider == .chatGPT && v.aiService.snapshot().state == .connected && v.aiService.recipient == recipient,
+                  "choosing Microsoft Copilot shows the request, and ChatGPT stays the provider and stays connected")
+        let still: Bool = shown(options.inUse) && options.inUse.stringValue == "Your AI provider is still ChatGPT. Choose it above to return to its account and settings."
+        try check(still && !look().contains(true) && shown(options.done),
+                  "the request stands below the picker in place of the account, the model and the sign-in buttons, and says which provider is still chosen")
         try ClaudeChecks.render(options.window, "copilot-request-connected")
         let hidden = ProcessInfo.processInfo.environment["STATSDIRECT_TEST_HIDDEN"] == "1"
         if !hidden { options.window.makeKeyAndOrderFront(nil); try await wait("AI Options in front") { options.window.isKeyWindow } }
@@ -308,6 +364,11 @@ extension CopilotChecks {
                   "no workbook, cell, report, script, unsent question or account is in the draft, the copy or the guide's address")
         try check(asked() == opening && browser == 0, "the three buttons ask ChatGPT nothing beyond what opening AI Options asks (\(opening.count) local requests)")
         try check(v.aiService.recipient == recipient && v.aiService.snapshot().state == .connected && v.aiService.provider == .chatGPT, "the account stays connected")
+        try choose(chatGPT)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try check(!shown(options.requestBlock) && !shown(options.inUse) && look() == under && options.providerPopup.titleOfSelectedItem == chatGPT &&
+                  asked() == opening && browser == 0 && v.aiService.recipient == recipient && v.aiService.snapshot().state == .connected,
+                  "choosing ChatGPT again brings back its account and buttons as they were, with no new sign-in and no call")
         try check([v.aiSharing.accepted, v.aiSharing.shareDocument, v.aiSharing.shareWorkbook] == sharing && v.aiSharing.revision == revision &&
                   [worksheet.share.state, worksheet.confirm.state] == worksheetSharing, "every sharing choice is as it was")
         let question = try await v.learningJavaScript(learning, "({value:document.getElementById('question').value})")["value"] as? String

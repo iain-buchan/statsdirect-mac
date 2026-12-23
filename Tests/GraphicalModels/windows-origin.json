@@ -1,0 +1,124 @@
+{
+  "format": "StatsDirect-DAG",
+  "version": 1,
+  "title": "Coaching and exam scores",
+  "nodes": [
+    {
+      "id": "A",
+      "label": "Prior score – baseline",
+      "x": 0,
+      "y": -142,
+      "group": "Baseline",
+      "time": 1,
+      "pin": true,
+      "hidden": false,
+      "link": {
+        "workbook": "Coaching study.xlsx",
+        "sheet": "Study",
+        "row": 1,
+        "column": "A",
+        "heading": "Prior score"
+      }
+    },
+    {
+      "id": "B",
+      "label": "Coaching",
+      "x": -232,
+      "y": 0,
+      "group": "Study",
+      "time": 2,
+      "pin": false,
+      "hidden": false,
+      "link": {
+        "workbook": "Coaching study.xlsx",
+        "sheet": "Study",
+        "row": 1,
+        "column": "B",
+        "heading": "Coaching"
+      }
+    },
+    {
+      "id": "C",
+      "label": "Practice",
+      "x": 0,
+      "y": 0,
+      "group": "Study",
+      "time": 3,
+      "pin": false,
+      "hidden": false,
+      "link": {
+        "workbook": "Coaching study.xlsx",
+        "sheet": "Study",
+        "row": 1,
+        "column": "C",
+        "heading": "Practice"
+      }
+    },
+    {
+      "id": "D",
+      "label": "Exam score",
+      "x": 232,
+      "y": 0,
+      "group": "Study",
+      "time": 4,
+      "pin": false,
+      "hidden": false,
+      "link": {
+        "workbook": "Coaching study.xlsx",
+        "sheet": "Study",
+        "row": 1,
+        "column": "D",
+        "heading": "Exam score"
+      }
+    },
+    {
+      "id": "E",
+      "label": "Survey reply",
+      "x": 0,
+      "y": 142,
+      "group": "Follow-up",
+      "time": 5,
+      "pin": false,
+      "hidden": false,
+      "link": {
+        "workbook": "Coaching study.xlsx",
+        "sheet": "Study",
+        "row": 1,
+        "column": "E",
+        "heading": "Survey reply"
+      }
+    }
+  ],
+  "edges": [
+    [
+      "A",
+      "B"
+    ],
+    [
+      "A",
+      "D"
+    ],
+    [
+      "B",
+      "C"
+    ],
+    [
+      "C",
+      "D"
+    ],
+    [
+      "B",
+      "E"
+    ],
+    [
+      "D",
+      "E"
+    ]
+  ],
+  "exposure": "B",
+  "outcome": "D",
+  "adjust": [
+    "A"
+  ],
+  "groups": true
+}

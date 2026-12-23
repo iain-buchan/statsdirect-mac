@@ -80,8 +80,14 @@ test('row selections, data in row one, heading-only ranges and gaps never add ob
   const rows = {rows:[1,2,3,4,5]};
   assert.deepEqual(scoped(rows,{columns:[0]}).columns[0].values,['312','242',null,'388','296']);
   assert.match(scoped(rows,{columns:[0],lastRow:10}).selectionError,/rows 2 to 6/);
-  assert.match(scoped({rows:[1,2,5]},{columns:[0],firstRow:2,lastRow:6}).selectionError,/continuous/);
-  assert.match(scoped({multipleAreas:true},{columns:[0],firstRow:2,lastRow:6}).selectionError,/continuous/);
+  // Areas on different rows bound no read (Windows 5.4.15): a read with its own columns and rows goes, one without is refused
+  // with the areas named, and nobody is told to select one range.
+  for (const apart of [{rows:[1,2,5]}, {multipleAreas:true}, {multipleAreas:true,areas:[{x:0,y:1,width:1,height:2},{x:0,y:5,width:1,height:1}]}]) {
+    const read = scoped(apart,{columns:[0],firstRow:2,lastRow:6});
+    assert.equal(read.selectionError, undefined);
+    assert.deepEqual(read.columns[0].values,['312','242',null,'388','296']);
+  }
+  assert.throws(() => scoped({rows:[1,2,5]},{columns:[0]}), {message:'The selection has separate areas on different rows: 2:3, 6:6. Read each area in its own read, with its columns, firstRow and lastRow.'});
   assert.match(scoped({range:{x:0,y:0,width:2,height:1}},{lastRow:10}).selectionError,/only headings/);
   const mid = {range:{x:0,y:2,width:2,height:4}};
   assert.match(scoped(mid,{firstRow:1}).selectionError,/rows 3 to 6/);
@@ -157,16 +163,44 @@ test('multiple areas never become an implicit tutor read; bounded requests and m
   assert.equal(info.sheets[0].selection, undefined);
   assert.equal(info.sheets[1].multipleAreas, undefined);
   for (const options of [{}, {columns:[1]}, {firstRow:2,lastRow:3}, {columns:[1],firstRow:2}, {columns:null,firstRow:2,lastRow:3}])
-    assert.throws(() => tutorData(w, 0, selected, options), /specify columns and their first and last worksheet rows/);
+    assert.throws(() => tutorData(w, 0, selected, options), {message:'The selection has separate areas on different rows. Read each area in its own read, with its columns, firstRow and lastRow.'});
   const explicit = {sheetIndex:0,columns:[1],firstRow:2,lastRow:3};
   assert.deepEqual(tutorData(w, 0, selected, explicit).columns[0].values, ['300','201']);
   assert.throws(() => tutorData(w, 0, selected, {...explicit,sheetIndex:1}), /Show this worksheet/);
   w.sheets[0].store.apply([[1,0,'Patient ID']]);
   assert.throws(() => tutorData(w, 0, selected, explicit), /cannot be shared/);
 });
+// Windows 5.4.15 (tests/Learning/WorksheetAnalysis.cs): several separate areas are read as they are selected, and the assistant
+// is never told to have one rectangle selected.
+test('columns selected apart are read as selected, without the columns between; areas on different rows are named, one read each', () => {
+  const w = book(), rect = (x, y, width, height) => ({x, y, width, height});
+  const areas = (...list) => ({multipleAreas:true, areas:list});
+  const apart = tutorData(w, 0, areas(rect(0,0,1,4), rect(2,0,1,4)));
+  assert.deepEqual(apart.columns.map(column => column.index), [0,2]);
+  assert.deepEqual([apart.firstRow, apart.lastRow, apart.columns[1].title], [2, 4, 'Other']);
+  assert.deepEqual(apart.columns.map(column => column.values), [['312','242','340'],['99',null,null]]);
+  assert.deepEqual(tutorData(w, 0, areas(rect(2,0,1,4), rect(0,0,1,4))).columns.map(column => column.index), [2,0]);
+  assert.deepEqual(tutorData(w, 0, areas(rect(1,1,2,3), rect(0,1,2,3))).columns.map(column => column.index), [1,2,0]);
+  const info = tutorInfo(w, 0, areas(rect(0,1,1,5), rect(2,1,1,5))).sheets[0];
+  assert.deepEqual([info.selection, info.range, info.multipleAreas], [[0,2], {first:2,last:6}, undefined]);
+  // The user's own question about the selection is held to those columns and rows.
+  const scoped = (options) => worksheetAIData(w, 0, areas(rect(0,1,1,5), rect(2,1,1,5)), options, {selectedOnly:true});
+  assert.deepEqual(scoped({}).columns.map(column => column.index), [0,2]);
+  assert.match(scoped({columns:[1]}).selectionError, /Use only the selected cells/);
+  assert.match(scoped({lastRow:9}).selectionError, /rows 2 to 6/);
+  const told = [areas(rect(0,0,2,2), rect(0,3,2,1)), areas(rect(0,0,1,4), {wholeColumns:true,x:2,width:1}), areas(rect(0,0,1,1), {wholeRows:true,count:2,y:4,height:2})]
+    .map(selection => { try { tutorData(w, 0, selection); return ''; } catch (error) { return error.message; } });
+  assert.deepEqual(told, ['A1:B2, A4:B4', 'A1:A4, C:C', 'A1, 5:6'].map(names =>
+    `The selection has separate areas on different rows: ${names}. Read each area in its own read, with its columns, firstRow and lastRow.`));
+  assert.ok(told.every(message => !/rectang|select one|continuous/i.test(message)));
+  const many = areas(...Array.from({length:10}, (_, i) => rect(0, 2*i, 1, 1)));
+  assert.throws(() => tutorData(w, 0, many), /: A1, A3, A5, A7, A9, A11, A13, A15, and 2 more\. Read each area/);
+  const named = tutorData(w, 0, areas(rect(0,0,2,2), rect(0,3,2,1)), {columns:[0,1], firstRow:4, lastRow:4});
+  assert.deepEqual([named.columns.map(column => column.index), named.firstRow, named.rowCount], [[0,1], 4, 1]);
+});
 test('rectangular selection and column order are exact; internal blanks never shift a pair',()=>{const w=book();w.sheets[0].store.apply([[0,3,'']]);const d=tutorData(w,0,{columns:[1,0]},{firstRow:3,lastRow:5});assert.deepEqual(d.columns.map(c=>c.values),[['201','232','312'],['242',null,'388']]);assert.equal(d.rowCount,3);const rectangle=tutorData(w,0,{range:{x:0,y:1,width:2,height:2}});assert.deepEqual(rectangle.columns.map(c=>c.values),[['312','242'],['300','201']]);});
 test('metadata has headings and selection but no cell values',()=>{const info=tutorInfo(book(),0,{columns:[0,1]});assert.equal(info.sheets[0].columns[0].title,'Before');assert.deepEqual(info.sheets[0].selection,[0,1]);assert.equal(JSON.stringify(info).includes('312'),false);});
-test('hidden sheets, malformed arguments and oversized reads are rejected, never sampled',()=>{const w=book();for(const options of [{sheetIndex:1},{columns:'0'},{columns:[0,0]},{columns:[32]},{columns:[0,1,2],firstRow:0},{columns:[0,1],firstRow:'1',lastRow:11},{columns:[0,1],firstRow:1,lastRow:11.5},{columns:[0,1,2],firstRow:1,lastRow:1048577},{columns:[0,1],firstRow:5,lastRow:4}])assert.throws(()=>tutorData(w,0,{},options));const s=w.sheets[0].store;s.rows=10000;s.apply(Array.from({length:2990},(_,i)=>[0,10+i,String(i)]));assert.throws(()=>tutorData(w,0,{}, {columns:[0,1],lastRow:3000}),/not been sampled/);assert.throws(()=>tutorData(w,0,{rows:[1,3]}),/continuous/);});
+test('hidden sheets, malformed arguments and oversized reads are rejected, never sampled',()=>{const w=book();for(const options of [{sheetIndex:1},{columns:'0'},{columns:[0,0]},{columns:[32]},{columns:[0,1,2],firstRow:0},{columns:[0,1],firstRow:'1',lastRow:11},{columns:[0,1],firstRow:1,lastRow:11.5},{columns:[0,1,2],firstRow:1,lastRow:1048577},{columns:[0,1],firstRow:5,lastRow:4}])assert.throws(()=>tutorData(w,0,{},options));const s=w.sheets[0].store;s.rows=10000;s.apply(Array.from({length:2990},(_,i)=>[0,10+i,String(i)]));assert.throws(()=>tutorData(w,0,{}, {columns:[0,1],lastRow:3000}),/not been sampled/);assert.throws(()=>tutorData(w,0,{rows:[1,3]}),/separate areas on different rows: 2:2, 4:4\. Read each area in its own read/);});
 test('rows at the end of a request that are blank in every requested column are left out and named (Windows 5.3.24)',()=>{const w=book();
   const past=tutorData(w,0,{},{columns:[0,1],firstRow:2,lastRow:10000});assert.deepEqual([past.firstRow,past.lastRow,past.rowCount],[2,10,9]);assert.deepEqual(past.columns.map(c=>c.values),[a,b].map(v=>v.map(String)));
   assert.equal(past.blankRowsOmitted,'Rows 11 to 10000 are blank in every requested column and were left out.');

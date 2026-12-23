@@ -130,7 +130,7 @@ import Cocoa
     }
     func select(_ provider: AIProvider) {
         guard !policy.blocked, !current.locked, provider != current.provider || current.needsChoice,
-              current.offered.contains(provider) else { return }
+              current.choosable.contains(provider) else { return }
         AIProviderPreference.defaultProvider = provider
         synchronise()
     }

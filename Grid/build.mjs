@@ -44,3 +44,10 @@ for (const root of [...roots].sort()) {
   }
 }
 await writeFile(new URL('THIRD-PARTY-LICENSES.txt', out), notices.join('\n'));
+
+// Independent local editor. It has no worksheet, tutor or network client code.
+await build({
+  absWorkingDir: fileURLToPath(new URL('.',import.meta.url)),
+  entryPoints:['graphical-models.mjs'], bundle:true, minify:true, format:'iife', target:'safari17',
+  outfile:fileURLToPath(new URL('../Content/GraphicalModels/editor.js',import.meta.url))
+});

@@ -123,6 +123,8 @@ extension Viewer {
                 doc.workbookSourceURL = source
                 doc.openedFileURL = url
                 doc.workbookDataCopy = workbook["dataCopy"] as? Bool == true
+                doc.hasGraphicalModels = workbook["graphicalModels"] is [String:Any]
+                doc.graphicalModelsWarning = workbook["graphicalModelsWarning"] as? String
                 self.stageSnapshots(in: &workbook, for: doc)
                 doc.pendingWorkbook = workbook
                 if verifiedCopy != nil, !doc.workbookDataCopy,
@@ -187,6 +189,15 @@ extension Viewer {
                 self.worksheetAI?.exampleWorkbookOpened(doc)
                 self.worksheetAI?.refreshWorksheetState(doc)
                 self.didOpenDocument(doc)
+                if let warning = doc.graphicalModelsWarning { self.gridStatus(doc, warning) }
+                if doc.hasGraphicalModels && self.active === doc {
+                    // A workbook that holds a diagram opens with the Graphical models tab behind it.
+                    if self.graphicalModels == nil {
+                        self.graphicalModels = GraphicalModelsEditor(viewer: self)
+                        self.graphicalModels?.show(focus: false)
+                    }
+                    else { self.graphicalModels?.openWorkbook(doc) }
+                } else { self.graphicalModels?.workbooksChanged() }
             }
         }
     }
@@ -220,10 +231,28 @@ extension Viewer {
         // while it is the version that was there.
         let chosen = chosen ?? ChosenName(url)
         if doc.gridValuePending { finishWorksheetValue(doc) { self.saveExcel(doc, to: url, chosen: chosen, onSaved: onSaved) }; return }
+        if doc.hasGraphicalModels, let editor=graphicalModels, editor.ready {
+            guard !doc.preparingGraphicalSave else { return }
+            doc.preparingGraphicalSave=true
+            editor.prepareWorkbookSave(doc) { ok in
+                doc.preparingGraphicalSave=false
+                guard self.documents.contains(where: { $0 === doc }) else { return }
+                guard ok else {
+                    self.gridStatus(doc, "Workbook not saved. Finish the diagram edit in Graphical models and try again.")
+                    editor.show()
+                    return
+                }
+                self.writeExcel(doc, to:url, chosen:chosen, onSaved:onSaved)
+            }
+        } else { writeExcel(doc, to:url, chosen:chosen, onSaved:onSaved) }
+    }
+
+    private func writeExcel(_ doc: Document, to url: URL, chosen: ChosenName, onSaved: (() -> Void)?) {
+        guard !doc.gridUnavailable, !doc.gridValuePending, !doc.fileBusy else { return }
         let version = doc.gridVersion
         doc.fileBusy = true
         // The grid stores a typed snapshot of the cells to write; the engine reads it by path.
-        doc.web.callAsyncJavaScript("return window.statsDirectGrid.excelSnapshot()", arguments: [:], in: nil, in: .page) { result in
+        doc.web.callAsyncJavaScript("return window.statsDirectGrid.excelSnapshot(false, outputName)", arguments: ["outputName": url.lastPathComponent], in: nil, in: .page) { result in
             guard !self.discardUnavailableWorksheetSave(doc, snapshot: try? result.get()) else { return }
             guard case .success(let value) = result, let info = value as? [String: Any], let snapshotID = info["id"] as? String, let file = SnapshotStore.shared.file(for: snapshotID) else {
                 doc.fileBusy = false
@@ -235,6 +264,15 @@ extension Viewer {
             if let version = chosen.engineRequest { request["chosen"] = version }
             if let id = doc.workbookID { request["id"] = id }
             if let inserts = info["inserts"] as? [[String: Any]], !inserts.isEmpty { request["inserts"] = inserts }
+            if let models = info["graphicalModels"] as? [String:Any], let anchors = info["graphicalAnchors"] as? [String:Any] {
+                request["graphicalModels"] = models
+                request["graphicalAnchors"] = anchors
+            } else if doc.hasGraphicalModels {
+                SnapshotStore.shared.forget(snapshotID)
+                doc.fileBusy = false
+                self.gridStatus(doc, "Workbook not saved. The diagrams could not be read safely.")
+                return
+            }
             self.gridStatus(doc, "Saving Excel workbook…")
             self.workbookRequest(request) { result in
                 SnapshotStore.shared.forget(snapshotID)
@@ -247,6 +285,7 @@ extension Viewer {
                     doc.workbookName = url.lastPathComponent; doc.workbookSourceURL = url.resolvingSymlinksInPath(); doc.workbookDataCopy = false
                     self.noteRecentDocument(url); self.noteDocumentSaved(doc, at: url)
                     doc.web.evaluateJavaScript("window.statsDirectGrid?.renameWorkbook?.(\(self.jsString(doc.workbookName)))")
+                    self.graphicalModels?.workbookSaved(doc)
                     let missing = saved["uncachedFormulas"] as? Int ?? 0
                     self.gridStatus(doc, "Saved all worksheets to " + url.lastPathComponent + (missing > 0 ? ". \(missing) formula results require recalculation in Excel." : ""))
                     self.status.stringValue = "Saved " + url.lastPathComponent   // replaces the reason an earlier save failed

@@ -406,6 +406,11 @@
     "detail": "Logistic regression of grouped counts, as the help shows it in R.",
     "inherits": "LogisticRegression"
   },
+  "LogisticRegressionFunnelPlot": {
+    "file": "logistic-regression-funnel-plot.R",
+    "detail": "Funnel plot of units after a logistic regression, with exact 95% and 99.8% limits.",
+    "inherits": "LogisticRegression"
+  },
   "LogisticRegressionModel": {
     "file": "logistic-regression.R",
     "detail": "Logistic regression of grouped counts, as the help shows it in R.",

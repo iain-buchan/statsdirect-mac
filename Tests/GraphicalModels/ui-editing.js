@@ -1,0 +1,14 @@
+focus('coaching');const before=data().nodes[1];key('coaching','ArrowRight');
+check(data().nodes[1].x===before.x+6,'Arrow key moves a variable');click('undo');
+focus('coaching');change('group','Arm A');by('pin').click();click('arrange');
+check(data().nodes[1].pin&&data().nodes[1].x===before.x&&data().nodes[1].y===before.y,'Arrange leaves a pinned node in place');
+const old=by('sets').textContent;click('groups');
+check(!data().groups&&old===by('sets').textContent,'Groups have no influence on the causal result');
+by('manual').value='Motivation';by('latent').checked=true;click('add');const last=data().nodes.at(-1);
+check(last.hidden&&!last.link,'Manual unmeasured variable is unlinked');
+click('connect');key(last.id,'Enter');key('coaching','Enter');click('connect');
+check(data().edges.at(-1).join()===[last.id,'coaching'].join(),'Connect works with keyboard selection');
+focus('practice');change('label','Practice <notes> & feedback');
+const text=dag.svg(), svg=new DOMParser().parseFromString(text,'image/svg+xml');
+check(!svg.querySelector('parsererror,script,notes')&&svg.querySelectorAll('marker').length===1,'SVG is well formed and escapes labels');
+const scale=by('scale').value; click('in');check(by('scale').value!==scale,'Zoom in changes the scale');click('fit');

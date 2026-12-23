@@ -500,7 +500,7 @@ MIRRORS = {
                 if (workbookView.ActiveWorkbook is not IWorkbook book || workbookView.ActiveWorksheet is not IWorksheet sheet)
                     throw new InvalidOperationException("Select a worksheet before asking for an analysis.");
                 return new WorksheetAnalysisTarget(this, book, sheet, Text, sheet.Name,
-                    workbookView.RangeSelection.Address, LearningVersion, workbookShared);
+                    SelectedAreas.Address(workbookView.RangeSelection), LearningVersion, workbookShared);
             });
             '''),
         ('ResolveWorksheetAnalysisTarget (the version and selection compared, and its refusals)',
@@ -518,7 +518,7 @@ MIRRORS = {
                     target.WorkbookName != Text)
                     throw new InvalidOperationException("The workbook or worksheet changed. Choose the method again.");
 
-                string selection = workbookView.RangeSelection.Address;
+                string selection = SelectedAreas.Address(workbookView.RangeSelection);
                 if (target.Version == LearningVersion && target.Selection == selection) return (main, target);
                 if (allowSelectionChanges && !target.WorkbookShared)
                     return (main, target with { Selection = selection, Version = LearningVersion });

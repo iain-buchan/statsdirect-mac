@@ -19,9 +19,10 @@ extension Viewer: NSMenuDelegate {
             case "r", "cs", "vb": openRScriptURL(url)
             case "html", "htm", "rtf", "txt": openReportURL(url)
             case "ipynb": openNotebookURL(url)
+            case "json": openDiagramURL(url)
             case RSessionFormat.fileExtension: openRSessionURL(url)
             case "sdw": showError("This legacy StatsDirect workbook needs the StatsDirect 2 converter on Windows. Open it there and save it as an Excel workbook (.xlsx or .xls), then open that file here. The original SDW file has not been changed.")
-            default: showError("Choose an Excel, CSV, TSV or R data file, an R, C# or Visual Basic script, an HTML, RTF or text report, a StatsDirect Jupyter notebook or a StatsDirect R session.")
+            default: showError("Choose an Excel, CSV, TSV or R data file, an R, C# or Visual Basic script, an HTML, RTF or text report, a StatsDirect Jupyter notebook, a StatsDirect R session or a causal diagram file (.json).")
             }
         }
     }

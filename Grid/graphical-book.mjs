@@ -130,6 +130,9 @@ function checkHeading(workbook, workbookName, link) {
   return target;
 }
 
+// No longer called by the editor: from Windows 5.4.17 and Mac 1.2.10 a diagram is kept as a file of its own, and the
+// diagrams in a workbook are shown and written back as they were (graphicalSnapshot). It stays as the writer of the format
+// that earlier versions used: the tests build their stored libraries with it.
 export function storeGraphicalModel(workbook, request) {
   const data = state.get(workbook) ?? {models:[], locations:new Map()};
   requireValid(!data.warning);

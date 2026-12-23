@@ -83,35 +83,39 @@ extension GraphicalChecks {
         try check(v.documents.count == 1 && v.graphicalModels === opened && v.active === tab, "The menu command selects the tab that is open; it never opens a second")
 
         let routed = try await saveRouting(opened)
-        try check(routed == "save,save", "With no workbook to take the diagram, Save and Save As both keep a JSON copy")
+        try check(routed == "save//false,save//true", "File ▸ Save does what Save diagram does, and Save As asks for another name")
         let saves = menuTitle(v, #selector(Viewer.saveDocument)) == "Save Diagram…"
-        let copies = menuTitle(v, #selector(Viewer.saveDocumentAs)) == "Save Diagram as JSON…"
+        let copies = menuTitle(v, #selector(Viewer.saveDocumentAs)) == "Save Diagram As…"
         let printItem = NSMenuItem(title: "Print…", action: #selector(Viewer.printPage), keyEquivalent: "")
         try check(saves && copies && !v.validateMenuItem(printItem), "With the tab in front the File menu saves the diagram, and Print waits")
         v.openFile()
         try await wait("the Open panel") { v.window.attachedSheet is NSOpenPanel }
         let openPanel = v.window.attachedSheet as? NSOpenPanel
         let openTypes: [String] = (openPanel?.allowedContentTypes ?? []).map { $0.identifier }
-        let takesWorkbooks: Bool = openTypes.contains("public.comma-separated-values-text") && !openTypes.contains("public.json")
+        let takesWorkbooks: Bool = openTypes.contains("public.comma-separated-values-text") && openTypes.contains("public.json")
+        let says: Bool = openPanel?.message.hasSuffix("an R session or a causal diagram.") == true
         let takesSeveral: Bool = openPanel?.allowsMultipleSelection == true
         openPanel?.cancel(nil)
         try await wait("the Open panel closed") { v.window.attachedSheet == nil }
-        try check(takesWorkbooks && takesSeveral && v.active === tab, "With the tab in front File ▸ Open… still opens workbooks and other documents; Open JSON opens a diagram file")
+        try check(takesWorkbooks && takesSeveral && says && v.active === tab, "With the tab in front File ▸ Open… opens workbooks, other documents and diagram files")
 
         let buttons = try await js(opened.web, """
             const names=list=>[...list].map(b=>b.textContent.trim()+'/'+b.className+'/'+b.disabled).join(' | ');
-            return names(document.querySelectorAll('.library button'))+' || '+[...document.querySelectorAll('header button')].slice(0,2).map(b=>b.textContent.trim()).join(',');
+            return names(document.querySelectorAll('.library button'))+' || '+[...document.querySelectorAll('header button')].map(b=>b.textContent.trim()).join(',')+
+                ' || '+document.getElementById('subtitle').textContent+' || '+!!document.getElementById('saveBook')+document.getElementById('modelList').hidden;
             """) as? String
-        try check(buttons == "Add to report//true | Save in workbook/primary/true || How to,Help",
-                  "Add to report stands before Save in workbook, the main action, both wait for a diagram, and Help stands beside How to")
+        try check(buttons == "Add to report/primary/true || How to,Help,New,Example,Open diagram,Save diagram,Export SVG || Causal diagram || falsetrue",
+                  "Open diagram and Save diagram stand in the toolbar, Add to report is the main action and waits for a diagram, and there is no Save in workbook")
         let guide = try await js(opened.web, """
             window.dispatchEvent(new KeyboardEvent('keydown',{key:'F1',cancelable:true}));
             const panel=document.getElementById('dialog'),open=panel.open,text=panel.textContent;
             [...document.getElementById('actions').children].at(-1).click();
             return open&&text.includes('Add to report puts the picture')&&text.includes('Graphical models is a tab beside your workbooks and reports')&&
-                text.includes('Save in workbook saves the diagram and all other changes')&&!text.includes('Keep in workbook')&&!text.includes('Pop out');
+                text.includes('Save diagram keeps the editable diagram, with its heading details, as a file of its own')&&
+                text.includes('select them in the worksheet, then choose Graphics, Graphical models, or Refresh here')&&
+                text.includes('Changes to one are not written to the workbook')&&!text.includes('Save in workbook')&&!text.includes('Pop out');
             """) as? Bool
-        try check(guide == true, "F1 opens the short guide, which describes Save in workbook, Add to report and the tab")
+        try check(guide == true, "F1 opens the short guide, which describes Save diagram, the selected columns, Add to report and the tab")
 
         // An unsaved diagram is marked in its tab, and asked about when the tab or StatsDirect closes.
         _ = try await js(opened.web, "const t=document.getElementById('title');t.value='Kept while open';t.dispatchEvent(new Event('change'));return true")
@@ -165,14 +169,20 @@ extension GraphicalChecks {
         return editor
     }
 
-    /// Which of the page's two save buttons File > Save and File > Save As press, in that order, without letting them act.
+    /// What File > Save and File > Save As ask of StatsDirect, in that order, without letting either act: the request, the file
+    /// it names and whether another name is wanted.
     static func saveRouting(_ editor: GraphicalModelsEditor) async throws -> String? {
         try await js(editor.web, """
-            const by=id=>document.getElementById(id), hit=[];
-            for(const id of ['saveBook','save']) by(id).click=()=>hit.push(id);
-            try { statsDirectDAG.command('save');statsDirectDAG.command('saveCopy'); }
-            finally { for(const id of ['saveBook','save']) delete by(id).click; }
-            return hit.join(',');
+            const bridge=Object.getPrototypeOf(window.webkit.messageHandlers.graphicalModels), send=bridge.postMessage, asked=[];
+            bridge.postMessage=function(request){
+              if(request.action!=='save')return send.call(this,request);
+              asked.push(request.action+'/'+request.file+'/'+request.another);
+              return Promise.resolve(false);
+            };
+            try {
+              for(const name of ['save','saveAs']) { statsDirectDAG.command(name);await new Promise(resolve=>setTimeout(resolve,0)); }
+            } finally { bridge.postMessage=send; }
+            return asked.join(',');
             """) as? String
     }
     static func reportChecks(_ v: Viewer, _ editor: GraphicalModelsEditor) async throws {

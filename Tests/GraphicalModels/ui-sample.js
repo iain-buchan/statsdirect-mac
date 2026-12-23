@@ -6,7 +6,7 @@ try {
   if(req.action==='sample')return result.then(id=>new Promise(resolve=>{resume=()=>resolve(id);}));
   return result;
  };
- click('example');await confirm('sample');await confirm('discard');
+ click('example');await confirm('sample');await confirm('yes');
  await until(()=>resume,'delay example workbook');
  change('title','New edit while loading');
  const retained=dag.encode();
@@ -16,7 +16,7 @@ try {
  click('undo');
  check(data().title==='Coaching – progrès','Previous graph history remains available after the interrupted example');
 } finally {native.postMessage=saved;}
-click('example');await confirm('sample');await confirm('discard');
+click('example');await confirm('sample');await confirm('yes');
 await until(()=>data().title==='Coaching study'&&data().nodes.every(n=>dag.reviewed(n.id)),'linked sample');
 check(data().nodes.length===5&&data().nodes[2].link.heading==='Practice'&&data().nodes[0].link.sheet==='Study','Linked sample uses its own clean workbook even with another open file of the same name');
 const current=by('book').value;

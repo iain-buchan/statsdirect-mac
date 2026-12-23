@@ -28,34 +28,34 @@ if(route==='keep-unsaved'||route==='after-other-save'){
  check(data().nodes.every(n=>!dag.reviewed(n.id)),'reviewed links stay scoped to their own workbook');
  return passed;
 }
-if(route==='create') {
- await until(()=>!by('refresh').disabled,'empty worksheet list');
- click('example');await confirm('sample');
- await until(()=>data().nodes.length===5&&data().nodes.every(n=>dag.reviewed(n.id)),'linked example');
- check(!by('saveBook').disabled&&!by('report').disabled,'supports a new example');
- await dag.keep();
- await until(()=>by('diagrams').options.length===1&&by('diagrams').value&&dag.stored(),'embedded model');
- check(data().nodes.every(n=>dag.reviewed(n.id)),'all five example columns are attached');
-} else {
+{
  await until(()=>!by('refresh').disabled&&by('diagrams').value&&data().nodes.length>=5,'automatic diagram restoration');
  const name=route.replace(/^saved-/,'');
  const d=data(),links=d.nodes.filter(n=>n.link);
  const ok=links.filter(n=>dag.reviewed(n.id));
- const expected=route==='saved-repair'?4:({repair:3,broken:3,unsafe:0,external:2,'excel-deleted':4})[name]??5;
+ const expected=({repair:3,broken:3,unsafe:0,external:2,'excel-deleted':4})[name]??5;
  check(links.length===5&&ok.length===expected,'automatically restores '+expected+' named links');
  check(ok.every(n=>n.link.workbook===(route==='repair'?'Coaching study.xlsx':route+'.xlsx')),'confirmed links refer to the newly opened workbook');
  check(by('diagrams').value.length===32&&dag.stored(),'editor is bound to the saved model');
+ // Windows 5.4.17: the workbook's diagrams are shown, and never written.
+ const book=route==='repair'?'Coaching study.xlsx':route+'.xlsx';
+ check(!by('saveBook')&&!by('modelList').hidden&&!by('modelNote').hidden&&assertText('modelNote','Changes are not written to the workbook: Save diagram keeps one as a file.'),
+   'the diagrams in the workbook are listed with the note that changes are not written to it, and there is no Save in workbook');
+ check(by('subtitle').textContent==='From the workbook · '+book&&dag.kept().workbook===book&&!dag.kept().file&&!dag.kept().changed,
+   'the diagram is from the workbook, with no file of its own and nothing unsaved');
  if(['windows-origin','windows-return','mac-origin'].includes(name)){
    check(ok.every((n,i)=>n.link.sheet==='Study'&&n.link.row===1&&n.link.column==='ABCDE'[i]),'ordered Study links A1 to E1');
    check(d.adjust.length===1&&d.adjust[0]===d.nodes[0].id&&assertText('verdict','sufficient'),'the single Prior score adjustment still suffices');
    check(d.nodes[2].link.heading==='Practice','retains the C1 heading');
    if(name==='windows-origin') {
      const saved=route.startsWith('saved-'), c=d.nodes[2];
-     check(c.id==='C'&&c.label===(saved?'Practice – Mac workbook':'Practice – Mac')&&c.x===(saved?12:6)&&c.y===(saved?0:-6),'preserves the saved label and position');
+     check(c.id==='C'&&c.label==='Practice – Mac'&&c.x===6&&c.y===-6,
+       saved?'the workbook’s own save kept the stored label and position: the edit made in the editor was not written':'preserves the saved label and position');
      if(!saved){
        focus('C');change('label','Practice – Mac workbook');key('C','ArrowRight');key('C','ArrowDown');
        c.label='Practice – Mac workbook';c.x+=6;c.y+=6;
        check(dag.encode() && JSON.stringify(data())===JSON.stringify(d)&&links.every(n=>dag.reviewed(n.id)),'editing only label and coordinates preserves graph and links');
+       check(by('subtitle').textContent==='Unsaved changes · windows-origin.xlsx'&&dag.kept().changed,'the edit is unsaved, and the diagram is still the workbook’s');
      }
    }else{
      check(d.nodes.find(n=>n.id==='motivation').hidden&&d.nodes[0].label==='Résultat initial'&&d.title==='Coaching – progrès','unmeasured Motivation, accents and title retained');
@@ -66,7 +66,7 @@ if(route==='create') {
    }
  }
 }
-if(route!=='create'){
+{
  const name=route.replace(/^saved-/,''), d=data(), practice=d.nodes[2];
  const sheet={'excel-cell':'Study','excel-mac':'Study amended','excel-win':'Study revised',
    'excel-heading':'Study revised','excel-deleted':'Study amended'}[name];
@@ -102,14 +102,14 @@ if(route!=='create'){
      check(model.exposure===keys[1]&&model.outcome===keys[3]&&model.adjust.length===1&&model.adjust[0]===keys[0]&&
        !by('proposal').hidden&&assertText('verdict','adjustment is sufficient'),title+' retains the sufficient Prior score adjustment for Coaching to Exam score');
    };
-   verify(0,saved);
+   verify(0,false);
    const first=dag.encode();
    chooseDiagram(1);
    await until(()=>data().title==='Coaching – progrès','second Excel diagram');
    verify(1,false);
    chooseDiagram(0);
    await until(()=>dag.encode()===first,'original Excel diagram');
-   verify(0,saved);
+   verify(0,false);
    if(deleted){
      await read('F');
      check(by('headings').querySelector('[data-column="D"] span')?.textContent==='Practice'&&by('review').hidden&&!dag.reviewed('C'),
@@ -119,7 +119,7 @@ if(route!=='create'){
      focus('C');change('label',editedLabel);click('total');
      practice.label=editedLabel;
      check(JSON.stringify(data())===JSON.stringify(d)&&d.nodes.every(n=>dag.reviewed(n.id)===!(deleted&&n.id==='C')),
-       'editing C changes only its display label before ordinary workbook Save');
+       'editing C changes only its display label, in the editor: the workbook keeps the stored diagram');
    }
  }
  if(name==='moved')check(d.nodes.slice(0,5).every((n,i)=>n.link.sheet==="Study's follow-up"&&n.link.column==='BCDEF'[i]&&n.link.row===4),'name targets override stale positions after moving the range and renaming the sheet');
@@ -138,49 +138,13 @@ if(route!=='create'){
      await until(()=>data().title==='Coaching – progrès','first diagram');
      check(data().adjust[0]==='prior'&&dag.reviewed('practice'),'other diagram has its own links and adjustment');
      focus('practice');change('label','Time practising');
-     await dag.keep();
-     await until(()=>!by('saveBook').disabled&&assertText('notice','Diagram kept'),'updated first model');
+     check(by('subtitle').textContent==='Unsaved changes · multiple.xlsx'&&by('diagrams').selectedIndex===0,'an edit to one of the workbook’s diagrams is unsaved, and is not written to the workbook');
    } else {
-     check(d.title==='Coaching – progrès'&&practice.label==='Time practising'&&d.adjust[0]==='prior','active diagram and edit survive the save');
-     chooseDiagram(1);
-     await until(()=>data().title==='Second model','second diagram');
-     check(data().nodes[2].label==='Second practice'&&!data().adjust.length&&dag.reviewed('practice'),'the other model is intact');
+     check(d.title==='Second model'&&practice.label==='Second practice'&&!d.adjust.length,'the workbook’s own save keeps the active diagram as it was');
+     chooseDiagram(0);
+     await until(()=>data().title==='Coaching – progrès','first diagram');
+     check(data().nodes[2].label!=='Time practising'&&data().adjust[0]==='prior'&&dag.reviewed('practice'),'the diagram that was edited in the editor is as the workbook stored it');
    }
- }
- if(name==='create'){
-   check(d.title==='Coaching study'&&d.nodes.length===5&&d.nodes[2].link.heading==='Practice','new example survives restart');
-   const selector=by('diagrams'),id=selector.value,before=dag.encode();
-   click('new');
-   await until(()=>!data().nodes.length,'new detached diagram');
-   check(!selector.disabled&&!selector.value&&selector.selectedOptions[0]?.disabled&&selector.options.length===2,
-     'a detached diagram leaves the sole stored diagram selectable');
-   chooseDiagram([...selector.options].findIndex(o=>o.value===id));
-   await until(()=>dag.encode()===before,'sole stored diagram by selection');
-   check(selector.value===id&&data().nodes.every(n=>dag.reviewed(n.id))&&!by('dialog').open,
-     'choosing the sole stored diagram restores it and its links without a prompt');
-   click('new');
-   await until(()=>!selector.value,'start another detached diagram');
-   change('title','New unsaved title');
-   const bridge=Object.getPrototypeOf(window.webkit.messageHandlers.graphicalModels),send=bridge.postMessage;
-   let saves=0;
-   try {
-     bridge.postMessage=function(request){
-       if(request.action==='save'){saves++;return Promise.resolve(false);}
-       return send.call(this,request);
-     };
-     chooseDiagram(1);
-     await until(()=>by('dialog').open,'detached edit prompt');
-     check(assertText('actions','Save JSON…')&&!assertText('actions','Update in workbook'),
-       'a new diagram with only a title edit is never attached to a stored diagram');
-     await confirm('save');
-     await until(()=>saves===1&&!by('dialog').open,'simulated cancelled JSON panel');
-     await new Promise(resolve=>setTimeout(resolve,0));
-     check(!selector.value&&data().title==='New unsaved title'&&!by('undo').disabled,
-       'cancelling the JSON save leaves the detached draft selected and editable');
-   }finally{bridge.postMessage=send;}
-   click('undo');chooseDiagram(1);
-   await until(()=>dag.encode()===before,'open after undoing detached edit');
-   check(!by('dialog').open&&selector.value===id,'the detached edit cannot change the saved diagram');
  }
 }
 if(route==='trial'){
@@ -196,6 +160,15 @@ if(route==='trial'){
  chooseDiagram(0);
  await until(()=>dag.encode()===first,'switch back');
  check(good()&&assertText('verdict','sufficient'),'switch back preserves all five links and the original sufficient adjustment');
+ // Only a diagram that came from a workbook, or a new one that nothing was done to, gives way to a workbook's diagram.
+ dag.openText(first);
+ check(by('subtitle').textContent==='Not saved as a file'&&!dag.stored()&&!dag.kept().changed,'the same diagram opened as text is no workbook’s and no file’s');
+ await dag.openWorkbook(by('book').value);
+ check(dag.encode()===first&&by('subtitle').textContent==='Not saved as a file'&&assertText('notice','The diagram on screen has been kept.'),
+   'a diagram that is not from a workbook stays on screen when a workbook that holds diagrams comes forward');
+ chooseDiagram(1);
+ await until(()=>dag.encode()===first&&dag.stored()&&good(),'the workbook’s diagram by choice');
+ check(by('subtitle').textContent==='From the workbook · trial.xlsx','choosing it under Diagrams in this workbook opens the workbook’s diagram');
 }
 
 if(route==='repair'){
@@ -205,30 +178,8 @@ if(route==='repair'){
  await until(()=>dag.reviewed('exam'),'repaired D1');
  check(before===dag.encode()&&!dag.reviewed('practice'),'explicitly repairing one missing name leaves the graph and other missing link alone');
  await selectBook('Coaching study.xlsx');
- check(dag.reviewed('exam')&&!dag.reviewed('practice'),'refresh retains that pending confirmation');
- const source=by('book').value, diagram=by('diagrams').value;
- // Simulate activation of another document of the same name. Let the real
- // bridge supply everything about the original workbook and its library.
- const host=Object.getPrototypeOf(window.webkit.messageHandlers.graphicalModels),post=host.postMessage;
- const other='other-workbook';
- try {
-   host.postMessage=function(request){
-     const response=post.call(this,request);
-     return request.action==='catalog'?response.then(list=>[
-       ...list.map(b=>({...b,active:false})),{...list.find(b=>b.id===source),active:true,id:other}
-     ]):response;
-   };
-   await dag.openWorkbook(other);
-   check(by('book').value===source&&by('diagrams').value===diagram&&dag.reviewed('exam'),
-     'another workbook opening cannot silently discard a pending link repair');
-   change('book',other);
-   await confirm('');
-   check(by('book').value===source&&dag.reviewed('exam')&&before===dag.encode(),
-     'cancelling an explicit workbook switch leaves the pending repair with its own workbook');
- }finally{ host.postMessage=post; }
- await selectBook('Coaching study.xlsx');
- check(dag.reviewed('exam')&&!dag.reviewed('practice'),'return to the original workbook preserves only the authorised repair');
+ check(dag.reviewed('exam')&&!dag.reviewed('practice'),'refresh retains that confirmation, for this session');
 }
 if(route==='saved-repair'){
- check(dag.reviewed('exam')&&!dag.reviewed('practice'),'ordinary workbook save writes even a same-coordinate repair without an Update button press');
+ check(!dag.reviewed('exam')&&!dag.reviewed('practice'),'a link repaired in the editor is not written to the workbook: its own save keeps the stored diagram as it was');
 }

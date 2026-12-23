@@ -39,4 +39,4 @@ await read('C',0);
 by('headings').querySelector('[data-column=B]').click();
 check(data().nodes[0].label==='B'&&data().nodes[0].link.row===0&&!data().nodes[0].link.heading,'Letter-only selection has no cell value');
 click('new');await confirm('');check(data().nodes.length===1,'Cancel New preserves the unsaved diagram');
-click('new');await confirm('discard');await until(()=>!data().nodes.length,'reset');
+click('new');await confirm('yes');await until(()=>!data().nodes.length,'reset');

@@ -1,8 +1,9 @@
-// Two stored diagrams in trial.xlsx. Each choice dispatches a single change.
+// Two stored diagrams in trial.xlsx. Each choice dispatches a single change. The workbook's diagrams are shown, and never
+// written (Windows 5.4.17): an unsaved edit is asked about once, with Cancel and Discard.
 const selector=by('diagrams'),panel=by('dialog');
 const titles=['Coaching and exam scores','Coaching – progrès'];
-const workbook=route==='saved-switch'?'saved-switch.xlsx':'trial.xlsx';
-const original='Practice – Mac workbook',updated='Practice revised';
+const workbook='trial.xlsx';
+const original='Practice – Mac workbook';
 const ready=()=>!selector.disabled&&!by('refresh').disabled&&selector.options.length===2;
 const shows=index=>ready()&&selector.selectedIndex===index&&by('title').value===titles[index]&&
  data().title===titles[index]&&!panel.open;
@@ -22,14 +23,14 @@ async function clean(index,label,description){
 async function prompt(index){
  chooseDiagram(index);
  await until(()=>panel.open,'unsaved diagram prompt');
- const choices=Object.fromEntries([...by('actions').children].map(b=>[b.value,b.textContent]));
- check(choices['']==='Cancel'&&choices.discard==='Discard'&&choices.save==='Update in workbook',
-   'unsaved diagram offers Cancel, Discard and Update in workbook');
+ const choices=[...by('actions').children].map(b=>b.value+'='+b.textContent).join('|');
+ check(by('question').textContent==='Discard unsaved changes?'&&assertText('detail','Save the diagram first if you want to keep your edits.')&&
+   choices==='=Cancel|yes=Discard','an unsaved diagram asks Discard unsaved changes?, with Cancel and Discard and no Update in workbook');
 }
 await until(()=>ready()&&data().nodes.length>=5,'two stored diagrams');
 if(route==='switch'){
- check(!by('loadModel')&&![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open diagram'),
-   'the diagram selector needs no Open diagram button');
+ check(!by('loadModel')&&!by('saveBook')&&!by('modelNote').hidden&&by('subtitle').textContent==='From the workbook · trial.xlsx',
+   'the diagram selector needs no button of its own, and there is no Save in workbook');
  verify(0,original,'the saved first diagram opens automatically');
  const first=dag.encode();
  await clean(1,'Practice','selecting the second diagram opens it immediately');
@@ -64,73 +65,27 @@ if(route==='switch'){
  try {
    bridge.postMessage=function(request){
      if(request.action==='catalog')return Promise.resolve([]);
-     if(['save','storeModel'].includes(request.action)){writes++;return Promise.resolve(false);}
+     if(['save','storeModel','saveWorkbook'].includes(request.action)){writes++;return Promise.resolve(false);}
      return send.call(this,request);
    };
    dag.command('catalog');
    await until(()=>!by('refresh').disabled&&selector.disabled,'workbook becomes unavailable');
-   await confirm('save');
-   await until(()=>assertText('notice','workbook or diagram changed'),'stale update stopped');
-   check(writes===0&&dag.encode()===draft&&!by('undo').disabled,'a changed workbook cannot redirect the update or clear the edit');
+   await confirm('yes');
+   await until(()=>assertText('notice','workbook or diagram changed'),'stale choice stopped');
+   check(writes===0&&dag.encode()===draft&&!by('undo').disabled,'a workbook that changed during the question cannot take the choice or clear the edit');
  }finally{bridge.postMessage=send;}
  dag.command('catalog');
  await until(()=>shows(0),'restore original workbook');
  verify(0,'Unsaved practice','the original workbook refreshes without losing the draft or links');
+ check(by('subtitle').textContent==='Unsaved changes · trial.xlsx','the edit is unsaved, and the diagram is still the workbook’s');
  await prompt(1);
- await confirm('discard');
+ await confirm('yes');
  await until(()=>shows(1),'Discard opens the second diagram');
  check(dag.encode()===second&&links()&&by('undo').disabled&&by('redo').disabled,
    'Discard switches to the requested diagram without carrying over edits or undo history');
  await clean(0,original,'Discard leaves the first stored label untouched');
  check(dag.encode()===first,'Discard does not change the stored diagram');
- // Keep snapshots in this test page for exact comparisons across the native
- // refused-write and accepted-write phases, without modifying the library.
- window.switchExpected={first,second};
-}else if(route==='switch-failed'){
- focus('C');change('label',updated);
- const draft=dag.encode();
- await prompt(1);
- await confirm('save');
- await until(()=>by('notice').classList.contains('warn')&&shows(0),'busy workbook refuses the update');
- verify(0,updated,'a refused Update leaves the edited diagram selected');
- check(dag.encode()===draft&&!by('undo').disabled&&by('label').value===updated,
-   'a refused Update retains the working copy and Undo');
-}else if(route==='switch-update'){
- await prompt(1);
- const bridge=Object.getPrototypeOf(window.webkit.messageHandlers.graphicalModels);
- const send=bridge.postMessage;
- let finish;
- try {
-   bridge.postMessage=function(request){
-     const result=send.call(this,request);
-     return request.action==='storeModel'?result.then(reply=>new Promise(resolve=>{finish=()=>resolve(reply);})):result;
-   };
-   await confirm('save');
-   await until(()=>finish,'hold native Update reply');
-   by('label').focus();
-   check(document.activeElement!==by('label')&&selector.disabled&&selector.selectedIndex===0,
-     'typing cannot reach a variable while the outgoing diagram is being updated');
-   dag.command('undo');
-   change('diagrams',selector.options[1].value);
-   check(selector.selectedIndex===0&&data().nodes[2].label===updated&&!panel.open,'a repeated selection and Undo cannot race the update');
- }finally{bridge.postMessage=send;finish?.();}
- await until(()=>shows(1),'Update saves the original then opens the selection');
- check(!document.body.inert,'the editor is available again after switching');
- verify(1,'Practice','Update in workbook opens the requested second diagram');
- check(dag.encode()===window.switchExpected.second,'Update leaves the target diagram byte-for-byte intact');
-}else if(route==='switch-dirty'){
- await clean(0,updated,'a dirty workbook allows switching away from a clean diagram');
- const expected=JSON.parse(window.switchExpected.first);
- expected.nodes[2].label=updated;
- check(JSON.stringify(data())===JSON.stringify(expected),'only the first diagram’s edited label changed');
- await clean(1,'Practice','returning to the second diagram in a dirty workbook needs no prompt');
- check(dag.encode()===window.switchExpected.second,'the second diagram is unchanged before workbook Save');
- delete window.switchExpected;
-}else if(route==='saved-switch'){
- verify(1,'Practice','reopening restores the second diagram as active with all five links');
- check(data().nodes.find(n=>n.id==='motivation')?.hidden,'the second diagram retains unmeasured Motivation');
- await clean(0,updated,'reopening preserves the first diagram’s update and its links');
- await clean(1,'Practice','both diagrams remain selectable after saving and reopening');
+ check(by('subtitle').textContent==='From the workbook · trial.xlsx'&&writes===0,'nothing was written, to a file or to the workbook');
 }else if(route==='switch-keyboard'){
  verify(0,original,'first diagram ready for native keyboard selection');
  selector.addEventListener('change',event=>{if(event.isTrusted)selector.dataset.nativeChange='yes';},{once:true});

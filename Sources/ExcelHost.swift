@@ -231,20 +231,8 @@ extension Viewer {
         // while it is the version that was there.
         let chosen = chosen ?? ChosenName(url)
         if doc.gridValuePending { finishWorksheetValue(doc) { self.saveExcel(doc, to: url, chosen: chosen, onSaved: onSaved) }; return }
-        if doc.hasGraphicalModels, let editor=graphicalModels, editor.ready {
-            guard !doc.preparingGraphicalSave else { return }
-            doc.preparingGraphicalSave=true
-            editor.prepareWorkbookSave(doc) { ok in
-                doc.preparingGraphicalSave=false
-                guard self.documents.contains(where: { $0 === doc }) else { return }
-                guard ok else {
-                    self.gridStatus(doc, "Workbook not saved. Finish the diagram edit in Graphical models and try again.")
-                    editor.show()
-                    return
-                }
-                self.writeExcel(doc, to:url, chosen:chosen, onSaved:onSaved)
-            }
-        } else { writeExcel(doc, to:url, chosen:chosen, onSaved:onSaved) }
+        // The diagrams that an earlier version saved in the workbook are kept as they were: the editor writes none (Windows 5.4.17).
+        writeExcel(doc, to:url, chosen:chosen, onSaved:onSaved)
     }
 
     private func writeExcel(_ doc: Document, to url: URL, chosen: ChosenName, onSaved: (() -> Void)?) {
@@ -285,7 +273,7 @@ extension Viewer {
                     doc.workbookName = url.lastPathComponent; doc.workbookSourceURL = url.resolvingSymlinksInPath(); doc.workbookDataCopy = false
                     self.noteRecentDocument(url); self.noteDocumentSaved(doc, at: url)
                     doc.web.evaluateJavaScript("window.statsDirectGrid?.renameWorkbook?.(\(self.jsString(doc.workbookName)))")
-                    self.graphicalModels?.workbookSaved(doc)
+                    self.graphicalModels?.workbooksChanged()
                     let missing = saved["uncachedFormulas"] as? Int ?? 0
                     self.gridStatus(doc, "Saved all worksheets to " + url.lastPathComponent + (missing > 0 ? ". \(missing) formula results require recalculation in Excel." : ""))
                     self.status.stringValue = "Saved " + url.lastPathComponent   // replaces the reason an earlier save failed

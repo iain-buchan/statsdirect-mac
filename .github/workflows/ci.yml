@@ -147,7 +147,7 @@ jobs:
           cp "$work/broken.xlsx" "$work/Coaching study.xlsx"
           STATSDIRECT_DAG_BOOK_TESTS="$work" bash Scripts/test-graphical-models.sh "$PWD/StatsDirect.app"
           python3 "$tests/workbook-check.py" --exchange "$work/windows-return.xlsx" --origin "$work/mac-origin.xlsx"
-          python3 "$tests/workbook-check.py" --exchange "$work"/result-*/saved-windows-origin.xlsx --origin "$work/windows-origin.xlsx"
+          python3 "$tests/workbook-check.py" --exchange "$work"/result-*/saved-windows-origin.xlsx --kept "$work/windows-origin.xlsx"
       - name: Excel and data file tests
         if: matrix.group == 'engine'
         run: |

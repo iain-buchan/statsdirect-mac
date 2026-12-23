@@ -1826,6 +1826,10 @@
           "operation": "CochranePlot"
         },
         {
+          "label": "Graphical models",
+          "command": "graphical-models"
+        },
+        {
           "label": "Histogram",
           "operation": "HistogramPlot"
         },
@@ -3129,5 +3133,5 @@
       "instant": false
     }
   },
-  "sourceSHA256": "8f3709294dfa9c519c93d2a9b1cac343893320a46753915d4f7cecd374cb0266"
+  "sourceSHA256": "b00a91e6ae867b168bf6ed312f4bfedf57b4a01ddd2c538ac5aaa41255c40349"
 }

@@ -1747,7 +1747,7 @@ public static partial class WorkbookIO {
     // Result regions are read before any cells are patched: an array/spill or data-table child has no <f> of its own,
     // and can be absent from the XML altogether. The lookup keeps rectangles compact, caching merged row spans only
     // for columns actually visited while saving.
-    static List<FormulaRegion> ReadFormulaResultRegions(ZipArchiveEntry entry, out bool requiresExcel) {
+    static List<FormulaRegion> ReadFormulaResultRegions(ZipArchiveEntry entry, out bool requiresExcel, List<FormulaRegion> mergedChildren = null) {
         var regions = new List<FormulaRegion>();
         requiresExcel = false;
         using var stream = entry.Open();
@@ -1760,6 +1760,22 @@ public static partial class WorkbookIO {
             }
             if (reader.NodeType != XmlNodeType.Element) continue;
             if (reader.LocalName == "extLst") requiresExcel = true;
+            if (reader.Depth == 2 && reader.LocalName == "mergeCell" && reader.NamespaceURI == MainNs) {
+                // The upper-left cell owns the value. Excel discards values
+                // written to another cell in that rectangle. Use the guarded
+                // streaming patcher for these sheets even when they are small.
+                requiresExcel = true;
+                if (mergedChildren == null) continue;
+                var area = FormulaResultRegion(reader.GetAttribute("ref"));
+                if (area == null) mergedChildren.Add(new(0, MaxRows - 1, 0, MaxCols - 1));
+                else {
+                    if (area.FirstColumn < area.LastColumn)
+                        mergedChildren.Add(new(area.FirstRow, area.FirstRow, area.FirstColumn + 1, area.LastColumn));
+                    if (area.FirstRow < area.LastRow)
+                        mergedChildren.Add(area with { FirstRow = area.FirstRow + 1 });
+                }
+                continue;
+            }
             if (reader.Depth == 1 && reader.LocalName == "sheetData" && reader.NamespaceURI == MainNs) {
                 sheetDataDepth = reader.IsEmptyElement ? -1 : reader.Depth;
                 continue;
@@ -1782,8 +1798,7 @@ public static partial class WorkbookIO {
         }
         return regions;
     }
-    static Func<int, int, bool> FormulaResultCoverage(ZipArchiveEntry entry) {
-        var regions = ReadFormulaResultRegions(entry, out _);
+    static Func<int, int, bool> RegionCoverage(List<FormulaRegion> regions) {
         if (regions.Count == 0) return (_, _) => false;
         var columns = new Dictionary<int, List<(int first, int last)>>();
         bool Contains(int row, int column) {
@@ -1839,7 +1854,17 @@ public static partial class WorkbookIO {
             using var from = entry.Open();
             if (sheetParts.TryGetValue(entry.FullName, out var info)) {
                 edits.TryGetValue(info.Name, out var sheet);
-                var formulaResult = FormulaResultCoverage(entry);
+                var merged = sheet?.Columns.Count > 0 ? new List<FormulaRegion>() : null;
+                var formulaResult = RegionCoverage(ReadFormulaResultRegions(entry, out _, merged));
+                if (merged?.Count > 0) {
+                    var child = RegionCoverage(merged);
+                    foreach (var col in sheet.Columns.Values) {
+                        for (int i = 0; i < col.Rows.Count; i++) {
+                            if (col.Kinds[i] != 0 && child(col.Rows[i], col.Col))
+                                throw new Exception($"{sheet.Name}!{ColumnName(col.Col+1)}{col.Rows[i]+1} is inside a merged range. Use its upper-left cell or unmerge in Excel.");
+                        }
+                    }
+                }
                 StreamSheet(from, into, sheet, info.Name, dateStyle, durationStyle, package.Date1904, formulaResult, ref uncached);
             } else from.CopyTo(into);
         }

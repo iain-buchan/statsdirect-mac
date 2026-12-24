@@ -169,6 +169,23 @@ class WorksheetTests(unittest.TestCase):
         self.save(opened, [tab()], {'Study': [number(1, 1, 15)]}, fail='protected')
 
 
+    def test_merge_child_write_refusal(self):
+        self.study.merge_cells('B3:C4')
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        for stream in (False, True):
+            for c, r in [(2, 2), (1, 3), (2, 3)]:
+                with self.subTest(stream=stream, col=c, row=r):
+                    self.out.write_bytes(b'unchanged')
+                    edits = [dict(name='Study', cells=[number(0, 1, 91), number(c, r, 42)])]
+                    saved = self.request('save', id=opened['id'], path=str(self.out), stream=stream, sheets=edits)
+                    self.assertIn('merged', saved.get('error', ''))
+                    self.assertEqual(self.out.read_bytes(), b'unchanged')
+        self.save(opened, [tab()], {'Study': [number(1, 2, 91)]})
+        wb = openpyxl.load_workbook(self.out)
+        self.assertEqual(wb.active['B3'].value, 91)
+        self.assertIn('B3:C4', wb.active.merged_cells)
+
     def test_locked_rename(self):
         self.study.protection.set_password('test')
         self.book.save(self.source)

@@ -127,7 +127,9 @@ struct PropensityChecks {
         try await wait("the cells") { doc.gridVersion > before && !doc.gridValuePending }
     }
     static func sheet(_ doc: Document, _ name: String) async throws {
-        _ = try await js(doc.web, "[...document.querySelectorAll('.sheetbar [role=tab]')].find(b=>b.textContent.trim()===\(quoted(name))).click();return true")
+        try await wait("the worksheet tab \(name)") {
+            try await js(doc.web, "const tab=[...document.querySelectorAll('.sheetbar [role=tab]')].find(b=>b.textContent.trim()===\(quoted(name))); if(!tab)return false;tab.click();return true") as? Bool == true
+        }
         try await wait("the worksheet \(name)") { try await js(doc.web, "return statsDirectGrid.propensitySource().sheet") as? String == name }
     }
     /// What the worksheet reader answers: the columns by letter, or why it refuses.

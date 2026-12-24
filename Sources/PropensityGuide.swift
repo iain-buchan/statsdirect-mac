@@ -245,7 +245,13 @@ final class PropensityWebView: WKWebView {
         else { sourceMayHaveChanged() }
         focusPage()
     }
-    var canPrint: Bool { loaded && !failed && !writing && !picking }
+    // The print layout omits the stale notice. Do not print an old design while
+    // its workbook is being checked, or after it has changed or disappeared.
+    private var checkingSource = false
+    var canPrint: Bool {
+        loaded && !failed && !closed && !writing && !picking && !stale && !checkQueued && !checkingSource
+            && snapshot != nil && source != nil
+    }
     func showHelp() { viewer?.helpPane.showTopic(Self.helpTopic) }
     /// The guide is not a document: what the user means to keep is kept in a report.
     func saveRequested() {
@@ -324,6 +330,8 @@ final class PropensityWebView: WKWebView {
             guard let self else { return }
             self.checkQueued = false
             guard !self.stale, !self.writing, !self.picking, self.viewer?.active === self.document else { return }
+            self.checkingSource = true
+            defer { self.checkingSource = false }
             do { try await self.checkSource() } catch { self.markStale(error.localizedDescription) }
         }
     }

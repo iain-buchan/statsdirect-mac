@@ -308,6 +308,8 @@ extension PropensityChecks {
         try await front(v, guide.document)
         try await until(guide, "q('#reload') && document.body.innerText.includes('The worksheet has changed. Reload the data and review your design again.')", "an edit to the worksheet is noticed")
         try check(try await holds(guide, "!q('#run') || q('#run').disabled || q('#run').closest('[inert]')!=null"), "an analysis of a worksheet that has changed cannot be run")
+        let printOffered = offered(v, #selector(Viewer.printPage)).enabled
+        try check(!guide.canPrint && !printOffered, "the pre-edit design cannot be printed from the stale guide")
         let changed = try await script(v, matched), text = changed["text"] as? String ?? ""
         try check(changed["dataUnavailable"] as? Bool == true && text.contains("A worksheet column has changed since this analysis.") && !text.contains("d <- data.frame("),
                   "Continue in R refuses a column that has changed since the analysis")
@@ -315,6 +317,7 @@ extension PropensityChecks {
         try check(try await script(v, matched)["dataUnavailable"] as? Bool != true, "with the value as it was, Continue in R writes the script again")
         try await press(guide, "#reload")
         try await until(guide, "role('exposure')==='CK' && !q('#run') && !q('#reload')", "Reload worksheet restarts the review with the same variables")
+        try check(guide.canPrint && offered(v, #selector(Viewer.printPage)).enabled, "printing returns after a successful reload")
         v.closeDocument(guide.document)
 
         // The same workbook from its file, once it is closed: every result is read again without the grid.

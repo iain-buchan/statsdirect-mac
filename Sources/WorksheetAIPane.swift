@@ -130,12 +130,14 @@ struct WorksheetAIClarification: Equatable {
     var comparisonHint: String? = nil
     struct ReportRead: Equatable {
         let id: String
-        let revision: Int
+        /// Nil for an offer that stands for the report as it is when Yes is chosen.
+        let revision: Int?
         let questionID: String?
         /// A grant independent of workbook sharing lasts for exactly this question and recipient.
         var latestRecipient: String? = nil
     }
-    /// A permission card is for an exact report revision and, except for an interpretation offer, an existing question.
+    /// A permission card is for an existing question and an exact report revision. An interpretation offer has no question
+    /// yet, and only for Microsoft Copilot and Google Gemini is it for an exact revision.
     var reportRead: ReportRead? = nil
     var reportID: String? { reportRead?.id }
 
@@ -185,12 +187,14 @@ struct WorksheetAIClarification: Equatable {
 
     /// StatsDirect's offer to interpret an analysis that has just run (Windows InterpretationOfferCard): its question about
     /// the report with the purpose added. Yes and No work as for that question, and Yes also asks the assistant for the
-    /// interpretation. The report's name is on the card only, never in the conversation.
-    @MainActor static func interpretationOffer(for report: Document, method: String, gemini: Bool = false) -> WorksheetAIClarification {
+    /// interpretation. The report's name is on the card only, never in the conversation. As on Windows, a report that has
+    /// changed since the offer is read as it stands, except for Microsoft Copilot and Google Gemini, which are sent a copy of
+    /// the result: their Yes can only refer to the version shown.
+    @MainActor static func interpretationOffer(for report: Document, method: String, provider: AIProvider) -> WorksheetAIClarification {
         .init(dimension: "report", question: "May I read the report “\(report.title)” and interpret the results?", options: [
-            .init(id: "yes", label: "Yes", answer: gemini ? geminiInterpretation : "Yes, read the report and interpret the results of the \(method) analysis."),
+            .init(id: "yes", label: "Yes", answer: provider == .gemini ? geminiInterpretation : "Yes, read the report and interpret the results of the \(method) analysis."),
             .init(id: "no", label: "No", answer: "No, do not read the report.")
-        ], reportRead: .init(id: report.id, revision: report.reportRevision, questionID: nil))
+        ], reportRead: .init(id: report.id, revision: provider == .gemini || provider == .copilot ? report.reportRevision : nil, questionID: nil))
     }
 
     static let tool = "statsdirect_clarify_worksheet_analysis"
@@ -1253,6 +1257,13 @@ final class WorksheetAIPlotLabel: NSTextField {
         reviewExampleSharing()
         conversations[doc.id]?.conversationKey = UUID()
         guard visible, doc.id == workbookID else { return }
+        // As on Windows (RefreshWorksheetContents), a workbook left without data ends the card or offer that waited for an answer.
+        if !hasData(doc), !renderedEmpty, offer != nil || distribution != nil || clarification != nil {
+            clarification = nil
+            distribution = nil
+            cancelAnalysis()
+            showNotice("")
+        }
         // A card belongs to the selection and contents it was drawn for: a late click on its previous buttons is
         // refused, and the card is drawn again with a new token (an interval card once it has been read again, unless
         // the live selection is still the one it was read for).
@@ -1482,15 +1493,25 @@ final class WorksheetAIPlotLabel: NSTextField {
         return doc.openedFileURL != nil || doc.gridVersion > 0 || doc.gridDirty
     }
 
+    /// AI Assist is closed, or gives its place to the AI pane of a script or report. As Windows' Hide, this ends the card,
+    /// question or offer that waited for an answer, with the notice line: a refusal shown for it does not outlive it.
     @objc func hide() {
         guard visible else { return }
-        conversation?.draft = input.string
-        cardFocus = false
-        // As Windows' Hide clears the notice line with the worksheet action it ends (ScriptAIPane.cs:625,
-        // ScriptAIPane.WorksheetAnalysis.cs:441-445): a refusal shown for a card, question or offer does not outlive it.
         if offer != nil || distribution != nil || clarification != nil { showNotice("") }
         cancelAnalysis()
         distribution = nil
+        clarification = nil
+        putAway()
+    }
+
+    /// Help opens in AI Assist's place here and beside it on Windows, where the card stays. The card, question or offer is
+    /// therefore kept, and shown again with AI Assist for the selection as it then stands (open).
+    func makeRoomForHelp() { putAway() }
+
+    private func putAway() {
+        guard visible else { return }
+        conversation?.draft = input.string
+        cardFocus = false
         width = view.frame.width
         visible = false
         pendingWorkbookID = nil
@@ -1764,6 +1785,8 @@ final class WorksheetAIPlotLabel: NSTextField {
     }
 
     @objc func send() {
+        // Windows gives the reason on Send too (ScriptAIPane.SendQuestionAsync).
+        if visible, !isBusy, TutorPolicy.disabled { showNotice(TutorPolicy.message); return }
         let draft = input.string
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         // A Quick answers draft that was edited, or that would now go to another provider, is not sent on the first press
@@ -2556,6 +2579,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     }
 
     /// Yes on a read request resumes the original question. Yes on an interpretation offer starts that interpretation.
+    /// Without an account the card stays for after the sign-in, which Yes opens (Windows ScriptAIPane.SendQuestionAsync).
     /// No reads nothing and sends nothing.
     private func answerReportPermission(_ choice: String, token: String, typed: Bool = false) -> Bool {
         guard visible, !isBusy, !TutorPolicy.disabled, token == guidanceToken, let workbook, workbookID == workbook.id,
@@ -2566,8 +2590,8 @@ final class WorksheetAIPlotLabel: NSTextField {
             chat.draft = ""
         }
         cardFocus = false
-        clarification = nil
         guard choice == "yes" else {
+            clarification = nil
             appendLocalExchange(option.answer, reply: Self.reportNotReadReply, in: chat, localOnly: true)
             render()
             return false
@@ -2575,11 +2599,17 @@ final class WorksheetAIPlotLabel: NSTextField {
         let permitted = read.latestRecipient.map { mayOfferLatestResult(chat) && viewer.aiService.recipient == $0 }
             ?? (chat.scope == .workbook)
         guard permitted, let report = viewer.active, report.reportEntries != nil,
-              report.id == read.id, report.reportRevision == read.revision else {
+              report.id == read.id, read.revision == nil || report.reportRevision == read.revision else {
+            clarification = nil
             render()
             showNotice("The report or its sharing changed. Bring the report to the front and send your question again.")
             return false
         }
+        guard viewer.aiService.account != nil else {
+            if waitingForChatGPT { showNotice(startingMessage) } else { connect() }
+            return false
+        }
+        clarification = nil
         let resume: (questionID: String, acknowledgement: String)?
         let question: String
         if let questionID = read.questionID {
@@ -3485,7 +3515,7 @@ final class WorksheetAIPlotLabel: NSTextField {
             showNotice("Select the worksheet you want to analyse."); return
         }
         cancelAnalysis()
-        let byIdentifier = UserDefaults.standard.dictionary(forKey: "analysisDefaults")?["selectGroupsByIdentifier"] as? Bool ?? false
+        let byIdentifier = SavedOptions.read(SavedOptions.analysis)["selectGroupsByIdentifier"] as? Bool ?? false
         let checksColumns = namedInReply && !byIdentifier && WorksheetAIDistribution.twoColumnMethods.contains(method)
         offerTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -3638,7 +3668,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                                                              provider:self.viewer.aiService.provider, recipient:recipient), opened.workbookID)
                 } else {
                     self.clarification = (.interpretationOffer(for: report, method: opened.method,
-                                                               gemini: self.viewer.aiService.provider == .gemini), opened.workbookID)
+                                                               provider: self.viewer.aiService.provider), opened.workbookID)
                 }
                 self.issueGuidanceToken()
             }

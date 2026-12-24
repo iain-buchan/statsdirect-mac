@@ -117,9 +117,9 @@ extension Viewer {
         case "followOn": openFollowOn(from: doc, body)
         case "groupsByIdentifier":
             // As on Windows, the layout chosen during a prompt becomes the default for later analyses.
-            var defaults = UserDefaults.standard.dictionary(forKey: "analysisDefaults") ?? [:]
+            var defaults = SavedOptions.read(SavedOptions.analysis)
             defaults["selectGroupsByIdentifier"] = body["value"] as? Bool ?? false
-            UserDefaults.standard.set(defaults, forKey: "analysisDefaults")
+            UserDefaults.standard.set(defaults, forKey: SavedOptions.analysis)
         case "paste":
             if let text = NSPasteboard.general.string(forType: .string) { web.evaluateJavaScript("window.statsDirectOperation?.pasteText?.(\(jsString(text)))") }
         case "start":
@@ -214,7 +214,8 @@ extension Viewer {
                 return
             }
         }
-        if let defaults = UserDefaults.standard.dictionary(forKey: "analysisDefaults") { request["preferences"] = defaults }
+        let options = SavedOptions.forRun
+        if !options.isEmpty { request["preferences"] = options }
         operationRequest(request, doc: doc, id: id)
     }
     func methodHelpPath(_ doc: Document) -> String? {
@@ -449,8 +450,11 @@ extension Viewer {
                     if doc.operationClosing { self.remove(doc); return }
                     if output["state"] as? String == "complete", !doc.analysisCancelled {
                         if ["AnalysisOptions","MetaCalculationOptions","MetaPlotOptions"].contains(doc.operationName ?? ""), let defaults = output["analysisOptions"] as? [String: Any] {
-                            UserDefaults.standard.set(defaults, forKey: "analysisDefaults")
+                            UserDefaults.standard.set(defaults, forKey: SavedOptions.analysis)
                             self.status.stringValue = "Analysis defaults saved · Applied to new analyses"
+                        } else if doc.operationName == "GraphicsOptions", let options = output["graphicsOptions"] as? [String: Any] {
+                            UserDefaults.standard.set(options, forKey: SavedOptions.graphics)
+                            self.status.stringValue = "Graphics options saved · Applied to new charts"
                         } else { self.showOperationReport(doc, output) }
                     }
                     else { self.status.stringValue = doc.title + (doc.analysisCancelled ? " cancelled" : " did not complete") }

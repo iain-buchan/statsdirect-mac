@@ -219,6 +219,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     var status: NSTextField!
     var documents: [Document] = []
     var finishedLaunching = false
+    /// The window opens where it was closed, at the same size, as on Windows. The app turns this on as it starts; a test copy opens the
+    /// same way each time. macOS brings a place that is off the screens now connected back onto them.
+    var keepsWindowPlace = false
+    static let windowPlace = "StatsDirect main window"
     var pendingOpenURLs: [URL] = []
     var startupWorksheetID: String?
     var recentDocumentsMenu: NSMenu?
@@ -296,7 +300,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         helpPane.attach(to: workspaceSplit, owner: window)
         helpPane.willShow = { [weak self] in
             self?.scriptAI.hide()
-            self?.worksheetAI?.hide()
+            self?.worksheetAI?.makeRoomForHelp()
         }
         calculatorPane.attach(to: documentSplit, owner: window)
         calculatorPane.showHelp = { [weak self] in self?.calculatorHelp() }
@@ -338,7 +342,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         setupMenu()
         newWorksheet()
         startupWorksheetID = active?.id
-        window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        if !keepsWindowPlace || !window.setFrameUsingName(Self.windowPlace) { window.center() }
+        if keepsWindowPlace { window.setFrameAutosaveName(Self.windowPlace) }
+        window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         finishedLaunching = true
         let requested = pendingOpenURLs; pendingOpenURLs = []
         openDocumentURLs(requested)
@@ -1144,5 +1150,5 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
 MainActor.assumeIsolated {
     guard !UpdateInstaller.runIfRequested() else { return }
     let app = NSApplication.shared; app.setActivationPolicy(.regular)
-    let delegate = Viewer(); app.delegate = delegate; app.run()
+    let delegate = Viewer(); delegate.keepsWindowPlace = true; app.delegate = delegate; app.run()
 }

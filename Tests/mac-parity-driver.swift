@@ -27,8 +27,11 @@ import PDFKit
     @MainActor static func main() {
         let app=NSApplication.shared;app.setActivationPolicy(.regular)
         UserDefaults.standard.set(false,forKey:"automaticUpdateChecks")
-        UserDefaults.standard.set(["use-default-ci":true,"default-ci":"95"],forKey:"analysisDefaults")
-        let viewer=Viewer();app.delegate=viewer
+        // A saved value that is not one, as in a damaged preferences file, must cost only itself: the rest of this suite runs with it.
+        UserDefaults.standard.set(["use-default-ci":true,"default-ci":"95","decp":Date(),"pdecp":"many"],forKey:"analysisDefaults")
+        // The window opens where it was closed, as the app itself has it.
+        UserDefaults.standard.set("60 90 900 560 0 0 4000 3000 ",forKey:"NSWindow Frame "+Viewer.windowPlace)
+        let viewer=Viewer();viewer.keepsWindowPlace=true;app.delegate=viewer
         // Sample off the main thread so a blocked AppKit/WebKit call is visible.
         // The independent fatal watchdog below must still fire if sample stalls.
         let diagnostic = DispatchWorkItem {
@@ -56,8 +59,54 @@ import PDFKit
         DispatchQueue.global().asyncAfter(deadline:.now()+240) { print("FAIL: Mac parity timeout"); fflush(stdout); exit(1) }
         app.run()
     }
+    @MainActor static func windowPlace(_ v: Viewer) async throws {
+        let saved={ UserDefaults.standard.string(forKey:"NSWindow Frame "+Viewer.windowPlace) ?? "" }
+        try check(v.window.frame.size==NSSize(width:900,height:560),"the window opens at the size it was closed with \(v.window.frame)")
+        v.window.setFrame(NSRect(x:v.window.frame.minX+10,y:v.window.frame.minY+20,width:910,height:570),display:true)
+        try await wait("the window's new place in the preferences") { saved().hasPrefix("\(Int(v.window.frame.minX)) \(Int(v.window.frame.minY)) 910 570 ") }
+        try check(true,"a moved or resized window is remembered")
+    }
+    /// Graphics Options: the page in the app, what it saves, and that Cancel saves nothing. The charts of this suite are then drawn with them.
+    @MainActor static func graphicsOptions(_ v: Viewer) async throws {
+        func set(_ doc:Document,_ name:String,_ value:String) async throws {
+            _=try await js(doc,"""
+            (()=>{const field=document.querySelector('[name=\(name)]'),proto=field.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;
+              Object.getOwnPropertyDescriptor(proto,'value').set.call(field,'\(value)');field.dispatchEvent(new Event(field.tagName==='SELECT'?'change':'input',{bubbles:true}));return true;})()
+            """)
+        }
+        func open() async throws -> Document {
+            v.openAnalysisOperation("GraphicsOptions",label:"Graphics Options",sourceID:nil);let page=v.active!
+            try await wait("the graphics options") { try await yes(page,"!!document.querySelector('.settings-form [name=markers],.settings-form [name=shape9]')") }
+            return page
+        }
+        let page=try await open()
+        try check(try await yes(page,"""
+            (()=>{const body=document.querySelector('.prompt-body'),save=document.querySelector('.settings-form .actions button[type=submit]');
+              return save.textContent==='Save options'&&save.getBoundingClientRect().bottom<=innerHeight&&body.scrollHeight>body.clientHeight&&document.documentElement.scrollHeight<=innerHeight+1
+                &&document.querySelectorAll('.settings-form input[type=color]').length===10&&document.querySelector('[name=colour0]').value==='#40699c'
+                &&[...document.querySelectorAll('label')].some(l=>l.textContent.includes('Do not use colour in graphs'));})()
+            """),"Graphics Options shows Windows' choices, scrolls and keeps Save in view")
+        try await set(page,"labelFamily","Verdana");try await set(page,"titleFamily","Georgia");try await set(page,"colour0","#c81e64")
+        _=try await js(page,"document.querySelector('[name=boxAxes]').click();document.querySelector('.settings-form .actions button[type=submit]').click()")
+        try await wait("saved graphics options") { UserDefaults.standard.dictionary(forKey:SavedOptions.graphics) != nil }
+        let saved=SavedOptions.read(SavedOptions.graphics)
+        try check(saved["labelFont"] as? String=="Verdana;0;15pt" && saved["titleFont"] as? String=="Georgia;1;22pt" && saved["boxAxes"] as? Bool==true && saved["useColour"] as? Bool==true
+            && (saved["markers"] as? String)?.hasPrefix("1;200,30,100;1;0;6|2;158,65,62;")==true,"the choices are saved in the form that Windows uses \(saved)")
+        try await wait("the page after saving") { try await yes(page,"document.body.innerText.includes('Graphics options saved')&&document.body.innerText.includes('including after restarting StatsDirect')") }
+        try check(v.status.stringValue=="Graphics options saved · Applied to new charts","the status line says what was saved")
+        v.remove(page)
+        let again=try await open()
+        try check(try await yes(again,"document.querySelector('[name=labelFamily]').value==='Verdana'&&document.querySelector('[name=colour0]').value==='#c81e64'&&document.querySelector('[name=boxAxes]').checked"),"the page opens with the saved choices")
+        try await set(again,"labelFamily","Courier New")
+        _=try await js(again,"[...document.querySelectorAll('.settings-form .actions button')].find(b=>b.textContent==='Cancel').click()")
+        try await wait("the cancelled page") { try await yes(again,"document.body.innerText.includes('Changes cancelled')") }
+        try check(NSDictionary(dictionary:SavedOptions.read(SavedOptions.graphics)).isEqual(to:saved),"Cancel saves nothing")
+        v.remove(again)
+    }
     @MainActor static func run(_ v: Viewer) async throws {
+        try await windowPlace(v)
         v.window.setContentSize(NSSize(width:1180,height:850))
+        try await graphicsOptions(v)
         let folder=FileManager.default.temporaryDirectory.appendingPathComponent("sd-parity-"+UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:folder) }
@@ -100,6 +149,7 @@ import PDFKit
         _=try await js(paired,"document.getElementById('analysis-repeat').click();document.querySelector('input[name=paired-agreement]').click();document.querySelector('.paired-inputs button[type=submit]').click()")
         try await wait { report.reportEntries!.count == 2 && paired.analysisJobID != nil && paired.completedJobID == nil }
         try check(paired.repeatAnalysis && report.reportEntries!.last!.body.contains("<svg"),"repeat mode keeps the agreement result in the active report and starts another acquisition")
+        try check(report.reportEntries!.last!.body.contains("font-family:'Verdana'") && !report.reportEntries!.last!.body.contains("font-family:'Arial'"),"its chart is drawn with the saved graphics options")
         try check(try await yes(grid,"statsDirectGrid.analysisSource().selection.length===0"),"repeat mode clears the previous worksheet selection")
         try await Task.sleep(nanoseconds:700_000_000)
         try check(report.reportEntries!.count==2,"repeat waits for new input without creating duplicate results")

@@ -111,4 +111,20 @@ try:
   third.close(id)
  finally:third.finish()
  print('PASS first-use group layout preference preserves all other defaults and subsequent analyses open normally')
+ # As on Windows (Settings.Read), a saved option that cannot be used costs only itself: the others are kept and every analysis runs.
+ damaged={'use-default-ci':'yes','default-ci':'often','selectGroupsByIdentifier':7,'decp':'99','pdecp':'6','use-scientific-notation-for-small-p-values':None,
+  'meta-exact':[],'meta-delay':{'on':True},'meta-cc':5,'meta-plot-ci':False,'meta-plot-method':2.5,'graphics':'none'}
+ fourth=Session()
+ try:
+  def shown(operation,saved):
+   id,state=fourth.start(operation,saved);assert state.get('prompt',{}).get('kind')=='settings',state
+   fourth.close(id);return {f['name']:f['defaultValue'] for f in state['prompt']['fields']}
+  assert shown('AnalysisOptions',damaged)=={**DEFAULTS,'pdecp':'6'}
+  metas=[shown(name,None) for name in ('MetaCalculationOptions','MetaPlotOptions')]
+  assert [shown(name,damaged) for name in ('MetaCalculationOptions','MetaPlotOptions')]==[{**m,**({'meta-plot-ci':False} if 'meta-plot-ci' in m else {})} for m in metas]
+  for saved in (damaged,[],'text',5,{'default-ci':'0'},{'default-ci':100},{'decp':1.5}):
+   assert fourth.run('TPaired',{'data':columns([10,20,30,40],[8,17,25,32])},saved)['values']['pc']==95,saved
+  assert fourth.run('TPaired',{'data':columns([10,20,30,40],[8,17,25,32])},{**damaged,'default-ci':90})['values']['pc']==90
+ finally:fourth.finish()
+ print('PASS a damaged saved option gives way to its own default, keeps the others and never stops an analysis')
 finally:s.finish()

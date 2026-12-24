@@ -71,6 +71,10 @@ namespace StatsDirect.Charting
             }
         }
 
+        /// <summary>The font's family, in a form that cannot leave the quotes of a style: Arial where none is named or the name holds more than a font's name.</summary>
+        private static string Family(FontDescriptor font) =>
+            string.IsNullOrWhiteSpace(font.FontFamily) || font.FontFamily.Any(c => char.IsControl(c) || "'\"\\;<>{}".Contains(c)) ? "Arial" : font.FontFamily;
+
         private object ToCss(FontDescriptor font)
         {
             //  FontDescriptor.Style holds System.Drawing.FontStyle flags
@@ -79,7 +83,7 @@ namespace StatsDirect.Charting
             string slant = style.HasFlag(FontStyle.Italic) ? "font-style:italic;" : string.Empty;
             string size = (font.SizeInPoints * PIXELS_PER_POINT).ToString(CultureInfo.InvariantCulture);
             //  The generic fallback matters where the named font is not installed (Calibri away from Windows): without it a browser falls back to its default, usually a serif
-            return $"font-family:'Arial',sans-serif;font-size:{size}px;{weight}{slant}";
+            return $"font-family:'{Family(font)}',sans-serif;font-size:{size}px;{weight}{slant}";
         }
 
         private string ToCss(StringFormat txtFormat)
@@ -481,7 +485,7 @@ namespace StatsDirect.Charting
 
         private static Size MeasureText(string s, FontDescriptor f)
         {
-            var measured = MacText.Measure(s, "Arial", f.SizeInPoints, f.Style);
+            var measured = MacText.Measure(s, Family(f), f.SizeInPoints, f.Style);
             return new Size((int)Math.Ceiling(measured.Width), (int)Math.Ceiling(measured.Height));
         }
     }

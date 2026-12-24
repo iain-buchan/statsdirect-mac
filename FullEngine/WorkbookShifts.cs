@@ -85,9 +85,9 @@ public static partial class WorkbookIO {
         var groups = new List<SheetInserts>(legacy);
         string path = source;
         int pass = 0;
-        void Write(List<SheetInserts> inserts, List<WorksheetEdit> changes = null, string sheet = null, Shift step = null) {
+        void Write(List<SheetInserts> inserts, List<WorksheetEdit> changes = null, string sheet = null, Shift step = null, int applied = 0) {
             string next = Path.Combine(staging, $"structure-{++pass}.xlsx");
-            InsertWorkbookColumns(path, next, inserts, patches, changes, sheet, step, settings);
+            InsertWorkbookColumns(path, next, inserts, patches, changes, sheet, step, settings, applied);
             if (path != source) File.Delete(path);
             path = next;
         }
@@ -98,8 +98,9 @@ public static partial class WorkbookIO {
             foreach (var step in edit.Shifts) step.Check();
             if (edit.Shifts.All(s => s.Kind == "insertColumns")) {
                 if (edit.Shifts.Count > 0) groups.Add(new(edit.Name, edit.Shifts.Select(s => new Insert(s.Col, s.Width)).ToList()));
-            } else foreach (var step in edit.Shifts) {
-                if (step.Kind == "insertColumns") Write(new() { new(edit.SourceName, new() { new(step.Col, step.Width) }) });
+            } else for (int i = 0; i < edit.Shifts.Count; i++) {
+                var step = edit.Shifts[i];
+                if (step.Kind == "insertColumns") Write(new() { new(edit.SourceName, new() { new(step.Col, step.Width) }) }, applied: i + 1);
                 else Write(new(), sheet: edit.SourceName, step: step);
             }
         }

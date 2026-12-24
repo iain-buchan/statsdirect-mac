@@ -59,7 +59,8 @@ public static partial class WorkbookIO {
     }
 
     static void ExpandTable(ZipArchive zip, string part, XDocument table, string sheet, ColumnReferences refs,
-        Dictionary<string,SortedDictionary<int,List<XElement>>> headers, List<SheetData> patches, Dictionary<string,XDocument> changed) {
+        Dictionary<string,SortedDictionary<int,List<XElement>>> headers, List<SheetData> patches, Dictionary<string,XDocument> changed,
+        WorksheetEdit pending, int applied) {
         var root = table.Root;
         string range = (string)root.Attribute("ref");
         var ends = range.Split(':'); var (row, first) = ParseAddress(ends[0]); var (_, last) = ParseAddress(ends[^1]);
@@ -86,13 +87,22 @@ public static partial class WorkbookIO {
         if (added.Count == 0) return;
         if (last > MaxCols) throw new Exception("An Excel table would move beyond Excel's last column (XFD).");
         var used = new HashSet<string>(fields.Where(f=>!added.Contains(f)).Select(f=>(string)f.Attribute("name")),StringComparer.OrdinalIgnoreCase);
-        var data = patches?.FirstOrDefault(p=>p.Name.Equals(refs.Destination(sheet),StringComparison.OrdinalIgnoreCase));
+        var data = patches?.FirstOrDefault(p=>p.Name.Equals(pending?.Name ?? refs.Destination(sheet),StringComparison.OrdinalIgnoreCase));
         bool hasHeaders = (int?)root.Attribute("headerRowCount") != 0;
         for (int i=0;i<fields.Count;i++) {
             var field = fields[i]; if (!added.Contains(field)) continue;
             int col = first+i;
-            ColumnData edit = data?.Columns.GetValueOrDefault(col-1);
-            int at = edit?.Rows.IndexOf(row-1) ?? -1;
+            // Cell patches are in final coordinates, whereas a mixed sequence
+            // expands this table in an intermediate workbook. Read (and de-dup)
+            // only the patch belonging to the new header after later shifts.
+            int patchRow = row, patchCol = col;
+            for (int j = applied; j < (pending?.Shifts?.Count ?? 0); j++) {
+                var step = pending.Shifts[j];
+                if (step.Vertical && step.InBand(patchCol)) patchRow = step.Required(patchRow);
+                if (!step.Vertical && step.InBand(patchRow)) patchCol = step.Required(patchCol);
+            }
+            ColumnData edit = data?.Columns.GetValueOrDefault(patchCol-1);
+            int at = edit?.Rows.IndexOf(patchRow-1) ?? -1;
             string requested = hasHeaders && at >= 0 ? edit.TextAt(at) : null;
             string name = string.IsNullOrWhiteSpace(requested) ? "Column1" : requested;
             if (name.Length > 255) name = name.Substring(0,255);
@@ -207,9 +217,24 @@ public static partial class WorkbookIO {
     static void AdjustVml(XDocument drawing, string sheet, ColumnReferences refs) {
         foreach (var data in drawing.Descendants(VmlExcel+"ClientData")) {
             var step = refs.Step(sheet);
-            if (step is { Whole:false }) throw new Exception("A partial shift on a sheet with comments or drawings must be made in Excel.");
-            if (step is { Vertical:true } && data.Element(VmlExcel+"Row") is XElement row) row.Value = (step.Required((int)row+1)-1).ToString(CultureInfo.InvariantCulture);
-            if (data.Element(VmlExcel+"Column") is XElement column) column.Value = (refs.Column(sheet,(int)column+1)-1).ToString(CultureInfo.InvariantCulture);
+            int offset = 0;
+            if (step is { Whole:false }) {
+                // The VML callout may span other cells. Its owner is exactly
+                // the row and column also identified in the comments part.
+                var r = data.Element(VmlExcel+"Row");
+                var c = data.Element(VmlExcel+"Column");
+                if ((string)data.Attribute("ObjectType") != "Note" || r == null || c == null)
+                    throw new Exception("A partial shift on a sheet with drawings must be made in Excel.");
+                if (step.InBand((int)(step.Vertical ? c : r) + 1)) {
+                    var axis = step.Vertical ? r : c;
+                    int before = (int)axis + 1;
+                    offset = step.Required(before) - before;
+                    axis.Value = (before + offset - 1).ToString(CultureInfo.InvariantCulture);
+                }
+            } else {
+                if (step is { Vertical:true } && data.Element(VmlExcel+"Row") is XElement row) row.Value = (step.Required((int)row+1)-1).ToString(CultureInfo.InvariantCulture);
+                if (data.Element(VmlExcel+"Column") is XElement column) column.Value = (refs.Column(sheet,(int)column+1)-1).ToString(CultureInfo.InvariantCulture);
+            }
             foreach (var formula in data.Elements().Where(e=>e.Name.LocalName is "FmlaLink" or "FmlaRange" or "FmlaTxbx" or "FmlaPict" or "FmlaGroup")) formula.Value = refs.Formula(formula.Value,sheet);
             if (data.Element(VmlExcel+"Anchor") is not XElement anchor) continue;
             var coordinates = anchor.Value.Split(',').Select(x=>int.Parse(x.Trim(),CultureInfo.InvariantCulture)).ToArray();
@@ -217,6 +242,16 @@ public static partial class WorkbookIO {
             bool Flag(string name) { var e = data.Element(VmlExcel+name); return e != null && e.Value.Trim() is "" or "True" or "true" or "1" or "t"; }
             int start = coordinates[0], end = coordinates[4];
             if (Flag("MoveWithCells") || Flag("SizeWithCells")) {
+                if (step is { Whole:false }) {
+                    int axis = step.Vertical ? 2 : 0;
+                    if (coordinates[axis+4] >= step.Edge || coordinates[axis] > coordinates[axis+4])
+                        throw new Exception("An Excel note has an invalid anchor. Repair it in Excel first.");
+                    offset = Math.Clamp(offset, -coordinates[axis], step.Edge - coordinates[axis+4] - 1);
+                    coordinates[axis] += offset;
+                    coordinates[axis+4] += offset;
+                    anchor.Value = string.Join(", ", coordinates);
+                    continue;
+                }
                 if (step is { Vertical:true }) {
                     int firstRow = coordinates[2];
                     coordinates[2] = step.Required(firstRow + 1) - 1;

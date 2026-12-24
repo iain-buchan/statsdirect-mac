@@ -21,7 +21,8 @@ public static partial class WorkbookIO {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string FontColor = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string FillColor = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string NumberFormat = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string Alignment = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string Alignment = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Reset = null);
 
     // Formatting stays on disk regardless of the display budget. Never allocate
     // a per-cell JSON object for millions of repeated number formats.
@@ -145,6 +146,16 @@ public static partial class WorkbookIO {
             var key = (original, style with { Col = 0, Row = 0 });
             if (!cache.TryGetValue(key, out int id)) {
                 var xf = new XElement(styles.Elements(S + "xf").ElementAt(original));
+                // Paste Special replaces the supported format as a unit. A
+                // plain source has no fields. Keep non-grid details such as
+                // borders, wrapping and protection on the destination cell.
+                if (style.Reset == true) {
+                    foreach (var prefix in new[] { "font", "fill", "numFmt" })
+                        xf.SetAttributeValue(prefix + "Id", 0);
+                    foreach (var name in new[] { "applyFont", "applyFill", "applyNumberFormat" })
+                        xf.SetAttributeValue(name, 1);
+                    xf.Element(S + "alignment")?.Attribute("horizontal")?.Remove();
+                }
                 if (style.Bold != null || style.Italic != null || style.Underline != null || style.FontName != null || style.FontSize != null || style.FontColor != null) {
                     var font = new XElement(fonts.Elements(S + "font").ElementAt((int?)xf.Attribute("fontId") ?? 0));
                     ChangeFont(font, style);

@@ -13,7 +13,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 import openpyxl
 from openpyxl.comments import Comment
-from openpyxl.styles import Font
+from openpyxl.styles import Font, Alignment, PatternFill, Protection
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.table import Table
 
@@ -428,6 +428,63 @@ class WorksheetTests(unittest.TestCase):
         self.assertFalse(ws['B2'].font.underline)
         self.assertTrue(ws['B2'].font.italic)
         self.assertIsNone(ws['B2'].fill.patternType)
+
+    def test_paste_plain_or_sparse_format(self):
+        for addr in ('B2', 'B3'):
+            cell = self.study[addr]
+            cell.font = Font(name='Courier', bold=True, size=15, color='FF112233')
+            cell.fill = PatternFill('solid', fgColor='FF0000FF')
+            cell.alignment = Alignment(horizontal='right', wrap_text=True)
+            cell.protection = Protection(locked=False)
+            cell.number_format = '0.00%'
+        self.book.save(self.source)
+        styles = [dict(col=1, row=1, reset=True), dict(col=1, row=2, reset=True, italic=True)]
+        self.save(self.open(self.source), [tab(styles=styles)])
+        ws = openpyxl.load_workbook(self.out).active
+        for addr in ('B2', 'B3'):
+            cell = ws[addr]
+            self.assertFalse(cell.font.bold)
+            self.assertEqual(cell.font.name, ws['A1'].font.name)
+            self.assertEqual(cell.font.sz, ws['A1'].font.sz)
+            self.assertEqual(bool(cell.font.italic), addr == 'B3')
+            self.assertEqual(cell.number_format, 'General')
+            self.assertIsNone(cell.alignment.horizontal)
+            self.assertTrue(cell.alignment.wrap_text)
+            self.assertFalse(cell.protection.locked)
+            self.assertIsNone(cell.fill.patternType)
+            self.assertEqual(cell.value, self.study[addr].value)
+
+    def test_mixed_table_header_follows_shift(self):
+        self.study.add_table(Table(displayName='Visits', ref='A1:B3'))
+        self.book.save(self.source)
+        settings = [dict(name='Data', sourceName='Study', shifts=[
+            shift('insertColumns', col=1), shift('insertRows', row=0),
+            shift('insertColumns', col=0)])]
+        cells = {'Data': [dict(col=2, row=1, text='Trial score', kind='text'),
+                          dict(col=1, row=0, text='Leave me alone', kind='text')]}
+        self.save(self.open(self.source), settings, cells)
+        ws = openpyxl.load_workbook(self.out).active
+        self.assertEqual(ws.tables['Visits'].ref, 'B2:D4')
+        self.assertEqual(ws['B1'].value, 'Leave me alone')
+        self.assertEqual(ws['C2'].value, 'Trial score')
+        self.assertEqual(ws.tables['Visits'].column_names, ['ID', 'Trial score', 'Value'])
+
+    def test_partial_shift_with_notes(self):
+        self.study['A2'].comment = Comment('Fixed', 'Synthetic')
+        self.study['B3'].comment = Comment('Attached', 'Synthetic')
+        self.book.save(self.source)
+        settings = [tab(shifts=[shift('down', 1, 1), shift('right', 1, 3)])]
+        result = self.save(self.open(self.source), settings)
+        ws = openpyxl.load_workbook(self.out).active
+        self.assertEqual(ws['A2'].comment.text, 'Fixed')
+        self.assertEqual(ws['C4'].value, 16)
+        self.assertEqual(ws['C4'].comment.text, 'Attached')
+        self.assertEqual({(c['row'], c['col']) for c in result['sheets'][0]['comments']}, {(1, 0), (3, 2)})
+        with ZipFile(self.out) as z:
+            vml = ET.fromstring(z.read(next(name for name in z.namelist() if name.endswith('.vml'))))
+            ns = '{urn:schemas-microsoft-com:office:excel}'
+            self.assertEqual({(int(c.find(ns+'Row').text), int(c.find(ns+'Column').text))
+                for c in vml.iter(ns+'ClientData')}, {(1,0), (3,2)})
 
     def test_comments(self):
         self.rich()

@@ -296,7 +296,7 @@ public static partial class WorkbookIO {
                     data.HiddenSpans.Count == 0 ? null : data.HiddenSpans,
                     data.MergedRegions.Count == 0 ? null : data.MergedRegions, package.Date1904 ? true : null,
                     data.Locked ? true : null, data.LockProtected ? true : null,
-                    data.Freeze, data.Widths.Count == 0 ? null : data.Widths, data.Settings,
+                    data.Freeze, data.Widths.Count == 0 ? null : data.Widths, data.Settings ?? (dataCopy ? null : package.Defaults),
                     data.Styles.Count == 0 ? null : data.Styles, data.StylesOmitted ? true : null,
                     dataCopy ? null : ReadNotes(zip, info.Entry)));
                 index++;

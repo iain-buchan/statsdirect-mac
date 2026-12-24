@@ -109,7 +109,7 @@ public static partial class WorkbookIO {
     }
 
     static void InsertWorkbookColumns(string sourcePath, string targetPath, List<SheetInserts> inserts, List<SheetData> patches = null, List<WorksheetEdit> tabs = null,
-                                      string shiftSheet = null, Shift shift = null, List<WorksheetEdit> settings = null) {
+                                      string shiftSheet = null, Shift shift = null, List<WorksheetEdit> settings = null, int applied = 0) {
         using var source = ZipFile.OpenRead(sourcePath);
         var package = new Package(source, true);
         var book = ReadXml(source, "xl/workbook.xml");
@@ -156,7 +156,8 @@ public static partial class WorkbookIO {
                 } else if (type.EndsWith("/table")) {
                     var table = ReadXml(source, part);
                     refs.Step(info.Name)?.Intact((string)table.Root.Attribute("ref"), "an Excel table");
-                    ExpandTable(source, part, table, info.Name, refs, headers, patches, replaced);
+                    ExpandTable(source, part, table, info.Name, refs, headers, patches, replaced,
+                        applied > 0 ? settings.FirstOrDefault(e => e.SourceName == info.Name) : null, applied);
                     AdjustFeatures(table.Root, info.Name, refs);
                     replaced[part] = table;
                     foreach (var (queryType,queryPart) in PartRelations(source,part).Where(r=>r.type.EndsWith("/queryTable"))) {

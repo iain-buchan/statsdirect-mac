@@ -72,7 +72,8 @@ import Cocoa
         let r = v.active!
         content.layoutSubtreeIfNeeded()
         try check(!v.status.isHidden && v.workspaceSplit.frame == worksheetFrame && v.documentTabScroll.frame == tabFrame)
-        try await wait { r.rConsolePane?.session.state == "ready" }
+        // macOS checks each program that a newly built app starts, R among them, which can take it several seconds.
+        try await wait(timeout:60) { r.rConsolePane?.session.state == "ready" }
         try check(r.rConsolePane?.hasWorkspace == false && r.rConsolePane?.isBusy == false && r.rConsolePane!.sourceText.contains("paired=TRUE"))
         v.captureLearningEvidence(d,documentID:r.id)
         try await wait { (d.learningState?["evidence"] as? [Any])?.count == 1 }

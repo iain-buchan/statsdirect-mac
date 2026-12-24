@@ -141,7 +141,7 @@ if(route==='keep-unsaved'||route==='after-other-save'){
  if(name==='renamed')check(practice.label==='Practice'&&practice.link.heading==='Practice'&&found('practice')&&by('bookLinks').hidden,
    'a changed cell never replaces the label or the heading snapshot, and the link stays with its column');
  if(['broken','external','unsafe'].includes(name)){
-   const gone=links.filter(n=>!found(n.id));
+   const links=d.nodes.filter(n=>n.link),gone=links.filter(n=>!found(n.id));
    const unfound=()=>gone.every(n=>dag.place(n.id)==='changed')&&by('relink').hidden&&!by('bookLinks').hidden&&
      assertText('review',gone.length===1?'The linked column of ':'These linked columns were not found: ');
    check(unfound()&&practice.link.workbook==='Missing column · '+route+'.xlsx','a link whose name in the workbook is missing or unsafe is not made again by itself: its variable is named as not found');

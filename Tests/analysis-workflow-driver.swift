@@ -1026,6 +1026,17 @@ extension AnalysisWorkflowTests {
         try await wait { form.pendingResult != nil }
         try check(form.analysisJobID == nil && !viewer.running, "the corrected scores run")
     }
+    /// Chooses one of the options of the step on show by its words.
+    @MainActor static func choose(_ form: Document, _ label: String) async throws {
+        try await wait {
+            try await form.web.callAsyncJavaScript("""
+            const option = [...document.querySelectorAll('main[data-operation-state=input] form .choices label')].find(el => el.textContent.trim() === label);
+            const radio = option?.querySelector('input:enabled');
+            if (radio && !radio.checked) radio.click();
+            return radio?.checked === true;
+            """, arguments: ["label": label], in: nil, contentWorld: .page) as? Bool == true
+        }
+    }
     @MainActor static func worksheetWriteback(_ viewer: Viewer) async throws {
         let grid = viewer.newDocument(kind: "grid", title: "Output fixture", url: viewer.root.appendingPathComponent("Grid/index.html"))
         defer { viewer.remove(grid) }
@@ -1120,22 +1131,23 @@ extension AnalysisWorkflowTests {
         // Separate ranges, on rows of their own: the results go after the last of their columns, from the top of the worksheet
         // (Windows 5.4.19). Until 1.2.12 this was refused.
         try await select(1, 9, stack: [numericRange])
-        let before = countWorksheets(), ranked = report.reportEntries?.count ?? 0
-        let apart = try open("Rank")
+        let before = countWorksheets()
+        let apart = try open("ConvertUnits")
         try await wait { try await yes(apart, "document.querySelectorAll('.worksheet-slice').length===2 && !document.querySelector('[role=alert]') && document.querySelector('select[name=output-placement]')?.value==='AfterSelection'") }
         try await submit(apart)
-        try await wait { try await prompt(apart, contains: "Select tie correction") }
+        try await choose(apart, "Barrels, oil to Gallon (US)")
         try await submit(apart)
-        try await wait { apart.completedJobID != nil && report.reportEntries?.count == ranked + 1 }
+        try await wait { apart.completedJobID != nil }
         let beside = try await yes(grid, """
         (()=>{const columns=statsDirectGrid.columnValues({columns:[0,1,2,3,4,5],first:1,last:13}).columns.map(c=>c.values);
           return columns[0][0]==='First' && columns[1][0]==='Second' && columns[1][8]==='11'
-            && columns[2].slice(0,6).join('|')==='Rank: First|3|1|4|2|' && columns[3].slice(0,6).join('|')==='Rank: Second|1|2|3|4|'
+            && columns[2].slice(0,6).join('|')==='First {Gallon (US)}|336|84|420|168|' && columns[3].slice(0,6).join('|')==='Second {Gallon (US)}|462|588|882|1302|'
             && columns[4][0]==='Visit date' && columns[5][12]==='preserve';})()
         """)
-        try check(beside && countWorksheets() == before, "Rank: results from separate ranges go after the last of their columns, from the top, and nothing is overwritten")
+        if !beside { print("INFO: the worksheet is", try await js(grid, "statsDirectGrid.csvData()") as? String ?? "unreadable") }
+        try check(beside && countWorksheets() == before, "Convert Units: results from separate ranges go after the last of their columns, from the top, and nothing is overwritten")
         viewer.remove(apart)
-        try await undoWrite("Rank from separate ranges")
+        try await undoWrite("Convert Units from separate ranges")
 
         let required: [(String,Int,Int,String,[String])] = [
             ("Rank", 0, 3, "Rank: First", ["3","1","4","2"]),
@@ -1417,6 +1429,32 @@ extension AnalysisWorkflowTests {
                 try check(true, "one native Undo restores the worksheet, including every shifted cell (\(scenario))")
             }
         }
+        // Two results in place of two columns that were selected apart: each takes the place of one, and the columns between them stay
+        // (Windows 5.4.19).
+        _ = try await grid.web.callAsyncJavaScript("statsDirectGrid.selectCells({...last,stack:[first]});return true;",
+                                                   arguments: ["first": a, "last": d], in: nil, contentWorld: .page)
+        viewer.openAnalysisOperation("ConvertUnits", label: "Convert Units", sourceID: grid.id)
+        let convert = viewer.active!
+        try await wait { try await yes(convert, "document.querySelectorAll('.worksheet-slice').length===2 && !!document.querySelector('select[name=output-placement]')") }
+        _ = try await js(convert, "(()=>{const select=document.querySelector('select[name=output-placement]');select.value='ReplaceSelection';select.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
+        try await wait { convert.outputPlacement == "ReplaceSelection" }
+        try await submit(convert)
+        try await choose(convert, "Barrels, oil to Gallon (US)")
+        try await submit(convert)
+        try await wait { convert.completedJobID != nil }
+        let inPlace = try await yes(grid, """
+        (()=>{const read = column => statsDirectGrid.columnValues({columns:[column],first:1,last:11}).columns[0].values;
+          return read(0).join('|')==='A {Gallon (US)}|420|840|1260|1680||||||' && read(3).join('|')==='D {Gallon (US)}|42|126|294|378||||||'
+            && read(1)[2]==='gap sentinel' && read(6)[10]==='end sentinel';})()
+        """)
+        if !inPlace { print("INFO: the worksheet is", try await js(grid, "statsDirectGrid.csvData()") as? String ?? "unreadable") }
+        try check(inPlace, "Convert Units: in place of two columns selected apart, each result takes the place of one and the columns between them stay")
+        viewer.remove(convert)
+        viewer.tabs.selectTabViewItem(grid.item)
+        if let appMenu = NSApp.mainMenu, let undo = item(appMenu, "undo") { viewer.editCommand(undo) }
+        try await wait { try await js(grid, "statsDirectGrid.csvData()") as? String == original }
+        try check(true, "one Undo brings both replaced columns back")
+
         // Reliability audit A1, Codex's retest of 19 Dec 2026: Start another run refreshes the form's source while a run is under
         // way. The run read First; the form then shows Second, unedited like First (the same version in the same workbook
         // revision). The results belong to First: written beside First's Weight column, Second left alone. In a new worksheet

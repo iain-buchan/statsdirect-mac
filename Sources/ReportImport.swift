@@ -219,6 +219,18 @@ extension Viewer {
         return path
     }
 
+    /// The help page of a section of a saved report or notebook: the page this program saves with it, else that of its analysis, else
+    /// that of the topic whose number Windows saves with it. The number is all there is for a diagram, and for what Windows adds to an
+    /// analysis under names the menus do not have.
+    func savedHelpPath(page: String?, operation: String, topic: Int?) -> String? {
+        if let path = savedHelpPath(page) ?? savedHelpPath(methodHelp(ofOperation: operation)) { return path }
+        guard let topic, topic > 0 else { return nil }
+        return savedHelpPath(helpPath(forTopic: String(topic)))
+    }
+    func savedHelpPath(_ entry: RunRecordR.SavedEntry) -> String? {
+        savedHelpPath(page: entry.helpPath, operation: entry.operation, topic: entry.helpTopic)
+    }
+
     @discardableResult func importReport(_ url: URL) async throws -> Document {
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size <= 30_000_000 else { throw LegacyReportError("This report is larger than the 30 MB import limit.") }
@@ -244,11 +256,11 @@ extension Viewer {
         if !legacy, let saved = Self.savedReport(in: source.html) {
             let converted = try await ReportImporter.convert(page: source.html, entries: saved.entries.map {
                 var payload = ["id": $0.id, "html": $0.html]
-                if let helpPath = savedHelpPath($0.helpPath) { payload["helpPath"] = helpPath }
+                if let helpPath = savedHelpPath($0) { payload["helpPath"] = helpPath }
                 return payload
             }, resources: root)
             for (entry, result) in zip(saved.entries, converted) {
-                results.append((entry.title, entry.operation, result["html"] as? String ?? "", entry.record, savedHelpPath(entry.helpPath)))
+                results.append((entry.title, entry.operation, result["html"] as? String ?? "", entry.record, savedHelpPath(entry)))
                 for warning in result["warnings"] as? [String] ?? [] where !warnings.contains(warning) { warnings.append(warning) }
                 metafiles += result["metafiles"] as? Int ?? 0
             }

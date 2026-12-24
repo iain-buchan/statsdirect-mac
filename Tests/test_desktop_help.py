@@ -25,14 +25,25 @@ calculator = (root / numeric["1020"]).read_text()
 for command in ["Analysis &gt; Calculator", "Pop out", "Shift+Enter", "Recall", "Insert", "Copy result", "Copy saved"]:
     assert command in calculator, f"Calculator help lacks {command}"
 print(f"PASS: {len(actual)} files match source hashes; {len(numeric) + len(named)} numeric/named aliases resolve")
-contexts = set()
+contexts, own = set(), {}
 for file in (base / "FullEngine/Upstream/StatsDirectUI/Assets/Operations").glob("*.xml"):
     contexts.update(re.findall(r'chm-id="(\d+)"', file.read_text()))
+    template = ET.parse(file).getroot()
+    if (topic := template.find("{*}help")) is not None:
+        own[template.findtext("{*}name")] = int(topic.attrib["chm-id"])
 assert contexts <= numeric.keys(), contexts - numeric.keys()
-for operation in json.loads((base / "Content/analysis-menu.json").read_text())["operations"].values():
+operations = json.loads((base / "Content/analysis-menu.json").read_text())["operations"]
+for operation in operations.values():
     if operation.get("help"):
         assert (base / "Content" / operation["help"]).is_file(), operation
 print(f"PASS: all {len(contexts)} engine context IDs and Mac menu help links resolve")
+# A report saved on the Mac gives Windows the lowest number of a result's page (savedHelpTopic, Sources/OperationHost.swift).
+numbers = {}
+for number, link in numeric.items():
+    numbers.setdefault("Help/" + link, []).append(int(number))
+for name, operation in operations.items():
+    assert min(numbers[operation["help"]]) == own[name], (name, operation["help"], own[name])
+print(f"PASS: the help number of each of the {len(operations)} analyses in the menus is Windows' own")
 for page in [*root.rglob("*.htm"), *root.rglob("*.html")]:
     assert not re.search(r"googletagmanager|google-analytics|gtag\(", page.read_text()), page
 print("PASS: desktop HTML contains no website analytics")

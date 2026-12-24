@@ -197,7 +197,7 @@ extension Viewer {
         let exported = Dictionary(blocks.map { ($0.id, $0.html) }, uniquingKeysWith: { first, _ in first })
         var records: [String: String] = [:]
         let entries = results.map { entry -> [String: Any] in
-            var item: [String: Any] = ["id": entry.id, "title": entry.title, "operation": entry.operation, "helpContextId": 0, "html": exported["result-" + entry.id] ?? entry.editedBody ?? entry.body]
+            var item: [String: Any] = ["id": entry.id, "title": entry.title, "operation": entry.operation, "helpContextId": savedHelpTopic(entry), "html": exported["result-" + entry.id] ?? entry.editedBody ?? entry.body]
             if let helpPath = entry.helpPath { item["helpPath"] = helpPath }
             if let record = entry.record, (try? JSONSerialization.jsonObject(with: Data(record.utf8))) is [String: Any] {
                 let token = "statsdirect-record-" + UUID().uuidString; records[token] = record; item["record"] = token

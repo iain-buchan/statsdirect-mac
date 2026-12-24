@@ -45,6 +45,29 @@ extension GraphicalChecks {
         try await wait("the question answered") { v.window.attachedSheet == nil }
         return words
     }
+    /// Presses F1 in the main window, as the system does: StatsDirect's own key monitor sees it before any page.
+    static func pressF1(_ v: Viewer) throws {
+        let key = String(UnicodeScalar(0xF704)!)
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: v.window.windowNumber, context: nil, characters: key,
+                                               charactersIgnoringModifiers: key, isARepeat: false, keyCode: 122) else { throw failure("No key event") }
+            NSApp.postEvent(event, atStart: false)
+        }
+    }
+    /// Asks for help in one of the app's ways, with another topic in the Help pane first: whether the page expected is shown.
+    static func opensHelp(_ v: Viewer, _ page: String, _ ask: () async throws -> Void) async throws -> Bool {
+        let pane = v.helpPane
+        pane.showTopic("1213")
+        try await wait("another topic") { !pane.web.isLoading && pane.web.url?.path == "/methods/method_selection.htm" }
+        try await ask()
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            if !pane.web.isLoading, pane.web.url?.path == page { return true }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return false
+    }
     /// The captions in the strip of document tabs, in order.
     static func strip(_ v: Viewer) -> [String] {
         let groups = v.documentTabs.arrangedSubviews.compactMap { $0 as? NSStackView }
@@ -106,8 +129,9 @@ extension GraphicalChecks {
             """) as? String
         try check(buttons == "Add to report/primary/true || How to,Help,New,Example,Open diagram,Save diagram,Export SVG || Causal diagram || falsetrue",
                   "Open diagram and Save diagram stand in the toolbar, Add to report is the main action and waits for a diagram, and there is no Save in workbook")
+        try pressF1(v)
+        try await wait("the short guide") { try await js(opened.web, "return document.getElementById('dialog').open") as? Bool == true }
         let guide = try await js(opened.web, """
-            window.dispatchEvent(new KeyboardEvent('keydown',{key:'F1',cancelable:true}));
             const panel=document.getElementById('dialog'),open=panel.open,text=panel.textContent;
             [...document.getElementById('actions').children].at(-1).click();
             return open&&text.includes('Add to report puts the picture')&&text.includes('Graphical Models is a tab beside your workbooks and reports')&&
@@ -223,6 +247,23 @@ extension GraphicalChecks {
         let after = try await js(web, "return statsDirectDAG.encode()") as? String
         try check(front && after == before && !editor.changed, "The report comes forward, the diagram stays open in its tab behind it, unchanged, and File no longer saves the diagram")
 
+        // Its help is the Help page on Graphical models (GraphicalReport.HelpContext on Windows).
+        let helpPage = "/graphics/graphical_models.htm", methodHelp = "document.querySelector('[data-command=methodHelp]')"
+        let byKey = try await opensHelp(v, helpPage) { try pressF1(v) }
+        try check(byKey, "F1 on a diagram in a report opens the Help page on Graphical models")
+        let offered = try await js(report.web, "return \(methodHelp).disabled === false") as? Bool
+        try check(offered == true, "The report's Method Help is offered for a diagram")
+        let byButton = try await opensHelp(v, helpPage) { _ = try await js(report.web, "\(methodHelp).click();return true") }
+        try check(byButton && v.active === report, "Method Help opens the same page as F1, beside the report")
+        _ = try await js(report.web, "document.querySelector('.report-entry svg').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));return true")
+        try await wait("the right-click") { report.reportContext["inReport"] as? Bool == true }
+        let menu = NSMenu()
+        v.extendReportMenu(menu, for: report)
+        let listed = menu.items.contains { $0.title == "Method Help" }
+        try check(listed && report.reportContext["help"] as? String == "Help" + helpPage, "The right-click menu on a diagram has Method Help, for that page")
+        v.helpPane.hide()
+        try await wait("Help closed") { !v.helpPane.visible }
+
         // Nothing of the page's reaches a report unchecked: each of these is refused, with the reason, and adds nothing.
         let refusals = try await js(web, """
             const send=item=>window.webkit.messageHandlers.graphicalModels.postMessage({action:'report',item}).then(()=>'accepted',e=>e.message||String(e));
@@ -266,6 +307,26 @@ extension GraphicalChecks {
         item["title"] = "Untitled diagram"
         let unnamed = try GraphicalReport.html(item)
         try check(unnamed.hasPrefix("<h2>Graphical model</h2><figure><svg"), "A diagram that was given no name goes in under the heading alone")
+
+        // Its help stays with it in a saved report and in a notebook, which say it by the topic's number, as on Windows. Neither gains
+        // the link an analysis has there to its method.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("statsdirect-diagram-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let already = Set(v.documents.map(\.id))
+        for kind in ["html", "ipynb"] {
+            let file = folder.appendingPathComponent("report." + kind), notebook = kind == "ipynb"
+            let bytes = try await notebook ? v.notebookExportData(report) : v.reportExportData(report, format: .html)
+            try bytes.write(to: file)
+            let text = String(decoding: bytes, as: UTF8.self)
+            let numbered = text.range(of: "\"helpContextId\": ?1407", options: .regularExpression) != nil
+            let linked = text.contains("Method and worked example")
+            let reopened = try await notebook ? v.importNotebook(file) : v.importReport(file)
+            let page = reopened.reportEntries?.first?.helpPath ?? "none"
+            for doc in v.documents where !already.contains(doc.id) { v.remove(doc) }
+            try check(numbered && !linked && page == "Help" + helpPage,
+                      "Saved as .\(kind) and opened again, the diagram keeps its Help page, with no link to a method (number \(numbered), link \(linked), page \(page))")
+        }
         // Closing the tab in front returns to the tab that was in front before it, in order of use (Windows 5.4.17). Iain's
         // sequence on Windows: Graphical models, Add to report, close the report; the first workbook came forward.
         guard let diagramTab = editor.document else { throw failure("No diagram tab") }

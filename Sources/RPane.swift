@@ -190,7 +190,7 @@ final class RPane: NSObject, NSTextViewDelegate {
         let ai = NSButton(title: "AI assistance", target: self, action: #selector(openAI))
         ai.toolTip = "Ask your AI for help with this script. You choose whether to share data and code."
         let help = NSButton(title: "Method Help", target: self, action: #selector(openHelp))
-        help.toolTip = "Help for this script’s analysis, or the help library"
+        help.toolTip = "Help for this script’s analysis, or for the script window"
         let find = NSButton(title: "Find", target: self, action: #selector(showFind))
         find.toolTip = "Find in the script (⌘F)"
         func style(_ button: NSButton, _ glyph: String, labelled: Bool = false) -> NSButton {

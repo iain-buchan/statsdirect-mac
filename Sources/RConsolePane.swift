@@ -267,9 +267,7 @@ extension RExternalScript {
             event["commandId"] = activeReportRun
             forward(event)
         case "ai": viewer?.scriptAI.open(document)
-        case "help":
-            if let viewer, let path = viewer.methodHelpPath(document) { viewer.openHelp(viewer.root.appendingPathComponent(path), title: document.title) }
-            else { viewer?.helpLibrary() }
+        case "help": viewer?.showScriptHelp(document)
         case "openPlot", "copyPlot":
             guard let id = body["plotId"] as? String, let revision = body["revision"] as? Int,
                   let plot = plots[id + ":" + String(revision)] else {

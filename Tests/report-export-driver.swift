@@ -1219,7 +1219,7 @@ extension ReportExportTests {
         let fixture=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("Tests/Fixtures/Reports/windows-report.html")
         let windows=try await v.importReport(fixture); try await settled(windows)
         let entries=windows.reportEntries ?? []
-        try check(entries.count==3 && entries[0].operation=="TPaired" && entries[0].record != nil && entries[0].recipe && entries[0].helpPath==nil && entries[0].title=="Paired Student t test" && entries[1].operation=="Chi2by2" && entries[1].record==nil && !entries[1].recipe && entries[2].record==nil,"the Windows report's entries: \(entries.map{($0.operation,$0.record != nil,$0.recipe,$0.helpPath ?? "")})")
+        try check(entries.count==3 && entries[0].operation=="TPaired" && entries[0].record != nil && entries[0].recipe && entries[0].title=="Paired Student t test" && entries[1].operation=="Chi2by2" && entries[1].record==nil && !entries[1].recipe && entries[2].record==nil,"the Windows report's entries: \(entries.map{($0.operation,$0.record != nil,$0.recipe,$0.helpPath ?? "")})")
         try check(entries[0].body.contains("run record was not readable") && entries[0].body.contains("Mean difference"),"the import note and the converted result: \(entries[0].body.prefix(300))")
         let windowsR=try await windows.web.evaluateJavaScript("[...document.querySelectorAll('.report-entry')].map(e=>e.dataset.r||'')") as? [String]
         try check(windowsR==["recipe","",""],"data-r of the Windows report: \(windowsR ?? [])")
@@ -1228,7 +1228,50 @@ extension ReportExportTests {
         r=try await continueInR(windows,id:entries[0].id)
         try check(r.text.hasPrefix("# Paired Student t test, from StatsDirect, ") && r.text.contains("# Data: \"test.xlsx\", sheet \"Agreement\", the values the analysis used.") && r.text.contains("before <- c(190, 220, 260, 210") && r.status=="R script of the analysis opened","Continue in R on the Windows record: \(headLines(r.text)) · \(r.status)")
         print("PASS: a report saved by Windows reopens with its valid record (Continue in R works from its kept values) and drops the invalid one with an import note");fflush(stdout)
+        // Its analyses keep their help, though the file has the number of a topic and no page: Method Help is offered for them, not for text.
+        func helpPages(_ doc:Document) async throws -> [String] {
+            let kept=(doc.reportEntries ?? []).map { $0.helpPath ?? "" }
+            let offered=try await doc.web.evaluateJavaScript("[...document.querySelectorAll('.report-entry')].map(e=>e.dataset.help||'')") as? [String]
+            try check(offered==kept,"the page offers the help its results have: \(offered ?? []) for \(kept)")
+            return kept
+        }
+        let windowsPages=try await helpPages(windows)
+        try check(windowsPages==["Help/parametric_methods/paired_t.htm","Help/chi_square_tests/22.htm",""],"the help pages of a report saved by Windows: \(windowsPages)")
+        v.tabs.selectTabViewItem(windows.item)
+        func methodHelpButton(in index:Int, dimmed:Bool) async throws {
+            _=try await windows.web.evaluateJavaScript("getSelection().selectAllChildren(document.getElementById(\(v.jsString("result-"+entries[index].id))))")
+            try await wait("Method Help \(dimmed ? "dimmed" : "offered") in section \(index+1) of a Windows report") {
+                (try? await js(windows,"({ok:document.querySelector('[data-command=methodHelp]')?.disabled===\(dimmed)})"))?["ok"] as? Bool == true
+            }
+        }
+        try await methodHelpButton(in:2,dimmed:true)
+        try await methodHelpButton(in:0,dimmed:false)
+        _=try await windows.web.evaluateJavaScript("document.querySelector('[data-command=methodHelp]').click()")
+        try await wait("the page of the paired t test in the Help pane") { v.helpPane.visible && v.helpPane.web.url?.path.hasSuffix("/parametric_methods/paired_t.htm") == true }
+        v.helpPane.hide()
+        print("PASS: the analyses of a report saved by Windows keep their help: Method Help is offered for them and opens their page");fflush(stdout)
         v.remove(windows)
+        // An analysis saved with no number, as the Mac saved it until 1.2.12, goes by its name. What Windows adds to an analysis under a
+        // name the menus do not have goes by the number saved with it, and so does a diagram, which is no analysis.
+        var numbered=try String(contentsOf:fixture,encoding:.utf8)
+        for (saved,varied) in [("\"operation\":\"TPaired\",\"helpContextId\":1239","\"operation\":\"TPaired\",\"helpContextId\":0"),
+                               ("\"operation\":\"Chi2by2\",\"helpContextId\":1048","\"operation\":\"LogisticRegressionClassification\",\"helpContextId\":1276"),
+                               ("\"title\":\"Note\",\"operation\":\"\",\"helpContextId\":0","\"title\":\"Graphical model\",\"operation\":\"\",\"helpContextId\":1407")] {
+            try check(numbered.components(separatedBy:saved).count==2,"the Windows report has \(saved) once")
+            numbered=numbered.replacingOccurrences(of:saved,with:varied)
+        }
+        let numberedFile=output.appendingPathComponent("windows-help-numbers.html")
+        try numbered.write(to:numberedFile,atomically:true,encoding:.utf8)
+        let varied=try await v.importReport(numberedFile); try await settled(varied)
+        let variedPages=try await helpPages(varied)
+        try check(variedPages==["Help/parametric_methods/paired_t.htm","Help/regression_and_correlation/logistic.htm","Help/graphics/graphical_models.htm"],"the help of a result with no number, one the menus do not have and a diagram: \(variedPages)")
+        print("PASS: a result with no help number, one the menus do not have and a diagram in a report saved by Windows reopen with their Help pages");fflush(stdout)
+        // Saved here, each has the number by which Windows opens its help, F1 and Help on its right-click menu alike.
+        let savedHere=String(decoding:try await v.reportExportData(varied,format:.html),as:UTF8.self)
+        let savedNumbers=(Viewer.savedReport(in:savedHere)?.entries ?? []).map { $0.helpTopic ?? -1 }
+        try check(savedNumbers==[1239,1276,1407],"the help numbers a saved report gives Windows: \(savedNumbers)")
+        print("PASS: a report saved here gives Windows the help number of every analysis and diagram");fflush(stdout)
+        v.remove(varied)
         // 8. A record read from a file is refused when its run time or its source's modification time is not a timestamp. A control
         //    character in a string or key is no bar: the engine's writer makes each one a space in the script's comment lines and
         //    escapes it in its string literals, so such a record validates as written, and a live one is written as a script whose

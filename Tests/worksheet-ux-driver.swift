@@ -290,6 +290,12 @@ extension AnalysisWorkflowTests {
         try await wait { try await yes(form,"document.activeElement?.textContent==='Select cells in worksheet…'") }
         try check(originalJob == form.analysisJobID && form.operationSourceSnapshot?["sheetName"] as? String == "First", "Escape returns to the same paired form and restores its original worksheet and selection")
         try await begin(form)
+        // F1 here is for the analysis that waits for the columns, as on Windows, not for the worksheet they are picked on.
+        viewer.currentMethodHelp()
+        try await wait { viewer.helpPane.web.url?.path == "/parametric_methods/paired_t.htm" }
+        try check(viewer.active === grid, "F1 while columns are being picked opens the topic of the analysis that waits for them")
+        viewer.helpPane.hide()
+        try await wait { !viewer.helpPane.visible }
         try await measurements()
         try await select(0,0,2,1)
         try await keyboard("Enter")

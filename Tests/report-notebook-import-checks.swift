@@ -44,6 +44,13 @@ extension ReportExportTests {
             }
         }
         try require(edited && changedCode, "fixture edits current report/code cells rather than stale metadata")
+        // As Windows saves what it adds to an analysis under a name the menus do not have: with a help number.
+        var metadata: [String: Any] = try typed(book["metadata"], "notebook metadata")
+        var saved: [String: Any] = try typed(metadata["statsdirect"], "StatsDirect metadata")
+        var results: [[String: Any]] = try typed(saved["entries"], "notebook result entries")
+        let added: Int = try typed(results.firstIndex { $0["operation"] as? String == "NotebookNoRecipe" }, "result the menus do not have")
+        results[added]["helpContextId"] = 1276
+        saved["entries"] = results; metadata["statsdirect"] = saved; book["metadata"] = metadata
         cells.insert(["id": "new-colleague-note", "cell_type": "markdown", "metadata": [:], "source": "## Colleague note\nA **new explanation**.\n<script>window.NOTEBOOK_UNSAFE=true</script><img src='https://example.invalid/tracker.png' onerror='window.NOTEBOOK_UNSAFE=true'>"], at: 0)
         book["cells"] = cells
         let source = output.appendingPathComponent("colleague-edits.ipynb"), bytes = try encode(book)
@@ -63,6 +70,8 @@ extension ReportExportTests {
         try require(script.rPane == nil && script.rConsolePane?.sourceText.contains("NOTEBOOK_IMPORT_MUST_NOT_RUN") == true && script.rConsolePane?.hasWorkspace == false && script.rConsolePane?.isBusy == false && script.rConsolePane?.outputText.isEmpty == true && !FileManager.default.fileExists(atPath: marker.path), "current edited R code is restored in the production console without execution")
         let focus = v.window.firstResponder as? NSView
         try require(v.active === report && focus !== script.web && focus?.isDescendant(of: script.web) != true, "the selected report does not leave keyboard focus in the hidden console")
+        let helpPages = ["TPaired", "NotebookNoRecipe"].map { name in (report.reportEntries ?? []).first { $0.operation == name }?.helpPath ?? "" }
+        try require(helpPages == ["Help/parametric_methods/paired_t.htm", "Help/regression_and_correlation/logistic.htm"], "an analysis in a notebook keeps its help by its name, and a result the menus do not have by its number: \(helpPages)")
         let visible: String = try typed(await js(report, "return document.getElementById('report-results').innerText;"), "recovered report text")
         try require(visible.contains("Colleague clarified this interpretation") && visible.contains("new explanation") && visible.contains("Saved colleague R output") && !visible.contains("Edited clinical interpretation"), "current notebook cells and saved R output replace stale metadata report text")
         let safe = try await js(report, "return !document.querySelector('.report-body script,.report-body img[src^=http]') && !window.NOTEBOOK_UNSAFE && document.querySelectorAll('.report-body svg').length>=2 && document.querySelectorAll('.report-body img').length>=1;") as? Bool

@@ -36,7 +36,7 @@ extension Viewer: WKScriptMessageHandler {
             if let id = body["id"] as? String { openWorksheetCommand(id, source: doc) }
         case "worksheetHelp":
             guard active === doc else { return }
-            openHelp(root.appendingPathComponent("Help/basics/worksheet.htm"), title: "Workbook")
+            showWorksheetHelp(doc)
         case "worksheetSearchHelp":
             guard active === doc, window.attachedSheet == nil, NSApp.modalWindow == nil,
                   let query = body["query"] as? String, query.count <= 1000,

@@ -16,9 +16,9 @@ enum LearningRecordFile {
 
 /// Supplies the selected bundled lesson within the native tutor's context budget.
 enum LearningLibrary {
-    /// The curated record's usual allowance. Every bundled lesson fits whole, so the tutor sees each lesson's own practice
-    /// question and teaching prompts, as it does on Windows.
-    static let contextLimit = 9000
+    /// The curated record's usual allowance, as on Windows (LearningQuestions.cs). Every bundled lesson fits whole, so the tutor
+    /// sees each lesson's own practice question and teaching prompts.
+    static let contextLimit = 10000
     /// The allowance of StatsDirect 1.1.3 and earlier. A lesson is never given less.
     static let minimumContextLimit = 6500
     /// The tutor's whole reference context is cut at this length (ChatGPTTutor and LearningCore).

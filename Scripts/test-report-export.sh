@@ -26,7 +26,7 @@ rsync -a Content/ "$TEST_APP/Contents/Resources/Content/"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleName StatsDirect Report Export Test' "$TEST_APP/Contents/Info.plist"
 codesign --force --sign - "$TEST_APP"
 printf 'Test app: %s\n' "$TEST_APP"
-"$TEST_APP/Contents/MacOS/$EXECUTABLE" "$ROOT/.build/report-export-output" "${@:2}"
+"$TEST_APP/Contents/MacOS/$EXECUTABLE" "$ROOT/.build/report-export-output" -NSApplicationCrashOnExceptions YES "${@:2}"
 
 if [[ " $* " == *" --notebook-only "* || " $* " == *" --release-tail-only "* || $# -eq 1 || $# -eq 0 ]]; then
   NOTEBOOK_PYTHON="${NOTEBOOK_PYTHON:-python3}"

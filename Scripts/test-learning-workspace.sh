@@ -29,4 +29,4 @@ rsync -a Content/ "$TEST_APP/Contents/Resources/Content/"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleName StatsDirect Context Test' "$TEST_APP/Contents/Info.plist"
 codesign --force --sign - "$TEST_APP"
 if [[ "${STATSDIRECT_TEST_BUILD_ONLY:-0}" == "1" ]]; then echo "PASS: native test app compiled: $TEST_APP"; exit 0; fi
-"$TEST_APP/Contents/MacOS/$EXECUTABLE" "${@:2}"
+"$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES "${@:2}"

@@ -32,4 +32,4 @@ for key in StatsDirectInteractiveRConsole StatsDirectInteractiveConsolePrototype
 done
 codesign --force --sign - "$TEST_APP"
 printf 'Test app: %s\n' "$TEST_APP"
-"$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests "${@:2}"
+"$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES --run-tests "${@:2}"

@@ -69,8 +69,10 @@ private final class WorksheetMenuProbe: NSObject {
                     else if CommandLine.arguments.contains("--worksheet-repeat-only") { try await worksheetRepeat(viewer) }
                     else if CommandLine.arguments.contains("--worksheet-writeback-only") { try await worksheetWriteback(viewer); try await worksheetApplyFunction(viewer) }
                     else if CommandLine.arguments.contains("--worksheet-transform-only") { try await worksheetApplyFunction(viewer) }
+                    else if CommandLine.arguments.contains("--trend-scores-only") { try await chiSquareTrendScores(viewer) }
                     else {
                         try await run(viewer)
+                        try await chiSquareTrendScores(viewer)
                         try await worksheetContext(viewer)
                         try await worksheetEditSafety(viewer)
                         try await worksheetRangePicking(viewer)
@@ -979,6 +981,49 @@ private final class WorksheetMenuProbe: NSObject {
 }
 
 extension AnalysisWorkflowTests {
+    /// The R by C form's trend scores are typed as text. A word among them reached the engine's JSON as NaN, which ended the app
+    /// (StatsDirect for Mac 1.2.11 and earlier).
+    @MainActor static func chiSquareTrendScores(_ viewer: Viewer) async throws {
+        let form = viewer.showChiSquare(sourceID: "none")   // no worksheet, so no selection is copied into the table meanwhile
+        defer { viewer.remove(form) }
+        func press(_ title: String) async throws {
+            _ = try await js(form, "[...document.querySelectorAll('button')].find(b=>b.textContent==='\(title)').click();true")
+        }
+        func rowScores(_ text: String) async throws {
+            _ = try await js(form, """
+            (()=>{const box=[...document.querySelectorAll('label')].find(l=>l.textContent.startsWith('Row scores')).querySelector('input');
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(box,'\(text)');
+              box.dispatchEvent(new Event('input',{bubbles:true}));return true;})()
+            """)
+        }
+        func message(_ text: String) async throws -> Bool {
+            try await yes(form, "document.querySelector('footer .error')?.textContent.startsWith('\(text)')===true")
+        }
+        try await wait {
+            guard !viewer.running else { return false }
+            return try await yes(form, "!!window.statsDirectChiSquare")
+        }
+        try await press("Load help example")
+        _ = try await js(form, "[...document.querySelectorAll('label')].find(l=>l.textContent==='Specify trend scores').querySelector('input').click();true")
+        try await wait { try await yes(form, "[...document.querySelectorAll('label')].some(l=>l.textContent.startsWith('Row scores'))") }
+        try await rowScores("1, two, 3, 4")
+        try await press("Run analysis →")
+        try await wait { try await message("Row scores: enter one number per category") }
+        try check(form.analysisJobID == nil && !viewer.running, "a word among the trend scores is explained in the form and nothing is run")
+
+        // The same request from a page that does not check it.
+        _ = try await js(form, """
+        window.webkit.messageHandlers.statsDirectAnalysis.postMessage({action:'run',
+          input:{counts:[[1,2],[3,4]],specify_scores:true,rowScores:[1,NaN],columnScores:[1,2]}});true
+        """)
+        try await wait { try await message("StatsDirect could not read one of the values entered") }
+        try check(form.analysisJobID == nil && !viewer.running, "a value JSON cannot hold is refused before the engine and the app keeps running")
+
+        try await rowScores("1, 2, 4, 8")
+        try await press("Run analysis →")
+        try await wait { form.pendingResult != nil }
+        try check(form.analysisJobID == nil && !viewer.running, "the corrected scores run")
+    }
     @MainActor static func worksheetWriteback(_ viewer: Viewer) async throws {
         let grid = viewer.newDocument(kind: "grid", title: "Output fixture", url: viewer.root.appendingPathComponent("Grid/index.html"))
         defer { viewer.remove(grid) }

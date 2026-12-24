@@ -1290,7 +1290,7 @@ extension WorksheetAIHarness {
             if let savedDefaults { defaults.set(savedDefaults, forKey: "analysisDefaults") }
             else { defaults.removeObject(forKey: "analysisDefaults") }
             for doc in fixtures.reversed() where viewer.documents.contains(where: { $0 === doc }) { viewer.remove(doc) }
-            viewer.tabs.selectTabViewItem(previous.item)
+            returnTo(previous)
         }
         let question = "Show me a Bayesian alternative", override = "Show me a Bayesian alternative with a 90% credible interval."
         // The Example's rows as the engine displays them (Tests/mock-worksheet-ai-server.py INTERVALS and LIMITS); the 99.9%
@@ -1949,7 +1949,7 @@ extension WorksheetAIHarness {
         defer {
             if !pairedROnly {
                 for doc in fixtures.reversed() where viewer.documents.contains(where: { $0 === doc }) { viewer.remove(doc) }
-                viewer.tabs.selectTabViewItem(previous.item)
+                returnTo(previous)
             }
         }
         let decoy = viewer.makeReport()
@@ -2935,7 +2935,7 @@ extension WorksheetAIHarness {
         try check(!(await text(pane)).contains("General guidance · No worksheet cells read for this reply"),
                   "a reply that reads no worksheet cells stays in view and has no empty receipt")
 
-        viewer.tabs.selectTabViewItem(previous.item)
+        returnTo(previous)
         try await wait("AI Assist did not return to the worksheet before the agreement Help check") {
             pane.workbookID == previous.id
         }
@@ -4968,10 +4968,16 @@ extension WorksheetAIHarness {
         for change in ExampleChange.allCases {
             try await exampleSharingDuringReply(change, identitiesFile: identitiesFile)
         }
-        viewer.tabs.selectTabViewItem(previous.item)
+        returnTo(previous)
         try await wait("The document in front before the example checks did not come back") {
             viewer.active === previous && !pane.isBusy && (previous.kind != "grid" || pane.workbookID == previous.id)
         }
+    }
+
+    /// Brings an earlier document back to the front if it is still open. Opening the Example closes an untouched start-up
+    /// worksheet, and an NSTabView raises an exception when asked for a closed tab: AppKit hides it, and the app crashes later.
+    func returnTo(_ doc: Document) {
+        if viewer.documents.contains(where: { $0 === doc }) { viewer.tabs.selectTabViewItem(doc.item) }
     }
 
     func openSharedExample() async throws -> Document {

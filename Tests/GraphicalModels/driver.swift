@@ -35,7 +35,7 @@ struct GraphicalChecks {
         defer { try? files.removeItem(at: root) }
         let test = Process()
         test.executableURL = Bundle.main.executableURL
-        test.arguments = ["--run-tests", "--isolated"]
+        test.arguments = ["-NSApplicationCrashOnExceptions", "YES", "--run-tests", "--isolated"]
         var env = ProcessInfo.processInfo.environment
         for key in ["HOME", "CFFIXED_USER_HOME", "TMPDIR", "STATSDIRECT_R_FOLDER", "STATSDIRECT_R_WORKING_FOLDER"] {
             env[key] = root.path

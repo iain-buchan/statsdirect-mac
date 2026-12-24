@@ -675,15 +675,30 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
     @objc func helpLibrary() { helpPane.contents() }
     @objc func methodSelectionHelp() { helpPane.showTopic("1213") }
+    /// F1: help for what is in front, as the ShowHelp of each window on Windows.
     @objc func currentMethodHelp() {
         if calculatorPane.isFocused { calculatorHelp(); return }
         if let guide = activePropensity { guide.showHelp(); return }
-        if let doc = active, doc.kind == "report" { showReportHelp(doc); return }
-        if let doc = active, doc.kind == "r" { showScriptHelp(doc); return }
-        if let doc = active, let path = methodHelpPath(doc) {
-            openHelp(root.appendingPathComponent(path), title: doc.title)
-        } else if active?.kind == "analysis" { chiSquareHelp() }
-        else { helpLibrary() }
+        guard let doc = active else { helpLibrary(); return }
+        switch doc.kind {
+        case "grid": showWorksheetHelp(doc)
+        case "report": showReportHelp(doc)
+        case "r": showScriptHelp(doc)
+        case "learn": helpPane.showTopic("1403")
+        case Document.diagramKind: graphicalModels?.showGuide()
+        default:
+            if let path = methodHelpPath(doc) { openHelp(root.appendingPathComponent(path), title: doc.title) }
+            else if doc.kind == "analysis" { chiSquareHelp() }
+            else { helpLibrary() }
+        }
+    }
+    /// Help and F1 in a workbook: the worksheet's topic. While its columns are being picked, the topic of the analysis that waits for
+    /// them, as on Windows (SDApplication.ShowHelp: the operation that is running, else 1040 for a grid).
+    func showWorksheetHelp(_ doc: Document) {
+        let form = documents.first { $0.id == doc.worksheetRangePick?.formID }
+        if let guide = form.flatMap(propensityGuide) { guide.showHelp() }
+        else if let form, let path = methodHelpPath(form) { openHelp(root.appendingPathComponent(path), title: form.title) }
+        else { helpPane.showTopic("1040") }
     }
     /// Help and F1 in a script window, as Windows's frmScript.HelpTopic: the topic of the result whose script it holds; the
     /// R script window's own topic when the window is empty or its script belongs to no result.

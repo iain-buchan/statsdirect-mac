@@ -230,14 +230,22 @@ extension Viewer {
     }
     // Help topics are numbered as in the Windows help file; the bundled help's alias table maps them to pages.
     static var helpAliases: [String: String] = [:]
-    func helpPath(forTopic id: String) -> String? {
+    private var helpTopics: [String: String] {
         if Viewer.helpAliases.isEmpty, let text = try? String(contentsOf: root.appendingPathComponent("Help/Data/Alias.xml"), encoding: .utf8) {
             let pattern = try! NSRegularExpression(pattern: #"Link="([^"]+)"\s+ResolvedId="(\d+)""#)
             for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 if let link = Range(match.range(at: 1), in: text), let topic = Range(match.range(at: 2), in: text) { Viewer.helpAliases[String(text[topic])] = "Help/" + text[link] }
             }
         }
-        return Viewer.helpAliases[id]
+        return Viewer.helpAliases
+    }
+    func helpPath(forTopic id: String) -> String? { helpTopics[id] }
+    /// The number a report's section is saved with for its help, as on Windows (`helpContextId`), where it is no analysis, such as a
+    /// diagram; 0 is none. An analysis is saved with its page and its operation.
+    func savedHelpTopic(_ entry: ReportEntry) -> Int {
+        guard entry.operation.isEmpty, let path = entry.helpPath else { return 0 }
+        let numbers = helpTopics.filter { $0.value == path }.keys.compactMap { Int($0) }
+        return numbers.min() ?? 0
     }
     // A suggested operation runs on the parent analysis' inputs and results, as on Windows.
     func openFollowOn(from parent: Document, _ body: [String: Any]) {

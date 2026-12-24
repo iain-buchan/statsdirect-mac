@@ -146,6 +146,14 @@ extension PropensityChecks {
         try await pick("exposure")
         let asked = try await js(book.web, "return document.querySelector('.range-picker').innerText") as? String ?? ""
         try check(asked.contains("Select treatment or exposure (1 column)"), "the worksheet's own selection bar asks for the treatment column")
+        // F1 is then for the analysis that waits for the columns, as on Windows, and not for the worksheet they are picked on.
+        v.currentMethodHelp()
+        try await wait("the chapter, during a pick") {
+            v.helpPane.visible && v.helpPane.web.url?.path == "/regression_and_correlation/propensity_scores.htm"
+        }
+        try check(v.active === book && guide.picking, "F1 while columns are being picked opens the chapter of this analysis, and the pick goes on")
+        v.helpPane.hide()
+        try await wait("Help closed") { !v.helpPane.visible }
         try await bar("Cancel")
         try await back("Cancel returns to the guide")
         try check(try await holds(guide, emptyRoles), "Cancel in the selection bar chooses nothing and returns to the guide")

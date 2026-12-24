@@ -84,6 +84,7 @@ extension Viewer {
                 }
                 // The cells stay JSON text to the engine, which parses them there (see RScriptNotebook.cs).
                 var result: [String: Any] = ["id": entry.id, "title": entry.title, "operation": entry.operation, "html": body, "cells": cells]
+                result["helpContextId"] = savedHelpTopic(entry)
                 if let record = entry.record {
                     guard let object = try? JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any] else {
                         throw ReportNotebook.Failure(message: "The record for \(entry.title) is unreadable. Rerun the analysis, then export again.")

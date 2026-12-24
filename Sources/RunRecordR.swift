@@ -278,6 +278,8 @@ enum RunRecordR {
         var title: String
         var operation: String
         var helpPath: String?
+        /// The number of its help topic, which Windows saves in place of a page (`helpContextId`; 0 is none).
+        var helpTopic: Int?
         var html: String
         var record: String?
     }
@@ -303,7 +305,7 @@ enum RunRecordR {
             if let given = item["record"], !(given is NSNull) {
                 if i < raw.count, let text = raw[i], let valid = validated(text) { record = valid } else { unreadable += 1 }
             }
-            entries.append(SavedEntry(id: id, title: title, operation: operation, helpPath: helpPath, html: item["html"] as? String ?? "", record: record))
+            entries.append(SavedEntry(id: id, title: title, operation: operation, helpPath: helpPath, helpTopic: integer(item["helpContextId"]), html: item["html"] as? String ?? "", record: record))
         }
         return (entries, unreadable)
     }

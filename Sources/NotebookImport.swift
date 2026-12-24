@@ -66,10 +66,11 @@ extension Viewer {
                 record = raw
             } else { record = nil }
             let operation = entry["operation"] as? String ?? ""
+            let help = savedHelpPath(entry["helpPath"] as? String ?? methodHelp(ofOperation: operation))
             recovered.append(ReportEntry(id: UUID().uuidString, title: entry["title"] as? String ?? title,
                                          operation: operation, body: (index == 0 ? notes : "") + body,
                                          record: record,
-                                         helpPath: savedHelpPath(entry["helpPath"] as? String ?? methodHelp(ofOperation: operation))))
+                                         helpPath: help ?? savedHelpPath(ofTopic: RunRecordR.integer(entry["helpContextId"]), operation: operation)))
         }
         if recovered.isEmpty, !notes.isEmpty {
             recovered = [ReportEntry(id: UUID().uuidString, title: title, operation: "", body: notes, record: nil)]

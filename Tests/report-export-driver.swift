@@ -1229,6 +1229,17 @@ extension ReportExportTests {
         try check(r.text.hasPrefix("# Paired Student t test, from StatsDirect, ") && r.text.contains("# Data: \"test.xlsx\", sheet \"Agreement\", the values the analysis used.") && r.text.contains("before <- c(190, 220, 260, 210") && r.status=="R script of the analysis opened","Continue in R on the Windows record: \(headLines(r.text)) · \(r.status)")
         print("PASS: a report saved by Windows reopens with its valid record (Continue in R works from its kept values) and drops the invalid one with an import note");fflush(stdout)
         v.remove(windows)
+        // A diagram there is no analysis, so the number of its topic is all that says where its help is.
+        let noteText="\"title\":\"Note\",\"operation\":\"\",\"helpContextId\":0"
+        let diagramText="\"title\":\"Graphical model\",\"operation\":\"\",\"helpContextId\":1407"
+        let diagramFile=output.appendingPathComponent("windows-diagram.html")
+        try String(contentsOf:fixture,encoding:.utf8).replacingOccurrences(of:noteText,with:diagramText).write(to:diagramFile,atomically:true,encoding:.utf8)
+        let diagrams=try await v.importReport(diagramFile); try await settled(diagrams)
+        let helpPages=(diagrams.reportEntries ?? []).map { $0.helpPath ?? "" }
+        let offeredPages=try await diagrams.web.evaluateJavaScript("[...document.querySelectorAll('.report-entry')].map(e=>e.dataset.help||'')") as? [String]
+        try check(helpPages==["","","Help/graphics/graphical_models.htm"] && offeredPages==helpPages,"the help pages of a Windows report with a diagram: \(helpPages)")
+        print("PASS: a diagram in a report saved by Windows reopens with its Help page");fflush(stdout)
+        v.remove(diagrams)
         // 8. A record read from a file is refused when its run time or its source's modification time is not a timestamp. A control
         //    character in a string or key is no bar: the engine's writer makes each one a space in the script's comment lines and
         //    escapes it in its string literals, so such a record validates as written, and a live one is written as a script whose

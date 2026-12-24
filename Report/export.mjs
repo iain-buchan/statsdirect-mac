@@ -24,7 +24,9 @@ const safeLink = value => /^(https?:|mailto:|#)/i.test(value);
 function clean(root, helpRoot, includeMethodLinks = true) {
   // A result's help lives on its block for the host's context menu; a saved or
   // exported report carries it as a link, so the method stays one click away.
-  for(const entry of includeMethodLinks ? root.querySelectorAll('.report-entry[data-help]') : []) {
+  // A diagram from Graphical models is a picture with notes, with no method to link to.
+  const methods='.report-entry[data-help]:not([data-help="Help/graphics/graphical_models.htm"])';
+  for(const entry of includeMethodLinks ? root.querySelectorAll(methods) : []) {
     if(entry.querySelector('.report-links a[href]'))continue;
     const links=document.createElement('p');links.className='report-links';
     const link=document.createElement('a');link.setAttribute('href',entry.getAttribute('data-help'));link.textContent='Method and worked example →';

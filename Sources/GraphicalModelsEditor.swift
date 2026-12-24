@@ -206,6 +206,14 @@ extension Document {
         if let doc, viewer.documents.contains(where: { $0 === doc }) { viewer.remove(doc) }
     }
     @objc func showHelp() { viewer?.helpPane.showTopic(Self.helpTopic) }
+    /// F1 in the tab. The app takes the key before the page sees it, so it is handed on, and the page's own rule answers: its short
+    /// guide, as How to opens, or nothing while one of its dialogs is open. Where the page cannot answer, and when the keyboard is in
+    /// the Help pane or another window, its Help page opens instead.
+    func showGuide() {
+        guard ready, inFront, let viewer, viewer.window.attachedSheet == nil, !viewer.helpPane.isFocused else { showHelp(); return }
+        viewer.window.makeFirstResponder(web)
+        web.evaluateJavaScript("window.dispatchEvent(new KeyboardEvent('keydown', {key: 'F1', cancelable: true}))")
+    }
 
     func command(_ name: String) {
         guard ready, let viewer else { return }
@@ -295,7 +303,9 @@ extension Document {
         do { converted = try await ReportImporter.convert(html: html, resources: viewer.root) }
         catch { throw GraphicalReport.Refused(GraphicalReport.failed) }
         guard let body = converted["html"] as? String, !body.isEmpty else { throw GraphicalReport.Refused(GraphicalReport.failed) }
-        let entry = ReportEntry(id: UUID().uuidString, title: GraphicalReport.title, operation: "", body: body, record: nil)
+        // It is no analysis, so its Help page goes with it (GraphicalReport.HelpContext on Windows).
+        let entry = ReportEntry(id: UUID().uuidString, title: GraphicalReport.title, operation: "", body: body, record: nil,
+                                helpPath: viewer.helpPath(forTopic: Self.helpTopic))
         return try viewer.addResult(entry).title
     }
 

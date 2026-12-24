@@ -69,6 +69,7 @@ extension ReportExportTests {
         try require(entries.count == 4 && entries.compactMap { $0["id"] as? String } == (report.reportEntries ?? []).map(\.id), "notebook retains complete report order")
         let helpNumbers = entries.map { $0["helpContextId"] as? Int ?? -1 }
         try require(helpNumbers == [0, 1239, 0, 0], "a notebook has the number by which Windows opens the help of an analysis: \(helpNumbers)")
+        try require(!String(decoding: data, as: UTF8.self).contains("Method and worked example"), "a notebook has no line of help under an analysis, as on Windows")
         try require((meta["reportHtml"] as? String)?.contains("Edited clinical interpretation") == true && (entries[0]["html"] as? String)?.contains("12.50") == true, "edited narrative and formatted tables preserved")
         try require((entries[1]["record"] as? NSDictionary) == (try object(Data(raw.utf8)) as NSDictionary), "complete original record preserved")
         try require((entries[1]["datasets"] as? [Any])?.isEmpty == false, "complete analysis datasets are retained separately")

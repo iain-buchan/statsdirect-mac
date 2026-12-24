@@ -36,7 +36,7 @@ extension Viewer {
         guard let raw = response["notebookImport"] as? String,
               let plan = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
               plan["title"] is String,
-              let entries = plan["entries"] as? [[String: Any]],
+              var entries = plan["entries"] as? [[String: Any]],
               let script = plan["script"] as? String,
               let tables = plan["tables"] as? [[String: Any]],
               let provenance = plan["provenance"] as? String,
@@ -44,6 +44,10 @@ extension Viewer {
             throw ReportNotebook.Failure(message: "The notebook importer returned an incomplete recovery plan.")
         }
         let title = fallback
+        for index in entries.indices {
+            entries[index]["helpPath"] = savedHelpPath(page: entries[index]["helpPath"] as? String, operation: entries[index]["operation"] as? String ?? "",
+                                                       topic: RunRecordR.integer(entries[index]["helpContextId"]))
+        }
         let converted = try await ReportImporter.convertNotebook(entries: entries, resources: root)
         guard let rendered = converted["entries"] as? [[String: Any]], rendered.count == entries.count else {
             throw ReportNotebook.Failure(message: "The notebook's report sections could not be recovered.")
@@ -69,8 +73,7 @@ extension Viewer {
             recovered.append(ReportEntry(id: UUID().uuidString, title: entry["title"] as? String ?? title,
                                          operation: operation, body: (index == 0 ? notes : "") + body,
                                          record: record,
-                                         helpPath: savedHelpPath(page: entry["helpPath"] as? String, operation: operation,
-                                                                 topic: RunRecordR.integer(entry["helpContextId"]))))
+                                         helpPath: entry["helpPath"] as? String))
         }
         if recovered.isEmpty, !notes.isEmpty {
             recovered = [ReportEntry(id: UUID().uuidString, title: title, operation: "", body: notes, record: nil)]

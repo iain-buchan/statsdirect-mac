@@ -42,9 +42,45 @@ function purify(html, attachments=false) {
   return DOMPurify.sanitize(html,{STATSDIRECT_ATTACHMENTS:attachments,ADD_URI_SAFE_ATTR:attachments?['src']:[],WHOLE_DOCUMENT:true,ADD_TAGS:['use'],FORBID_TAGS:['script','iframe','object','embed','form','input','button','textarea','select','link','base','meta','foreignObject','animate','animateColor','animateMotion','animateTransform','set','video','audio','source','track'],FORBID_ATTR:['contenteditable','tabindex','autofocus','poster','background','cite','download'],ALLOW_DATA_ATTR:false,RETURN_DOM:true});
 }
 
+// Export adds a portable method link. It is host chrome when reopened,
+// not editable result text. Remove it before import flattens classes;
+// otherwise a later export cannot recognize it and appends another.
+function generatedHelpParagraph(node,helpPath,helpRoot){
+  if(!helpPath?.startsWith('Help/')||node.localName!=='p'||node.closest('svg')||node.children.length!==1)return false;
+  const link=node.firstElementChild;
+  if(link.localName!=='a'||link.children.length||node.textContent.replace(/\s+/g,' ').trim()!=='Method and worked example →')return false;
+  if([...node.childNodes].some(n=>n!==link&&(n.nodeType!==Node.TEXT_NODE||n.textContent.trim())))return false;
+  const path=helpPath.slice(5),raw=link.getAttribute('href')||'';
+  try{
+    const url=new URL(raw.startsWith('Help/')?raw.slice(5):raw,helpRoot);
+    const bundled=new URL(path,helpRoot);
+    if(url.href===bundled.href)return true;
+    const publicURL=new URL(path,'https://www.statsdirect.com/help/');
+    return ['http:','https:'].includes(url.protocol)&&['statsdirect.com','www.statsdirect.com'].includes(url.hostname)&&
+      !url.port&&!url.username&&!url.password&&url.pathname===publicURL.pathname&&url.search===publicURL.search&&url.hash===publicURL.hash;
+  }catch{return false;}
+}
+function atResultTail(node,root){
+  for(let current=node;current!==root;current=current.parentElement){
+    if(!current||!current.parentElement)return false;
+    for(let next=current.nextSibling;next;next=next.nextSibling)
+      if(next.nodeType!==Node.TEXT_NODE||next.textContent.trim())return false;
+    const parent=current.parentElement;
+    if(parent!==root&&!['DIV','SECTION','ARTICLE'].includes(parent.tagName))return false;
+  }
+  return true;
+}
+export function removeGeneratedHelp(root,helpPath,helpRoot){
+  for(const p of root.querySelectorAll('p.report-links'))if(generatedHelpParagraph(p,helpPath,helpRoot))p.remove();
+  // Older imports stripped the footer's class. Repair only matching
+  // standalone links at the result's tail, including nested wrappers.
+  for(const p of [...root.querySelectorAll('p')].reverse())
+    if(!p.classList.length&&generatedHelpParagraph(p,helpPath,helpRoot)&&atResultTail(p,root))p.remove();
+}
+
 // Render current notebook cells, then use the same import boundary as HTML
 // reports. Attachments are local to a cell; no workbook or image URL is opened.
-export async function notebook({entries}) {
+export async function notebook({entries,helpRoot}) {
   if(!Array.isArray(entries)||entries.length>1000)throw Error('Invalid notebook report sections.');
   const output=[],warnings=[];let characters=0;
   const content=value=>typeof value==='string'?value:Array.isArray(value)&&value.every(v=>typeof v==='string')?value.join(''):(()=>{throw Error('Invalid notebook text.');})();
@@ -88,7 +124,13 @@ export async function notebook({entries}) {
       }
       fragments.push(safe.querySelector('body').innerHTML);
     }
-    const html=fragments.join('\n');characters+=html.length;
+    let html=fragments.join('\n');
+    // Notebooks written by Mac versions before 1.2.12 have the link under each analysis, once more for each time they were
+    // opened and exported again.
+    if(entry.helpPath&&html.includes('Method and worked example')){
+      const page=new DOMParser().parseFromString(html,'text/html').body;removeGeneratedHelp(page,entry.helpPath,helpRoot);html=page.innerHTML;
+    }
+    characters+=html.length;
     if(characters>30_000_000)throw Error('The notebook report exceeds the 30 MB report limit.');
     const converted=JSON.parse(await convert({html}));warnings.push(...converted.warnings);
     output.push({...entry,html:converted.html,cells:undefined});

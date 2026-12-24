@@ -64,11 +64,17 @@ print(data.frame(stratum = c(1:k, "All"), RR = six(c(rr, crude_ratio)),
                  label = c(strata, "All (crude)")), row.names = FALSE)
 
 # The crude rates with exact intervals: poisson.test on one count gives the same limits as the
-# chi-square (gamma) quantiles of the report's formula, and binom.test those of a proportion
+# chi-square (gamma) quantiles of the report's formula; those of a proportion are the exact
+# limits of binom.test, from the beta distribution, since a sum of person-time need not be a
+# whole number
 crude_ci <- function(events, time) {
-  r <- if (model == "poisson") poisson.test(events, time, conf.level = confidence) else
-    binom.test(events, time, conf.level = confidence)
-  per * c(r$estimate, r$conf.int)
+  if (model == "poisson") {
+    r <- poisson.test(events, time, conf.level = confidence)
+    return(per * c(r$estimate, r$conf.int))
+  }
+  tail <- (1 - confidence) / 2
+  per * c(events / time, if (events == 0) 0 else qbeta(tail, events, time - events + 1),
+          if (events >= time) 1 else qbeta(tail, events + 1, time - events, lower.tail = FALSE))
 }
 e <- crude_ci(sum(a), sum(pt1))
 cat("Crude rate exposed =", six(e[1]), "\n")

@@ -10,7 +10,8 @@
 # -log(-log(survival)) against log(time), in which the two groups run side by
 # side if their hazards are proportional. Tics mark censored times and markers
 # every observed time when the follow-on asked for them.
-predictor_frame <- as.data.frame(predictors, optional = TRUE)
+# (a code above 1 has that number of records, as in the fit)
+predictor_frame <- as.data.frame(predictors, optional = TRUE)[sd_record, , drop = FALSE]
 # A predictor is binary, as the report judges it, by its values in the records
 # that the fit used: those with a time, an event code, every predictor and the
 # stratum (a record left out can hold a third value)

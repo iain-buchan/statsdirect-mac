@@ -6,4 +6,4 @@
 if (!exists("increase_title")) increase_title <- "increase"
 if (!exists("weight_title")) weight_title <- "weight"
 plot(weight, increase, xlab = weight_title, ylab = increase_title, main = "Linear regression")
-abline(fit)
+if (all(is.finite(coef(fit)))) abline(fit)   # no line when every x is the same

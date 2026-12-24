@@ -140,6 +140,10 @@ for op, entry in manifest.items():
             parameters |= {'kappaGrades', 'kappaTextGrades'}
     if entry['file'] == 'poisson-regression.R':
         parameters.add('cov')   # the sub-population chosen by PoissonRegressionIRR
+    if entry['file'] in ('crosstabs.R', 'r-by-c.R'):
+        parameters.add('scores')   # the scores that the user gave, recorded by the report's own step
+    if entry['file'] == 'crosstabs.R':
+        parameters.update(('proceed', 'symmetrical'))   # the answers about each table: go on with a large one, make it symmetrical
     settings = re.search(r'^# settings:\s*(.*)$', text, re.M)
     if settings:
         for item in [x.strip() for x in settings.group(1).split(',') if '=' in x]:

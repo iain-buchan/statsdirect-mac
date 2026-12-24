@@ -112,10 +112,15 @@ import PDFKit
             guard let data=image.tiffRepresentation,let picture=NSBitmapImageRep(data:data) else { unseen.append("\(series): no picture");continue }
             let scale=Double(picture.pixelsWide)/Double(page.web.bounds.width)
             let middle=picture.colorAt(x:Int(field[0]*scale),y:Int(field[1]*scale))?.usingColorSpace(.sRGB)
-            let seen=[middle?.redComponent ?? -1,middle?.greenComponent ?? -1,middle?.blueComponent ?? -1].map { Int(($0*255).rounded()) }
-            let value=Int(field[2]),chosen=[value>>16&255,value>>8&255,value&255]
+            // One step to a line: Swift 6.1 gave up on the shorter form.
+            func part(_ colour:CGFloat?) -> Int { guard let colour else { return -1 };return Int((Double(colour)*255.0).rounded()) }
+            let seen:[Int]=[part(middle?.redComponent),part(middle?.greenComponent),part(middle?.blueComponent)]
+            let value:Int=Int(field[2])
+            let red:Int=(value>>16)&255,green:Int=(value>>8)&255,blue:Int=value&255
+            let chosen:[Int]=[red,green,blue]
+            let off:Int=max(abs(seen[0]-chosen[0]),max(abs(seen[1]-chosen[1]),abs(seen[2]-chosen[2])))
             // The picture is in the screen's own colours, a little off the page's.
-            if field[3]<30 || field[4]<14 || zip(seen,chosen).contains(where:{ abs($0-$1)>45 }) { unseen.append("\(series): \(chosen) seen as \(seen), room \(field[3]) by \(field[4])") }
+            if field[3]<30 || field[4]<14 || off>45 { unseen.append("\(series): \(chosen) seen as \(seen), room \(field[3]) by \(field[4])") }
         }
         try check(unseen.isEmpty,"each colour is seen in its box \(unseen)")
         try check(try await yes(page,"[...document.querySelectorAll('input,textarea')].every(field=>!field.spellcheck)"),"what is typed in a form is not changed")

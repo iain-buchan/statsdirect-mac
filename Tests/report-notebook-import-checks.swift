@@ -38,8 +38,11 @@ extension ReportExportTests {
         var edited = false, changedCode = false
         for i in cells.indices {
             if cells[i]["cell_type"] as? String == "code", !helped, i > 0 {
-                let above = cells[i - 1]["source"] as? String ?? (cells[i - 1]["source"] as? [String] ?? []).joined()
-                cells[i - 1]["source"] = above + "\n\n<div>\n" + own + "<p style='font-size:13px'>" + help + "</p><p class='report-links'>" + help + "</p>\n</div>"
+                let source: Any? = cells[i - 1]["source"]
+                let parts: [String] = source as? [String] ?? []
+                let above: String = source as? String ?? parts.joined()
+                let block: String = "\(above)\n\n<div>\n\(own)<p style='font-size:13px'>\(help)</p><p class='report-links'>\(help)</p>\n</div>"
+                cells[i - 1]["source"] = block
                 helped = true
             }
             let source = cells[i]["source"] as? String ?? (cells[i]["source"] as? [String] ?? []).joined()

@@ -7,6 +7,18 @@ extension ReportExportTests {
     static let keyCodes: [String: UInt16] = ["a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
         "o": 31, "u": 32, "i": 34, "\r": 36, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46, " ": 49, "\u{7f}": 51]
 
+    // A press on a point of the page. It is given to the page itself, as in the picture checks: a window that is not active takes the first press for itself.
+    @MainActor static func pressPage(_ v: Viewer, _ web: WKWebView, at place: [Double]) {
+        let x = CGFloat(place[0]), down = CGFloat(place[1])
+        let y: CGFloat = web.isFlipped ? down : web.bounds.height - down
+        let spot: NSPoint = web.convert(NSPoint(x: x, y: y), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let force: Float = type == .leftMouseDown ? 1 : 0
+            let event = NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: force)!
+            if type == .leftMouseDown { web.mouseDown(with: event) } else { web.mouseUp(with: event) }
+        }
+    }
+
     @MainActor static func deletions(_ v: Viewer, output: URL) async throws {
         let report = v.makeReport()
         let first = ReportEntry(id: "delete-first", title: "First result", operation: "TPaired", body: """
@@ -241,7 +253,8 @@ extension ReportExportTests {
         let table = "<table><tbody><tr><td>Mean</td><td>12.5</td></tr></tbody></table>"
         let chart = "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60' viewBox='0 0 120 60'><rect width='120' height='60' fill='#ddd'/></svg>"
         for (label, keys) in [("Return", "\r"), ("Delete", "\u{7f}")] {
-            for (ending, markup, after) in [("a table", "<h3>Kept result</h3>" + table, true), ("a chart", "<h3>Kept result</h3>" + chart, true), ("a chart alone", chart, true), ("a chart alone", chart, false), ("a table alone", table, false)] {
+            let endings: [(String, String, Bool)] = [("a table", "<h3>Kept result</h3>\(table)", true), ("a chart", "<h3>Kept result</h3>\(chart)", true), ("a chart alone", chart, true), ("a chart alone", chart, false), ("a table alone", table, false)]
+            for (ending, markup, after) in endings {
                 let kept = ReportEntry(id: "typing-kept", title: "Kept result", operation: "", body: markup, record: nil)
                 let beside = try await report(1)
                 beside.reportEntries = after ? [kept, results[0]] : [results[0], kept]
@@ -263,17 +276,13 @@ extension ReportExportTests {
             }
         }
         // A click below a report that ends with a chart: the nearest text is above the chart, or there is none.
-        for markup in ["<h3>Kept result</h3>" + chart, chart] {
+        for markup in ["<h3>Kept result</h3>\(chart)", chart] {
             let ended = try await report(1)
             ended.reportEntries = [ReportEntry(id: "typing-kept", title: "Kept result", operation: "", body: markup, record: nil)]
             v.renderReport(ended); try await settled(ended)
             let below = try await page(ended, "(()=>{const r=document.querySelector('#report-results>.report-entry').getBoundingClientRect();return [r.x+40,r.bottom+20]})()") as! [Double]
             v.window.makeKeyAndOrderFront(nil); v.window.makeFirstResponder(ended.web)
-            let place = ended.web.convert(NSPoint(x: below[0], y: ended.web.isFlipped ? below[1] : ended.web.bounds.height - below[1]), to: nil)
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-                if type == .leftMouseDown { ended.web.mouseDown(with: event) } else { ended.web.mouseUp(with: event) }
-            }
+            pressPage(v, ended.web, at: below)
             let line = "document.querySelector('#report-results>.report-entry').lastElementChild.localName+' '+(getSelection().anchorNode?.parentElement===document.querySelector('#report-results>.report-entry'))"
             var deadline = Date().addingTimeInterval(8), seen = ""
             repeat { try await Task.sleep(nanoseconds: 60_000_000); seen = try await page(ended, line) as? String ?? "" } while seen != "p true" && Date() < deadline
@@ -299,7 +308,8 @@ extension ReportExportTests {
         try await expect(undone, "typing-one: \(words)First result | First finding", ids: ["typing-one"], "typing after a deleted result was brought back")
         v.remove(undone)
         // A new report: typed, emptied and typed again; a new line or a space first; and a press on its words "Type here…".
-        for (keys, expected, label) in [("ab c\u{7f}\u{7f}\u{7f}\u{7f}", "text: " + words, "typing, deleting it all and typing again"), ("\r\r", "text:  |  | " + words, "two new lines first"), (" ", "text: " + words, "a space first")] {
+        let starts: [(String, String, String)] = [("ab c\u{7f}\u{7f}\u{7f}\u{7f}", "text: \(words)", "typing, deleting it all and typing again"), ("\r\r", "text:  |  | \(words)", "two new lines first"), (" ", "text: \(words)", "a space first")]
+        for (keys, expected, label) in starts {
             let fresh = try await report(0)
             press(fresh, keys + words)
             try await expect(fresh, expected, ids: ["text"], "a new report: " + label)
@@ -309,12 +319,7 @@ extension ReportExportTests {
         _ = try await page(invited, "getSelection().removeAllRanges();document.activeElement.blur()")
         let place = try await page(invited, "(()=>{const r=document.querySelector('#report-empty p').getBoundingClientRect();return [r.x+40,r.y+r.height/2]})()") as! [Double]
         v.window.makeKeyAndOrderFront(nil)
-        let spot = invited.web.convert(NSPoint(x: place[0], y: invited.web.isFlipped ? place[1] : invited.web.bounds.height - place[1]), to: nil)
-        // Given to the page itself, as in the picture checks: a window that is not active takes the first press for itself.
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
-            if type == .leftMouseDown { invited.web.mouseDown(with: event) } else { invited.web.mouseUp(with: event) }
-        }
+        pressPage(v, invited.web, at: place)
         try await settled(invited); press(invited, words)
         try await expect(invited, "text: " + words, ids: ["text"], "a press on the words of a new report puts the caret where they say")
         v.remove(invited)
@@ -351,25 +356,22 @@ extension ReportExportTests {
         }
         func click(_ doc: Document, _ place: String) async throws {
             let at = try await page(doc, place) as! [Double]
-            let spot = doc.web.convert(NSPoint(x: at[0], y: doc.web.isFlipped ? at[1] : doc.web.bounds.height - at[1]), to: nil)
             v.window.makeKeyAndOrderFront(nil); v.window.makeFirstResponder(doc.web)
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
-                if type == .leftMouseDown { doc.web.mouseDown(with: event) } else { doc.web.mouseUp(with: event) }
-            }
+            pressPage(v, doc.web, at: at)
             try await settled(doc); try await Task.sleep(nanoseconds: 120_000_000)
         }
+        let text = "\(title)<p>Finding</p>", withChart = "\(title)\(chart)", above = "(()=>{const r=document.querySelector('#report-results h3').getBoundingClientRect();return [r.x+1,document.getElementById('report-results').getBoundingClientRect().top-4]})()"
         let cases: [(String, [String], String, String)] = [
-            ("low on the page, below text", [title + "<p>Finding</p>"], low, "h3:Kept result p:Finding" + words),
-            ("low on the page, below a chart", [title + chart], low, "h3:Kept result chart p:" + words),
-            ("low on the page, below a chart alone", [chart], low, "chart p:" + words),
-            ("low on the page, below a table", [title + table], low, "h3:Kept result table p:" + words),
-            ("above the first result, at its left edge", [title + "<p>Finding</p>"], "(()=>{const r=document.querySelector('#report-results h3').getBoundingClientRect();return [r.x+1,document.getElementById('report-results').getBoundingClientRect().top-4]})()", "h3:" + words + "Kept result p:Finding"),
-            ("on a chart alone", [chart], onChart, "chart p:" + words),
-            ("on a chart between paragraphs", [title + chart + "<p>After it</p>"], onChart, "h3:Kept result chart p:" + words + " p:After it"),
-            ("in the margin beside a result whose neighbour above ends with a chart", [title + chart, title + "<p>Finding</p>"], beside, "h3:Kept result chart / h3:Kept result p:" + words + "Finding"),
-            ("between two charts, under the first", [chart, chart], entry(0, "r.bottom+10"), "chart p:" + words + " / chart"),
-            ("between two charts, over the second", [chart, chart], entry(1, "r.top+12"), "chart / p:" + words + " chart")]
+            ("low on the page, below text", [text], low, "h3:Kept result p:Finding\(words)"),
+            ("low on the page, below a chart", [withChart], low, "h3:Kept result chart p:\(words)"),
+            ("low on the page, below a chart alone", [chart], low, "chart p:\(words)"),
+            ("low on the page, below a table", ["\(title)\(table)"], low, "h3:Kept result table p:\(words)"),
+            ("above the first result, at its left edge", [text], above, "h3:\(words)Kept result p:Finding"),
+            ("on a chart alone", [chart], onChart, "chart p:\(words)"),
+            ("on a chart between paragraphs", ["\(withChart)<p>After it</p>"], onChart, "h3:Kept result chart p:\(words) p:After it"),
+            ("in the margin beside a result whose neighbour above ends with a chart", [withChart, text], beside, "h3:Kept result chart / h3:Kept result p:\(words)Finding"),
+            ("between two charts, under the first", [chart, chart], entry(0, "r.bottom+10"), "chart p:\(words) / chart"),
+            ("between two charts, over the second", [chart, chart], entry(1, "r.top+12"), "chart / p:\(words) chart")]
         for (label, bodies, place, expected) in cases {
             let doc = v.makeReport(); doc.reportEditing = true
             doc.reportEntries = bodies.enumerated().map { ReportEntry(id: "place-\($0.offset)", title: "Kept result", operation: "", body: $0.element, record: nil) }
@@ -396,7 +398,7 @@ extension ReportExportTests {
         }
         // The line that a click opened and left empty is not saved with a change elsewhere in the result.
         let left = v.makeReport(); left.reportEditing = true
-        left.reportEntries = [ReportEntry(id: "place-0", title: "Kept result", operation: "", body: title + chart, record: nil)]
+        left.reportEntries = [ReportEntry(id: "place-0", title: "Kept result", operation: "", body: withChart, record: nil)]
         v.renderReport(left); try await settled(left); try await click(left, low)
         let opened = try await shape(left)
         precondition(opened == "h3:Kept result chart p:", "a line is open below the chart: \(opened)")

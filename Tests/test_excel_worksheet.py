@@ -165,5 +165,64 @@ class WorksheetTests(unittest.TestCase):
         self.save(opened, [tab()], {'Study': [number(1, 1, 15)]}, fail='protected')
 
 
+    def test_edit_tabs(self):
+        from openpyxl.workbook.defined_name import DefinedName
+        self.rich()
+        other = self.book.create_sheet('Other')
+        self.book.active = 1
+        other['A3'] = '=Study!$A$1+B1'
+        self.book.defined_names.add(DefinedName('Training', attr_text='Study!$B$2:$B$3'))
+        other.print_area = 'A1:B3'
+        self.book.create_sheet('Discard')['A1'] = 55
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        edits = [dict(sourceName='Study', name="O'Neil"), dict(sourceName=None, name='Fresh'), tab('Other')]
+        self.assertTrue(self.request('validateInserts', id=opened['id'], worksheetEdits=edits).get('ok'))
+        self.save(opened, edits, {'Fresh': [number(1, 1, 42)], "O'Neil": [number(0, 2, 7)]})
+        result = openpyxl.load_workbook(self.out)
+        self.assertEqual(result.sheetnames, ["O'Neil", 'Fresh', 'Other'])
+        self.assertEqual(result.active.title, 'Other')
+        self.assertEqual(result['Fresh']['B2'].value, 42)
+        self.assertEqual(result["O'Neil"]['A3'].value, 7)
+        self.assertEqual(result["O'Neil"]['D5'].comment.text, 'Keep me')
+        self.assertEqual(result["O'Neil"].tables['Visits'].ref, 'A1:B3')
+        self.assertEqual(result['Other']['A3'].value, "='O''Neil'!$A$1+B1")
+        self.assertEqual(result.defined_names['Training'].attr_text, "'O''Neil'!$B$2:$B$3")
+        self.assertIn('$A$1:$B$3', result['Other'].print_area)
+
+    def test_unsafe_tabs(self):
+        self.book.create_sheet('Other')['A1'] = '=Study!A1'
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        for edits, failure in (([tab('Other')], 'refers to'),
+                               ([tab(), dict(name='study', sourceName='Other')], 'name'),
+                               ([tab(), dict(name='bad/name', sourceName='Other')], 'name'),
+                               ([tab(), dict(name='Other', sourceName='Missing')], 'source'),
+                               ([tab(), dict(name='Other', sourceName='Study')], 'source')):
+            with self.subTest(edits=edits):
+                self.assertIn(failure, self.request('validateInserts', id=opened['id'], worksheetEdits=edits).get('error',''))
+                self.save(opened, edits, fail=failure)
+
+    def test_lock_toggle(self):
+        self.book.save(self.source)
+        locked = self.save(self.open(self.source), [tab(locked=True)])
+        self.assertTrue(locked['sheets'][0]['locked'])
+        self.assertTrue(openpyxl.load_workbook(self.out).active.protection.sheet)
+        self.save(locked, [tab()], {'Study': [number(0, 1, 87)]}, fail='protected')
+        unlocked = self.save(locked, [tab(locked=False)], {'Study': [number(0, 1, 87)]})
+        self.assertFalse(unlocked['sheets'][0].get('locked'))
+        self.assertEqual(openpyxl.load_workbook(self.out).active['A2'].value, 87)
+
+    def test_structure_protection(self):
+        self.book.security.lockStructure = True
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        self.assertTrue(opened.get('structureProtected'))
+        self.save(opened, [dict(name='New', sourceName=None), tab()], fail='protected')
+        self.save(opened, [dict(name='Changed', sourceName='Study')], fail='protected')
+        self.save(opened, [tab(hiddenSpans=[span(1, 1)])])
+        self.assertTrue(openpyxl.load_workbook(self.out).security.lockStructure)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

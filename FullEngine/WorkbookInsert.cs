@@ -17,14 +17,29 @@ public static partial class WorkbookIO {
         if (string.IsNullOrEmpty(request.Id) || dataCopies.ContainsKey(request.Id)) return new { ok = true };
         if (!originals.TryGetValue(request.Id, out var original)) throw new Exception("The source workbook is no longer open.");
         var path = Path.Combine(Path.GetTempPath(), "StatsDirect-insert-" + Guid.NewGuid().ToString("N") + ".xlsx");
-        try { InsertWorkbookColumns(original.path, path, request.Inserts ?? new()); return new { ok = true }; }
+        var edits = request.WorksheetEdits;
+        bool tabs = TabsChanged(original.names, edits);
+        var inserts = request.Inserts ?? new();
+        if (edits != null) CheckWorksheetLocks(original.locks, edits.Select(e => new SheetData { Name = e.Name }).ToList(), edits, inserts);
+        if (!tabs && inserts.Count == 0) return new { ok = true };
+        try { InsertWorkbookColumns(original.path, path, inserts, tabs: tabs ? edits : null); return new { ok = true }; }
         finally { if (File.Exists(path)) File.Delete(path); }
     }
 
     sealed class ColumnReferences : CopyVisitor {
         readonly Dictionary<string, List<Insert>> shifts;
         readonly List<string> sheetOrder;
-        public ColumnReferences(List<SheetInserts> inserts, List<string> sheets) {
+        readonly Dictionary<string,string> destinations;
+        public string Destination(string sheet) {
+            if (destinations == null || sheet == null) return sheet;
+            if (destinations.TryGetValue(sheet, out var next)) return next;
+            if (sheetOrder.Contains(sheet, StringComparer.OrdinalIgnoreCase))
+                throw new Exception($"The workbook refers to worksheet '{sheet}'. Remove its references in Excel before deleting it.");
+            return sheet;
+        }
+        public bool Deleted(string sheet) => destinations != null && sheet != null && !destinations.ContainsKey(sheet);
+        public ColumnReferences(List<SheetInserts> inserts, List<string> sheets, List<WorksheetEdit> tabs) {
+            destinations = tabs?.Where(e => e.SourceName != null).ToDictionary(e => e.SourceName, e => e.Name, StringComparer.OrdinalIgnoreCase);
             shifts = new(StringComparer.OrdinalIgnoreCase); sheetOrder = sheets;
             foreach (var sheet in inserts) {
                 if (!sheets.Contains(sheet.Name, StringComparer.OrdinalIgnoreCase) || shifts.ContainsKey(sheet.Name)) throw new Exception("Invalid worksheet in the column insertion request.");
@@ -64,7 +79,10 @@ public static partial class WorkbookIO {
         }
         public override TransformedSymbol Reference(ModContext ctx, SymbolRange range, ReferenceArea reference) => base.Reference(ctx, range, Area(ctx.Sheet, reference));
         public override TransformedSymbol BangReference(ModContext ctx, SymbolRange range, ReferenceArea reference) => base.BangReference(ctx, range, Area(ctx.Sheet, reference));
-        public override TransformedSymbol SheetReference(ModContext ctx, SymbolRange range, string sheet, ReferenceArea reference) => base.SheetReference(ctx, range, sheet, Area(sheet, reference));
+        public override TransformedSymbol SheetReference(ModContext ctx, SymbolRange range, string sheet, ReferenceArea reference) => base.SheetReference(ctx, range, Destination(sheet), Area(sheet, reference));
+        public override TransformedSymbol SheetName(ModContext ctx, SymbolRange range, string sheet, string name) => base.SheetName(ctx, range, Destination(sheet), name);
+        public override TransformedSymbol Function(ModContext ctx, SymbolRange range, string sheet, ReadOnlySpan<char> function, IReadOnlyList<TransformedSymbol> arguments)
+            => base.Function(ctx, range, Destination(sheet), function, arguments);
         public override TransformedSymbol CellFunction(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> arguments) => base.CellFunction(ctx, range, Area(ctx.Sheet, new(cell)).First, arguments);
         public override TransformedSymbol Reference3D(ModContext ctx, SymbolRange range, string firstSheet, string lastSheet, ReferenceArea reference) {
             int a = sheetOrder.FindIndex(s => s.Equals(firstSheet, StringComparison.OrdinalIgnoreCase)), b = sheetOrder.FindIndex(s => s.Equals(lastSheet, StringComparison.OrdinalIgnoreCase));
@@ -72,17 +90,21 @@ public static partial class WorkbookIO {
             var areas = sheetOrder.Skip(Math.Min(a,b)).Take(Math.Abs(b-a)+1).Select(s => Area(s,reference)).Distinct().ToList();
             // Excel keeps a 3-D coordinate when only some constituent sheets move.
             // A grouped edit with the same shift on every sheet moves it as one range.
-            if (areas.Count != 1) return base.Reference3D(ctx, range, firstSheet, lastSheet, reference);
-            return base.Reference3D(ctx, range, firstSheet, lastSheet, areas[0]);
+            if (areas.Count != 1) return base.Reference3D(ctx, range, Destination(firstSheet), Destination(lastSheet), reference);
+            return base.Reference3D(ctx, range, Destination(firstSheet), Destination(lastSheet), areas[0]);
         }
     }
 
-    static void InsertWorkbookColumns(string sourcePath, string targetPath, List<SheetInserts> inserts, List<SheetData> patches = null) {
+    static void InsertWorkbookColumns(string sourcePath, string targetPath, List<SheetInserts> inserts, List<SheetData> patches = null, List<WorksheetEdit> tabs = null) {
         using var source = ZipFile.OpenRead(sourcePath);
         var package = new Package(source, true);
         var book = ReadXml(source, "xl/workbook.xml");
         var names = book.Root.Element(S + "sheets").Elements(S + "sheet").Select(e => (string)e.Attribute("name")).ToList();
-        var refs = new ColumnReferences(inserts, names);
+        if (tabs != null) {
+            var origins = tabs.ToDictionary(t => t.Name, t => t.SourceName);
+            inserts = inserts.Where(s => origins[s.Name] != null).Select(s => s with { Name = origins[s.Name] }).ToList();
+        }
+        var refs = new ColumnReferences(inserts, names, tabs);
         var replaced = new Dictionary<string, XDocument>(StringComparer.OrdinalIgnoreCase);
         var sheetParts = package.Sheets.ToDictionary(s => s.Entry, s => s, StringComparer.OrdinalIgnoreCase);
         var headers = new Dictionary<string, SortedDictionary<int, List<XElement>>>(StringComparer.OrdinalIgnoreCase);
@@ -91,14 +113,20 @@ public static partial class WorkbookIO {
         // source ranges and the owning sheet's visible objects need relocation.
         AdjustPivotSources(source, replaced, refs);
         AdjustConnectionParameters(source, replaced, refs);
-        foreach (var name in book.Descendants(S + "definedName")) {
+        foreach (var name in book.Descendants(S + "definedName").ToList()) {
             int? index = (int?)name.Attribute("localSheetId");
             string context = index.HasValue && index >= 0 && index < names.Count ? names[index.Value] : null;
+            if (refs.Deleted(context)) continue;
+            if (GraphAnchorName((string)name.Attribute("name")) && GraphReference(name, package) is GraphicalAnchor anchor && refs.Deleted(anchor.Sheet)) {
+                name.Remove();
+                continue;
+            }
             name.Value = refs.Formula(name.Value, context);
         }
         replaced["xl/workbook.xml"] = book;
         // Relations tie tables, drawings and comments to their owning worksheet.
         foreach (var info in package.Sheets) {
+            if (refs.Deleted(info.Name)) continue;
             var slash = info.Entry.LastIndexOf('/');
             string relPath = info.Entry.Substring(0, slash + 1) + "_rels/" + info.Entry.Substring(slash + 1) + ".rels";
             if (Entry(source, relPath) == null) continue;
@@ -169,9 +197,21 @@ public static partial class WorkbookIO {
             types.Root.Elements().Where(e => ((string)e.Attribute("PartName"))?.TrimStart('/') == chainPart).Remove();
             replaced["[Content_Types].xml"] = types;
         }
+        var created = new Dictionary<string, XDocument>();
+        var removed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (tabs != null) {
+            if (!replaced.TryGetValue("[Content_Types].xml", out var types)) types = ReadXml(source, "[Content_Types].xml");
+            RewriteTabs(source, package, book, relationships, types, tabs, created, removed);
+            replaced["[Content_Types].xml"] = types;
+            replaced["xl/_rels/workbook.xml.rels"] = relationships;
+        }
         using var output = new ZipArchive(File.Create(targetPath), ZipArchiveMode.Create);
+        foreach (var (part, content) in created) {
+            using var into = output.CreateEntry(part, CompressionLevel.Optimal).Open();
+            SavePart(content, into);
+        }
         foreach (var entry in source.Entries) {
-            if (entry.FullName.EndsWith('/') || entry.FullName == chainPart) continue;
+            if (entry.FullName.EndsWith('/') || entry.FullName == chainPart || removed.Contains(entry.FullName)) continue;
             using var into = output.CreateEntry(entry.FullName, CompressionLevel.Optimal).Open();
             if (replaced.TryGetValue(entry.FullName, out var doc)) { SavePart(doc, into); continue; }
             if (sheetParts.TryGetValue(entry.FullName, out var sheet)) InsertSheet(entry, into, sheet.Name, refs, headers.GetValueOrDefault(sheet.Name));
@@ -195,6 +235,7 @@ public static partial class WorkbookIO {
             if (!node.HasElements && kind is "formula" or "formula1" or "formula2" or "calculatedColumnFormula" or "totalsRowFormula") node.Value = refs.Formula(node.Value, sheet);
             string context = kind == "dataRef" && node.Attribute("sheet") != null ? (string)node.Attribute("sheet") : sheet;
             bool external = kind == "dataRef" && node.Attribute(Rel+"id") != null;
+            if (kind == "dataRef" && !external && node.Attribute("sheet") != null) node.SetAttributeValue("sheet", refs.Destination(context));
             foreach (var attr in node.Attributes().ToList()) {
                 if (attr.Name.Namespace != XNamespace.None) continue;
                 if (attr.Name.LocalName is "ref" or "sqref" or "activeCell" or "topLeftCell" or "syncRef" || kind is "inputCells" or "cellWatch" or "singleXmlCell" && attr.Name.LocalName == "r") if (!external) attr.Value = refs.Range(attr.Value, context);

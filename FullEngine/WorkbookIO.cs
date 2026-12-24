@@ -31,7 +31,7 @@ public static partial class WorkbookIO {
     // Above this many cells (original plus edits) a patch streams instead of loading ClosedXML.
     public const int ClosedXmlCells = 1000000;
     const int MaxRows = 1048576, MaxCols = 16384;
-    static readonly ConcurrentDictionary<string, (string path, long cells, bool hasFormulas, Dictionary<string, bool> locks)> originals = new();
+    static readonly ConcurrentDictionary<string, (string path, long cells, bool hasFormulas, Dictionary<string, bool> locks, List<string> names)> originals = new();
     static WorkbookIO() {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { foreach (var original in originals.Values) { try { File.Delete(original.path); } catch { } } };
@@ -296,7 +296,8 @@ public static partial class WorkbookIO {
                 cellCount = sheets.Sum(s => (long)s.Count), dataCopy = true, importNotice = DataCopyNotice };
         }
         originals[id] = (copy, sheets.Sum(x => (long)x.Count), sheets.Any(x => x.FormulaCount > 0),
-            sheets.Where(s => s.Locked == true).ToDictionary(s => s.Name, s => s.LockProtected == true, StringComparer.OrdinalIgnoreCase));
+            sheets.Where(s => s.Locked == true).ToDictionary(s => s.Name, s => s.LockProtected == true, StringComparer.OrdinalIgnoreCase),
+            sheets.Select(s => s.Name).ToList());
         var result = new { id, name = System.IO.Path.GetFileName(path), sheets, structureProtected, formulaCount = sheets.Sum(s => s.FormulaCount), cellCount = sheets.Sum(s => s.Count) };
         if (attachment == null) return result;
         if (attachment.Warning != null)
@@ -1357,6 +1358,7 @@ public static partial class WorkbookIO {
         var settings = request.WorksheetEdits;
         if (settings != null && !settings.Select(e => e.Name).SequenceEqual(sheets.Select(s => s.Name)))
             throw new Exception("The saved worksheets do not match the open workbook.");
+        bool tabs = source != null && TabsChanged(originals[request.Id].names, settings);
         if (source != null) CheckWorksheetLocks(originals[request.Id].locks, sheets, settings, inserts);
         bool visibility = settings?.Any(e => e.HiddenSpans != null) == true;
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(staging);
@@ -1367,13 +1369,13 @@ public static partial class WorkbookIO {
             if (source == null) { using var stream = File.Create(temporary); WriteWorkbook(stream, sheets); }   // a new workbook already holds the cells where the grid put them
             else {
                 long edits = sheets.Sum(s => s.Columns.Values.Sum(c => (long)c.Rows.Count));
-                if (edits == 0 && inserts.Count == 0 && !(visibility && originalHasFormulas)) {
+                if (edits == 0 && !tabs && inserts.Count == 0 && !(visibility && originalHasFormulas)) {
                     CopyContents(source, temporary);
                     recalculated = false;
                 } else {
-                    if (inserts.Count > 0) {
+                    if (tabs || inserts.Count > 0) {
                         var insertedSource = Path.Combine(staging, "inserted.xlsx");
-                        InsertWorkbookColumns(source, insertedSource, inserts, sheets);
+                        InsertWorkbookColumns(source, insertedSource, inserts, sheets, tabs ? settings : null);
                         source = insertedSource;
                     }
                     bool patched = false;

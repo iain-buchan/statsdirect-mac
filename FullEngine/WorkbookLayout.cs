@@ -16,6 +16,8 @@ public static partial class WorkbookIO {
 
     static void CheckWorksheetLocks(Dictionary<string, bool> locks, List<SheetData> sheets,
                                     List<WorksheetEdit> settings, List<SheetInserts> inserts) {
+        if (settings != null && locks.Keys.Any(key => settings.All(e => e.SourceName != key)))
+            throw new Exception("A protected worksheet cannot be deleted. Unlock it in Excel first.");
         for (int i = 0; i < sheets.Count; i++) {
             var edit = settings?[i];
             string name = edit?.SourceName ?? sheets[i].Name;

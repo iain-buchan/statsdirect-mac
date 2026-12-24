@@ -32,6 +32,7 @@ public static partial class WorkbookIO {
             foreach (var source in cache.Descendants().Where(e=>e.Name == S+"worksheetSource" || e.Name == S+"rangeSet")) {
                 if (source.Attribute(Rel+"id") != null) continue; // an external workbook
                 string sheet = (string)source.Attribute("sheet");
+                if (sheet != null) source.SetAttributeValue("sheet", refs.Destination(sheet));
                 if (sheet != null && source.Attribute("ref") is XAttribute range) range.Value = refs.Range(range.Value,sheet);
             }
             changed[part] = cache;
@@ -85,7 +86,7 @@ public static partial class WorkbookIO {
         if (added.Count == 0) return;
         if (last > MaxCols) throw new Exception("An Excel table would move beyond Excel's last column (XFD).");
         var used = new HashSet<string>(fields.Where(f=>!added.Contains(f)).Select(f=>(string)f.Attribute("name")),StringComparer.OrdinalIgnoreCase);
-        var data = patches?.FirstOrDefault(p=>p.Name.Equals(sheet,StringComparison.OrdinalIgnoreCase));
+        var data = patches?.FirstOrDefault(p=>p.Name.Equals(refs.Destination(sheet),StringComparison.OrdinalIgnoreCase));
         bool hasHeaders = (int?)root.Attribute("headerRowCount") != 0;
         for (int i=0;i<fields.Count;i++) {
             var field = fields[i]; if (!added.Contains(field)) continue;

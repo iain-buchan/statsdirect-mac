@@ -205,6 +205,13 @@ internal static class HostParameters {
         }
         bag.AddInput(p.Name, value); return bag;
     }
+    // Windows's words (5.3.5 and later) for a selection without the number of rows that an earlier input fixed. They are copied
+    // from GridSelectionProcessor.GetCellEqual, which is not compiled here; Tests/test_two_way_repeats.py compares them with the
+    // pinned file. `fewest` and `most` are the rows of the shortest and the longest column selected.
+    internal static string RowCountMessage(int required, int fewest, int most) =>
+        Formatting.ERRCOLON + $"each selected column must provide {required} data rows. This selection provides "
+        + (fewest == most ? $"{fewest} rows" : $"{fewest} to {most} rows per column")
+        + ".\r\n\r\nSelect matching row ranges, checking their first and last rows and any blank or hidden rows.";
     // Windows 5.3.35 (6d5d97ee, 69d0f55c and 03af52b6) and 5.3.36 (ca83bf01): each selection that an analysis matches row by
     // row to an earlier one (its template names the selection whose length it must have) must provide that selection's data
     // rows: x for y, weights, exposure, events or deaths for times, totals, strata, groups, case-control indicators, the counts
@@ -218,7 +225,7 @@ internal static class HostParameters {
     // frame has rows and a worksheet origin. Rows are compared by number, on any sheet. Unknown rows (typed data, padded
     // values, hidden rows not mapped when read) leave the count alone to decide. The Mac worksheet hides no rows, so a column's
     // rows are those of its range; a heading is named, as on Windows, when its origin counts the header row in (the data start
-    // directly under it). Typed predictors have no worksheet column to name, so their count keeps the Mac's own words.
+    // directly under it). Typed predictors have no worksheet column to name, so their count is refused as any other selection's.
     static DataFrame MatchedFrame(FrameParameter f, ParameterBag context) {
         if (f.SameLengthAsParameter != null)
             foreach (string name in f.SameLengthAsParameter)
@@ -249,8 +256,11 @@ internal static class HostParameters {
             var origin = origins?[i++];
             if (column.ValueKind != JsonValueKind.Object || !column.TryGetProperty("values", out var values) || values.ValueKind != JsonValueKind.Array) continue;
             int length = values.GetArrayLength();
-            if (length != required)
-                throw new ArgumentException(origin == null ? $"The data must have {required} rows, matching the earlier selection." : Formatting.PredictorRowCountMessage(origin.Column, length, required));
+            if (length != required) {
+                if (origin != null) throw new ArgumentException(Formatting.PredictorRowCountMessage(origin.Column, length, required));
+                var counts = columns.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.Object && c.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Array).Select(c => c.GetProperty("values").GetArrayLength()).ToArray();
+                throw new ArgumentException(RowCountMessage(required, counts.Min(), counts.Max()));
+            }
             if (requiredRows != null && WorksheetDataRows(origin, length) is int[] rows && !rows.AsSpan().SequenceEqual(requiredRows))
                 throw new ArgumentException(Formatting.PredictorRowsMessage(origin.Column, HeadingRow(origin, rows), rows[0], rows[^1], requiredRows[0], requiredRows[^1]));
         }
@@ -520,9 +530,11 @@ internal static class HostParameters {
             if (OriginText(s,"role") != roles[i] || !OriginInteger(s,"sheetIndex",out int sheet) || sheet < 0 ||
                 string.IsNullOrEmpty(OriginText(s,"sheetName")))
                 throw new ArgumentException(invalid);
-            int actual = raw[i].GetProperty("values").GetArrayLength();
-            if (roles[i] != "id" && actual != requiredRows)
-                throw new ArgumentException($"Each selected column must provide {requiredRows} data rows. This selection provides {actual} rows. Select matching ranges or check the column titles.");
+            if (roles[i] != "id" && raw[i].GetProperty("values").GetArrayLength() != requiredRows) {
+                // The columns of one role are one selection on Windows, so the refusal gives the rows of them all.
+                var counts = raw.Where((_, other) => roles[other] == roles[i]).Select(c => c.GetProperty("values").GetArrayLength()).ToArray();
+                throw new ArgumentException(RowCountMessage(requiredRows, counts.Min(), counts.Max()));
+            }
         }
     }
     // The answer's provenance kept with a record the host builds itself (a pivoted long layout, a two-dimensional or a

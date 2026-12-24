@@ -24,7 +24,8 @@ The Mac differs from Windows where its worksheet does:
   is, on the Mac, a range a row lower.
 - No row is hidden, so the matched sets and strata are the rows of their range, and Windows's cases with hidden rows have no Mac
   form.
-- Typed predictors have no worksheet column to name, so their count keeps the Mac's own words, now also before any coding question.
+- Typed predictors have no worksheet column to name, so their count is refused as any other selection's (HostParameters.RowCountMessage),
+  also before any coding question.
 The fixture is Windows's (A = Group, text; B = Dose; C = Outcome), under titles in row 1, with D = totals and E = a 0/1 indicator.
 """
 import hashlib
@@ -197,7 +198,7 @@ def predictors():
     accept(OUTCOME, typed(('Group', FIXTURE[0][1:7]), ('Dose', FIXTURE[1][1:7])), 'typed predictors matched to a worksheet outcome',
            coded='Group')
     refuse(OUTCOME, typed(('Group', FIXTURE[0][1:6]), ('Dose', FIXTURE[1][1:6])),
-           'The data must have 6 rows, matching the earlier selection.', 'typed predictors a row short')
+           'Error: each selected column must provide 6 data rows. This selection provides 5 rows.' + TAIL, 'typed predictors a row short')
     # An answer without columns keeps its words.
     after = answer_until(session, op, {'outcome': OUTCOME, 'predictors': {**DOSE, 'columns': []}}, 'predictors', 'no columns')
     check((after.get('prompt') or {}).get('error') == 'Choose worksheet columns or enter data in the table.',

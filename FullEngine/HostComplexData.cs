@@ -10,15 +10,22 @@ using StatsDirect.Utilities;
 
 // Host-side data arrangement mirrors GridSelectionProcessor; all statistical work stays in Builtins.
 internal static class HostComplexData {
-    internal static DataFrame AskFrame(OperationJob job, string title, int min, int max, bool equal = false, int length = 0) {
+    // Windows's words for a later repeat whose treatments are not those of the first (GridSelectionProcessor.FillFrameParameter2D,
+    // which is not compiled here; Tests/test_two_way_repeats.py compares them with the pinned file).
+    internal const string RepeatsDiffer = "You must have the same number of subjects and treatments for each repeat, mark missing data with an asterisk if they are at the end of a column";
+    // One selection of columns, asked for again with the reason until it can be used. Whatever the caller requires of it goes in
+    // `check`: a refusal thrown after this has returned would end the run as an internal error and lose the selections already made.
+    // `columns` is the number of columns to ask for where an earlier selection fixes it.
+    internal static DataFrame AskFrame(OperationJob job, string title, int min, int max, bool equal = false, int length = 0, int columns = 0, Action<DataFrame> check = null) {
         string error = null;
         while (true) {
-            var input = job.Ask(new() { ["kind"]="grid",["title"]=title,["prompt"]=title,["minColumns"]=min,["maxColumns"]=max,["rows"]=Math.Max(12,length),["length"]=length,["equalLength"]=equal,["error"]=error });
+            var input = job.Ask(new() { ["kind"]="grid",["title"]=title,["prompt"]=title,["minColumns"]=columns>0?columns:min,["maxColumns"]=columns>0?columns:max,["rows"]=Math.Max(12,length),["length"]=length,["equalLength"]=equal,["error"]=error });
             try {
                 var frame = HostParameters.ReadFrame(input, DataAcquisitionMode.NumericReplaceMissing);
                 if (frame.VariableCount < min || frame.VariableCount > max) throw new ArgumentException($"Select {min} to {max} columns.");
+                if (length > 0 && (frame.MinRows != length || frame.MaxRows != length)) throw new ArgumentException(HostParameters.RowCountMessage(length, frame.MinRows, frame.MaxRows));
                 if (equal && frame.MinRows != frame.MaxRows) throw new ArgumentException("All columns must have equal length. Use * for missing observations.");
-                if (length > 0 && (frame.MinRows != length || frame.MaxRows != length)) throw new ArgumentException($"Each column must have {length} rows.");
+                check?.Invoke(frame);
                 job.Record(title,input); return frame;
             } catch (ArgumentException ex) { error = ex.Message; }
         }
@@ -50,11 +57,18 @@ internal static class HostComplexData {
         string title = repeats ? "Number of repeats" : "Number of groups";
         var number = HostAmendments.Form(job, title, new[]{HostAmendments.Field("n",title,2,"integer",2,100)}, v=>{double n=HostParameters.Number(v.GetProperty("n"));if(n<2||n>100||n!=Math.Truncate(n))throw new ArgumentException("Enter a whole number from 2 to 100.");});
         int count = (int)HostParameters.Number(number.GetProperty("n")); var frames = new List<DataFrame>();
-        for(int i=0;i<count;i++) frames.Add(AskFrame(job,repeats?$"Repeat {i+1}: subjects in rows, treatments in columns":$"Group {i+1}: one column per subgroup",p.MinimumColumns(processor,context),p.MaximumColumns(processor,context),p.ColumnsAreSameLength,repeats&&i>0?frames[0].MaxRows:0));
-        var result = new DataFrame2D(); result.Name=string.Join("; ",frames.Select(f=>f.Name));
+        for(int i=0;i<count;i++) {
+            // As on Windows, a later repeat must have the first one's rows, then its treatments, or it is asked for again.
+            int subjects=repeats&&i>0?frames[0].MaxRows:0,treatments=repeats&&i>0?frames[0].VariableCount:0;
+            frames.Add(AskFrame(job,repeats?$"Repeat {i+1}: subjects in rows, treatments in columns":$"Group {i+1}: one column per subgroup",p.MinimumColumns(processor,context),p.MaximumColumns(processor,context),p.ColumnsAreSameLength,subjects,treatments,
+                f=>{if(treatments>0&&f.VariableCount!=treatments)throw new ArgumentException(RepeatsDiffer);}));
+        }
+        var result = new DataFrame2D();
         if(repeats) {
+            // The report's Variables line, as Windows names the frame: each repeat's column titles in parentheses. Only the repeats
+            // accepted are named (Windows leaves an empty " ()" for each one it refused). Windows gives nested groups no name.
+            result.Name=string.Concat(frames.Select(f=>" ("+string.Join(", ",f.Variables.Select(v=>v.Title))+")"));
             int rows=frames[0].MaxRows,cols=frames[0].VariableCount;
-            if(frames.Any(f=>f.VariableCount!=cols))throw new ArgumentException("Every repeat must have the same treatments.");
             result.EnsureVariablesSquare(rows,cols);
             for(int r=0;r<rows;r++)for(int c=0;c<cols;c++)result.Variables[r][c]=new DoubleVariable(frames.Select(f=>((DoubleVariable)f.Variables[c]).Data[r]).ToArray(),frames[0].Variables[c].Title);
         } else {
@@ -175,9 +189,11 @@ internal static class HostComplexData {
         var outcomes=new List<DataFrame>();int maxreps=1;
         for(int g=0;g<k;g++){
             int n=predictors.Variables[g].Length;
-            var frame=AskFrame(job,replicate?$"Group {g+1}: one column of Y replicates for each X value":$"Group {g+1}: Y outcomes for {predictors.Variables[g].Title}",replicate?n:1,replicate?n:1,!replicate,replicate?0:n);
-            foreach(DoubleVariable v in frame.Variables)v.Data=v.Data.Where(n=>n!=Constant.MISSING).ToArray();
-            if(!replicate&&frame.MaxRows!=n)throw new ArgumentException("Missing Y observations do not match the X series. Supply complete paired observations.");
+            var frame=AskFrame(job,replicate?$"Group {g+1}: one column of Y replicates for each X value":$"Group {g+1}: Y outcomes for {predictors.Variables[g].Title}",replicate?n:1,replicate?n:1,!replicate,replicate?0:n,check:f=>{
+                foreach(DoubleVariable v in f.Variables)v.Data=v.Data.Where(x=>x!=Constant.MISSING).ToArray();
+                // Windows counts the Y values that are left, and asks for the selection again when there is not one for each X value.
+                if(!replicate&&f.MaxRows!=n)throw new ArgumentException(HostParameters.RowCountMessage(n,f.MinRows,f.MaxRows));
+            });
             outcomes.Add(frame);if(replicate)maxreps=Math.Max(maxreps,frame.MaxRows);
         }
         var data=new GroupedCovarianceData {k=k,maxr=maxr,maxreps=maxreps,GAMMA=Confidence(job,host),

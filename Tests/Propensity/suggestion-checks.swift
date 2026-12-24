@@ -1,0 +1,125 @@
+import AppKit
+import WebKit
+
+extension PropensityChecks {
+    /// Analyse and AI Assist name the guide, and only the user opens it (Windows 5.4.18, tests/Propensity/GuideChecks.cs and
+    /// TabChecks.cs, tests/Learning/WorksheetAnalysis.cs). `grid` is a worksheet in front with data and no guide open.
+    static func suggestions(_ v: Viewer, _ grid: Document, _ sheet: String) async throws {
+        // Typing in the Analyse search.
+        _ = try await js(grid.web, "statsDirectGrid.showWorksheetCommands()")
+        try await wait("the Analyse chooser") { try await js(grid.web, "return !!document.getElementById('worksheet-analysis-search')") as? Bool == true }
+        for typed in ["propensity", "Propensity Scores", "propensity regression"] {
+            _ = try await js(grid.web, """
+                const field=document.getElementById('worksheet-analysis-search');
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,\(quoted(typed)));
+                field.dispatchEvent(new Event('input',{bubbles:true}));
+                """)
+            let first = "return [...document.querySelectorAll('#worksheet-analysis-results [data-worksheet-command]')].find(e=>e.getClientRects().length)?.dataset.worksheetCommand||''"
+            try await wait("Analyse finds the guide first for " + typed) { try await js(grid.web, first) as? String == PropensityGuide.command }
+        }
+        _ = try await js(grid.web, "document.getElementById('worksheet-analysis-search').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))")
+        try check(v.propensityGuides.isEmpty, "Analyse finds the guide first for propensity, Propensity Scores and propensity regression, and opens nothing while the user types")
+
+        // The method list that every assistant is given, and a reply that suggests the guide.
+        let menu = "Analysis › Regression and Correlation:"
+        let lines = WorksheetAIPane.methodsByMenu(v.worksheetAIMethods).components(separatedBy: "\n").filter { $0.hasPrefix(menu) }
+        try check(lines.count == 1 && lines.first?.hasSuffix("; " + caption + " [" + PropensityGuide.command + "]") == true,
+                  "the method list that the assistants are given names it under its menu")
+        try check(!v.worksheetAIMethods.contains { $0.title.hasPrefix("Graphical") }, "Graphical models stays off that list")
+        let reply = WorksheetAIMarkers.read("Use this.\n[[method:\(PropensityGuide.command)]]\nThen check the balance.")
+        try check(reply.ids == [PropensityGuide.command] && !reply.text.contains("[["), "a reply's suggestion of the guide is read, and its mark is not shown")
+
+        // A suggestion opens nothing by itself, says what Continue does, and needs no particular selection.
+        let documents = v.documents.count
+        _ = try await js(grid.web, "statsDirectGrid.clearSelection?.()")
+        var offer = try await v.prepareWorksheetAIAnalysis(PropensityGuide.command, for: grid)
+        try check(offer.isGuide && offer.methodTitle == caption && offer.menuPath == "Analysis › Regression and Correlation › " + caption
+                  && offer.reportTitle == nil && offer.effect == "Opens a guide in a tab of its own. You choose the variables there, whatever is selected now.",
+                  "the confirmation says that it opens a guide in a tab of its own, and names no report")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try check(v.active === grid && v.documents.count == documents && v.propensityGuides.isEmpty, "a suggestion of the guide opens nothing by itself")
+        do {
+            try await v.continueWorksheetAIAnalysis(offer, for: grid) { false }
+            throw failure("Continue was taken after Cancel")
+        } catch is ConversationRScript.Failure { try check(v.propensityGuides.isEmpty, "a suggestion that was cancelled opens nothing") }
+        offer = try await v.prepareWorksheetAIAnalysis(PropensityGuide.command, for: grid)
+        try await v.continueWorksheetAIAnalysis(offer, for: grid) { true }
+        guard let guide = v.activePropensity else { throw failure("Continue did not open the guide") }
+        try check(v.propensityGuides.count == 1 && guide.workbook === grid && guide.sheet == sheet, "Continue to analysis opens the guide of the worksheet, as the menu does")
+        try await until(guide, "q('#pool') && " + emptyRoles, "the suggested guide starts with no variable chosen, as its confirmation says")
+        do {
+            try await v.continueWorksheetAIAnalysis(offer, for: grid) { true }
+            throw failure("Continue was taken twice")
+        } catch is ConversationRScript.Failure { try check(v.propensityGuides.count == 1, "one suggestion opens the guide once") }
+        try check(WorksheetAIPane.guideOpenedReply(caption) == "The " + caption + " guide is open in a tab of its own. Choose its variables there. Come back to this worksheet to ask for help with it.",
+                  "the conversation then says where the guide is")
+        v.closeTab()
+        try await wait("the suggested guide closed") { v.propensityGuides.isEmpty && v.active === grid }
+    }
+
+    /// The Help page that the conversation names when Gemini asked for a tool with nothing shared (Windows 5.4.18,
+    /// tests/Learning/GeminiPaneChecks.cs): found on this Mac, from the packaged Help.
+    static func closestPages(_ v: Viewer) throws {
+        func page(_ question: String, nothingShared: Bool = true, message: String = GeminiText.toolBlocked, help: URL? = nil) -> String {
+            GeminiText.helpLink(message, nothingShared: nothingShared, question: question, help: help ?? v.helpFolder)
+        }
+        let may = "\n\nThis StatsDirect Help page may answer your question: ["
+        let own = page("How do I run a propensity score analysis in StatsDirect?")
+        try check(own == may + caption + "](https://www.statsdirect.com/help/regression_and_correlation/propensity_scores.htm)",
+                  "a how-to question about propensity scores names this chapter of the Help, with its link")
+        try check(page("How do I draw a causal diagram?").hasPrefix(may + "Graphical Models (Causal Diagrams)](")
+                  && page("How do I do a paired t test?").hasPrefix(may + "Paired Student t Test](")
+                  && page("How do I calculate a median?").hasPrefix(may + "Central Tendency (Mean, Median, Mode)]("),
+                  "other how-to questions name their closest page")
+        let none = ["What is the mean of my data?", "Can you see my data?", "Which test should I use for my two columns?", "Analyse this", ""]
+        try check(none.allSatisfy { page($0).isEmpty }, "no page is named for a question about the user's own data")
+        let median = "How do I calculate a median?"
+        try check(page(median, nothingShared: false).isEmpty && page(median, message: GeminiText.timedOut).isEmpty
+                  && page(median, help: v.helpFolder.appendingPathComponent("no-help-here")).isEmpty,
+                  "no page is named for a shared document, another failure or a missing Help")
+    }
+
+    /// The columns of a record give the same values from a workbook that is open and from its file: numbers, dates, durations,
+    /// TRUE and FALSE, text and blank cells, in both of Excel's date systems.
+    static func readers(_ v: Viewer) async throws {
+        guard let folder = Bundle.main.resourceURL?.appendingPathComponent("PropensityFixtures", isDirectory: true) else { throw failure("No fixtures") }
+        for name in ["dates-1900.xlsx", "dates-1904.xlsx", "dates-1900.xls", "dates-1904.xlsb"] {
+            let file = folder.appendingPathComponent(name)
+            let pointers = (1...2).map { column in
+                RunRecordR.Pointer(title: column == 1 ? "Value" : "Row", column: column, rows: 1...18, hasTitle: true, sheet: nil)
+            }
+            let frame = RunRecordR.Frame(name: "study", file: name, path: file.path, sheet: "Data", columns: pointers, mode: PropensityRecordReader.mode)
+            let closed = EngineWorkbookReader(path: file.path, snapshotDirectory: SnapshotStore.shared.directory) { request in
+                try await withCheckedThrowingContinuation { (reply: CheckedContinuation<[String: Any], Error>) in v.workbookRequest(request) { reply.resume(with: $0) } }
+            }
+            try await closed.open()
+            let saved = try await closed.readPropensity(frame)
+            _ = await closed.close()
+            let before = v.documents.count
+            v.openExcelURL(file)
+            try await wait("\(name) open") { v.documents.count == before + 1 && v.active?.kind == "grid" && v.active?.gridPageReady == true && v.active?.pendingWorkbook == nil }
+            guard let grid = v.active else { throw failure("No workbook") }
+            try await wait("\(name) read") { (try? await js(grid.web, "return statsDirectGrid.propensitySource().sheet") as? String) == "Data" }
+            let shown = try await PropensityRecordReader.read(frame, fromGrid: grid)
+            func text(_ columns: [[String: Any]]) throws -> [String] {
+                try columns.flatMap { column -> [String] in
+                    let values = column["values"] as? [Any] ?? []
+                    return try [column["heading"] as? String ?? "?"] + values.map { value in
+                        if value is NSNull { return "blank" }
+                        if let number = value as? NSNumber { return "number " + Snapshot.jsNumber(number.doubleValue) }
+                        return "text " + (try string(value))
+                    }
+                }
+            }
+            let left = try text(saved), right = try text(shown)
+            for (a, b) in zip(left, right) where a != b { print("\(name): the file gives \(a) and the open workbook \(b)") }
+            try check(left == right && left.count == 36 && left.contains { $0.hasPrefix("number 4") } && left.contains("blank"),
+                      "\(name): the rows of a record are the same values from the open workbook and from its file")
+            v.remove(grid)
+        }
+    }
+    private static func string(_ value: Any) throws -> String {
+        guard let value = value as? String else { throw failure("A value of another kind") }
+        return value
+    }
+}

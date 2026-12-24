@@ -11,6 +11,6 @@ mkdir -p .build
 scratch="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/statsdirect-gemini-check.XXXXXX")" && pwd -P)"
 trap 'rm -rf "${scratch:?}"' EXIT
 swiftc -warnings-as-errors -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache \
-  Sources/{TutorRuntime,TutorRuntimeInstaller,AIConnection,AIProviderPolicy,ChatGPTTutor,ApprovedAIContext,GeminiClient,AntigravityInstallation}.swift \
+  Sources/{TutorRuntime,TutorRuntimeInstaller,AIConnection,AIProviderPolicy,ChatGPTTutor,ApprovedAIContext,GeminiClient,HelpClosestPage,AntigravityInstallation}.swift \
   Tests/gemini-driver.swift Tests/antigravity-stand-in.swift Tests/antigravity-install-checks.swift -o "$scratch/driver"
 STATSDIRECT_GEMINI_SENTINEL=not-for-agent "$scratch/driver" "$PWD/Tests/gemini-fake.py" "$scratch"

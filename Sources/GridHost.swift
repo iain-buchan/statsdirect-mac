@@ -68,6 +68,7 @@ extension Viewer: WKScriptMessageHandler {
         case "changed":
             doc.gridDirty = true; doc.gridVersion += 1
             graphicalModels?.workbooksChanged()
+            for guide in propensityGuides where guide.workbook === doc { guide.sourceMayHaveChanged() }
             // An edit retires AI Assist's clarifying card, as a selection change does (Windows retires it on both).
             worksheetAI?.worksheetStateChanged(doc)
         case "aiWorksheet":

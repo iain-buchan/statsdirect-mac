@@ -36,6 +36,7 @@ extension Viewer {
                 operationScript(form, "worksheetRangesPicked", ["token": pick.token, "error": "The source worksheet stopped."])
             }
             doc.worksheetRangePick = nil
+            for guide in propensityGuides where guide.workbook === doc { guide.workbookStopped() }
             for form in documents where form.kind == "operation" && form.operationSnapshotSourceID == doc.id {
                 invalidateOperationSource(form, Self.stoppedWorksheetMessage)
             }

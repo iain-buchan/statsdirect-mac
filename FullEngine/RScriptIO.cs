@@ -46,6 +46,7 @@ public static partial class RScriptIO {
                 if (records.ValueKind != JsonValueKind.Array) throw new Exception("The request's recipes are not a list of records.");
                 return JsonSerializer.Serialize(new { recipes = records.EnumerateArray().Select(RecordHasRecipe).ToArray() }, json);
             }
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("propensity", out var design)) return RecordPropensity(design);
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("record", out var given)) throw new Exception("The request names no record of a run.");
             using var parsed = given.ValueKind == JsonValueKind.String ? JsonDocument.Parse(given.GetString() ?? "") : null;
             var record = parsed != null ? parsed.RootElement : given;
@@ -92,6 +93,23 @@ public static partial class RScriptIO {
             return RecordHasRecipe(parsed.RootElement);
         } catch (Exception) { return false; }
     }
+    // The record of a design or result from the Propensity Scores and Regression tab, for the report that is to keep it:
+    // {"propensity": {"spec": "<the JSON text of the page's settings>", "path": "<the workbook's path, or its name when it has none>",
+    //                 "sheet": "<the JSON text of the worksheet as the page was given it>"}} gives {"record": "<JSON text>"},
+    // or {"refused": "<why, in words for the user>"} for a design that cannot be recorded.
+    // The settings and the worksheet cross as the text that their pages wrote, so that no number is rounded on the way.
+    static string RecordPropensity(JsonElement design) {
+        RuntimeHelpers.RunClassConstructor(typeof(Exports).TypeHandle);
+        using var given = JsonDocument.Parse(design.GetProperty("sheet").GetString());
+        var sheet = given.RootElement;
+        var columns = sheet.GetProperty("columns").EnumerateArray().Select(c => new PropensityRecord.Column(
+            c.GetProperty("letter").GetString(), c.GetProperty("name").GetString(), c.GetProperty("values"))).ToArray();
+        using var spec = JsonDocument.Parse(design.GetProperty("spec").GetString());
+        try {
+            return JsonSerializer.Serialize(new { record = PropensityRecord.Create(spec.RootElement,
+                design.GetProperty("path").GetString(), sheet.GetProperty("sheet").GetString(), columns) }, json);
+        } catch (System.IO.InvalidDataException refusal) { return JsonSerializer.Serialize(new { refused = refusal.Message }, json); }
+    }
     readonly record struct CandidateSpan(string Sheet, int FirstRow, int LastRow, bool HasTitle);
 
     // The values of a pointer frame from what the host supplied, with the Windows FrameReader's wording when they cannot be read.
@@ -107,6 +125,8 @@ public static partial class RScriptIO {
         if (RScriptWriter.Text(frame, "unavailable") is string reason) return new FrameValues { Unavailable = reason };
         string mismatch = $"sheet {pointer.Sheet} of {pointer.File} no longer gives {pointer.Columns.Count} columns at the recorded place";
         if (!frame.TryGetProperty("columns", out var columns) || columns.ValueKind != JsonValueKind.Array || columns.GetArrayLength() != pointer.Columns.Count) return new FrameValues { Unavailable = mismatch };
+        // Propensity Scores and Regression keeps whole worksheet columns by row number, text and blanks included.
+        if (pointer.Mode == PropensityRecord.Mode) return PropensityRecord.Read(pointer, columns);
         if (!Enum.TryParse(pointer.Mode, out DataAcquisitionMode mode) || mode == DataAcquisitionMode.NotSet) mode = DataAcquisitionMode.NumericReplaceMissing;
         var input = new { preserveRows = true, source = pointer.File + " / " + pointer.Sheet, columns = columns.EnumerateArray().Select((c, i) => new {
             title = RScriptWriter.Text(c, "title") ?? pointer.Columns[i].Title ?? "",

@@ -31,6 +31,9 @@ def snapshot():
         files.extend(p for p in (source / 'StatsDirectUI/Assets' / folder).rglob('*') if p.is_file())
     for name in ['OperationTestHost', 'OperationsTester', 'Pane', 'PaneAndPosition', 'ChartOptionsParameter', 'FillableParameter', 'Settings', 'PairedOutlierFence', 'SourceCells']:
         files.append(source / 'StatsDirectUI/UI' / f'{name}.cs')
+    # Propensity Scores and Regression: its page and R recipe are used as they are (Content/Propensity, the engine's resource),
+    # and its C# is the source of the Mac's own copies
+    files.extend(p for p in (source / 'StatsDirectUI/Propensity').rglob('*') if p.is_file())
     # the axis layout the Windows application compiles (its csproj's default glob); the repository's top-level Layout/ is an older copy
     files.extend(p for p in (source / 'StatsDirectUI/Layout').rglob('*.cs') if 'obj' not in p.parts and 'bin' not in p.parts)
     files.extend(source / path for path in ['StatsDirectUI/StatsDirectUI.csproj', 'StatsDirectUI/Assets/menu.xml', 'StatsDirectUI/Assets/Data/test.xlsx'])

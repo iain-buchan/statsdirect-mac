@@ -534,6 +534,23 @@ extension CopilotChecks {
         let named = ["Workbook not shared", "Question only"].contains(button) && pane.sharingButton.title == button
         try check(named && pane.share.state == .off && pane.share.title.hasPrefix("Share open workbook data"),
                   "a tool request refused while the workbook is not shared names the sharing step in the words on the pane")
+        let ownData = await lastReply(pane.transcript.web)
+        try check(StreamingChecks.label(pane.view, "worksheet-ai-notice") == workbookStep && !ownData.contains("Help page"),
+                  "the line under the question box says the same, and no Help page is named for a question about the user's own data")
+        // Gemini cannot search StatsDirect Help: a how-to question that it answered with a tool request gets the closest page
+        // (Windows 5.4.18). It is found on this Mac, and Gemini still received the typed question alone.
+        let howTo = "How do I calculate a median?"
+        pane.input.string = howTo
+        pane.send()
+        try await wait("Gemini's request for a how-to question is blocked") { !pane.isBusy }
+        let pageNamed = workbookStep + "This StatsDirect Help page may answer your question: Central Tendency (Mean, Median, Mode)"
+        func joined(_ text: String) -> String { text.split(whereSeparator: \.isNewline).joined() }
+        try await wait("the Help page beside the question") { joined(await lastReply(pane.transcript.web)).contains(pageNamed) }
+        let link = try await pane.transcript.web.evaluateJavaScript(
+            "Array.from(document.querySelectorAll('article.assistant')).at(-1)?.querySelector('a[href]')?.href") as? String
+        try check(link == "https://www.statsdirect.com/help/basic_descriptive_statistics/central_tendency.htm"
+                  && StreamingChecks.label(pane.view, "worksheet-ai-notice") == workbookStep && recorded().last == howTo,
+                  "a blocked how-to question names the closest Help page with its link, and nothing more was sent")
         try "".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
         pane.input.string = ""
         let ai = v.scriptAI
@@ -624,6 +641,7 @@ extension CopilotChecks {
         try await wait("the sharing step in the script pane") { await lastReply(ai.transcript.web).contains(scriptStep) }
         try check(ai.contextButton.title.contains("Sharing options") && ai.shareScript.state == .off && ai.shareWorkbook.state == .off,
                   "with nothing shared the script pane names Sharing options, which is what its button reads")
+        try check(ai.notice.stringValue == scriptStep, "the script pane's line says the same as its conversation")
         try "".write(to:file("mode.txt"),atomically:true,encoding:.utf8)
         ai.input.string = ""
         // Change documents as the request is preparing its context, before it can append its usual outgoing row.

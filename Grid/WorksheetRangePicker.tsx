@@ -3,11 +3,14 @@ import {rangeAddress} from './grouped-ranges.mjs';
 import {headingsOnly} from './operation-data.mjs';
 
 export type RangePickStep={key:string,label:string,max:number};
-export type RangePickRequest={token:string,steps:RangePickStep[],selectionOnly?:boolean,minimum?:number,allowsAreas?:boolean};
-export type RangePickResult={ranges:any[]}|{source:any};
+// `columns` asks for the letters of the columns alone, on the worksheet it names (Propensity Scores and Regression).
+export type ColumnPick={sheet:string,book:string,multiple:boolean};
+export type RangePickRequest={token:string,steps:RangePickStep[],selectionOnly?:boolean,minimum?:number,allowsAreas?:boolean,columns?:ColumnPick};
+export type RangePickResult={ranges:any[]}|{source:any}|{letters:string[]};
 
-export function WorksheetRangePicker({request,selectionLabel,read,readSource,advance,finish}:{
-  request:RangePickRequest, selectionLabel:string, read:()=>any[], readSource:()=>any, advance:()=>void, finish:(result?:RangePickResult)=>void
+export function WorksheetRangePicker({request,selectionLabel,read,readSource,readColumns,advance,finish}:{
+  request:RangePickRequest, selectionLabel:string, read:()=>any[], readSource:()=>any, readColumns:(columns:ColumnPick)=>string[],
+  advance:()=>void, finish:(result?:RangePickResult)=>void
 }) {
   const [step,setStep]=useState(0),[accepted,setAccepted]=useState<any[]>([]);
   // A message belongs to the selection it was raised for and goes when the selection changes. It is dropped
@@ -19,6 +22,7 @@ export function WorksheetRangePicker({request,selectionLabel,read,readSource,adv
   const role=request.steps[step];
   function accept() {
     try {
+      if (request.columns) { finish({letters: readColumns(request.columns)}); return; }
       if (request.selectionOnly) {
         const source = readSource();
         if (source.selectionError) throw new Error(source.selectionError);
@@ -57,7 +61,7 @@ export function WorksheetRangePicker({request,selectionLabel,read,readSource,adv
     return () => document.removeEventListener('keydown', shortcut, true);
   }, []);
   return <section className="range-picker" aria-label="Select analysis ranges">
-    <div aria-live="polite"><strong>{request.selectionOnly ? role.label : 'Select '+role.label}</strong><span>{selectionLabel||'Select cells or column headings'}</span></div>
+    <div aria-live="polite"><strong>{request.selectionOnly || request.columns ? role.label : 'Select '+role.label}</strong><span>{selectionLabel||'Select cells or column headings'}</span></div>
     <button type="button" onClick={accept} disabled={!selectionLabel}>Use selection</button>
     <button type="button" onClick={()=>finish()}>Cancel</button>
     {accepted.length>0&&<small>{request.steps.slice(0,step).map(s=>{

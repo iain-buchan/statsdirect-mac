@@ -15,6 +15,8 @@ final class Document {
     var openedFileURL: URL?
     /// The file the document was opened from or last saved to, shown as its tab's tooltip (as the Windows tabs do).
     var savedPath: String? { (openedFileURL ?? reportSourceURL)?.path }
+    /// The tooltip of a tab that is not a file: what a Propensity Scores and Regression tab works on.
+    var tip: String?
     var rPane: RPane?
     var rConsolePane: RConsolePane?
     var gridDirty = false
@@ -201,7 +203,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     let workspaceSplit = NSSplitView()
     let documentSplit = NSSplitView()
     lazy var helpPane = HelpPane(root: root.appendingPathComponent("Help"))
+    /// The packaged Help.
+    var helpFolder: URL { root.appendingPathComponent("Help", isDirectory: true) }
     var graphicalModels: GraphicalModelsEditor?
+    var propensityGuides: [PropensityGuide] = []
     let calculatorPane = CalculatorPane()
     let aiSharing=AISharingConsent()
     lazy var scriptAI = ScriptAIPane(viewer: self)
@@ -482,6 +487,13 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             if menuItem.action == #selector(editCommand(_:)), editor.hasKeyboard { return editor.ready }
             if menuItem.action == #selector(printPage), !helpPane.isFocused { return false }
         }
+        if let guide = activePropensity {
+            // Its results are kept in a report: Save and Save As are shown and not offered (Windows 5.4.18).
+            if menuItem.action == #selector(saveDocument) { menuItem.title = "Save"; return false }
+            if menuItem.action == #selector(saveDocumentAs) { menuItem.title = "Save As…"; return false }
+            if menuItem.action == #selector(printPage), !helpPane.isFocused { return guide.canPrint }
+            if menuItem.action == #selector(currentMethodHelp) { return true }
+        }
         if menuItem.action == #selector(searchWorksheetCommands) {
             return active?.kind == "grid" && active?.gridUnavailable == false && active?.web.isLoading == false && window.attachedSheet == nil && NSApp.modalWindow == nil
         }
@@ -553,7 +565,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             let select = NSButton(title: doc.title, target: self, action: #selector(selectDocumentTab(_:)))
             select.identifier = NSUserInterfaceItemIdentifier(doc.id); select.isBordered = false
             select.font = .systemFont(ofSize: 12, weight: active === doc ? .semibold : .regular)
-            select.cell?.lineBreakMode = .byTruncatingTail; select.toolTip = doc.savedPath ?? doc.title
+            select.cell?.lineBreakMode = .byTruncatingTail; select.toolTip = doc.tip ?? doc.savedPath ?? doc.title
             select.setAccessibilityLabel(doc.title + (active === doc ? ", selected document" : ", document"))
             let titleWidth = min(240, max(90, (doc.title as NSString).size(withAttributes: [.font: select.font!]).width + 20))
             group.widthAnchor.constraint(equalToConstant: titleWidth + 26).isActive = true
@@ -630,7 +642,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
                 } else if doc.operationReady && doc.repeatAnalysis { refreshOperationSource(doc) }
             }
             if doc.kind == "learn" { recoverLearningRenderer(doc); refreshLearningWorkspace(doc) }
-            else if !doc.isDiagram { learningLastDocumentID = doc.id }
+            else if !doc.isLocalTool { learningLastDocumentID = doc.id }
+            propensityGuide(doc)?.broughtToFront()
         }
         if let doc = active, doc.kind == "grid" { analysisSourceID = doc.id }
         if let doc = active, doc.reportEntries != nil { activeReportID = doc.id }
@@ -664,6 +677,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     @objc func methodSelectionHelp() { helpPane.showTopic("1213") }
     @objc func currentMethodHelp() {
         if calculatorPane.isFocused { calculatorHelp(); return }
+        if let guide = activePropensity { guide.showHelp(); return }
         if let doc = active, let path = methodHelpPath(doc) {
             openHelp(root.appendingPathComponent(path), title: doc.title)
         } else if active?.kind == "analysis" { chiSquareHelp() }
@@ -794,6 +808,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     func closeDocument(_ doc: Document, sourceRead: Bool = false, tableConfirmed: Bool = false) {
         // The Graphical models tab asks about its own unsaved diagram.
         if doc.isDiagram { graphicalModels?.requestClose(); return }
+        if let guide = propensityGuide(doc) { guide.requestClose(); return }
         if doc.fileBusy { showError("Please wait for the file save to finish."); return }
         // The unsaved-edits check of an R console reads its editor afresh first (reliability audit R1).
         if let pane = doc.rConsolePane, !sourceRead {
@@ -876,6 +891,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if !doc.gridDirty && !doc.gridValuePending && documents.contains(where: { $0 === doc }) { remove(doc) }
     }
     func remove(_ doc: Document) {
+        for guide in propensityGuides where guide.workbook === doc { guide.workbookClosed() }
         if let pick = doc.worksheetRangePick, let form = documents.first(where: { $0.id == pick.formID }) {
             operationScript(form, "worksheetRangesPicked", ["token": pick.token, "error": "The worksheet was closed."])
         }
@@ -946,6 +962,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             }
             return
         }
+        // The step in view: the page's own print layout leaves its step bar and buttons out.
+        if let guide = propensityGuide(doc), !guide.canPrint { return }
         let web = doc.web
         let info = NSPrintInfo.shared.copy() as! NSPrintInfo
         info.topMargin = 36; info.bottomMargin = 36; info.leftMargin = 36; info.rightMargin = 36

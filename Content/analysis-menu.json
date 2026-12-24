@@ -607,6 +607,11 @@
           {
             "label": "Cox (Proportional Hazards) Regression",
             "operation": "CoxRegression"
+          },
+          {
+            "label": "Propensity Scores and Regression",
+            "command": "propensity-scores",
+            "tooltip": "Choose worksheet variables, match or weight two groups by propensity score, then review balance and compare outcomes"
           }
         ]
       },
@@ -746,7 +751,8 @@
       },
       {
         "label": "Calculator",
-        "command": "calculator"
+        "command": "calculator",
+        "help": "Help/basics/calculator.htm"
       },
       {
         "separator": true
@@ -1644,6 +1650,11 @@
             {
               "label": "Cox (Proportional Hazards) Regression",
               "operation": "CoxRegression"
+            },
+            {
+              "label": "Propensity Scores and Regression",
+              "command": "propensity-scores",
+              "tooltip": "Choose worksheet variables, match or weight two groups by propensity score, then review balance and compare outcomes"
             }
           ]
         },
@@ -1783,7 +1794,8 @@
         },
         {
           "label": "Calculator",
-          "command": "calculator"
+          "command": "calculator",
+          "help": "Help/basics/calculator.htm"
         },
         {
           "separator": true
@@ -1827,7 +1839,8 @@
         },
         {
           "label": "Graphical models",
-          "command": "graphical-models"
+          "command": "graphical-models",
+          "tooltip": "Draw a causal diagram and review adjustment sets"
         },
         {
           "label": "Histogram",
@@ -3133,5 +3146,5 @@
       "instant": false
     }
   },
-  "sourceSHA256": "b00a91e6ae867b168bf6ed312f4bfedf57b4a01ddd2c538ac5aaa41255c40349"
+  "sourceSHA256": "70ac34f75065dd9ff78e7e97fcea5d28dd053c567f40b3f9b1b54971fc22892f"
 }

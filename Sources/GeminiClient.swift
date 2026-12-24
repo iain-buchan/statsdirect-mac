@@ -34,6 +34,13 @@ enum GeminiText {
         return message + " To let Gemini see your " + kind
             + " or data, choose Sharing options below, tick what to share and confirm, then send your question again."
     }
+    /// What the conversation adds to that message: a link to the Help page closest to the question (Windows 5.4.18,
+    /// `ScriptAIPane.GeminiHelpLink`). The other assistants are given StatsDirect's methods or its Help. Gemini receives the
+    /// typed question alone, so a question such as how to run an analysis makes it ask for a tool. "" when there is no page.
+    static func helpLink(_ message: String, nothingShared: Bool, question: String, help: URL) -> String {
+        guard message == toolBlocked, nothingShared else { return "" }
+        return HelpClosestPage.sentence(for: question, in: help)
+    }
     static let limit = "Gemini’s free allowance may be exhausted. Check your Google account and try again later."
     static let incomplete = "Gemini did not finish the reply. Review your question and try again."
     static let signInExpired = "Google sign-in expired. Reconnect in AI Options."

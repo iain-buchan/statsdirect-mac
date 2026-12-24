@@ -346,7 +346,7 @@ import WebKit
                 let passes = missing.isEmpty && (hasR || !needsR)
                 if !passes { failed += 1 }
                 var markers: [String] = [], rest = Substring(reply)
-                while let found = rest.range(of:#"\[\[method:[A-Za-z0-9_]+\]\]"#,options:.regularExpression) {
+                while let found = rest.range(of:#"\[\[method:[A-Za-z0-9_-]+\]\]"#,options:.regularExpression) {
                     markers.append(String(rest[found].dropFirst(9).dropLast(2))); rest = rest[found.upperBound...]
                 }
                 var line = "LIVE METHOD \(name): " + (passes ? "passes" : "FAILS") + (steps.isEmpty ? "" : " after " + steps.joined(separator:", "))

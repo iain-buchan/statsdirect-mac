@@ -69,7 +69,7 @@ extension Viewer {
             recovered.append(ReportEntry(id: UUID().uuidString, title: entry["title"] as? String ?? title,
                                          operation: operation, body: (index == 0 ? notes : "") + body,
                                          record: record,
-                                         helpPath: savedHelpPath(entry["helpPath"] as? String ?? analysisCatalog[operation]?["help"] as? String)))
+                                         helpPath: savedHelpPath(entry["helpPath"] as? String ?? methodHelp(ofOperation: operation))))
         }
         if recovered.isEmpty, !notes.isEmpty {
             recovered = [ReportEntry(id: UUID().uuidString, title: title, operation: "", body: notes, record: nil)]

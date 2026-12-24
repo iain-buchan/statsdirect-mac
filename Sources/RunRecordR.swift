@@ -79,6 +79,8 @@ enum RunRecordR {
         /// A column beyond the sheet's width read as blank cells rather than refused: for the band read either side of a column's
         /// recorded place when the column is looked for along the sheet.
         var blankBeyond = false
+        /// How the run read its columns, as the record names it. Propensity Scores and Regression keeps whole columns by row number.
+        var mode: String? = nil
 
         // Each bridge call reads a rectangular span. Only group columns whose data rows are identical.
         var reads: [ReadSpan: Set<Int>] {
@@ -125,7 +127,7 @@ enum RunRecordR {
                                        sheet: column["sheet"] as? String))
             }
             if reason == nil, columns.isEmpty { reason = "the record names no columns" }
-            let frame = Frame(name: name, file: file, path: path, sheet: input["sheet"] as? String ?? "", columns: columns)
+            let frame = Frame(name: name, file: file, path: path, sheet: input["sheet"] as? String ?? "", columns: columns, mode: input["mode"] as? String)
             if reason == nil {
                 let asked = frame.readCellCount
                 cells += asked
@@ -409,6 +411,9 @@ final class EngineWorkbookReader {
         let name: String
         let snapshot: String?
         let formulaRegions: [(columns: ClosedRange<Int>, rows: ClosedRange<Int>)]
+        let hidden: Bool, date1904: Bool
+        /// The file's hidden rows and columns, 0-based.
+        let hiddenSpans: [(columns: Bool, places: ClosedRange<Int>)]
     }
     private struct ReadColumn: Hashable {
         let span: RunRecordR.ReadSpan
@@ -432,7 +437,12 @@ final class EngineWorkbookReader {
                           c0 >= 0, c1 >= c0, c1 < RunRecordR.maxColumn, r0 >= 0, r1 >= r0, r1 < RunRecordR.maxRow else { return nil }
                     return (c0...c1, r0...r1)
                 }
-                return Sheet(name: sheet["name"] as? String ?? "", snapshot: sheet["snapshot"] as? String, formulaRegions: regions)
+                let hidden: [(columns: Bool, places: ClosedRange<Int>)] = (sheet["hiddenSpans"] as? [[String: Any]] ?? []).compactMap { span in
+                    guard let first = RunRecordR.integer(span["first"]), let last = RunRecordR.integer(span["last"]), first <= last else { return nil }
+                    return (span["columns"] as? Bool == true, first...last)
+                }
+                return Sheet(name: sheet["name"] as? String ?? "", snapshot: sheet["snapshot"] as? String, formulaRegions: regions,
+                             hidden: sheet["hidden"] as? Bool == true, date1904: sheet["date1904"] as? Bool == true, hiddenSpans: hidden)
             }
         } catch {
             if (error as NSError).userInfo["workbookErrorCode"] as? String == "workbookPassword" { throw RunRecordR.Failure(message: "\(file) needs its password to open") }
@@ -456,13 +466,7 @@ final class EngineWorkbookReader {
             if let read = reads[key] {
                 output.append(["title": pointer.title, "values": read.texts, "kinds": read.kinds]); continue
             }
-            if decoded[snapshot] == nil {
-                let url = URL(fileURLWithPath: snapshot)
-                let contents = try await Task.detached { try Snapshot.decode(Data(contentsOf: url)) }.value
-                guard let decodedSheet = contents.first else { throw RunRecordR.Failure(message: "the worksheet \(name) of \(file) could not be decoded") }
-                decoded[snapshot] = decodedSheet.columns.reduce(into: [:]) { $0[$1.col] = $1 }
-            }
-            let c = pointer.column - 1, cells = decoded[snapshot]?[c]
+            let c = pointer.column - 1, cells = try await columns(of: sheet)[c]
             if ordinals[snapshot]?[c] == nil {
                 var index: [UInt32: Int] = [:]
                 for (i, row) in (cells?.rows ?? []).enumerated() { index[row] = i }
@@ -492,6 +496,44 @@ final class EngineWorkbookReader {
             output.append(["title": pointer.title, "values": texts, "kinds": kinds])
         }
         return output
+    }
+    private func columns(of sheet: Sheet) async throws -> [Int: SnapshotColumn] {
+        guard let snapshot = sheet.snapshot else { return [:] }
+        if let known = decoded[snapshot] { return known }
+        let url = URL(fileURLWithPath: snapshot)
+        let contents = try await Task.detached { try Snapshot.decode(Data(contentsOf: url)) }.value
+        guard let decodedSheet = contents.first else { throw RunRecordR.Failure(message: "the worksheet \(sheet.name) of \(file) could not be decoded") }
+        let columns = decodedSheet.columns.reduce(into: [Int: SnapshotColumn]()) { $0[$1.col] = $1 }
+        decoded[snapshot] = columns
+        return columns
+    }
+    /// The whole columns that a recorded propensity analysis points to, as the file's worksheet holds them now: what
+    /// Grid/propensity-sheet.mjs gives for a workbook that is open, with the same refusals.
+    func readPropensity(_ frame: RunRecordR.Frame) async throws -> [[String: Any]] {
+        let end = try PropensityRecordReader.lastRow(of: frame)
+        guard let sheet = sheets.first(where: { $0.name == frame.sheet }) else { throw RunRecordR.Failure(message: "the worksheet \(frame.sheet) is no longer in \(file)") }
+        guard !sheet.hidden else { throw RunRecordR.Failure(message: "the worksheet \(frame.sheet) is hidden") }
+        if sheet.hiddenSpans.contains(where: { !$0.columns && $0.places.lowerBound < end }) { throw RunRecordR.Failure(message: "a row of the worksheet is hidden") }
+        let held = try await columns(of: sheet)
+        return try frame.columns.map { pointer in
+            let c = pointer.column - 1, cells = held[c]
+            if sheet.hiddenSpans.contains(where: { $0.columns && $0.places.contains(c) }) { throw RunRecordR.Failure(message: "a column of the worksheet is hidden") }
+            var values = [Any](repeating: NSNull(), count: end)
+            // The rows of formula cells whose result has not been met yet.
+            var formulaRows = Set<Int>()
+            for region in sheet.formulaRegions where region.columns.contains(c) && region.rows.lowerBound < end {
+                formulaRows.formUnion(region.rows.lowerBound...min(region.rows.upperBound, end - 1))
+            }
+            for (i, row) in (cells?.rows ?? []).enumerated() where row < UInt32(end) {
+                guard let cells else { break }
+                let r = Int(row), kind = Int(cells.kinds[i]), text = cells.texts[i] ?? ""
+                if cells.formulas[i] != nil { formulaRows.insert(r) }
+                if kind != 0 { values[r] = try PropensityRecordReader.cell(kind: kind, number: cells.nums[i], text: text, date1904: sheet.date1904) }
+                if kind != 0 || cells.extras[i] == "{\"savedEmpty\":true}" { formulaRows.remove(r) }
+            }
+            guard formulaRows.isEmpty else { throw RunRecordR.Failure(message: "the workbook holds formula cells whose results are not saved") }
+            return ["heading": PropensityRecordReader.heading(values[0]), "values": Array(values.dropFirst())]
+        }
     }
     /// Closes the engine's copy and removes the snapshot files it wrote; returns a note for any file that was not removed.
     func close() async -> [String] {

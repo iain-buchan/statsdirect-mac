@@ -514,10 +514,14 @@ import WebKit
                 }
                 guard requestID==token else { return }
                 // Why a Gemini reply ended stays beside its question (Windows 5.4.12). It is never sent with a later one.
-                // A blocked request with nothing shared says how to share (Windows 5.4.17); the notice keeps the short words.
-                let geminiReason = viewer.aiService.provider == .gemini && !(error is CancellationError)
-                    ? (error as? GeminiFailure).flatMap { $0.kind == .turn ? $0.message : nil }
-                        .map { GeminiText.failureText($0, nothingShared: !sharing, worksheetButton: nil, report: reportMode) } : nil
+                // A blocked request with nothing shared says how to share (Windows 5.4.17), here and under the question box, and the
+                // conversation then also names the Help page closest to the question (Windows 5.4.18).
+                let turnReason = viewer.aiService.provider == .gemini && !(error is CancellationError)
+                    ? (error as? GeminiFailure).flatMap { $0.kind == .turn ? $0.message : nil } : nil
+                let geminiLine = turnReason.map { GeminiText.failureText($0, nothingShared: !sharing, worksheetButton: nil, report: reportMode) }
+                let geminiReason = geminiLine.map {
+                    $0 + GeminiText.helpLink(turnReason ?? "", nothingShared: !sharing, question: question, help: self.viewer.helpFolder)
+                }
                 if partial.isEmpty, sent, let geminiReason {
                     chat.messages.append(["id":replyID,"role":"assistant","text":geminiReason,"incomplete":"true","permissionAcknowledgment":"true"])
                 }
@@ -526,7 +530,7 @@ import WebKit
                 let back=returned || input.string.isEmpty
                 if back { input.string=question;chat.draft=question }
                 // A question that never left says so where it cannot be missed.
-                showNotice(error is CancellationError ? "Reply stopped." : AIConnectionText.failure(error,questionBack:back),
+                showNotice(error is CancellationError ? "Reply stopped." : geminiLine ?? AIConnectionText.failure(error,questionBack:back),
                            warning:!sent && !(error is CancellationError))
             }
         }

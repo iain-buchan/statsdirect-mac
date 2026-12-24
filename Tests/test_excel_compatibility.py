@@ -82,6 +82,29 @@ try:
             assert spans == [{"columns":True, "first":2, "last":2}, {"columns":False, "first":2, "last":3}], spans
             close(reply)
         print("PASS: hidden columns and filtered rows carried in ordinary and snapshot workbook reads")
+        # Rows hidden by default (every row below the data hidden, say): Excel then writes out only the rows that are shown, so a
+        # row that the file does not write is hidden. A default height of nothing says the same, and hides a row written without one.
+        plain = openpyxl.Workbook(); sheet = plain.active
+        for i in range(1, 7): sheet.append([i])
+        plain.save(folder / 'shown.xlsx')
+        def by_default(form):
+            def change(name, data):
+                if name != 'xl/worksheets/sheet1.xml': return data
+                text = re.sub(r'<row r="[25]".*?</row>', '', re.sub(r'<sheetFormatPr[^>]*/>', '<sheetFormatPr ' + form + '/>', data.decode(), count=1))
+                return text.replace('<row r="4"', '<row r="4" ht="15" customHeight="1"').encode()
+            return change
+        rest = {"columns":False, "first":6, "last":1048575}
+        for form, hidden in (('defaultRowHeight="15" zeroHeight="1"', [(1, 1), (4, 4)]), ('defaultRowHeight="0"', [(0, 2), (4, 5)])):
+            target = folder / 'by-default.xlsx'
+            variant(folder / 'shown.xlsx', target, transform=by_default(form))
+            reply = opened(target)
+            spans = reply["sheets"][0]["hiddenSpans"]
+            wanted = [{"columns":False, "first":first, "last":last} for first, last in hidden]
+            if wanted[-1]["last"] + 1 == rest["first"]: wanted[-1]["last"] = rest["last"]
+            else: wanted.append(rest)
+            assert spans == wanted, (form, spans, wanted)
+            close(reply)
+        print("PASS: rows hidden by default are hidden, below the data too, and the rows written out are not")
         expected = independent_values(FIXTURES / '10x10.xlsx')
         for name in ['10x10.xls', '10x10.xlsb', 'strict/10x10.xlsx']:
             source = FIXTURES / name; before = digest(source)
@@ -309,6 +332,7 @@ try:
                 elif kind == 'xlsb': write_xlsb(path, [('Data', sheet)], date1904)
                 else: write_xlsx(path, [('Data', sheet)], date1904, kind)
                 reply = opened(path, snapshot=str(folder / 'date-snapshots'))
+                assert reply['sheets'][0].get('date1904') is (True if date1904 else None), (system, kind, reply['sheets'][0].get('date1904'))
                 assert bool(reply.get('dataCopy')) == (kind != 'xlsx') and reply['formulaCount'] == (3 if kind == 'xlsx' else 0), (system, kind, reply)
                 decoded = json.loads(subprocess.check_output([sys.argv[2], str(ROOT / 'Tests/decode-snapshot.mjs'), reply['sheets'][0]['snapshot']], text=True))[0]['cells']
                 assert all(c['formula'] == '' for c in decoded) or kind == 'xlsx', (system, kind)

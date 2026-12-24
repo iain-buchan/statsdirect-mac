@@ -354,6 +354,9 @@
             <menu-item label="&amp;Spearman Rank Correlation" operation="Spearman" />
             <menu-item label="&amp;Nonparametric Linear Regression" operation="NonparametricLinearRegression" />
             <menu-item label="&amp;Cox (Proportional Hazards) Regression" operation="CoxRegression" />
+            <menu-item label="Propensit&amp;y Scores and Regression" command="propensity-scores" tooltip="Choose worksheet variables, match or weight two groups by propensity score, then review balance and compare outcomes">
+              <help chm-id="1408" />
+            </menu-item>
           </sub-items>
         </menu-item>
         <menu-item label="A&amp;greement">

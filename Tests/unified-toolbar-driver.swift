@@ -222,9 +222,11 @@ import WebKit
                     nativeRows.append(["kind":"branch","id":"","label":item.title,"path":path.joined(separator:" › "),"disabled":false])
                     append(submenu,path+[item.title]); continue
                 }
-                let id=item.representedObject as? String ?? (item.action == #selector(Viewer.showCalculator) ? "calculator" : nil)
-                guard let id else { continue }
-                let disabled=id != "calculator" && (v.analysisCatalog[id] == nil || v.analysisCatalog[id]?["unavailable"] != nil)
+                // Two items of these menus are no operation: each opens a tool of its own, and Analyse offers both.
+                let tools:[Selector:String]=[#selector(Viewer.showCalculator):"calculator",#selector(Viewer.showPropensityScores):PropensityGuide.command]
+                let tool=item.action.flatMap{tools[$0]}
+                guard let id=item.representedObject as? String ?? tool else { continue }
+                let disabled=tool == nil && (v.analysisCatalog[id] == nil || v.analysisCatalog[id]?["unavailable"] != nil)
                 nativeRows.append(["kind":"leaf","id":id,"label":item.title,"path":path.joined(separator:" › "),"disabled":disabled])
             }
         }

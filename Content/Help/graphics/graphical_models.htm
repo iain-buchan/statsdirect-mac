@@ -55,7 +55,8 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p>This function reviews adjustment for the total effect. It does not fit a model, read your observations or test the diagram against data.</p>
         <h2>Linking variables to worksheet columns</h2>
         <p>A variable added from a heading is linked to its column. The link holds the workbook’s file name, the worksheet name, the heading row, the column letters and the heading text. To link a variable that is already in the diagram, drag a heading onto it, or select the variable, choose the heading under <b>Link to heading</b> on the <b>Variable</b> tab and choose <b>Link</b>. A column can be linked to one variable only. A display name can differ from the heading; changing it does not rename the worksheet column.</p>
-        <p>When the worksheet changes while a diagram is open, its links wait for your review again: choose <b>Read headings</b>, review the matching links and confirm them. If a heading has been moved or renamed, select the variable and link it to the correct column.</p>
+        <p>A diagram finds its columns again by their headings when you open it and whenever the worksheet has changed. There is nothing to confirm. A link follows its column when the column has moved within its heading row, when the worksheet has another name, and when you save the workbook under another name while the diagram is open. A link that holds a column letter without a heading (row 0) keeps its letter.</p>
+        <p>If a heading is no longer in its place and is not in exactly one other place, its variable is marked <b>not found</b>, and <b>Workbook links</b> on the <b>Total effect</b> tab names it: choose <b>Read headings</b> and drag the right heading onto the variable. If the workbook is not open, <b>Workbook links</b> says so and the diagram stays as it is. When the workbook in front has the same columns under another name, such as a copy, a button there links the diagram to it. The adjustment sets do not depend on the links.</p>
         <h2>Adding a diagram to a report</h2>
         <p><b>Add to report</b> puts the diagram into the report that receives results, as an item headed <b>Graphical model</b>. A new report is made if none is open. The report comes to the front, so that you see what was added; click the Graphical Model Designer tab to return to the diagram. The item holds:</p>
         <ul>
@@ -69,14 +70,14 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p>Double-click the picture of the diagram in the report, or right-click it and choose <b>Edit diagram</b>. The Graphical Model Designer tab comes to the front with the diagram, ready to change.</p>
         <ul>
             <li>The report keeps the item that it has. <b>Add to report</b> adds the changed diagram as a new item; you can then delete the earlier one from the report.</li>
-            <li>The diagram opens without a file of its own: choose <b>Save diagram</b> to keep it as one. Its links wait for your confirmation, as those of an opened file do.</li>
+            <li>The diagram opens without a file of its own: choose <b>Save diagram</b> to keep it as one. It finds its worksheet columns as an opened file does.</li>
             <li>If the editor holds another diagram with changes that are not saved, StatsDirect asks before it discards them.</li>
         </ul>
         <p>For this the report carries the diagram with its picture, also when you save the report and open it again, or copy the item to another report. Anyone who has the report file can open the diagram in StatsDirect. Copies in Word, PDF and other programs, and charts that you save as pictures, hold the picture alone.</p>
         <h2>Saving and opening diagrams</h2>
         <ul>
             <li><b>Save diagram</b> (Ctrl+S) keeps the editable diagram as a file of its own, with the ending .json. It asks for a name the first time and then saves to the same file; the file’s name is shown under the diagram’s title. <b>File_Save As</b> (Ctrl+Shift+S) saves the diagram under another name.</li>
-            <li><b>Open diagram</b> (Ctrl+O) opens a diagram file, as <b>File_Open</b> does. The links of an opened file wait for your confirmation: with the workbook shown under <b>Workbook</b>, choose <b>Read headings</b>, review the matching links and confirm that the same variables are still in those columns. StatsDirect compares only the file name, the headings and their positions.</li>
+            <li><b>Open diagram</b> (Ctrl+O) opens a diagram file, as <b>File_Open</b> does. If its workbook is open, the diagram finds its worksheet columns by itself. StatsDirect compares only the file name, the headings and their positions, and reads no observations.</li>
             <li><b>Add to report</b> keeps a picture of the diagram, with its adjustment sets, in a report. You can open the diagram again from there.</li>
             <li><b>Export SVG</b> saves a picture of the diagram.</li>
         </ul>

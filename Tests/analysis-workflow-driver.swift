@@ -66,6 +66,7 @@ private final class WorksheetMenuProbe: NSObject {
                     else if CommandLine.arguments.contains("--worksheet-ux-only") {
                         try await worksheetContext(viewer); try await worksheetEditSafety(viewer); try await worksheetRangePicking(viewer)
                     }
+                    else if CommandLine.arguments.contains("--worksheet-select-all-only") { try await worksheetSelectAll(viewer) }
                     else if CommandLine.arguments.contains("--worksheet-repeat-only") { try await worksheetRepeat(viewer) }
                     else if CommandLine.arguments.contains("--worksheet-writeback-only") { try await worksheetWriteback(viewer); try await worksheetApplyFunction(viewer) }
                     else if CommandLine.arguments.contains("--worksheet-transform-only") { try await worksheetApplyFunction(viewer) }
@@ -76,6 +77,7 @@ private final class WorksheetMenuProbe: NSObject {
                         try await worksheetContext(viewer)
                         try await worksheetEditSafety(viewer)
                         try await worksheetRangePicking(viewer)
+                        try await worksheetSelectAll(viewer)
                         try await worksheetRepeat(viewer)
                         try await worksheetWriteback(viewer)
                         try await worksheetApplyFunction(viewer)

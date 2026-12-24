@@ -19,9 +19,10 @@ scripts the parent's; the two-level inputs (the replicated two-way and nested an
 through the Mac's own prompts and are recorded as the frame2d and covariance kinds the "# nested:" header takes; and the inverse records
 of the Distributions calculator print figures the help's scripts print; and, as Options.cs, Options2.cs and Options3.cs do, runs with the
 options, sizes and confidence levels the help's examples do not have go through the Mac's own prompts, their scripts run in R, and the
-figures and limits R prints are compared with the engine's. The scripts run with the program's own R library on the path, where the
+figures and limits R prints are compared with the engine's. The help's examples are also selected in a worksheet, to the last row of their
+data and past it, and give the same results, reports, written columns and scripts. The scripts run with the program's own R library on the path, where the
 method comparison recipe's mcr package is installed when missing."""
-import sys, json, hashlib, math, os, re, subprocess, tempfile
+import sys, collections, json, hashlib, math, os, re, subprocess, tempfile
 from pathlib import Path
 from datetime import datetime, timedelta
 ROOT = Path(__file__).resolve().parents[1]
@@ -739,10 +740,11 @@ REAL_RUN_COLUMNS = {'Chi2byNWithTrend': {'data': [{'title': 'score', 'values': [
 # Mantel-Haenszel screen's example shows the exact limits, which the 5.3.8 recipe takes from the run's own choice (try_exact, which has no default).
 REAL_RUN_SETTINGS = {'SurvivalPlot': {'group-count': 2}, 'WeiLachin': {'nr': 4}, 'PoissonRegression': {'has-exposure': 'true'}, 'TPaired': {'doAgreement': True},
                      'MantelHaenszelScreen': {'try_exact': True}}
-def run_example(session, example, parent=None, keep=False, extra=None, preferences=None):
+def run_example(session, example, parent=None, keep=False, extra=None, preferences=None, select=None):
     """Answers the operation's prompts from the example: frames by the name the operation asks them by, else the example's columns in order (one
     at a time to a single-column prompt, the rest to a wider one), a screen-typed 2 by 2 from its cell settings, the Distributions calculator's
-    boxes, settings by parameter name (a confidence level as a percentage, an option as its value), optional frames skipped, defaults otherwise."""
+    boxes, settings by parameter name (a confidence level as a percentage, an option as its value), optional frames skipped, defaults otherwise.
+    `select` may change an answer before it is sent (the columns of a frame selected in a worksheet rather than entered)."""
     id, state = session.start(example['operation'], preferences, parent=parent); used = set(); settings = dict(example.get('settings') or {}); settings.update(REAL_RUN_SETTINGS.get(example['operation'], {})); settings.update(extra or {})
     pool = [dict(c) for key in ('data', 'list') for c in example.get(key, [])]
     # the example's named inputs, each a pool of columns: a prompt put once for each group or repeat takes the next of them (as many as it
@@ -831,6 +833,7 @@ def run_example(session, example, parent=None, keep=False, extra=None, preferenc
     for _ in range(100):
         if state.get('state') != 'input': break
         p = state['prompt']; value = answer(p)
+        if select and value is not None: value = select(p, value)
         if value is None or p.get('error'): session.close(id); raise AssertionError('%s: %s' % (example['operation'], p.get('error') or 'unanswered prompt %s (%s)' % (p.get('name'), p['kind'])))
         session.request(action='answer', id=id, token=state['token'], value=value); state = session.wait(id)
     if not keep or state.get('state') != 'complete': session.close(id)
@@ -1071,6 +1074,65 @@ not_suggested = {op: sorted(set(names) - {s.get('operation') for s in (real[op].
 not_suggested = {op: m for op, m in not_suggested.items() if m}
 for op, m in sorted(not_suggested.items()): print('      %s does not suggest %s' % (op, ', '.join(m)), flush=True)
 check(not not_suggested and len(with_follow_ons) >= 15, 'every operation with follow-ons (%d of the %d run) suggests each unconditional one its template names after its run on the help\'s example' % (len(with_follow_ons), len(real)))
+# The same examples selected in a worksheet, to the last row of their data and then 40 rows past it, as Edit > Select All takes in every row
+# used on the sheet (a rectangle dragged past the data or a last row typed below them does the same). The columns end where Windows ends them
+# (StatsDirectUI/UI/CellArrayProcessor.cs; HostParameters.EndsAtData), so each result, report, column written back and R script is that of the
+# data alone. Up to Mac 1.2.11 columns of numbers and of text kept the blank rows. Where an analysis places its selections side by side row by
+# row, Windows keeps every row selected and so does the Mac: the figures are those of the data, the report may add how many rows it left out,
+# and a script's vectors can end in the NA of rows kept beside a longer selection. The two-level inputs, which FullEngine/HostComplexData.cs
+# puts together, are given as entered data here too.
+KEPT_ROWS = {'NumericPreserveRows', 'CategoryCombineAllColumns'}
+# Labels end at their data but must match numbers that keep every row selected, and subjects and groups that keep every row must match times
+# that end at their data. Windows asks for matching ranges there, with the same number of rows; so does the Mac, in the same words.
+ASKED_AGAIN = {'ProportionMeta': (62, 22), 'TimeSeriesSummary': (168, 208)}
+MONTE_CARLO = {'AbridgedLifetable': ('med_lci', 'med_uci', 'elb_mc_lci', 'elb_mc_uci')}   # simulated afresh in every run
+def in_worksheet(blank_rows, made):
+    def select(p, value):
+        if p['kind'] != 'grid' or not p.get('mode') or p.get('screen') or not isinstance(value, dict) or not value.get('columns'): return value
+        last = max(len(c['values']) for c in value['columns']) + blank_rows + 1
+        columns = [{'title': c['title'], 'values': ['*' if v is None else csharp(v) if is_number(v) else str(v) for v in c['values']] + [''] * (last - 1 - len(c['values']))} for c in value['columns']]
+        made.append(p['name'])
+        return {'source': 'help.xlsx / Example', 'preserveRows': True, 'columns': columns, 'range': {'firstRow': 2, 'lastRow': last, 'columns': list(range(len(columns)))},
+                'worksheet': {'workbook': 'help.xlsx', 'sheet': 0, 'sheetName': 'Example', 'hasTitle': True, 'titles': [c['title'] for c in columns]}}
+    return select
+def report_lines(html): return [line.strip() for line in re.sub(r'<[^>]+>', '\n', re.sub(r'<svg.*?</svg>', '[chart]', html or '', flags=re.S)).split('\n') if line.strip()]
+def charts(html): return re.findall(r'<svg.*?</svg>', re.sub(r'[0-9a-f]{32}', '', html or ''), re.S)
+def alike(a, b):
+    if is_number(a) and is_number(b): return a == b or math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12)
+    if isinstance(a, dict) and isinstance(b, dict): return a.keys() == b.keys() and all(alike(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list): return len(a) == len(b) and all(map(alike, a, b))
+    return a == b
+def script_of(run):   # less when it ran and the rows selected, which the past selection extends
+    return re.sub(r', from StatsDirect, .*|(rows? \d+ to )\d+', r'\1', rs.write(run['record'], None, [])['text']) if isinstance(run.get('record'), str) else ''
+def results(run, op): return {k: re.sub(r'userdir <- "[^"]*"', '', v) if isinstance(v, str) else v for k, v in run['values'].items() if k not in MONTE_CARLO.get(op, ())}
+def without_tails(value): return re.sub(r'(, ?NA)+\)', ')', value) if isinstance(value, str) else value
+selections = collections.Counter(); past_data = {}; beside_rows = set(); left_out = set()
+for op in runnable:
+    made = []; exact = run_example(s, examples[op], select=in_worksheet(0, made))
+    if not made: continue
+    selections[op] = len(made)
+    try: past = run_example(s, examples[op], select=in_worksheet(40, []))
+    except AssertionError as e:
+        required, provided = ASKED_AGAIN.get(op, (0, 0))
+        if str(e) != '%s: Error: each selected column must provide %d data rows. This selection provides %d rows.\r\n\r\nSelect matching row ranges, checking their first and last rows and any blank or hidden rows.' % (op, required, provided): past_data[op] = str(e)
+        else: selections[op] = 0
+        continue
+    a, b = results(exact, op), results(past, op); before, after = report_lines(exact['html']), report_lines(past['html']); scripts = [script_of(exact), script_of(past)]
+    if isinstance(past.get('record'), str) and any(i.get('mode') in KEPT_ROWS for i in json.loads(past['record'])['inputs']):
+        beside_rows.add(op); scripts = [without_tails(text) for text in scripts]; a, b = ({k: without_tails(v) for k, v in x.items()} for x in (a, b))
+        # the lines the report adds, each naming the rows left out (40 for each selection), which a list of titles can carry as well
+        added = [line for line in after if line not in before]
+        if added and all(re.search(r'\b(40|80|120|160)\b', line) for line in added):
+            left_out.add(op); after = [line for line in after if line not in added]
+            a, b = ({k: v for k, v in x.items() if is_number(v)} for x in (a, b))
+    differing = [what for what, same in (('results', alike(a, b)), ('report', before == after or op in MONTE_CARLO), ('charts', charts(exact['html']) == charts(past['html'])),
+                                         ('columns written back', alike(exact.get('frames'), past.get('frames'))), ('R script', scripts[0] == scripts[1])) if not same]
+    if differing: past_data[op] = ', '.join(differing)
+for op, why in sorted(past_data.items()): print('      %s past its data: %s' % (op, why.replace('\r\n', ' ')[:300]), flush=True)
+asked_again = {op for op, n in selections.items() if n == 0}
+check(not past_data and len(selections) >= 90 and asked_again == set(ASKED_AGAIN),
+      'the help\'s examples of %d operations, %d worksheet selections, give the same results, report, charts, written columns and R script when each selection runs 40 rows past its data (%d of them keep rows beside others, and %d of those reports add how many were left out); %s ask for matching ranges, as on Windows'
+      % (len(selections) - len(asked_again), sum(selections.values()), len(beside_rows), len(left_out), ' and '.join(sorted(asked_again))) + ('; differing: ' + ', '.join(sorted(past_data)) if past_data else ''))
 # Where the dialog differs from the help's example: settings the dialog does not record under the example's name (asked on a branch the
 # default answers do not take; worked out from the inputs the dialog takes instead; written back by the operation as a result under the same
 # name). The rank correlation calculators record the score (df2) they work

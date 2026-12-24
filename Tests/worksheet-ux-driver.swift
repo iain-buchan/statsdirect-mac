@@ -140,6 +140,83 @@ extension AnalysisWorkflowTests {
         try check(true, "reliability audit D6: an idle edited table still asks and closes on Close Table")
     }
 
+    /// Edit ▸ Select All takes in every row used on the sheet, here down to row 299 where the counts end at row 5. The analysis takes the
+    /// data, as on Windows: the next steps offer rows 2 to 5, and the record, read again from the worksheet, gives an R script with the 4
+    /// values of each column and nothing after them. Labels whose last row is typed below them end at their data too.
+    @MainActor static func worksheetSelectAll(_ viewer: Viewer) async throws {
+        let grid = viewer.newDocument(kind: "grid", title: "Select All fixture", url: viewer.root.appendingPathComponent("Grid/index.html"))
+        defer { viewer.remove(grid) }
+        grid.workbookName = "Blood groups.xlsx"   // a workbook that was never saved is found again by its name, if no other open one has it
+        try await wait { try await yes(grid, "!!window.statsDirectGrid") }
+        _ = try await grid.web.callAsyncJavaScript("""
+        const column = (col, values) => values.map((value, row) => ({col, row, text: String(value), kind: typeof value === 'number' ? 'number' : 'text'}));
+        await statsDirectGrid.loadWorkbook({name:'Blood groups',sheets:[{name:'Data',rows:299,columns:4,headerRow:true,cells:[
+          ...column(0,['Group','O','A','B','AB']), ...column(1,['Observed',67,83,29,8]), ...column(2,['Expected',.44,.45,.08,.03]),
+          {col:3,row:0,text:'Elsewhere',kind:'text'}, {col:3,row:298,text:'1',kind:'number'}
+        ]}]});
+        return true;
+        """, arguments: [:], in: nil, contentWorld: .page)
+        guard let appMenu = NSApp.mainMenu, let selectAll = item(appMenu, "selectAll") else { return try check(false, "Edit ▸ Select All is in the menu") }
+        viewer.tabs.selectTabViewItem(grid.item)
+        viewer.window.makeFirstResponder(grid.web)
+        // Select All takes the extent of the worksheet as last drawn, so it is chosen again until the loaded one has been.
+        try await wait {
+            if try await yes(grid, "(()=>{const s=statsDirectGrid.analysisSource();return s.name==='Blood groups / Data'&&s.selection.length===4&&s.range?.last===299;})()") { return true }
+            viewer.editCommand(selectAll)
+            return false
+        }
+        let report = viewer.makeReport()
+        defer { viewer.remove(report) }
+        viewer.openAnalysisOperation("ChiSquareGoodnessOfFit", label: "Chi-square goodness of fit test", sourceID: grid.id)
+        guard let form = viewer.active, form.kind == "operation" else { return try check(false, "the goodness of fit form opens") }
+        defer { viewer.remove(form) }
+
+        /// The step whose heading holds `heading`: ticks that column alone, and gives the rows the step offered before `last` is typed.
+        func choose(_ heading: String, column: Int, last: Int? = nil) async throws -> String {
+            let boxes = "[...document.querySelectorAll('main[data-operation-state=input] .column-chooser input[type=checkbox]')]"
+            let rows = "[...document.querySelectorAll('main[data-operation-state=input] .row-range input')]"
+            try await wait {
+                try await yes(form, "[...document.querySelectorAll('main[data-operation-state=input] form h2')].some(h=>h.textContent.includes(\(viewer.jsString(heading))))&&\(boxes).length===4&&\(rows).length===2")
+            }
+            _ = try await js(form, "\(boxes).forEach((box,i)=>{if(box.checked!==(i===\(column)))box.click();});true")
+            try await wait { try await yes(form, "\(boxes).every((box,i)=>box.checked===(i===\(column)))") }
+            let offered = try await js(form, "\(rows).map(input=>input.value).join('-')") as? String ?? "?"
+            if let last {
+                _ = try await js(form, "(()=>{const end=\(rows)[1];Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(end,'\(last)');end.dispatchEvent(new Event('input',{bubbles:true}));return true})()")
+                try await wait { try await yes(form, "\(rows)[1].value==='\(last)'") }
+            }
+            let button = "document.querySelector('main[data-operation-state=input] form button[type=submit]:not(:disabled)')"
+            try await wait { try await yes(form, "!!" + button) }
+            _ = try await js(form, button + ".click();true")
+            return offered
+        }
+        let first = try await choose("Select observed counts", column: 1)
+        let second = try await choose("Select cell probabilities", column: 2)
+        let third = try await choose("Select category names", column: 0, last: 299)
+        try await wait { form.completedJobID != nil && report.reportEntries?.count == 1 }
+        try check(first == "2-299" && second == "2-5" && third == "2-5",
+                  "after Edit ▸ Select All of a sheet used to row 299 the first step takes rows 2 to 299, and the later steps offer the 4 rows of data (\(first), \(second), \(third))")
+        let entry = report.reportEntries![0]
+        try check(entry.body.contains("17.048101"), "the goodness of fit test of the 4 counts gives chi-square 17.048101, as R does")
+
+        guard let text = entry.record, var record = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              let inputs = record["inputs"] as? [[String: Any]] else { return try check(false, "the result has a record of its run") }
+        let selected = inputs.compactMap { ($0["columns"] as? [[String: Any]])?.first?["rows"] as? [Int] }
+        record["data"] = nil   // the record of a large selection holds no values: the script reads them from the worksheet again
+        let pointers = String(decoding: try JSONSerialization.data(withJSONObject: record), as: UTF8.self)
+        let frames = try await viewer.recordFrames(pointers)
+        for (name, record) in [("held in the record", text), ("read again from the worksheet", pointers)] {
+            let answer: [String: Any] = try await withCheckedThrowingContinuation { continuation in
+                viewer.analysisRequest(["record": record, "title": NSNull(), "frames": record == text ? [] : frames], entry: "statsdirect_r_script") { continuation.resume(with: $0) }
+            }
+            let script = answer["text"] as? String ?? ""
+            let vectors = ["observed <- c(67, 83, 29, 8) ", "expected <- c(0.44, 0.45, 0.08, 0.03) ", "names <- c(\"O\", \"A\", \"B\", \"AB\") "]
+            if !vectors.allSatisfy(script.contains) { print("SCRIPT:", script.prefix(1500)) }
+            try check(selected == [[1, 299], [1, 5], [1, 299]] && vectors.allSatisfy(script.contains) && !script.contains("# NOTE:"),
+                      "the R script of that result has the 4 values of each column and no blank rows (values \(name))")
+        }
+    }
+
     @MainActor static func worksheetRangePicking(_ viewer: Viewer) async throws {
         let grid = viewer.newDocument(kind:"grid",title:"Picker fixture",url:viewer.root.appendingPathComponent("Grid/index.html"))
         defer { viewer.remove(grid) }

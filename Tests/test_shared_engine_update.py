@@ -5,14 +5,21 @@ MixedSelectionChecks and LogisticStackingChecks at 3de5558. The alignment
 records follow 5.3.6 (506cb4bf), whose run record leaves out a selection's tail
 rows blank in every frame (RunRecord.KeptRows). They exercise actual worksheet
 answers and follow-on operations rather than calling builtins directly.
+
+The selection_end checks are for worksheet selections that run past the data
+(Edit > Select All, a rectangle dragged past them, a last row typed below them):
+the columns end where Windows ends them (CellArrayProcessor.ProcessCellArray),
+and only the modes that keep rows for alignment keep the blank ones.
 """
 from html.parser import HTMLParser
 import hashlib
 import json
 import math
 import os
+from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 from r_runtime import rscript
 from test_menu import ROOT, Session, columns
@@ -151,6 +158,22 @@ for (name in c("base", "before", "after")) {
   emit(paste0("logistic_",name), c(unname(coef(fit)), unname(sqrt(diag(vcov(fit)))),
                                  deviance(fit), df.residual(fit), nobs(fit)))
 }
+fit <- chisq.test(c(67,83,29,8), p=c(.44,.45,.08,.03))
+emit("goodness_of_fit", c(fit$statistic, fit$parameter, fit$p.value))
+# The help's aspirin trials: treated and their deaths, controls and their deaths.
+n1 <- c(615,758,832,317,810,2267,8587); a <- c(49,44,102,32,85,246,1570)
+n2 <- c(624,771,850,309,406,2257,8600); b <- c(67,64,126,38,52,219,1720)
+total <- n1+n2; deaths <- a+b
+emit("relative_risk", sum(a*n2/total)/sum(b*n1/total))
+emit("risk_difference", sum((a*n2-b*n1)/total)/sum(n1*n2/total))
+observed_less_expected <- sum(a-n1*deaths/total)
+variance <- sum(n1*n2*deaths*(total-deaths)/(total^2*(total-1)))
+emit("peto", c(exp(observed_less_expected/variance), observed_less_expected/sqrt(variance)))
+fit <- mantelhaen.test(array(rbind(a,b,n1-a,n2-b), dim=c(2,2,7)), correct=TRUE)
+emit("mantel", c(fit$estimate, fit$statistic, fit$p.value))
+groups <- list(c(5,7,6,9,8), c(8,11,10), c(12,9,14,13))
+fit <- anova(lm(unlist(groups) ~ factor(rep(1:3, lengths(groups)))))
+emit("one_way", c(fit$"F value"[1], fit$Df))
 '''
     output = subprocess.check_output([rscript(), '--vanilla', '-e', code], text=True)
     references = {}
@@ -160,7 +183,8 @@ for (name in c("base", "before", "after")) {
         references[name] = list(map(float, values))
     assert set(references) == {'differences_2x3', 'differences_3x2', 'differences_edges',
                                'walsh', 'tied_slopes', 'categorical', 'logistic_base',
-                               'logistic_before', 'logistic_after'}, output
+                               'logistic_before', 'logistic_after', 'goodness_of_fit', 'relative_risk',
+                               'risk_difference', 'peto', 'mantel', 'one_way'}, output
     return references
 
 
@@ -462,6 +486,272 @@ def logistic_checks(session, reference):
     print('PASS: grouped logistic omits a missing TOTAL before stacking, in either order, retaining five patterns and matching complete-case R coefficients, SEs and deviance', flush=True)
 
 
+# A sheet used to row 299 because another of its columns is that long: Edit > Select All takes in rows 2 to 299 of every column.
+LAST_USED = 299
+ROW_ADVICE = '.\r\n\r\nSelect matching row ranges, checking their first and last rows and any blank or hidden rows.'
+
+
+def to_row(last, titles, values):
+    """The form's answer for whole columns selected from row 2 to row `last`, with blank cells below their data."""
+    answer = recorded_worksheet(titles, [list(column) + [''] * (last - 1 - len(column)) for column in values])
+    answer['preserveRows'] = True
+    return answer
+
+
+def row_count(required, fewest, most=None):
+    provided = f'{fewest} rows' if most is None else f'{fewest} to {most} rows per column'
+    return f'Error: each selected column must provide {required} data rows. This selection provides {provided}{ROW_ADVICE}'
+
+
+def follow(session, operation, answers):
+    """Session.run, also giving the number of rows each worksheet prompt asks for. It stops at a refused answer, whose words
+    are then the state's prompt error."""
+    ident, state = session.start(operation, PREFERENCES)
+    lengths = {}
+    try:
+        while state['state'] == 'input' and not state['prompt'].get('error'):
+            prompt = state['prompt']
+            name = prompt.get('name')
+            if prompt['kind'] == 'grid':
+                lengths[name] = prompt.get('length')
+            if name in answers:
+                value = answers[name]
+            elif prompt['kind'] == 'grid':
+                value = {'skip': True}
+            elif prompt['kind'] == 'options':
+                value = {option['value']: option['selected'] for option in prompt['options']}
+            elif prompt['kind'] in ('fields', 'settings'):
+                value = {field['name']: field['defaultValue'] for field in prompt['fields']}
+            elif prompt.get('confirmPadding'):
+                value = answers['pad']
+            else:
+                value = prompt.get('defaultValue')
+                if value is None:
+                    value = prompt['options'][0]['value'] if prompt['kind'] == 'option' else False
+            session.request(action='answer', id=ident, token=state['token'], value=value)
+            state = session.wait(ident)
+        return state, lengths
+    finally:
+        session.close(ident)
+
+
+def completed(session, operation, answers):
+    state, lengths = follow(session, operation, answers)
+    assert state['state'] == 'complete', (operation, state.get('error'), (state.get('prompt') or {}).get('error'))
+    return state, lengths
+
+
+def refused(session, operation, answers, name, words):
+    state, _ = follow(session, operation, answers)
+    assert state['state'] == 'input' and state['prompt'].get('name') == name, (operation, state)
+    assert state['prompt']['error'] == words, (operation, state['prompt']['error'], words)
+
+
+def acquired(result, name):
+    """An input's columns as the record points to them, and the values it holds."""
+    record = json.loads(result['record'])
+    pointer = next(item for item in record['inputs'] if item['name'] == name)
+    assert pointer['kind'] == 'frame', pointer
+    return pointer, list(record['data'][name].values())
+
+
+def ends_at_data(result, name, last, values):
+    pointer, held = acquired(result, name)
+    assert [c['rows'] for c in pointer['columns']] == [[1, last]] * len(values), pointer   # the rows selected, as on Windows
+    assert [c['hash'] for c in pointer['columns']] == [value_hash(v) for v in values], (pointer, values)
+    assert held == values, (held, values)
+
+
+class Writer:
+    """The statsdirect_r_script entry: a record, and for one without its values the worksheet cells it points to."""
+    def __init__(self):
+        self.process = subprocess.Popen([
+            str(ROOT / 'Tests/engine-driver'),
+            os.environ.get('STATSDIRECT_TEST_ENGINE', str(ROOT / 'FullEngine/publish/StatsDirectEngine.dylib')),
+            'statsdirect_r_script'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def write(self, record, frames=()):
+        self.process.stdin.write(json.dumps({'record': record, 'frames': list(frames)}) + '\n')
+        self.process.stdin.flush()
+        script = json.loads(self.process.stdout.readline())
+        assert script.get('hasRecipe') and not script.get('dataUnavailable'), script
+        return script
+
+    def close(self):
+        self.process.stdin.close()
+        self.process.wait()
+
+
+def run_script(text, check=''):
+    """What a script prints in R. It runs from a file, since a recipe is longer than Rscript -e takes."""
+    (ROOT / '.build').mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='selection-end-', dir=ROOT / '.build') as folder:
+        path = Path(folder) / 'script.R'
+        path.write_text(text + check)
+        result = subprocess.run([rscript(), '--vanilla', '--encoding=UTF-8', str(path)], cwd=folder, text=True, capture_output=True, timeout=60)
+    assert result.returncode == 0, (result.stdout[-1500:], result.stderr[-1500:])
+    return result.stdout
+
+
+BLOOD_GROUPS = {'observed': ('Observed', [67, 83, 29, 8]), 'expected': ('Expected', [.44, .45, .08, .03]),
+                'names': ('Group', ['O', 'A', 'B', 'AB'])}
+TRIALS = {'sn': ('Treated', [615, 758, 832, 317, 810, 2267, 8587]), 'sr': ('Treated deaths', [49, 44, 102, 32, 85, 246, 1570]),
+          'xn': ('Controls', [624, 771, 850, 309, 406, 2257, 8600]), 'xr': ('Control deaths', [67, 64, 126, 38, 52, 219, 1720]),
+          'strata': ('Trial', ['MRC-1', 'CDP', 'MRC-2', 'GASP', 'PARIS', 'AMIS', 'ISIS-2'])}
+
+
+def selection_end_checks(session, reference):
+    """Whole columns selected past their data: the later prompts ask for the rows of data, the record and the script hold the data
+    alone, and the figures are R's."""
+    writer = Writer()
+    try:
+        select = lambda columns, last: {name: to_row(last, [title], [values]) for name, (title, values) in columns.items()}
+        for route, last in (('Edit > Select All', LAST_USED), ('a rectangle dragged past the data', 20), ('a last row typed below the data', 60)):
+            result, lengths = completed(session, 'ChiSquareGoodnessOfFit', select(BLOOD_GROUPS, last))
+            assert lengths == {'observed': None, 'expected': 4, 'names': 4}, (route, lengths)
+            for name, (_, values) in BLOOD_GROUPS.items():
+                ends_at_data(result, name, last, [values])
+            compare([result['values'][key] for key in ('chi2', 'df', 'p')], reference['goodness_of_fit'], route)
+            text = writer.write(json.loads(result['record']))['text']
+            assert 'NA' not in text.split('\nif (!is.null(names))')[0] and '""' not in text, text
+            assert [r_vector(text, name) for name in BLOOD_GROUPS] == [values for _, values in BLOOD_GROUPS.values()], text
+            printed = run_script(text)
+            assert 'Chi-square = %.6f  df = 3' % reference['goodness_of_fit'][0] in printed, printed
+            print(f'PASS: chi-square goodness of fit on {route}: 4 rows asked for, recorded and written to a script that runs in R, with R\'s chi-square and P', flush=True)
+        # The names can be skipped. R's chisq.test stops on a missing count, so the padded ones stopped it until the recipe left them out.
+        result, _ = completed(session, 'ChiSquareGoodnessOfFit', select({k: BLOOD_GROUPS[k] for k in ('observed', 'expected')}, LAST_USED))
+        assert 'Chi-square = %.6f' % reference['goodness_of_fit'][0] in run_script(writer.write(json.loads(result['record']))['text'])
+
+        for operation, outputs, name in (('RelativeRiskMeta', ('rr',), 'relative_risk'), ('RiskDifference', ('rmh',), 'risk_difference'),
+                                         ('PetoMeta', ('por', 'z'), 'peto'), ('Mantel', ('odds', 'chi_mantel', 'chi_p'), 'mantel')):
+            result, lengths = completed(session, operation, select(TRIALS, LAST_USED))
+            assert lengths == {'sn': None, 'sr': 7, 'xn': 7, 'xr': 7, 'strata': 7}, (operation, lengths)
+            for prompt, (_, values) in TRIALS.items():
+                ends_at_data(result, prompt, LAST_USED, [values])
+            compare([result['values'][key] for key in outputs], reference[name], operation)
+            exact, _ = completed(session, operation, select(TRIALS, 8))
+            assert result['values'] == exact['values'], (operation, result['values'], exact['values'])
+            script, short = (writer.write(json.loads(r['record']))['text'] for r in (result, exact))
+            places = lambda text: re.sub(r'(rows 1 to )\d+|(StatsDirect, ).*', r'\1\2', text)
+            assert places(script) == places(short), (operation, 'the script differs from that of the data alone', script[:1500])
+            printed = run_script(script)
+            assert '%.6f' % abs(result['values'][outputs[0]]) in printed and 'rows not used' not in printed, (operation, printed)
+            print(f'PASS: {operation} on Edit > Select All: 7 trials asked for, recorded and scripted, with the pooled estimate R gives and the figures of the 7 rows alone', flush=True)
+
+        bars = [[3, 5, 2], [4, 1, 6]]
+        result, lengths = completed(session, 'BarPlot', {'values': to_row(LAST_USED, ['North', 'South'], bars), 'labels': to_row(LAST_USED, ['Year'], [['a', 'b', 'c']])})
+        assert lengths == {'values': None, 'labels': 3}, lengths
+        ends_at_data(result, 'values', LAST_USED, bars)
+        ends_at_data(result, 'labels', LAST_USED, [['a', 'b', 'c']])
+        run_script('pdf(NULL)\n' + writer.write(json.loads(result['record']))['text'], '\nstopifnot(identical(dim(bar_values), c(2L, 3L)), !anyNA(bar_values))\n')
+        print('PASS: a bar plot of Edit > Select All has 3 bars a series and 3 labels, in the record and in R', flush=True)
+
+        # The record of a large selection holds no values, so the cells it points to are read again. Its hash covers the data alone, as
+        # Windows's does; StatsDirect for Mac up to 1.2.11 hashed the blank rows too, and such a record still gets the values it held.
+        observed = BLOOD_GROUPS['observed'][1]
+        answers = select(BLOOD_GROUPS, LAST_USED)
+        result, _ = completed(session, 'ChiSquareGoodnessOfFit', answers)
+        record = json.loads(result['record'])
+        del record['data']
+        cells = [{'name': name, 'columns': [dict(column) for column in answers[name]['columns']]} for name in BLOOD_GROUPS]
+        script = writer.write(record, cells)
+        assert script['asked'] == list(BLOOD_GROUPS) and not script['relocate'] and 'has changed in the workbook' not in script['text'], script
+        assert [r_vector(script['text'], name) for name in BLOOD_GROUPS] == [values for _, values in BLOOD_GROUPS.values()], script['text']
+        older = json.loads(json.dumps(record))
+        for item in older['inputs']:
+            if item['name'] in BLOOD_GROUPS:
+                item['columns'][0]['hash'] = value_hash(BLOOD_GROUPS[item['name']][1] + [None] * 294)
+        script = writer.write(older, cells)
+        assert not script['relocate'] and 'has changed in the workbook' not in script['text'], script
+        assert r_vector(script['text'], 'observed') == observed + [None] * 294, script['text']
+        assert r_vector(script['text'], 'names') == BLOOD_GROUPS['names'][1] + [''] * 294, script['text']   # blank labels were empty text, not missing
+        # A value entered since the run, below the data but in the rows selected, is a change on Windows and here.
+        cells[0]['columns'][0]['values'] = observed + [''] * 90 + [12] + [''] * 203
+        script = writer.write(record, cells)
+        assert script['text'].count('has changed in the workbook') == 1 and script['relocate'], script
+        print('PASS: a reread of the selected rows gives the data under the hash of the data, the blank rows too under the hash an earlier Mac version recorded, and notes a value entered below the data since the run', flush=True)
+    finally:
+        writer.close()
+
+
+def selection_end_rules(session, reference):
+    """Where each column ends, and what happens when columns that must match do not."""
+    groups = [[5, 7, 6, 9, 8], [8, 11, 10], [12, 9, 14, 13]]
+    titles = ['One', 'Two', 'Three']
+    figures = lambda result: [result['values'][key] for key in ('f', 'b_df', 'w_df')]
+    result, _ = completed(session, 'OneWay', {'data': to_row(LAST_USED, titles, groups)})
+    ends_at_data(result, 'data', LAST_USED, groups)
+    compare(figures(result), reference['one_way'], 'one-way analysis of variance of unequal groups')
+    # Separate areas of the sheet, each run past its own data.
+    slices = [{'column': i, 'firstRow': 1, 'lastRow': last, 'hasTitle': True} for i, last in enumerate((9, 40, 5))]
+    result, _ = completed(session, 'OneWay', {'data': {
+        'source': 'Shared-engine-update.xlsx / Data', 'preserveRows': True, 'slices': slices, 'worksheet': to_row(9, titles, groups)['worksheet'],
+        'columns': [{'title': t, 'values': g + [''] * (s['lastRow'] - 1 - len(g))} for t, g, s in zip(titles, groups, slices)]}})
+    pointer, held = acquired(result, 'data')
+    assert held == groups and [c['rows'] for c in pointer['columns']] == [[1, 9], [1, 40], [1, 5]], (pointer, held)
+    compare(figures(result), reference['one_way'], 'one-way analysis of variance of separate ranges')
+    print('PASS: each group ends at its own last value, in a rectangle and in separate ranges, with the F that R gives', flush=True)
+
+    # * is an entry, so a missing last observation keeps its row; blank cells above the last value stay too.
+    values = [3, None, 8, None]
+    summary = lambda cells, last: completed(session, 'UnivariateSummary', {'data': to_row(last, ['X'], [cells])})[0]
+    marked = summary([3, '', 8, '*'], LAST_USED)
+    ends_at_data(marked, 'data', LAST_USED, [values])
+    missing = lambda result: next(row for row in ReportText(result['html']).rows if 'Missing' in ' '.join(row))
+    assert missing(marked) == missing(summary([3, '', 8, '*'], 5)) and '2' in ' '.join(missing(marked)), missing(marked)
+    # The report counted the blank rows selected as missing observations, and a transformation wrote them back to the worksheet.
+    whole = summary([3, 5, 2, 8, 6], LAST_USED)
+    assert missing(whole) == missing(summary([3, 5, 2, 8, 6], 6)) and '0' in ' '.join(missing(whole)), missing(whole)
+    ranks, _ = completed(session, 'Rank', {'data': to_row(LAST_USED, ['X'], [[3, 5, 2, 8, 6]])})
+    assert output_columns(ranks, [5]) == [[2, 3, 1, 5, 4]], ranks['frames']
+    print('PASS: a last value marked * keeps its row, blank rows below the data are not missing observations in a report, and a column written back has the rows of its data', flush=True)
+
+    # A selection matched to an earlier one must have its number of data rows, whatever ranges were selected.
+    observed, expected, names = (to_row(LAST_USED, [title], [values]) for title, values in BLOOD_GROUPS.values())
+    goodness = lambda **answers: {'observed': observed, 'expected': expected, 'names': names, **answers}
+    refused(session, 'ChiSquareGoodnessOfFit', goodness(expected=to_row(LAST_USED, ['Expected'], [[.44, .45, .11]])), 'expected', row_count(4, 3))
+    refused(session, 'ChiSquareGoodnessOfFit', goodness(names=to_row(5, ['Group'], [['O', 'A', 'B', '']])), 'names', row_count(4, 3))
+    refused(session, 'ChiSquareGoodnessOfFit', goodness(names=to_row(LAST_USED, ['Group'], [['O', 'A', 'B', 'AB', 'Rare']])), 'names', row_count(4, 5))
+    # Columns of one selection that must be equally long can be padded, once their blank rows are gone and if the user agrees. The
+    # record then holds the padded values themselves, as Windows's does, since no cells of the worksheet have them.
+    uneven = {'values': to_row(LAST_USED, ['North', 'South'], [[3, 5, 2], [4, 1]]), 'labels': to_row(LAST_USED, ['Year'], [['a', 'b', 'c']])}
+    result, lengths = completed(session, 'BarPlot', {**uneven, 'pad': True})
+    padded = next(item for item in json.loads(result['record'])['inputs'] if item['name'] == 'values')
+    assert lengths['labels'] == 3 and padded['kind'] == 'entered' and [c['values'] for c in padded['columns']] == [[3, 5, 2], [4, 1, None]], (lengths, padded)
+    refused(session, 'BarPlot', {**uneven, 'pad': False}, 'values',
+            'The groups have different numbers of observations. Choose groups of equal size, or accept padding with missing data.')
+    print("PASS: a matched selection is refused in Windows's words by its rows of data, and unequal columns of one selection are padded to the longest only on agreement", flush=True)
+
+    # Correlations, sample sizes and other numbers aligned row by row keep every row selected (NumericPreserveRows), so labels that end at
+    # their data match numbers selected to theirs, not numbers selected past them. Windows refuses the same labels in the same words.
+    r, n, studies = [.51, .42, .4, .36], [60, 90, 130, 45], ['A', 'B', 'C', 'D']
+    correlations = lambda numbers, labels: {'r': to_row(numbers, ['r'], [r]), 'n': to_row(numbers, ['n'], [n]),
+                                            **({'studies': to_row(labels, ['Study'], [studies])} if labels else {})}
+    exact, _ = completed(session, 'MetaCorrelation', correlations(5, 5))
+    past, lengths = completed(session, 'MetaCorrelation', correlations(5, LAST_USED))
+    assert lengths == {'r': None, 'n': 4, 'studies': 4} and past['values'] == exact['values'], (lengths, past['values'])
+    refused(session, 'MetaCorrelation', correlations(LAST_USED, LAST_USED), 'studies', row_count(298, 4))
+    unnamed, lengths = completed(session, 'MetaCorrelation', correlations(LAST_USED, None))
+    pointer, held = acquired(unnamed, 'r')
+    assert lengths['n'] == 298 and pointer['mode'] == 'NumericPreserveRows' and pointer['columns'][0]['rows'] == [1, 5] and held == [r], (lengths, pointer)
+    totals, events = to_row(LAST_USED, ['Total'], [[100, 120, 90]]), to_row(LAST_USED, ['Events'], [[12, 20, 15]])
+    refused(session, 'ProportionMeta', {'sn': totals, 'sr': events, 'strata': to_row(LAST_USED, ['Study'], [['A', 'B', 'C']])}, 'strata', row_count(298, 3))
+    print('PASS: numbers kept row by row still ask for every row selected, and labels selected past their data match numbers selected to theirs', flush=True)
+
+    # A column without data is left out among others with some. Too few others are asked for again.
+    result, _ = completed(session, 'OneWay', {'data': to_row(LAST_USED, ['One', 'Blank', 'Two', 'Three'], [groups[0], [], *groups[1:]])})
+    pointer, held = acquired(result, 'data')
+    assert [c['title'] for c in pointer['columns']] == titles and [c['column'] for c in pointer['columns']] == [1, 3, 4] and held == groups, (pointer, held)
+    compare(figures(result), reference['one_way'], 'one-way analysis of variance beside a blank column')
+    refused(session, 'OneWay', {'data': to_row(LAST_USED, ['One', 'Blank'], [groups[0], []])}, 'data',
+            'Choose at least 2 columns with data. The selected rows are blank in column B.')
+    # Where missing values are left out altogether, Windows refuses a column without a number. The Mac gave a rank sum of -1.8E+308.
+    for blank in ([], ['*'] * 4):
+        for sample in (to_row(LAST_USED, ['One', 'Blank'], [groups[0], blank]), columns(groups[0], blank or [''])):
+            refused(session, 'MannWhitney', {'data': sample}, 'data', 'You must select numerical data for this function')
+    print('PASS: a wholly blank column is left out among others, too few others are refused, and a sample without a number is refused as on Windows', flush=True)
+
+
 if __name__ == '__main__':
     reference = r_references()
     session = Session()
@@ -471,5 +761,7 @@ if __name__ == '__main__':
         mixed_predictor_checks(session)
         alignment_record_checks(session)
         logistic_checks(session, reference)
+        selection_end_checks(session, reference)
+        selection_end_rules(session, reference)
     finally:
         session.finish()

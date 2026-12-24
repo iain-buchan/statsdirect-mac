@@ -24,6 +24,7 @@ var worksheetContracts = new List<(string route, DataAcquisitionMode mode)>();
 var predecessorCases = new List<string>();
 var acquisitionCases = new List<string>();
 var boundaryCases = new List<string>();
+var pastDataCases = new List<(string id, DataAcquisitionMode mode, string outcome)>();
 void Control(JsonElement descriptor) {
     string kind=descriptor.GetProperty("kind").GetString();
     if(kind=="grid")return; // Real Cuzick and stratified grids are covered by the native engine test.
@@ -51,6 +52,18 @@ bool SupportsSliceMode(DataAcquisitionMode mode, bool embedded) => mode switch {
     DataAcquisitionMode.NotSet when embedded => false,
     _ => throw new Exception("Review the worksheet route for acquisition mode " + mode)
 };
+// Windows's words (GridSelectionProcessor.GetCellEqual) for a selection without the number of rows an earlier input fixed.
+string RowCounts(int required, int fewest, int? most = null) =>
+    $"Error: each selected column must provide {required} data rows. This selection provides {(most == null ? $"{fewest} rows" : $"{fewest} to {most} rows per column")}."
+    + "\r\n\r\nSelect matching row ranges, checking their first and last rows and any blank or hidden rows.";
+// The modes whose worksheet columns Windows ends where their data end (CellArrayProcessor.ProcessCellArray), and those that keep every
+// selected row for other selections to be placed beside them. NumericSkipMissing leaves out every missing value.
+bool EndsAtData(DataAcquisitionMode mode) => mode is DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.Text or
+    DataAcquisitionMode.CategoryReplaceMissing or DataAcquisitionMode.DateReplaceMissing or DataAcquisitionMode.TextWithFormulae or
+    DataAcquisitionMode.TextNoTitles or DataAcquisitionMode.NumericCodingTextToCategories or DataAcquisitionMode.NumericCodingTextToDummies or
+    DataAcquisitionMode.Variant;
+bool KeepsRows(DataAcquisitionMode mode) => mode is DataAcquisitionMode.NumericPreserveRows or
+    DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows or DataAcquisitionMode.CategoryCombineAllColumns;
 const string fixtureBook = "/fixtures/Catalogue.xlsx";
 const string fixtureSheet = "Measurements";
 var fixtureWorksheet = new { workbook = "Display name.xlsx", workbookPath = fixtureBook, sheetName = fixtureSheet, sheet = 2, hasTitle = true };
@@ -65,8 +78,7 @@ WorksheetColumn FixtureColumn(DataAcquisitionMode mode, int i, int rows, int dat
         _ => $"{10 * (i + 1) + r}.25"
     }).ToArray();
     if (rows > 2 || skipMissing) values[1] = "*";
-    // The existing rectangular category reader trims a shared blank tail.
-    // A separate slice keeps its own physical end, even with a trailing blank.
+    // Categories end at the last one in any column, or at a column's own last row where that comes first.
     if (skipMissing || separate && mode == DataAcquisitionMode.CategoryReplaceMissing) values[^1] = "";
     return new WorksheetColumn($"Column fixture {i + 1}", values,
         separate ? (i % 2 == 0 ? 7 : 2) : 30 - i,
@@ -82,7 +94,8 @@ object RectangleAnswer(WorksheetColumn[] columns) => new {
     columns = columns.Select(column => new { title = column.Title, values = column.Values }),
     range = new { columns = columns.Select(column => column.Column), firstRow = columns[0].DataFirstRow, lastRow = columns[0].LastRow }
 };
-void CheckAcquiredFrame(FrameParameter parameter, ParameterBag context, WorksheetColumn[] columns, object answer) {
+// blankRowsBelow: how many rows below the data the answer also selected.
+void CheckAcquiredFrame(FrameParameter parameter, ParameterBag context, WorksheetColumn[] columns, object answer, int blankRowsBelow = 0) {
     var mode = parameter.SelectionMode;
     var acquired = Parse(parameter, answer, context)[parameter.Name].AsDataFrame;
     var expectedMode = mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows ? DataAcquisitionMode.NumericPreserveRows : mode;
@@ -95,23 +108,48 @@ void CheckAcquiredFrame(FrameParameter parameter, ParameterBag context, Workshee
         Equal(variable.Title, column.Title, $"column {i + 1} acquired in selection order");
         Equal(new { origin.WorkbookPath, origin.WorksheetName, origin.Column, origin.TopRow, origin.Rows, origin.HasTitle, origin.Mode, origin.WasFiltered, origin.FirstDataRow },
             new { WorkbookPath = fixtureBook, WorksheetName = fixtureSheet, column.Column, TopRow = column.FirstRow - 1,
-                Rows = column.Values.Length + (column.HasTitle ? 1 : 0), column.HasTitle, Mode = expectedMode, WasFiltered = false,
+                Rows = column.Values.Length + blankRowsBelow + (column.HasTitle ? 1 : 0), column.HasTitle, Mode = expectedMode, WasFiltered = false,
                 FirstDataRow = expectedMode == DataAcquisitionMode.NumericReplaceMissing ? column.DataFirstRow - 1 : -1 }, $"column {i + 1} physical worksheet origin");
         if (mode == DataAcquisitionMode.Text) {
             Equal(((StringVariable)variable).Data, column.Values, "text values");
         } else if (mode == DataAcquisitionMode.CategoryReplaceMissing) {
             var categories = (ClassifierVariable)variable;
+            int lastCategory = columns.Max(item => Array.FindLastIndex(item.Values, value => value != "" && value != "*") + 1);
             Equal(categories.Data.Select(code => code == Constant.MISSING ? "*" : categories.GroupWithId(code).Label).ToArray(),
-                column.Values.Select(value => value == "" ? "*" : value).ToArray(), "category values and missing positions");
+                column.Values.Take(lastCategory).Select(value => value == "" ? "*" : value).ToArray(), "category values and missing positions");
         } else if (mode == DataAcquisitionMode.DateReplaceMissing) {
             Equal(((DateVariable)variable).Data, column.Values.Select(value => value == "*" ? DateTime.MinValue :
                 DateTime.ParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray(), "date values");
         } else {
             double[] numbers = column.Values.Select(value => value == "*" || value == "" ? Constant.MISSING :
                 double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
+            if (KeepsRows(mode)) numbers = numbers.Concat(Enumerable.Repeat(Constant.MISSING, blankRowsBelow)).ToArray();
             if (mode == DataAcquisitionMode.NumericSkipMissing) numbers = numbers.Where(value => value != Constant.MISSING).ToArray();
             Equal(((DoubleVariable)variable).Data, numbers, "numeric values and missing positions");
         }
+    }
+}
+WorksheetColumn[] RunPastData(WorksheetColumn[] columns, int blankRows) =>
+    columns.Select(column => column with { Values = column.Values.Concat(Enumerable.Repeat("", blankRows)).ToArray() }).ToArray();
+// Edit > Select All, a rectangle dragged past the data, or a last row typed below them: `columns` are the data, without those blank rows.
+void CheckSelectionPastData(string id, FrameParameter frame, ParameterBag context, WorksheetColumn[] columns, int? resolvedRows) {
+    const int beyond = 7;
+    var mode = frame.SelectionMode;
+    int rows = columns[0].Values.Length;
+    var answer = RectangleAnswer(RunPastData(columns, beyond));
+    if (KeepsRows(mode) && resolvedRows is int required) {
+        Refuses(frame, answer, context, mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows
+            ? Formatting.PredictorRowCountMessage(columns[0].Column, rows + beyond, required) : RowCounts(required, rows + beyond));
+        pastDataCases.Add((id, mode, "refused: every selected row is kept, and an earlier selection fixes their number"));
+    } else if (SupportsSliceMode(mode, embedded: false)) {
+        CheckAcquiredFrame(frame, context, columns, answer, beyond);
+        pastDataCases.Add((id, mode, KeepsRows(mode) ? "every selected row kept" : "ends at the data"));
+    } else {
+        // Combined categories, and text that is not read cell by cell above: the number of rows is what the selection decides.
+        var acquired = Parse(frame, answer, context)[frame.Name].AsDataFrame;
+        int expected = KeepsRows(mode) ? rows + beyond : EndsAtData(mode) ? rows : throw new Exception("Review the end of a worksheet selection in mode " + mode);
+        Equal(new[] { acquired.MinRows, acquired.MaxRows }, new[] { expected, expected }, "rows of a selection run past its data");
+        pastDataCases.Add((id, mode, KeepsRows(mode) ? "every selected row kept" : "ends at the data"));
     }
 }
 object WorksheetContract(string id, FrameParameter frame, JsonElement descriptor, ParameterBag context) {
@@ -158,6 +196,14 @@ object WorksheetContract(string id, FrameParameter frame, JsonElement descriptor
         CheckAcquiredFrame(frame, context, rectangle, RectangleAnswer(rectangle));
         acquisitionCases.Add(id + " rectangle");
         if (width <= maximum) {
+            if (resolvedRows is int required && frame.SelectionMode == DataAcquisitionMode.CategoryReplaceMissing) {
+                // The blank last cells are left out, so these ranges are a row short of the earlier selection. * keeps no row of categories.
+                Refuses(frame, SliceAnswer(ordered), context, RowCounts(required, required - 1));
+                foreach (var column in ordered) column.Values[^1] = "*";
+                Refuses(frame, SliceAnswer(ordered), context, RowCounts(required, required - 1));
+                foreach (var column in ordered) column.Values[^1] = "Last level";
+                boundaryCases.Add(id + " matched categories without a last one");
+            }
             CheckAcquiredFrame(frame, context, ordered, SliceAnswer(ordered));
             acquisitionCases.Add(id + " ordered slices");
         } else {
@@ -168,6 +214,9 @@ object WorksheetContract(string id, FrameParameter frame, JsonElement descriptor
         Refuses(frame, SliceAnswer(ordered), context, singleArea);
         boundaryCases.Add(id + " coherent area required");
     }
+
+    if (frame.CanSelect)
+        CheckSelectionPastData(id, frame, context, Enumerable.Range(0, minimum).Select(i => FixtureColumn(frame.SelectionMode, i, rows, 2, hasTitle: true, separate: false)).ToArray(), resolvedRows);
 
     worksheetContracts.Add((route, frame.SelectionMode));
     return new {
@@ -270,7 +319,7 @@ void WorksheetBoundaryFixtures() {
     var kappaContext = Context(TemplateFactory.Operations["Kappa"]);
     var fixedRows = Enumerable.Range(0, 3).Select(i => FixtureColumn(kappa.SelectionMode, i, 3, 8 + 5 * i, hasTitle: true, separate: true)).ToArray();
     fixedRows[1] = fixedRows[1] with { Values = fixedRows[1].Values[..^1] };
-    Refuses(kappa, SliceAnswer(fixedRows), kappaContext, "Exactly 3 rows are required.");
+    Refuses(kappa, SliceAnswer(fixedRows), kappaContext, RowCounts(3, 2, 3));
     boundaryCases.Add("every slice must meet the fixed row count");
 
     var paired = FramePrompt("TPaired", "data");
@@ -313,7 +362,7 @@ void PredecessorFixture(string operation, string name, string option, string opt
         Equal(descriptor.GetProperty("length"), count, "matched row count");
         Equal(descriptor.GetProperty("matchedRows"), new { first, last = first + count - 1 }, "matched worksheet rows");
         Equal(Parse(parameter, Answer(first, count), context)[name].AsDataFrame.MaxRows, count, "matching input accepted");
-        Refuses(parameter, Answer(first, count - 1), context, $"The data must have {count} rows, matching the earlier selection.");
+        Refuses(parameter, Answer(first, count - 1), context, RowCounts(count, count - 1));
         Refuses(parameter, Answer(first + 1, count), context, Formatting.SelectedRowsMessage(1, -1, first, first + count - 1, first - 1, first + count - 2));
         predecessorCases.Add(label);
     }
@@ -419,12 +468,15 @@ catch (Exception error) { failures.Add("Worksheet acquisition boundaries: " + (e
 string report=args.FirstOrDefault()??"form-descriptors.json";
 var worksheetRoutes = worksheetContracts.GroupBy(item => item).OrderBy(group => group.Key.route).ThenBy(group => group.Key.mode)
     .Select(group => new { group.Key.route, effectiveMode = group.Key.mode.ToString(), count = group.Count() }).ToArray();
-File.WriteAllText(report,JsonSerializer.Serialize(new{operations=TemplateFactory.Operations.Count,checkedCount,routed,failures=failures.Count,results,worksheetRoutes,predecessorCases,acquisitionCases,boundaryCases},new JsonSerializerOptions{WriteIndented=true}));
+File.WriteAllText(report,JsonSerializer.Serialize(new{operations=TemplateFactory.Operations.Count,checkedCount,routed,failures=failures.Count,results,worksheetRoutes,predecessorCases,acquisitionCases,boundaryCases,
+    pastDataCases=pastDataCases.Select(item => new { item.id, mode = item.mode.ToString(), item.outcome })},new JsonSerializerOptions{WriteIndented=true}));
 File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(report))!,"form-controls.json"),JsonSerializer.Serialize(controls.Values));
 foreach(var error in failures.Take(25))Console.WriteLine("FAIL "+error);
 Console.WriteLine($"Descriptor audit: {checkedCount} passed, {routed} explicit host routes, {failures.Count} failed; {report}");
 Console.WriteLine($"Worksheet selections: {worksheetContracts.Count} compiled frame contracts and {predecessorCases.Count} matched-predecessor cases.");
 Console.WriteLine($"Worksheet acquisition: {acquisitionCases.Count} accepted payloads, {boundaryCases.Count} boundary cases.");
+Console.WriteLine($"Worksheet selections past the data: {pastDataCases.Count} prompts. " + string.Join("; ", pastDataCases.GroupBy(item => (item.mode, item.outcome))
+    .OrderBy(group => group.Key.mode).Select(group => $"{group.Key.mode} {group.Key.outcome} {group.Count()}")) + ".");
 return failures.Count==0?0:1;
 
 record WorksheetColumn(string Title, string[] Values, int Column, int DataFirstRow, bool HasTitle) {

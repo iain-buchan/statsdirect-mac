@@ -104,7 +104,7 @@ jobs:
               STATSDIRECT_CONTENT_ROOT="$PWD/Content" STATSDIRECT_LEARN_ARCHIVE="$PWD/Docs/Learn/bank.mjs" node --import ./Learn/test-register.mjs --test Learn/Upstream/Learning/*.test.mjs Learn/*.test.mjs
               node Learn/build.mjs
               git diff --exit-code -- Content/Learn Content/AI
-              swiftc -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache Sources/LearningLibrary.swift Tests/learning-library-test.swift -o .build/learning-library-test
+              swiftc -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache Sources/CheckedJSON.swift Sources/LearningLibrary.swift Tests/learning-library-test.swift -o .build/learning-library-test
               .build/learning-library-test Content/Learn/lessons.json Content/analysis-menu.json
               Scripts/test-help-pane.sh "$PWD/StatsDirect.app"
               Scripts/test-provider-learning.sh "$PWD/StatsDirect.app"

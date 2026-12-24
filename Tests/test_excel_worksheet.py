@@ -355,5 +355,112 @@ class WorksheetTests(unittest.TestCase):
         self.assertIsNone(result['A4'].value)
 
 
+    def test_empty_formula_target_overflow(self):
+        self.book.create_sheet('Summary')['A1'] = '=Study!A1048576+Study!XFD1'
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        for op, reason in (('insertRows', 'last row'), ('insertColumns', 'last column'),
+                           ('down', 'last row'), ('right', 'last column')):
+            with self.subTest(op=op):
+                self.shifted(opened, [shift(op)], fail=reason)
+
+    def test_freeze_and_view(self):
+        self.rich()
+        self.study.freeze_panes = 'B2'
+        self.study.column_dimensions.group('A', 'C', hidden=True)
+        self.study.column_dimensions['A'].width = 23
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        self.assertEqual(opened['sheets'][0]['freeze'], dict(col=1, row=1))
+        settings = dict(fontName='Arial', fontSize=14, gridLines=False, headings=False)
+        freeze = dict(col=2, row=3)
+        saved = self.save(opened, [tab(freeze=freeze, settings=settings, widths=[dict(col=1, width=37)])])
+        self.assertEqual(saved['sheets'][0]['freeze'], freeze)
+        self.assertEqual(saved['sheets'][0]['settings'], settings)
+        self.assertIn(dict(col=1, width=37), saved['sheets'][0]['widths'])
+        ws = openpyxl.load_workbook(self.out).active
+        self.assertEqual(ws.freeze_panes, 'C4')
+        self.assertFalse(ws.sheet_view.showGridLines)
+        self.assertFalse(ws.sheet_view.showRowColHeaders)
+        self.assertEqual(ws.column_dimensions['A'].width, 23)
+        self.assertEqual(ws.column_dimensions['B'].width, 37)
+        self.assertTrue(ws.column_dimensions['B'].hidden)
+        self.assertEqual(ws.column_dimensions['C'].width, 23)
+        self.assertEqual(ws['A1'].font.name, 'Arial')
+        self.assertEqual(ws['A1'].font.sz, 14)
+        self.assertEqual(ws['C2'].value, '=SUM(B2:B3)')
+        self.save(saved, [tab(freeze=dict(col=0, row=0))])
+        self.assertIsNone(openpyxl.load_workbook(self.out).active.freeze_panes)
+
+    def test_styles(self):
+        self.rich()
+        self.study['B2'].font = Font(name='Courier', italic=True)
+        self.study['B2'].number_format = '0.000'
+        self.study.row_dimensions[2].hidden = True
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        lookup = lambda book: {(v['col'], v['row']): v for v in book['sheets'][0]['styles']}
+        self.assertTrue(lookup(opened)[1, 1]['italic'])
+        self.assertEqual(lookup(opened)[1, 1]['numberFormat'], '0.000')
+        styles = [dict(col=1,row=1,bold=True,underline=True,alignment='right',fillColor='#EEFFDD',fontColor='#1144FF'),
+                  dict(col=5,row=8,fontName='Arial',fontSize=15,numberFormat='0.00%'),
+                  dict(col=6,row=8,fontName='Arial',fontSize=15,numberFormat='0.00%')]
+        saved = self.save(opened, [tab(styles=styles)])
+        self.assertEqual(lookup(saved)[5, 8]['numberFormat'], '0.00%')
+        ws = openpyxl.load_workbook(self.out).active
+        self.assertTrue(ws.row_dimensions[2].hidden)
+        self.assertTrue(ws['B2'].font.bold and ws['B2'].font.italic)
+        self.assertEqual(ws['B2'].font.name, 'Courier')
+        self.assertEqual(ws['B2'].font.color.rgb, 'FF1144FF')
+        self.assertEqual(ws['B2'].font.underline, 'single')
+        self.assertEqual(ws['B2'].alignment.horizontal, 'right')
+        self.assertEqual(ws['B2'].fill.fgColor.rgb, 'FFEEFFDD')
+        self.assertEqual(ws['B2'].number_format, '0.000')
+        self.assertEqual(ws['B2'].value, 12)
+        self.assertIsNone(ws['F9'].value)
+        self.assertEqual(ws['F9'].font.sz, 15)
+        self.assertEqual(ws['F9'].font.name, 'Arial')
+        self.assertEqual(ws['F9'].style_id, ws['G9'].style_id)
+        self.assertEqual(ws['D5'].comment.text, 'Keep me')
+        self.save(saved, [tab(styles=[dict(col=1,row=1,bold=False,underline=False,fillColor='')])])
+        ws = openpyxl.load_workbook(self.out).active
+        self.assertFalse(ws['B2'].font.bold)
+        self.assertFalse(ws['B2'].font.underline)
+        self.assertTrue(ws['B2'].font.italic)
+        self.assertIsNone(ws['B2'].fill.patternType)
+
+    def test_comments(self):
+        self.rich()
+        self.book.create_sheet('Other')
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        existing = opened['sheets'][0]['comments'][0]
+        self.assertEqual((existing['col'], existing['row'], existing['text']), (3, 4, 'Keep me'))
+        edits = [tab(comments=[dict(existing, text='Replacement', visible=True)]),
+                 tab('Other', comments=[dict(col=2,row=1,text='A&B <reply>\nSecond line',visible=True)])]
+        saved = self.save(opened, edits)
+        self.assertTrue(saved['sheets'][0]['comments'][0]['visible'])
+        self.assertTrue(saved['sheets'][1]['comments'][0]['visible'])
+        result = openpyxl.load_workbook(self.out)
+        self.assertEqual(result['Study']['D5'].comment.text, 'Replacement')
+        self.assertEqual(result['Study']['D5'].comment.author, 'Synthetic')
+        self.assertEqual(result['Other']['C2'].comment.text, 'A&B <reply>\nSecond line')
+        hidden = self.save(saved, [tab(comments=[dict(existing,text='')]),
+                                    tab('Other', comments=[dict(col=2,row=1,text='note',visible=False)])])
+        self.assertFalse(hidden['sheets'][1]['comments'][0]['visible'])
+        result = openpyxl.load_workbook(self.out)
+        self.assertIsNone(result['Study']['D5'].comment)
+        self.assertEqual(result['Other']['C2'].comment.text, 'note')
+
+    def test_invalid_layout(self):
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        for edit in (tab(widths=[dict(col=3,width=256)]), tab(freeze=dict(col=16384,row=1)),
+                     tab(comments=[dict(col=0,row=1048576,text='no')]),
+                     tab(styles=[dict(col=2,row=3,fontColor='no')])):
+            with self.subTest(edit=edit):
+                self.save(opened, [edit], fail='Invalid')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

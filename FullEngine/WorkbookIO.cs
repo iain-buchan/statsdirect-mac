@@ -52,7 +52,13 @@ public static partial class WorkbookIO {
         // turns it back into the number that the file holds.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Date1904 = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Locked = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? LockProtected = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? LockProtected = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Freeze Freeze = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<ColumnWidth> Widths = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ViewSettings Settings = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<CellStyle> Styles = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? StylesOmitted = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<CellNote> Comments = null);
     // Zero-based inclusive row/column intervals, in final sheet coordinates when saving.
     public sealed record HiddenSpan(bool Columns, int First, int Last);
     public sealed record Patch(string Name, List<Cell> Cells);
@@ -134,7 +140,11 @@ public static partial class WorkbookIO {
         // The same zero-based rectangle shape, kept separate from formula and value data.
         public readonly List<FormulaRegion> MergedRegions = new();
         public readonly List<HiddenSpan> HiddenSpans = new();
-        public bool Locked, LockProtected;
+        public bool Locked, LockProtected, StylesOmitted;
+        public Freeze Freeze;
+        public ViewSettings Settings;
+        public readonly List<ColumnWidth> Widths = new();
+        public readonly List<CellStyle> Styles = new();
         public void Hide(bool columns, int first, int last) {
             if (HiddenSpans.Count > 0 && HiddenSpans[^1] is var span && span.Columns == columns &&
                 first >= span.First && first <= span.Last + 1) {
@@ -285,7 +295,10 @@ public static partial class WorkbookIO {
                     data.FormulaRegions.Count == 0 ? null : data.FormulaRegions,
                     data.HiddenSpans.Count == 0 ? null : data.HiddenSpans,
                     data.MergedRegions.Count == 0 ? null : data.MergedRegions, package.Date1904 ? true : null,
-                    data.Locked ? true : null, data.LockProtected ? true : null));
+                    data.Locked ? true : null, data.LockProtected ? true : null,
+                    data.Freeze, data.Widths.Count == 0 ? null : data.Widths, data.Settings,
+                    data.Styles.Count == 0 ? null : data.Styles, data.StylesOmitted ? true : null,
+                    dataCopy ? null : ReadNotes(zip, info.Entry)));
                 index++;
             }
         }
@@ -805,6 +818,8 @@ public static partial class WorkbookIO {
         public readonly List<string> SharedStrings = new();
         public readonly List<NumberFormat> StyleFormats = new();   // per cellXfs index, its number format's sections and their classes
         public bool Date1904, StructureProtected;
+        public readonly List<CellStyle> DisplayStyles = new();
+        public ViewSettings Defaults = new(GridLines:true, Headings:true);
         public readonly bool HasGraphAnchors;
         public Package(ZipArchive zip, bool structureOnly = false) {
             XDocument Read(string name) { var entry = Entry(zip, name) ?? throw new Exception("The workbook is missing " + name + "."); using var s = entry.Open(); return XDocument.Load(s); }
@@ -826,7 +841,7 @@ public static partial class WorkbookIO {
             var shared = Part("/sharedStrings");
             if (shared != null && !structureOnly) ReadSharedStrings(Entry(zip, shared));
             var styles = Part("/styles");
-            if (styles != null) ReadStyles(Read(styles));
+            if (styles != null) ReadStyles(Read(styles), !structureOnly);
         }
         void ReadSharedStrings(ZipArchiveEntry entry) {
             using var stream = entry.Open();
@@ -837,13 +852,18 @@ public static partial class WorkbookIO {
                 SharedStrings.Add(ReadRichText(reader));
             }
         }
-        void ReadStyles(XDocument styles) {
+        void ReadStyles(XDocument styles, bool display) {
+            var fonts = styles.Root.Element(S + "fonts")?.Elements(S + "font").ToList() ?? new();
+            var fills = styles.Root.Element(S + "fills")?.Elements(S + "fill").ToList() ?? new();
+            if (display && fonts.Count > 0) Defaults = new((string)fonts[0].Element(S+"name")?.Attribute("val"),
+                (double?)fonts[0].Element(S+"sz")?.Attribute("val"), true, true);
             var custom = new Dictionary<int, string>();
             foreach (var f in styles.Root.Element(S + "numFmts")?.Elements(S + "numFmt") ?? Enumerable.Empty<XElement>())
                 custom[(int)f.Attribute("numFmtId")] = (string)f.Attribute("formatCode") ?? "";
             foreach (var xf in styles.Root.Element(S + "cellXfs")?.Elements(S + "xf") ?? Enumerable.Empty<XElement>()) {
                 int id = (int?)xf.Attribute("numFmtId") ?? 0;
                 StyleFormats.Add(ParseFormat(id, custom.TryGetValue(id, out var code) ? code : null));
+                if (display) DisplayStyles.Add(DisplayStyle(xf, fonts, fills, code));
             }
         }
     }
@@ -987,6 +1007,18 @@ public static partial class WorkbookIO {
         while (reader.Read()) {
             if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != MainNs) continue;
             if (reader.LocalName == "sheetData") break;
+            if (!valuesOnly && reader.LocalName == "sheetView" && data.Settings == null)
+                data.Settings = package.Defaults with { GridLines = reader.GetAttribute("showGridLines") is not ("0" or "false" or "off"),
+                    Headings = reader.GetAttribute("showRowColHeaders") is not ("0" or "false" or "off") };
+            if (!valuesOnly && reader.LocalName == "pane" && reader.GetAttribute("state") is "frozen" or "frozenSplit" && data.Freeze == null) {
+                int.TryParse(reader.GetAttribute("xSplit"), out int x);
+                int.TryParse(reader.GetAttribute("ySplit"), out int y);
+                if (x >= 0 && x < MaxCols && y >= 0 && y < MaxRows) data.Freeze = new(x, y);
+            }
+            if (!valuesOnly && reader.LocalName == "col" && double.TryParse(reader.GetAttribute("width"), NumberStyles.Float, CultureInfo.InvariantCulture, out double width)
+                && width > 0 && width <= 255 && int.TryParse(reader.GetAttribute("min"), out int start) && int.TryParse(reader.GetAttribute("max"), out int end)
+                && start >= 1 && start <= end && end <= MaxCols && data.Widths.Count + end - start < MaxCols)
+                for (int c = start - 1; c < end; c++) data.Widths.Add(new(c, width));
             if (reader.LocalName == "sheetFormatPr") { noDefaultHeight = Zero("defaultRowHeight"); hiddenByDefault = noDefaultHeight || Set("zeroHeight"); }
             if (reader.LocalName == "col" && (Set("hidden") || Zero("width"))) {
                 if (int.TryParse(reader.GetAttribute("min"), out var first) && int.TryParse(reader.GetAttribute("max"), out var last)
@@ -1016,6 +1048,11 @@ public static partial class WorkbookIO {
             var address = reader.GetAttribute("r");
             if (address != null) { var (r, c) = ParseAddress(address); if (r > 0) rowNumber = r; colNumber = c; } else colNumber++;
             string type = reader.GetAttribute("t"), style = reader.GetAttribute("s");
+            if (!valuesOnly && style != null && int.TryParse(style, out int id) && id > 0 && id < package.DisplayStyles.Count &&
+                package.DisplayStyles[id] is CellStyle display && rowNumber > 0 && colNumber > 0 && rowNumber <= MaxRows && colNumber <= MaxCols) {
+                if (data.Styles.Count < DisplayStyleLimit) data.Styles.Add(display with { Row = rowNumber - 1, Col = colNumber - 1 });
+                else data.StylesOmitted = true;
+            }
             string value = null, formula = "", inline = null; bool hasFormula = false;
             if (!reader.IsEmptyElement) {
                 int cellDepth = reader.Depth;

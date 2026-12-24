@@ -10,8 +10,10 @@ using System.Xml.Linq;
 public static partial class WorkbookIO {
     // An omitted field leaves the original setting alone. An empty interval list
     // explicitly reveals all rows and columns. No worksheet values travel here.
-    public sealed record WorksheetEdit(string Name, string SourceName, List<HiddenSpan> HiddenSpans = null, bool? Locked = null, List<Shift> Shifts = null) {
-        internal bool LayoutChanged => HiddenSpans != null || Locked != null;
+    public sealed record WorksheetEdit(string Name, string SourceName, List<HiddenSpan> HiddenSpans = null, bool? Locked = null, List<Shift> Shifts = null,
+        Freeze Freeze = null, List<ColumnWidth> Widths = null, ViewSettings Settings = null, List<CellStyle> Styles = null, List<CellNote> Comments = null) {
+        internal bool LayoutChanged => Locked != null || Formatting;
+        internal bool Formatting => HiddenSpans != null || Freeze != null || Widths?.Count > 0 || Settings != null || Styles?.Count > 0 || Comments?.Count > 0;
     }
 
     static void CheckWorksheetLocks(Dictionary<string, bool> locks, List<SheetData> sheets,
@@ -27,7 +29,7 @@ public static partial class WorkbookIO {
             // Only permit values going into those freshly inserted columns.
             var insertion = inserts.FirstOrDefault(s => s.Name == sheets[i].Name);
             if (edit == null && insertion != null && sheets[i].Columns.Keys.All(c => IsInserted(c, insertion.Inserts))) continue;
-            if (edit?.HiddenSpans != null || edit?.Shifts?.Count > 0 || edit?.Locked == false || sheets[i].Columns.Values.Any(c => c.Rows.Count > 0) ||
+            if (edit?.Formatting == true || edit?.Shifts?.Count > 0 || edit?.Locked == false || sheets[i].Columns.Values.Any(c => c.Rows.Count > 0) ||
                 inserts.Any(s => s.Name == sheets[i].Name))
                 throw new Exception($"Worksheet '{name}' is protected. Unlock it before making changes.");
         }
@@ -49,12 +51,30 @@ public static partial class WorkbookIO {
         if (package.Sheets.Count != edits.Count) throw new Exception("The list of worksheets changed before saving.");
         var parts = package.Sheets.Select((s, i) => (s.Entry, edit: edits[i]))
             .Where(p => p.edit.LayoutChanged).ToDictionary(p => p.Entry, p => p.edit, StringComparer.OrdinalIgnoreCase);
+        var changes = new Dictionary<string,XDocument>(StringComparer.OrdinalIgnoreCase);
+        var legacy = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        StyleWriter styles = null;
+        if (edits.Any(e => e.Styles?.Count > 0 || e.Settings?.FontName != null || e.Settings?.FontSize != null)) {
+            var pathToStyles = PartRelations(source, "xl/workbook.xml").FirstOrDefault(r => r.type.EndsWith("/styles")).part;
+            if (pathToStyles == null) throw new Exception("This workbook has no styles part. Save it in Excel before editing formats.");
+            var doc = ReadXml(source, pathToStyles);
+            styles = new StyleWriter(doc, edits);
+            changes[pathToStyles] = doc;
+        }
+        foreach (var (part, edit) in parts) if (edit.Comments?.Count > 0)
+            legacy[part] = EditNotes(source, changes, part, edit.Comments);
         using var output = new ZipArchive(File.Create(target), ZipArchiveMode.Create);
         foreach (var item in source.Entries) {
+            if (changes.ContainsKey(item.FullName)) continue;
             using var from = item.Open();
             using var into = output.CreateEntry(item.FullName, CompressionLevel.Optimal).Open();
-            if (parts.TryGetValue(item.FullName, out var edit)) WriteLayout(from, into, edit);
+            if (parts.TryGetValue(item.FullName, out var edit)) WriteLayout(from, into, edit, styles, legacy.GetValueOrDefault(item.FullName));
             else from.CopyTo(into);
+        }
+        foreach (var (part, doc) in changes) {
+            using var stream = output.CreateEntry(part, CompressionLevel.Optimal).Open();
+            using var xml = XmlWriter.Create(stream, PartSettings());
+            doc.Save(xml);
         }
     }
 
@@ -74,7 +94,7 @@ public static partial class WorkbookIO {
 
     // Split existing column definitions at visibility boundaries. A newly visible
     // zero-width column takes the normal width, not an invisible custom width.
-    static void WriteLayoutColumns(XmlWriter writer, XElement cols, List<HiddenSpan> hidden) {
+    static void WriteLayoutColumns(XmlWriter writer, XElement cols, List<HiddenSpan> hidden, List<ColumnWidth> widths) {
         var styles = new XElement[MaxCols];
         foreach (var col in cols.Elements(S + "col")) {
             int first = (int?)col.Attribute("min") ?? 0, last = (int?)col.Attribute("max") ?? 0;
@@ -86,7 +106,16 @@ public static partial class WorkbookIO {
             }
         }
         bool[] hide = new bool[MaxCols];
-        foreach (var span in hidden) Array.Fill(hide, true, span.First, span.Last - span.First + 1);
+        if (hidden != null) foreach (var span in hidden) Array.Fill(hide, true, span.First, span.Last - span.First + 1);
+        else for (int c = 0; c < MaxCols; c++)
+            hide[c] = styles[c] != null && (XmlFlag(styles[c], "hidden") || (double?)styles[c].Attribute("width") == 0);
+        foreach (var item in widths ?? new()) {
+            if (item.Col < 0 || item.Col >= MaxCols || !(item.Width > 0 && item.Width <= 255)) throw new Exception("Invalid column width.");
+            var original = styles[item.Col];
+            var col = original == null ? new XElement(S+"col") : new XElement(original);
+            col.SetAttributeValue("width", item.Width); col.SetAttributeValue("customWidth", 1);
+            styles[item.Col] = col;
+        }
         cols.Elements(S + "col").Remove();
         for (int first = 0, next; first < MaxCols; first = next) {
             next = first + 1;
@@ -105,13 +134,25 @@ public static partial class WorkbookIO {
         if (cols.HasElements) cols.WriteTo(writer);
     }
 
-    static void WriteLayout(Stream from, Stream into, WorksheetEdit edit) {
+    static void WriteLayout(Stream from, Stream into, WorksheetEdit edit, StyleWriter styles, string drawing) {
         using var reader = XmlReader.Create(from);
         using var writer = XmlWriter.Create(into, PartSettings());
         bool visibility = edit.HiddenSpans != null;
         var rows = visibility ? Intervals(edit.HiddenSpans, false) : new();
         bool byDefault = rows.Sum(s => s.Last - s.First + 1) > MaxRows / 2;
         XElement format = null, cols = null;
+        bool changeColumns = visibility || edit.Widths?.Count > 0;
+        bool changeView = edit.Freeze != null || edit.Settings != null;
+        bool originalDefault = false;
+        void WriteView(XElement views) {
+            ChangeView(views, edit);
+            views.WriteTo(writer);
+            changeView = false;
+        }
+        void WriteLegacy() {
+            new XElement(S + "legacyDrawing", new XAttribute(XNamespace.Xmlns + "r", Rel.NamespaceName), new XAttribute(Rel + "id", drawing)).WriteTo(writer);
+            drawing = null;
+        }
         bool pendingLock = edit.Locked == true;
         if (reader.MoveToContent() != XmlNodeType.Element || reader.LocalName != "worksheet" || reader.NamespaceURI != MainNs)
             throw new Exception("The worksheet layout could not be read.");
@@ -121,21 +162,26 @@ public static partial class WorkbookIO {
         bool dataWritten = false;
         while (!reader.EOF && !(reader.NodeType == XmlNodeType.EndElement && reader.Depth == 0)) {
             if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != MainNs) { writer.WriteNode(reader, false); continue; }
+            if (changeView && reader.LocalName is "sheetFormatPr" or "cols" or "sheetData") WriteView(new XElement(S + "sheetViews"));
             if (reader.LocalName == "sheetData") {
-                if (!visibility) writer.WriteNode(reader, false);
-                else {
-                    if (format != null || byDefault) {
-                        format ??= new XElement(S + "sheetFormatPr", new XAttribute("defaultRowHeight", 15));
-                        format.SetAttributeValue("zeroHeight", byDefault ? "1" : null);
-                        if ((double?)format.Attribute("defaultRowHeight") == 0) format.SetAttributeValue("defaultRowHeight", 15);
-                        format.WriteTo(writer);
-                    }
-                    WriteLayoutColumns(writer, cols ?? new XElement(S + "cols"), Intervals(edit.HiddenSpans, true));
-                    WriteLayoutRows(reader, writer, rows, byDefault);
+                if (visibility && (format != null || byDefault)) {
+                    format ??= new XElement(S + "sheetFormatPr", new XAttribute("defaultRowHeight", 15));
+                    format.SetAttributeValue("zeroHeight", byDefault ? "1" : null);
+                    if ((double?)format.Attribute("defaultRowHeight") == 0) format.SetAttributeValue("defaultRowHeight", 15);
+                    format.WriteTo(writer);
                 }
+                if (changeColumns)
+                    WriteLayoutColumns(writer, cols ?? new XElement(S + "cols"), visibility ? Intervals(edit.HiddenSpans, true) : null, edit.Widths);
+                if (visibility || edit.Styles?.Count > 0)
+                    WriteLayoutRows(reader, writer, visibility ? rows : null, visibility ? byDefault : originalDefault, styles, edit.Styles);
+                else writer.WriteNode(reader, false);
                 dataWritten = true;
-            } else if (visibility && reader.LocalName == "sheetFormatPr") format = (XElement)XNode.ReadFrom(reader);
-            else if (visibility && reader.LocalName == "cols") {
+            } else if (changeView && reader.LocalName == "sheetViews") WriteView((XElement)XNode.ReadFrom(reader));
+            else if (reader.LocalName == "sheetFormatPr") {
+                format = (XElement)XNode.ReadFrom(reader);
+                originalDefault = XmlFlag(format, "zeroHeight") || (double?)format.Attribute("defaultRowHeight") == 0;
+                if (!visibility) format.WriteTo(writer);
+            } else if (changeColumns && reader.LocalName == "cols") {
                 if (cols != null) throw new Exception("Multiple column formatting sections. Correct them in Excel first.");
                 cols = (XElement)XNode.ReadFrom(reader);
             } else if (edit.Locked != null && reader.LocalName == "sheetProtection") {
@@ -145,11 +191,14 @@ public static partial class WorkbookIO {
                 pendingLock = false;
             } else {
                 if (pendingLock && dataWritten && reader.LocalName != "sheetCalcPr") Protect();
+                if (drawing != null && reader.LocalName is "legacyDrawingHF" or "picture" or "oleObjects" or "controls" or "webPublishItems" or "tableParts" or "extLst")
+                    WriteLegacy();
                 writer.WriteNode(reader, false);
             }
         }
         if (!dataWritten) throw new Exception("The worksheet has no sheet data.");
         if (pendingLock) Protect();
+        if (drawing != null) WriteLegacy();
         writer.WriteEndElement();
         void Protect() {
             new XElement(S + "sheetProtection", new XAttribute("sheet", 1)).WriteTo(writer);
@@ -157,17 +206,46 @@ public static partial class WorkbookIO {
         }
     }
 
-    static void WriteLayoutRows(XmlReader reader, XmlWriter writer, List<HiddenSpan> rows, bool byDefault) {
+    static void WriteLayoutRows(XmlReader reader, XmlWriter writer, List<HiddenSpan> rows, bool byDefault, StyleWriter styles, List<CellStyle> edits) {
+        foreach (var e in edits ?? new()) if (e.Col < 0 || e.Col >= MaxCols || e.Row < 0 || e.Row >= MaxRows)
+            throw new Exception("Invalid cell style position.");
+        var formats = (edits ?? new()).GroupBy(e => e.Row).OrderBy(g => g.Key).GetEnumerator();
+        bool pending = formats.MoveNext();
+        void Format(XElement row, int r) {
+            var cells = new SortedDictionary<int,XElement>();
+            int c = 0;
+            foreach (var cell in row.Elements(S + "c")) {
+                c = cell.Attribute("r") == null ? c + 1 : ParseAddress((string)cell.Attribute("r")).col;
+                cell.SetAttributeValue("r", ColumnName(c) + (r+1).ToString(CultureInfo.InvariantCulture));
+                cells.Add(c - 1, cell);
+            }
+            foreach (var style in formats.Current) {
+                if (!cells.TryGetValue(style.Col, out var cell))
+                    cells[style.Col] = cell = new XElement(S + "c", new XAttribute("r", ColumnName(style.Col + 1) + (r+1).ToString(CultureInfo.InvariantCulture)));
+                styles.Apply(cell, style);
+            }
+            row.Attribute("spans")?.Remove();
+            row.Elements(S + "c").Remove();
+            row.AddFirst(cells.Values);
+            pending = formats.MoveNext();
+        }
         int at = 0, next = 0, original = 0;
         bool Hidden(int r) {
+            if (rows == null) return byDefault;
             while (at < rows.Count && rows[at].Last < r) at++;
             return at < rows.Count && rows[at].First <= r;
         }
         void Gaps(int end) {
             while (next < end) {
-                if (Hidden(next) == byDefault) {
-                    int until = byDefault ? rows[at].Last + 1 : at < rows.Count ? rows[at].First : MaxRows;
-                    next = Math.Min(end, until);
+                if (pending && formats.Current.Key == next) {
+                    var row = new XElement(S + "row", new XAttribute("r", next + 1));
+                    if (Hidden(next)) row.SetAttributeValue("hidden", "1");
+                    Format(row, next);
+                    row.WriteTo(writer);
+                    next++;
+                } else if (Hidden(next) == byDefault) {
+                    int until = rows == null ? MaxRows : byDefault ? rows[at].Last + 1 : at < rows.Count ? rows[at].First : MaxRows;
+                    next = Math.Min(end, pending ? Math.Min(until, formats.Current.Key) : until);
                 } else {
                     writer.WriteStartElement("row", MainNs);
                     writer.WriteAttributeString("r", (++next).ToString(CultureInfo.InvariantCulture));
@@ -190,15 +268,29 @@ public static partial class WorkbookIO {
                 original = int.TryParse(reader.GetAttribute("r"), out int rn) ? rn : original + 1;
                 if (original <= next || original > MaxRows) throw new Exception("The worksheet has out-of-order rows.");
                 Gaps(original - 1);
-                bool hidden = Hidden(original - 1);
+                bool hidden = rows != null && Hidden(original - 1);
+                if (pending && formats.Current.Key == original - 1) {
+                    var row = (XElement)XNode.ReadFrom(reader);
+                    row.SetAttributeValue("r", original);
+                    if (rows != null) {
+                        row.SetAttributeValue("hidden", hidden ? "1" : null);
+                        if (!hidden && (double?)row.Attribute("ht") == 0) {
+                            row.Attribute("ht").Remove(); row.Attribute("customHeight")?.Remove();
+                        }
+                    }
+                    Format(row, original - 1);
+                    row.WriteTo(writer);
+                    next = original;
+                    continue;
+                }
                 bool rowEmpty = reader.IsEmptyElement;
-                bool dropHeight = !hidden && double.TryParse(reader.GetAttribute("ht"), NumberStyles.Float, CultureInfo.InvariantCulture, out double ht) && ht == 0;
+                bool dropHeight = rows != null && !hidden && double.TryParse(reader.GetAttribute("ht"), NumberStyles.Float, CultureInfo.InvariantCulture, out double ht) && ht == 0;
                 writer.WriteStartElement(reader.Prefix, "row", MainNs);
                 writer.WriteAttributeString("r", original.ToString(CultureInfo.InvariantCulture));
                 if (hidden) writer.WriteAttributeString("hidden", "1");
                 if (reader.MoveToFirstAttribute()) {
                     do {
-                        if (reader.NamespaceURI.Length == 0 && (reader.LocalName is "r" or "hidden" || dropHeight && reader.LocalName is "ht" or "customHeight")) continue;
+                        if (reader.NamespaceURI.Length == 0 && (reader.LocalName == "r" || rows != null && reader.LocalName == "hidden" || dropHeight && reader.LocalName is "ht" or "customHeight")) continue;
                         writer.WriteAttributeString(reader.Prefix, reader.LocalName, reader.NamespaceURI, reader.Value);
                     } while (reader.MoveToNextAttribute());
                     reader.MoveToElement();

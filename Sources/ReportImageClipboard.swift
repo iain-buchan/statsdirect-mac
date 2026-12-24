@@ -79,6 +79,28 @@ import UniformTypeIdentifiers
         return data
     }
 
+    /// Whether copied HTML is nothing but pictures that are not embedded as data, by Windows' rule (`OnlyExternalPictures`): text, and
+    /// pictures embedded as data, keep the HTML. The pasteboard holds the whole page that an Office program writes, not only the
+    /// fragment that Windows reads, so its head, styles and comments are left out first.
+    static func onlyExternalPictures(_ html: String) -> Bool {
+        guard html.utf8.count <= 1_000_000 else { return false }
+        var body = html
+        if let start = body.range(of: "<!--StartFragment-->"),
+           let end = body.range(of: "<!--EndFragment-->", range: start.upperBound..<body.endIndex) {
+            body = String(body[start.upperBound..<end.lowerBound])
+        }
+        let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        for pattern in ["(?s)<!--.*?-->", "(?s)<(head|style|script)\\b.*?</\\1\\s*>"] {
+            body = body.replacingOccurrences(of: pattern, with: " ", options: options)
+        }
+        guard body.range(of: "<img\\b", options: options) != nil,
+              body.range(of: "<img\\b[^>]*\\bsrc\\s*=\\s*[\"']?\\s*data:image/", options: options) == nil else { return false }
+        for pattern in ["<[^>]+>", "&(nbsp|#160|#xa0);"] {
+            body = body.replacingOccurrences(of: pattern, with: " ", options: options)
+        }
+        return body.allSatisfy(\.isWhitespace)
+    }
+
     static func rasterHTML(from pasteboard: NSPasteboard) throws -> String? {
         guard let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) else { return nil }
         try checkSize(data)

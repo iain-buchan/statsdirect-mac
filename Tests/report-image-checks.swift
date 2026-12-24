@@ -190,6 +190,26 @@ extension ReportExportTests {
         board.setString("<strong>Private selection</strong>", forType: Viewer.reportFragmentType)
         _ = try await v.transferReportClipboard(report, command: "paste", pasteboard: board); try await settled(report)
         try await check("document.querySelector('#result-image-result strong').textContent==='Private selection'&&!document.querySelector('#result-image-result svg')", "Private rich fragment retains priority")
+        // A picture copied from Word, PowerPoint or a browser: HTML that points at a file or a web address, with the picture beside it.
+        // Windows' own cases (tests/WindowsShell/PasteDecision.cs), and the whole page that Office for Mac puts on the pasteboard.
+        let word = "<img width=320 height=200 src=\"file:///C:/Users/x/AppData/Local/Temp/msohtmlclip1/01/clip_image001.png\" v:shapes=\"Picture_x0020_1\">"
+        let browser = "<img src=\"https://example.org/chart.png\" alt=\"chart\">"
+        let office = "<html><head><title>Document</title><style><!-- /* Font Definitions */ p {margin:0cm;} --></style></head><body><!--StartFragment--><p>"
+            + "<!--[if gte vml 1]><v:shape id='x'><v:imagedata src='file:////x/clip_image001.png'/></v:shape><![endif]--><![if !vml]>" + word + "<![endif]>&nbsp;</p><!--EndFragment--></body></html>"
+        for only in ["<html><body><!--StartFragment-->" + word + "<!--EndFragment--></body></html>", browser, office] {
+            precondition(ReportImageClipboard.onlyExternalPictures(only), "A copied picture yields to the picture formats beside it: \(only)")
+        }
+        for kept in ["<p>Mean difference</p>" + browser, "<img src=\"data:image/png;base64,iVBORw0KGgo=\">", "<p>Only text</p>", ""] {
+            precondition(!ReportImageClipboard.onlyExternalPictures(kept), "Text, and pictures embedded as data, keep the HTML: \(kept)")
+        }
+        for (copied, beside, expected) in [(office, true, 1), (browser, true, 1), (browser, false, 0), ("<p>Mean difference</p>" + browser, true, 0)] {
+            try await reset("<p>Destination</p>"); try await caret("#result-image-result p")
+            board.clearContents(); board.setString(copied, forType: .html); if beside { board.setData(png, forType: .png) }
+            _ = try await v.transferReportClipboard(report, command: "paste", pasteboard: board); try await settled(report)
+            let omitted = expected == 0
+            try await check("document.querySelectorAll('#result-image-result img[src^=\"data:image/png\"]').length===\(expected)&&document.getElementById('result-image-result').textContent.includes('[External image omitted]')===\(omitted)",
+                            "A copied picture pastes as the picture, and nothing outside the pasteboard is fetched for one that is not there")
+        }
         // Bad input must not consume the selection or create undo entries.
         try await reset("<p>Unchanged</p>"); try await caret("#result-image-result p")
         for (type, bytes) in [(ReportImageClipboard.svgTypes[0], Data("<html/>".utf8)), (.png, Data("invalid png".utf8)), (ReportImageClipboard.svgTypes[0], Data(repeating: 32, count: ReportImageClipboard.maximumBytes + 1))] {

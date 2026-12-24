@@ -1,9 +1,10 @@
+import {displayText} from './worksheet-appearance.mjs';
 import {columnName} from './store.mjs';
 import {worksheetView} from './worksheet-view.mjs';
 export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Print the chosen cells, or the used rectangle when nothing is selected. Split
 // wide ranges into readable page-width bands; never print Glide's canvas viewport.
-export function worksheetPrintHTML(store, selection = {}, title = 'Worksheet') {
+export function worksheetPrintHTML(store, selection = {}, title = 'Worksheet', date1904 = false) {
   const used = store.usedColumns(), end = Math.max(1,store.usedRows());
   const range = selection.range;
   const view = worksheetView(store);
@@ -26,11 +27,15 @@ export function worksheetPrintHTML(store, selection = {}, title = 'Worksheet') {
   if (!xs.count || !ys.count) throw new Error('Select visible cells to print.');
   if (xs.count * ys.count > 250000) throw new Error('This print range is too large. Select a smaller range of cells or columns and choose Print again. No cells have been omitted.');
   const columns = xs.indices(), rows = ys.indices();
+  const value=(c,r)=>{
+    const text=store.get(c,r), format=store.formats?.get(c+','+r)?.numberFormat;
+    return format ? displayText(text,store.kind(c,r),format,date1904) : text;
+  };
   let html = '';
   for(let start=0;start<columns.length;start+=8){
     const band=columns.slice(start,start+8);
     html += `<section><h1>${escapeHTML(title)}</h1><table><thead><tr><th></th>${band.map(c=>`<th>${escapeHTML(store.excelRows?columnName(c):store.columns[c])}</th>`).join('')}</tr></thead><tbody>`;
-    for(const r of rows) html += `<tr><th>${r+1}</th>${band.map(c=>`<td>${escapeHTML(store.get(c,r))}</td>`).join('')}</tr>`;
+    for(const r of rows) html += `<tr><th>${r+1}</th>${band.map(c=>`<td>${escapeHTML(value(c,r))}</td>`).join('')}</tr>`;
     html += '</tbody></table></section>';
   }
   return html;

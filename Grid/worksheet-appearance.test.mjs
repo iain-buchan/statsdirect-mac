@@ -1,0 +1,161 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {WorkbookStore} from './workbook.mjs';
+import {MAX_ROWS} from './store.mjs';
+import {worksheetView} from './worksheet-view.mjs';
+import {appearanceAction, displayText, fittedWidths, columnPixels} from './worksheet-appearance.mjs';
+
+const rect = (x=0,y=0,width=1,height=1) => ({current:{cell:[x,y],range:{x,y,width,height},rangeStack:[]},columns:[],rows:[]});
+const make=(opts={})=>{
+  const book=new WorkbookStore();
+  book.load({name:'Study',sheets:[
+    {name:'Data',rows:MAX_ROWS,columns:4,headerRow:true,hiddenSpans:[{first:1,last:1},{columns:true,first:1,last:1}],
+      cells:[{row:0,col:0,text:'Count',kind:'text'}, {row:1,col:0,text:'hidden data do not set width',kind:'text'},
+        {row:2,col:0,text:'A',kind:'text'},{row:3,col:0,text:'abc',kind:'text'},
+        {row:5,col:0,text:'B',kind:'text'},{row:7,col:0,text:'Z',kind:'text'}],...opts},
+    {name:'Other',rows:10,columns:2,cells:[]}]});
+  const store=book.sheets[0].store;
+  return {book,store};
+};
+const action=async(book,name,options={},selection=rect())=>{
+  return appearanceAction(book,0,selection,name,options);
+};
+
+test('Freeze uses the active physical coordinate, toggles off, and has undo and redo',async()=>{
+  const {book,store}=make();
+  assert.equal((await action(book,'freezePanes',{},rect(2,3))).changed,true);
+  assert.deepEqual(store.freeze,{col:2,row:3});
+  await action(book,'freezePanes');
+  assert.deepEqual(store.freeze,{col:0,row:0});
+  book.undo(); assert.deepEqual(store.freeze,{col:2,row:3});
+  book.redo(); assert.deepEqual(store.freeze,{col:0,row:0});
+});
+test('Auto-fit Width measures only selected visible values and commits all widths together',async()=>{
+  const {book,store}=make(), measured=[];
+  const measure={measureText:text=>{measured.push(text);return {width:text.length*8};}};
+  const sel=rect(0,0,3,6);
+  sel.rows.hasIndex=sel.columns.hasIndex=()=>false;
+  const widths=fittedWidths(store,sel,worksheetView(store),measure,false);
+  assert.deepEqual(widths.map(w=>w.col),[0,2]);
+  assert.ok(measured.includes('abc')&&!measured.includes('Z')&&!measured.some(t=>t.includes('hidden')));
+  await action(book,'autoFitWidth',{widths},sel);
+  assert.equal(store.widths.size,2);
+  assert.equal(columnPixels(store.widths.get(0)),94);
+  book.undo(); assert.equal(store.widths.size,0);
+  book.redo(); assert.equal(store.widths.size,2);
+});
+test('Format Cells skips both hidden axes, merges sparse changes and refuses oversize edits',async()=>{
+  const {book,store}=make();
+  store.formats.set('2,2',{bold:true});
+  await action(book,'formatCells',{format:{italic:true,numberFormat:'0.00'}},rect(0,0,3,3));
+  assert.equal(store.formats.size,4);
+  assert.deepEqual(store.formats.get('2,2'),{bold:true,italic:true,numberFormat:'0.00'});
+  assert.ok(!store.formats.has('1,2')&&!store.formats.has('2,1'));
+  await assert.rejects(action(book,'formatCells',{format:{bold:false}},rect(0,0,3,MAX_ROWS)),/large|limit|at most/i);
+  book.undo(); assert.deepEqual([...store.formats],[['2,2',{bold:true}]]);
+  book.redo(); assert.equal(store.formats.size,4);
+});
+test('Default Font follows the workbook and Sheet Settings apply only to the active worksheet',async()=>{
+  const {book,store}=make(), other=book.sheets[1].store;
+  await action(book,'defaultFont',{fontName:'Georgia',fontSize:14});
+  assert.equal(other.settings.fontName,'Georgia');
+  await action(book,'sheetSettings',{gridLines:false,headings:false});
+  assert.equal(store.settings.headings,false);
+  assert.equal(other.settings.headings,true);
+  book.undo(); assert.equal(store.settings.gridLines,true);
+  book.undo(); assert.equal(other.settings.fontName,'');
+  book.redo(); assert.equal(other.settings.fontSize,14);
+  other.locked=true;
+  await assert.rejects(action(book,'defaultFont',{fontName:'Georgia',fontSize:16}),/locked/);
+});
+test('Comment visibility, editing and deletion are independently undoable, without touching the cell',async()=>{
+  const {book,store}=make();
+  await action(book,'insertComment',{text:'first'});
+  assert.deepEqual(store.comments.get('0,0'),{text:'first',visible:true});
+  await action(book,'hideComment'); assert.equal(store.comments.get('0,0').visible,false);
+  await action(book,'showComment'); assert.equal(store.comments.get('0,0').visible,true);
+  await action(book,'editComment',{text:'revised'});
+  await action(book,'deleteComment'); assert.equal(store.comments.size,0);
+  book.undo();assert.equal(store.comments.get('0,0').text,'revised');
+  book.undo();assert.equal(store.comments.get('0,0').text,'first');
+  book.redo();assert.equal(store.comments.get('0,0').text,'revised');
+  assert.equal(store.get(0,0),'Count');
+  await assert.rejects(action(book,'insertComment',{text:'hidden'},rect(1,1)),/visible/);
+});
+for (const [mode,query,hidden] of [['equals','a',[1,3,4,5]],['contains','A',[1,4,5]],['blank','',[1,2,3,5]],['nonblank','',[1,4]]]) {
+  test('AutoFilter '+mode+' preserves existing hidden rows, skipped values, header and rows outside the selection',async()=>{
+    const {book,store}=make(), input=store.hiddenSpans;
+    const selection=rect(0,0,1,6);
+    const read=store.get.bind(store);
+    store.get=(c,r)=>{assert.notEqual(r,1,'must skip hidden records');return read(c,r);};
+    await action(book,'autoFilter',{mode,query,column:0,header:true},selection);
+    const v=worksheetView(store);
+    assert.deepEqual(Array.from({length:8},(_,i)=>i).filter(r=>v.rows.rank(r)===v.rows.rank(r+1)),hidden);
+    assert.equal(v.columns.at(1),2);
+    assert.equal(store.autoFilter.previousSpans,input);
+    await action(book,'autoFilter',{clear:true});
+    assert.equal(store.hiddenSpans,input);
+    book.undo();assert.equal(store.autoFilter.column,0);
+    book.redo();assert.equal(store.autoFilter,null);
+  });
+}
+test('AutoFilter refuses a stale cached formula or a column outside the selection without hiding any rows',async()=>{
+  const {book,store}=make({cells:[{row:3,col:0,text:'4',kind:'number',formula:'2+2'}]});
+  store.formulasStale=true;
+  const opts={mode:'equals',column:0,query:'4',header:true};
+  await assert.rejects(action(book,'autoFilter',opts,rect(0,0,1,5)),/Excel/);
+  await assert.rejects(action(book,'autoFilter',{...opts,column:2},rect(0,0,1,5)),/visible|selection/);
+  assert.equal(book.undo(),-1);
+});
+test('The format changes presentation alone, respecting both Excel calendars and literal numeric-looking text',()=>{
+  assert.equal(displayText('0.25','number','0.00%'),'25.00%');
+  assert.equal(displayText('1234.5','number','#,##0.00'),'1,234.50');
+  assert.equal(displayText('0.125','number','0.00E+00'),'1.25E-01');
+  assert.equal(displayText('60','number','yyyy-mm-dd'),'1900-02-29');
+  assert.equal(displayText('61','number','yyyy-mm-dd'),'1900-03-01');
+  assert.equal(displayText('1','number','yyyy-mm-dd',true),'1904-01-02');
+  assert.equal(displayText('001','text','0.00'),'001');
+});
+test('Printing uses the visible percent format, keeps the raw numeric value and omits hidden data',async()=>{
+  const {worksheetPrintHTML}=await import('./printing.mjs');
+  const {book,store}=make({cells:[{col:0,row:2,text:'0.25',kind:'number'},{col:0,row:1,text:'secret',kind:'text'}]});
+  await action(book,'formatCells',{format:{numberFormat:'0.00%'}},rect(0,2));
+  const html=worksheetPrintHTML(store);
+  assert.match(html,/25\.00%/);
+  assert.doesNotMatch(html,/secret/);
+  assert.equal(store.get(0,2),'0.25');
+});
+test('Default Font rejects names Excel cannot save and preserves all workbook settings',async()=>{
+  const {book,store}=make();
+  await assert.rejects(action(book,'defaultFont',{fontName:'W'.repeat(64),fontSize:12}),/font/i);
+  await assert.rejects(action(book,'defaultFont',{fontName:'Bad\x7fname',fontSize:12}),/font/i);
+  assert.equal(store.settings.fontName,'');
+  assert.equal(book.undo(),-1);
+});
+test('Whole-row AutoFilter keeps rows outside the selected interval, restores old hidden rows after edits and supports redo',async()=>{
+  const {book,store}=make();
+  const prior=store.hiddenSpans;
+  await action(book,'autoFilter',{column:0,mode:'equals',query:'a',header:false},{rows:[2,3,4],columns:[]});
+  assert.equal(worksheetView(store).rows.at(2),5);
+  store.apply([[0,2,'changed']]);
+  await action(book,'autoFilter',{clear:true});
+  assert.equal(store.hiddenSpans,prior);
+  book.undo();assert.equal(worksheetView(store).rows.at(2),5);
+  book.undo();assert.equal(store.get(0,2),'A');
+  book.undo();assert.equal(store.hiddenSpans,prior);
+  book.redo();assert.equal(worksheetView(store).rows.at(2),5);
+  book.redo();book.redo();
+  assert.equal(store.get(0,2),'changed');assert.equal(store.hiddenSpans,prior);
+});
+test('Default Font respects a subsequent lock on another sheet for both Undo and Redo',async()=>{
+  const {book,store}=make(), other=book.sheets[1].store;
+  await action(book,'defaultFont',{fontName:'Georgia',fontSize:16});
+  other.locked=true;
+  assert.equal(book.undo(),-1);assert.equal(store.settings.fontName,'Georgia');
+  other.locked=false;
+  assert.equal(book.undo(),0);assert.equal(store.settings.fontName,'');
+  other.locked=true;
+  assert.equal(book.redo(),-1);assert.equal(other.settings.fontName,'');
+  other.locked=false;
+  assert.equal(book.redo(),0);assert.equal(other.settings.fontName,'Georgia');
+});

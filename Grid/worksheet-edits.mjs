@@ -1,0 +1,205 @@
+import {columnName, MAX_ROWS} from './store.mjs';
+import {hiddenAxes} from './analysis-visibility.mjs';
+import {hasMultipleWorksheetAreas, indexRuns, worksheetAreas} from './worksheet-selection-policy.mjs';
+import {visibleActiveCell} from './worksheet-appearance.mjs';
+import {copiedFormat} from './worksheet-clipboard.mjs';
+import {findCell} from './find.mjs';
+
+// Limit temporary storage while planning an undoable edit. A large, sparse
+// selection need not allocate an entry for every coordinate in the block.
+function editsFor(store) {
+  const batches=new Map(), moves=[];
+  let count=0, bytes=0;
+  function check(cost) {
+    bytes+=cost;
+    if (++count>MAX_ROWS || bytes>256*1024*1024)
+      throw new Error('This change is too large to undo. Select a smaller block of cells.');
+  }
+  function write(c,r,text,kind) {
+    check(128+text.length*2);
+    if (!batches.has(c)) batches.set(c,{col:c,rows:[],nums:[],texts:new Map(),kinds:[]});
+    const b=batches.get(c);
+    b.texts.set(b.rows.length,text);
+    b.rows.push(r);b.nums.push(NaN);b.kinds.push(kind);
+  }
+  function move(field,key,value) {
+    const previous=store[field].get(key);
+    if (previous===value) return;
+    check(128+2*JSON.stringify([previous,value]).length);
+    moves.push({field,key,previous,value});
+  }
+  function replay(side) {
+    for (const m of moves) {
+      if (m[side]===undefined) store[m.field].delete(m.key);
+      else store[m.field].set(m.key,m[side]);
+    }
+  }
+  function apply() {
+    const metadata=moves.length?{redo:()=>replay('value'),undo:()=>replay('previous'),bytes}:undefined;
+    return store.applyBatches([...batches.values()],store.rows,store.columns.length,[],metadata);
+  }
+  return {write,move,apply};
+}
+
+// Physical addresses, including the gap between two explicitly selected areas.
+// Keep million-row selections compact by using Glide's half-open intervals.
+function sortSelectionAddress(selection) {
+  const areas=worksheetAreas(selection).map(({x,y,width,height})=>{
+    const first=columnName(x)+(y+1);
+    return width===1 && height===1 ? first : first+':'+columnName(x+width-1)+(y+height);
+  });
+  for (const [set,format] of [[selection.columns,columnName],[selection.rows,r=>r+1]]) {
+    if (!set.length) continue;
+    const runs=set.items ? set.items.map(([a,b])=>[a,b-1]) : indexRuns(set);
+    for (const [a,b] of runs) areas.push(format(a)+':'+format(b));
+  }
+  return areas.join(', ');
+}
+function singleRange(store,selection) {
+  const refuse=()=>{
+    const addresses=sortSelectionAddress(selection);
+    throw new Error('Sort works on one block of cells'+(addresses.includes(', ')?', and you selected separate areas: '+addresses:'')+
+      '. Nothing was sorted. Select one block, then choose Sort again.');
+  };
+  if (hasMultipleWorksheetAreas(selection)) refuse();
+  const count=selection.columns.length?selection.columns:selection.rows;
+  if (!count.length) {
+    const a=selection.current?.range;
+    if (!a || ![a.x,a.y,a.height,a.width].every(Number.isInteger) || a.x<0 || a.y<0 ||
+        a.width<=0 || a.height<=0 || a.x+a.width>store.columns.length || a.y+a.height>store.rows) refuse();
+    return a;
+  }
+  const first=count.first?.()??count[0], last=count.last?.()??count.at(-1);
+  if (first<0 || last-first+1!==count.length) refuse();
+  if (selection.columns.length) {
+    if (last>=store.columns.length) refuse();
+    let height=0;
+    for (let col=first;col<=last;col++) height=Math.max(height,store.columnUsedRows(col));
+    return {x:first,y:0,width:count.length,height};
+  }
+  if (last>=store.rows) refuse();
+  return {x:0,y:first,width:store.columns.length,height:count.length};
+}
+export function sortBlock(store,selection) {
+  const range=singleRange(store,selection), axes=hiddenAxes(store);
+  if (axes.rows.count(range.y,range.y+range.height-1)<2) throw new Error('Select at least two visible data rows to sort.');
+  return range;
+}
+
+const collation=new Intl.Collator(undefined,{sensitivity:'accent',usage:'sort'});
+const order={number:0,datetime:1,timespan:2,text:3,boolean:4,error:5};
+function compare(store,keys,a,b) {
+  for (const {key,descending} of keys) {
+    const first=store.kind(key,a), second=store.kind(key,b);
+    if (first==='blank' || second==='blank') {
+      if (first!==second) return first==='blank'?1:-1;
+      continue;
+    }
+    let result;
+    if (first!==second) result=order[first]-order[second];
+    else if (first==='number') {
+      const column=store.cols[key], x=column.numAt(a), y=column.numAt(b);
+      result=(Number.isNaN(x)?Number(column.get(a)):x)-(Number.isNaN(y)?Number(column.get(b)):y);
+    } else result=collation.compare(store.get(key,a),store.get(key,b));
+    if (result) return descending?-result:result;
+  }
+  return 0; // TypedArray.sort is stable. Equal keys stay in worksheet order.
+}
+
+export function sortAction(store,selection,options) {
+  if (store.locked) throw new Error('This worksheet is locked.');
+  if (store.stylesOmitted) throw new Error('Some cell formats are unavailable. Sort this worksheet in Excel.');
+  const {x,y,width,height}=sortBlock(store,selection), axes=hiddenAxes(store);
+  const first=axes.rows.next(y)+(options.header?1:0), last=y+height-1, right=x+width-1;
+  const keys=options.keys??[{key:options.key,descending:options.descending}];
+  if (!Array.isArray(keys) || !keys.length || keys.some(({key,descending})=>!Number.isInteger(key) ||
+      key<x || key>right || axes.columns.hidden(key) || (descending!=null && typeof descending!=='boolean')))
+    throw new Error('Choose a visible sort column in the selected block.');
+  if (new Set(keys.map(({key})=>key)).size!==keys.length) throw new Error('Use each sort column only once.');
+  const size=axes.rows.count(first,last);
+  if (size<2) throw new Error('Select at least two visible data rows to sort.');
+  for (const region of store.mergedRegions??[]) {
+    if (axes.rows.count(Math.max(first,region.firstRow),Math.min(last,region.lastRow)) &&
+        axes.columns.count(Math.max(x,region.firstColumn),Math.min(right,region.lastColumn)))
+      throw new Error('The selected block contains merged cells. Sort these cells in Excel.');
+  }
+  const participating=new Set();
+  for (const [a,b] of axes.columns.visible(x,right)) for(let c=a;c<=b;c++) {
+    const column=store.cols[c];
+    if (column?.count) participating.add(c);
+    for (const r of column?.formula.keys()??[]) if (r>=first && r<=last && !axes.rows.hidden(r))
+      throw new Error('The selected block contains formulas. Sort these cells in Excel.');
+    for (const span of store.formulaResultSpans(c))
+      if (axes.rows.count(Math.max(first,span.firstRow),Math.min(last,span.lastRow)))
+        throw new Error('The selected block contains formula results. Sort these cells in Excel.');
+  }
+  const styled=new Set();
+  for (const items of [store.formats,store.comments]) for (const key of items.keys()) {
+    const [c,r]=key.split(',').map(Number);
+    if (c>=x && c<=right && !axes.columns.hidden(c) && r>=first && r<=last && !axes.rows.hidden(r)) {
+      styled.add(c); participating.add(c);
+    }
+  }
+  // Sort indices, never worksheet rows or an array of copies of the data.
+  const targets=new Uint32Array(size);
+  let i=0;
+  for (const [a,b] of axes.rows.visible(first,last)) for (let r=a;r<=b;r++) targets[i++]=r;
+  const sources=targets.slice().sort((a,b)=>compare(store,keys,a,b));
+  if (sources.every((r,i)=>r===targets[i])) return {changed:false,message:'The selected cells are already in order.'};
+  const plan=editsFor(store);
+  for (const c of participating) {
+    const hasStyle=styled.has(c);
+    for (let i=0;i<size;i++) {
+      const r=targets[i], from=sources[i];
+      if (r===from) continue;
+      const kind=store.kind(c,from), text=store.get(c,from);
+      if (kind!==store.kind(c,r) || text!==store.get(c,r)) plan.write(c,r,text,kind);
+      if (hasStyle) {
+        const key=c+','+r, source=c+','+from;
+        plan.move('formats',key,copiedFormat(store,key,store.formats.get(source)));
+        plan.move('comments',key,store.comments.get(source));
+      }
+    }
+  }
+  return {changed:plan.apply(),message:'Sorted '+size.toLocaleString()+' visible rows in place.'};
+}
+
+// The Find bar matches literal text, without regard to case. Keep replacements
+// literal too, including dollar signs and any apparent regexp syntax.
+export function replaceAction(store,selection,{query,replacement='',all=false}) {
+  if (store.locked) throw new Error('This worksheet is locked.');
+  if (!query || typeof query!=='string' || typeof replacement!=='string' || typeof all!=='boolean')
+    throw new Error('Enter text to find.');
+  if (query.length>32767 || replacement.length>32767) throw new Error('Cell text can have up to 32,767 characters.');
+  const pattern=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'giu');
+  const axes=hiddenAxes(store), plan=editsFor(store);
+  let total=0;
+  function visit(c,r,text) {
+    let length=text.length;
+    const next=text.replace(pattern,match=>{
+      length+=replacement.length-match.length;
+      if (length>32767) throw new Error('The replacement would make '+columnName(c)+(r+1)+' longer than 32,767 characters.');
+      return replacement;
+    });
+    if (next===text) return;
+    if (store.readOnly(c,r)) throw new Error('A matching cell contains a formula. Edit the formula in Excel.');
+    if (store.mergedRegions?.some(m=>c>=m.firstColumn && c<=m.lastColumn && r>=m.firstRow && r<=m.lastRow))
+      throw new Error('A matching cell is merged. Edit the merged cell in Excel.');
+    plan.write(c,r,next,store.kind(c,r)==='text'?'text':undefined);
+    total++;
+  }
+  if (all) {
+    for (let c=0;c<store.cols.length;c++) if (!axes.columns.hidden(c))
+      store.cols[c].forEach((r,text)=>{if (!axes.rows.hidden(r)) visit(c,r,text);});
+  } else {
+    const cell=visibleActiveCell(store,selection);
+    if (!cell) throw new Error('Find or select a visible cell to replace.');
+    visit(...cell,store.get(...cell));
+    if (!total) {
+      const next=findCell(store,query,cell);
+      if (next) return {changed:false,cell:next,message:'Check the matching cell, then choose Replace.'};
+    }
+  }
+  return {changed:total>0 && plan.apply(),message:total===0?'No matching cells changed.':
+    total===1?'Replaced text in one cell.':'Replaced text in '+total.toLocaleString()+' visible cells.'};
+}

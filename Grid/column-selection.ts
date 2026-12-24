@@ -4,7 +4,7 @@ import { CompactSelection, type DataEditorRef, type GridMouseEventArgs, type Gri
 /** Extend Glide's header clicks with whole-column dragging. Cell dragging,
  * modifier clicks and edge resizing remain owned by Glide. */
 export function useColumnDragSelection(grid: RefObject<DataEditorRef>, columnCount: number,
-  select: (selection: GridSelection) => void, worksheet: object) {
+  select: (selection: GridSelection) => void, worksheet: object, frozenColumns = 0) {
   const visible = useRef({x: 0, width: 0});
   const drag = useRef<{anchor: number; end: number} | null>(null);
   const stop = () => { drag.current = null; };
@@ -20,16 +20,19 @@ export function useColumnDragSelection(grid: RefObject<DataEditorRef>, columnCou
       window.removeEventListener('blur', stop);
       window.removeEventListener('keydown', key);
     };
-  }, [worksheet, columnCount]);
+  }, [worksheet, columnCount, frozenColumns]);
 
   const onMouseDownCapture = (event: MouseEvent) => {
     stop();
     if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
     // Only inspect visible headers, even in a worksheet with 16,384 columns.
     // getBounds uses viewport coordinates and accounts for scrolling/zoom.
-    const first = Math.max(0, visible.current.x);
+    // A partially scrolled column can have bounds under the pinned strip.
+    // Test the fixed columns first, in their actual stacking order.
+    const first = Math.max(frozenColumns, visible.current.x);
     const end = Math.min(columnCount, first + visible.current.width + 1);
-    for (let column = first; column < end; column++) {
+    for (let i=0; i<frozenColumns+end-first; i++) {
+      const column = i<frozenColumns ? i : first+i-frozenColumns;
       const bounds = grid.current?.getBounds(column, -1);
       if (bounds && event.clientX >= bounds.x && event.clientX < bounds.x + bounds.width &&
           event.clientY >= bounds.y && event.clientY < bounds.y + bounds.height) {

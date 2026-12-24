@@ -1,4 +1,9 @@
-import {GridStore, MAX_ROWS, MAX_COLS, columnName} from './store.mjs';
+import {sortAction, replaceAction} from './worksheet-edits.mjs';
+import {appearanceAction} from './worksheet-appearance.mjs';
+import {MAX_ROWS, MAX_COLS, columnName,editHistory} from './store.mjs';
+import {WorkbookStore} from './workbook.mjs';
+import {shiftStep} from './worksheet-shifts.mjs';
+import {layoutEdit} from './worksheet-layout.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
 import {worksheetAreas} from './worksheet-selection-policy.mjs';
 
@@ -69,15 +74,169 @@ function visibility(store, selection, columns, hide) {
   function nearest(axis,i,limit) { const a=axis.next(i);return a<limit?a:axis.previous(limit-1); }
   return {changed, cell:[nearest(axes.columns,c,store.columns.length),nearest(axes.rows,r,store.rows)]};
 }
-export function prepareShift() {throw new Error('This worksheet cannot be shifted.');}
+const tabs=['insertSheet','deleteSheet','renameSheet'];
+const shifts=['insertRow','insertColumn','insertCells','deleteRow','deleteColumn','deleteSpecial'];
+function shape(selection,command,options) {
+  const ranges=areas(selection);
+  if (ranges.length!==1) throw new Error('Select one rectangular range.');
+  const [{x:col,y:row,width,height}]=ranges;
+  if(![col,row,width,height].every(Number.isSafeInteger)||col<0||row<0||width<1||height<1||
+      col+width>MAX_COLS||row+height>MAX_ROWS) throw new Error('Choose a valid worksheet range.');
+  const direction=options.direction;
+  const kind={insertRow:'insertRows',insertColumn:'insertColumns',deleteRow:'deleteRows',deleteColumn:'deleteColumns',
+    insertCells:{row:'insertRows',column:'insertColumns',down:'down',right:'right'}[direction],
+    deleteSpecial:{row:'deleteRows',column:'deleteColumns',up:'up',left:'left'}[direction]}[command];
+  if(typeof kind!=='string')throw new Error('Choose a shift direction.');
+  if (height===MAX_ROWS && (kind==='insertRows'||kind==='down'))
+    throw new Error("You cannot insert an entire worksheet's height of blank rows. Please select fewer rows.");
+  if (width===MAX_COLS && (kind==='insertColumns'||kind==='right'))
+    throw new Error("You cannot insert an entire worksheet's width of blank columns. Please select fewer columns.");
+  return {kind,col,row,width,height};
+}
+function tabChange(workbook,index,command,options) {
+  if(workbook.structureProtected)throw new Error('The workbook structure is protected. Unlock it in Excel first.');
+  const sheet=workbook.sheets[index];
+  if(sheet.store.locked)throw new Error('This worksheet is locked.');
+  if(sheet.store.autoFilter)throw new Error('Remove AutoFilter before changing worksheets.');
+  const sheets=workbook.sheets.slice();
+  if(command==='deleteSheet') {
+    if(options.confirmed!==true)throw new Error('Confirm deletion of the current worksheet.');
+    if(sheets.filter(s=>!s.hidden).length<2)throw new Error('Keep at least one visible worksheet.');
+    sheets.splice(index,1);
+    return {sheets};
+  }
+  const same=(a,b)=>a.normalize('NFC').toUpperCase()===b.normalize('NFC').toUpperCase();
+  const exists=name=>sheets.some(s=>same(name,s.name)&&(command==='insertSheet'||s!==sheet));
+  if(command==='insertSheet') {
+    let i=1;
+    while (exists('Sheet '+i))i++;
+    const added=new WorkbookStore().sheets[0];
+    added.name='Sheet '+i;
+    sheets.splice(index,0,added);
+    return {sheets,added};
+  }
+  const name=options.name;
+  if(typeof name!=='string'||!name.trim()||name.length>31||/[\[\]:*?\/\\\x00-\x1F]|^'|'$/.test(name)||exists(name))
+    throw new Error('Use a unique worksheet name of 1 to 31 characters without brackets, colons, asterisks, question marks or slashes.');
+  return {sheets,name};
+}
+function editTabs(workbook,index,command,options) {
+  const sheet=workbook.sheets[index],store=sheet.store;
+  const {sheets,added,name}=tabChange(workbook,index,command,options);
+  if(command==='deleteSheet') {
+    // An old composite step may point to the removed sheet. It is unsafe to
+    // replay any part of it or to allow Undo to resurrect a deleted sheet.
+    for(const item of workbook.sheets) {
+      item.store.undoStack=[];item.store.redoStack=[];item.store.undoBytes=0;
+    }
+    workbook.sheets=sheets;
+    editHistory.edited=++editHistory.steps;
+    const next=sheets.findIndex((s,i)=>i>=index&&!s.hidden);
+    return {changed:true,sheetIndex:next<0?sheets.findLastIndex(s=>!s.hidden):next};
+  }
+  if(added) {
+    const old=workbook.sheets;
+    return {changed:store.change(()=>{workbook.sheets=sheets;},()=>{workbook.sheets=old;},sheets.length*16,()=>!added.store.locked),sheetIndex:index};
+  }
+  const previous=sheet.name,renamed=sheet.renamed;
+  return {changed:name!==previous && store.change(()=>{sheet.name=name;sheet.renamed=true;},
+    ()=>{sheet.name=previous;sheet.renamed=renamed;},128)};
+}
+export function prepareShift(workbook,index,selection,command,options={}) {
+  const sheet=workbook.sheets[index];
+  if(!sheet||sheet.hidden||sheet.store.locked)throw new Error('Choose an unlocked worksheet.');
+  const change=tabs.includes(command)?tabChange(workbook,index,command,options):null;
+  const sheets=change?.sheets??workbook.sheets;
+  const worksheetEdits=sheets.map(s=>layoutEdit(s));
+  if(change?.name)worksheetEdits[index].name=change.name;
+  if(!change) {
+    const op=shape(selection,command,options);
+    if(sheet.sourceName)worksheetEdits[index].shifts=[...sheet.store.shifts,op];
+  }
+  const inserts=sheets.map((s,i)=>({name:worksheetEdits[i].name,
+    inserts:s.sourceName?s.store.inserts.map(({col,count})=>({col,count})):[]})).filter(s=>s.inserts.length);
+  return {worksheetEdits,inserts};
+}
+function physicalGaps(store,selection) {
+  const axes=hiddenAxes(store);
+  return areas(selection).some(({x,y,width,height})=>
+    axes.columns.intersects(x,x+width-1)||axes.rows.intersects(y,y+height-1));
+}
+function fillOrClear(store,selection,command,options) {
+  const blocks=areas(selection);
+  if (options.confirmed!==true && physicalGaps(store,selection))
+    throw new Error('The selected block includes hidden cells. Confirm before editing them.');
+  if (!blocks.length || (command!=='clearSelection' && blocks.length>1))throw new Error('Select one range.');
+  const batches=[];
+  let edits=0;
+  for(const {x,y,width,height} of blocks) {
+    const clear=command==='clearSelection', down=command==='fillDown';
+    const right=Math.min(x+width,store.columns.length),bottom=Math.min(y+height,store.rows);
+    const startCol=x,startRow=y;
+    if(!clear && (down?startRow+1>=bottom:startCol+1>=right))
+      throw new Error(down?'Select two or more rows.':'Select two or more columns.');
+    for (const regions of [store.mergedRegions,store.formulaRegions]) {
+      if(regions.some(m=>m.firstRow<bottom && m.lastRow>=y && m.firstColumn<right && m.lastColumn>=x))
+        throw new Error('This would change merged cells or formula results. Make the change in Excel.');
+    }
+    if (!clear && (right-x)*(bottom-y)>4_000_000)throw new Error('Fill a smaller range at a time.');
+    for(let c=startCol;c<right;c++) {
+      if(!clear&&!down&&c===startCol)continue;
+      const batch={col:c,rows:[],nums:[],texts:new Map(),kinds:[]};
+      function write(r,text,kind) {
+        if(store.readOnly(c,r))throw new Error('Formula cells are read-only. Edit their formulas in Excel.');
+        if(++edits>4_000_000)throw new Error('Edit a smaller range at a time.');
+        const i=batch.rows.length;
+        batch.rows.push(r);batch.kinds.push(kind);batch.nums.push(NaN);batch.texts.set(i,text);
+      }
+      if(clear) {
+        store.cols[c]?.forEach((r,text)=>{if(r>=y&&r<bottom&&text!=='')write(r,'','blank');});
+      } else for(let r=startRow+(down?1:0);r<bottom;r++) {
+        const a=down?c:startCol,b=down?startRow:r;
+        if(store.readOnly(a,b))throw new Error('Fill cannot adjust formulas. Use Excel to fill formulas.');
+        write(r,store.get(a,b),store.kind(a,b));
+      }
+      if(batch.rows.length)batches.push(batch);
+    }
+  }
+  return {changed:store.applyBatches(batches)};
+}
+
 export function worksheetAction(workbook,sheetIndex,selection,command,options={}) {
   const sheet=workbook.sheets[sheetIndex], store=sheet?.store;
   if (!store || sheet.hidden) throw new Error('Select a visible worksheet.');
-  if(command==='inspect')return {settings:{...store.settings},freeze:store.freeze};
+  if(command==='inspect')return {physicalGaps:physicalGaps(store,selection),pageSetup:{...store.pageSetup},settings:{...store.settings},freeze:store.freeze};
+  if(command==='goToCell') {
+    const match=/^\x24?([A-Z]{1,3})\x24?([1-9]\d{0,6})$/.exec(String(options.address??'').trim().toUpperCase());
+    if (!match) throw new Error('Enter a cell address such as B12.');
+    let col=-1;
+    for(const ch of match[1])col=(col+1)*26+ch.charCodeAt(0)-65;
+    const row=Number(match[2])-1, axes=hiddenAxes(store);
+    if (row>=store.rows || col>=store.columns.length)throw new Error('That cell is outside this worksheet.');
+    if(axes.rows.intersects(row,row)||axes.columns.intersects(col,col))throw new Error('That cell is hidden. Unhide it first.');
+    return {cell:[col,row],message:columnName(col)+(row+1)};
+  }
+  if(command==='lockSheet') {
+    if(store.lockProtected)throw new Error('Unlock this protected sheet in Excel.');
+    if(store.locked)store.wasUnlocked=true;
+    store.locked=!store.locked;
+    store.version++;
+    return {changed:true};
+  }
+  if(tabs.includes(command))return editTabs(workbook,sheetIndex,command,options);
+  if(shifts.includes(command)) {
+    if(store.locked)throw new Error('This worksheet is locked.');
+    const op=shape(selection,command,options),step=shiftStep(store,op);
+    return {changed:store.change(step.redo,step.undo,step.bytes)};
+  }
   if (store.locked) throw new Error('This worksheet is locked.');
   switch(command) {
+    case 'sort': return sortAction(store,selection,options);
+    case 'replace': return replaceAction(store,selection,options);
     case 'hideRows': case 'unhideRows': case 'hideColumns': case 'unhideColumns':
+      if (store.autoFilter) throw new Error('Remove AutoFilter before hiding or unhiding.');
       return visibility(store,selection,command.endsWith('Columns'),command.startsWith('hide'));
-    default: throw new Error('This command is not available for the current selection.');
+    case 'fillDown': case 'fillRight': case 'clearSelection':return fillOrClear(store,selection,command,options);
+    default: return appearanceAction(workbook,sheetIndex,selection,command,options);
   }
 }

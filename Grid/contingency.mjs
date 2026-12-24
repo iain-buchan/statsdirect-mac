@@ -25,6 +25,12 @@ export function validate(state) {
   if (values.flat().reduce((a,b) => a+b, 0) > 1e9) throw new Error('The total count must not exceed 1,000,000,000.');
   return { counts: values, rowLabels: state.rowLabels, columnLabels: state.columnLabels };
 }
+// Trend scores as typed. The engine checks how many there are and their size, but only a number can be sent to it.
+export function trendScores(text, axis) {
+  const scores = text.trim().split(/[\s,;]+/).map(score => score === '' ? NaN : Number(score));
+  if (!scores.every(Number.isFinite)) throw new Error(`${axis} scores: enter one number per category, separated by commas.`);
+  return scores;
+}
 export class ContingencyTable {
   constructor() { this.state = { counts: [['',''],['','']], rowLabels: ['Row 1','Row 2'], columnLabels: ['Column 1','Column 2'] }; this.undoStack = []; this.redoStack = []; }
   change(edit) {

@@ -40,4 +40,4 @@ if [[ "$1" == chatgpt ]]; then
 fi
 if [[ "$1" == forget-* ]]; then export STATSDIRECT_LIVE_FORGET=1; fi
 export STATSDIRECT_LIVE_PROVIDER="${1#forget-}" STATSDIRECT_LIVE_RESULTS="$OUT"
-"$COPY/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$COPY/Contents/Info.plist")" --run-tests
+"$COPY/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$COPY/Contents/Info.plist")" -NSApplicationCrashOnExceptions YES --run-tests

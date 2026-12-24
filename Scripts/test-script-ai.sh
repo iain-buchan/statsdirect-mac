@@ -39,10 +39,13 @@ printf 'Test app: %s\n' "$TEST_APP"
 # Scripts/test-live-ai.sh keeps its copy, so that a second run finds the same Keychain entry.
 if [[ -n "${STATSDIRECT_TEST_KEEP_APP:-}" ]]; then rm -rf "$STATSDIRECT_TEST_KEEP_APP"; cp -cR "$TEST_APP" "$STATSDIRECT_TEST_KEEP_APP"; echo "PASS: kept the test app"; exit 0; fi
 if [[ "${STATSDIRECT_TEST_BUILD_ONLY:-0}" == "1" ]]; then echo "PASS: native test app compiled: $TEST_APP"; exit 0; fi
+# The test apps start with -NSApplicationCrashOnExceptions YES, so that an Objective-C exception stops them where it is raised.
+# AppKit otherwise hides one raised in a Swift task and carries on, and what it leaves behind crashes the app later, elsewhere.
+# It comes before the other switches: after one of them, AppKit takes YES for the name of a file to open.
 # Qualify the WebKit workflows and the native fallback in separate app sessions.
 if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == 'Tests/worksheet-ai-driver.swift' && "$#" -lt 2 ]]; then
-  "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --inline-worksheet-only
-  "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --clarification-progress-only
+  "$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES --run-tests --inline-worksheet-only
+  "$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES --run-tests --clarification-progress-only
 fi
 # The streams shared with StatsDirect for Windows, for the session that checks streamed replies.
 export STATSDIRECT_GEMINI_FAKE="$ROOT/Tests/gemini-fake.py"
@@ -59,7 +62,7 @@ gemini_quit() {
   mkdir -m 700 "$abandoned"
   : > "$abandoned/owner.lock"
   STATSDIRECT_GEMINI_QUIT="$quit" STATSDIRECT_GEMINI_ABANDONED="$abandoned" \
-    "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --gemini-quit || status=$?
+    "$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES --run-tests --gemini-quit || status=$?
   if pgrep -f "$quit/profile" >/dev/null; then running=1; pkill -9 -f "$quit/profile" || true; fi
   left="$({ find "$quit/connections" -mindepth 1 -maxdepth 1 2>/dev/null || true; } | wc -l | tr -d ' ')"
   if [[ -s "$quit/profile/kept-sign-in" ]]; then kept=1; fi
@@ -71,16 +74,16 @@ gemini_quit() {
   echo "PASS: quitting with Google Gemini connected stops Google's program, removes the connection's private folder and keeps the sign-in"
 }
 if [[ "${2:-}" == "--gemini-quit" ]]; then gemini_quit; exit 0; fi
-"$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests "${@:2}"
+"$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES --run-tests "${@:2}"
 if [[ "${2:-}" == "--gemini-only" ]]; then gemini_quit; fi
 # Streamed replies from Claude and Microsoft Copilot are checked in an app session of their own.
 if [[ "${STATSDIRECT_AI_TEST_DRIVER:-}" == 'Tests/copilot-driver.swift' && "$#" -lt 2 ]]; then
-  "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --streaming-only
-  "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --gemini-only
+  "$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES --run-tests --streaming-only
+  "$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES --run-tests --gemini-only
   gemini_quit
-  "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --measure-economy
-  "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests --guide-workflow
+  "$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES --run-tests --measure-economy
+  "$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES --run-tests --guide-workflow
   for audit in --audit-unshared --audit-worksheet --audit-script --audit-learning; do
-    "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests "$audit"
+    "$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES --run-tests "$audit"
   done
 fi

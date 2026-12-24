@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ContingencyTable, example, validate } from './contingency.mjs';
+import { ContingencyTable, example, trendScores, validate } from './contingency.mjs';
 import options from './chi-options.json' with { type: 'json' };
 import { readFileSync } from 'node:fs';
 
@@ -23,6 +23,12 @@ test('an oversized paste is atomic and validation rejects missing and invalid co
   }
   assert.throws(()=>validate({...example,counts:[['0','0'],['1','3']]}),/positive total/);
   assert.deepEqual(validate({...example,counts:[['0','2'],['1','0']]}).counts,[[0,2],[1,0]]);
+});
+test('trend scores are numbers separated by commas, semicolons or spaces, and anything else is refused by name', () => {
+  assert.deepEqual(trendScores(' 1, 2.5;-3\t1e2 ','Row'),[1,2.5,-3,100]);
+  for(const text of ['', ' ', '1, two, 3', '1,2,', ',1,2', '1,Infinity', '1,1e999', '1,NaN']) {
+    assert.throws(()=>trendScores(text,'Column'),/^Error: Column scores: enter one number per category/);
+  }
 });
 test('checkbox names, labels and defaults match the original operation definition',()=>{
   const xml = readFileSync(new URL('../FullEngine/Upstream/StatsDirectUI/Assets/Operations/ExactChiRbyCScreen.xml',import.meta.url),'utf8');

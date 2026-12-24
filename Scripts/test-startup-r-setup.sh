@@ -33,8 +33,8 @@ rsync -a --delete Content/ "$TEST_APP/Contents/Resources/Content/"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleName StatsDirect Startup Test' "$TEST_APP/Contents/Info.plist"
 codesign --force --sign - "$TEST_APP"
 if [[ "${2:-}" != '--finder-only' ]]; then
-  "$TEST_APP/Contents/MacOS/$EXECUTABLE" --startup-file
-  "$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests
+  "$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES --startup-file
+  "$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES --run-tests
 fi
 printf "stop('Opening a script must not run it')\n" > "$TEST_WORK/Requested.R"
 open -W -n -a "$TEST_APP" --stdout "$TEST_WORK/finder-open.log" --stderr "$TEST_WORK/finder-open.err" "$TEST_WORK/Requested.R" --args --finder-file "$TEST_WORK/Requested.R"

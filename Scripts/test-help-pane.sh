@@ -66,4 +66,4 @@ TEST_ARGUMENTS+=(--check-reader-escape)
 /usr/libexec/PlistBuddy -c 'Set :CFBundleName StatsDirect Help Pane Test' "$TEST_APP/Contents/Info.plist"
 codesign --force --sign - "$TEST_APP"
 printf 'Test app: %s\n' "$TEST_APP"
-"$TEST_APP/Contents/MacOS/$EXECUTABLE" --run-tests ${TEST_ARGUMENTS[@]+"${TEST_ARGUMENTS[@]}"}
+"$TEST_APP/Contents/MacOS/$EXECUTABLE" -NSApplicationCrashOnExceptions YES --run-tests ${TEST_ARGUMENTS[@]+"${TEST_ARGUMENTS[@]}"}

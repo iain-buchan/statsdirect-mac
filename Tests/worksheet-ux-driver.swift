@@ -327,5 +327,32 @@ extension AnalysisWorkflowTests {
             return a.sheetName==='Measurements' && b.sheetName===a.sheetName && a.columns.join()==='0' && a.first===2 && a.last===3 &&
                 b.columns.join()==='1' && b.first===3 && b.last===5 && value('retain')===true;})()
         """),"combined-form fields keep independent row and column choices and the other options")
+
+        // A worksheet closed while its page is still opening the picker. The page's late answer asked for the closed tab, which
+        // ended the app (StatsDirect for Mac 1.1.21 to 1.2.11).
+        let closing = viewer.newDocument(kind:"grid",title:"Closing fixture",url:viewer.root.appendingPathComponent("Grid/index.html"))
+        defer { if viewer.documents.contains(where: { $0 === closing }) { viewer.remove(closing) } }
+        try await wait { try await yes(closing,"!!window.statsDirectGrid") }
+        _ = try await js(closing,"""
+        statsDirectGrid.applyWorkbook({name:'Closing data',sheets:[
+          {name:'Only',rows:100,columns:4,headerRow:true,cells:[{col:0,row:0,text:'Unused',kind:'text'}]}]});true
+        """)
+        try await wait { try await yes(closing,"statsDirectGrid.analysisSource().name==='Closing data / Only'") }
+        try await swapGridFunction(closing,"startWorksheetRangePick","()=>()=>new Promise(answer=>{window.answerPick=answer;})")
+        viewer.openAnalysisOperation("TPaired",label:"Closing worksheet fixture",sourceID:closing.id)
+        let left = viewer.active!
+        defer { viewer.remove(left) }
+        let pickerButton = "[...document.querySelectorAll('button')].find(b=>b.textContent==='Select cells in worksheet…')"
+        try await wait {
+            guard left.operationSourceSnapshot != nil else { return false }
+            return try await yes(left,"!!"+pickerButton)
+        }
+        _ = try await js(left,pickerButton+".click();true")
+        try await wait { try await yes(closing,"!!window.answerPick") }
+        viewer.remove(closing)
+        _ = try await js(closing,"answerPick(true);true")
+        _ = try await js(closing,"true")   // the page's answer to the app comes before its answer to this
+        try await wait { try await yes(left,"document.body.innerText.includes('The worksheet was closed.')") }
+        try check(viewer.active === left,"a worksheet closed while its range picker was opening stays closed, and the form says so")
     }
 }

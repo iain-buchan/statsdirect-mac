@@ -32,6 +32,15 @@ extension ReportExportTests {
         let at = try await doc.web.evaluateJavaScript(place) as! [Double]
         pressPage(v, doc.web, at: at)
     }
+    /// True as soon as the page says so, whatever time a busy machine takes.
+    @MainActor private static func until(_ doc: Document, _ condition: String) async throws -> Bool {
+        let deadline = Date().addingTimeInterval(8)
+        repeat {
+            if try await doc.web.evaluateJavaScript("!!(\(condition))") as? Bool == true { return true }
+            try await Task.sleep(nanoseconds: 60_000_000)
+        } while Date() < deadline
+        return false
+    }
     @MainActor private static func report(_ v: Viewer, _ body: String) async throws -> Document {
         let doc = try await oneResult(v, body)
         for _ in 0..<50 where !(NSApp.isActive && v.window.isKeyWindow) {
@@ -101,5 +110,38 @@ extension ReportExportTests {
         precondition(below == "h3:Kept result [A] p:x", "the Down arrow above the last chart, then a letter: \(below)")
         v.remove(ends)
         print("PASS: keys at once after a click on another chart, with the focus on a chart, Return at a chart in a line, and Down to below the last chart"); fflush(stdout)
+        try await clicksBesideASelectedChart(v)
+    }
+
+    /// To WebKit a selected chart is a caret at the nearest text. A click just there left the chart selected, and that caret was drawn as well.
+    @MainActor private static func clicksBesideASelectedChart(_ v: Viewer) async throws {
+        let text = "(()=>{const r=document.querySelector('#report-results p').getBoundingClientRect();return [r.right-5,r.y+r.height/2]})()"
+        let low = "(()=>{const r=[...document.querySelectorAll('#report-results svg')].at(-1).getBoundingClientRect();return [r.x+r.width/2,r.bottom+60]})()"
+        let caret = "getComputedStyle(document.querySelector('#report-results>.report-entry')).caretColor"
+        let cases: [(String, String, String, String)] = [
+            ("at the end of the text above it", "<p>Words</p>" + chart("A"), text, "p:Wordsx [A]"),
+            ("below the last of two charts", chart("A") + chart("B"), low, "[A] [B] p:x")]
+        for (name, body, place, expected) in cases {
+            let doc = try await report(v, body)
+            try await click(v, doc, chart: 0)
+            let selected = try await until(doc, "document.querySelector('.report-media-selected')")
+            precondition(selected, "a click marks the chart as selected")
+            let sized = try await until(doc, "!document.querySelector('.report-picture-tools').hidden")
+            precondition(sized, "the toolbar has the width of the selected chart")
+            let hidden = try await doc.web.evaluateJavaScript(caret) as? String ?? ""
+            precondition(hidden == "rgba(0, 0, 0, 0)", "no caret is drawn while a chart is selected: \(hidden)")
+            let at = try await doc.web.evaluateJavaScript(place) as! [Double]
+            _ = try await doc.web.evaluateJavaScript("window.pressed=0;document.addEventListener('click',()=>setTimeout(()=>window.pressed++));0")
+            pressPage(v, doc.web, at: at)
+            let pressed = try await until(doc, "window.pressed")
+            precondition(pressed, "the page has the click \(name)")
+            key(7)
+            let seen = try await reaches(doc, expected)
+            precondition(seen == expected, "a click \(name), with a chart selected, then a letter: \(seen)")
+            let drawn = try await doc.web.evaluateJavaScript(caret) as? String ?? ""
+            precondition(drawn != "rgba(0, 0, 0, 0)", "the caret is drawn again once no chart is selected")
+            v.remove(doc)
+        }
+        print("PASS: a click beside a selected chart puts the caret there"); fflush(stdout)
     }
 }

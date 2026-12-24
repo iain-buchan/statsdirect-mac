@@ -123,7 +123,28 @@
     update();
   }
   document.addEventListener('selectionchange',()=>remember(window.getSelection()?.anchorNode));
+  // WebKit sends no selectionchange where the report has no place for text, as when it has only charts: a clicked chart had no frame, and the toolbar
+  // no width for it. A selection that the page makes is told here, if WebKit has not done so a moment later.
+  let told=[];
+  function selected() {
+    const selection=window.getSelection(),range=selection.rangeCount?selection.getRangeAt(0):null;
+    return range?[range.startContainer,range.startOffset,range.endContainer,range.endOffset]:[];
+  }
+  document.addEventListener('selectionchange',()=>{told=selected();});
+  const addRange=Selection.prototype.addRange;
+  Selection.prototype.addRange=function(range) {
+    addRange.call(this,range);
+    setTimeout(()=>{const now=selected();if(now.some((part,index)=>part!==told[index]))document.dispatchEvent(new Event('selectionchange'));});
+  };
   root.addEventListener('pointerdown',event=>remember(event.target));
+  // To WebKit a selected chart is a caret at the nearest text, and a press just there changes nothing: the chart stayed selected and took what was
+  // typed. Let go of first, it leaves the press to put the caret where it was made. (A press that starts a drag has no mousedown: transfer.mjs.)
+  document.addEventListener('mousedown',event=>{
+    const selection=window.getSelection();
+    if(event.button||event.shiftKey||event.ctrlKey||event.defaultPrevented||!root.isContentEditable||selection.isCollapsed)return;
+    if(event.target.closest('.report-controls,.report-media'))return;
+    if([...root.querySelectorAll('.report-media')].some(media=>selection.containsNode(media)))selection.removeAllRanges();
+  });
   // F1 never reaches this page: the app takes the key, and asks here for the result that the toolbar's Method Help would explain.
   // WebKit lets go of the selection when another document or pane takes the keyboard, and has the caret at the start of the report when the
   // report gets it back. The page does not hear of all this, or late, so the app says when the keyboard goes and when it is back

@@ -79,3 +79,13 @@ footer span:last-child { flex-shrink: 0; }
 @media (max-width: 540px) {
   footer { flex-wrap:wrap; gap:2px 12px; }
 }
+
+.canvas { position: relative; }
+.empty-grid { margin: 1em; }
+.worksheet-dialog { width:min(390px,95vw); max-height:92vh; padding:20px; color:#20313a; border:1px solid #c7d4db; border-radius:10px; box-shadow:0 7px 26px #122c3a36; }
+.worksheet-dialog::backdrop { background:#152a3533; }
+.worksheet-dialog h2 { font-size:16px; margin:0 0 4px; }
+.worksheet-dialog p { margin:0; color:#4f636f; overflow-wrap:anywhere; }
+.worksheet-dialog .dialog-actions { display:flex; justify-content:flex-end; gap:8px; }
+.worksheet-dialog button { min-width:76px; }
+.worksheet-dialog > .dialog-actions { margin-top:16px; }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {worksheetView, visibleCells} from './worksheet-view.mjs';
+import {worksheetView, visibleCells, hiddenPasteAddress} from './worksheet-view.mjs';
 import {worksheetPrintHTML} from './printing.mjs';
 import {MAX_ROWS, MAX_COLS} from './store.mjs';
 
@@ -65,11 +65,16 @@ test('copy, cut and clear exclude hidden cells and count only visible cells agai
   const two=view([{first:1,last:MAX_ROWS-2}]);
   assert.deepEqual(visibleCells(two,{...normal,columns:new Runs([2,3])},MAX_ROWS,'copy'),{cols:[2],rows:[0,MAX_ROWS-1]});
 });
-test('paste extends past the current dimensions without overwriting a hidden tail',()=>{
+test('paste uses consecutive physical destinations and names any hidden targets',()=>{
   const v = view([...hidden,{first:8,last:100},{first:5,last:7,columns:true}],5,8);
   const dest=v.pasteAt(0,0);
-  assert.deepEqual([0,1,2,3].map(dest.col),[0,3,4,8]);
-  assert.deepEqual([0,1,2,3].map(dest.row),[0,6,7,101]);
+  assert.deepEqual([0,1,2,3].map(dest.col),[0,1,2,3]);
+  assert.deepEqual([0,1,2,3].map(dest.row),[0,1,2,3]);
+  assert.equal(hiddenPasteAddress(v,0,0,'a\tb\nc\td'),'A1:B2');
+  assert.equal(hiddenPasteAddress(v,0,0,'"abc\ttab"'),undefined);
+  assert.equal(hiddenPasteAddress(v,3,6,'a\tb\nc'),undefined);
+  assert.equal(hiddenPasteAddress(v,3,6,'a\tb\nc\nd'),'D7:E9');
+  assert.equal(hiddenPasteAddress(v,3,6,'a\tb\t'),'D7:F7');
 });
 test('printing skips hidden cells, preserves addresses and never reads a hidden heading',()=>{
   const store = {columns:['A','B','C','D'], rows:MAX_ROWS, hiddenSpans:hidden,

@@ -1,3 +1,4 @@
+import {columnName, scanDelimited} from './store.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
 
 // Glide has contiguous indices. All store, analysis and host addresses are physical,
@@ -70,10 +71,9 @@ export function worksheetView(store) {
     columns, rows, hidden, physical, display,
     toWorksheet: s => hidden ? mapSelection(s, columns.physicalRange, rows.physicalRange, physical) : s,
     toGrid: s => hidden ? mapSelection(s, columns.displayRange, rows.displayRange, display) : s,
-    pasteAt: (c, r) => {
-      const [x, y] = display([c, r]);
-      return {col: i => columns.at(x + i), row: i => rows.at(y + i)};
-    }
+    // The copied source omits hidden data. The destination is an ordinary
+    // consecutive physical block, as in SpreadsheetGear on Windows.
+    pasteAt: (c, r) => ({col: i => c+i, row: i => r+i})
   };
 }
 
@@ -89,7 +89,23 @@ export function visibleCells(view, selection, usedRows, action) {
   const ys = runs(selection.rows, view.rows, range?.y ?? 0, range?.height ?? Math.max(1, usedRows));
   if (!xs.length || !ys.length) throw new Error('Select visible cells to ' + action + '.');
   const length = runs => runs.reduce((sum, [a, b]) => sum + b - a, 0);
-  if (length(xs) * length(ys) > 100000) throw new Error((action === 'copy' ? 'Copy' : 'Clear') + ' at most 100,000 cells at a time.');
+  if (length(xs) * length(ys) > 100000) throw new Error((action[0].toUpperCase() + action.slice(1)) + ' at most 100,000 cells at a time.');
   const list = (runs, axis) => runs.flatMap(([a, b]) => Array.from({length:b-a}, (_, i) => axis.at(a+i)));
   return {cols: list(xs, view.columns), rows: list(ys, view.rows)};
+}
+
+// Only prompt if an actual field will be pasted in a gap. In particular a
+// quoted tab is one field and a short row does not cover later columns.
+export function hiddenPasteAddress(view,x,y,text) {
+  if (!view.hidden || typeof text!=='string') return undefined;
+  let hits=false;
+  const {cols,rows}=scanDelimited(text,'\t',(c,r)=>{
+    if (hits) return;
+    const col=x+c, row=y+r;
+    hits=view.columns.rank(col)===view.columns.rank(col+1) || view.rows.rank(row)===view.rows.rank(row+1);
+  });
+  if (hits) {
+    const first=columnName(x)+(y+1);
+    return cols===1 && rows===1 ? first : first+':'+columnName(x+cols-1)+(y+rows);
+  }
 }

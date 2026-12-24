@@ -26,7 +26,7 @@ export function selectAdjacentCell(cell: Item, movement: Movement, columns: numb
   });
 }
 
-type TrackEdit = (finish?: () => void) => void;
+type TrackEdit = (finish?: () => void, pending?: boolean) => void;
 
 function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<T>, track?: TrackEdit): ProvideEditorCallback<T> {
   return cell => {
@@ -40,17 +40,17 @@ function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<
       const draft = React.useRef<T>();
       const finish = React.useCallback(() => {
         const value = draft.current;
-        if (!value) return;
+        // Even a pristine editor is positioned in window coordinates. Closing
+        // with undefined removes it without writing or changing the cell type.
         draft.current = undefined;
         track?.();
         latest.current.onFinishedEditing(value, [0, 0]);
       }, []);
       React.useLayoutEffect(() => {
-        if (track && props.initialValue !== undefined) {
-          draft.current = props.value;
-          track(finish);
-        }
-        return () => { if (draft.current) track?.(); };
+        if (!track) return;
+        if (props.initialValue !== undefined) draft.current = props.value;
+        track(finish, !!draft.current);
+        return () => track();
       }, []);
       return <div onKeyDownCapture={event => {
         const movement = cellMovement(event, false);
@@ -59,7 +59,7 @@ function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<
         event.stopPropagation();
         props.onFinishedEditing(props.value, movement);
       }}><Editor {...props} onChange={value => {
-        if (track) { draft.current = value; track(finish); }
+        if (track) { draft.current = value; track(finish, true); }
         props.onChange(value);
       }}/></div>;
     };

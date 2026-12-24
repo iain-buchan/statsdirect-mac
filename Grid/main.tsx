@@ -23,7 +23,8 @@ import { decodeSnapshot, encodeSnapshot } from './snapshot.mjs';
 import {analysisMetadata, pickedGroupRanges, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision, requireReadSheet, readRevision} from './analysis-source.mjs';
 import {planWriteBack} from './write-back.mjs';
 import { WorkbookStore, cellKind } from './workbook.mjs';
-import { worksheetView, visibleCells } from './worksheet-view.mjs';
+import { HiddenPasteDialog } from './HiddenPasteDialog';
+import { worksheetView, visibleCells, hiddenPasteAddress } from './worksheet-view.mjs';
 import { worksheetRenderers } from './worksheet-markers';
 import { worksheetAction, prepareShift } from './worksheet-actions.mjs';
 import { selectAdjacentCell, cellMovement, makeArrowKeyEditor } from './navigation';
@@ -177,10 +178,12 @@ function App() {
   };
   const valueEdit = useRef<{store: typeof store; cell: Item; version: number; original: string; text: string}>();
   const inlineEdit = useRef<() => void>();
-  const worksheetEditor = useMemo(() => makeArrowKeyEditor(finish => {
-    if (inlineEdit.current === finish) return;
+  const inlinePending = useRef(false);
+  const worksheetEditor = useMemo(() => makeArrowKeyEditor((finish,pending=false) => {
     inlineEdit.current = finish;
-    native('cellValueEditing', {pending: !!finish || !!valueEdit.current});
+    if (inlinePending.current === pending) return;
+    inlinePending.current = pending;
+    native('cellValueEditing', {pending: pending || !!valueEdit.current});
   }), []);
   const [findOpen,setFindOpen]=useState(false), [findText,setFindText]=useState('');
   const [commandCatalogue, setCommandCatalogue] = useState<WorksheetCommand[]>([]);
@@ -188,7 +191,7 @@ function App() {
   // Focus after React mounts the field; WebKit can suspend animation frames
   // while switching documents or returning from a native save sheet.
   useEffect(()=>{if(findOpen){findInput.current?.focus();findInput.current?.select();}},[findOpen]);
-  const showFind=()=>{setFindOpen(true);findInput.current?.focus();findInput.current?.select();};
+  const showFind=()=>{if(!finishValueEdit())return;setFindOpen(true);findInput.current?.focus();findInput.current?.select();};
   const findNext=(backwards=false)=>{
     const found=findCell(store,findText,lastFind.current===findText?selectionRef.current.current?.cell:null,backwards);
     lastFind.current=findText;
@@ -263,7 +266,7 @@ function App() {
       setValue(edit.store.get(...edit.cell));
       return false;
     } finally {
-      native('cellValueEditing', {pending: !!inlineEdit.current});
+      native('cellValueEditing', {pending: inlinePending.current});
     }
   }, [changed]);
   const commitForRead = () => {
@@ -322,15 +325,26 @@ function App() {
     const {rows,cols} = editableCells('copy');
     return delimitedText(store, rows, cols);
   };
-  const paste = (text: string) => {
+  const [pendingPaste,setPendingPaste] = useState<{address:string;token:string;text:string} | null>(null);
+  const paste = (text: string, confirmedToken?:string) => {
     attempt(() => {
+      if (store.locked) throw new Error('This worksheet is locked.');
       const s = selectionRef.current;
+      if (confirmedToken) {
+        verifyContext(confirmedToken);
+        pendingContext.current=null;
+      }
       requireOneWorksheetArea(s, 'paste');
       if (!hasSelection(s) && store.count())
         throw new Error('Select the cell where the paste should start.');
       const area = range();
       if (!view.columns.count || !view.rows.count) throw new Error('Unhide the rows and columns before pasting.');
-      if (store.paste(area.x, area.y, text, '\t', view.hidden ? view.pasteAt(area.x, area.y) : undefined)) {
+      const address=!confirmedToken && hiddenPasteAddress(view,area.x,area.y,text);
+      if (address) {
+        setPendingPaste({address,token:captureContext(s),text});
+        return;
+      }
+      if (store.paste(area.x, area.y, text)) {
         changed();
         setMessage('Pasted data · Undo restores the previous cells');
       }
@@ -507,12 +521,12 @@ function App() {
       isWorkbookEdited: () => workbook.edited,
       graphicalBook: (name: string) => graphicalBook(workbook, name),
       // The headings of the selected columns, for Graphical models (Windows 5.4.17). Nothing is read while a cell is being edited.
-      graphicalSelected: () => valueEdit.current || inlineEdit.current ? null : graphicalSelected(workbook, sheetIndex, readSelection()),
+      graphicalSelected: () => valueEdit.current || inlinePending.current ? null : graphicalSelected(workbook, sheetIndex, readSelection()),
       // Where the columns of a diagram's links are. Nothing while a cell is being typed: the page asks again when that is done.
-      graphicalPlaces: (links: {sheet: string, row: number, column: string, heading: string}[]) => valueEdit.current || inlineEdit.current ? null : graphicalPlaces(workbook, links),
+      graphicalPlaces: (links: {sheet: string, row: number, column: string, heading: string}[]) => valueEdit.current || inlinePending.current ? null : graphicalPlaces(workbook, links),
       graphicalSheets: () => graphicalSheets(workbook, sheetIndex),
       graphicalHeadings: (sheet: number, row: number, from: string, to: string, expected?: object) => {
-        if (valueEdit.current || inlineEdit.current) throw new Error('Finish editing the worksheet before reading headings.');
+        if (valueEdit.current || inlinePending.current) throw new Error('Finish editing the worksheet before reading headings.');
         return graphicalHeadings(workbook, sheet, row, from, to, expected);
       },
       // Propensity Scores and Regression (Windows 5.4.18): the worksheet in view, one snapshot of a worksheet for its tab, the
@@ -629,6 +643,8 @@ function App() {
         const wasHidden = workbook.sheets.some(sh => sh.hiddenSpans?.length);
         setSheetIndex(workbook.load(data));
         if (wasHidden || workbook.sheets.some(sh => sh.hiddenSpans?.length)) native('worksheetVisibilityChanged');
+        pendingContext.current=null;
+        setPendingPaste(null);
         setSelection(empty);
         setMessage(workbook.graphicalModelsWarning || `Opened ${data.name} · ${data.sheets.length} worksheet${data.sheets.length === 1 ? '' : 's'}${data.warnings?.length ? '. Not imported: ' + data.warnings.join('; ') : ''}`);
         refresh(n => n + 1);
@@ -639,7 +655,7 @@ function App() {
         setMessage(`Opened ${name} · ${data.sheets[0].rows} rows × ${data.sheets[0].columns} columns`);
         return {rows: data.sheets[0].rows, columns: data.sheets[0].columns};
       },
-      pasteText: paste,
+      pasteText: (text:string) => paste(text),
       copyText: copy,
       undo: () => stepThroughEdits(false),
       redo: () => stepThroughEdits(true),
@@ -772,6 +788,12 @@ function App() {
     {id:'addColumn',label:'Add column',icon:'addColumn',priority:60,disabled:store.locked || store.columns.length>=MAX_COLS,run:()=>attempt(()=>{if(store.apply([],store.rows,store.columns.length+1))changed();})}
   ]} commands={commandCatalogue} runAnalysis={(id, fromAssistant)=>native(fromAssistant ? 'worksheetAIMethod' : 'worksheetCommand',{id})}
     searchHelp={query=>native('worksheetSearchHelp',{query})}/>
+  {pendingPaste && <HiddenPasteDialog address={pendingPaste.address} finish={approved=>{
+    if (approved) paste(pendingPaste.text,pendingPaste.token);
+    if (pendingContext.current?.token===pendingPaste.token) pendingContext.current=null;
+    setPendingPaste(null);
+    grid.current?.focus();
+  }}/>}
   {rangePick&&<WorksheetRangePicker key={rangePick.token} request={rangePick}
     selectionLabel={selectionAddress(dataSelection(selection),{columns:store.columns.length,rows:store.rows}).label}
     read={()=>pickedGroupRanges(workbook,sheetIndex,selectionForAnalysis())}

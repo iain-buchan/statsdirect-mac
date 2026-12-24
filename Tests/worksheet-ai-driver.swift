@@ -1527,6 +1527,22 @@ extension WorksheetAIHarness {
                 && label("worksheet-ai-notice") == "Choose Use my AI… first."
         }
         try check(dataTraffic() == whileDisconnected, "typed Yes without an account keeps the card and draft and sends nothing")
+        // The Yes button without an account keeps them too, and opens the sign-in (Windows ScriptAIPane.SendQuestionAsync).
+        let lists = requested("model/list"), allowances = requested("account/rateLimits/read")
+        try answerReport("yes")
+        try await wait("Yes clicked without an account did not open AI Options and keep its card") {
+            viewer.aiOptions.window.isVisible && pane.clarification?.card.reportID == a3.id && pane.input.string == " YES. "
+        }
+        try await wait("AI Options did not read the model list and the allowance once the saved account was back, after Yes") {
+            viewer.chatGPTTutor.account != nil && requested("model/list") > lists && requested("account/rateLimits/read") > allowances
+        }
+        viewer.aiOptions.window.performClose(nil)
+        try await wait("AI Options did not close after Yes, or the saved account was not checked") {
+            !viewer.aiOptions.window.isVisible && !viewer.openingTutorConnection
+                && viewer.chatGPTTutor.account != nil && !viewer.chatGPTTutor.isCheckingAccount
+        }
+        try check(dataTraffic() == whileDisconnected && pane.clarification?.card.reportID == a3.id && pane.input.string == " YES. ",
+                  "Yes clicked without an account keeps the card and the draft, opens AI Options and sends nothing")
         try await viewer.chatGPTTutor.refreshAccount()
         try check(viewer.chatGPTTutor.account != nil && pane.input.string == " YES. ",
                   "the mock account reconnects and the approval draft is still ready")
@@ -1554,6 +1570,15 @@ extension WorksheetAIHarness {
         let interpretation = report("Interpretation")
         try await runGuidedPairedAgreement(into: interpretation)
         try expect([("99", "99")])
+        // Revised after the offer: Yes reads the report as it now stands, as on Windows. Only Microsoft Copilot and Google Gemini,
+        // which are sent a copy of the result, hold their Yes to the version shown.
+        guard let offered = interpretation.reportEntries?.last else { throw ChatGPTTutor.Failure(message: "The interpretation report has no result") }
+        let revision = interpretation.reportRevision
+        viewer.updateReportText(interpretation, id: offered.id, html: offered.body + "<p>Added after the offer</p>", refresh: true)
+        try await wait("The revised report lost its offer to interpret") {
+            interpretation.reportRevision > revision && !pane.isBusy && pane.clarification?.card.reportID == interpretation.id
+                && pane.clarification?.card.reportRead?.revision == nil
+        }
         send("yes")
         try await answered("Interpreted the paired t result after typed Yes.",
                            "typed Yes on the interpretation offer sends its interpretation request and reads the approved result")
@@ -5143,6 +5168,12 @@ extension WorksheetAIHarness {
         pane.updateControls()
         let disabledClick = await pane.answerCard("normal", token: pefrToken)
         try check(card() == nil && !disabledClick, "a policy that disables AI hides the card and refuses its clicks")
+        let unsent = dataTraffic(), draft = pane.input.string
+        pane.input.string = "KEEP_THIS_QUESTION"
+        pane.send()
+        try check(label("worksheet-ai-notice") == TutorPolicy.message && pane.input.string == "KEEP_THIS_QUESTION" && !pane.isBusy && dataTraffic() == unsent,
+                  "Return in the reply field under that policy gives the reason, as Send does on Windows, keeps the question and sends nothing")
+        pane.input.string = draft
         UserDefaults.standard.set(false, forKey: "DisableOnlineTutor")
         try? FileManager.default.removeItem(at: storage.appendingPathComponent("private.json"))
         viewer.remove(qz)
@@ -6668,6 +6699,29 @@ extension WorksheetAIHarness {
         pane.hide()
         try await toolbar(cards, "worksheetAI")
         try await wait("AI Assist did not open again from the card workbook's toolbar") { pane.visible && pane.workbookID == cards.id }
-        try check(notice().isEmpty, "AI Assist closed with a refusal shown and opened again from the toolbar: the notice line is clear")
+        try check(notice().isEmpty && pane.clarification == nil,
+                  "AI Assist closed with a question and a refusal shown and opened again from the toolbar: the question is over and the notice line is clear")
+
+        // Help opens in AI Assist's place on the Mac and beside it on Windows, where the question stays: here it is shown again.
+        func ask() async throws -> String {
+            pane.input.string = "CLARIFY_THEN_CARD_A"
+            pane.send()
+            try await wait("The clarifying question did not appear for the Help page") { !pane.isBusy && pane.clarification != nil && pane.guidanceFingerprint != nil }
+            return pane.clarification?.card.question ?? ""
+        }
+        let question = try await ask()
+        viewer.methodSelectionHelp()
+        try await wait("Help did not take AI Assist's place") { viewer.helpPane.visible && !pane.visible }
+        try await toolbar(cards, "worksheetAI")
+        try await wait("AI Assist did not come back after Help") { pane.visible && pane.workbookID == cards.id && pane.guidanceFingerprint != nil }
+        try check(!question.isEmpty && pane.clarification?.card.question == question && label("worksheet-ai-clarification-question") == question,
+                  "Help opened in AI Assist's place: the question is kept, and shown again with AI Assist")
+
+        // A workbook left without data ends the question (Windows RefreshWorksheetContents).
+        _ = try await cards.web.evaluateJavaScript("statsDirectGrid.editCommand('selectAll',''); statsDirectGrid.editCommand('clear',''); true")
+        try await wait("The emptied workbook kept its question") { cards.aiWorksheet?.hasData == false && pane.clarification == nil }
+        _ = try await cards.web.evaluateJavaScript("statsDirectGrid.undo(); true")
+        try await wait("Undo did not bring the card workbook's data back") { cards.aiWorksheet?.hasData == true }
+        try check(pane.clarification == nil && !pane.isBusy, "a workbook emptied of data ends the question, and Undo does not bring it back")
     }
 }

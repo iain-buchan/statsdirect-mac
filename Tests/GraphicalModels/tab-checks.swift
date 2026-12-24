@@ -134,9 +134,9 @@ extension GraphicalChecks {
         let guide = try await js(opened.web, """
             const panel=document.getElementById('dialog'),open=panel.open,text=panel.textContent;
             [...document.getElementById('actions').children].at(-1).click();
-            return open&&text.includes('Add to report puts the picture')&&text.includes('Graphical Models is a tab beside your workbooks and reports')&&
+            return open&&text.includes('Add to report puts the picture')&&text.includes('Graphical Model Designer is a tab beside your workbooks and reports')&&
                 text.includes('Save diagram keeps the editable diagram, with its heading details, as a file of its own')&&
-                text.includes('select them in the worksheet, then choose Graphics, Graphical Models, or Refresh here')&&
+                text.includes('select them in the worksheet, then choose Graphics, Graphical Model Designer, or Refresh here')&&
                 text.includes('Changes to one are not written to the workbook')&&!text.includes('Save in workbook')&&!text.includes('Pop out');
             """) as? Bool
         try check(guide == true, "F1 opens the short guide, which describes Save diagram, the selected columns, Add to report and the tab")

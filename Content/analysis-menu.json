@@ -1838,7 +1838,7 @@
           "operation": "CochranePlot"
         },
         {
-          "label": "Graphical Models",
+          "label": "Graphical Model Designer",
           "command": "graphical-models",
           "tooltip": "Draw a causal diagram and review adjustment sets"
         },
@@ -3146,5 +3146,5 @@
       "instant": false
     }
   },
-  "sourceSHA256": "70ac34f75065dd9ff78e7e97fcea5d28dd053c567f40b3f9b1b54971fc22892f"
+  "sourceSHA256": "ba2406d76f7d8a4fd0905c22b4bbcc8581b5e4ea2fe3a05683378753f76aa501"
 }

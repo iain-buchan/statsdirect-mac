@@ -46,7 +46,7 @@ extension Document {
 /// As Windows 5.4.17 has it, a diagram is kept as a file of its own (Save Diagram, Open Diagram) or added to a report. A
 /// workbook that holds diagrams saved by an earlier version still shows them, and they are never written.
 @MainActor final class GraphicalModelsEditor: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
-    static let caption = "Graphical Models"
+    static let caption = "Graphical Model Designer"
     static let closeQuestion = "Discard your unsaved diagram changes and close? Choose No to return to the diagram and save it."
     /// graphics/graphical_models.htm, by its Help context number.
     static let helpTopic = "1407"

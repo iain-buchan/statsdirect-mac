@@ -19,7 +19,12 @@ func derivedWorksheet(source: [String:Any]?, range: [String:Any]?, frame: [Strin
           let columns=source["columns"] as? [String],
           let result=frame["cells"] as? [[String:Any]], let rows=frame["rows"] as? Int,
           let count=frame["columns"] as? Int, frame["headerRow"] as? Bool == true,
-          first>0, last>=first, rows-1==last-first+1 else { return nil }
+          first>0, last>=first, last<=1048576 else { return nil }
+    let visible = RunRecordR.rowMap(range["visibleRows"], first:first, last:last)
+    if let visible {
+        guard visible.count == rows-1, (visible.first ?? 0) >= first, (visible.last ?? Int.max) <= last else { return nil }
+        for (a,b) in zip(visible,visible.dropFirst()) where a>=b { return nil }
+    } else if range["visibleRows"] != nil || rows-1 != last-first+1 { return nil }
     let hasHeader=(source["firstRow"] as? Int ?? 1)>1
     let offset=hasHeader ? 0 : 1
     let original=source["cells"] as? [[String:Any]]
@@ -37,8 +42,9 @@ func derivedWorksheet(source: [String:Any]?, range: [String:Any]?, frame: [Strin
         if !hasHeader { cells += (0..<width).map{["col":$0,"row":0,"text":columns[$0],"kind":"text"]} }
     }
     for cell in result {
-        guard let col=cell["col"] as? Int, let row=cell["row"] as? Int else { return nil }
-        cells.append(["col":width+col,"row":row==0 ? 0 : first-1+offset+row-1,"text":cell["text"] ?? "","kind":cell["kind"] ?? "text"])
+        guard let col=cell["col"] as? Int, let row=cell["row"] as? Int, row>=0, row<rows else { return nil }
+        let target = row == 0 ? 0 : (visible?[row-1] ?? (first+row-1))-1+offset
+        cells.append(["col":width+col,"row":target,"text":cell["text"] ?? "","kind":cell["kind"] ?? "text"])
     }
     let sheet: [String:Any] = ["name":frame["name"] ?? "Derived data","rows":max((source["rows"] as? Int ?? last)+offset,last+offset),"columns":width+count,"headerRow":true,"hidden":false,"cells":cells]
     var sourceColumns: [String:Any]? = nil

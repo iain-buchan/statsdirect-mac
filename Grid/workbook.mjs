@@ -23,7 +23,7 @@ function dateAboveAnother(store, c) {
     if (store.kind(c, r) === 'text' && isDateText(store.get(c, r))) return true;
   return false;
 }
-// Whether rows that Excel hides, or filters out, hold anything. This worksheet shows them, and analyses read them.
+// Whether rows that Excel hides, or filters out, hold anything. Analyses omit these rows.
 export const showsHiddenRows = sheet => (sheet.hiddenSpans ?? []).some(span => !span.columns && span.first < sheet.store.usedRows());
 
 export class WorkbookStore {
@@ -52,6 +52,9 @@ export class WorkbookStore {
       store.rows = Math.max(100, sheet.rows);
       store.excelRows = true;
       store.csvRows = sheet.csvRows ?? 0;
+      store.hiddenSpans = sheet.hiddenSpans ?? [];
+      store.locked = !!sheet.locked;
+      store.lockProtected = !!sheet.lockProtected;
       store.formulaRegions = sheet.formulaRegions ?? [];
       // A sheet carries typed `columnar` records (decoded from a snapshot file), per-column
       // `batches` from the CSV loader, per-cell `cells`, or a combination.
@@ -77,7 +80,11 @@ export class WorkbookStore {
         rFingerprint: rTableGuarded(sheet) ? rTableFingerprint(store) : undefined,
         name: sheet.name,
         hidden: sheet.hidden,
-        hiddenSpans: sheet.hiddenSpans ?? [],
+        sourceName: workbook.id && !workbook.dataCopy ? sheet.name : null,
+        initialSpans: store.hiddenSpans,
+        initialLock: store.locked,
+        get hiddenSpans() { return store.hiddenSpans; },
+        set hiddenSpans(value) { store.hiddenSpans = value; },
         mergedRegions: sheet.mergedRegions ?? [],
         date1904: !!sheet.date1904,
         lettersOnly: !!workbook.dataCopy,
@@ -86,6 +93,8 @@ export class WorkbookStore {
     });
     if (!sheets.length) throw new Error('The workbook contains no worksheets.');
     this.sheets = sheets;
+    this.sourceSheets = sheets.slice();
+    this.structureProtected = !!workbook.structureProtected;
     this.name = workbook.name;
     this.graphicalModelsWarning = loadGraphicalModels(this, workbook);
     this.imported = true;
@@ -97,6 +106,20 @@ export class WorkbookStore {
   }
   // Undo and Redo act on the whole workbook, as on Windows: the latest edit first, whichever worksheet holds it. Each returns the place
   // of the worksheet that changed, or -1 when there is nothing to undo or to redo.
+  worksheetEdits() {
+    let any = this.sheets.length !== this.sourceSheets?.length;
+    const edits = this.sheets.map((sheet,index)=>{
+      const {store,name,sourceName = null} = sheet;
+      const edit = {name,sourceName};
+      if (this.sourceSheets?.[index] !== sheet || sourceName && sourceName !== name) any = true;
+      if (store.hiddenSpans !== sheet.initialSpans && (store.hiddenSpans.length || sheet.initialSpans?.length))
+        edit.hiddenSpans = store.hiddenSpans;
+      if (!!sheet.initialLock !== store.locked) edit.locked = store.locked;
+      if (Object.keys(edit).length > 2) any = true;
+      return edit;
+    });
+    return any ? edits : undefined;
+  }
   undoSheet() {
     let sheet = -1, latest = 0;
     this.sheets.forEach(({store}, i) => { const step = store.undoStack.at(-1); if (step && step.order > latest) { latest = step.order; sheet = i; } });

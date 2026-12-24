@@ -4,6 +4,7 @@
 // titles, the extent of each column, the selection) and asks for the chosen columns when the
 // user submits a step, so a sheet of Excel's full size costs the form nothing until then.
 import { MAX_COLS, MAX_ROWS, columnName } from './store.mjs';
+import { hiddenAxes, physicalRows, unavailableRow } from './analysis-visibility.mjs';
 import { worksheetSelection } from './operation-data.mjs';
 
 // Inline small tables for instant forms. Larger selections are read by the entry form
@@ -14,8 +15,21 @@ const INLINE_SCREEN_CELLS = 65536;
 // cannot be used (0 for an empty column), so that a whole column takes in such a trailing cell, as the R import does,
 // and the analysis refuses it rather than leaving it out. A trailing result saved as empty text is a blank cell, which
 // a whole column does not reach for.
-export function columnEnd(store, c) {
+export function columnEnd(store, c, axes = hiddenAxes(store)) {
+  if (axes.columns.hidden(c)) return 0;
   let end = store.columnUsedRows(c);
+  if (axes.rows.any) {
+    if (end && axes.rows.hidden(end - 1)) {
+      end = 0;
+      const chunks = store.cols[c].chunks;
+      outer: for (const index of [...chunks.keys()].sort((a,b)=>b-a)) {
+        const {kind} = chunks.get(index), base = index * kind.length;
+        for (let r = axes.rows.previous(base + kind.length - 1); r >= base; r = axes.rows.previous(r - 1))
+          if (kind[r-base]) { end = r + 1; break outer; }
+      }
+    }
+    return Math.max(end, unavailableRow(store,c,axes.rows,end,MAX_ROWS-1,true) + 1);
+  }
   const col = store.cols[c];
   if (col) for (const r of col.formula.keys()) if (r + 1 > end && store.formulaUnavailable(c, r)) end = r + 1;
   // Rows from end on hold no value, so only the last of them that cannot be used matters.
@@ -28,8 +42,10 @@ export function columnEnd(store, c) {
 }
 
 // A column without a title goes by its letter in an analysis and in its report, as on Windows (IGetCells.GetColumnTitle).
-function analysisTitle(store, c) {
-  return store.excelRows && !(store.headerRow && store.get(c, 0)) ? columnName(c) : store.columnTitle(c);
+function analysisTitle(store, c, axes) {
+  if (axes.columns.hidden(c)) return '';
+  if (store.headerRow && axes.rows.hidden(0)) return columnName(c);
+  return store.excelRows && !(store.headerRow && store.get(c, 0)) ? columnName(c) : store.columnTitle(c,axes);
 }
 
 // One cell by itself is where the cursor stands, not data: Windows asks for the data then (IGrid.HasSelection, GetSelection), also
@@ -38,15 +54,19 @@ const oneCell = range => range?.width === 1 && range.height === 1;
 
 export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker = false) {
   const sheet = workbook.sheets[sheetIndex], store = sheet.store;
+  const axes = hiddenAxes(store), shown = c => !axes.columns.hidden(c);
   const firstRow = store.headerRow ? 2 : 1;
   const {areas, rowCount, selectionConflict, revision} = selection;
   const incompatible = selectionConflict || (rowCount && !selection.range && !selection.columns?.length);
-  const slices = !incompatible && areas?.length > 1 ? worksheetSlices(areas, store.columns.length) : undefined;
+  const slices = !incompatible && areas?.length > 1 ? worksheetSlices(areas, store.columns.length).filter(s => shown(s.column)) : undefined;
   // Nothing is taken from one cell by itself, neither its column nor its one row.
   const cursorOnly = !incompatible && !slices && !rowCount && !selection.columns?.length && oneCell(selection.range);
   const chosen = incompatible || slices || cursorOnly ? {selection: []} : worksheetSelection(selection.columns ?? [], selection.range);
-  const columnEnds = store.columns.map((_, c) => columnEnd(store, c));
-  const used = store.usedColumns();
+  const requested = chosen.selection.length || slices;
+  chosen.selection = chosen.selection.filter(shown);
+  const none = requested && !(slices?.length || chosen.selection.length);
+  const columnEnds = store.columns.map((_, c) => columnEnd(store, c, axes));
+  const used = store.usedColumns().filter(c=>shown(c) && columnEnds[c]>0);
   // The workbook and sheet names, the sheet index and whether row 1 holds the titles travel with
   // every worksheet answer (operation-data.mjs worksheetInputFrom), so the run record kept with a
   // result can point at the columns it read.
@@ -55,26 +75,28 @@ export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker
     workbook: workbook.name,
     sheet: sheetIndex,
     sheetName: sheet.name,
-    hasTitle: !!store.headerRow,
-    columns: store.columns.map((_, c) => analysisTitle(store, c)),
+    hasTitle: !!store.headerRow && !axes.rows.hidden(0),
+    ...(store.hiddenSpans?.length ? {hiddenSpans:store.hiddenSpans, visibilityRevision:revision??readRevision(workbook,sheet)} : {}),
+    columns: store.columns.map((_, c) => analysisTitle(store, c, axes)),
     firstRow,
     // A whole column may end with a formula cell that holds no value, which the analysis then refuses by name.
-    rows: Math.max(firstRow, store.usedRows(), columnEnds.reduce((a, b) => Math.max(a, b), 0), chosen.range?.last ?? 0),
+    rows: Math.max(firstRow, columnEnds.reduce((a, b) => Math.max(a, b), 0), chosen.range?.last ?? 0),
     formulasStale: store.formulasStale,
     columnEnds,
     ...(forRangePicker ? {pickedRevision: revision} : {}),
     ...(cursorOnly ? {cursorOnly} : {}),
     width: used.length ? used[used.length - 1] + 1 : 0,
     ...(incompatible ? {selectionError: 'Select worksheet cells or columns for this analysis. Use one kind of selection.'} : {}),
-    ...(slices ? {
-      slices: slices.map(slice => describeSlice(store, slice)), revision, areas: areas.map(areaName)
+    ...(none ? {selectionError: 'Select visible worksheet columns for this analysis.'} : {}),
+    ...(slices?.length ? {
+      slices: slices.map(slice => describeSlice(store, slice, axes)), revision, areas: areas.map(areaName)
     } : {}),
     lazy: true,
     ...chosen
   };
   // Only small highlighted rectangles travel with the metadata of every analysis form.
   if (!forRangePicker && chosen.range && chosen.selection.length) {
-    const rows = chosen.range.last - chosen.range.first + 1;
+    const rows = axes.rows.count(chosen.range.first - 1, chosen.range.last - 1);
     if (rows * chosen.selection.length > INLINE_SCREEN_CELLS) source.screenDeferred = true;
     else {
       try {
@@ -116,17 +138,22 @@ function titleText(store, column, row) {
   if (text && !missingTitle.test(text) && !numericText.test(text) && !dateText.test(text)) return text;
 }
 
-function describeSlice(store, {column, firstRow, lastRow}) {
-  const start = firstRow - 1;
-  const first = lastRow > firstRow ? titleText(store, column, start) : undefined;
+function describeSlice(store, {column, firstRow, lastRow}, axes) {
+  if (axes.columns.hidden(column)) throw new Error('Select a visible worksheet column.');
+  const start = firstRow - 1, rows = axes.rows;
+  const visibleCount = rows.count(start,lastRow-1);
+  const first = visibleCount > 1 && !rows.hidden(start) ? titleText(store, column, start) : undefined;
   let nearby;
   for (let row = start - 1; row >= Math.max(0, start - 2); row--) {
+    if (rows.hidden(row)) continue;
     const label = titleText(store, column, row);
     if (label) { nearby = {label, row: row + 1}; break; }
   }
-  const sheet = store.headerRow ? store.get(column, 0).trim() : '';
-  const next = first && store.get(column, start + 1).trim();
-  return {column, firstRow, lastRow, first, nearby, sheet, numericBelow: !!next && numericText.test(next)};
+  const sheet = store.headerRow && !rows.hidden(0) ? store.get(column, 0).trim() : '';
+  const next = first && store.get(column, rows.next(start + 1)).trim();
+  const visible = visibleCount === lastRow-firstRow+1 ? {} :
+    {visibleCount, firstVisible:rows.next(start)+1, afterHeading:rows.next(start+1)+1};
+  return {column, firstRow, lastRow, first, nearby, sheet, numericBelow: !!next && numericText.test(next), ...visible};
 }
 
 // Called on Use selection. Only the addresses and candidate headings leave the worksheet.
@@ -136,10 +163,12 @@ export function pickedGroupRanges(workbook, sheetIndex, selection) {
   if (selection.selectionConflict || selection.rowCount) throw new Error('Select cells or column headings for this input.');
   const areas = selection.areas ?? (selection.range ? [selection.range] : []);
   if (areas.length === 1 && !selection.columns?.length && oneCell(areas[0])) throw new Error('This selection is a single cell. Select the data rows.');
-  const ranges = areas.length ? worksheetSlices(areas, store.columns.length) :
-    selection.columns.map(column=>({column, firstRow:1, lastRow:columnEnd(store,column)}));
+  const axes=hiddenAxes(store);
+  const ranges = (areas.length ? worksheetSlices(areas, store.columns.length) :
+    selection.columns.map(column=>({column, firstRow:1, lastRow:columnEnd(store,column,axes)})))
+    .filter(s=>!axes.columns.hidden(s.column));
   if (!ranges.length || ranges.some(r=>r.lastRow < r.firstRow)) throw new Error('Select a range containing data.');
-  return ranges.map(r=>({...describeSlice(store,r), sheetIndex, sheetName:sheet.name, revision:selection.revision}));
+  return ranges.map(r=>({...describeSlice(store,r,axes), sheetIndex, sheetName:sheet.name, revision:selection.revision}));
 }
 
 function readGroupedRanges(workbook, request) {
@@ -151,10 +180,12 @@ function readGroupedRanges(workbook, request) {
     const result = readSlices(workbook,r.sheetIndex,{sheet:r.sheetIndex,sheetName:r.sheetName,revision:r.revision,slices:[r]});
     errors+=result.errors; uncached+=result.uncached;
     const column=result.columns[0], store=workbook.sheets[r.sheetIndex].store;
-    const choices=describeSlice(store,r);
+    const choices=describeSlice(store,r,hiddenAxes(store));
     // A rejected choice can be restored without recording unused labels from outside the range.
     const origin={...column.origin, role:r.role, heading:r.heading, sheetIndex:r.sheetIndex,
       sheetName:r.sheetName, revision:r.revision, first:choices.first, numericBelow:choices.numericBelow};
+    if (choices.visibleCount !== undefined)
+      Object.assign(origin,{visibleCount:choices.visibleCount,firstVisible:choices.firstVisible,afterHeading:choices.afterHeading});
     if (r.heading==='sheet'||r.firstRow===1) origin.sheet=choices.sheet;
     if (r.heading==='nearby') origin.nearby=choices.nearby;
     return {...column,origin};
@@ -171,10 +202,11 @@ function readGroupedRanges(workbook, request) {
 // A leading missing measurement is a title only when the reference proves its physical row.
 function alignBlankTitle(column, reference) {
   const r=column.origin, ref=reference.origin;
-  if (!r.hasTitle && r.sheetIndex===ref.sheetIndex && r.firstRow===ref.firstRow+(ref.hasTitle?1:0)-1 &&
+  if (!r.hasTitle && (!r.visibleRows || r.visibleRows[0]===r.firstRow) && r.sheetIndex===ref.sheetIndex && r.firstRow===ref.firstRow+(ref.hasTitle?1:0)-1 &&
       r.lastRow===ref.lastRow && column.values.length===reference.values.length+1 &&
       (column.values[0]===''||column.values[0]==null||column.values[0]==='*')) {
     column.values=column.values.slice(1);
+    if (r.visibleRows) r.visibleRows=r.visibleRows.slice(1);
     r.hasTitle=true;
   }
 }
@@ -191,23 +223,24 @@ function readSlices(workbook, sheetIndex, request) {
   if (!slices.length || slices.length > MAX_COLS)
     throw new Error('Choose at least one worksheet range.');
   let errors = 0, uncached = 0;
+  const axes=hiddenAxes(store);
   const columns = slices.map(slice => {
     const {column, firstRow, lastRow, heading} = slice;
     if (![column, firstRow, lastRow].every(Number.isInteger) || column < 0 || column >= store.columns.length ||
         firstRow < 1 || lastRow < firstRow || lastRow > MAX_ROWS)
       throw new Error('Enter valid first and last rows for each worksheet range.');
-    const choices = describeSlice(store, slice);
+    const choices = describeSlice(store, slice, axes);
     if (request.headingsOnly) return choices;
     const selectedSheetHeading = firstRow === 1 && heading === 'sheet' && !!choices.sheet;
     const hasTitle = selectedSheetHeading || heading === 'first';
     if (hasTitle && (firstRow === lastRow || (heading === 'first' && !choices.first)))
       throw new Error('Choose a text heading followed by data, or keep the first cell as data.');
     if (heading === 'nearby' && !choices.nearby) throw new Error('The nearby worksheet heading is no longer available.');
-    const data = columnValues(workbook, sheetIndex, {...request, slices: undefined, columns: [column], first: firstRow + (hasTitle ? 1 : 0), last: lastRow});
+    const data = columnValues(workbook, sheetIndex, {...request, slices: undefined, columns: [column], first: firstRow + (hasTitle ? 1 : 0), last: lastRow}, axes);
     errors += data.errors;
     uncached += data.uncached;
-    const title = heading === 'first' ? choices.first : heading === 'nearby' ? choices.nearby.label : analysisTitle(store, column);
-    return {title, values: data.columns[0].values, origin: {column, firstRow, lastRow, hasTitle}};
+    const title = heading === 'first' ? choices.first : heading === 'nearby' ? choices.nearby.label : analysisTitle(store, column, axes);
+    return {title, values: data.columns[0].values, origin: {column, firstRow, lastRow, hasTitle, ...(data.visibleRows ? {visibleRows:data.visibleRows} : {})}};
   });
   if (request.alignPeerTitles && !request.headingsOnly) {
     const span = c => c.origin.firstRow+':'+c.origin.lastRow;
@@ -237,7 +270,7 @@ export function requestedSheet(workbook, sheetIndex, request) {
   if (!sheet || (typeof request?.sheetName === 'string' && sheet.name !== request.sheetName)) throw new Error('That worksheet is no longer available. Refresh the worksheet.');
   return sheet;
 }
-export function columnValues(workbook, sheetIndex, request) {
+export function columnValues(workbook, sheetIndex, request, axes) {
   if (request?.groupRanges) return readGroupedRanges(workbook,request);
   if (Array.isArray(request?.slices)) return readSlices(workbook, sheetIndex, request);
   const sheet = requestedSheet(workbook, sheetIndex, request), store = sheet.store;
@@ -249,21 +282,26 @@ export function columnValues(workbook, sheetIndex, request) {
   if (!Array.isArray(columns) || !columns.length || !columns.every(c => Number.isInteger(c) && c >= 0 && (blankBeyond || c < width))) throw new Error('That column is no longer available. Refresh the worksheet.');
   if (new Set(columns).size !== columns.length) throw new Error('Choose each column once.');
   if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first || last > MAX_ROWS) throw new Error('Enter a valid first and last worksheet row.');
+  axes ??= hiddenAxes(store);
+  if (!blankBeyond && columns.some(c=>axes.columns.hidden(c))) throw new Error('A chosen column is hidden. Refresh worksheet and choose visible columns.');
+  const visibleRows=physicalRows(axes.rows,first,last), count=visibleRows?.length ?? last-first+1;
+  if (!count) throw new Error('Select at least one visible data row.');
   let errors = 0, uncached = 0;
   const out = columns.map(c => {
-    const values = new Array(last - first + 1), kinds = new Array(last - first + 1);
-    if (c >= width) { values.fill(''); kinds.fill('blank'); return {title: '', values, kinds}; }
-    for (let r = first - 1; r < last; r++) {
+    const values = new Array(count), kinds = new Array(count);
+    if (c >= width || axes.columns.hidden(c)) { values.fill(''); kinds.fill('blank'); return {title: '', values, kinds}; }
+    for (let i = 0; i < count; i++) {
+      const r = visibleRows ? visibleRows[i]-1 : first-1+i;
       const text = store.get(c, r), kind = store.kind(c, r);
-      values[r - first + 1] = text; kinds[r - first + 1] = kind;
+      values[i] = text; kinds[i] = kind;
       if (kind === 'error') errors++;
       if (store.formulaUnavailable(c, r)) uncached++;
     }
-    return {title: analysisTitle(store, c), values, kinds};
+    return {title: analysisTitle(store, c, axes), values, kinds};
   });
   // The revision and sheet the cells were read at go with them: write-back and the copy of the original columns check them,
   // so an edit made while the form was open is neither overwritten nor paired with results computed from the old value.
-  return {name: workbook.name + ' / ' + sheet.name, columns: out, errors, uncached, first, last, revision: readRevision(workbook, sheet)};
+  return {name: workbook.name + ' / ' + sheet.name, columns: out, errors, uncached, first, last, ...(visibleRows ? {visibleRows} : {}), revision: readRevision(workbook, sheet)};
 }
 // The revision of a read and the sheet it read, which a later write or copy relying on the read must find unchanged.
 export function readRevision(workbook, sheet) {
@@ -285,6 +323,9 @@ export function snapshotColumns(workbook, sheetIndex, request) {
   if (request?.revision) requireReadSheet(workbook, sheet, request.revision);
   const columns = request?.columns, rowOffset = request?.rowOffset ?? 0, header = !!request?.header;
   if (!Array.isArray(columns) || !columns.every(c => Number.isInteger(c) && c >= 0 && c < store.columns.length)) throw new Error('That column is no longer available.');
-  if (!Number.isInteger(rowOffset) || rowOffset < 0 || store.usedRows() + rowOffset > MAX_ROWS) throw new Error('The derived worksheet would exceed the Excel worksheet dimensions.');
+  const axes=hiddenAxes(store);
+  if (!Number.isInteger(rowOffset) || rowOffset < 0 || rowOffset > MAX_ROWS ||
+      (rowOffset && store.usedRows()+rowOffset>MAX_ROWS && columns.some(c=>columnEnd(store,c,axes)+rowOffset>MAX_ROWS)))
+    throw new Error('The derived worksheet would exceed the Excel worksheet dimensions.');
   return store.columnRecords(columns, rowOffset, header);
 }

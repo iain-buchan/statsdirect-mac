@@ -385,7 +385,10 @@ private final class WorksheetMenuProbe: NSObject {
     }
 
     @MainActor static func checkWorksheetMenu(_ menu: NSMenu?) throws -> NSMenu {
-        try check(menu?.items.filter { !$0.isSeparatorItem }.map { $0.title } == ["Cut", "Copy", "Paste", "Clear Contents", "Select All"],"the actual worksheet context menu offers editing actions and no Reload")
+        try check(menu?.items.filter { !$0.isSeparatorItem }.map { $0.title } == ["Cut", "Copy", "Paste", "Clear Contents", "Select All", "Row", "Column"],"the actual worksheet context menu offers editing actions and no Reload")
+        for axis in ["Row", "Column"] {
+            try check(menu?.item(withTitle: axis)?.submenu?.items.map { $0.title } == ["Hide", "Unhide"],"worksheet visibility commands for " + axis)
+        }
         return menu!
     }
 

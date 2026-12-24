@@ -160,8 +160,11 @@ extension Viewer {
                 if bands[index] == nil { bands[index] = [:] }
                 guard !columns.isEmpty else { continue }
                 visited[index, default: [:]][span, default: []].formUnion(columns)
+                let physical = pointer.visibleRows.map { rows in
+                    pointer.hasTitle ? [pointer.rows.lowerBound] + rows : rows
+                }
                 let band = RunRecordR.Frame(name: frame.name, file: frame.file, path: frame.path, sheet: span.sheet,
-                                            columns: columns.map { RunRecordR.Pointer(title: "", column: $0, rows: span.rows, hasTitle: false) }, blankBeyond: true)
+                                            columns: columns.map { RunRecordR.Pointer(title: "", column: $0, rows: span.rows, hasTitle: false, visibleRows: physical) }, blankBeyond: true)
                 let texts: [[String: Any]]
                 do { texts = try await read(band) }
                 catch let error as ReadBudgetFailure { throw error }
@@ -190,7 +193,7 @@ extension Viewer {
                                           "blankBeyond": frame.blankBeyond, "mode": frame.mode ?? "",
                                           "columns": frame.columns.map { ["title": $0.title, "column": $0.column, "sheet": $0.sheet ?? frame.sheet,
                                                                           "rows": [$0.rows.lowerBound, $0.rows.upperBound],
-                                                                          "hasTitle": $0.hasTitle] }]
+                                                                          "hasTitle": $0.hasTitle, "visibleRows": $0.visibleRows ?? []] }]
             let key = try JSONSerialization.data(withJSONObject: pointer, options: [.sortedKeys])
             if let cached = readCache[key] { return cached }
             if let limit = maxReadCells {

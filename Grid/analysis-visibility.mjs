@@ -1,0 +1,106 @@
+// Store intervals and screen positions are physical and zero based. A form or record uses
+// one-based worksheet rows, even when there are gaps. Do not expand a selection to its
+// individual rows until a calculation needs the values.
+// The smallest index i below n for which after(i) holds, or n: a binary search over a condition that, once it holds, holds
+// for every later index.
+export function firstIndex(n, after) {
+  let low = 0, high = n;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (after(middle)) high = middle; else low = middle + 1;
+  }
+  return low;
+}
+
+function hiddenAxis(spans) {
+  const ranges = [];
+  for (const {first,last} of spans.sort((a,b)=>a.first-b.first)) {
+    const previous = ranges.at(-1);
+    if (previous && first <= previous.last + 1) previous.last = Math.max(previous.last,last);
+    else ranges.push({first,last});
+  }
+  const lower = i => firstIndex(ranges.length, k => ranges[k].last >= i);
+  function containing(i) {
+    const span = ranges[lower(i)];
+    return span && span.first <= i ? span : null;
+  }
+  function intersects(first,last) {
+    const span = ranges[lower(first)];
+    return first <= last && !!span && span.first <= last;
+  }
+  function* visible(first,last) {
+    let start = first;
+    for (let i = lower(start); i < ranges.length && ranges[i].first <= last; i++) {
+      if (ranges[i].first > start) yield [start,ranges[i].first-1];
+      start = ranges[i].last+1;
+    }
+    if (start <= last) yield [start,last];
+  }
+  let skipped=0;
+  for (const gap of ranges) {
+    gap.offset=gap.first-skipped;
+    skipped+=gap.last-gap.first+1;
+    gap.skipped=skipped;
+  }
+  // rank counts visible positions strictly before i. at maps a display index back
+  // to its place in the sheet. Both also work beyond the current grid dimensions.
+  function rank(i) {
+    if (!ranges.length) return i;
+    const gap=ranges[firstIndex(ranges.length,k=>ranges[k].first>i)-1];
+    return gap ? Math.max(gap.offset,i-gap.skipped) : i;
+  }
+  function at(j) {
+    if (!ranges.length) return j;
+    const gap=ranges[firstIndex(ranges.length,k=>ranges[k].offset>j)-1];
+    return j+(gap?.skipped??0);
+  }
+  function count(first,last) { return Math.max(0,rank(last+1)-rank(first)); }
+  function end(first,n) { return n>0 ? at(rank(first)+n-1) : first-1; }
+  function next(i) { const span=containing(i); return span ? span.last+1 : i; }
+  function previous(i) { const span=containing(i); return span ? span.first-1 : i; }
+  return {any:!!ranges.length, hidden:i=>!!containing(i), intersects, next, previous, visible, count, end, rank, at};
+}
+const clear = hiddenAxis([]);
+export function hiddenAxes(source) {
+  const spans = source?.hiddenSpans;
+  if (!spans?.length) return {rows:clear, columns:clear};
+  return {rows:hiddenAxis(spans.filter(s=>!s.columns)), columns:hiddenAxis(spans.filter(s=>s.columns))};
+}
+
+// A compact column only needs an explicit row map when a hidden row intersects this span.
+export function physicalRows(rows, first, last) {
+  if (!rows.intersects(first-1,last-1)) return undefined;
+  const visible = [];
+  for (const [a,b] of rows.visible(first-1,last-1)) for(let r=a; r<=b; r++) visible.push(r+1);
+  return visible;
+}
+
+// Require the same rows, including their order. A new filter can preserve
+// the count while changing which observations were included.
+export function matchesVisibleRows(rows,first,last,map) {
+  if (map===undefined) return !rows.intersects(first-1,last-1);
+  if (!Array.isArray(map) || !map.length || map.length!==rows.count(first-1,last-1)) return false;
+  let i=0;
+  for (const [a,b] of rows.visible(first-1,last-1))
+    for (let r=a; r<=b; r++) if (map[i++]!==r+1) return false;
+  return true;
+}
+
+// A formula cell with a missing or stale cached value still sets the end of the data.
+// Ignore its hidden rows without iterating the intervening blank cells of a sparse sheet.
+export function unavailableRow(store,c,rows,first,last,backwards=false) {
+  let found=-1;
+  const earlier = r => found < 0 || (backwards ? r>found : r<found);
+  for (const r of store.cols[c]?.formula.keys() ?? [])
+    if (r>=first && r<=last && earlier(r) && !rows.hidden(r) && store.formulaUnavailable(c,r)) found=r;
+  for (const span of store.formulaResultSpans(c)) {
+    if (span.firstRow > last) break;
+    if (span.lastRow < first) continue;
+    for (const [a,b] of rows.visible(Math.max(first,span.firstRow),Math.min(last,span.lastRow))) {
+      if (!earlier(backwards?b:a)) continue;
+      const r=store.unavailableResultRow(c,a,b,backwards);
+      if (r>=0 && earlier(r)) found=r;
+    }
+  }
+  return found;
+}

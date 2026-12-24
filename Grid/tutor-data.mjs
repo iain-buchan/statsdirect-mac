@@ -3,6 +3,8 @@ import {columnName} from './store.mjs';
 import {cellKind} from './workbook.mjs';
 import {worksheetSelection} from './operation-data.mjs';
 import {hasData,populatedBounds} from './worksheet-r.mjs';
+import {hiddenAxes} from './analysis-visibility.mjs';
+import {columnEnd} from './analysis-source.mjs';
 import {indexRuns} from './worksheet-selection-policy.mjs';
 
 // A formula result that may be out of date or was never saved reads as empty text, so the used range alone can end above such
@@ -195,9 +197,24 @@ function wholeWorksheet(sheet, index, highlighted) {
   return {columns, firstRow:first+1, lastRow:last+1, sheetIndex:index, whole:true, ...(highlighted ? {highlighted} : {})};
 }
 
+// A summary can omit a hidden column. A data read cannot compact the requested
+// rectangle without changing its meaning and its receipt, so it refuses it below.
+function visibleExtent(store,axes) {
+  if (!axes.rows.any && !axes.columns.any) return extent(store);
+  let lastRow=store.headerRow ? 1 : 0;
+  const columns=[];
+  for(let c=0;c<store.columns.length;c++){
+    const end=columnEnd(store,c,axes);
+    if(end>0){ columns.push(c); lastRow=Math.max(lastRow,end); }
+  }
+  return {columns,lastRow};
+}
 export function tutorInfo(workbook,sheetIndex,selection={}) {
   return {workbook:workbook.name,activeSheet:sheetIndex,sheets:workbook.sheets.map((sheet,index)=>{
-    const bounds=extent(sheet.store),selected=index===sheetIndex?selectionFor(sheet.store,selection):{};
+    const axes=hiddenAxes(sheet), withheld=sheet.hidden || axes.rows.hidden(0);
+    const bounds=withheld ? {columns:[],lastRow:0} : visibleExtent(sheet.store,axes);
+    const selected=!withheld && index===sheetIndex ? selectionFor(sheet.store,selection) : {};
+    if (selected.selection) selected.selection=selected.selection.filter(c=>!axes.columns.hidden(c));
     return {index,name:sheet.name,hidden:!!sheet.hidden,firstDataRow:sheet.store.headerRow?2:1,lastDataRow:bounds.lastRow,columnCount:bounds.columns.length,columns:bounds.columns.slice(0,128).map(c=>({index:c,letter:columnName(c),title:identifierHeading(sheet.store.columnTitle(c))?'[Withheld: possible identifier]':aiTitle(sheet.store,c),withheld:identifierHeading(sheet.store.columnTitle(c))})),columnsTruncated:bounds.columns.length>128,...selected};
   })};
 }
@@ -244,7 +261,7 @@ export function worksheetAIData(workbook, sheetIndex, selection = {}, options = 
   const store = workbook.sheets[data.sheetIndex].store;
   const columns = data.columns.map(column => column.index);
   const start = data.headerRow ? 1 : 0;
-  const bounds = populatedBounds(store, columns, start);
+  const bounds = populatedBounds(store, columns, start, hiddenAxes(store));
   const first = bounds ? bounds.first + 1 : null, last = bounds ? bounds.last + 1 : null;
   const selected = data.sheetIndex === sheetIndex ? current : {};
   // An explicit provider request for five rows is not a five-row user selection. Compare
@@ -270,6 +287,9 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   if(selected.noncontiguousRows&&options.firstRow===undefined)throw Error(separateAreas(selected.areaNames));
   const columns=options.columns??(selected.selection?.length?selected.selection:bounds.columns);
   if(!Array.isArray(columns)||!columns.length||columns.length>32||new Set(columns).size!==columns.length||columns.some(c=>!Number.isInteger(c)||c<0||c>=store.columns.length))throw Error('Choose 1–32 distinct column indexes from the worksheet metadata.');
+  const axes=hiddenAxes(sheet);
+  const hidden='The requested cells or headings include hidden rows or columns. Choose a visible range.';
+  if (axes.rows.hidden(0) || columns.some(c=>axes.columns.hidden(c))) throw Error(hidden);
   if(columns.some(c=>identifierHeading(store.columnTitle(c))))throw Error(identifierWarning);
   const firstDataRow=store.headerRow?2:1;
   const requestedFirst=options.firstRow??selected.range?.first??firstDataRow;
@@ -295,6 +315,7 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     // of a result range it covers, is checked before blank rows at the end are left out, and such a cell is not a blank
     // row. A saved empty text result, like a cell with nothing in it, is a blank. The first such cell is named
     // (unavailableCell) for the refusal every AI read gives (ScriptAIContext.refuseUnavailable).
+    if (axes.rows.intersects(firstRow-1,requestedLast-1)) throw Error(hidden);
     unavailable=store.firstUnavailableIn(columns,firstRow-1,Math.min(requestedLast,store.rows)-1);
     lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow));
     while(lastRow>firstRow&&columns.every(c=>store.get(c,lastRow-1)===''&&!store.formulaUnavailable(c,lastRow-1)))lastRow--;

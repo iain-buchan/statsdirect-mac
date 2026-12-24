@@ -19,6 +19,7 @@ final class Document {
     var tip: String?
     var rPane: RPane?
     var rConsolePane: RConsolePane?
+    var worksheetMenuState: [String:Any] = [:]
     var gridDirty = false
     var gridValuePending = false
     var gridPageReady = false
@@ -469,6 +470,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         add(edit, "Replace…", #selector(showReportReplace), "f"); edit.items.last?.keyEquivalentModifierMask = [.command, .option]
         add(edit, "Use Selection for Find", #selector(useReportSelectionForFind), "e")
         populateReportFormatMenu(menu("Format"))
+        addSheetCommands(to: menu("Worksheet"))
         worksheetCommands.removeAll()
         for title in ["Data", "Analysis", "Graphics"] {
             let operations = menu(title)
@@ -510,6 +512,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         updateWindowMenu()
     }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(runSheetCommand(_:)) {
+            guard let action = (menuItem.representedObject as? [String:String])?["command"], let doc = active else { return false }
+            return sheetCommandEnabled(action, doc)
+        }
         if let editor = activeGraphEditor {
             // Save asks for a name the first time, and then saves to the same file (Windows 5.4.17).
             if menuItem.action == #selector(saveDocument) { menuItem.title = editor.hasFile ? "Save Diagram" : "Save Diagram…"; return editor.ready }

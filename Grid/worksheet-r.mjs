@@ -1,5 +1,7 @@
 import {columnName, firstIndex, kindIndex} from './store.mjs';
 
+import {hiddenAxes} from './analysis-visibility.mjs';
+
 // Worksheet data for R, by the rules shared with StatsDirect for Windows ("Worksheet data sent to
 // R" in the statisticalhelp repository; rule numbers below refer to it). The prompt's preview reads
 // only bounds and the first row. The import reads the confirmed cells and returns each column's R
@@ -192,7 +194,29 @@ function suggestHeadings(store, plan) {
 
 // Plan bounds from the sparse column store. Formatting-only cells may allocate chunks, but only
 // values and formulas (rule 2.1: white-space text too) define the data.
-function columnBounds(store, c, start) {
+function columnBounds(store, c, start, axes) {
+  if (axes?.columns.hidden(c)) return null;
+  if (axes?.rows.any) {
+    const rows=axes.rows, column=store.cols[c];
+    let first=Infinity, last=-1;
+    // Only need the ends of each stored chunk. Skip a run of hidden rows at once.
+    for (const [index,{kind}] of column?.chunks ?? []) {
+      const base=index*kind.length, low=Math.max(start,base), high=base+kind.length-1;
+      for(let r=rows.next(low); r<=high && r<first; r=rows.next(r+1))
+        if(kind[r-base]) { first=r; break; }
+      for(let r=rows.previous(high); r>=low && r>last; r=rows.previous(r-1))
+        if(kind[r-base]) { last=r; break; }
+    }
+    for (const r of column?.formula.keys() ?? []) if (r>=start && !rows.hidden(r)) {
+      first=Math.min(first,r); last=Math.max(last,r);
+    }
+    for (const span of store.formulaResultSpans(c)) {
+      const top=rows.next(Math.max(start,span.firstRow));
+      if (top>span.lastRow) continue;
+      first=Math.min(first,top); last=Math.max(last,rows.previous(span.lastRow));
+    }
+    return Number.isFinite(first) ? {first,last} : null;
+  }
   const column = store.cols[c];
   let first = Infinity, last = (column?.used() ?? 0) - 1;
   if (column?.count) {
@@ -210,10 +234,10 @@ function columnBounds(store, c, start) {
   return Number.isFinite(first) ? {first, last} : null;
 }
 // AI Assist uses the same sparse bounds as worksheet export, starting below any heading.
-export function populatedBounds(store, columns = null, start = 0) {
+export function populatedBounds(store, columns = null, start = 0, axes) {
   let first = Infinity, last = -1, left = Infinity, right = -1;
   const visit = c => {
-    const bounds = columnBounds(store, c, start);
+    const bounds = columnBounds(store, c, start, axes);
     if (!bounds) return;
     first = Math.min(first, bounds.first); last = Math.max(last, bounds.last);
     left = Math.min(left, c); right = Math.max(right, c);
@@ -298,17 +322,29 @@ function clipped(store, selection) {
 // columns or several whole rows).
 const rowCount = plan => plan.rows ? plan.rows.length : plan.last - plan.first + 1;
 const rowAt = (plan, i) => plan.rows ? plan.rows[i] : plan.first + i;
-function entirePlan(store) {
-  const bounds = populatedBounds(store);
-  return bounds && {columns: span(bounds.left, bounds.right), first: bounds.first, last: bounds.last, areas: [bounds]};
+// Physical row positions are needed only where the range has gaps. Keep the two
+// axes independent: a sparse selection can have millions of intersections.
+function visiblePlan(axes, columns, first, last) {
+  const plan={columns:columns.filter(c=>!axes.columns.hidden(c)),first,last};
+  if (axes.rows.intersects(first,last)) {
+    const rows=new Uint32Array(axes.rows.count(first,last));
+    let i=0;
+    for(const [a,b] of axes.rows.visible(first,last)) for(let r=a; r<=b; r++) rows[i++]=r;
+    plan.rows=rows;
+  }
+  return plan;
 }
-function selectedPlan(store, selection) {
+function entirePlan(store, axes) {
+  const bounds = populatedBounds(store,null,0,axes);
+  return bounds && visiblePlan(axes,span(bounds.left,bounds.right),bounds.first,bounds.last);
+}
+function selectedPlan(store, selection, axes) {
   const chosen = clipped(store, selection);
   if (typeof chosen === 'string') return chosen;
-  if (selection.all === true || selectsAll(store, chosen)) return entirePlan(store) ?? 'empty';
-  if (chosen.columns) return columnsPlan(store, chosen.columns);
-  if (chosen.rows) return rowsPlan(store, chosen.rows);
-  return rectanglePlan(store, chosen.range);
+  if (selection.all === true || selectsAll(store, chosen)) return entirePlan(store, axes) ?? 'empty';
+  if (chosen.columns) return columnsPlan(store, chosen.columns, axes);
+  if (chosen.rows) return rowsPlan(store, chosen.rows, axes);
+  return rectanglePlan(store, chosen.range, axes);
 }
 // Rule 2.6: select all is the same as Entire worksheet. That is Edit ▸ Select All (`all`, set by main.tsx while that
 // selection lasts), Glide's own Command-A (a rectangle over the whole grid) and the corner (every grid row). So are
@@ -320,18 +356,17 @@ function selectsAll(store, {columns, rows, range}) {
   return rows ? covers(rows, store.rows) : covers(columns, store.columns.length);
 }
 // Rule 2.2: a rectangle keeps its explicit bounds, if it holds any data.
-function rectanglePlan(store, {x, y, width, height}) {
+function rectanglePlan(store, {x, y, width, height}, axes) {
   const columns = span(x, x + width - 1), last = y + height - 1;
-  if (!columns.some(c => hasData(store, c, y, last))) return 'empty';
-  return {columns, first: y, last, areas: [{left: x, right: x + width - 1, first: y, last}]};
+  if (!columns.some(c => !axes.columns.hidden(c) &&
+    (axes.rows.any ? columnBounds(store,c,y,axes)?.first<=last : hasData(store,c,y,last)))) return 'empty';
+  return visiblePlan(axes,columns,y,last);
 }
 // Rules 2.3 and C7: whole columns, in sheet order, from the first to the last non-blank row of those
 // columns. A selected column with no data stays, as a column of NA.
-function columnsPlan(store, selected) {
-  const columns = [...selected].sort((a, b) => a - b), bounds = populatedBounds(store, columns);
-  if (!bounds) return 'empty';
-  return {columns, first: bounds.first, last: bounds.last,
-    areas: runs(columns).map(([left, right]) => ({left, right, first: bounds.first, last: bounds.last}))};
+function columnsPlan(store, selected, axes) {
+  const columns = [...selected].sort((a, b) => a - b), bounds = populatedBounds(store, columns,0,axes);
+  return bounds ? visiblePlan(axes,columns,bounds.first,bounds.last) : 'empty';
 }
 // The first and last of the selected rows (in order, at least one) that column c's formula result spans cover, or null.
 // The spans that meet the rows' range are searched for rows, or the rows for spans, whichever are fewer, each by binary
@@ -359,20 +394,22 @@ function coveredRows(store, c, rows) {
 }
 // C6: whole rows, from the first to the last selected row holding a non-blank cell (blank selected
 // rows between them stay), across from the first to the last non-blank column of those rows.
-function rowsPlan(store, selected) {
+function rowsPlan(store, selected, axes) {
   const marked = new Uint8Array(store.rows);
   let low = Infinity, high = -1;
-  for (const r of selected) { marked[r] = 1; low = Math.min(low, r); high = Math.max(high, r); }
+  for (const r of selected) if (!axes.rows.hidden(r)) { marked[r] = 1; low = Math.min(low, r); high = Math.max(high, r); }
   let first = Infinity, last = -1, left = Infinity, right = -1;
   const visit = (c, r) => {
     first = Math.min(first, r); last = Math.max(last, r);
     left = Math.min(left, c); right = Math.max(right, c);
   };
-  store.cols.forEach((column, c) => forEachFilledRow(column, low, high, r => { if (marked[r]) visit(c, r); }));
+  if (high<0) return 'empty';
+  store.cols.forEach((column, c) => !axes.columns.hidden(c) && forEachFilledRow(column, low, high, r => { if (marked[r]) visit(c, r); }));
   if (store.formulaRegions.length) {
     const chosen = [];   // the selected rows, in order
     for (let r = low; r <= high; r++) if (marked[r]) chosen.push(r);
     for (let c = 0; c < store.columns.length; c++) {
+      if (axes.columns.hidden(c)) continue;
       const covered = coveredRows(store, c, chosen);
       if (covered) { visit(c, covered[0]); visit(c, covered[1]); }
     }
@@ -380,18 +417,29 @@ function rowsPlan(store, selected) {
   if (last < 0) return 'empty';
   const rows = [];
   for (let r = first; r <= last; r++) if (marked[r]) rows.push(r);
-  return {columns: span(left, right), rows, areas: runs(rows).map(([top, bottom]) => ({left, right, first: top, last: bottom}))};
+  return {columns: span(left, right).filter(c=>!axes.columns.hidden(c)), rows};
 }
 
 // Rule 1.4: A1 notation, areas in sheet order. The prompt lists at most three, then ",…".
-function rangeText(areas, limit = Infinity) {
-  const text = areas.slice(0, limit).map(({left, right, first, last}) => {
-    const from = columnName(left) + (first + 1), to = columnName(right) + (last + 1);
-    return from === to ? from : from + ':' + to;
-  }).join(',');
-  return areas.length > limit ? text + ',…' : text;
+function rangeText(plan, limit = Infinity, maximumBytes = Infinity) {
+  const columns=runs(plan.columns), n=rowCount(plan);
+  let text='', areas=0;
+  for (let i=0; i<n;) {
+    const first=rowAt(plan,i);
+    if (plan.rows) {
+      while(i+1<n && plan.rows[i+1]===plan.rows[i]+1) i++;
+    } else i=n-1;
+    const last=rowAt(plan,i++);
+    for (const [left,right] of columns) {
+      if (areas++===limit) return text+',…';
+      const from=columnName(left)+(first+1), to=columnName(right)+(last+1);
+      text+=(text ? ',' : '')+(from===to ? from : from+':'+to);
+      if (text.length>maximumBytes) throw new Error(TOO_LARGE);
+    }
+  }
+  return text;
 }
-const summary = (store, plan) => ({range: rangeText(plan.areas, 3), rowCount: rowCount(plan), columnCount: plan.columns.length,
+const summary = (store, plan) => ({range: rangeText(plan, 3), rowCount: rowCount(plan), columnCount: plan.columns.length,
   suggestHeadings: suggestHeadings(store, plan)});
 
 // For whole rows, a mark for each row from the plan's first to its last that is selected; null for the other plans,
@@ -483,15 +531,17 @@ function listRows(store, plan, c, selected) {
 export function worksheetRImport(workbook, sheetIndex, selection = {}, scope, options = {}, maximumBytes = 8 * 1024 * 1024) {
   const sheet = workbook.sheets[sheetIndex], store = sheet?.store;
   if (!store) throw new Error('Choose an open worksheet.');
+  const axes=hiddenAxes(store);
   if (scope === undefined) {
-    const entire = entirePlan(store), selected = selectedPlan(store, selection), reason = typeof selected === 'string' ? selected : null;
+    const entire = entirePlan(store, axes), selected = selectedPlan(store, selection, axes), reason = typeof selected === 'string' ? selected : null;
     return {sheet: sheet.name, entire: entire && summary(store, entire), selected: reason ? null : summary(store, selected), selectedReason: reason};
   }
   if (!['entire', 'selected'].includes(scope)) throw new Error('Choose the entire worksheet or selected cells.');
-  const plan = scope === 'entire' ? entirePlan(store) : selectedPlan(store, selection);
+  const plan = scope === 'entire' ? entirePlan(store, axes) : selectedPlan(store, selection, axes);
   if (!plan || typeof plan === 'string') throw new Error(scope === 'entire' ? 'The worksheet contains no data.' : 'Select worksheet cells, columns or rows to import.');
   const rows = rowCount(plan), headings = options?.headings === true && rows > 1, list = options?.list === true;
   if (tooLarge(store, plan, headings ? 1 : 0, list, maximumBytes)) throw new Error(TOO_LARGE);
+  const rangeAll=rangeText(plan,Infinity,maximumBytes);
   const top = rowAt(plan, 0), selected = list ? selectedRows(plan) : null, names = [], columns = [];
   let bytes = 0, dates = false;
   for (const c of plan.columns) {
@@ -523,6 +573,6 @@ export function worksheetRImport(workbook, sheetIndex, selection = {}, scope, op
     names.push(name);
     columns.push({type, values});
   }
-  return {sheet: sheet.name, range: rangeText(plan.areas, 3), rangeAll: rangeText(plan.areas), rowCount: rows,
+  return {sheet: sheet.name, range: rangeText(plan, 3), rangeAll, rowCount: rows,
     columnCount: plan.columns.length, names, columns, dates};
 }

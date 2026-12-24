@@ -1,4 +1,5 @@
 import {MAX_ROWS, MAX_COLS} from './store.mjs';
+import {hiddenAxes, matchesVisibleRows, physicalRows} from './analysis-visibility.mjs';
 // Snapshot is sparse; only the chosen columns are materialised for the calculation.
 export function worksheetSelection(columns, range) {
   if (columns.length) return {selection:columns};
@@ -18,16 +19,18 @@ export function worksheetRows(source, selected, requiredLength, matched) {
   const first=Math.max(source?.firstRow??1,source?.range?.first??1);
   // No rows, whatever length the prompt asks for: `last` before `first`, which worksheetInput refuses, so nothing is read.
   if (headingsOnly(source)) return {first,last:first-1,none:true};
+  const axes=hiddenAxes(source);
   if (requiredLength) {
-    const ownRows=!!source?.range&&Math.min(source.rows??source.range.last,source.range.last)-first+1===requiredLength;
-    if (!ownRows && Number.isInteger(matched?.first) && Number.isInteger(matched?.last) && matched.last-matched.first+1===requiredLength
+    const ownLast=source?.range && Math.min(source.rows??source.range.last,source.range.last);
+    if (ownLast && axes.rows.count(first-1,ownLast-1)===requiredLength) return {first,last:ownLast};
+    if (Number.isInteger(matched?.first) && Number.isInteger(matched?.last) && axes.rows.count(matched.first-1,matched.last-1)===requiredLength
         && matched.first>=(source?.firstRow??1) && matched.last<=(source?.rows??matched.last)) return {first:matched.first,last:matched.last,matched:true};
-    return {first,last:first+requiredLength-1};
+    return {first,last:axes.rows.end(first-1,requiredLength)+1};
   }
   if (source?.range) return {first,last:Math.max(first,Math.min(source.rows,source.range.last))};
   if (source?.columnEnds) return {first,last:selected.reduce((end,c)=>Math.max(end,source.columnEnds[c]??0),first)};
   const columns=new Set(selected);
-  const last=(source?.cells??[]).filter(c=>columns.has(c.col) && c.row>=first-1 && (String(c.text??'').trim()!=='' || c.formula))
+  const last=(source?.cells??[]).filter(c=>columns.has(c.col) && !axes.columns.hidden(c.col) && !axes.rows.hidden(c.row) && c.row>=first-1 && (String(c.text??'').trim()!=='' || c.formula))
     .reduce((end,c)=>Math.max(end,c.row+1),first);
   return {first,last};
 }
@@ -56,17 +59,22 @@ export function worksheetInput(source, selected, first, last, layout) {
   if (!source || !selected.length) throw new Error('Choose at least one column.');
   if (new Set(selected).size !== selected.length) throw new Error(layout?.mode==='covariance'?'Choose different columns for the predictor, the outcomes and the identifiers.':layout?'Choose different columns for the data and the identifiers.':'Choose each column once.');
   if (!Number.isInteger(first) || !Number.isInteger(last) || first < source.firstRow || last < first || last > source.rows) throw new Error('Enter a valid first and last worksheet row.');
+  const axes=hiddenAxes(source);
+  if (selected.some(c=>axes.columns.hidden(c)) || !axes.rows.count(first-1,last-1))
+    throw new Error('Select visible worksheet columns and rows.');
+  const revision=source.pickedRevision??source.visibilityRevision;
   selected.forEach(col=>{ if (!source.columns[col]) throw new Error('That column is no longer available. Refresh the worksheet.'); });
-  if (source.lazy) return {lazy:true, request:{sheet:source.sheet, sheetName:source.sheetName, columns:selected, first, last, ...(source.pickedRevision ? {revision:source.pickedRevision} : {})}, workbook:source.workbook, hasTitle:!!source.hasTitle, source:source.name+` · rows ${first}–${last}`, titles:selected.map(col=>source.columns[col]), layout:layout?{mode:layout.mode, identifiers:layout.identifiers.length, block:Number.isInteger(layout.block), ...(layout.mode==='covariance'?{outcomes:layout.outcomes.length}:{})}:undefined};
+  if (source.lazy) return {lazy:true, ...(axes.rows.any ? {hiddenSpans:source.hiddenSpans} : {}), request:{sheet:source.sheet, sheetName:source.sheetName, columns:selected, first, last, ...(revision ? {revision} : {})}, workbook:source.workbook, hasTitle:!!source.hasTitle, source:source.name+` · rows ${first}–${last}`, titles:selected.map(col=>source.columns[col]), layout:layout?{mode:layout.mode, identifiers:layout.identifiers.length, block:Number.isInteger(layout.block), ...(layout.mode==='covariance'?{outcomes:layout.outcomes.length}:{})}:undefined};
   if (layout) throw new Error('Groups by identifier need an open worksheet.');
-  const indices = new Set(selected), cells = source.cells.filter(c=>indices.has(c.col) && c.row >= first-1 && c.row < last);
+  const visibleRows=physicalRows(axes.rows,first,last);
+  const indices = new Set(selected), cells = source.cells.filter(c=>indices.has(c.col) && !axes.rows.hidden(c.row) && c.row >= first-1 && c.row < last);
   if (cells.some(c=>c.kind==='error')) throw new Error('The selection contains Excel errors. Correct them in Excel and reopen the workbook.');
   // As store.formulaUnavailable, for cells copied from a worksheet: a saved empty-text result is blank.
   if (cells.some(c=>c.formula && (source.formulasStale || !c.text && c.savedEmpty!==true))) throw new Error('Recalculate and save this workbook in Excel, then reopen it before analysing formula cells.');
-  return {source:source.name+` · rows ${first}–${last}`, range:{firstRow:first,lastRow:last,columns:selected}, preserveRows:true, columns:selected.map(col=>{
+  return {source:source.name+` · rows ${first}–${last}`, range:{firstRow:first,lastRow:last,columns:selected,...(visibleRows ? {visibleRows} : {})}, preserveRows:true, columns:selected.map(col=>{
     if (!source.columns[col]) throw new Error('That column is no longer available. Refresh the worksheet.');
-    const values = Array.from({length:last-first+1},()=> '');
-    cells.filter(c=>c.col===col).forEach(c=>values[c.row-first+1]=c.text);
+    const values = Array(visibleRows?.length??last-first+1).fill('');
+    cells.filter(c=>c.col===col).forEach(c=>values[axes.rows.rank(c.row)-axes.rows.rank(first-1)]=c.text);
     return {title:source.columns[col],values};
   })};
 }
@@ -85,7 +93,7 @@ export function suggestedSliceHeading(slice, mode, match) {
   if (numeric && slice.first && slice.numericBelow) return 'first';
   if (numeric && slice.nearby) return 'nearby';
   if (!numeric && slice.first && match) {
-    const rows = slice.lastRow - slice.firstRow + 1;
+    const rows = slice.visibleCount ?? slice.lastRow - slice.firstRow + 1;
     if (rows === match.length + 1 || rows !== match.length && slice.firstRow === match.matchedRows?.first - 1) return 'first';
   }
   return 'sheet';
@@ -116,6 +124,10 @@ export function sliceHeading(slice, mode, chosen, match) {
 // The rows of data a range supplies once any title cell is taken out, and the worksheet row they start at.
 export function sliceData(slice, heading) {
   const titled = heading === 'first' || heading === 'sheet' && slice.firstRow === 1 && !!slice.sheet;
+  if (slice.visibleCount !== undefined)
+    return {count:slice.visibleCount-(titled?1:0), firstRow:titled?slice.afterHeading:slice.firstVisible};
+  if (slice.visibleRows?.length && titled===slice.hasTitle)
+    return {count:slice.visibleRows.length, firstRow:slice.visibleRows[0]};
   return {count: slice.lastRow - slice.firstRow + 1 - (titled ? 1 : 0), firstRow: slice.firstRow + (titled ? 1 : 0)};
 }
 
@@ -161,10 +173,10 @@ export function refusedWorksheetAnswer(source, initial) {
     : typeof initial.source==='string' && initial.source.startsWith(source.name+' · rows ');
   if (Array.isArray(slices)) {
     const grouped = initial.layout === 'long';
-    const available = slices.length && slices.every(s => grouped ? Number.isInteger(s.sheetIndex) : source.columns?.[s.column] !== undefined);
+    const available = slices.length && slices.every(s => grouped ? Number.isInteger(s.sheetIndex) : !!source.columns?.[s.column]);
     return (grouped ? from?.workbook === source.workbook : sameSheet) && available ? {slices: slices.map(s => ({...s}))} : {gone: true};
   }
-  const held=range.columns.length>0 && range.columns.every(c=>Number.isInteger(c) && c>=0 && source.columns?.[c]!==undefined);
+  const held=range.columns.length>0 && range.columns.every(c=>Number.isInteger(c) && c>=0 && !!source.columns?.[c]);
   if (!sameSheet || !held || !Number.isInteger(range.firstRow) || !Number.isInteger(range.lastRow)) return {gone:true};
   return {columns:[...range.columns], first:range.firstRow, last:range.lastRow};
 }
@@ -173,7 +185,7 @@ export function refusedWorksheetAnswer(source, initial) {
 export function sortSource(source) {
   if (!source?.slices || source.selectionError) return source;
   const {firstRow, lastRow} = source.slices[0], columns = [...new Set(source.slices.map(s => s.column))].sort((a, b) => a - b);
-  if (columns.at(-1) - columns[0] + 1 === columns.length && source.slices.every(s => s.firstRow === firstRow && s.lastRow === lastRow)) {
+  if (hiddenAxes(source).columns.count(columns[0],columns.at(-1)) === columns.length && source.slices.every(s => s.firstRow === firstRow && s.lastRow === lastRow)) {
     const {slices, areas, ...rest} = source;
     return {...rest, selection: columns, range: {first: firstRow, last: lastRow}};
   }
@@ -186,7 +198,7 @@ export function screenInput(source, prompt) {
   if (source?.slices) throw new Error('Select one rectangular worksheet range to fill this table.');
   if (!source?.range || !source.selection?.length) return null;
   const {first,last}=source.range, columns=source.selection;
-  const rows=last-first+1;
+  const rows=hiddenAxes(source).rows.count(first-1,last-1);
   if (columns.length<prompt.minColumns || columns.length>prompt.maxColumns ||
       (prompt.fixedRows && rows!==prompt.rows))
     throw new Error(`Select ${prompt.fixedRows?prompt.rows+' rows and ':''}${prompt.minColumns===prompt.maxColumns?prompt.minColumns:prompt.minColumns+'–'+prompt.maxColumns} columns in the worksheet to fill this table. The selection has not been copied.`);
@@ -208,6 +220,14 @@ export function screenSelection(source, prompt) {
 }
 // The worksheet revision a read reported, for the application, which takes it out of the answer before the engine sees it.
 const revisionOf = data => data?.revision ? {worksheetRevision: data.revision} : {};
+// Only compact reads carry a row vector. Validate it against each column before
+// retaining it on the range for the run record, replay and write-back.
+function validRows({firstRow,lastRow,hasTitle,visibleRows}, count) {
+  const start=firstRow+(hasTitle?1:0);
+  if (visibleRows===undefined) return lastRow-start+1===count;
+  return Array.isArray(visibleRows) && count>0 && visibleRows.length===count &&
+    visibleRows.every((r,i)=>Number.isInteger(r) && r>=start && r<=lastRow && (!i || r>visibleRows[i-1]));
+}
 // Builds the input from the values a lazy request returned ({columns:[{title,values}], errors, uncached}).
 export function worksheetInputFrom(pending, data) {
   if (!data || !Array.isArray(data.columns)) throw new Error('The worksheet did not return the selected columns. Refresh the worksheet.');
@@ -220,7 +240,7 @@ export function worksheetInputFrom(pending, data) {
     const read = data.columns.map((c,i)=>{
       const r=ranges[i], o=c.origin;
       if (!o || ['role','column','firstRow','lastRow','sheetIndex','sheetName','heading'].some(k=>o[k]!==r[k]) ||
-          typeof o.hasTitle!=='boolean' || c.values.length!==o.lastRow-o.firstRow+(o.hasTitle?0:1))
+          typeof o.hasTitle!=='boolean' || !validRows(o,c.values.length))
         throw new Error('The worksheet returned a different group range. Select the ranges again.');
       return {title:c.title,values:c.values.map(v=>v??'')};
     });
@@ -238,7 +258,7 @@ export function worksheetInputFrom(pending, data) {
     const origins = data.columns.map(({origin}, i) => {
       const {column, firstRow, lastRow, heading} = slices[i];
       if (!origin || origin.column !== column || origin.firstRow !== firstRow || origin.lastRow !== lastRow ||
-          typeof origin.hasTitle !== 'boolean' || frame[i].values.length !== lastRow - firstRow + (origin.hasTitle ? 0 : 1))
+          typeof origin.hasTitle !== 'boolean' || !validRows(origin,frame[i].values.length))
         throw new Error('The worksheet returned a different range. Refresh worksheet before continuing.');
       return {...origin, heading};
     });
@@ -249,6 +269,14 @@ export function worksheetInputFrom(pending, data) {
       worksheetWriteTarget: {sheet, sheetName, columns: [...new Set(slices.map(s => s.column))], revision: pending.request.revision}};
   }
   const read = data.columns.map(c=>({title:c.title,values:c.values.map(v=>v??'')}));
+  const range={firstRow:first,lastRow:last,columns};
+  if (pending.hiddenSpans && !matchesVisibleRows(hiddenAxes(pending).rows,first,last,data.visibleRows))
+    throw new Error('The worksheet returned different visible rows. Refresh worksheet before continuing.');
+  if (data.visibleRows!==undefined) {
+    range.visibleRows=data.visibleRows;
+    if (read.length!==columns.length || !read.every(c=>validRows(range,c.values.length)))
+      throw new Error('The worksheet returned different visible rows. Refresh worksheet before continuing.');
+  }
   // Where the columns came from, for the run record: the engine ignores it and keeps it in the history.
   const worksheet = {workbook:pending.workbook, sheet, sheetName, hasTitle:!!pending.hasTitle, titles:read.map(c=>c.title)};
   if (pending.layout) {
@@ -256,7 +284,7 @@ export function worksheetInputFrom(pending, data) {
     const outcomes = pending.layout.outcomes ? read.slice(1+pending.layout.identifiers+block.length) : [];
     // The application replaces `columns` with the pivoted groups, so the raw cells of every column read
     // (data, identifiers, block, outcomes, in that order) travel with the provenance.
-    return {source:pending.source+' · groups by identifier', range:{firstRow:first,lastRow:last,columns}, preserveRows:true, layout:'long', roles:pending.layout, columns:[read[0]], groupIdentifiers:ids, ...(block.length?{blockIdentifiers:block}:{}), ...(outcomes.length?{outcomeColumns:outcomes}:{}), worksheet:{...worksheet, cells:read.map(c=>c.values)}, ...revisionOf(data)};
+    return {source:pending.source+' · groups by identifier', range, preserveRows:true, layout:'long', roles:pending.layout, columns:[read[0]], groupIdentifiers:ids, ...(block.length?{blockIdentifiers:block}:{}), ...(outcomes.length?{outcomeColumns:outcomes}:{}), worksheet:{...worksheet, cells:read.map(c=>c.values)}, ...revisionOf(data)};
   }
-  return {source:pending.source, range:{firstRow:first,lastRow:last,columns}, preserveRows:true, columns:read, worksheet, ...revisionOf(data)};
+  return {source:pending.source, range, preserveRows:true, columns:read, worksheet, ...revisionOf(data)};
 }

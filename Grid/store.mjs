@@ -1,3 +1,4 @@
+import {hiddenAxes, unavailableRow, firstIndex} from './analysis-visibility.mjs';
 // Typed columnar worksheet store.
 //
 // Each column keeps its populated rows in 4,096-row chunks: a Float64Array of numeric values
@@ -104,16 +105,7 @@ export function delimitedText(store, rows, cols) {
   const text = lines.join('\n');
   return lines.length && lines[lines.length - 1] === '' ? text + '\n' : text;
 }
-// The smallest index i below n for which after(i) holds, or n: a binary search over a condition that, once it holds, holds
-// for every later index.
-export function firstIndex(n, after) {
-  let low = 0, high = n;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (after(middle)) high = middle; else low = middle + 1;
-  }
-  return low;
-}
+export {firstIndex} from './analysis-visibility.mjs';
 // Formula result regions (the loader's {firstRow, lastRow, firstColumn, lastColumn}, inclusive and zero-based, in the file's
 // columns), indexed so that a cell is looked up in O(log n): the file's columns are cut wherever a region starts or ends, so
 // that the same regions cover every column of a piece, and each piece keeps their rows as spans sorted by row, with
@@ -267,6 +259,14 @@ export class GridStore {
     // Columns inserted before existing ones since the file was loaded ({col, count}, in order, in the
     // coordinates of the moment), for the Excel save path to move the file's cells, styles and formulas.
     this.inserts = [];
+    this.shifts = [];
+    this.hiddenSpans = [];
+    this.locked = this.lockProtected = false;
+    this.widths = new Map();
+    this.formats = new Map();
+    this.comments = new Map();
+    this.freeze = {col:0,row:0};
+    this.settings = {fontName:'', fontSize:13, gridLines:true, headings:true};
     this.headerRow = false;
     this.excelRows = false;
     this.csvRows = 0;
@@ -502,13 +502,19 @@ export class GridStore {
   // Copies become ordinary values, so a formula result that may be out of date or was never saved is refused rather than
   // copied as if it were data.
   columnRecords(columns, rowOffset = 0, header = false) {
-    const unavailable = this.firstUnavailableIn(columns);
+    const axes = hiddenAxes(this);
+    columns = columns.filter(c => !axes.columns.hidden(c));
+    let unavailable = null;
+    for (const c of columns) {
+      const r = unavailableRow(this,c,axes.rows,0,MAX_ROWS-1);
+      if (r >= 0) { unavailable = [c,r]; break; }
+    }
     if (unavailable) throw new Error(`Cell ${columnName(unavailable[0])}${unavailable[1] + 1} holds a formula result that may be out of date or was never saved. Recalculate and save the workbook in Excel, then reopen it, to copy these columns.`);
     return columns.map(c => {
       const col = this.cols[c], rows = [], kinds = [], nums = [], texts = new Map();
       if (header) { rows.push(0); kinds.push(TEXT); nums.push(NaN); texts.set(0, this.columnTitle(c)); }
       if (col) col.forEach((r, text, k) => {
-        if (k === BLANK) return;
+        if (k === BLANK || axes.rows.hidden(r)) return;
         const i = rows.length; rows.push(r + rowOffset); kinds.push(k);
         const n = k === NUMBER ? col.numAt(r) : NaN;
         nums.push(n); if (Number.isNaN(n)) texts.set(i, text);
@@ -523,7 +529,7 @@ export class GridStore {
   // edits: [[col, row, text, kind?]]. An explicit kind (as the grid names them: number, text,
   // datetime, timespan, boolean, error) is kept, as when cells move; otherwise the kind is derived
   // from the text. Returns true if anything changed.
-  apply(edits, rows = this.rows, cols = this.columns.length, inserts = []) {
+  apply(edits, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null) {
     const byColumn = new Map();
     for (const [c, r, value, kind] of edits) {
       let b = byColumn.get(c);
@@ -532,9 +538,10 @@ export class GridStore {
       b.rows.push(r); b.nums.push(n); b.kinds.push(typeof kind === 'string' && KIND_INDEX.has(kind) ? kind : undefined);
       if (Number.isNaN(n)) b.texts.set(b.rows.length - 1, text);
     }
-    return this.applyBatches([...byColumn.values()], rows, cols, inserts);
+    return this.applyBatches([...byColumn.values()], rows, cols, inserts, metadata);
   }
-  applyBatches(batches, rows = this.rows, cols = this.columns.length, inserts = []) {
+  applyBatches(batches, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null) {
+    if (this.locked) throw new Error('This worksheet is locked.');
     if (rows > MAX_ROWS || cols > MAX_COLS) throw new Error('This exceeds the Excel worksheet dimensions.');
     const preview = this.cols.slice(), origins = new Map(this.cols.map((col,c) => [col,c]));
     for (const ins of inserts) {
@@ -593,8 +600,18 @@ export class GridStore {
         for (const t of afterText.values()) bytes += t.length * 2;
       }
     }
-    if (!patches.length && rows === this.rows && cols === this.columns.length && !inserts.length) return false;
+    if (!patches.length && rows === this.rows && cols === this.columns.length && !inserts.length && !metadata) return false;
     const step = {patches, oldRows: this.rows, newRows: rows, oldCols: this.columns.length, newCols: cols, bytes, inserts: inserts.map(i => ({col: i.col, count: i.count}))};
+    return this.commitStep(step, metadata);
+  }
+  change(redo, undo, bytes = 0) {
+    return this.commitStep({patches:[]}, {redo,undo,bytes});
+  }
+  commitStep(step, metadata) {
+    if (this.locked) throw new Error('This worksheet is locked.');
+    step.metadata = metadata;
+    step.bytes = (step.bytes ?? 0) + (metadata?.bytes ?? 0);
+    if (step.bytes > UNDO_BYTES) throw new Error('This edit is too large to undo. Select a smaller range.');
     this.replay(step, true);
     // undoBytes counts the steps held for undo and redo. A new edit discards the redo steps, which then no longer count before the
     // budget is applied, so abandoned steps cannot push out ones that can still be undone (reliability audit A10).
@@ -602,17 +619,23 @@ export class GridStore {
     this.redoStack = [];
     step.order = editHistory.edited = ++editHistory.steps;
     this.undoStack.push(step);
-    this.undoBytes += bytes;
+    this.undoBytes += step.bytes;
     while (this.undoStack.length > UNDO_STEPS || this.undoBytes > UNDO_BYTES && this.undoStack.length > 1) this.undoBytes -= this.undoStack.shift().bytes;
     return true;
   }
   shiftColumns(ins, forward) {
     if (forward) {
+      Object.defineProperty(ins,'spanBefore',{value:this.hiddenSpans, configurable:true});
+      this.hiddenSpans = this.hiddenSpans.flatMap(span => {
+        if (!span.columns || span.last < ins.col) return [span];
+        const shifted = {...span,first:Math.max(span.first,ins.col)+ins.count,last:Math.min(MAX_COLS-1,span.last+ins.count)};
+        return [...(span.first < ins.col ? [{...span,last:ins.col-1}] : []),...(shifted.first<=shifted.last?[shifted]:[])];
+      });
       while (this.cols.length < ins.col) this.cols.push(new Column());
       this.cols.splice(ins.col,0,...Array.from({length:ins.count},() => new Column()));
       this.columns.splice(ins.col,0,...Array.from({length:ins.count},(_,c) => columnName(ins.col+c)));
       this.cols.length = Math.min(MAX_COLS, this.cols.length);
-    } else { this.cols.splice(ins.col, ins.count); this.columns.splice(ins.col,ins.count); }
+    } else { this.hiddenSpans = ins.spanBefore; this.cols.splice(ins.col, ins.count); this.columns.splice(ins.col,ins.count); }
     const moved = new Map();
     for (const [key,cell] of this.originals) {
       let [c,r] = key.split(',').map(Number);
@@ -624,6 +647,7 @@ export class GridStore {
     this.originals = moved;
   }
   replay(step, forward) {
+    if (step.metadata && !forward) step.metadata.undo();
     if (forward) for (const ins of step.inserts ?? []) this.shiftColumns(ins,true);
     for (const p of step.patches) {
       const col = this.col(p.col), side = forward ? p.after : p.before, key = p.col;
@@ -638,13 +662,16 @@ export class GridStore {
     }
     if (!forward) for (const ins of [...(step.inserts ?? [])].reverse()) this.shiftColumns(ins,false);
     this.version++;
-    this.rows = forward ? step.newRows : step.oldRows;
-    this.growColumns(forward ? step.newCols : step.oldCols);
+    if (step.oldRows !== undefined) {
+      this.rows = forward ? step.newRows : step.oldRows;
+      this.growColumns(forward ? step.newCols : step.oldCols);
+    }
     if (step.inserts?.length) {
       if (forward) this.inserts.push(...step.inserts);
       else this.inserts.splice(-step.inserts.length);
       this.formulaIndex?.byColumn.clear();
     }
+    if (step.metadata && forward) step.metadata.redo();
   }
   undo() {
     const s = this.undoStack.pop();
@@ -662,14 +689,15 @@ export class GridStore {
     return true;
   }
   // Paste delimited text at (c, r) without materialising it as rows of strings.
-  paste(c, r, text, delimiter = '\t') {
+  paste(c, r, text, delimiter = '\t', destination) {
     const batches = new Map();
     const shape = scanDelimited(text, delimiter, (x, y, field) => {
-      const col = c + x;
+      const col = destination ? destination.col(x) : c + x, row = destination ? destination.row(y) : r + y;
+      if (!Number.isInteger(col) || !Number.isInteger(row) || col < 0 || row < 0 || col >= MAX_COLS || row >= MAX_ROWS) throw new Error('This exceeds the Excel worksheet dimensions.');
       let b = batches.get(col);
       if (!b) batches.set(col, b = {col, rows: [], nums: [], texts: new Map()});
       const n = canonical(field);
-      b.rows.push(r + y); b.nums.push(n);
+      b.rows.push(row); b.nums.push(n);
       if (Number.isNaN(n)) b.texts.set(b.rows.length - 1, field);
     });
     if (r + shape.rows > MAX_ROWS || c + shape.cols > MAX_COLS) throw new Error('This exceeds the Excel worksheet dimensions.');
@@ -679,9 +707,11 @@ export class GridStore {
     if (this.headerRow) start = Math.max(1, start);
     if (c1 < 0 || c2 < 0 || c1 >= this.columns.length || c2 >= this.columns.length) throw new Error('Choose columns that exist in this worksheet.');
     if (c1 === c2) throw new Error('Choose two different columns.');
-    const before = [],
-      after = [];
+    const axes = hiddenAxes(this);
+    if (axes.columns.hidden(c1) || axes.columns.hidden(c2)) throw new Error('A selected column is hidden.');
+    const before = [], after = [];
     for (let r = start; r < end; r++) {
+      if (axes.rows.hidden(r)) continue;
       try {
         const unavailable = [c1, c2].filter(c => this.formulaUnavailable(c, r));
         if (unavailable.some(c => this.get(c, r) === '' && this.cols[c].extra.get(r)?.savedEmpty !== true)) throw new Error('A formula has no saved result. Recalculate and save this workbook in Excel before analysing it.');
@@ -697,10 +727,11 @@ export class GridStore {
       before,
       after,
       labels: [this.columnTitle(c1), this.columnTitle(c2)],
-      range: `${columnName(c1)}${start + 1} and ${columnName(c2)}${start + 1}, ${end - start} rows`
+      range: `${columnName(c1)}${start + 1} and ${columnName(c2)}${start + 1}, ${before.length} rows`
     };
   }
-  columnTitle(c) {
+  columnTitle(c, axes = hiddenAxes(this)) {
+    if (axes.columns.hidden(c) || (this.excelRows && axes.rows.hidden(0))) return `Column ${columnName(c)}`;
     return this.excelRows ? this.headerRow ? this.get(c, 0) || `Column ${columnName(c)}` : `Column ${columnName(c)}` : this.columns[c];
   }
   // The worksheet as CSV or TSV text. With a limit (bytes of the file in UTF-8, with its byte-order mark), a worksheet whose

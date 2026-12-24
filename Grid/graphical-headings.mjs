@@ -42,7 +42,7 @@ export function headingGuard(sheet, row) {
   return c => {
     const origin = columnOrigin(c, store.inserts);
     const source = origin.insertion ? -1 : origin.c;
-    if (sheet.hidden || hiddenRow || columns.some(s => s.first <= source && source <= s.last)) return 'Hidden';
+    if (sheet.hidden || hiddenRow || columns.some(s => s.first <= c && c <= s.last)) return 'Hidden';
     if (!row) return '';
     if (sheet.lettersOnly) return 'Values only';
     if (merges.some(m => m.firstColumn <= source && source <= m.lastColumn)) return 'Merged';

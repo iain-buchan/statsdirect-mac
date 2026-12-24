@@ -81,7 +81,11 @@ extension Viewer: WKScriptMessageHandler {
             guard active === doc, window.attachedSheet == nil, NSApp.modalWindow == nil else { return }
             saveWorksheet(doc)
         case "save": saveGrid(doc)
-        case "gridContextMenu": showGridContextMenu(for: doc, body: body)
+        case "worksheetState": doc.worksheetMenuState = body
+        case "worksheetVisibilityChanged": worksheetVisibilityChanged(doc)
+        case "gridContextMenu":
+            doc.worksheetMenuState = body
+            showGridContextMenu(for: doc, body: body)
         case "cut":
             if let text = body["text"] as? String, let token = body["token"] as? String {
                 worksheetPasteboard.clearContents()

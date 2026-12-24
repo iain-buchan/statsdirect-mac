@@ -1,0 +1,95 @@
+import {hiddenAxes} from './analysis-visibility.mjs';
+
+// Glide has contiguous indices. All store, analysis and host addresses are physical,
+// including the ends of a rectangle spanning a hidden or filtered interval.
+// Use the same interval index as analysis. Its binary searches also work
+// outside the displayed area, for instance for a paste that grows a sheet.
+function axis(size, {at, rank, any}) {
+  const count = rank(size);
+  function displayRange(first, end) {
+    const start = rank(Math.max(first, 0)), stop = rank(Math.min(end, size));
+    return stop > start ? [start, stop] : undefined;
+  }
+  function physicalRange(start, stop) {
+    const a = Math.max(start, 0), b = Math.min(stop, count);
+    return b > a ? [at(a), at(b - 1) + 1] : undefined;
+  }
+  return {size, count, at, rank, displayRange, physicalRange, hasHidden:any};
+}
+
+// Glide 6 stores [start, end) runs in items, also used by ai-selection.mjs.
+// Keep an entire row selection compact. Never call toArray() on a million rows.
+function compactRuns(compact) {
+  if (compact.items) return compact.items;
+  if (!compact.length) return [];
+  if (compact.last() - compact.first() + 1 === compact.length) return [[compact.first(), compact.last() + 1]];
+  const runs = [];
+  for (const i of compact) {
+    if (runs.at(-1)?.[1] === i) runs.at(-1)[1]++;
+    else runs.push([i, i + 1]);
+  }
+  return runs;
+}
+
+function mapCompact(compact, mapRange) {
+  if (!compact.length) return compact;
+  let result = compact.constructor.empty();
+  for (const [start, stop] of compactRuns(compact)) {
+    const run = mapRange(start, stop);
+    if (run) result = result.add(run);
+  }
+  return result;
+}
+
+function mapSelection(s, mapX, mapY, mapCell) {
+  const output = {columns: mapCompact(s.columns, mapX), rows: mapCompact(s.rows, mapY)};
+  if (!s.current) return output;
+  const rectangle = ({x, y, width, height}) => {
+    const cols = mapX(x, x + width), rows = mapY(y, y + height);
+    if (!cols || !rows) return undefined;
+    return {x: cols[0], y: rows[0], width: cols[1] - cols[0], height: rows[1] - rows[0]};
+  };
+  const range = rectangle(s.current.range);
+  if (range) {
+    const [c, r] = mapCell(s.current.cell);
+    output.current = {
+      cell: [Math.min(range.x + range.width - 1, Math.max(c, range.x)), Math.min(range.y + range.height - 1, Math.max(r, range.y))],
+      range, rangeStack: s.current.rangeStack.map(rectangle).filter(Boolean)
+    };
+  }
+  return output;
+}
+
+export function worksheetView(store) {
+  const axes = hiddenAxes(store);
+  const columns = axis(store.columns.length, axes.columns), rows = axis(store.rows, axes.rows);
+  const physical = ([c, r]) => [columns.at(c), rows.at(r)];
+  const display = ([c, r]) => [columns.rank(c), rows.rank(r)];
+  const hidden = columns.hasHidden || rows.hasHidden;
+  return {
+    columns, rows, hidden, physical, display,
+    toWorksheet: s => hidden ? mapSelection(s, columns.physicalRange, rows.physicalRange, physical) : s,
+    toGrid: s => hidden ? mapSelection(s, columns.displayRange, rows.displayRange, display) : s,
+    pasteAt: (c, r) => {
+      const [x, y] = display([c, r]);
+      return {col: i => columns.at(x + i), row: i => rows.at(y + i)};
+    }
+  };
+}
+
+// First calculate the visible area, only then expand its indices for a bounded
+// copy, cut or clear. Hidden cells between disjoint row or column runs stay out.
+export function visibleCells(view, selection, usedRows, action) {
+  const range = selection.current?.range;
+  function runs(compact, axis, start, length) {
+    const intervals = compact.length ? compactRuns(compact) : [[start, start + length]];
+    return intervals.map(([a, b]) => axis.displayRange(a, b)).filter(Boolean);
+  }
+  const xs = runs(selection.columns, view.columns, range?.x ?? 0, range?.width ?? view.columns.size);
+  const ys = runs(selection.rows, view.rows, range?.y ?? 0, range?.height ?? Math.max(1, usedRows));
+  if (!xs.length || !ys.length) throw new Error('Select visible cells to ' + action + '.');
+  const length = runs => runs.reduce((sum, [a, b]) => sum + b - a, 0);
+  if (length(xs) * length(ys) > 100000) throw new Error((action === 'copy' ? 'Copy' : 'Clear') + ' at most 100,000 cells at a time.');
+  const list = (runs, axis) => runs.flatMap(([a, b]) => Array.from({length:b-a}, (_, i) => axis.at(a+i)));
+  return {cols: list(xs, view.columns), rows: list(ys, view.rows)};
+}

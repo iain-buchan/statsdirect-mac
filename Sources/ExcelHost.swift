@@ -56,7 +56,9 @@ extension Viewer {
             if info["validate"] as? Bool == true {
                 guard let id = doc.workbookID else { completion(.failure(CocoaError(.fileReadNoSuchFile))); return }
                 self.status.stringValue = "Checking worksheet column insertion…"
-                self.workbookRequest(["action": "validateInserts", "id": id, "inserts": info["inserts"] ?? []]) { result in
+                var request: [String: Any] = ["action": "validateInserts", "id": id, "inserts": info["inserts"] ?? []]
+                request["worksheetEdits"] = info["worksheetEdits"]
+                self.workbookRequest(request) { result in
                     switch result {
                     case .success: commit()
                     case .failure(let error):
@@ -252,6 +254,7 @@ extension Viewer {
             if let version = chosen.engineRequest { request["chosen"] = version }
             if let id = doc.workbookID { request["id"] = id }
             if let inserts = info["inserts"] as? [[String: Any]], !inserts.isEmpty { request["inserts"] = inserts }
+            request["worksheetEdits"] = info["worksheetEdits"]
             if let models = info["graphicalModels"] as? [String:Any], let anchors = info["graphicalAnchors"] as? [String:Any] {
                 request["graphicalModels"] = models
                 request["graphicalAnchors"] = anchors

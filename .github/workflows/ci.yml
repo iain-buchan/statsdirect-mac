@@ -189,6 +189,8 @@ jobs:
           swiftc Sources/RInstallation.swift Sources/RConsoleSession.swift Sources/RSessionFolders.swift Sources/RDataFileIO.swift Sources/CSVFileIO.swift Sources/FileReplacement.swift Sources/Snapshot.swift Tests/data-file-driver.swift -o .build/data-file-driver
           python3 Tests/test_xls_export.py .build/workbook-driver
           python3 Tests/test_excel.py .build/workbook-driver "$(command -v node)"
+          bash Scripts/test-visible-worksheet-rows.sh
+          python3 Tests/test_excel_worksheet.py .build/workbook-driver
           python3 Tests/test_excel_edges.py .build/workbook-driver "$(command -v node)"
           python3 Tests/test_excel_inserts.py .build/workbook-driver
           python3 Tests/test_excel_structures.py .build/workbook-driver

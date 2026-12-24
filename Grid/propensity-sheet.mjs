@@ -4,7 +4,7 @@
 // back as Windows' worksheet gives it: a number for a number, a date or a duration (its serial number), text, TRUE or FALSE as
 // text, or null for a blank cell. The record of a run and its script in R depend on the same values on both platforms.
 import {columnName} from './store.mjs';
-import {columnOrigin} from './graphical-headings.mjs';
+import {hiddenAxes} from './analysis-visibility.mjs';
 import {worksheetAreas} from './worksheet-selection-policy.mjs';
 
 const ROWS = 50_000, CELLS = 500_000, TEXT = 2_000_000, DAY = 86_400_000;
@@ -50,19 +50,15 @@ function sourceSheet(workbook, name) {
   if (sheet.hidden) throw new Error('The source worksheet must be visible.');
   return sheet;
 }
-// The file's hidden rows and columns are kept in its own places (hiddenSpans); a column inserted here is never hidden.
+// Like the Windows propensity guide, require a complete cohort and review before fitting.
+// Current physical positions already include any inserted or deleted columns.
 function requireVisibleRows(sheet, last) {
-  const hidden = (sheet.hiddenSpans ?? []).filter(span => !span.columns && span.first < last);
-  if (hidden.length) throw new Error('Row ' + (Math.min(...hidden.map(span => span.first)) + 1) +
+  let first=last;
+  for (const span of sheet.hiddenSpans ?? []) if (!span.columns) first=Math.min(first,span.first);
+  if (first<last) throw new Error('Row ' + (first + 1) +
     ' is hidden. Clear filters and unhide rows or copy the intended cohort to a separate worksheet.');
 }
-function hiddenColumns(sheet) {
-  const spans = (sheet.hiddenSpans ?? []).filter(span => span.columns);
-  return c => {
-    const {c: source, insertion} = columnOrigin(c, sheet.store.inserts);
-    return !insertion && spans.some(span => span.first <= source && source <= span.last);
-  };
-}
+function hiddenColumns(sheet) { return hiddenAxes(sheet).columns.hidden; }
 function cell(sheet, c, r) {
   const {store} = sheet, kind = store.kind(c, r);
   if (store.formulaUnavailable(c, r)) throw new Error(UNCALCULATED);
@@ -123,6 +119,7 @@ export function propensitySheet(workbook, {sheet: name, book, known}) {
 export function selectedColumns(workbook, index, selection, {sheet: name, book, multiple = true}) {
   const sheet = sourceSheet(workbook, name);
   if (workbook.sheets[index] !== sheet) throw new Error('Select columns on ' + name + ' in ' + book + ', then return to this tab.');
+  requireVisibleRows(sheet,1);
   const chosen = new Set(selection.columns.toArray());
   for (const {x, width} of worksheetAreas(selection)) for (let c = x; c < x + width; c++) chosen.add(c);
   if (selection.rows.length) sheet.store.columns.forEach((_, c) => chosen.add(c));

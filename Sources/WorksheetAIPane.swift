@@ -278,23 +278,13 @@ struct WorksheetAIDistribution {
             self.sizeKnown = sizeKnown; self.canCheck = canCheck; self.methods = methods; self.advice = advice
             let large = reply["largeSample"] as? Bool
             largeSample = large
-            var lines = reply["diagnostics"] as? [String] ?? []
             let values = reply["values"] as? [String: Any]
+            // The card's words are the engine's, which holds Windows' own text (FullEngine/MeasurementChecks.cs).
+            diagnostics = reply["diagnostics"] as? [String] ?? []
             suggestedBranch = reply["suggestedBranch"] as? String
-            if kind == .paired, let values, let count = values["count"] as? Int {
-                pairCount = count
-                recommendation = Self.pairedVerdict(values, count: count, large: large == true)
-                if count >= 3, values["hasVariation"] as? Bool == true, large == false, values["w"] as? Double == nil,
-                   let summary = lines.first {
-                    lines[0] = summary.replacingOccurrences(
-                        of: "Shapiro–Wilk needs at least three finite differences with some variation.",
-                        with: "Shapiro–Wilk could not be calculated for these differences.")
-                }
-            } else {
-                pairCount = nil
-                recommendation = nil
-            }
-            diagnostics = lines
+            recommendation = reply["recommendation"] as? String
+            normality = reply["normality"] as? String
+            pairCount = kind == .paired ? values?["count"] as? Int : nil
             let first = values?["first"] as? [String: Any], second = values?["second"] as? [String: Any]
             if kind == .independent, let a = first?["count"] as? Int, let b = second?["count"] as? Int { groupSizes = (a, b) }
             else { groupSizes = nil }
@@ -303,40 +293,7 @@ struct WorksheetAIDistribution {
             } else {
                 equalSampleCount = nil
             }
-            normality = Self.independentVerdict(first?["p"] as? Double, second?["p"] as? Double)
             conflict = reply["conflict"] as? String
-        }
-
-        private static func independentVerdict(_ firstP: Double?, _ secondP: Double?) -> String? {
-            switch (firstP.map { $0 < 0.05 }, secondP.map { $0 < 0.05 }) {
-            case (nil, nil): return nil
-            case (true?, true?): return "Evidence against a normal distribution in both columns."
-            case (true?, false?): return "Evidence against a normal distribution in column 1 only."
-            case (false?, true?): return "Evidence against a normal distribution in column 2 only."
-            case (false?, false?): return "No evidence against a normal distribution in either column."
-            case (let first?, nil): return (first ? "Evidence" : "No evidence") + " against a normal distribution in column 1. No result for column 2."
-            case (nil, let second?): return (second ? "Evidence" : "No evidence") + " against a normal distribution in column 2. No result for column 1."
-            }
-        }
-
-        private static func pairedVerdict(_ values: [String: Any], count: Int, large: Bool) -> String {
-            if count < 3 { return "Too few complete pairs to assess the distribution." }
-            if values["hasVariation"] as? Bool != true { return "All the differences are the same, so there is no variation to test." }
-            let outlier = values["hasPotentialOutlier"] as? Bool == true
-            let skew = values["hasSkewSignal"] as? Bool == true
-            let symmetry = "Wilcoxon signed ranks assumes roughly symmetric differences."
-            if large {
-                let shape = values["shape"] as? [String: Any]
-                let heavy = shape?["hasHeavyTails"] as? Bool == true
-                let signals = [(outlier, "far-out differences"), (skew, "pronounced skew"), (heavy, "heavy tails")]
-                    .compactMap { present, label in present ? label : nil }
-                if signals.isEmpty { return "The shape checks found no substantial departure from a normal distribution." }
-                return "The shape checks flagged " + signals.joined(separator: ", ") + "." + (skew ? " " + symmetry : "")
-            }
-            if outlier { return "The box-plot check flagged an unusually distant difference." }
-            if skew { return "The skewness check flagged an uneven shape. " + symmetry }
-            guard let p = values["p"] as? Double else { return "The normality check could not assess these differences." }
-            return (p < 0.05 ? "Evidence" : "No evidence") + " against a normal distribution of the differences."
         }
     }
 
@@ -1484,7 +1441,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     private func hasData(_ doc: Document) -> Bool {
         if let pending = doc.pendingCSV { return !pending.isEmpty }
         if let pending = doc.pendingWorkbook {
-            // A file read by the engine brings cells or a snapshot; File ▸ New Worksheet brings an empty sheet.
+            // A file read by the engine brings cells or a snapshot; File ▸ New Data Workbook brings an empty sheet.
             return (pending["sheets"] as? [[String: Any]] ?? []).contains { sheet in
                 sheet["snapshot"] is String || !((sheet["cells"] as? [Any]) ?? []).isEmpty
             }

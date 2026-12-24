@@ -63,6 +63,7 @@ class WorksheetTests(unittest.TestCase):
     def open(self, path, **options):
         reply = self.request('open', path=str(path), **options)
         self.assertNotIn('error', reply)
+        self.addCleanup(self.request, 'close', id=reply['id'])
         return reply
 
     def save(self, book, edits, cells=None, *, fail=None, **more):

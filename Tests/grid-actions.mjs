@@ -1,0 +1,277 @@
+// Synthetic driver using only production Grid modules and the workbook driver.
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import {spawn} from 'node:child_process';
+import assert from 'node:assert/strict';
+import {WorkbookStore} from '../Grid/workbook.mjs';
+import {decodeSnapshot,encodeSnapshot} from '../Grid/snapshot.mjs';
+import {planWriteBack} from '../Grid/write-back.mjs';
+import {worksheetAction,prepareShift} from '../Grid/worksheet-actions.mjs';
+import {appearanceAction,readPageSetup,applyPageSetup} from '../Grid/worksheet-appearance.mjs';
+import {WorksheetClipboard} from '../Grid/worksheet-clipboard.mjs';
+const [folder,driver,mode,library]=process.argv.slice(2);
+const child=spawn(driver,[library],{stdio:['pipe','pipe','inherit']});
+const output=readline.createInterface({input:child.stdout})[Symbol.asyncIterator]();
+const book=new WorkbookStore();
+let id,checks=0;
+async function request(action,extra) {
+  child.stdin.write(JSON.stringify({action,...extra})+'\n');
+  const response=await output.next();
+  assert(!response.done,'Workbook driver exited during '+action);
+  const reply=JSON.parse(response.value);
+  if(reply.error) console.log('Request failed',action);
+  assert(!reply.error,reply.error);
+  return reply;
+}
+async function open(name) {
+  const manifest=await request('open',{path:path.join(folder,name+'.xlsx'),snapshot:folder});
+  for (const sh of manifest.sheets) {
+    sh.columnar=decodeSnapshot(fs.readFileSync(sh.snapshot)).sheets[0]?.columns??[];
+    delete sh.snapshot;
+  }
+  id=manifest.id;
+  book.load(manifest);
+  assert(book.backed && !book.worksheetEdits());
+}
+const rect=(x=0,y=0,width=1,height=1)=>({current:{cell:[x,y],range:{x,y,width,height}},rows:[],columns:[]});
+const data=()=>book.sheets[0].store;
+function apply(command,selection=rect(),options={},sheet=0,appearance=false) {
+  const result=(appearance?appearanceAction:worksheetAction)(book,sheet,selection,command,options);
+  assert(result.changed,command+' did not change the worksheet');
+  book.changed();
+}
+const view=(command,selection,options,sheet)=>apply(command,selection,options,sheet,true);
+async function preflight(plan) {
+  const reply=await request('validateInserts',{id,...plan});
+  assert(reply.ok);
+  checks++;
+}
+async function structural(command,selection=rect(),options={},sheet=0) {
+  await preflight(prepareShift(book,sheet,selection,command,options));
+  apply(command,selection,options,sheet);
+}
+async function write(title,values,position='FirstColumn',range=null,sheet=0) {
+  const target=book.sheets[sheet],store=target.store;
+  const plan=planWriteBack(store,[{columns:1,lengths:[values.length],cells:[title,...values].map((v,row)=>({col:0,row,text:String(v),kind:row?'number':'text'}))}],position,range,{backed:book.backed});
+  assert.equal(plan.inserts.length,1);
+  await applyPlan(target,plan);
+}
+async function applyPlan(target,plan) {
+  const store=target.store;
+  const inserts=book.sheets.map(sh=>({name:sh.name,inserts:[...sh.store.inserts,...(sh===target?plan.inserts:[])]})).filter(sh=>sh.inserts.length);
+  await preflight({inserts,worksheetEdits:book.worksheetEdits(target,plan.inserts)});
+  assert(store.apply(plan.edits,Math.max(store.rows,plan.rows),Math.max(store.columns.length,plan.cols),plan.inserts));
+  book.changed();
+}
+async function save(name) {
+  const {sheets}=book.exportColumns();
+  const snapshot=path.join(folder,name+'.sdcol');
+  fs.writeFileSync(snapshot,encodeSnapshot(sheets));
+  const info={snapshot,worksheetEdits:book.worksheetEdits(),inserts:sheets.filter(s=>s.inserts?.length).map(({name,inserts})=>({name,inserts}))};
+  const reply=await request('save',{path:path.join(folder,name+'.xlsx'),existing:false,id,...info});
+  assert(reply.ok);
+  await request('close',{id});
+  await open(name);
+}
+function history() {
+  const capture=()=>JSON.stringify([book.export(),book.worksheetEdits(),book.exportColumns().sheets.map(s=>s.inserts)]);
+  const expected=capture();
+  assert(book.undo()>=0);
+  assert.notEqual(capture(),expected);
+  assert(book.redo()>=0);
+  assert.equal(capture(),expected);
+}
+const frame=count=>({
+  columns:count,lengths:Array(count).fill(1),
+  cells:Array.from({length:count},(_,col)=>[
+    {col,row:0,text:'Out '+(col+1),kind:'text'},
+    {col,row:1,text:String((col+1)*100),kind:'number'}
+  ]).flat()
+});
+try {
+  await open('seed');
+  switch(mode) {
+    case 'navigate': {
+      const go=address=>worksheetAction(book,0,rect(),'goToCell',{address});
+      const before=data().undoStack.length;
+      assert.deepEqual(go('$B$3').cell,[1,2]);
+      assert.throws(()=>go('XFE1'),/outside|address/i);
+      assert.equal(data().undoStack.length,before);
+      apply('hideRows',rect(0,1));
+      assert.throws(()=>go('B2'),/hidden/i);
+      const [x,y]=go('b3').cell;
+      apply('fillRight',rect(x,y,2));
+      history();
+      await save('saved');
+      assert.equal(data().get(2,2),'16');
+      assert.throws(()=>go('B2'),/hidden/i);
+      break;
+    }
+    case 'extra': {
+      const plan=planWriteBack(data(),[frame(3)],'ReplaceSelection',{columns:[0,1]},{backed:true});
+      assert.deepEqual(plan.inserts,[{col:2,count:1}]);
+      await applyPlan(book.sheets[0],plan);
+      history();
+      await save('saved');
+      assert.equal(data().get(3,1),'one');
+      break;
+    }
+    case 'guard': {
+      const s=data();
+      const ranges=xs=>xs.map(x=>[x.firstColumn,x.firstRow,x.lastColumn,x.lastRow]).sort();
+      assert.deepEqual(ranges(s.mergedRegions),[[1,2,2,2],[1,6,1,7]]);
+      assert.deepEqual(ranges(s.formulaRegions),[[4,11,5,11]]);
+      assert(s.apply([[0,1,'91','number']]));
+      // Each second column would cut a merge or an array, even at a
+      // physically absent child, or overwrite a single ordinary formula.
+      const rejected=[];
+      for (const col of [1,2,3,4,5]) {
+        const before=JSON.stringify([book.export(),book.worksheetEdits(),s.version]);
+        try {
+          planWriteBack(s,[frame(2)],'ReplaceSelection',{columns:[0,col]},{backed:true});
+        } catch (e) {
+          assert.match(e.message,/merg|formula|array/i);
+          rejected.push(col);
+        }
+        assert.equal(JSON.stringify([book.export(),book.worksheetEdits(),s.version]),before);
+      }
+      assert.deepEqual(rejected,[1,2,3,4,5]);
+      // A later frame must not clear the first result's destination either.
+      const oversized={columns:1,lengths:[1048577],cells:[]};
+      assert.throws(()=>planWriteBack(s,[frame(1),oversized],'ReplaceSelection',{columns:[0]},{backed:true}));
+      assert.equal(s.get(0,1),'91');
+      assert.equal(book.undo(),0);
+      assert.equal(s.get(0,1),'1');
+      assert.equal(book.redo(),0);
+      assert.equal(s.get(0,1),'91');
+      await save('saved');
+      break;
+    }
+    case 'tabs': {
+      await structural('insertSheet',rect(),{},1);
+      await structural('renameSheet',rect(),{name:"Study's controls"},0);
+      const extra=book.sheets[1].store;
+      extra.apply([[0,0,'Test','text'],[0,1,'45','number']]);
+      view('insertComment',rect(0,1),{text:'new tab'},1);
+      await structural('deleteSheet',rect(),{confirmed:true},3);
+      apply('lockSheet',rect(),{},1);
+      await save('saved');
+      assert.deepEqual(book.sheets.map(s=>s.name),["Study's controls",'Sheet 1','Reference']);
+      assert(book.sheets[1].store.locked);
+      apply('lockSheet',rect(),{},1);
+      assert(book.sheets[1].store.apply([[0,1,'46','number']]));
+      apply('lockSheet',rect(),{},1);
+      await save('second');
+      assert(book.sheets[1].store.locked && book.sheets[1].store.get(0,1)==='46');
+      break;
+    }
+    case 'mixed': {
+      data().apply([[1,2,'35','number']]);
+      view('insertComment',rect(1,2),{text:'changed before shift'});
+      view('formatCells',rect(1,2),{format:{italic:true,align:'right',background:'#BADA55',numberFormat:'0.00'}});
+      view('autoFitWidth',rect(1),{widths:[{col:1,width:24.25}]});
+      await write('Output A',[7,8,9]);
+      history();
+      await structural('insertRow',rect(0,2));
+      history();
+      data().apply([[1,2,'100','number'],[2,2,'28','number']]);
+      await write('Output B',[21,24,26,27],'AfterSelection',{columns:[1]});
+      history();
+      assert.equal(data().get(3,3),'35');
+      view('hideComment',rect(3,3));view('showComment',rect(3,3));
+      view('freezePanes',rect(1,1));
+      view('sheetSettings',rect(),{headings:false,gridLines:false});
+      apply('hideRows',rect(1,2));
+      apply('hideColumns',rect(4));
+      await save('saved');
+      assert.equal(data().comments.get('3,3').text,'changed before shift');
+      assert(data().comments.get('3,3').visible);
+      assert.equal(data().comments.get('3,1').text,'existing value');
+      assert.equal(data().widths.get(3),24.25);
+      assert.equal(data().formats.get('3,3').background,'#BADA55');
+      assert.equal(data().get(3,3),'35');
+      assert.deepEqual(data().freeze,{col:1,row:1});
+      assert(!data().settings.headings && !data().settings.gridLines);
+      apply('unhideRows',rect(1,1));
+      apply('unhideColumns',rect(3,1));
+      view('deleteComment',rect(3,3));history();
+      await save('second');
+      assert.equal(data().comments.size,1);
+      assert.deepEqual(data().hiddenSpans,[]);
+      break;
+    }
+    case 'shift': {
+      await structural('insertCells',rect(2,1),{direction:'down'});
+      await structural('deleteSpecial',rect(2,2),{direction:'up'});
+      await structural('insertCells',rect(1,3),{direction:'right'});
+      await structural('deleteSpecial',rect(2,3),{direction:'left'});
+      await structural('insertColumn',rect(2,1));
+      await structural('deleteColumn',rect(2,1));
+      await structural('deleteRow',rect(0,4));
+      history();
+      await save('saved');
+      assert.equal(data().get(2,1),'');
+      assert.equal(data().get(2,2),'two');
+      assert.equal(data().get(1,3),'');
+      assert.equal(data().get(2,3),'three');
+      break;
+    }
+    case 'sort': {
+      apply('hideRows',rect(1,2));
+      apply('sort',rect(0,0,3,4),{key:1,descending:true,header:true});
+      history();
+      apply('replace',rect(2,1,1,3),{query:'three',replacement:'edited',all:true});
+      history();
+      await save('saved');
+      assert.equal(data().get(1,1),'18');assert.equal(data().get(1,2),'16');assert.equal(data().get(1,3),'12');
+      assert.equal(data().get(2,1),'edited');
+      assert(!data().formats.get('1,1')?.bold);
+      assert(data().formats.get('1,3')?.bold);
+      assert.equal(data().comments.get('1,3').text,'existing value');
+      break;
+    }
+    case 'reset': {
+      const paste=(mode)=>{
+        const clip=new WorksheetClipboard();
+        const text=clip.capture(data(),[1],[0],3);clip.written(3,44);
+        assert(clip.paste(data(),{row:i=>i+1,col:i=>i+1},{text,mode,changeCount:44}).changed);
+        history();
+      };
+      paste('formats');
+      const req=readPageSetup(book,0);
+      const pageSetup={...req.pageSetup,orientation:'landscape',left:1.125,blackAndWhite:true};
+      assert(applyPageSetup(book,0,{...req,pageSetup}));history();
+      await save('saved');
+      assert(!data().formats.get('1,1')?.bold);
+      assert.equal(data().comments.get('1,1').text,'existing value');
+      assert.deepEqual(readPageSetup(book,0).pageSetup,pageSetup);
+      view('formatCells',rect(1,1),{format:{bold:true}});
+      paste('all');
+      await save('second');
+      assert(!data().formats.get('1,1')?.bold);
+      assert(!data().comments.has('1,1'));
+      assert.equal(data().get(1,1),'1');
+      break;
+    }
+    case 'clipboard': {
+      apply('fillDown',rect(2,1,1,3));
+      apply('clearSelection',rect(2,3));
+      const clip=new WorksheetClipboard();
+      const text=clip.capture(data(),[1],[1],1);clip.written(1,42);
+      assert(clip.paste(data(),{row:i=>i+2,col:i=>i+1},{text,mode:'all',changeCount:42}).changed);
+      history();
+      await save('saved');
+      assert.equal(data().comments.get('1,2').text,'existing value');
+      assert(data().formats.get('1,2').bold);
+      assert.equal(data().get(1,2),'12');
+      assert.equal(data().get(2,2),'one');
+      assert.equal(data().get(2,3),'');
+      break;
+    }
+  }
+  await request('close',{id});
+  console.log('PASS',mode,'preflights',checks);
+} finally {
+  child.stdin.end();
+}

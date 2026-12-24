@@ -264,6 +264,8 @@ internal sealed partial class OperationHost : ITemplateHost {
     internal readonly List<object> Frames = new();
     // The layout the user last chose for a pivotable frame in this analysis (Windows keeps the radio setting).
     internal bool? GroupsByIdentifier;
+    // Only the last accepted, still unmatched selection in this operation can lose a blank suffix.
+    internal (DataFrame frame, JsonElement input)? UnmatchedSelection;
     public System.Text.StringBuilder Html { get; } = new();
     public OperationHost(OperationJob job) {
         this.job = job;
@@ -375,7 +377,7 @@ internal sealed partial class OperationHost : ITemplateHost {
                 var filled = HostParameters.Parse(p, input, processor, context, this);
                 if (p is FrameParameter pivotable && descriptor.ContainsKey("groupIdentifiers")) GroupsByIdentifier = HostParameters.IsLongLayout(input);
                 ValidateInput(p, filled, processor, context);
-                HostParameters.Commit(p, filled, context);
+                HostParameters.Commit(p, filled, context, this, input);
                 job.Record(descriptor["prompt"] as string, HostParameters.Recorded(p, input, filled), p.Name, HostParameters.RecordKind(p, descriptor["kind"] as string), descriptor.TryGetValue("mode", out var acquisitionMode) ? acquisitionMode as string : null);
                 return filled;
             } catch (ArgumentException ex) { error = ex.Message; }

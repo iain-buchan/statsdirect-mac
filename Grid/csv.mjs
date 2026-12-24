@@ -12,7 +12,7 @@ export function parseCSV(input, maxFields = MAX_CSV_FIELDS, delimiter = ',') {
   const rows = [];
   let row = [], field = '', quoted = false, closed = false, started = false, fields = 0;
   const finishField = () => {
-    if (++fields > maxFields) throw new Error(`CSV files can contain at most ${maxFields.toLocaleString('en-GB')} fields in this prototype.`);
+    if (++fields > maxFields) throw new Error(`A CSV file can contain at most ${maxFields.toLocaleString('en-GB')} fields.`);
     if (row.length >= MAX_COLS) throw new Error('The CSV exceeds Excel’s column limit.');
     row.push(field); field = ''; closed = false; started = false;
   };

@@ -6,7 +6,7 @@ export const example = {
 };
 export function dimensions(rows, cols) {
   if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < 2 || cols < 2 || rows > 200 || cols > 200 || rows * cols > 2500)
-    throw new Error('Use 2–200 rows and columns, with at most 2,500 cells in this prototype.');
+    throw new Error('Use 2–200 rows and columns, with at most 2,500 cells.');
 }
 export function validate(state) {
   const rows = state.counts.length, cols = state.counts[0]?.length ?? 0;

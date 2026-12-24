@@ -46,7 +46,7 @@ internal static class HostDataForms {
         var data=context["data"].AsDataFrame;
         var a=HostAmendments.Form(job,"Sort data",new[]{HostAmendments.Field("column","Sort by column number",1,"integer",1,data.VariableCount),HostAmendments.Field("descending","Descending (0 = no, 1 = yes)",0,"integer",0,1)},v=>{
             double c=HostParameters.Number(v.GetProperty("column")),d=HostParameters.Number(v.GetProperty("descending"));if(c<1||c>data.VariableCount||c!=Math.Truncate(c)||d!=0&&d!=1)throw new ArgumentException("Choose a valid column and sort direction.");
-        },"The Mac prototype opens a sorted copy of the selected columns in a new worksheet. Include every column that must stay aligned.");
+        },"StatsDirect for Mac opens a sorted copy of the selected columns in a new worksheet; the original stays as it is. Include every column that must stay aligned.");
         var key=data.Variables[(int)HostParameters.Number(a.GetProperty("column"))-1];
         var indices=Enumerable.Range(0,data.MaxRows);bool numeric=indices.All(r=>r>=key.Length||double.TryParse(Convert.ToString(key.DataAsObject(r)),NumberStyles.Float,CultureInfo.InvariantCulture,out _));
         var comparer=System.Collections.Generic.Comparer<int>.Create((x,y)=>{
@@ -60,7 +60,7 @@ internal static class HostDataForms {
         var data=context["data"].AsDataFrame;
         var a=HostAmendments.Form(job,"Filter worksheet rows",new[]{HostAmendments.Field("column","Filter column number",1,"integer",1,data.VariableCount),HostAmendments.Field("match","Keep rows containing this text (blank keeps all)","","text")},v=>{
             double c=HostParameters.Number(v.GetProperty("column"));if(c<1||c>data.VariableCount||c!=Math.Truncate(c))throw new ArgumentException("Choose a valid column.");
-        },"The Mac prototype opens matching rows in a new worksheet; it does not change Excel's filter arrows or hide source rows.");
+        },"StatsDirect for Mac opens the matching rows in a new worksheet; the original stays as it is, and no rows are hidden.");
         var key=data.Variables[(int)HostParameters.Number(a.GetProperty("column"))-1];string match=a.GetProperty("match").GetString();
         var rows=Enumerable.Range(0,data.MaxRows).Where(r=>(r<key.Length?Convert.ToString(key.DataAsObject(r)):"").Contains(match,StringComparison.CurrentCultureIgnoreCase)).ToArray();
         host.Frames.Add(HostParameters.FrameOutput(TakeRows(data,rows,"Filtered data"),false));return context;

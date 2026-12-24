@@ -116,7 +116,7 @@ export function WorksheetDialog({request,finish}:{
         </select></label>
         {(mode==='equals' || mode==='contains') && <label>Value<input name="query" required/></label>}
         <label><input type="checkbox" name="header" defaultChecked={request.headerRow}/>First selected row has column names</label>
-        <p id="worksheet-explanation">Choose AutoFilter again to remove this filter. Saving keeps the rows hidden. Unhide them to see them again after reopening.</p>
+        <p id="worksheet-explanation">Choose AutoFilter again to remove this filter. To save it in Excel, include a visible header row and keep the criterion within 255 characters. Otherwise remove the filter before saving.</p>
       </>}
       {command==='defaultFont' && <p id="worksheet-explanation">Applies to every worksheet in this workbook.</p>}
       {style && <label>Number format<select name="numberFormat" defaultValue={format.numberFormat||'General'}>

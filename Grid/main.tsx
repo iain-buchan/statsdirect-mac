@@ -1,3 +1,4 @@
+import {filterSaveProblem, requireSavableFilters, requireFilterAccess} from './worksheet-filter.mjs';
 import {worksheetPrintHTML} from './printing.mjs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -422,7 +423,8 @@ function App() {
       hasSelection:hasSelection(s), hasRows, hasColumns, locked:!!store.locked, lockProtected:!!store.lockProtected,
       structureProtected:!!workbook.structureProtected, hiddenRows:view.rows.hasHidden, hiddenColumns:view.columns.hasHidden,
       editable:!hasMultipleWorksheetAreas(s), frozen:!!(store.freeze.row || store.freeze.col),
-      filtered:!!store.autoFilter, hasComment:!!comment, commentVisible:!!comment?.visible,
+      filtered:!!store.autoFilter, filterBlocked:!!store.filterBlocked, filterRowsBlocked:!!store.filterRowsBlocked,
+      hasComment:!!comment, commentVisible:!!comment?.visible,
       ...(active ? {cell:{col:active[0],row:active[1]}} : {}),
     };
   };
@@ -484,6 +486,7 @@ function App() {
         const note = command === 'insertComment' || command === 'editComment';
         if (note && (!active || !view.toGrid(selected).current)) throw new Error('Select a visible cell for the comment.');
         const filter = command === 'autoFilter';
+        if (filter) requireFilterAccess(store);
         const needColumn = command==='sort' || (filter && !store.autoFilter);
         if (command==='sort') sortBlock(store,selected);
         else if (needColumn) requireOneWorksheetArea(selected,'filter rows');
@@ -699,7 +702,10 @@ function App() {
         commitForRead();
         let sheets;
         // A data copy's refusal (stale or missing formula results) is shown here too: the XLS export reports only that the grid could not be read.
-        try { sheets = workbook.exportColumns(allValues).sheets; } catch (error) { setMessage((error as Error).message); throw error; }
+        try {
+          if (!allValues) requireSavableFilters(workbook);
+          sheets = workbook.exportColumns(allValues).sheets;
+        } catch (error) { setMessage((error as Error).message); throw error; }
         const models = allValues ? {} : graphicalSnapshot(workbook, outputName);
         const worksheetEdits = !allValues && workbook.worksheetEdits();
         const stored = await postSnapshot(sheets);
@@ -916,6 +922,7 @@ function App() {
     const preview = resize.current?.store === store ? resize.current.widths.get(c) : undefined;
     return {id:String(c), title:columnLabel(store,view,c), width:preview ?? columnPixels(store.widths.get(c))};
   }), [store,view,revision]);
+  const filterWarning=filterSaveProblem(store);
   const {settings} = store;
   const headerHeight = settings.headings ? 36 : 0;
   const markerWidth = settings.headings ? (store.rows > 99999 ? 66 : 48) : 0;
@@ -1186,7 +1193,9 @@ function App() {
   <div className="worksheet-options">
     {clamped && <span>Enlarge the worksheet window to show all frozen panes.</span>}
     {store.autoFilter && <div className="worksheet-filter">
-      Filtered on {columnName(store.autoFilter.column)}. After edits, remove and reapply the filter to update the rows.
+      Filtered on {columnName(store.autoFilter.column)}. {filterWarning
+        ? 'Remove this filter before saving to Excel. '+filterWarning
+        : 'After edits, remove and reapply the filter to update the rows.'}
       <button disabled={store.locked} onClick={()=>worksheetCommand('autoFilter',{clear:true})}>Remove Filter</button>
     </div>}<label><input type="checkbox" checked={store.headerRow} onChange={e => {
           store.headerRow = e.target.checked;

@@ -19,6 +19,7 @@ public static partial class WorkbookIO {
         var path = Path.Combine(Path.GetTempPath(), "StatsDirect-insert-" + Guid.NewGuid().ToString("N"));
         var edits = request.WorksheetEdits;
         bool tabs = TabsChanged(original.names, edits);
+        CheckFilters(edits,original.filters);
         var inserts = request.Inserts ?? new();
         if (edits != null) CheckWorksheetLocks(original.locks, edits.Select(e => new SheetData { Name = e.Name }).ToList(), edits, inserts);
         if (!tabs && inserts.Count == 0 && edits?.Any(e => e.Shifts?.Count > 0) != true) return new { ok = true };
@@ -44,6 +45,7 @@ public static partial class WorkbookIO {
         readonly Shift shift;
         readonly List<WorksheetEdit> settings;
         public Shift Step(string sheet) => string.Equals(sheet, shiftSheet, StringComparison.OrdinalIgnoreCase) ? shift : null;
+        public bool ExplicitFilterChange(string sheet) => settings?.Any(e => e.SourceName == sheet && e.FilterChanged) == true;
         public bool ExplicitLockChange(string sheet) => settings?.Any(e => e.SourceName == sheet && e.Locked != null) == true;
         public ColumnReferences(List<SheetInserts> inserts, List<string> sheets, List<WorksheetEdit> tabs,
                                 string shiftSheet, Shift shift, List<WorksheetEdit> settings) {
@@ -365,6 +367,9 @@ public static partial class WorkbookIO {
             }
             if (reader.NodeType == XmlNodeType.Element && reader.NamespaceURI == MainNs && reader.LocalName != "worksheet" && reader.LocalName != "sheetData") {
                 var node = (XElement)XNode.ReadFrom(reader);
+                // A cleared StatsDirect filter cannot constrain a later shift. The final
+                // layout writer applies any new filter in the final coordinates.
+                if (node.Name == S+"autoFilter" && refs.ExplicitFilterChange(sheet)) { more = !reader.EOF; continue; }
                 if (node.Name == S+"row") {
                     rowNumber = (int?)node.Attribute("r") ?? rowNumber+1;
                     WriteMissingHeaderRows(writer, headers, rowNumber);

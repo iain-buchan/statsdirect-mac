@@ -1,3 +1,4 @@
+import {requireFilterAccess} from './worksheet-filter.mjs';
 import {columnName} from './store.mjs';
 import {columnEnd} from './analysis-source.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
@@ -177,6 +178,7 @@ function commentAction(store,selection,command,text) {
 // A filter is a reversible view of the visible data in this block. Do not
 // inspect or expose rows that were already hidden when the filter was made.
 function filterRows(store,selection,options) {
+  requireFilterAccess(store);
   const prior=store.hiddenSpans, active=store.autoFilter ?? null;
   function update(spans,filter) { store.hiddenSpans=spans; store.autoFilter=filter; }
   function replace(spans,filter) {
@@ -186,7 +188,8 @@ function filterRows(store,selection,options) {
   if (options.clear) return {changed:!!active && replace(active.previousSpans,null)};
   if (active) throw new Error('Remove the existing filter before filtering again.');
   requireOneWorksheetArea(selection,'filter rows');
-  const {column,mode,query='',header=false}=options;
+  const {column,mode,header=false}=options;
+  const query=mode==='blank' || mode==='nonblank' ? '' : options.query;
   const axes=hiddenAxes(store);
   let range=selection.current?.range;
   const bounds=selection.columns.length ? selection.columns : selection.rows;

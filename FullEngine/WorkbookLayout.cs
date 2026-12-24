@@ -11,9 +11,10 @@ public static partial class WorkbookIO {
     // An omitted field leaves the original setting alone. An empty interval list
     // explicitly reveals all rows and columns. No worksheet values travel here.
     public sealed record WorksheetEdit(string Name, string SourceName, List<HiddenSpan> HiddenSpans = null, bool? Locked = null, List<Shift> Shifts = null,
-        Freeze Freeze = null, List<ColumnWidth> Widths = null, ViewSettings Settings = null, List<CellStyle> Styles = null, List<CellNote> Comments = null, PageSettings PageSetup = null) {
+        Freeze Freeze = null, List<ColumnWidth> Widths = null, ViewSettings Settings = null, List<CellStyle> Styles = null, List<CellNote> Comments = null, PageSettings PageSetup = null,
+        bool FilterChanged = false, SheetFilter AutoFilter = null) {
         internal bool LayoutChanged => Locked != null || Formatting;
-        internal bool Formatting => PageSetup != null || HiddenSpans != null || Freeze != null || Widths?.Count > 0 || Settings != null || Styles?.Count > 0 || Comments?.Count > 0;
+        internal bool Formatting => FilterChanged || PageSetup != null || HiddenSpans != null || Freeze != null || Widths?.Count > 0 || Settings != null || Styles?.Count > 0 || Comments?.Count > 0;
     }
 
     static void CheckWorksheetLocks(Dictionary<string, bool> locks, List<SheetData> sheets,
@@ -204,8 +205,26 @@ public static partial class WorkbookIO {
         writer.WriteAttributes(reader, false);
         reader.Read();
         bool dataWritten = false;
+        var filter = edit.FilterChanged && edit.AutoFilter != null ? FilterElement(edit.AutoFilter,edit.HiddenSpans) : null;
+        bool filterMode = edit.FilterChanged;
+        void WriteFilter() {
+            filter?.WriteTo(writer);
+            filter = null;
+        }
         while (!reader.EOF && !(reader.NodeType == XmlNodeType.EndElement && reader.Depth == 0)) {
             if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != MainNs) { writer.WriteNode(reader, false); continue; }
+            if (filterMode) {
+                filterMode = false;
+                if (reader.LocalName == "sheetPr") {
+                    var properties = (XElement)XNode.ReadFrom(reader);
+                    properties.SetAttributeValue("filterMode", filter != null ? "1" : null);
+                    properties.WriteTo(writer);
+                    continue;
+                }
+                if (filter != null) new XElement(S+"sheetPr", new XAttribute("filterMode",1)).WriteTo(writer);
+            }
+            if (edit.FilterChanged && reader.LocalName == "autoFilter") { reader.Skip(); continue; }
+            if (edit.FilterChanged && reader.LocalName == "tableParts") throw new Exception("This worksheet contains an Excel table.");
             if (changeView && reader.LocalName is "sheetFormatPr" or "cols" or "sheetData") WriteView(new XElement(S + "sheetViews"));
             if (reader.LocalName == "sheetData") {
                 if (visibility && (format != null || byDefault)) {
@@ -235,6 +254,7 @@ public static partial class WorkbookIO {
                 pendingLock = false;
             } else {
                 if (pendingLock && dataWritten && reader.LocalName != "sheetCalcPr") Protect();
+                if (filter != null && dataWritten && reader.LocalName is not ("sheetCalcPr" or "sheetProtection" or "protectedRanges" or "scenarios")) WriteFilter();
                 if (setup && reader.LocalName is "pageMargins" or "pageSetup") {
                     WritePage((XElement)XNode.ReadFrom(reader));
                     continue;
@@ -249,6 +269,7 @@ public static partial class WorkbookIO {
         }
         if (!dataWritten) throw new Exception("The worksheet has no sheet data.");
         if (pendingLock) Protect();
+        WriteFilter();
         if (setup) WritePage();
         if (drawing != null) WriteLegacy();
         writer.WriteEndElement();

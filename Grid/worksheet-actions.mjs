@@ -1,3 +1,4 @@
+import {requireFilterAccess} from './worksheet-filter.mjs';
 import {sortAction, replaceAction} from './worksheet-edits.mjs';
 import {appearanceAction} from './worksheet-appearance.mjs';
 import {MAX_ROWS, MAX_COLS, columnName,editHistory} from './store.mjs';
@@ -240,6 +241,7 @@ export function worksheetAction(workbook,sheetIndex,selection,command,options={}
     case 'sort': return sortAction(store,selection,options);
     case 'replace': return replaceAction(store,selection,options);
     case 'hideRows': case 'unhideRows': case 'hideColumns': case 'unhideColumns':
+      if (command.endsWith('Rows')) requireFilterAccess(store,true);
       if (store.autoFilter) throw new Error('Remove AutoFilter before hiding or unhiding.');
       return visibility(store,selection,command.endsWith('Columns'),command.startsWith('hide'));
     case 'fillDown': case 'fillRight': case 'clearSelection':return fillOrClear(store,selection,command,options);

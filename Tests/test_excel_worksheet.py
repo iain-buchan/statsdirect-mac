@@ -612,6 +612,105 @@ class WorksheetTests(unittest.TestCase):
             with self.subTest(edit=edit):
                 self.save(opened, [edit], fail='Invalid')
 
+    def test_filter_reopen_clear_and_shift(self):
+        for i, value in enumerate([12, 16, 0, 16, 12], 2):
+            self.study.cell(i, 2, value)
+        self.study.row_dimensions[4].hidden = self.study.row_dimensions[12].hidden = True
+        self.study.column_dimensions['F'].hidden = True
+        self.book.save(self.source)
+        book = self.open(self.source, snapshot=str(self.path/'snapshots'))
+        previous = [span(5, 5, True), span(3, 3), span(11, 11)]
+        current = [span(5, 5, True), span(2, 4), span(11, 11)]
+        criterion = dict(column=1, mode='equals', query='12', header=True, previousSpans=previous,
+                         range=dict(x=1, y=0, width=1, height=6))
+        edit = tab(filterChanged=True, autoFilter=criterion, hiddenSpans=current)
+        saved = self.save(book, [edit])
+        sheet = saved['sheets'][0]
+        self.assertEqual(sheet['hiddenSpans'], current)
+        self.assertEqual(sheet['autoFilter'], criterion)
+        parsed = openpyxl.load_workbook(self.out).active
+        self.assertTrue(parsed.sheet_properties.filterMode)
+        self.assertEqual(parsed.auto_filter.ref, 'B1:B6')
+        self.assertEqual(parsed.auto_filter.filterColumn[0].colId, 0)
+        self.assertEqual(parsed.auto_filter.filterColumn[0].customFilters.customFilter[0].val, '12')
+        # A normal cell edit must retain both the Excel filter and the manual row provenance.
+        again = self.save(saved, [tab()], {'Study':[number(0, 2, 51)]})
+        self.assertEqual(again['sheets'][0]['autoFilter'], criterion)
+        clear = tab(filterChanged=True, autoFilter=None, hiddenSpans=previous)
+        shown = self.save(again, [clear])
+        self.assertEqual(shown['sheets'][0]['hiddenSpans'], previous)
+        self.assertNotIn('autoFilter', shown['sheets'][0])
+        self.assertIsNone(openpyxl.load_workbook(self.out).active.auto_filter.ref)
+        # The backing file still carries the original filter when the user clears
+        # the filter and inserts a row inside that former range before saving.
+        clear.update(shifts=[shift('insertRows', row=1)],
+                     hiddenSpans=[span(5, 5, True), span(4, 4), span(12, 12)])
+        self.assertTrue(self.request('validateInserts', id=again['id'], worksheetEdits=[clear]).get('ok'))
+        moved = self.save(again, [clear])
+        self.assertEqual(moved['sheets'][0]['hiddenSpans'], clear['hiddenSpans'])
+        self.assertEqual(openpyxl.load_workbook(self.out).active['A4'].value, 51)
+
+    def test_filter_validation_and_match_all(self):
+        self.book.save(self.source)
+        book = self.open(self.source)
+        criterion = dict(column=1, mode='nonblank', query='', header=True, previousSpans=[],
+                         range=dict(x=0, y=0, width=2, height=3))
+        def edit(f, spans=None):
+            return tab(filterChanged=True, autoFilter=f, hiddenSpans=spans or [])
+        saved = self.save(book, [edit(criterion)])
+        self.assertEqual(saved['sheets'][0]['autoFilter'], criterion)
+        self.assertNotIn('hiddenSpans', saved['sheets'][0])
+        for changes, problem in [
+            (dict(header=False), 'header'), (dict(column=2), 'range'),
+            (dict(mode='unsupported'), 'criterion'), (dict(mode='equals', query=''), 'criterion'),
+            (dict(mode='contains', query='*' * 127), 'Shorten'),
+            (dict(range=dict(x=0, y=0, width=2, height=1)), 'range'),
+            (dict(range=dict(x=0, y=1048575, width=2, height=2)), 'range'),
+            (dict(previousSpans=[span(2, 2)]), 'manually hidden')]:
+            with self.subTest(change=changes):
+                self.save(book, [edit({**criterion, **changes})], fail=problem)
+        self.save(book, [edit(criterion, [span(0, 0)])], fail='visible header')
+        self.save(book, [edit(criterion, [span(5, 5)])], fail='outside')
+
+    def test_foreign_filter_or_table_never_replaced(self):
+        def verify(active):
+            self.book.save(self.source)
+            book = self.open(self.source)
+            self.assertTrue(book['sheets'][0]['filterBlocked'])
+            self.assertEqual(book['sheets'][0]['filterRowsBlocked'], active)
+            self.save(book, [tab(filterChanged=True, autoFilter=None, hiddenSpans=[])], fail='Excel filter')
+            saved = self.save(book, [tab()], {'Study': [number(0, 2, 99)]})
+            self.assertTrue(saved['sheets'][0]['filterBlocked'])
+            parsed = openpyxl.load_workbook(self.out).active
+            self.assertEqual(parsed['A3'].value, 99)
+            return parsed
+        self.study.auto_filter.ref = 'A1:B3'
+        self.study.auto_filter.add_filter_column(1, ['12'])
+        self.assertEqual(verify(True).auto_filter.filterColumn[0].filters.filter, ['12'])
+        self.study.auto_filter.ref = None
+        self.study.add_table(Table(displayName='Visits', ref='A1:B3'))
+        self.assertEqual(verify(False).tables['Visits'].ref, 'A1:B3')
+
+    def test_filter_with_changed_external_state_is_not_ours(self):
+        self.book.save(self.source)
+        criterion = dict(column=1, mode='equals', query='12', header=True, previousSpans=[],
+                         range=dict(x=0, y=0, width=2, height=3))
+        self.save(self.open(self.source), [tab(filterChanged=True, autoFilter=criterion, hiddenSpans=[span(2, 2)])])
+        for before, after in [(b'val="12"', b'val="16"'), (b'r="3" hidden="1"', b'r="3"'),
+                              (b'StatsDirect AutoFilter 1', b'Unknown marker')]:
+            changed = self.path/'external.xlsx'
+            with ZipFile(self.out) as src, ZipFile(changed, 'w', ZIP_DEFLATED) as dst:
+                for part in src.namelist():
+                    data = src.read(part)
+                    if part == 'xl/worksheets/sheet1.xml':
+                        self.assertIn(before, data)
+                        data = data.replace(before, after)
+                    dst.writestr(part, data)
+            sheet = self.open(changed)['sheets'][0]
+            self.assertNotIn('autoFilter', sheet)
+            self.assertTrue(sheet['filterBlocked'])
+            self.assertTrue(sheet['filterRowsBlocked'])
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

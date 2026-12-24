@@ -1,3 +1,4 @@
+import {loadFilter} from './worksheet-filter.mjs';
 import {legacyShift} from './worksheet-shifts.mjs';
 
 const nativeKeys={color:'fontColor',background:'fillColor',align:'alignment'};
@@ -7,6 +8,7 @@ function loadMap(entries) {
   return new Map((entries??[]).map(({row,col,...attrs})=>[col+','+row,renamed(attrs,viewKeys)]));
 }
 export function loadLayout(store,sheet) {
+  loadFilter(store,sheet);
   store.pageSetup=sheet.pageSetup; store.pageSetupEdited=false;
   store.mergedRegions=sheet.mergedRegions??[];
   store.initialFormats=loadMap(sheet.styles);
@@ -42,7 +44,11 @@ function changedCells(current,before,comments) {
 export function layoutEdit(sheet,proposed=[]) {
   const {store,name,sourceName=null}=sheet;
   const edit={name,sourceName};
-  if (store.hiddenSpans!==sheet.initialSpans && (store.hiddenSpans.length||sheet.initialSpans?.length))
+  if ((store.initialFilter??null)!==(store.autoFilter??null)) {
+    edit.filterChanged=true;
+    edit.autoFilter=store.autoFilter;
+    edit.hiddenSpans=store.hiddenSpans;
+  } else if (store.hiddenSpans!==sheet.initialSpans && (store.hiddenSpans.length||sheet.initialSpans?.length))
     edit.hiddenSpans=store.hiddenSpans;
   if (!!sheet.initialLock!==store.locked || store.wasUnlocked) edit.locked=store.locked;
   // Every shift has to be replayed once, in order, on the immutable source.

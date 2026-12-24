@@ -263,7 +263,8 @@ export class GridStore {
     this.shifts = [];
     this.hiddenSpans = [];
     this.locked = this.lockProtected = false;
-    this.autoFilter = null;
+    this.initialFilter = this.autoFilter = null;
+    this.filterRowsBlocked = this.filterBlocked = false;
     this.mergedRegions = [];
     this.initialFormats = new Map();
     this.initialComments = new Map();

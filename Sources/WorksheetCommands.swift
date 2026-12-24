@@ -92,12 +92,12 @@ extension Viewer {
         case "pasteSpecial": return one && worksheetPasteboard.availableType(from: [.string]) != nil
         case "sort": return flag("multiCell")
         case "replace", "defaultFont", "sheetSettings", "pageSetup": return true
-        case "unhideRows": return !flag("filtered") && flag("hiddenRows")
+        case "unhideRows": return !flag("filterRowsBlocked") && !flag("filtered") && flag("hiddenRows")
         case "unhideColumns": return !flag("filtered") && flag("hiddenColumns")
-        case "hideRows": return !flag("filtered") && selected && !flag("hasColumns")
+        case "hideRows": return !flag("filterRowsBlocked") && !flag("filtered") && selected && !flag("hasColumns")
         case "hideColumns": return !flag("filtered") && selected && !flag("hasRows")
         case "freezePanes": return flag("frozen") || cell
-        case "autoFilter": return flag("filtered") || one
+        case "autoFilter": return !flag("filterBlocked") && (flag("filtered") || one)
         case "insertComment": return cell && !flag("hasComment")
         case "deleteComment", "editComment": return flag("hasComment")
         case "showComment": return flag("hasComment") && !flag("commentVisible")

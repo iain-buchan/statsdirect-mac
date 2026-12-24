@@ -56,6 +56,33 @@ extension AnalysisWorkflowTests {
             _ = try await js(grid,"document.querySelector('.worksheet-dialog[open] .dialog-actions button[type=button]').click();true")
             try await wait { try await yes(grid,"!document.querySelector('.worksheet-dialog[open]')") }
         }
+        // AppKit reads the clipboard after the page posts Paste. Move the
+        // cursor synchronously and make sure neither cell gets overwritten.
+        privateBoard.clearContents()
+        try check(privateBoard.setString("4242",forType:.string), "private test clipboard prepared")
+        try await select(0,1)
+        _ = try await js(grid, """
+            statsDirectGrid.editCommand('paste');
+            statsDirectGrid.selectCells({x:0,y:3,width:1,height:1});true
+            """)
+        try await wait { try await yes(grid, "document.querySelector('footer [role=status]').textContent.includes('selection changed')") }
+        try await values("30,777,10,20")
+        try check(true,"stale Paste leaves both targets intact")
+        _ = try await js(grid,"statsDirectGrid.editCommand('paste')")
+        try await values("30,777,4242,20")
+        _ = try await js(grid,"statsDirectGrid.undo();true")
+        try await values("30,777,10,20")
+        try check(true,"fresh Paste and Undo work on the requested cell")
+        try await select(1,1)
+        try await run("hideColumns")
+        try await flag("hiddenColumns",true)
+        try await select(0,1,3,4)
+        try await run("sort")
+        try await wait { try await yes(grid,"document.querySelector('footer [role=status]').textContent.includes('Nothing was sorted')") }
+        try await values("30,777,10,20")
+        try check(true,"a hidden identifier cannot silently separate from its observation")
+        try await run("unhideColumns")
+        try await flag("hiddenColumns",false)
         try await select(0,2)
         try await run("hideRows")
         try await flag("hiddenRows",true)
@@ -100,6 +127,11 @@ extension AnalysisWorkflowTests {
         try await values("30,10,20")
         _ = try await js(grid,"statsDirectGrid.redo();true")
         try await values("10,20,30")
+        try await select(0,0,2,5)
+        let filtered = try await yes(grid,"statsDirectGrid.worksheetCommand('autoFilter',{column:0,mode:'equals',query:'20',header:true}).ok")
+        try check(filtered, "apply a filter across a manually hidden observation")
+        try await flag("filtered",true)
+        try await values("20")
         let target=directory.appendingPathComponent("Hidden.xlsx")
         var saved=false
         viewer.saveExcel(grid,to:target) { saved=true }
@@ -113,6 +145,10 @@ extension AnalysisWorkflowTests {
         let reopened = viewer.active!
         defer { viewer.remove(reopened) }
         try check(reopened.worksheetMenuState["frozen"] as? Bool == true, "saved worksheet reopens with frozen panes and hidden row")
+        try check(reopened.worksheetMenuState["filtered"] as? Bool == true, "the filter can be cleared after reopen")
+        try await run("autoFilter")
+        try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')==='10,20,30'") }
+        try check(true,"removing the reopened filter keeps the manually hidden row")
         _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:3});true")
         try await run("unhideRows")
         try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')==='10,777,20,30'") }

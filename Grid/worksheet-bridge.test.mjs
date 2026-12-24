@@ -596,3 +596,31 @@ test('No visible worksheet cannot replace a visible book with private data',()=>
   w.render();assert.deepEqual(w.text(),before);
   assert.equal(w.api().worksheetAISelection().sheetName,'Practice');
 });
+test('An unsuitable Excel filter is refused before attempting a snapshot transfer',async t=>{
+  const post=t.mock.method(globalThis,'fetch',()=>{throw Error('Unexpected snapshot transfer');});
+  const w=book({headerRow:false});filter(w,false);
+  w.messages.length=0;
+  await assert.rejects(w.api().excelSnapshot(),/header/);
+  assert.equal(post.mock.callCount(),0);
+});
+test('A foreign Excel AutoFilter refuses the dialog before any filtering',()=>{
+  const w=book({filterBlocked:true});w.select(0,0,2,4);
+  const result=w.command('autoFilter');
+  assert.equal(result.ok,false); assert.match(result.message,/Excel/);
+});
+test('Reopened AutoFilter removal retires prior visibility and keeps earlier hidden rows excluded',()=>{
+  const prior=[{columns:false,first:4,last:4}], hiddenSpans=[{columns:false,first:2,last:2},...prior];
+  const autoFilter={column:0,header:true,mode:'equals',query:'Y',range:{x:0,y:0,width:2,height:5},previousSpans:prior};
+  const w=book({autoFilter,hiddenSpans});
+  w.select(0,0,2,5);
+  assert.equal(w.command('inspect').filtered,true);
+  assert.doesNotMatch(w.api().copyText(),/Secret/);
+  assert.ok(w.command('autoFilter',{clear:true}).changed); w.render();
+  retiredFirst(w);
+  assert.equal(w.command('inspect').filtered,false);
+  w.select(0,0,2,5);
+  assert.match(w.api().copyText(),/Secret B3/);
+  assert.doesNotMatch(w.api().copyText(),/Secret B5/);
+  assert.throws(()=>w.api().tutorData({columns:[1],firstRow:5,lastRow:5}),/hidden/);
+  w.api().undo();w.render();assert.equal(w.command('inspect').filtered,true);
+});

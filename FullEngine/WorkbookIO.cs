@@ -31,7 +31,7 @@ public static partial class WorkbookIO {
     // Above this many cells (original plus edits) a patch streams instead of loading ClosedXML.
     public const int ClosedXmlCells = 1000000;
     const int MaxRows = 1048576, MaxCols = 16384;
-    static readonly ConcurrentDictionary<string, (string path, long cells, bool hasFormulas, Dictionary<string, bool> locks, List<string> names)> originals = new();
+    static readonly ConcurrentDictionary<string, (string path, long cells, bool hasFormulas, Dictionary<string, bool> locks, List<string> names, Dictionary<string,bool> filters)> originals = new();
     static WorkbookIO() {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { foreach (var original in originals.Values) { try { File.Delete(original.path); } catch { } } };
@@ -59,7 +59,10 @@ public static partial class WorkbookIO {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<CellStyle> Styles = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? StylesOmitted = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<CellNote> Comments = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PageSettings PageSetup = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PageSettings PageSetup = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SheetFilter AutoFilter = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FilterBlocked = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FilterRowsBlocked = null);
     // Zero-based inclusive row/column intervals, in final sheet coordinates when saving.
     public sealed record HiddenSpan(bool Columns, int First, int Last);
     public sealed record Patch(string Name, List<Cell> Cells);
@@ -142,6 +145,8 @@ public static partial class WorkbookIO {
         public readonly List<FormulaRegion> MergedRegions = new();
         public readonly List<HiddenSpan> HiddenSpans = new();
         public bool Locked, LockProtected, StylesOmitted;
+        public bool FilterBlocked, FilterRowsBlocked, FilterMode, TableParts;
+        public SheetFilter AutoFilter;
         public Freeze Freeze;
         public ViewSettings Settings;
         public PageSettings PageSetup = PageSettings.Defaults;
@@ -284,6 +289,8 @@ public static partial class WorkbookIO {
                 var data = new SheetData { Name = info.Name };
                 int count = 0, formulas = 0, rows = 0, cols = 0;
                 ReadSheet(zip, package, info, data, ref count, ref formulas, ref rows, ref cols, dataCopy);
+                if (data.TableParts) data.FilterRowsBlocked |= TableFiltersActive(zip,info.Entry);
+                if (data.FilterMode && data.AutoFilter == null) data.FilterBlocked = data.FilterRowsBlocked = true;
                 string snapshot = null; List<Cell> cells;
                 if (snapshotDir != null) {
                     Directory.CreateDirectory(snapshotDir);
@@ -300,7 +307,9 @@ public static partial class WorkbookIO {
                     data.Locked ? true : null, data.LockProtected ? true : null,
                     data.Freeze, data.Widths.Count == 0 ? null : data.Widths, data.Settings ?? (dataCopy ? null : package.Defaults),
                     data.Styles.Count == 0 ? null : data.Styles, data.StylesOmitted ? true : null,
-                    dataCopy ? null : ReadNotes(zip, info.Entry), dataCopy ? null : data.PageSetup));
+                    dataCopy ? null : ReadNotes(zip, info.Entry), dataCopy ? null : data.PageSetup,
+                    data.FilterBlocked ? null : data.AutoFilter, data.FilterBlocked ? true : null,
+                    data.FilterBlocked ? data.FilterRowsBlocked : null));
                 index++;
             }
         }
@@ -312,7 +321,8 @@ public static partial class WorkbookIO {
         }
         originals[id] = (copy, sheets.Sum(x => (long)x.Count), sheets.Any(x => x.FormulaCount > 0),
             sheets.Where(s => s.Locked == true).ToDictionary(s => s.Name, s => s.LockProtected == true, StringComparer.OrdinalIgnoreCase),
-            sheets.Select(s => s.Name).ToList());
+            sheets.Select(s => s.Name).ToList(),
+            sheets.Where(s => s.FilterBlocked == true || s.AutoFilter != null).ToDictionary(s => s.Name, s => s.FilterBlocked == true));
         var result = new { id, name = System.IO.Path.GetFileName(path), sheets, structureProtected, formulaCount = sheets.Sum(s => s.FormulaCount), cellCount = sheets.Sum(s => s.Count) };
         if (attachment == null) return result;
         if (attachment.Warning != null)
@@ -1009,6 +1019,7 @@ public static partial class WorkbookIO {
         while (reader.Read()) {
             if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != MainNs) continue;
             if (reader.LocalName == "sheetData") break;
+            if (!valuesOnly && reader.LocalName == "sheetPr" && Set("filterMode")) data.FilterMode = true;
             if (!valuesOnly && reader.LocalName == "sheetView" && data.Settings == null)
                 data.Settings = package.Defaults with { GridLines = reader.GetAttribute("showGridLines") is not ("0" or "false" or "off"),
                     Headings = reader.GetAttribute("showRowColHeaders") is not ("0" or "false" or "off") };
@@ -1134,6 +1145,13 @@ public static partial class WorkbookIO {
                 data.Locked = true;
                 data.LockProtected = reader.GetAttribute("password") != null || reader.GetAttribute("hashValue") != null ||
                     reader.GetAttribute("algorithmName") != null || reader.GetAttribute("saltValue") != null;
+            } else if (reader.LocalName == "tableParts") {
+                data.TableParts = data.FilterBlocked = true;
+            } else if (reader.LocalName == "autoFilter") {
+                var filter = ReadFilter(reader, data.HiddenSpans, out bool active);
+                data.FilterRowsBlocked |= active;
+                if (filter == null || !data.FilterMode || data.AutoFilter != null) data.FilterBlocked = true;
+                else data.AutoFilter = filter;
             } else if (reader.LocalName == "pageMargins") {
                 double? Read(string key, double? fallback) =>
                     double.TryParse(reader.GetAttribute(key), NumberStyles.Float, CultureInfo.InvariantCulture, out double n) &&
@@ -1410,6 +1428,8 @@ public static partial class WorkbookIO {
             throw new Exception("The saved worksheets do not match the open workbook.");
         bool tabs = source != null && TabsChanged(originals[request.Id].names, settings);
         if (source != null) CheckWorksheetLocks(originals[request.Id].locks, sheets, settings, inserts);
+        var filters = source == null ? null : originals[request.Id].filters;
+        CheckFilters(settings, filters);
         bool visibility = settings?.Any(e => e.HiddenSpans != null) == true;
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(staging);
         else Directory.CreateDirectory(staging, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -1426,7 +1446,7 @@ public static partial class WorkbookIO {
                 } else {
                     if (shape) source = TransformWorkbook(source, staging, settings, tabs, inserts, sheets);
                     bool patched = false;
-                    if (settings == null && !request.Stream && !originalHasFormulas && edits + originalCells <= ClosedXmlCells && !NeedsExcelCalculation(source)) {
+                    if (settings == null && filters.Count == 0 && !request.Stream && !originalHasFormulas && edits + originalCells <= ClosedXmlCells && !NeedsExcelCalculation(source)) {
                         CopyContents(source, temporary);
                         patched = PatchWithClosedXml(temporary, source, sheets);
                     }

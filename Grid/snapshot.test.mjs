@@ -227,6 +227,25 @@ test('the heading suggestions retain dates and unique categories as observations
   assert.equal(suggestedSliceHeading(source.slices[1],'CategoryReplaceMissing'),'sheet');
 });
 
+test('labels that begin with their heading are recognised from the rows they go with, as on Windows', () => {
+  // A table that starts at row 5 of the worksheet: headings in row 5, five studies in rows 6 to 10.
+  const label = (firstRow, lastRow, first = 'Study') => ({firstRow, lastRow, first});
+  const exact = {length:5, matchedRows:{first:6,last:10}}, beyond = {length:95, matchedRows:{first:6,last:100}};
+  const heading = (slice, match, mode = 'Text') => sliceHeading(slice, mode, undefined, match);
+  assert.equal(heading(label(5,10),exact),'first', 'one row more than the numbers');
+  assert.equal(heading(label(6,10,'Smith 2001'),exact),'sheet', 'as many rows as the numbers');
+  assert.equal(heading(label(5,10),beyond),'first', 'numbers selected past their data: the range starts in the row above them');
+  assert.equal(heading(label(6,10,'Smith 2001'),beyond),'sheet');
+  assert.equal(heading(label(4,10),beyond),'sheet', 'two rows above the numbers is left to the user');
+  assert.equal(heading(label(5,9),exact),'sheet', 'as many rows as the numbers, one row higher: the engine refuses them by their rows');
+  assert.equal(heading(label(5,10),{length:5}),'first', 'the rows of the numbers may be unknown');
+  assert.equal(heading(label(5,10),{}),'sheet', 'labels that match nothing');
+  assert.equal(heading({firstRow:5,lastRow:10},exact),'sheet', 'a first cell that cannot be a heading, such as a date');
+  assert.equal(heading({...label(1,6),sheet:'Study'},exact),'sheet', 'the worksheet heading in row 1 is taken out as before');
+  assert.equal(heading(label(5,10),exact,'CategoryReplaceMissing'),'first');
+  assert.equal(sliceHeading(label(5,10),'Text','sheet',exact),'sheet', 'the user can say that it is a label');
+});
+
 test('a range offers only the title choices that differ, and says how many rows of data each leaves', () => {
   const book = new WorkbookStore();
   book.load({name:'Titles.xlsx', sheets:[{name:'Titles', rows:14, columns:2, cells:[

@@ -32,10 +32,11 @@ function sliceRows(slice:SliceDraft) {
 }
 const validSliceRows=(s:{firstRow:number,lastRow:number})=>Number.isInteger(s.firstRow)&&Number.isInteger(s.lastRow)&&s.firstRow>=1&&s.lastRow>=s.firstRow&&s.lastRow<=MAX_ROWS;
 const unequalRows=(counts:number[])=>`The ranges hold different numbers of rows (${counts.join(', ')}).`;
-function SliceChooser({source,drafts,choices,mode,equalLength,onChange,onMove}:{source:any,drafts:SliceDraft[],choices:any[],mode:string,equalLength:boolean,onChange:(i:number,part:Partial<SliceDraft>)=>void,onMove:(i:number,by:number)=>void}) {
+function SliceChooser({source,drafts,choices,prompt,equalLength,onChange,onMove}:{source:any,drafts:SliceDraft[],choices:any[],prompt:any,equalLength:boolean,onChange:(i:number,part:Partial<SliceDraft>)=>void,onMove:(i:number,by:number)=>void}) {
+  const mode:string=prompt.mode;
   // What each range will supply, once its rows have been looked up in the worksheet.
   const shown=drafts.map((slice,i)=>{
-    const candidate=choices[i], heading=candidate?sliceHeading(candidate,mode,slice.heading):'sheet';
+    const candidate=choices[i], heading=candidate?sliceHeading(candidate,mode,slice.heading,prompt):'sheet';
     return {candidate,heading,data:candidate?sliceData(candidate,heading):undefined};
   });
   const counts=shown.map(s=>s.data?.count);
@@ -224,7 +225,7 @@ function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOn
         if(!draftBounds.every(validSliceRows))throw new Error('Check the first and last worksheet rows for each selected range.');
         if(!source?.revision)throw new Error('Refresh worksheet to use separate worksheet ranges.');
         if(sliceChoices.some(c=>!c))throw new Error('The worksheet is still being read for these rows. Press Continue again.');
-        const chosen=draftBounds.map((s,i)=>({...s,heading:sliceHeading(sliceChoices[i],p.mode,drafts[i].heading)}));
+        const chosen=draftBounds.map((s,i)=>({...s,heading:sliceHeading(sliceChoices[i],p.mode,drafts[i].heading,p)}));
         // The engine checks the number of rows, as for one rectangle: a range selected past its data ends where the data end
         // (HostParameters.EndsAtData), so its rows cannot be counted here.
         return worksheetSliceInput(source,chosen,p);
@@ -245,7 +246,7 @@ function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOn
       {source.lazy&&!p.screen&&!longLayout&&<button type="button" onClick={pickWorksheetSelection}>Select cells in worksheet…</button>}
       {sliceError&&longLayout&&<button type="button" onClick={e=>pickGroupRanges(e.currentTarget)}>Select ranges in worksheet…</button>}
       {canPivot&&!longOnly&&<div className="switch layout-switch"><span>Groups are</span><button type="button" className={!byIdentifier?'chosen':''} onClick={()=>{setByIdentifier(false);native('groupsByIdentifier',{value:false});}}>in separate columns</button><button type="button" className={byIdentifier?'chosen':''} onClick={()=>{setByIdentifier(true);native('groupsByIdentifier',{value:true});}}>{twoWay?'identified by treatment and block columns':'identified by a column of group labels'}</button></div>}
-      {sliceError?<><p role="alert" className="error">{sliceError}</p>{longOnly&&<button type="button" onClick={onChooseColumns}>Use separate columns</button>}</>:longLayout&&groupEditor?<GroupRangeFields prompt={p} ranges={groupRanges} change={setGroupRanges} pick={pickGroupRanges}/>:drafts.length?<SliceChooser source={source} drafts={drafts} choices={sliceChoices} mode={p.mode} equalLength={!!p.equalLength} onChange={(i,part)=>setDrafts(previous=>previous.map((s,j)=>i===j?{...s,...part}:s))} onMove={(i,by)=>setDrafts(previous=>{const j=i+by;if(j<0||j>=previous.length)return previous;const next=[...previous];[next[i],next[j]]=[next[j],next[i]];return next;})}/>:<>
+      {sliceError?<><p role="alert" className="error">{sliceError}</p>{longOnly&&<button type="button" onClick={onChooseColumns}>Use separate columns</button>}</>:longLayout&&groupEditor?<GroupRangeFields prompt={p} ranges={groupRanges} change={setGroupRanges} pick={pickGroupRanges}/>:drafts.length?<SliceChooser source={source} drafts={drafts} choices={sliceChoices} prompt={p} equalLength={!!p.equalLength} onChange={(i,part)=>setDrafts(previous=>previous.map((s,j)=>i===j?{...s,...part}:s))} onMove={(i,by)=>setDrafts(previous=>{const j=i+by;if(j<0||j>=previous.length)return previous;const next=[...previous];[next[i],next[j]]=[next[j],next[i]];return next;})}/>:<>
       {longOnly&&!canPivot&&<p className="hint">This layout reads a live worksheet. With entered or lesson data, continue with separate columns and choose that layout when asked again, or open a worksheet and press Refresh worksheet.</p>}
       {longLayout?<>
         <button type="button" onClick={e=>pickGroupRanges(e.currentTarget)}>Select ranges in worksheet…</button>

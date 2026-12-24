@@ -70,11 +70,18 @@ export function worksheetInput(source, selected, first, last, layout) {
     return {title:source.columns[col],values};
   })};
 }
-export function suggestedSliceHeading(slice, mode) {
+// `match` is the prompt of labels or categories that go with numbers already chosen: how many rows those have, and which. A range
+// with one row more, or one that starts in the row above them, begins with its heading (Windows CellArrayProcessor: rowLengthHint + 1
+// and StartsAboveData). Labels may be fewer than the rows selected for the numbers, so their count alone does not show it.
+export function suggestedSliceHeading(slice, mode, match) {
   if (slice.firstRow === 1 && slice.sheet) return 'sheet';
   const numeric = typeof mode === 'string' && mode.startsWith('Numeric');
   if (numeric && slice.first && slice.numericBelow) return 'first';
   if (numeric && slice.nearby) return 'nearby';
+  if (!numeric && slice.first && match) {
+    const rows = slice.lastRow - slice.firstRow + 1;
+    if (rows === match.length + 1 || rows !== match.length && slice.firstRow === match.matchedRows?.first - 1) return 'first';
+  }
   return 'sheet';
 }
 
@@ -93,10 +100,10 @@ export function sliceHeadingChoices(slice, mode) {
 }
 
 // A title chosen before the rows were changed is kept while it still applies to the new rows.
-export function sliceHeading(slice, mode, chosen) {
+export function sliceHeading(slice, mode, chosen, match) {
   const choices = sliceHeadingChoices(slice, mode);
   if (chosen && choices.includes(chosen)) return chosen;
-  const suggested = suggestedSliceHeading(slice, mode);
+  const suggested = suggestedSliceHeading(slice, mode, match);
   return choices.includes(suggested) ? suggested : 'sheet';
 }
 

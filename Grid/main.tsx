@@ -9,7 +9,7 @@ import {Toolbar} from './toolbar';
 import {worksheetCommands} from './worksheet-commands.mjs';
 import {worksheetRImport} from './worksheet-r.mjs';
 import {graphicalBook, graphicalSnapshot, canSaveTabularDocument} from './graphical-book.mjs';
-import {graphicalSheets, graphicalHeadings, graphicalSelected} from './graphical-headings.mjs';
+import {graphicalSheets, graphicalHeadings, graphicalPlaces, graphicalSelected} from './graphical-headings.mjs';
 import {answered, propensityColumns, propensitySheet, selectedColumns} from './propensity-sheet.mjs';
 import type {WorksheetCommand} from './WorksheetAnalysis';
 import {findCell} from './find.mjs';
@@ -201,10 +201,9 @@ function App() {
   const stepThroughEdits = (redo: boolean) => {
     const at = redo ? workbook.redo() : workbook.undo();
     if (at < 0) return;
-    if (at !== sheetIndex) {
-      setSheetIndex(at); setSelection(empty);
-      setMessage(`${redo ? 'Redone' : 'Undone'} in worksheet ${workbook.sheets[at].name}`);
-    }
+    if (at !== sheetIndex) { setSheetIndex(at); setSelection(empty); }
+    // The line under the worksheet described the change that is now undone.
+    setMessage(`${redo ? 'Redone' : 'Undone'} in worksheet ${workbook.sheets[at].name}`);
     changed();
   };
   // Keep the field bound to the cell in which typing began. Leaving the field,
@@ -392,6 +391,8 @@ function App() {
       graphicalBook: (name: string) => graphicalBook(workbook, name),
       // The headings of the selected columns, for Graphical models (Windows 5.4.17). Nothing is read while a cell is being edited.
       graphicalSelected: () => valueEdit.current || inlineEdit.current ? null : graphicalSelected(workbook, sheetIndex, readSelection()),
+      // Where the columns of a diagram's links are. Nothing while a cell is being typed: the page asks again when that is done.
+      graphicalPlaces: (links: {sheet: string, row: number, column: string, heading: string}[]) => valueEdit.current || inlineEdit.current ? null : graphicalPlaces(workbook, links),
       graphicalSheets: () => graphicalSheets(workbook, sheetIndex),
       graphicalHeadings: (sheet: number, row: number, from: string, to: string, expected?: object) => {
         if (valueEdit.current || inlineEdit.current) throw new Error('Finish editing the worksheet before reading headings.');

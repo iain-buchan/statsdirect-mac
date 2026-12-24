@@ -84,15 +84,17 @@ extension GraphicalChecks {
             try check(SHA256.hash(data:original).map {String(format:"%02x",$0)}.joined()==digest,"Exact "+name+" SHA-256")
             try await readDiagram(url)
             try await test("review",input:name)
-            try check(Data(try await encode().utf8)==original,name+" link confirmation retains every field and exact JSON bytes")
+            try check(Data(try await encode().utf8)==original,name+" its links are found with every field and the exact JSON bytes kept")
             if name=="windows-origin" {try await test("windows")}
             let output = (record ?? temp).appendingPathComponent(name=="windows-origin" ? "mac-return.json" : name+"-saved.json")
             let text=try await encode()
             try editor.write(text,to:output,chosen:ChosenName(output))
             try await readDiagram(output)
             try check(try await encode()==text,"Saved "+name+" diagram reopens identically with no loss of Unicode, signed coordinates or links")
-            try check(try await js(web,"return JSON.parse(statsDirectDAG.encode()).nodes.every(n=>!statsDirectDAG.reviewed(n.id))") as? Bool==true,
-                      "Reopened "+name+" never silently relinks a matching workbook")
+            try await wait("the links of the reopened "+name) {
+                try await js(web,"return JSON.parse(statsDirectDAG.encode()).nodes.filter(n=>n.link).every(n=>statsDirectDAG.place(n.id)==='same')") as? Bool==true
+            }
+            try check(try await encode()==text && !editor.changed,"Reopened "+name+" finds its columns again, which is no change to the diagram")
         }
         try await test("review",input:"windows-return")
         try await capture("roundtrip")
@@ -109,8 +111,8 @@ extension GraphicalChecks {
         try check(rejected && after=="other writer","A newly competing file is kept intact")
         try check(try Data(contentsOf:studyURL)==initial && !study.gridDirty && study.gridVersion==0,"Workbook remains byte-identical and clean")
         _ = try await js(study.web,"statsDirectGrid.setCellText({col:2,row:0,text:'Changed practice'});return true;")
-        try await wait("invalidate on edit") {try await js(web,"return !statsDirectDAG.reviewed('practice')") as? Bool==true}
         try await test("changed")
+        try await linkChecks(v,editor,study,studyURL,capture)
         try await test("sample")
         try await capture("linked")
         try await wait("edited mark on model") {editor.changed}

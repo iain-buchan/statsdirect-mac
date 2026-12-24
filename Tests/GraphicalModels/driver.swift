@@ -144,11 +144,11 @@ struct GraphicalChecks {
             const changed=JSON.parse(statsDirectDAG.encode()).title==='Detached diagram';
             document.getElementById('undo').click();
             const ok=changed && text===statsDirectDAG.encode() &&
-                JSON.parse(text).nodes.every(n=>!statsDirectDAG.reviewed(n.id));
+                JSON.parse(text).nodes.every(n=>statsDirectDAG.place(n.id)!=='same');
             document.getElementById('new').click();
             return ok;
             """,arguments:["text":model],in:nil,contentWorld:.page)
-        try check(detached as? Bool == true, "A Windows-edited file opens without a workbook and allows editing and Undo without confirming any links")
+        try check(detached as? Bool == true, "A Windows-edited file opens without a workbook and allows editing and Undo, with no column said to be found")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }

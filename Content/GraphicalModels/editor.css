@@ -99,7 +99,7 @@ dialog h2{font-size:17px}#detail p{margin-top:12px;font-size:13px}
 }
 @media(max-height:650px){section{gap:6px;padding:9px} #empty svg{display:none} #empty{gap:6px;padding-bottom:42px} #list{min-height:94px}}
 
-#list.can-review{grid-template-rows:auto auto 1fr;min-height:142px} #headings small{margin-left:auto;color:var(--brand)}
+#list.can-relink{grid-template-rows:auto auto 1fr;min-height:142px} #headings small{margin-left:auto;color:var(--brand)}
 
 @media(max-height:690px) {
  .source-top,.manual{gap:4px;padding:6px 9px}

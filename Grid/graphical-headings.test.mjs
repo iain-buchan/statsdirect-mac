@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
-import {graphicalHeadings, graphicalSheets, graphicalSelected} from './graphical-headings.mjs';
+import {graphicalHeadings, graphicalPlaces, graphicalSheets, graphicalSelected} from './graphical-headings.mjs';
 import {dataSelection, noteSelection} from './worksheet-selection-policy.mjs';
 import {MAX_ROWS, MAX_COLS, columnName} from './store.mjs';
 
@@ -235,4 +235,43 @@ test('the cell where the cursor stood when columns were added is not a column of
   const chosen = picked([area(4, 6)], [1, 2]);
   noteSelection(picked([], [1, 2]), chosen);
   assert.equal(listed(graphicalSelected(w, 0, dataSelection(chosen))), 'B:Coaching C:Practice E:Survey reply');
+});
+
+// Windows 5.4.19: where the columns of a diagram's links are now.
+const places = (w, ...links) => graphicalPlaces(w, links.map(([column, heading, sheet = 'Study', row = 1]) => ({sheet, row, column, heading})))
+  .map(p => p && p.sheet + '!' + p.column);
+const titled = (...titles) => ({cells: titles.map((t, c) => Array.isArray(t) ? cell(c, 0, ...t) : cell(c, 0, t)), columns: Math.max(5, titles.length)});
+
+test('a link keeps its column while the heading is there, and follows it to the one other column that has it', () => {
+  const w = book(titled('Prior', 'Coaching', 'Practice', 'Exam', 'Survey'));
+  assert.deepEqual(places(w, ['A', 'Prior'], ['C', 'Practice']), ['Study!A', 'Study!C']);
+  assert.deepEqual(places(w, ['B', 'Practice'], ['E', 'Exam']), ['Study!C', 'Study!D'], 'moved columns are found by their headings');
+  assert.deepEqual(places(w, ['A', 'prior'], ['A', 'Age'], ['Z', 'Practice']), [null, null, 'Study!C'], 'a heading is its exact text; a column outside the sheet is looked for');
+  assert.deepEqual(places(w, ['C', 'Practice', 'STUDY']), ['Study!C'], 'a worksheet is known by its name without regard to capitals');
+});
+test('a heading that stands twice is told only for the link in its own place, and two links never share a column', () => {
+  const w = book(titled('Score', 'Age', 'Score', 'Dose'));
+  assert.deepEqual(places(w, ['A', 'Score'], ['C', 'Score']), ['Study!A', 'Study!C']);
+  assert.deepEqual(places(w, ['B', 'Score']), [null], 'twice elsewhere');
+  assert.deepEqual(places(w, ['D', 'Dose'], ['A', 'Dose']), ['Study!D', null], 'the link in its own place keeps it');
+  assert.deepEqual(places(w, ['A', 'Age'], ['C', 'Age']), [null, null], 'neither of two links that want one column gets it');
+});
+test('when its worksheet is gone, a heading is looked for in the same row of the visible worksheets', () => {
+  const w = new WorkbookStore();
+  w.load({name:'b.xlsx', sheets:[{name:'One', rows:9, columns:2, headerRow:true, cells:[cell(1,0,'Dose')]}, {name:'Two', rows:9, columns:2, headerRow:true, cells:[cell(0,0,'Age'),cell(0,2,'Dose')]},
+    {name:'Hidden', rows:9, columns:2, headerRow:true, hidden:true, cells:[cell(0,0,'Secret'),cell(1,0,'Age')]}]});
+  assert.deepEqual(places(w, ['A', 'Dose', 'Old'], ['A', 'Age', 'Old']), ['One!B', 'Two!A']);
+  assert.deepEqual(places(w, ['A', 'Secret', 'Old'], ['A', 'Dose', 'Old', 3], ['B', 'Dose', 'Old', 2]), [null, 'Two!A', null], 'not in a hidden worksheet, and only in the same row');
+  assert.deepEqual(places(w, ['A', 'Secret', 'Hidden'], ['A', 'Age', 'Hidden']), ['Hidden!A', 'Hidden!B'], 'a worksheet that a link names is searched when it is hidden too');
+});
+test('numbers, composed letters, blanks and letters alone are compared as they are kept', () => {
+  const w = book(titled(['1.50', 'number'], 'Cafe\u0301', '', ['true', 'boolean'], ['2', 'number', 'A1']));
+  assert.deepEqual(places(w, ['A', '1.5'], ['B', 'Caf\u00e9'], ['C', ''], ['D', 'TRUE']), ['Study!A', 'Study!B', 'Study!C', 'Study!D']);
+  assert.deepEqual(places(w, ['A', '']), [null], 'a blank heading is looked for nowhere else');
+  assert.deepEqual(places(w, ['E', '', 'Study', 0], ['E', '', 'Gone', 0]), ['Study!E', null], 'letters alone need only the worksheet');
+});
+test('a heading is not found in a hidden column or under a merged cell', () => {
+  const w = book({...titled('Age', 'Dose', 'Dose', 'Sex', 'Sex'), hiddenSpans:[{columns:true, first:1, last:1}], mergedRegions:[{firstRow:0, lastRow:0, firstColumn:3, lastColumn:3}]});
+  assert.deepEqual(places(w, ['A', 'Dose'], ['A', 'Sex']), ['Study!C', 'Study!E']);
+  assert.deepEqual(places(w, ['B', 'Dose']), ['Study!B'], 'a link to a column that was hidden keeps its place');
 });

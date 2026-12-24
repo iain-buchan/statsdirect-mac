@@ -6,9 +6,9 @@ const workbook='trial.xlsx';
 const original='Practice – Mac workbook';
 const ready=()=>!selector.disabled&&!by('refresh').disabled&&selector.options.length===2;
 const shows=index=>ready()&&selector.selectedIndex===index&&by('title').value===titles[index]&&
- data().title===titles[index]&&!panel.open;
+ data().title===titles[index]&&!panel.open&&links();
 const links=()=>data().nodes.filter(n=>n.link).length===5&&data().nodes.slice(0,5).every((n,i)=>
- dag.reviewed(n.id)&&n.link.workbook===workbook&&n.link.sheet==='Study'&&n.link.row===1&&n.link.column==='ABCDE'[i]);
+ found(n.id)&&n.link.workbook===workbook&&n.link.sheet==='Study'&&n.link.row===1&&n.link.column==='ABCDE'[i]);
 function verify(index,label,description){
  const d=data(),node=d.nodes[2];
  check(shows(index)&&links()&&node.id===(index?'practice':'C')&&node.link.heading==='Practice'&&

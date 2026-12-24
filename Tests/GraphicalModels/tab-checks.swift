@@ -325,9 +325,9 @@ extension GraphicalChecks {
         let own = has("Adjusted for in this diagram: ") && has("These conclusions depend on the arrows you draw.")
         try check(effect && own, "The item states the exposure and outcome, the minimal sets, the adjustment tested and the qualifier of the Total effect tab")
         let heads = has("Variable\n") && has("Role\n") && has("Worksheet column\n") && has("Column heading\n")
-        let rows = body.contains("<table") && has("Study!A1 (link to review)\n") && has("Prior score\n")
-        let source = has("The worksheet columns are in Coaching study.xlsx.") && has("Column links to review: ")
-        try check(heads && rows && source, "The variables are listed with role, worksheet column and heading, links not yet confirmed are marked, and the workbook is named")
+        let rows = body.contains("<table") && has("Study!A1\n") && has("Prior score\n")
+        let source = has("The worksheet columns are in Coaching study.xlsx.") && !words.contains("not found")
+        try check(heads && rows && source, "The variables are listed with role, worksheet column and heading, the workbook is named, and nothing is said about columns whose workbook is not open")
         let behind = editor.visible && !editor.inFront && menuTitle(v, #selector(Viewer.saveDocument)) != "Save Diagram…"
         let front = v.active === report && behind && strip(v) == [GraphicalModelsEditor.caption, report.title]
         let after = try await js(web, "return statsDirectDAG.encode()") as? String
@@ -371,7 +371,7 @@ extension GraphicalChecks {
               {...good,title:'x'.repeat(101)}, {...good,sets:Array(13).fill([])}, {...good,own:{names:[],verdict:'x'}},
               {...good,own:'x'}, {...good,notes:Array(9).fill('x')}, {...good,variables:[]},
               {...good,variables:[{...variable,role:'Instrument'}]}, {...good,variables:[{...variable,workbook:''}]},
-              {...good,variables:[{...variable,review:'yes'}]}, {...good,exposure:5}, 'item', null,
+              {...good,variables:[{...variable,missing:'yes'}]}, {...good,exposure:5}, 'item', null,
               {...good,diagram:undefined}, {...good,diagram:5}, {...good,diagram:'{'}, {...good,diagram:good.diagram.replace('StatsDirect-DAG','Another-DAG')}];
             for(const bad of details)out.push(await send(bad));
             return out;
@@ -380,7 +380,7 @@ extension GraphicalChecks {
         let details = Array(repeating: GraphicalReport.malformed, count: 16)
         try check(refusals == pictures + details && report.reportEntries?.count == 1,
                   "A picture that is not the editor's own drawing, or details that are not as the editor writes them, is refused with the reason and adds nothing")
-        let variable: [String: Any] = ["name": "<x>", "role": "Measured", "column": "", "heading": "", "workbook": "", "review": false]
+        let variable: [String: Any] = ["name": "<x>", "role": "Measured", "column": "", "heading": "", "workbook": "", "missing": false]
         let none: [[String]] = []
         var item: [String: Any] = ["title": "<b>&\"'", "svg": sample, "exposure": "", "outcome": "", "sets": none, "own": NSNull()]
         item["diagram"] = "{\"format\": \"StatsDirect-DAG\"}"

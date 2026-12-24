@@ -62,7 +62,7 @@ function arrow(a,b,nodes) {
   return 'M'+endpoint(a,mid,1)+' Q'+mid.x+','+mid.y+' '+endpoint(b,mid,4);
 }
 
-export function diagram(model, {selected='', pending='', reviewed=()=>true, picture=false, dark=false}={}) {
+export function diagram(model, {selected='', pending='', missing=()=>false, picture=false, dark=false}={}) {
   const root=svg('g',{'font-family':'-apple-system, Helvetica, Arial, sans-serif'});
   const ink=dark ? '#ebf3f7' : '#213746', muted=dark ? '#bbccd5' : '#536b7d';
   const edge=dark ? '#99b0c0' : '#657f92', teal=dark ? '#6edace' : '#006b66', blue=dark ? '#95c2ff' : '#255ca5';
@@ -99,9 +99,9 @@ export function diagram(model, {selected='', pending='', reviewed=()=>true, pict
     const fill=exposure ? (dark?'#153b38':'#e2f6f1') : outcome ? (dark?'#1e3453':'#e6efff') :
       adjusted ? (dark?'#3f2f48':'#f3eafa') : dark ? '#253038' : '#ffffff';
     const g=svg('g',{transform:'translate('+n.x+','+n.y+')'});
-    const source = n.link ? n.link.column+' · ' : '';
-    const check = !picture && n.link && !reviewed(n);
-    const accessible = source+n.label+', '+role+(n.group?', '+n.group:'')+(check?', review link':'');
+    const check = !picture && n.link && missing(n);
+    const source = n.link ? n.link.column+(check?' not found':'')+' · ' : '';
+    const accessible = source+n.label+', '+role+(n.group?', '+n.group:'');
     if (!picture) {
       g.setAttribute('class','node');g.setAttribute('data-node',n.id);
       g.setAttribute('role','button');g.setAttribute('tabindex','0');g.setAttribute('aria-label',accessible);
@@ -118,7 +118,9 @@ export function diagram(model, {selected='', pending='', reviewed=()=>true, pict
     const name = svg('text',{'text-anchor':'middle',x:0,y:0,'font-size':15,'font-weight':600,fill:ink},label);
     if (label.length>16) {name.setAttribute('textLength',133);name.setAttribute('lengthAdjust','spacingAndGlyphs');}
     const sub = source+role+(n.time===null?'':' · t'+n.time);
-    g.append(name, svg('text',{'text-anchor':'middle',x:0,y:19,'font-size':11.5,'font-weight':500,fill:tone},short(sub,23)));
+    const under = svg('text',{'text-anchor':'middle',x:0,y:19,'font-size':11.5,'font-weight':500,fill:check?(dark?'#f0b35a':'#975409'):tone},short(sub,check?32:23));
+    if (check && sub.length>23) {under.setAttribute('textLength',142);under.setAttribute('lengthAdjust','spacingAndGlyphs');}
+    g.append(name, under);
     if (check) g.append(svg('circle',{cx:68,cy:-24,r:5,fill:'#da8310'}));
     if (n.pin) g.append(svg('path',{d:'M-68 -27 h8 l-1 6 2 3 h-10 l2-3z M-64 -18v5',fill:tone,stroke:tone}));
     root.append(g);

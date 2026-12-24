@@ -63,7 +63,10 @@ struct WriteBackTests {
             _=try await v.learningJavaScript(two,"({ok:(statsDirectGrid.\(command)(),true)})")
             try await ProviderLearningTests.wait {let now=try? await v.learningJavaScript(two,shown);return now?["name"] as? String==name && now?["text"] as? String==text}
         }
-        try await step("undo","Second","1");try await step("undo","First","1")
+        try await step("undo","Second","1")
+        let here=try await v.learningJavaScript(two,shown)
+        try check((here["message"] as? String)?.contains("Undone in worksheet Second")==true,"an Undo in the worksheet on show is named too")
+        try await step("undo","First","1")
         let told=try await v.learningJavaScript(two,shown)
         try check((told["message"] as? String)?.contains("Undone in worksheet First")==true,"the worksheet that changed is named")
         try await step("redo","First","11");try await step("redo","Second","22")

@@ -17,17 +17,16 @@ try {
  check(data().title==='Coaching – progrès','Previous graph history remains available after the interrupted example');
 } finally {native.postMessage=saved;}
 click('example');await confirm('sample');await confirm('yes');
-await until(()=>data().title==='Coaching study'&&data().nodes.every(n=>dag.reviewed(n.id)),'linked sample');
+await until(()=>data().title==='Coaching study'&&allFound(),'linked sample');
 check(data().nodes.length===5&&data().nodes[2].link.heading==='Practice'&&data().nodes[0].link.sheet==='Study','Linked sample uses its own clean workbook even with another open file of the same name');
 const current=by('book').value;
 const other=[...by('book').options].find(o=>o.value!==current);
 check(!!other,'Multiple same-name workbooks available to the modeless editor');
 change('book',other.value);
 await until(()=>!by('refresh').disabled&&by('book').value===other.value,'select other workbook');
-check(data().nodes.every(n=>!dag.reviewed(n.id))&&!by('headings').querySelector('button'),'Workbook switch invalidates all confirmations and removes stale headings');
+check(allFound()&&!by('headings').querySelector('button'),'Choosing another workbook removes the headings of the last one, and the links are still found in theirs');
 change('book',current);
 await until(()=>!by('refresh').disabled&&by('book').value===current,'switch back to example');
-check(data().nodes.every(n=>!dag.reviewed(n.id)),'Switching back to the exact document still requires confirmation');
-await read('E');click('review');await confirm('yes');
-await until(()=>data().nodes.every(n=>dag.reviewed(n.id)),'review sample again');
+check(allFound(),'and after switching back');
+await read('E');
 click('total');click('fit');await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));

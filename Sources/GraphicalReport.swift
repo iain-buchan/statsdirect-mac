@@ -131,17 +131,17 @@ enum GraphicalReport {
     }
 
     private struct Row {
-        let name: String, role: String, column: String, heading: String, workbook: String, review: Bool
+        let name: String, role: String, column: String, heading: String, workbook: String, missing: Bool
     }
 
     private static func row(_ value: Any) throws -> Row {
         guard let entry = value as? [String: Any], let role = entry["role"] as? String, roles.contains(role),
-              let review = entry["review"] as? Bool else { throw Refused(malformed) }
+              let missing = entry["missing"] as? Bool else { throw Refused(malformed) }
         let name = try words(entry["name"])
         let column = try words(entry["column"], 200), heading = try words(entry["heading"], 600)
         let workbook = try words(entry["workbook"], 600)
         guard !name.isEmpty, column.isEmpty == workbook.isEmpty else { throw Refused(malformed) }
-        return Row(name: name, role: role, column: column, heading: heading, workbook: workbook, review: review)
+        return Row(name: name, role: role, column: column, heading: heading, workbook: workbook, missing: missing)
     }
 
     /// The item's HTML, from the page's "report" message.
@@ -192,7 +192,7 @@ enum GraphicalReport {
                 var column = "Not linked"
                 if !entry.column.isEmpty {
                     let source = workbooks.count > 1 ? entry.workbook + " · " : ""
-                    column = source + entry.column + (entry.review ? " (link to review)" : "")
+                    column = source + entry.column + (entry.missing ? " (not found)" : "")
                 }
                 html += "<td>" + column + "</td><td>" + entry.heading + "</td>"
             }

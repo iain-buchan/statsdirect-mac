@@ -42,7 +42,7 @@ extension GraphicalChecks {
                   "On one line of plain ASCII, without the characters that a sanitizer acts on, and it reads and writes back as it was")
         var item: [String: Any] = ["title": "A", "svg": sample, "diagram": text, "exposure": "", "outcome": "", "sets": [[String]](), "own": NSNull()]
         item["unmeasured"] = [String](); item["notes"] = [String]()
-        item["variables"] = [["name": "x", "role": "Measured", "column": "", "heading": "", "workbook": "", "review": false] as [String: Any]]
+        item["variables"] = [["name": "x", "role": "Measured", "column": "", "heading": "", "workbook": "", "missing": false] as [String: Any]]
         let through = try await ReportImporter.convert(html: GraphicalReport.html(item), resources: v.root)["html"] as? String ?? ""
         try check(carried(in: through).flatMap(parsed)?["title"] as? String == awkward, "The report takes such a diagram whole, its name as it was")
         // Of a page's pictures only one with a diagram of the designer keeps the attribute, and only on the picture itself.
@@ -88,7 +88,7 @@ extension GraphicalChecks {
         try check(saved.contains("<svg") && !saved.contains(GraphicalReport.diagramAttribute), "Save Chart as SVG writes the picture alone")
         v.reportContextAction(menu.items[at])
         let again = try await answerPage(web, "yes")
-        try await shown("the diagram of the report", "Opened the diagram in \(report.title). Add to report adds the changed diagram as a new item. Confirm the column links before relying on them.")
+        try await shown("the diagram of the report", "Opened the diagram in \(report.title). Add to report adds the changed diagram as a new item.")
         let now = try await js(web, "return statsDirectDAG.encode()") as? String, state = try await held(web)
         try check(again.hasPrefix("Discard unsaved changes?") && now == sent && state.hasSuffix("||false") && !editor.changed && !editor.hasFile,
                   "Edit Diagram opens it as it was put there, without unsaved changes and without a file of its own")

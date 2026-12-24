@@ -33,7 +33,7 @@ done
 swiftc "${STATSDIRECT_SWIFT_FLAGS[@]}" -emit-executable -module-name StatsDirectTest \
   -emit-module-path "$TEST_WORK/StatsDirectTest.swiftmodule" -target arm64-apple-macosx14.0 \
   -module-cache-path .build/swift-cache "${SOURCES[@]}" "$TEST_WORK/Viewer.swift" \
-  Tests/GraphicalModels/driver.swift Tests/GraphicalModels/editor-checks.swift Tests/GraphicalModels/workbook-checks.swift Tests/GraphicalModels/tab-checks.swift Tests/GraphicalModels/file-checks.swift Tests/GraphicalModels/edit-checks.swift -o "$TEST_WORK/driver" \
+  Tests/GraphicalModels/driver.swift Tests/GraphicalModels/editor-checks.swift Tests/GraphicalModels/workbook-checks.swift Tests/GraphicalModels/tab-checks.swift Tests/GraphicalModels/file-checks.swift Tests/GraphicalModels/edit-checks.swift Tests/GraphicalModels/link-checks.swift -o "$TEST_WORK/driver" \
   -framework Cocoa -framework WebKit -framework PDFKit -framework Security
 cp -cR "$BASE" "$TEST_APP"
 PLIST="$TEST_APP/Contents/Info.plist"

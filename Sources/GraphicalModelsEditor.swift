@@ -75,6 +75,11 @@ extension Document {
     private(set) var drawn = false
     /// The workbook that was last in front. The editor's own tab in front is no other workbook: the page keeps reading this one.
     private weak var lastWorkbook: Document?
+    /// The names that each open workbook has had while the designer was open, by document: a workbook saved under another name
+    /// is still the one that a diagram's links name.
+    private var knownNames: [String: Set<String>] = [:]
+    /// The open workbook in which the links to a workbook's name were last found, by that name.
+    private var followed: [String: String] = [:]
     /// The diagram files of this session, by the token that the page holds for each: the page never learns where a file is.
     private var files: [String: URL] = [:]
     /// The token of the file that the diagram on screen is kept in, as the page last gave it.
@@ -328,14 +333,82 @@ extension Document {
     }
 
     private func books(_ viewer: Viewer) -> [[String: Any]] {
-        noteWorkbook(viewer)
+        noteWorkbook(viewer); noteNames(viewer)
         let current = viewer.documents.first { $0 === lastWorkbook }
         return viewer.documents.filter { $0.kind == "grid" }.map { doc in
-            ["id": doc.id, "name": (doc.workbookName as NSString).lastPathComponent,
+            ["id": doc.id, "name": Self.fileName(doc),
              "revision": doc.gridVersion, "active": doc === current,
              "hasModels":doc.hasGraphicalModels,
-             "available": doc.gridPageReady && !doc.gridUnavailable && doc.pendingWorkbook == nil && !doc.web.isLoading]
+             "available": Self.available(doc)]
         }
+    }
+    private static func fileName(_ doc: Document) -> String { (doc.workbookName as NSString).lastPathComponent }
+    private static func available(_ doc: Document) -> Bool {
+        doc.gridPageReady && !doc.gridUnavailable && doc.pendingWorkbook == nil && !doc.web.isLoading
+    }
+    /// Names are compared without regard to capitals, as the file system and Excel compare them.
+    private static func folded(_ name: String) -> String { name.precomposedStringWithCanonicalMapping.uppercased() }
+    private func noteNames(_ viewer: Viewer) {
+        let open = viewer.documents.filter { $0.kind == "grid" }
+        knownNames = knownNames.filter { entry in open.contains { $0.id == entry.key } }
+        followed = followed.filter { entry in open.contains { $0.id == entry.value } }
+        for doc in open { knownNames[doc.id, default: []].insert(Self.folded(Self.fileName(doc))) }
+    }
+
+    /// Windows 5.4.19: where the columns of the diagram's links are now. The app looks, and the user confirms nothing. The page
+    /// sends its links and is told, for each in the same order, a state and a place, never what a cell holds instead:
+    /// - `same`: a workbook of that name is open, whichever is in front, and the column is in it at the place given;
+    /// - `changed`: the workbook is open, and the column cannot be told;
+    /// - `closed`: no workbook of that name is open; `here`: neither, but the workbook in front has the column at the place given;
+    /// - `unknown`: the workbook could not be read just now.
+    private func linkPlaces(_ request: [String: Any], viewer: Viewer) async throws -> [[String: Any]] {
+        guard let links = request["links"] as? [[String: Any]], links.count <= 80, links.allSatisfy({ link in
+            ["workbook", "sheet", "column", "heading"].allSatisfy { ((link[$0] as? String)?.count ?? 2000) <= 1024 }
+                && (0...1_048_576).contains(link["row"] as? Int ?? -1)
+        }) else { throw Failure.invalid }
+        noteWorkbook(viewer); noteNames(viewer)
+        let open = viewer.documents.filter { $0.kind == "grid" }
+        let front = open.first { $0 === lastWorkbook }
+        var answers = [[String: Any]](repeating: ["state": "closed"], count: links.count)
+        // All the links to one workbook are asked of it together, so that no two of them get the same column.
+        let named = Dictionary(grouping: links.indices) { Self.folded(links[$0]["workbook"] as? String ?? "") }
+        var closed: [Int] = [], taken: Set<[String]> = []
+        for (name, members) in named.sorted(by: { $0.value[0] < $1.value[0] }) {
+            let now = open.filter { Self.folded(Self.fileName($0)) == name }
+            let candidates = now.isEmpty ? open.filter { knownNames[$0.id]?.contains(name) == true } : now
+            guard !candidates.isEmpty else { closed += members; continue }
+            // Two open workbooks of one name: the one in front first, and each link takes the first in which its column is found.
+            // Where the name has changed since, the workbook in which the links were last found comes first.
+            let first = now.isEmpty ? open.first { $0.id == followed[name] } : front
+            var left = members, allRead = true
+            for doc in candidates.filter({ $0 === first }) + candidates.filter({ $0 !== first }) where !left.isEmpty {
+                guard let places = await placesOf(left.map { links[$0] }, in: doc) else { allRead = false; continue }
+                for (index, place) in zip(left, places) {
+                    guard let place else { continue }
+                    answers[index] = ["state": "same", "workbook": Self.fileName(doc)].merging(place) { old, _ in old }
+                    if doc === front { taken.insert([place["sheet"] ?? "", place["column"] ?? ""]) }
+                }
+                if places.contains(where: { $0 != nil }) { followed[Self.folded(Self.fileName(doc))] = doc.id }
+                left = zip(left, places).filter { $0.1 == nil }.map { $0.0 }
+            }
+            for index in left { answers[index] = ["state": allRead ? "changed" : "unknown"] }
+        }
+        if let front, !closed.isEmpty, let places = await placesOf(closed.map { links[$0] }, in: front) {
+            for (at, index) in closed.enumerated() {
+                guard let place = places[at], !taken.contains([place["sheet"] ?? "", place["column"] ?? ""]) else { continue }
+                answers[index] = ["state": "here", "workbook": Self.fileName(front)].merging(place) { old, _ in old }
+            }
+        }
+        return answers
+    }
+    /// The places of these links in one open workbook, nil for a column that cannot be told; nil when the workbook cannot be read now.
+    private func placesOf(_ links: [[String: Any]], in doc: Document) async -> [[String: String]?]? {
+        guard Self.available(doc), !doc.gridValuePending else { return nil }
+        let wanted = links.map { link in link.filter { $0.key != "workbook" } }
+        let found = try? await doc.web.callAsyncJavaScript("return window.statsDirectGrid.graphicalPlaces(links)",
+                                                           arguments: ["links": wanted], in: nil, contentWorld: .page)
+        guard let places = found as? [Any], places.count == links.count else { return nil }
+        return places.map { $0 as? [String: String] }
     }
     private func gridRequest(_ request: [String:Any], action: String, viewer: Viewer) async throws -> Any {
         guard let id = request["id"] as? String,
@@ -484,6 +557,11 @@ extension Document {
         case "report":
             Task { @MainActor in
                 do { reply(try await self.addToReport(body["item"], viewer: viewer), nil) }
+                catch { reply(nil, error.localizedDescription) }
+            }
+        case "check":
+            Task { @MainActor in
+                do { reply(try await self.linkPlaces(body, viewer: viewer), nil) }
                 catch { reply(nil, error.localizedDescription) }
             }
         case "sheets","headings","bookModels","selected","open","save","svg":

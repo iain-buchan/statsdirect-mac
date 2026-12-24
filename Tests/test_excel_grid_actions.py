@@ -201,6 +201,67 @@ class GridWorkbook(unittest.TestCase):
         seed = self.sort_seed(formula=True)
         self.check_sorted(self.flow('sortFormula')['Study'], seed, [2, 3, 4, 5, 6, 7, 8], [4])
 
+    def check_clipboard_rows(self, mode):
+        foreign = mode == 'copyForeign'
+        b = openpyxl.Workbook()
+        s = b.active
+        s.title = 'Study'
+        s.append(['Score', 'ID', None, 'Value', 'Group'])
+        for row in range(2, 9):
+            s.append([] if row == 7 else
+                     [11*row, 'ID-'+str(row), None, row/4, 'skip' if row in (3, 5) else 'keep'])
+        s['B9'] = 'Last hidden ID'
+        s['B4'] = 'ID\t4'
+        s['B4'].comment = Comment('Manual row', 'Synthetic')
+        s['B4'].font = Font(bold=True)
+        for col in 'BCJ':
+            s.column_dimensions[col].hidden = True
+        for row in (4, 7, 9, 14):
+            s.row_dimensions[row].hidden = True
+        if foreign:
+            s.auto_filter.ref = 'A1:E8'
+            s.auto_filter.add_filter_column(4, ['keep'])
+            s.sheet_properties.filterMode = True
+            s.row_dimensions[3].hidden = s.row_dimensions[5].hidden = True
+        b.save(self.directory/'seed.xlsx')
+        source = list(s.values)
+        saved = self.flow(mode)['Study']
+        # An external filter cannot distinguish hidden row 4 from rows 3 and 5.
+        order = [1, 2, 6, 8] if foreign else [1, 2, 4, 6, 7, 8]
+        if mode in ('copyAll','copyColumns'):
+            order.append(9)
+        expected = [(row, 1, values) for row, values in enumerate(source, 1)]
+        expected.extend((row, 7, source[original-1]) for row, original in enumerate(order, 11))
+        values = {(r, c+i):value for r, c, record in expected for i, value in enumerate(record) if value is not None}
+        self.assertEqual({(c.row, c.column):c.value for row in saved for c in row if c.value is not None}, values)
+        self.assertEqual([i for i in range(1, 18) if saved.row_dimensions[i].hidden], [3,4,5,7,9,14])
+        self.assertEqual([c for c in 'ABCDEFGHIJK' if saved.column_dimensions[c].hidden], list('BCJ'))
+        self.assertEqual(saved.auto_filter.ref, 'A1:E8')
+        self.assertEqual(saved.auto_filter.filterColumn[0].colId, 4)
+        self.assertEqual([c.coordinate for row in saved for c in row if c.comment],
+                         ['B4'] if foreign else ['B4','H13'])
+        self.assertEqual(saved['H13'].font.bold, not foreign)
+        if foreign:
+            self.assertEqual(saved.auto_filter.filterColumn[0].filters.filter, ['keep'])
+        else:
+            self.assertEqual(saved.auto_filter.filterColumn[0].customFilters.customFilter[0].val, 'keep')
+            self.assertEqual(saved['H13'].comment.text, 'Manual row')
+
+    def test_clipboard_whole_columns(self):
+        self.check_clipboard_rows('copyColumns')
+
+    def test_clipboard_whole_rows(self):
+        self.check_clipboard_rows('copyRows')
+
+    def test_clipboard_select_all(self):
+        self.check_clipboard_rows('copyAll')
+
+    def test_clipboard_explicit_rectangle(self):
+        self.check_clipboard_rows('copyMixed')
+
+    def test_clipboard_foreign_filter(self):
+        self.check_clipboard_rows('copyForeign')
+
     def test_clipboard(self):
         b = self.flow('clipboard')
         s = b['Study']

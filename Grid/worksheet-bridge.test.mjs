@@ -109,18 +109,18 @@ test('a typed editor commits once to the physical coordinate before range pickin
   w.api().undo();
   assert.equal(w.text()[2][2],'C3');
 });
-test('copy takes manually hidden rows, omits hidden columns and asks before replacing hidden cells',()=>{
+test('Copy preserves manually hidden rows and columns and asks before replacing hidden cells',()=>{
   const w=worksheet();
   w.select(0,0,3,3);
   const text=w.api().copyText();
-  assert.equal(text,'A1\tC1\nA2\tC2\nA3\tC3');
-  w.api().pasteText(text);
+  assert.equal(text,'A1\tB1\tC1\nA2\tB2\tC2\nA3\tB3\tC3');
+  w.api().pasteText(text.replace('B2','Changed'));
   w.render();
   const dialog=w.find(({type})=>type?.name==='HiddenPasteDialog');
-  assert.equal(dialog.address,'A1:B3');
+  assert.equal(dialog.address,'A1:C3');
   assert.equal(w.text()[1][1],'B2');
   dialog.finish(true);
-  assert.equal(w.text()[1][1],'C2');
+  assert.equal(w.text()[1][1],'Changed');
   w.api().undo();
   assert.equal(w.text()[1][1],'B2');
 });
@@ -510,10 +510,10 @@ const filter=(w,header=true)=>{w.select(0,0,2,5);assert.ok(w.command('autoFilter
 const retired=w=>w.messages.filter(m=>m.action==='worksheetVisibilityChanged').length;
 const retiredFirst=w=>assert.deepEqual(w.messages.filter(m=>['worksheetVisibilityChanged','changed'].includes(m.action)).map(m=>m.action),['worksheetVisibilityChanged','changed']);
 const hiddenText=/Secret B[35]|Private Heading|Private C2/;
-test('Explicit Copy includes manual rows only. Print, R and visible sheet metadata omit both kinds of hidden rows',()=>{
+test('Copy preserves manual rows and hidden columns. Print, R and visible sheet metadata omit both kinds of hidden rows',()=>{
  const w=book({hiddenSpans:[hide[0],hide[2]]});filter(w);retiredFirst(w);
  w.select(0,0,3,5);
- assert.equal(w.api().copyText(),'Group\tScore\nY\t10\nY\t40\nY\tSecret B5');
+ assert.equal(w.api().copyText(),'Group\tScore\tPrivate Heading\nY\t10\tPrivate C2\nY\t40\t\nY\tSecret B5\t');
  assert.doesNotMatch(w.api().printHTML(),hiddenText);assert.match(w.api().printHTML(),/>4<\/th>/);
  assert.doesNotMatch(JSON.stringify(w.api().tutorInfo()),hiddenText);
  const r=w.command('copyR');assert.ok(r.ok);assert.doesNotMatch(JSON.stringify(r.data),hiddenText);
@@ -522,7 +522,8 @@ test('Filter clear, Undo, Redo each retire sharing before Changed and retain pre
  const w=book({hiddenSpans:[hide[0],hide[2]]});filter(w);
  for(const choose of [()=>w.command('autoFilter',{clear:true}),()=>w.api().undo(),()=>w.api().redo()]) {
   w.messages.length=0;choose();w.render();retiredFirst(w);
-  w.select(0,0,3,5);assert.match(w.api().copyText(),/Secret B5/);assert.doesNotMatch(w.api().copyText(),/Private/);
+  w.select(0,0,3,5);assert.match(w.api().copyText(),/Secret B5/);assert.match(w.api().copyText(),/Private C2/);
+  assert.doesNotMatch(w.api().printHTML(),/Secret B5|Private/);
  }
 });
 test('All AI sheet and selected read routes refuse gaps without returning hidden cells',()=>{
@@ -594,10 +595,12 @@ test('Unselected print ignores a distant hidden row instead of treating 500000 b
  const html=w.api().printHTML();
  assert.match(html,/Visible/);assert.doesNotMatch(html,/Private edge/);assert.equal(html.match(/<tr>/g).length,3);
 });
-test('Whole column copy ignores a distant hidden row when computing the used extent',()=>{
+test('Whole column Copy refuses an over-limit used range without silently dropping its hidden tail',()=>{
  const w=book({rows:500001,columns:2,cells:[cell(0,0,'Header'),cell(0,1,'Visible'),cell(1,500000,'Private edge')],hiddenSpans:[{first:500000,last:500000}]});
  w.api().selectColumns([[0,1]]);w.render();
- assert.equal(w.api().copyText(),'Header\nVisible');
+ assert.throws(()=>w.api().copyText(),/100,000/);
+  w.api().editCommand('copy');
+  assert.equal(w.messages.some(m=>m.action==='copy'),false);
 });
 test('Whole-sheet print ignores a distant hidden column when computing used width and row end',()=>{
  const w=book({rows:20001,columns:500,cells:[cell(0,0,'Header'),cell(0,1,'Visible'),cell(499,20000,'Private edge')],hiddenSpans:[{columns:true,first:499,last:499}]});
@@ -618,11 +621,13 @@ test('A newly applied percentage format agrees in print, local Summary and the A
  assert.equal(w.api().tutorData().columns[0].unit,'percent');
 });
 
-test('Select All ignores a distant hidden value, including when copying the selection',()=>{
+test('Select All refuses excessive clipboard size without truncating a distant hidden value',()=>{
   const w=book({columns:1,rows:500001,cells:[cell(0,0,'Header'),cell(0,1,'Visible'),cell(0,500000,'Secret')],
     hiddenSpans:[{first:500000,last:500000}]});
   w.api().editCommand('selectAll');w.render();
-  assert.equal(w.api().copyText(),'Header\nVisible');
+  assert.throws(()=>w.api().copyText(),/100,000/);
+  w.api().editCommand('copy');
+  assert.equal(w.messages.some(m=>m.action==='copy'),false);
 });
 test('No visible worksheet cannot replace a visible book with private data',()=>{
   const w=book();const before=w.text();
@@ -659,18 +664,47 @@ test('Reopened AutoFilter removal retires prior visibility and keeps earlier hid
   w.api().undo();w.render();assert.equal(w.command('inspect').filtered,true);
 });
 
-test('Select All and deliberate block Copy differ only on manually hidden rows, including the macOS status',()=>{
- const w=worksheet();
+test('Explicit block, selected columns and Select All send the same fields and hidden counts',()=>{
+ const w=book({columns:3,cells:[...colData,cell(2,4,'Also hidden')],hiddenSpans:[hide[0],hide[2]]});
+ filter(w);
+ for(const select of [()=>w.select(0,0,3,5),()=>w.api().selectColumns([[0,3]]),()=>w.api().editCommand('selectAll')]) {
+   w.messages.length=0;select();w.render();
+   w.api().editCommand('copy');
+   const a=w.messages.filter(m=>m.action==='copy').at(-1);
+   assert.equal(a.hiddenRows,1);assert.equal(a.hiddenColumns,1);
+   assert.equal(a.text,'Group\tScore\tPrivate Heading\nY\t10\tPrivate C2\nY\t40\t\nY\tSecret B5\tAlso hidden');
+   assert.equal(a.text,w.api().copyText());
+   assert.doesNotMatch(w.api().printHTML(),/Secret B5|Private|Also hidden/);
+   assert.doesNotMatch(JSON.stringify(w.api().tutorInfo()),/Secret B5|Private|Also hidden/);
+ }
+});
+test('A hidden column alone requires approval before a Cut, matching the exact clipboard width',()=>{
+ const w=worksheet();w.select(0,0,3,1);
+ w.api().editCommand('cut');w.render();
+ const d=w.find(({type})=>type?.name==='HiddenPasteDialog');
+ assert.equal(d.address,'A1:C1');assert.equal(d.cut,true);
+ assert.ok(!w.messages.some(m=>m.action==='cut'));
+ d.finish(true);w.render();
+ const request=w.messages.find(m=>m.action==='cut');
+ assert.equal(request.text,'A1\tB1\tC1');
+ w.api().completeCut(request.token,true);w.render();
+ assert.deepEqual(w.text()[1].slice(0,3),['A2','B2','C2']);
+ assert.deepEqual(w.text()[0].slice(0,3),['','','']);
+ w.api().undo();w.render();assert.equal(w.text()[0][1],'B1');
+});
+test('Select All Cut confirms the last actual data row and never clears a filtered record',()=>{
+ const w=book({columns:3,hiddenSpans:[hide[0],hide[2]]});filter(w);
  w.api().editCommand('selectAll');w.render();
- w.api().editCommand('copy');
- const a=w.messages.filter(m=>m.action==='copy').at(-1);
- assert.equal(a.includesHiddenRows,false);
- assert.doesNotMatch(a.text,/A2|B1/);
- w.select(0,0,3,3);
- w.api().editCommand('copy');
- const b=w.messages.filter(m=>m.action==='copy').at(-1);
- assert.equal(b.includesHiddenRows,true);
- assert.equal(b.text,'A1\tC1\nA2\tC2\nA3\tC3');
+ w.api().editCommand('cut');w.render();
+ const d=w.find(({type})=>type?.name==='HiddenPasteDialog');
+ assert.equal(d.address,'A1:C5');d.finish(true);w.render();
+ const request=w.messages.find(m=>m.action==='cut');
+ assert.match(request.text,/Secret B5/);
+ assert.doesNotMatch(request.text,/Secret B3/);
+ w.api().completeCut(request.token,true);w.render();
+ assert.equal(w.text()[2][1],'Secret B3');
+ w.api().undo();w.render();
+ assert.equal(w.text()[4][1],'Secret B5');assert.equal(w.text()[1][2],'Private C2');
 });
 test('Cut keeps hidden cells if the worksheet changes or the clipboard refuses the write',()=>{
  for(const stale of [false,true]) {

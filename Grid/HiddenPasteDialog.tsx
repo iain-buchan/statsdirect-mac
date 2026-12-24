@@ -10,8 +10,8 @@ export function HiddenPasteDialog({address,cut,finish}:{address:string;cut?:bool
   },[]);
   return <dialog ref={dialog} className="worksheet-dialog" aria-labelledby="hidden-paste-title" aria-describedby="hidden-paste-impact"
     onCancel={event=>{event.preventDefault();finish(false);}}>
-    <h2 id="hidden-paste-title">{cut?'Cut cells from hidden rows?':'Paste into hidden cells?'}</h2>
-    {cut ? <p id="hidden-paste-impact">Cutting {address} will copy and clear cells in rows hidden by hand. Filtered rows and hidden columns will stay unchanged.</p>
+    <h2 id="hidden-paste-title">{cut?'Cut hidden cells?':'Paste into hidden cells?'}</h2>
+    {cut ? <p id="hidden-paste-impact">Cutting {address} will copy and clear cells in hidden columns or rows hidden by hand. Filtered rows stay unchanged.</p>
       : <p id="hidden-paste-impact">The destination {address} includes hidden rows or columns. Pasting will replace cells in those positions too.</p>}
     <div className="dialog-actions">
       <button type="button" onClick={()=>finish(false)}>Cancel</button>

@@ -77,6 +77,10 @@ extension AnalysisWorkflowTests {
         try await run("hideColumns")
         try await flag("hiddenColumns",true)
         try await select(0,1,3,4)
+        _ = try await js(grid,"statsDirectGrid.editCommand('copy');true")
+        try await wait { try await yes(grid,"document.querySelector('footer [role=status]').textContent.includes('1 hidden column')") }
+        let withID = privateBoard.string(forType:.string) ?? ""
+        try check(withID.contains("777\thidden sentinel\t"), "Copy keeps the hidden ID with its score and reports the column")
         try await run("sort")
         try await flag("dialogOpen",true)
         try check(try await yes(grid,"document.querySelector('#worksheet-explanation').textContent.includes('Hidden columns')"),
@@ -94,7 +98,8 @@ extension AnalysisWorkflowTests {
         try await select(0,0,2,5)
         _ = try await js(grid,"statsDirectGrid.editCommand('copy');true")
         try await wait { privateBoard.string(forType:.string)?.contains("777\thidden sentinel") == true }
-        try check(true,"explicit Copy includes a row hidden by hand")
+        try await wait { try await yes(grid,"document.querySelector('footer [role=status]').textContent.includes('1 hidden row')") }
+        try check(true,"explicit Copy includes a row hidden by hand and reports its count")
         try await run("copyR")
         try await wait { privateBoard.string(forType:.string)?.contains("copied.data <- worksheet_data") == true }
         let code = privateBoard.string(forType:.string) ?? ""
@@ -146,6 +151,17 @@ extension AnalysisWorkflowTests {
         try check(filtered, "apply a filter across a manually hidden observation")
         try await flag("filtered",true)
         try await values("30")
+        _ = try await js(grid,"statsDirectGrid.selectColumns([[0,2]]);true")
+        try await wait { try await yes(grid,"statsDirectGrid.copyText()==='Score\\tIdentifier\\n20\\tc\\n30\\ta'") }
+        _ = try await js(grid,"statsDirectGrid.editCommand('copy');true")
+        try await wait { privateBoard.string(forType:.string) == "Score\tIdentifier\n20\tc\n30\ta" }
+        try check(true,"heading Copy keeps the manually hidden record and skips both filter exclusions")
+        _ = try await js(grid,"statsDirectGrid.editCommand('selectAll');true")
+        try await wait { try await yes(grid,"statsDirectGrid.copyText().split('\\n')[0].split('\\t').length===5") }
+        _ = try await js(grid,"statsDirectGrid.editCommand('copy');true")
+        let allFields = "Score\tIdentifier\t\t\t\n20\tc\t\t\t\n30\ta\t\t\t"
+        try await wait { privateBoard.string(forType:.string) == allFields }
+        try check(true,"Select All uses the same physical records with the full sheet width")
         let target=directory.appendingPathComponent("Hidden.xlsx")
         var saved=false
         viewer.saveExcel(grid,to:target) { saved=true }

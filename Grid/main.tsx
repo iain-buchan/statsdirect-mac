@@ -354,15 +354,18 @@ function App() {
       height: Math.max(1, view.visibleUsedRows())
     };
   };
-  const editableCells = (action: 'copy' | 'clear') => {
+  const editSelection = (action:'copy'|'clear') => {
     const s = selectionRef.current;
     requireOneWorksheetArea(s, action === 'copy' ? 'copy' : 'clear cells');
     if (!hasSelection(s)) throw new Error('Select the cells to ' + action + '.');
-    if (action==='copy' && s!==selectedAll.current) return clipboardCells(store,s);
-    return {...visibleCells(view,s,store.usedRows(),action), includesHiddenRows:false};
+    return s;
+  };
+  const copiedCells = () => {
+    const s = editSelection('copy');
+    return clipboardCells(store,s,s===selectedAll.current);
   };
   const copy = () => {
-    const {rows,cols} = editableCells('copy');
+    const {rows,cols} = copiedCells();
     return delimitedText(store, rows, cols);
   };
   const paste = (text: string, confirmedToken?:string) => {
@@ -397,8 +400,8 @@ function App() {
       case 'cut': cut(); break;
       case 'copy': {
         const token = crypto.randomUUID();
-        const {rows,cols,includesHiddenRows}=editableCells('copy');
-        native('copy', {text:worksheetClipboard.capture(store,rows,cols,token),token,includesHiddenRows});
+        const {rows,cols,hiddenRows,hiddenColumns}=copiedCells();
+        native('copy', {text:worksheetClipboard.capture(store,rows,cols,token),token,hiddenRows,hiddenColumns});
         break;
       }
       case 'clear': clear(); break;
@@ -911,7 +914,7 @@ function App() {
     setValue(current ? store.get(current[0], current[1]) : '');
   }, [current?.[0], current?.[1], revision, store, finishValueEdit]);
   const clearEdits = () => {
-    const {rows,cols}=editableCells('clear');
+    const {rows,cols}=visibleCells(view,editSelection('clear'),store.usedRows(),'clear');
     return rows.flatMap(r=>cols.map(c=>[c,r,'']));
   };
   const clear=()=>{if(store.apply(clearEdits()))changed();};
@@ -920,9 +923,12 @@ function App() {
     const selection=selectionRef.current;
     if(!selection.current&&!selection.columns.length&&!selection.rows.length)return;
     requireOneWorksheetArea(selection, 'cut');
-    const {rows,cols,includesHiddenRows}=editableCells('copy');
-    if (includesHiddenRows && !confirmedToken) {
-      const address=selectionAddress(selection,{columns:store.columns.length,rows:store.rows}).label;
+    const {rows,cols,includesHiddenRows,includesHiddenColumns}=clipboardCells(store,selection,selection===selectedAll.current);
+    if ((includesHiddenRows || includesHiddenColumns) && !confirmedToken) {
+      // Select All can extend further on the clipboard than in analysis. Describe the physical cells to be cut.
+      const first=columnName(cols[0])+(rows[0]+1);
+      const last=columnName(cols[cols.length-1])+(rows[rows.length-1]+1);
+      const address=first===last ? first : first+':'+last;
       setPendingPaste({cut:true,address,token:captureContext(selection),text:''});
       return;
     }
@@ -1230,7 +1236,7 @@ function App() {
   <footer><span role="status">{message}</span><span>{store.rows.toLocaleString()} rows × {store.columns.length} columns · {store.count().toLocaleString()} filled cells</span></footer>
   {workbook.formulaCount > 0 && <p className="formula-note">{workbook.formulaCount} formula cells show results from the last Excel save and are read-only. Formulas are retained on export and recalculate in Excel. {workbook.edited ? "After editing, reopen the recalculated file before analysing formula cells." : ""}</p>}
   {workbook.importNotice && <p className="formula-note">{workbook.importNotice}</p>}
-  {view.hidden && <p className="formula-note">Analyses omit hidden cells. {store.filterRowsBlocked?'Rows hidden by an Excel filter stay out of Copy and Sort.':'Copy includes manually hidden rows in selected blocks and skips filtered rows.'}</p>}
+  {view.hidden && <p className="formula-note">Analyses omit hidden cells. Copy includes hidden columns and rows hidden by hand. {store.filterRowsBlocked?'Rows hidden by an Excel filter stay out of Copy and Sort.':'Copy skips filtered rows.'}</p>}
 
  </main>;
 }

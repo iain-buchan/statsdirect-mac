@@ -100,9 +100,7 @@ extension Viewer: WKScriptMessageHandler {
                 if copied, let token = body["token"] as? String {
                     web.evaluateJavaScript("window.statsDirectGrid.clipboardWritten(\(jsString(token)),\(worksheetPasteboard.changeCount))")
                 }
-                let status = body["includesHiddenRows"] as? Bool == true
-                    ? "Selection copied, including rows hidden by hand." : "Selection copied to clipboard"
-                gridStatus(doc, copied ? status : "The selection could not be copied.")
+                gridStatus(doc, copied ? worksheetCopyStatus(body) : "The selection could not be copied.")
             }
         case "paste":
             guard active === doc, !doc.gridUnavailable, window.attachedSheet == nil, NSApp.modalWindow == nil,
@@ -154,6 +152,16 @@ extension Viewer: WKScriptMessageHandler {
         let data = try! JSONSerialization.data(withJSONObject: [text], options: [.fragmentsAllowed])
         let array = String(decoding: data, as: UTF8.self)
         return String(array.dropFirst().dropLast())
+    }
+    private func worksheetCopyStatus(_ body: [String:Any]) -> String {
+        let rows = body["hiddenRows"] as? Int ?? 0
+        let columns = body["hiddenColumns"] as? Int ?? 0
+        var parts: [String] = []
+        if rows > 0 { parts.append(rows == 1 ? "1 hidden row" : "\(rows) hidden rows") }
+        if columns > 0 { parts.append(columns == 1 ? "1 hidden column" : "\(columns) hidden columns") }
+        guard !parts.isEmpty else { return "Selection copied to clipboard" }
+        let included = parts.joined(separator: " and ")
+        return "Selection copied. Included data from \(included)."
     }
     func gridStatus(_ doc: Document, _ text: String) {
         doc.web.evaluateJavaScript("window.statsDirectGrid?.setStatus(\(jsString(text)))")

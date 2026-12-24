@@ -9,7 +9,9 @@ import {decodeSnapshot,encodeSnapshot} from '../Grid/snapshot.mjs';
 import {planWriteBack} from '../Grid/write-back.mjs';
 import {worksheetAction,prepareShift} from '../Grid/worksheet-actions.mjs';
 import {appearanceAction,readPageSetup,applyPageSetup} from '../Grid/worksheet-appearance.mjs';
-import {WorksheetClipboard} from '../Grid/worksheet-clipboard.mjs';
+import {worksheetView,hiddenPasteAddress} from '../Grid/worksheet-view.mjs';
+import {parseDelimited,columnName} from '../Grid/store.mjs';
+import {WorksheetClipboard,clipboardCells} from '../Grid/worksheet-clipboard.mjs';
 const [folder,driver,mode,library]=process.argv.slice(2);
 const child=spawn(driver,[library],{stdio:['pipe','pipe','inherit']});
 const output=readline.createInterface({input:child.stdout})[Symbol.asyncIterator]();
@@ -312,6 +314,75 @@ try {
       assert(!data().formats.get('1,1')?.bold);
       assert(!data().comments.has('1,1'));
       assert.equal(data().get(1,1),'1');
+      break;
+    }
+    case 'copyColumns':
+    case 'copyRows':
+    case 'copyAll':
+    case 'copyMixed':
+    case 'copyForeign': {
+      const foreign=mode==='copyForeign';
+      if (foreign) assert(data().filterRowsBlocked);
+      else {
+        view('autoFilter',rect(0,0,5,8),{column:4,header:true,mode:'equals',query:'keep'});
+        await save('filtered');
+        assert.equal(data().autoFilter.column,4);
+      }
+      // The visible rows end at 8. B9 is a manually hidden ID outside the
+      // filter. Implicit copies must include it when provenance is known.
+      const store=data(), width=store.columns.length, spans=structuredClone(store.hiddenSpans);
+      const visible=worksheetView(store).visibleUsedRows();
+      assert.equal(visible,8);
+      const rows=foreign?[0,1,5,7]:[0,1,3,5,6,7];
+      const axis=length=>({length,items:[[0,length]]});
+      const n=mode==='copyRows'||mode==='copyAll'?width:5;
+      const selection={
+        copyColumns:{columns:axis(5),rows:[]},
+        copyRows:{columns:[],rows:axis(8)},
+        copyAll:rect(0,0,width,visible),
+        copyMixed:rect(0,0,5,8),
+        copyForeign:{columns:axis(5),rows:[]}
+      }[mode];
+      if (mode==='copyAll' || mode==='copyColumns') rows.push(8);
+      const cells=clipboardCells(store,selection,mode==='copyAll'), cols=Array.from({length:n},(_,i)=>i);
+      assert.deepEqual(cells.rows,rows);
+      assert.deepEqual(cells.cols,cols);
+      assert.equal(cells.hiddenRows,foreign?0:rows.includes(8)?2:1);
+      assert.equal(cells.hiddenColumns,1); // populated B, blank C, blank J
+      assert.equal(cells.includesHiddenRows,!foreign);
+      assert(cells.includesHiddenColumns);
+      const clip=new WorksheetClipboard();
+      const text=clip.capture(store,cells.rows,cells.cols,1);
+      assert.deepEqual(parseDelimited(text),rows.map(r=>cols.map(c=>store.get(c,r))));
+      assert.doesNotMatch(text,/skip/);
+      clip.written(1,42);
+      assert.equal(store.undoStack.length,0);
+      // Paste A:E (hidden B:C) starting at G11 (hidden J). A blank gap
+      // overwrites a marker. Row 14 stays hidden but receives its record.
+      const markers=[[8,11,'old gap','text'],[9,13,'old value','text']];
+      if (!foreign) markers.push([7,14,'old record','text']); // overwritten by blank row 7
+      assert(store.apply(markers,Math.max(store.rows,17),Math.max(width,6+n)));
+      book.changed();
+      const target=worksheetView(store), range=rect(6,10).current.range;
+      assert.equal(hiddenPasteAddress(target,6,10,text,range),'G11:'+columnName(6+n-1)+(10+rows.length));
+      const read=()=>rows.map((_,i)=>cols.map(c=>data().get(c+6,i+10)));
+      const before=read(), expected=parseDelimited(text);
+      const prior=JSON.stringify([book.export(),book.worksheetEdits()]);
+      assert(clip.paste(store,target.pasteAt(6,10,range),{mode:'all',text,changeCount:42}).changed);
+      book.changed();
+      assert.deepEqual(read(),expected);
+      assert.equal(book.undo(),0);
+      assert.deepEqual(read(),before);
+      assert.equal(JSON.stringify([book.export(),book.worksheetEdits()]),prior);
+      assert(!data().comments.has('7,12'));
+      assert.equal(book.redo(),0);
+      assert.deepEqual(read(),expected);
+      assert.deepEqual(data().hiddenSpans,spans);
+      await save('saved');
+      assert.deepEqual(read(),expected);
+      assert.deepEqual(data().hiddenSpans,spans);
+      if (foreign) assert(data().filterRowsBlocked);
+      else assert.equal(data().autoFilter.query,'keep');
       break;
     }
     case 'clipboard': {

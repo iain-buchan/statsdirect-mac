@@ -120,40 +120,48 @@ test('Paste Special Formats can extend a worksheet with a single undoable step',
 });
 
 const block=(width,height)=>({rows:[],columns:[],current:{range:{x:0,y:0,width,height}}});
-test('Copy and Cut use the same manual rows for TSV and typed cells, excluding filter-only rows and hidden columns',()=>{
+const visibleOnly={hiddenRows:0,hiddenColumns:0,includesHiddenRows:false,includesHiddenColumns:false};
+test('Copy and Cut include hidden columns and manual rows, omitting only filter rows from TSV and typed cells',()=>{
   const {store,clipboard,w}=example([{first:1,last:4},{first:6,last:7},{first:1,last:1,columns:true}]);
   store.autoFilter={previousSpans:[{first:2,last:3},{first:7,last:7},{first:1,last:1,columns:true}]};
   store.setLoaded(Array.from({length:9},(_,row)=>[
     {col:0,row,text:'0'+row,kind:'text'},{col:2,row,text:String(row+20),kind:'number'}
   ]).flat());
-  store.comments.set('0,2',{text:'manual',visible:false});
-  store.formats.set('0,2',{italic:true});
+  store.setLoaded([{col:1,row:2,kind:'text',text:'hidden subject'}]);
+  store.comments.set('1,2',{text:'manual',visible:false});
+  store.formats.set('1,2',{italic:true});
   const selection=block(3,9), cells=clipboardCells(store,selection);
-  assert.deepEqual(cells,{rows:[0,2,3,5,7,8],cols:[0,2],includesHiddenRows:true});
-  const {rows,cols}=cells, get=store.get.bind(store);
-  store.get=(x,y)=>{ assert.ok(cols.includes(x)&&rows.includes(y),'must not read any excluded data'); return get(x,y); };
+  assert.deepEqual(cells,{rows:[0,2,3,5,7,8],cols:[0,1,2],hiddenRows:3,hiddenColumns:1,includesHiddenRows:true,includesHiddenColumns:true});
+  const {rows,cols}=cells,get=store.get.bind(store);
+  store.get=(x,y)=>{assert.ok(cols.includes(x)&&rows.includes(y),'must not read any excluded data');return get(x,y);};
   const text=clipboard.capture(store,rows,cols,'mixed');
-  assert.equal(text,'00\t20\n02\t22\n03\t23\n05\t25\n07\t27\n08\t28');
+  assert.equal(text,'00\t12\t20\n02\thidden subject\t22\n03\t\t23\n05\t\t25\n07\t\t27\n08\t\t28');
   assert.equal(delimitedText(store,rows,cols),text);
   store.get=get;
   clipboard.written('mixed',8);
-  assert.ok(clipboard.paste(store,worksheetView(store).pasteAt(3,10),{mode:'all',text,changeCount:8}).changed);
+  const area={x:3,y:10,width:3,height:6};
+  assert.ok(clipboard.paste(store,worksheetView(store).pasteAt(3,10,area),{mode:'all',text,changeCount:8}).changed);
   assert.equal(get(3,11),'02');
+  assert.equal(get(4,11),'hidden subject');
+  assert.equal(get(5,11),'22');
   assert.equal(store.kind(3,11),'text');
-  assert.equal(store.kind(4,11),'number');
-  assert.equal(store.comments.get('3,11').text,'manual');
-  assert.equal(store.formats.get('3,11').italic,true);
+  assert.equal(store.kind(5,11),'number');
+  assert.equal(store.comments.get('4,11').text,'manual');
+  assert.equal(store.formats.get('4,11').italic,true);
   assert.equal(get(3,15),'08');
   assert.equal(get(3,16),'');
   assert.equal(w.undo(),0);
-  assert.equal(store.comments.has('3,11'),false);
+  assert.equal(store.comments.has('4,11'),false);
+  assert.ok(pasteBlock(store,3,10,text,area));
+  assert.deepEqual([3,4,5,6].map(c=>get(c,11)),['02','hidden subject','22','']);
+  assert.equal(w.undo(),0);
   assert.deepEqual(visibleCells(worksheetView(store),selection,9,'clear'),{rows:[0,5,8],cols:[0,2]});
 });
-test('Only explicit blocks include manual rows. Foreign or incomplete filters keep all hidden rows excluded',()=>{
+test('Foreign and unverifiable filters keep every hidden row out of Copy',()=>{
   const {store}=example([{first:1,last:1}]);
-  const selection=block(1,3), hidden={rows:[0,2],cols:[0],includesHiddenRows:false};
-  assert.deepEqual(clipboardCells(store,selection),{rows:[0,1,2],cols:[0],includesHiddenRows:true});
-  assert.deepEqual(clipboardCells(store,{rows:[],columns:{length:1,items:[[0,1]]}}).rows,[0]);
+  const selection=block(1,3), hidden={rows:[0,2],cols:[0],...visibleOnly};
+  assert.deepEqual(clipboardCells(store,selection),{...visibleOnly,rows:[0,1,2],cols:[0],includesHiddenRows:true});
+  assert.deepEqual(clipboardCells(store,{rows:[],columns:{length:1,items:[[0,1]]}}),{...visibleOnly,cols:[0],rows:[0,1],includesHiddenRows:true});
   store.filterRowsBlocked=true;
   assert.deepEqual(clipboardCells(store,selection),hidden);
   store.autoFilter={previousSpans:[{first:1,last:1}]};
@@ -164,13 +172,27 @@ test('Only explicit blocks include manual rows. Foreign or incomplete filters ke
   store.autoFilter={previousSpans:[]};
   assert.deepEqual(clipboardCells(store,selection),hidden);
 });
+test('Cut projection clears the exact captured cells and retains filtered values and unrelated cells on Undo/Redo',()=>{
+  const {store,w,clipboard}=example([{first:2,last:3},{first:1,last:1,columns:true}]);
+  store.autoFilter={previousSpans:[{first:2,last:2},{first:1,last:1,columns:true}]};
+  store.setLoaded([1,2,3,4].flatMap(row=>[0,1,2,3].map(col=>({row,col,text:col+'-'+row,kind:'text'}))));
+  const s=block(3,4);s.current.range.y=1;
+  const {rows,cols,includesHiddenRows,includesHiddenColumns}=clipboardCells(store,s);
+  assert.ok(includesHiddenRows && includesHiddenColumns);
+  assert.equal(clipboard.capture(store,rows,cols,'cut'),'0-1\t1-1\t2-1\n0-2\t1-2\t2-2\n0-4\t1-4\t2-4');
+  assert.ok(store.apply(rows.flatMap(r=>cols.map(c=>[c,r,'']))));
+  const check=()=>{for(const r of [1,2,3,4]) for(const c of [0,1,2,3]) assert.equal(store.get(c,r),r===3||c===3?c+'-'+r:'');};
+  check();assert.equal(w.undo(),0);
+  assert.equal(store.get(1,2),'1-2');
+  assert.equal(w.redo(),0);check();
+});
 test('A manual gap counts toward Copy’s cell bound, a million filtered rows stay compact',()=>{
   const {store}=example([{first:1,last:MAX_ROWS-2}]);
   store.rows=MAX_ROWS;
   const selection=block(1,MAX_ROWS);
   assert.throws(()=>clipboardCells(store,selection),/100,000/);
   store.autoFilter={previousSpans:[]};
-  assert.deepEqual(clipboardCells(store,selection),{rows:[0,MAX_ROWS-1],cols:[0],includesHiddenRows:false});
+  assert.deepEqual(clipboardCells(store,selection),{rows:[0,MAX_ROWS-1],cols:[0],...visibleOnly});
 });
 test('An exact block repeats over physical destinations, including filtered and manually hidden rows, with a single Undo',()=>{
   const {store,w}=example([{first:4,last:5}]);

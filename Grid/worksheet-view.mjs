@@ -108,7 +108,7 @@ export function worksheetView(store) {
 
 // First calculate the visible area, only then expand its indices for a bounded
 // copy, cut or clear. Hidden cells between disjoint row or column runs stay out.
-export function visibleCells(view, selection, usedRows, action) {
+export function visibleCells(view, selection, usedRows, action, limitMessage) {
   const range = selection.current?.range;
   function runs(compact, axis, start, length) {
     const intervals = compact.length ? compactRuns(compact) : [[start, start + length]];
@@ -119,23 +119,76 @@ export function visibleCells(view, selection, usedRows, action) {
   const ys = runs(selection.rows, view.rows, range?.y ?? 0, range?.height ?? Math.max(1, usedRows));
   if (!xs.length || !ys.length) throw new Error('Select visible cells to ' + action + '.');
   const length = runs => runs.reduce((sum, [a, b]) => sum + b - a, 0);
-  if (length(xs) * length(ys) > 100000) throw new Error((action[0].toUpperCase() + action.slice(1)) + ' at most 100,000 cells at a time.');
+  if (length(xs) * length(ys) > 100000) throw new Error(limitMessage ?? (action[0].toUpperCase() + action.slice(1)) + ' at most 100,000 cells at a time.');
   const list = (runs, axis) => runs.flatMap(([a, b]) => Array.from({length:b-a}, (_, i) => axis.at(a+i)));
   return {cols: list(xs, view.columns), rows: list(ys, view.rows)};
 }
 
-// Clipboard policy applies only to explicit blocks. The ordinary visibility
-// index still drives printing, clearing, implicit selections and data reads.
-export function clipboardCells(store, selection) {
-  const view=worksheetView(store), range=selection.current?.range;
-  const explicit=range && !selection.rows.length && !selection.columns.length;
-  if (!explicit || !view.rows.hasHidden || store.filterRowsBlocked)
-    return {...visibleCells(view,selection,store.usedRows(),'copy'),includesHiddenRows:false};
-  const visible=view.rows.displayRange(range.y,range.y+range.height);
-  if (!visible) throw new Error('Select visible cells to copy.');
+// Whole columns must line up even when copied independently. Use the
+// worksheet's physical extent, except for a tail held only in filtered rows.
+// A formula can have an empty cached result and still belong to the copy.
+function clipboardEnd(store, filtered) {
+  let end=store.usedRows();
+  if (end && filtered.rows.hidden(end-1)) {
+    end=0;
+    for (const c of store.usedColumns()) end=Math.max(end,columnEnd(store,c,filtered));
+  }
+  for (const col of store.cols) for (const r of col.formula.keys())
+    if (r>=end && !filtered.rows.hidden(r)) end=r+1;
+  return end;
+}
+
+// Match delimitedText's UTF-8 payload without building quoted copies of
+// potentially large fields, or joining them into a single string.
+function fieldBytes(text) {
+  let bytes=utf8Length(text);
+  if (/[\t\n\r"]/.test(text)) {
+    bytes+=2;
+    for (let i=text.indexOf('"');i!==-1;i=text.indexOf('"',i+1)) bytes++;
+  }
+  return bytes;
+}
+
+// Only Copy and Cut include manually hidden positions. Printing, clearing
+// and all data reads still use the ordinary visibility index.
+export function clipboardCells(store, selection, all=false) {
+  const hidden=hiddenAxes(store);
   const filtered=hiddenAxes({hiddenSpans:filteredRowSpans(store)});
-  const cells=visibleCells({columns:view.columns,rows:axis(store.rows,filtered.rows)},selection,0,'copy');
-  return {...cells,includesHiddenRows:cells.rows.length>visible[1]-visible[0]};
+  // Select All is drawn to the last visible value. Recompute its bounds
+  // here only, without changing the selection or expanding explicit blocks.
+  const source=all ? {rows:[],columns:[]} : selection;
+  const range=source.current?.range;
+  if (range && (!hidden.rows.count(range.y,range.y+range.height-1) ||
+                !hidden.columns.count(range.x,range.x+range.width-1)))
+    throw new Error('Select visible cells to copy.');
+  const end=range || source.rows.length ? 0 : clipboardEnd(store,filtered);
+  const projection={columns:axis(store.columns.length,filtered.columns),rows:axis(store.rows,filtered.rows)};
+  const {rows,cols}=visibleCells(projection,source,end,'copy',
+    'Copy at most 100,000 cells at a time, including rows and columns hidden by hand. Select a smaller range.');
+
+  const hiddenCols=new Set(cols.filter(c=>hidden.columns.hidden(c)));
+  const populatedCols=new Set();
+  let includesHiddenRows=false, hiddenRows=0;
+  // One tab or newline between every two fields. A final empty one-column
+  // row needs an extra newline so the recipient can distinguish it.
+  let bytes=rows.length*cols.length-1;
+  for (const r of rows) {
+    const manual=hidden.rows.hidden(r);
+    if (manual) includesHiddenRows=true;
+    let populated=false;
+    for (const c of cols) {
+      const value=store.get(c,r);
+      bytes+=fieldBytes(value);
+      if (!value && cols.length===1 && r===rows.at(-1)) bytes++;
+      if (bytes>CSV_FILE_LIMIT) throw new Error('The copied text would exceed 50 MiB. Select a smaller range.');
+      if ((manual || hiddenCols.has(c)) && (value || store.formula(c,r))) {
+        populated=true;
+        if (hiddenCols.has(c)) populatedCols.add(c);
+      }
+    }
+    if (manual && populated) hiddenRows++;
+  }
+  return {rows,cols,hiddenRows,hiddenColumns:populatedCols.size,includesHiddenRows,includesHiddenColumns:hiddenCols.size>0};
 }
 
 // Count the fields first. Repeat only a rectangle that tiles the exact

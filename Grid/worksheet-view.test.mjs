@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {worksheetView, visibleCells, hiddenPasteAddress, filteredRowSpans} from './worksheet-view.mjs';
+import {worksheetView, visibleCells, hiddenPasteAddress, filteredRowSpans, clipboardCells} from './worksheet-view.mjs';
 import {worksheetPrintHTML} from './printing.mjs';
 import {GridStore, MAX_ROWS, MAX_COLS} from './store.mjs';
 
@@ -132,4 +132,75 @@ test('a hidden destination reached only by the repeated portion is included in c
   assert.equal(hiddenPasteAddress(v,0,0,'a\nb',rect(0,0,1,5)),undefined);
   assert.equal(hiddenPasteAddress(v,0,0,'a\tb\nc',rect(0,0,6,4)),undefined);
   assert.equal(hiddenPasteAddress(v,0,0,'a\nb',rect(0,0,1,2)),undefined);
+});
+
+const selected=(width,height)=>({...normal,current:{range:rect(0,0,width,height)}});
+const columnBlock=(first,end)=>({...normal,columns:new Runs([first,end])});
+const copySource=(hiddenSpans,cells)=>{
+  const store=new GridStore();
+  store.columns.length=4;
+  store.hiddenSpans=hiddenSpans;
+  store.setLoaded(cells.map(([col,row,text,formula])=>({col,row,text,kind:'text',formula})));
+  return store;
+};
+test('Rectangle, column headings, row headings and Select All agree on manual values including the last row',()=>{
+  const store=copySource([{first:1,last:3},{first:1,last:2,columns:true}],[
+    [0,0,'Header'],[0,1,'hand'],[2,1,'twice'],[2,3,'end']
+  ]);
+  const expected={cols:[0,1,2,3],rows:[0,1,2,3],hiddenRows:2,hiddenColumns:1,includesHiddenRows:true,includesHiddenColumns:true};
+  assert.deepEqual(clipboardCells(store,selected(4,4)),expected);
+  assert.deepEqual(clipboardCells(store,columnBlock(0,4)),expected);
+  assert.deepEqual(clipboardCells(store,{...normal,rows:new Runs([0,4])}),expected);
+  assert.equal(worksheetView(store).visibleUsedRows(),1);
+  assert.deepEqual(clipboardCells(store,selected(4,1),true),expected);
+  assert.deepEqual(clipboardCells(store,columnBlock(0,1)),{...expected,cols:[0],hiddenRows:1,hiddenColumns:0,includesHiddenColumns:false});
+  assert.deepEqual(clipboardCells(store,selected(1,1)),{cols:[0],rows:[0],hiddenRows:0,hiddenColumns:0,includesHiddenRows:false,includesHiddenColumns:false});
+  assert.deepEqual(clipboardCells(store,selected(4,6)).rows,[0,1,2,3,4,5]);
+});
+test('Hidden counts include formulas with no result or saved blank and ignore formatting, notes and filtered values',()=>{
+  const store=copySource([{first:1,last:4},{first:1,last:2,columns:true}],[
+    [0,0,'visible'],[1,1,'filtered'],[2,3,'','A1+1'],[2,4,'','IF(FALSE,1,"")']
+  ]);
+  store.cols[2].extra.set(4,{savedEmpty:true});
+  store.autoFilter={previousSpans:[{first:2,last:4},{first:1,last:2,columns:true}]};
+  store.comments.set('1,2',{text:'note'});store.formats.set('1,2',{bold:true});
+  assert.deepEqual(clipboardCells(store,selected(4,1),true),{
+    rows:[0,2,3,4],cols:[0,1,2,3],hiddenRows:2,hiddenColumns:1,includesHiddenRows:true,includesHiddenColumns:true
+  });
+  assert.deepEqual(clipboardCells(store,selected(2,3)),{
+    rows:[0,2],cols:[0,1],hiddenRows:0,hiddenColumns:0,includesHiddenRows:true,includesHiddenColumns:true
+  });
+});
+test('Whole column and Select All refuse a distant manual value without reading a dense block, omitting filtered tails only',()=>{
+  const store=copySource([{first:500000,last:500000}],[[0,0,'header'],[0,1,'visible'],[1,500000,'far']]);
+  const get=store.get.bind(store);
+  let reads=0;
+  store.get=(c,r)=>{reads++;assert.ok(r<2,'must omit the filtered tail');return get(c,r);};
+  const implicit=()=>clipboardCells(store,columnBlock(0,1));
+  const all=()=>clipboardCells(store,selected(4,2),true);
+  for(const run of [implicit,all]) assert.throws(run,/100,000.*hidden/i);
+  assert.equal(reads,0);
+  store.autoFilter={previousSpans:[]};
+  for(const run of [implicit,all]) assert.deepEqual(run().rows,[0,1]);
+  store.autoFilter=null;store.filterRowsBlocked=true;
+  for(const run of [implicit,all]) assert.deepEqual(run().rows,[0,1]);
+});
+test('A block with no visible cell cannot be copied from a stale selection',()=>{
+  const store=copySource([{first:1,last:1},{columns:true,first:1,last:1}],[[1,1,'private']]);
+  for(const range of [rect(0,1,3,1),rect(1,0,1,3)]) assert.throws(()=>clipboardCells(store,{...normal,current:{range}}),/visible/);
+});
+
+test('Copy refuses over 50 MiB before materialising a large manually hidden block',()=>{
+  const store=copySource([{first:1,last:3000}],[[0,0,'header'],[0,3000,'tail']]);
+  const text='x'.repeat(32767);
+  let reads=0;
+  store.get=()=>{reads++;return text;};
+  assert.throws(()=>clipboardCells(store,columnBlock(0,1)),/50 MiB/);
+  assert.equal(reads,1600);  // All 3,000 line separators are counted up front.
+  // 1,599 full rows plus newlines and one quoted field reach exactly 50 MiB.
+  let last='x'.repeat(32765)+'\t';
+  store.get=(_,r)=>r===1599?last:text;
+  assert.equal(clipboardCells(store,selected(1,1600)).rows.length,1600);
+  for(last of ['x'+last,'x'.repeat(32765)+'"','x'.repeat(32765)+'😀'])
+    assert.throws(()=>clipboardCells(store,selected(1,1600)),/50 MiB/);
 });

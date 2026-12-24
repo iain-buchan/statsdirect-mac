@@ -6718,7 +6718,10 @@ extension WorksheetAIHarness {
                   "Help opened in AI Assist's place: the question is kept, and shown again with AI Assist")
 
         // A workbook left without data ends the question (Windows RefreshWorksheetContents).
-        _ = try await cards.web.evaluateJavaScript("statsDirectGrid.editCommand('selectAll',''); statsDirectGrid.editCommand('clear',''); true")
+        let selected = cards.aiWorksheet?.label
+        _ = try await cards.web.evaluateJavaScript("statsDirectGrid.editCommand('selectAll',''); true")
+        try await wait("Select All did not reach AI Assist") { cards.aiWorksheet?.label != selected }
+        _ = try await cards.web.evaluateJavaScript("statsDirectGrid.editCommand('clear',''); true")
         try await wait("The emptied workbook kept its question") { cards.aiWorksheet?.hasData == false && pane.clarification == nil }
         _ = try await cards.web.evaluateJavaScript("statsDirectGrid.undo(); true")
         try await wait("Undo did not bring the card workbook's data back") { cards.aiWorksheet?.hasData == true }

@@ -369,7 +369,7 @@ extension PropensityChecks {
         try await front(v, book)
         let before = book.gridVersion
         // Row 2 of the worksheet is the first person: Age (training) is 37.
-        try await edit(book, column: 89, row: 1, "38")
+        try await edit(book, column: 88, row: 1, "38")
         try await wait("the edit") { book.gridVersion > before && !book.gridValuePending }
         try await front(v, guide.document)
         try await until(guide, "q('#reload') && document.body.innerText.includes('The worksheet has changed. Reload the data and review your design again.')", "an edit to the worksheet is noticed")
@@ -380,8 +380,9 @@ extension PropensityChecks {
         let changed = try await script(v, matched), text = changed["text"] as? String ?? ""
         try check(changed["dataUnavailable"] as? Bool == true && text.contains("A worksheet column has changed since this analysis.") && !text.contains("d <- data.frame("),
                   "Continue in R refuses a column that has changed since the analysis")
-        try await edit(book, column: 89, row: 1, "37")
-        try check(try await script(v, matched)["dataUnavailable"] as? Bool != true, "with the value as it was, Continue in R writes the script again")
+        try await edit(book, column: 88, row: 1, "37")
+        let restored = try await script(v, matched), refusal = restored["dataUnavailable"] as? Bool == true ? restored["text"] as? String ?? "" : ""
+        try check(refusal.isEmpty, "with the value as it was, Continue in R writes the script again\(refusal.isEmpty ? "" : ": " + refusal.prefix(300))")
         try await press(guide, "#reload")
         try await until(guide, "role('exposure')==='CJ' && !q('#run') && !q('#reload')", "Reload worksheet restarts the review with the same variables")
         try check(guide.canPrint && offered(v, #selector(Viewer.printPage)).enabled, "printing returns after a successful reload")

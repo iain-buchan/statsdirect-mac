@@ -66,6 +66,13 @@ import PDFKit
         try await wait("the window's new place in the preferences") { saved().hasPrefix("\(Int(v.window.frame.minX)) \(Int(v.window.frame.minY)) 910 570 ") }
         try check(true,"a moved or resized window is remembered")
     }
+    /// A value that JSON has no form for is refused where a page's values are written: the system's encoder ends the app on one.
+    @MainActor static func unwritableValues(_ v: Viewer) async throws {
+        guard let doc=v.active else { throw NSError(domain:"MacParity",code:3,userInfo:[NSLocalizedDescriptionKey:"no document"]) }
+        v.operationScript(doc,"noSuchMethod",["value":Double.nan,"other":[Double.infinity]])
+        try check((try? LearningRecordFile.data(["value":Double.nan]))==nil && !LearningRecordFile.fits(["value":-Double.infinity]) && LearningRecordFile.fits(["value":1.5]),
+                  "a value that JSON cannot hold is refused and the app goes on")
+    }
     /// Graphics Options: the page in the app, what it saves, and that Cancel saves nothing. The charts of this suite are then drawn with them.
     @MainActor static func graphicsOptions(_ v: Viewer) async throws {
         func set(_ doc:Document,_ name:String,_ value:String) async throws {
@@ -79,13 +86,20 @@ import PDFKit
             try await wait("the graphics options") { try await yes(page,"!!document.querySelector('.settings-form [name=markers],.settings-form [name=shape9]')") }
             return page
         }
+        // A window too low for the whole form: its fields scroll, and Save stays in view below them.
+        let size=v.window.contentView!.frame.size
+        v.window.setContentSize(NSSize(width:size.width,height:600))
         let page=try await open()
-        try check(try await yes(page,"""
-            (()=>{const body=document.querySelector('.prompt-body'),save=document.querySelector('.settings-form .actions button[type=submit]');
-              return save.textContent==='Save options'&&save.getBoundingClientRect().bottom<=innerHeight&&body.scrollHeight>body.clientHeight&&document.documentElement.scrollHeight<=innerHeight+1
-                &&document.querySelectorAll('.settings-form input[type=color]').length===10&&document.querySelector('[name=colour0]').value==='#40699c'
-                &&[...document.querySelectorAll('label')].some(l=>l.textContent.includes('Do not use colour in graphs'));})()
-            """),"Graphics Options shows Windows' choices, scrolls and keeps Save in view")
+        try await wait("the lower window") { try await yes(page,"innerHeight<600") }
+        let wrong=try await js(page,"""
+            (()=>{const body=document.querySelector('.prompt-body'),save=document.querySelector('.settings-form .actions button[type=submit]'),root=document.documentElement;
+              return Object.entries({save:save.textContent==='Save options',inView:save.getBoundingClientRect().bottom<=innerHeight,scrolls:body.scrollHeight>body.clientHeight,
+                page:root.scrollHeight<=innerHeight+1,series:document.querySelectorAll('.settings-form input[type=color]').length===10,first:document.querySelector('[name=colour0]').value==='#40699c',
+                colour:[...document.querySelectorAll('label')].some(l=>l.textContent.includes('Do not use colour in graphs'))}).filter(([,ok])=>!ok).map(([name])=>name)
+                .concat([save.textContent,save.getBoundingClientRect().bottom,innerHeight,body.scrollHeight,body.clientHeight,root.scrollHeight,document.querySelector('[name=colour0]').value]).join(' ');})()
+            """) as? String ?? ""
+        try check(wrong.hasPrefix("Save options "),"Graphics Options shows Windows' choices, scrolls and keeps Save in view [\(wrong)]")
+        v.window.setContentSize(size)
         try await set(page,"labelFamily","Verdana");try await set(page,"titleFamily","Georgia");try await set(page,"colour0","#c81e64")
         _=try await js(page,"document.querySelector('[name=boxAxes]').click();document.querySelector('.settings-form .actions button[type=submit]').click()")
         try await wait("saved graphics options") { UserDefaults.standard.dictionary(forKey:SavedOptions.graphics) != nil }
@@ -106,6 +120,7 @@ import PDFKit
     @MainActor static func run(_ v: Viewer) async throws {
         try await windowPlace(v)
         v.window.setContentSize(NSSize(width:1180,height:850))
+        try await unwritableValues(v)
         try await graphicsOptions(v)
         let folder=FileManager.default.temporaryDirectory.appendingPathComponent("sd-parity-"+UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)

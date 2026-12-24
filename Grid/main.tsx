@@ -408,12 +408,15 @@ function App() {
   });
   // The menus only need eligibility, flags and coordinates. Comment text and
   // dialog defaults are returned locally only on an explicit inspect request.
+  // Avoid building a layout manifest on every cursor movement. The save
+  // snapshot checks again before allowing a tabular copy to mark us clean.
+  const requiresWorkbook = useMemo(() => !canSaveTabularDocument(workbook,'rdata'), [revision,store]);
   const worksheetState = (s:GridSelection) => {
     const active = visibleActiveCell(store,s);
     const comment = active && store.comments.get(active.join(','));
     const hasRows = !!s.rows.length, hasColumns = !!s.columns.length;
     return {
-      sheet:workbook.sheets[sheetIndex].name, sheetCount:workbook.sheets.length, dialogOpen:modalOpen,
+      sheet:workbook.sheets[sheetIndex].name, sheetCount:workbook.sheets.length, requiresWorkbook, dialogOpen:modalOpen,
       visibleSheetCount:workbook.sheets.filter(sh=>!sh.hidden).length,
       multiCell:!!(hasRows||hasColumns||s.current?.rangeStack?.length||(s.current?.range.width??0)>1||(s.current?.range.height??0)>1),
       hasSelection:hasSelection(s), hasRows, hasColumns, locked:!!store.locked, lockProtected:!!store.lockProtected,
@@ -753,8 +756,9 @@ function App() {
       rDataSnapshot: async (currentOnly: boolean) => {
         commitForRead();
         const {tables, sheets} = rDataTables(workbook, currentOnly ? sheetIndex : undefined);
+        const canSaveDocument = canSaveTabularDocument(workbook, currentOnly ? 'rds' : 'rdata');
         const stored = await postSnapshot(sheets);
-        return {id: stored.id, tables, canSaveDocument: canSaveTabularDocument(workbook, currentOnly ? 'rds' : 'rdata')};
+        return {id: stored.id, tables, canSaveDocument};
       },
       excelData: () => workbook.export(),
       // Sheets may name a snapshot file (sdsnapshot:// URL) holding their cells in typed

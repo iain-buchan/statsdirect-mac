@@ -50,7 +50,11 @@ function refuseEdited(sheet) {
 }
 
 export function rDataTables(workbook, currentSheet) {
-  const sheets = currentSheet === undefined ? workbook.sheets : [workbook.sheets[currentSheet]];
+  // Select by physical tab index before excluding hidden sheets. Hidden data
+  // must not enter the R manifest, integrity checks or snapshot records.
+  const sheets = currentSheet === undefined ? workbook.sheets.filter(sheet => !sheet.hidden)
+    : Number.isInteger(currentSheet) ? [workbook.sheets[currentSheet]] : [];
+  if (!sheets.length || !sheets[0] || sheets[0].hidden) throw new Error('Select a visible worksheet to export as R data.');
   const tables = [], records = [];
   for (const sheet of sheets) refuseEdited(sheet);
   for (const sheet of sheets) {

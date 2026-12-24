@@ -224,7 +224,7 @@ export function worksheetAction(workbook,sheetIndex,selection,command,options={}
   }
   if(command==='lockSheet') {
     if(store.lockProtected)throw new Error('Unlock this protected sheet in Excel.');
-    if(store.locked)store.wasUnlocked=true;
+    if(store.locked && workbook.sheets[sheetIndex].initialLock)store.wasUnlocked=true;
     store.locked=!store.locked;
     store.version++;
     return {changed:true};

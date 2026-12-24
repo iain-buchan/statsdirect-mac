@@ -335,6 +335,22 @@ test('Undo within a single unhidden sheet retains the selected cell',()=>{
 const wbook=(flags={})=>({name:'A.xlsx',id:'source',sheets:['One','Two','Three'].map((name,i)=>({
   name,columns:5,rows:100,headerRow:true,cells:[{col:0,row:0,text:'ID',kind:'text'},{col:0,row:1,text:name,kind:'text'}],...flags[i]}))});
 const fresh=(flags={})=>{const w=worksheet();w.api().applyWorkbook(wbook(flags));w.render();w.select(0,1);return w;};
+test('Save switches from tabular data to workbook only while the layout needs it',()=>{
+ const w=worksheet();
+ w.api().applyWorkbook({name:'Study.csv',sheets:[wbook().sheets[0]]});w.render();w.select(0,1);
+ const needsLayout=()=>w.messages.findLast(m=>m.action==='worksheetState')?.requiresWorkbook;
+ assert.equal(needsLayout(),false);
+ assert.ok(w.command('hideRows').changed);w.render();
+ assert.equal(needsLayout(),true);
+ const exported=w.api().csvSnapshot();
+ assert.equal(exported.canSaveDocument,false);
+ assert.match(exported.text,/One/); // plain-text exports explicitly include hidden cells
+ w.api().undo();w.render();assert.equal(needsLayout(),false);
+ assert.ok(w.command('lockSheet').changed);w.render();
+ assert.equal(needsLayout(),true);
+ assert.ok(w.command('lockSheet').changed);w.render();assert.equal(needsLayout(),false);
+});
+
 const request={placement:'FirstColumn',frames:[{columns:1,lengths:[1],cells:[{col:0,row:0,text:'Output',kind:'text'},{col:0,row:1,text:'result',kind:'text'}]}]};
 const tab=(w,name)=>{const btn=w.find(n=>n.props.role==='tab'&&n.children[0]===name);assert.ok(btn);btn.onClick();w.render();};
 for(const pending of ['inline','value'])test('input in '+pending+' editor during asynchronous reference check stays on A2 and aborts stale analysis',()=>{

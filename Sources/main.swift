@@ -51,6 +51,9 @@ final class Document {
     var pendingCSV: String?
     var csvSaveName: String?
     var rDataFormat: String?
+    var worksheetSave: WorksheetSave {
+        WorksheetSave(csvName: csvSaveName, rFormat: rDataFormat, menu: worksheetMenuState)
+    }
     var fileBusy = false
     weak var scriptOwner: Document?
     var managedScript: String?
@@ -520,7 +523,18 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
         if let editor = activeGraphEditor {
             // Save asks for a name the first time, and then saves to the same file (Windows 5.4.17).
-            if menuItem.action == #selector(saveDocument) { menuItem.title = editor.hasFile ? "Save Diagram" : "Save Diagram…"; return editor.ready }
+            if menuItem.action == #selector(saveDocument) {
+            guard let doc = active else { return false }
+            switch doc.kind {
+            case "learn": menuItem.title = "Export Learning Record…"
+            case "r": menuItem.title = doc.rPane?.language == "R" ? "Save R Script…" : "Save Script…"
+            case "grid": menuItem.title = doc.worksheetSave.title
+            case "analysis": menuItem.title = "Save Table…"
+            case "report": menuItem.title = doc.reportFileURL == nil ? "Save Report…" : "Save Report"
+            default: menuItem.title = "Save PDF…"
+            }
+            return doc.kind != "operation" && !doc.fileBusy && !doc.gridUnavailable
+        }
             if menuItem.action == #selector(saveDocumentAs) { menuItem.title = "Save Diagram As…"; return editor.ready }
             if menuItem.action == #selector(editCommand(_:)), editor.hasKeyboard { return editor.ready }
             if menuItem.action == #selector(printPage), !helpPane.isFocused { return editor.ready && editor.drawn }

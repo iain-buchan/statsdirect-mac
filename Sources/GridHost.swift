@@ -123,9 +123,11 @@ extension Viewer: WKScriptMessageHandler {
     }
     func saveWorksheet(_ doc: Document, onSaved: (() -> Void)? = nil) {
         guard !doc.gridUnavailable, !doc.fileBusy else { return }
-        if let format = doc.rDataFormat { saveRData(doc, format: format, onSaved: onSaved) }
-        else if doc.csvSaveName != nil { saveGrid(doc, onSaved: onSaved) }
-        else { saveExcel(doc, onSaved: onSaved) }
+        switch doc.worksheetSave {
+        case .r(let format): saveRData(doc, format: format, onSaved: onSaved)
+        case .csv: saveGrid(doc, onSaved: onSaved)
+        case .excel: saveExcel(doc, onSaved: onSaved)
+        }
     }
     /// Start beside the user's workbook. The bundled Example and new
     /// worksheets use the system save location.
@@ -194,6 +196,7 @@ extension Viewer: WKScriptMessageHandler {
         guard !doc.gridUnavailable, !doc.fileBusy else { return }
         if doc.gridValuePending { finishWorksheetValue(doc) { self.saveGrid(doc, onSaved: onSaved) }; return }
         let panel = worksheetSavePanel(for: doc); panel.allowedContentTypes = [.commaSeparatedText, UTType(filenameExtension: "tsv") ?? .tabSeparatedText]
+        panel.message = "CSV and TSV include every cell on this sheet. Hidden and filtered data will be visible. Save as Excel to keep the worksheet layout."
         panel.nameFieldStringValue = doc.csvSaveName ?? (doc.workbookName as NSString).deletingPathExtension + ".csv"
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url, !doc.gridUnavailable, !doc.fileBusy else { return }
@@ -206,6 +209,11 @@ extension Viewer: WKScriptMessageHandler {
                     doc.fileBusy = false; self.showError("The grid could not be saved as CSV. " + (error.map(self.javaScriptMessage) ?? "The worksheet is still loading."), worksheetReadFor: doc); return
                 }
                 let completeDocument = snapshot["canSaveDocument"] as? Bool == true && doc.workbookID == nil
+                if !completeDocument && WorksheetSave.sameFile(doc.openedFileURL, url) {
+                    doc.fileBusy = false
+                    self.showError("Choose a new filename for this data copy. Save as Excel to keep all worksheets and their layout.")
+                    return
+                }
                 DispatchQueue.global(qos: .userInitiated).async {
                     let result = Result { try CSVFileIO.write(csv, to: url, chosen: chosen) }
                     DispatchQueue.main.async {
@@ -219,7 +227,8 @@ extension Viewer: WKScriptMessageHandler {
                                 doc.csvSaveName = url.lastPathComponent; doc.rDataFormat = nil
                                 if doc.gridVersion == version { doc.gridDirty = false }
                             }
-                            self.gridStatus(doc, "Saved current worksheet to " + url.lastPathComponent)
+                            let note = completeDocument ? "Saved current worksheet" : "Exported a data copy. Save as Excel to keep the workbook layout. Copy saved"
+                            self.gridStatus(doc, "\(note) to \(url.lastPathComponent)")
                             self.status.stringValue = "Saved " + url.lastPathComponent
                             if completeDocument { onSaved?() }
                         }

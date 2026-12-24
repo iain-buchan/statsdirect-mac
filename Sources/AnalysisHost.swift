@@ -70,6 +70,10 @@ extension Viewer {
     }
     func analysisRequest(_ request: [String: Any], entry: String = "statsdirect_analysis", completion: @escaping (Result<[String: Any], Error>) -> Void) {
         do {
+            // The encoder ends the app, instead of throwing, on a value JSON cannot hold, such as a word a form read as a number.
+            guard JSONSerialization.isValidJSONObject(request) else {
+                throw NSError(domain: "StatsDirect.Analysis", code: 3, userInfo: [NSLocalizedDescriptionKey: "StatsDirect could not read one of the values entered. Check them and try again."])
+            }
             let data = try JSONSerialization.data(withJSONObject: request)
             let json = String(decoding: data, as: UTF8.self)
             if libraryHandle == nil { libraryHandle = dlopen(Bundle.main.bundleURL.appendingPathComponent("Contents/Frameworks/StatsDirectEngine.dylib").path, RTLD_NOW | RTLD_LOCAL) }

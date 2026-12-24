@@ -5,7 +5,7 @@ import DataEditor, { CompactSelection, GridCellKind, type GridCell, type GridSel
 import '@glideapps/glide-data-grid/dist/index.css';
 import './chi-square.css';
 import {MethodHelpButton} from './MethodHelpButton';
-import { ContingencyTable, example, validate } from './contingency.mjs';
+import { ContingencyTable, example, trendScores, validate } from './contingency.mjs';
 import {ResultPreview} from './ResultPreview';
 import {screenSelection} from './operation-data.mjs';
 import options from './chi-options.json';
@@ -68,7 +68,7 @@ function App() {
       editCell();
       const input = {...validate(table.state),...flags,cco:Number(confidence)/100,
         iterations:Number(iterations),seed:Number(seed),ci:Number(mcConfidence)/100,
-        rowScores:rowScores.trim().split(/[\s,;]+/).map(Number),columnScores:columnScores.trim().split(/[\s,;]+/).map(Number)};
+        ...(flags.specify_scores ? {rowScores:trendScores(rowScores,'Row'),columnScores:trendScores(columnScores,'Column')} : {})};
       if (!(input.cco > 0 && input.cco < 1)) throw new Error('Confidence must be greater than 0% and less than 100%.');
       if (flags.doMonteCarlo && (!Number.isInteger(input.iterations) || !Number.isInteger(input.seed))) throw new Error('Iterations and seed must be whole numbers.');
       if (!window.webkit?.messageHandlers?.statsDirectAnalysis) throw new Error('Open this form in the StatsDirect Mac app to run the engine.');

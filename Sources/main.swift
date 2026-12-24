@@ -895,6 +895,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if let pick = doc.worksheetRangePick, let form = documents.first(where: { $0.id == pick.formID }) {
             operationScript(form, "worksheetRangesPicked", ["token": pick.token, "error": "The worksheet was closed."])
         }
+        // A page still opening its range picker can answer after this, and would then ask for the closed tab, which ends the app.
+        doc.worksheetRangePick = nil
         if doc.kind == "operation" { dismissWorksheetRangePicker(for: doc) }
         if doc.kind == "learn" { retainLearningReplyOnClose(doc) }
         if let id = doc.workbookID { workbookRequest(["action": "close", "id": id]) { _ in } }

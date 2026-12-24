@@ -984,7 +984,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             Task { @MainActor in
                 do {
                     let html = try await self.documentPrintHTML(doc)
-                    let printable = try await DocumentPrintView.load(html: html, title: doc.title)
+                    let printable = try await DocumentPrintView.load(html: html, title: self.printTitle(doc))
                     printable.print(in: self.window)
                 } catch { self.showError("The document could not be printed: " + self.javaScriptMessage(error)) }
             }

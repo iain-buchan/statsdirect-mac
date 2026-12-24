@@ -80,6 +80,7 @@ extension GraphicalChecks {
         let before = try await js(editor.web, "return window.statsDirectDAG.encode()") as? String ?? ""
         // A name with characters that HTML reserves, and one variable with a long name.
         let words = "Tea & <biscuits> study"
+        let caption = GraphicalModelsEditor.caption
         _ = try await js(editor.web, """
             document.getElementById('manual').value='Biscuits & cream per day';document.getElementById('add').click();
             const t=document.getElementById('title');t.value='\(words)';t.dispatchEvent(new Event('change'));return true;
@@ -92,11 +93,12 @@ extension GraphicalChecks {
             // The same layout with a picture far taller than a sheet: it is made to fit.
             let tall = html.replacingOccurrences(of: #"<svg([^>]*?) width="[^"]*" height="[^"]*""#, with: #"<svg$1 width="700" height="2400""#, options: .regularExpression)
             for (kind, body) in [("this diagram", html), ("a tall diagram", tall)] {
-                let page = try await DocumentPrintView.load(html: body, title: tab.title)
+                let page = try await DocumentPrintView.load(html: body, title: v.printTitle(tab))
                 let pdf = try await printed(page, on: v.window, paper: paper, side: side)
                 let text = pdf.string ?? ""
-                try numbered(pdf, "\(kind), \(side == .portrait ? "A4 upright" : "US Letter on its side")")
-                try check(pdf.pageCount == 1 && text.contains(words) && text.contains("Biscuits"),
+                try numbered(pdf, "\(kind), \(side == .portrait ? "A4 upright" : "US Letter on its side")", name: caption)
+                // The tab marks a diagram that has changes to save. Paper does not.
+                try check(tab.title == caption + " *" && pdf.pageCount == 1 && text.contains(words) && text.contains("Biscuits") && !text.contains(" *"),
                           "\(kind) prints on one sheet, \(side == .portrait ? "A4 upright" : "US Letter on its side"), with its name: \(pdf.pageCount) \(text.debugDescription.prefix(120))")
             }
         }

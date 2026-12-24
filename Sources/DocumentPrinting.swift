@@ -3,7 +3,8 @@ import WebKit
 
 extension WKWebView {
     /// This page on paper: its name and the date at the head, the page number at the foot, as Windows 5.4.19 prints a page (UI/PagePrinting.cs).
-    /// AppKit draws both in the margins, clear of the edge that many printers cannot reach. Where macOS leaves them out, the page prints without.
+    /// AppKit draws both in the margins, clear of the edge that many printers cannot reach, and only while the view is in a window.
+    /// Where macOS leaves them out, the page prints without.
     func pagePrintOperation(title: String) -> NSPrintOperation {
         let info = NSPrintInfo.shared.copy() as! NSPrintInfo
         info.topMargin = 54; info.bottomMargin = 54; info.leftMargin = 36; info.rightMargin = 36
@@ -18,13 +19,20 @@ extension WKWebView {
 /// visible canvas. The native print sheet supplies preview, page ranges and PDF.
 @MainActor final class DocumentPrintView: NSObject, WKNavigationDelegate {
     let web: WKWebView
+    /// Never shown, but made at once (`defer: false`): without a real window AppKit leaves the page's name, date and number out.
+    private let sheet: NSWindow
     private let title: String
     private var continuation: CheckedContinuation<Void, Error>?
+    /// The pages being printed. Each stays, with its window, until its operation has ended.
+    private static var printing: Set<DocumentPrintView> = []
     init(title: String) {
         self.title = title
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        web = WKWebView(frame: NSRect(x: 0, y: 0, width: 720, height: 900), configuration: configuration)
+        let size = NSRect(x: 0, y: 0, width: 720, height: 900)
+        web = WKWebView(frame: size, configuration: configuration)
+        sheet = NSWindow(contentRect: size, styleMask: [.borderless], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false; sheet.contentView = web
         super.init(); web.navigationDelegate = self
     }
     static func load(html: String, title: String) async throws -> DocumentPrintView {
@@ -54,11 +62,17 @@ extension WKWebView {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { self.webView(webView, didFail: navigation, withError: error) }
     func operation() -> NSPrintOperation { web.pagePrintOperation(title: title) }
     func print(in window: NSWindow) {
-        // The operation retains its view for the lifetime of the print sheet.
-        operation().runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        Self.printing.insert(self)
+        operation().runModal(for: window, delegate: self, didRun: #selector(ended(_:success:contextInfo:)), contextInfo: nil)
+    }
+    /// WebKit prints from a thread of its own, and AppKit can report the end of the operation there.
+    @objc nonisolated private func ended(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        Task { @MainActor in Self.printing.remove(self) }
     }
 }
 extension Viewer {
+    /// The name at the head of a printed page: the tab's, without the mark of a diagram that has changes to save.
+    func printTitle(_ doc: Document) -> String { doc.isDiagram ? GraphicalModelsEditor.caption : doc.title }
     func documentPrintHTML(_ doc: Document) async throws -> String {
         if let pane = doc.rConsolePane {
             let snapshot = try? await doc.web.evaluateJavaScript("""

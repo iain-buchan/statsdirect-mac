@@ -5014,6 +5014,7 @@ extension WorksheetAIHarness {
         viewer.remove(fresh)
         viewer.remove(copy)
 
+        try await visibilityRevokesSharing(identitiesFile: identitiesFile, privateFile: privateFile)
         let edited = try await openSharedExample()
         try setExampleIdentity(edited, at: identitiesFile)
         pane.input.string = "EXAMPLE_SHARED"
@@ -5096,6 +5097,49 @@ extension WorksheetAIHarness {
                   && !viewer.aiSharing.accepts([doc.id]),
                   "the verified example opened through the Help action starts shared only in its worksheet conversation")
         return doc
+    }
+
+    // A hide followed by Undo leaves the same visible data.
+    // Both transitions must retire the old grant even though the values
+    // and the visible positions are identical again by the next send.
+    func visibilityRevokesSharing(identitiesFile: URL, privateFile: URL) async throws {
+        let old = try? Data(contentsOf:privateFile)
+        let book = try await openSharedExample()
+        defer {
+            viewer.remove(book)
+            if let old { try? old.write(to:privateFile) }
+            else { try? FileManager.default.removeItem(at:privateFile) }
+        }
+        try setExampleIdentity(book, at:identitiesFile)
+        try Data("[]".utf8).write(to:privateFile)
+        pane.input.string = "EXAMPLE_SHARED"
+        pane.send()
+        try await wait("The mock did not inspect the unchanged Example") {
+            guard !pane.isBusy else { return false }
+            return (await text(pane)).contains("Example shared reply.")
+        }
+        let draft = "UNSENT_AFTER_ROW_HIDE"
+        pane.input.string = draft
+        let grant = viewer.aiSharing
+        grant.approve([book.id])
+        let before = grant.historyRevision
+        try await grid(book, """
+            const g=statsDirectGrid;
+            g.selectCells({x:0,y:3,width:1,height:1});
+            if (!g.worksheetCommand('hideRows').changed) throw Error('Hide refused');
+            """)
+        try await wait("Hiding a row did not withdraw both grants") {
+            !grant.accepted && grant.historyRevision > before && self.pane.share.state == .off
+        }
+        try check(pane.input.string == draft, "the draft stays local when a row is hidden")
+        try check(pane.sharingButton.title == "Question only", "the next question omits the previously shared workbook")
+        grant.approve([book.id])
+        try await grid(book, "statsDirectGrid.undo()")
+        try await wait("Undo did not withdraw the narrower sharing grant") {
+            !grant.accepted && book.worksheetMenuState["hiddenRows"] as? Bool == false
+        }
+        try check(pane.confirm.state == .off, "Undo never restores an earlier confirmation")
+        try await exampleQuestion("EXAMPLE_AFTER_CHANGE", privateTexts: [draft, "test.xlsx", "PEFR Before", "Example shared reply."])
     }
 
     func setExampleIdentity(_ doc: Document, at file: URL) throws {

@@ -61,6 +61,23 @@ saveRDS(patients,"source.rds")
  run(driver,'read-r',d/'source.RData',script,d/'book.json',snapshots)
  book=json.loads((d/'book.json').read_text());assert len(book['sheets'])==9 and len(book['warnings'])==2 and any('matcol' in w for w in book['warnings']),book['warnings']
  assert all(s['cells']==[] and Path(s['snapshot']).is_file() for s in book['sheets']) and book['sheets'][0]['rRowNames']==['p1','p2','p3'] and book['sheets'][0]['rColumns'][4]['levels']==['control','treated','unused']
+ # A visible-only export from a multi-table R workspace. Keep explicit row
+ # identities, dates, raw timestamps, ordered levels and missing markers.
+ for i,sheet in enumerate(book['sheets']): sheet['hidden']=i!=0
+ book['sheets'][0]['hiddenSpans']=[dict(first=2,last=2,columns=False), dict(first=1,last=1,columns=True)]
+ (d/'visible.json').write_text(json.dumps(book))
+ run(node,ROOT/'Tests/data-file-model.mjs','r',d/'visible.json',d/'visible.sdcol',d/'visible-tables.json')
+ run(driver,'write-r',d/'visible.sdcol',d/'visible-tables.json',d/'visible.RData','rdata',script)
+ run(driver,'write-r',d/'visible.sdcol',d/'visible-tables.json',d/'visible.rds','rds',script)
+ run(r,'--vanilla','-e','''
+work<-commandArgs(TRUE)[1];setwd(work)
+original<-new.env();load("source.RData",original)
+result<-new.env();objects<-load("visible.RData",result)
+expected<-original$patients[c(1L,3L),-2L,drop=FALSE]
+stopifnot(identical(objects,"patients"),identical(expected,result$patients),
+          identical(expected,readRDS("visible.rds")))
+''',d)
+ print('PASS: visible RData and RDS copies match base R after hiding eight sheets, one row and one column')
  for mode,target in [('r','copy'),('r-edit','edited')]:
   run(node,ROOT/'Tests/data-file-model.mjs',mode,d/'book.json',d/'tables.sdcol',d/'tables.json')
   run(driver,'write-r',d/'tables.sdcol',d/'tables.json',d/(target+'.RData'),'rdata',script)

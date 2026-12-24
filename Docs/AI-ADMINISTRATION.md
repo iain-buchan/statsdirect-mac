@@ -4,9 +4,9 @@ Open **Help → AI Options…** or **StatsDirect → Settings…**. ChatGPT is t
 
 ## Microsoft Copilot
 
-Microsoft Copilot is available only where an organisation has set it up. StatsDirect supplies no Microsoft registration of its own, so until an organisation deploys its two IDs (below), AI Options lists only ChatGPT and Claude as choices.
+Microsoft Copilot is available only where an organisation has set it up. StatsDirect supplies no Microsoft registration of its own, so nobody can sign in to Copilot until an organisation deploys its two IDs (below).
 
-Below those choices, people who may choose their own provider see how to ask for Copilot. **Email IT…** opens an email for them to address, check and send. **Copy request** copies the same words for a support ticket. **IT setup guide** opens the instructions in StatsDirect Help, without an internet connection. The request is fixed text, with nothing about the person, their work or their computer, and none of the three contacts an AI provider. It is not shown once Copilot is set up, where another provider is required or where online AI is turned off. If the settings are incomplete or invalid, online AI stays blocked and only the guide is offered.
+Until then, AI Options lists Copilot for people who may choose their own provider. Choosing it shows how to ask for it, and the provider in use stays as it is. **Email IT…** opens an email for them to address, check and send. **Copy request** copies the same words for a support ticket. **IT setup guide** opens the instructions in StatsDirect Help, without an internet connection. The request is fixed text, with nothing about the person, their work or their computer, and none of the three contacts an AI provider. It is not shown once Copilot is set up, where another provider is required or where online AI is turned off. If the settings are incomplete or invalid, online AI stays blocked and only the guide is offered.
 
 With the IDs in place, choose **Microsoft Copilot (work or school)** and sign in with a Microsoft 365 organisational account. StatsDirect checks the saved connection when the assistant opens. Sign-in alone sends no StatsDirect documents. Copilot uses a separate connection from ChatGPT.
 
@@ -25,7 +25,7 @@ With the IDs in place, choose **Microsoft Copilot (work or school)** and sign in
 
 Setting **DisableOnlineTutor** to true disables every online assistant. With a provider lock, users cannot change providers. With **AIProvider** omitted, users can choose. Supply both IDs to offer the organisation's Copilot alongside ChatGPT. Use **ChatGPT** or **Claude** instead of **MicrosoftCopilot** to lock the app to one of those services. Omit the two Copilot IDs if Copilot is unavailable. An invalid policy, a partial registration or a Copilot lock without both IDs blocks online AI. An unavailable service never routes a question to a different provider.
 
-If an organisation withdraws its IDs, AI Options no longer lists Copilot. It asks anyone who had chosen Copilot to choose another provider, and contacts no service until they do. A local `defaults write` command is not an administrator-enforced profile.
+If an organisation withdraws its IDs, StatsDirect asks anyone who had chosen Copilot to choose another provider, and contacts no service until they do. A local `defaults write` command is not an administrator-enforced profile.
 
 ## Claude
 

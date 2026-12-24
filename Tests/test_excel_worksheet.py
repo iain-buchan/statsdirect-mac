@@ -169,6 +169,14 @@ class WorksheetTests(unittest.TestCase):
         self.save(opened, [tab()], {'Study': [number(1, 1, 15)]}, fail='protected')
 
 
+    def test_locked_rename(self):
+        self.study.protection.set_password('test')
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        changes = [dict(sourceName='Study', name='New name')]
+        self.assertIn('protected', self.request('validateInserts', id=opened['id'], worksheetEdits=changes).get('error', ''))
+        self.save(opened, changes, fail='protected')
+
     def test_edit_tabs(self):
         from openpyxl.workbook.defined_name import DefinedName
         self.rich()
@@ -428,6 +436,22 @@ class WorksheetTests(unittest.TestCase):
         self.assertFalse(ws['B2'].font.underline)
         self.assertTrue(ws['B2'].font.italic)
         self.assertIsNone(ws['B2'].fill.patternType)
+
+    def test_style_display_budget_preserves_tail(self):
+        # One more visible format than the Grid display limit. Moving a column
+        # must preserve the style even on the cell the Grid never received.
+        for r in range(1, 32770):
+            self.study.cell(r, 3, r).number_format = '0.00'
+        self.book.save(self.source)
+        opened = self.open(self.source, snapshot=str(self.path / 'snapshots'))
+        self.assertTrue(opened['sheets'][0]['stylesOmitted'])
+        self.assertEqual(len(opened['sheets'][0]['styles']), 32768)
+        styles = [dict(col=3, row=0, italic=True)]
+        self.save(opened, [tab(shifts=[shift('insertColumns', col=1)], styles=styles)])
+        result = openpyxl.load_workbook(self.out)
+        self.assertTrue(result.active['D1'].font.italic)
+        self.assertEqual(result.active['D32769'].number_format, '0.00')
+        self.assertEqual(result.active['D32769'].value, 32769)
 
     def test_paste_plain_or_sparse_format(self):
         for addr in ('B2', 'B3'):

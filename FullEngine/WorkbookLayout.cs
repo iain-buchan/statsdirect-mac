@@ -29,7 +29,8 @@ public static partial class WorkbookIO {
             // Only permit values going into those freshly inserted columns.
             var insertion = inserts.FirstOrDefault(s => s.Name == sheets[i].Name);
             if (edit == null && insertion != null && sheets[i].Columns.Keys.All(c => IsInserted(c, insertion.Inserts))) continue;
-            if (edit?.Formatting == true || edit?.Shifts?.Count > 0 || edit?.Locked == false || sheets[i].Columns.Values.Any(c => c.Rows.Count > 0) ||
+            if (edit != null && edit.Name != name || edit?.Formatting == true || edit?.Shifts?.Count > 0 ||
+                edit?.Locked == false || sheets[i].Columns.Values.Any(c => c.Rows.Count > 0) ||
                 inserts.Any(s => s.Name == sheets[i].Name))
                 throw new Exception($"Worksheet '{name}' is protected. Unlock it before making changes.");
         }

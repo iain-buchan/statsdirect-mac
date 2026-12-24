@@ -39,6 +39,11 @@ test('role choices bind independent extents including the same physical column, 
   assert.deepEqual(reused.groupIdentifiers[0].values,reused.columns[0].values);
   assert.throws(()=>read(book,[ids,{...values,role:''}]),/Choose a role/);
 });
+test('one cell by itself is not a range for a role; two cells are',()=>{
+  const book=worksheet();
+  assert.throws(()=>range(book,0,0,2,2,'data'),/single cell/);
+  assert.deepEqual([range(book,0,0,2,3,'data')].map(r=>[r.firstRow,r.lastRow]),[[2,3]]);
+});
 test('treatment, block, composite ID and covariance roles are explicit; cross-sheet picks are read from their recorded sheets',()=>{
   const book=worksheet(), id=range(book,0,0,12,15,'id'), value=range(book,0,0,2,5,'data'),
     block=range(book,0,1,2,5,'block'), outcome=range(book,1,0,5,8,'outcome');

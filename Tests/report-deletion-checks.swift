@@ -160,5 +160,159 @@ extension ReportExportTests {
         precondition(visible.contains("Last finding retained") && !visible.contains("Middle finding") && !reopened.reportDirty)
         v.remove(reopened); v.tabs.selectTabViewItem(report.item)
         print("PASS: deleted results stay absent in HTML/PDF/DOCX and reopened HTML; surviving tables and vector charts remain"); fflush(stdout)
+        try await typingWhereResultsWere(v)
+    }
+
+    /// What is typed where a whole result was lands in the report, in the order typed and with its spaces, however the result was
+    /// taken out, and after Undo. Until 1.2.12 it came out backwards or without its spaces: each letter was put into a result by
+    /// itself, which left the caret outside every result. Real key events, as fast as they can be sent.
+    @MainActor static func typingWhereResultsWere(_ v: Viewer) async throws {
+        let words = "one two three"
+        let names = [("one", "First"), ("two", "Second"), ("three", "Third")]
+        let results = names.map { name, title in
+            ReportEntry(id: "typing-" + name, title: title + " result", operation: "", body: "<h3 id='typing-\(name)-title'>\(title) result</h3><p>\(title) finding</p>", record: nil)
+        }
+        func page(_ doc: Document, _ script: String) async throws -> Any { try await doc.web.evaluateJavaScript(script) ?? NSNull() }
+        func press(_ doc: Document, _ keys: String, flags: NSEvent.ModifierFlags = []) {
+            v.window.makeKeyAndOrderFront(nil); v.window.makeFirstResponder(doc.web)
+            for key in keys.map(String.init) {
+                let code: UInt16 = key == "\r" ? 36 : key == "\u{7f}" ? 51 : key == " " ? 49 : 0
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    v.window.sendEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.window.windowNumber,
+                        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!)
+                }
+            }
+        }
+        // Every result with its paragraphs, a line each; anything outside a result is named.
+        func shown(_ doc: Document) async throws -> String {
+            try await page(doc, "[...document.getElementById('report-results').childNodes].map(n=>n.nodeType!==1||!n.matches('.report-entry')?'OUTSIDE '+n.textContent:n.dataset.resultId.replace(/^text-.*/,'text')+': '+[...n.childNodes].map(c=>c.nodeType===1?c.innerText.trim():'LOOSE '+c.data).join(' | ')).join(' / ')") as? String ?? ""
+        }
+        func expect(_ doc: Document, _ expected: String, ids: [String], _ message: String) async throws {
+            let deadline = Date().addingTimeInterval(8)
+            var seen = "", held: [String] = [], kept = false
+            repeat {
+                try await Task.sleep(nanoseconds: 60_000_000)
+                seen = try await shown(doc); held = doc.reportEntries!.map { $0.id.hasPrefix("text-") ? "text" : $0.id }
+                let bodies = doc.reportEntries!.map { ($0.editedBody ?? $0.body).replacingOccurrences(of: "&nbsp;", with: " ") }
+                kept = !expected.contains(words) || bodies.contains { $0.contains(words) }
+            } while (seen != expected || held != ids || !kept) && Date() < deadline
+            if seen != expected || held != ids || !kept { print("Typing failure:", message, "\n  page:", seen, "\n  report:", held, kept); fflush(stdout) }
+            precondition(seen == expected && held == ids && kept, message)
+        }
+        func report(_ count: Int) async throws -> Document {
+            let doc = v.makeReport(); doc.reportEntries = Array(results.prefix(count)); doc.reportUndo = []; doc.reportRedo = []; doc.reportEditing = true
+            v.renderReport(doc); try await settled(doc)
+            _ = try await page(doc, "document.getElementById('report-results').focus()"); return doc
+        }
+        func choose(_ doc: Document, _ name: String) async throws {
+            _ = try await page(doc, "document.getElementById('typing-\(name)-title').click()"); try await settled(doc)
+        }
+        for (label, keys) in [("Return", "\r"), ("Delete", "\u{7f}")] {
+            let only = try await report(1)
+            try await choose(only, "one"); press(only, keys + words)
+            try await expect(only, "text: " + words, ids: ["text"], "\(label) over the only result, then typing")
+            v.remove(only)
+            let all = try await report(3)
+            _ = try await page(all, "StatsDirectReportEditor.menuCommand('selectAll')"); try await settled(all); press(all, keys + words)
+            try await expect(all, "text: " + words, ids: ["text"], "\(label) over every result, then typing")
+            v.remove(all)
+        }
+        let two = try await report(2)
+        try await choose(two, "one"); press(two, "\r" + words)
+        try await expect(two, "typing-two: \(words) | Second result | Second finding", ids: ["typing-two"], "Return over the first result, then typing")
+        v.remove(two)
+        let three = try await report(3)
+        try await choose(three, "two"); press(three, "\r")
+        try await expect(three, "typing-one: First result | First finding |  / typing-three: Third result | Third finding", ids: ["typing-one", "typing-three"], "Return over the middle result leaves an empty line in its place")
+        precondition(three.reportUndo.count == 1, "Return over a result is one step of Undo")
+        press(three, words)
+        try await expect(three, "typing-one: First result | First finding | \(words) / typing-three: Third result | Third finding", ids: ["typing-one", "typing-three"], "typing where the middle result was")
+        for _ in 0..<2 { _ = try await page(three, "StatsDirectReportEditor.command('undo')"); try await settled(three) }
+        try await expect(three, "typing-one: First result | First finding / typing-two: Second result | Second finding / typing-three: Third result | Third finding",
+                         ids: results.map(\.id), "Undo brings the result back in its place")
+        v.remove(three)
+        // Results end with tables and charts more often than with a paragraph, and one may be a chart alone. The words go after the last
+        // of the result before, or before the first of the one after, and never into the chart.
+        let table = "<table><tbody><tr><td>Mean</td><td>12.5</td></tr></tbody></table>"
+        let chart = "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60' viewBox='0 0 120 60'><rect width='120' height='60' fill='#ddd'/></svg>"
+        for (label, keys) in [("Return", "\r"), ("Delete", "\u{7f}")] {
+            for (ending, markup, after) in [("a table", "<h3>Kept result</h3>" + table, true), ("a chart", "<h3>Kept result</h3>" + chart, true), ("a chart alone", chart, true), ("a chart alone", chart, false), ("a table alone", table, false)] {
+                let kept = ReportEntry(id: "typing-kept", title: "Kept result", operation: "", body: markup, record: nil)
+                let beside = try await report(1)
+                beside.reportEntries = after ? [kept, results[0]] : [results[0], kept]
+                v.renderReport(beside); try await settled(beside)
+                _ = try await page(beside, "document.getElementById('report-results').focus()")
+                try await choose(beside, "one"); press(beside, keys + words)
+                let place = after ? "r.setStartAfter(m);r.setEnd(e,e.childNodes.length)" : "r.setStart(e,0);r.setEndBefore(m)"
+                let script = "(()=>{const list=document.querySelectorAll('#report-results>.report-entry'),e=list[0],x=e.querySelector('table,svg'),m=x.closest('.report-media')||x,r=document.createRange();\(place);return list.length+' '+document.getElementById('report-results').childNodes.length+' '+r.toString().replace(/\\u00a0/g,' ').trim()+' '+m.textContent.includes('one')})()"
+                let deadline = Date().addingTimeInterval(8)
+                var seen = "", held = false
+                repeat {
+                    try await Task.sleep(nanoseconds: 60_000_000)
+                    seen = try await page(beside, script) as? String ?? ""
+                    held = beside.reportEntries!.map(\.id) == ["typing-kept"] && beside.reportEntries![0].editedBody?.replacingOccurrences(of: "&nbsp;", with: " ").contains(words) == true
+                } while (seen != "1 1 \(words) false" || !held) && Date() < deadline
+                let markupSeen = try await page(beside, "document.getElementById('report-results').innerHTML") as? String ?? ""
+                precondition(seen == "1 1 \(words) false" && held, "\(label) over a result \(after ? "after" : "before") \(ending), then typing: \(seen), in the report \(held): \(markupSeen.prefix(900))")
+                v.remove(beside)
+            }
+        }
+        // A click below a report that ends with a chart: the nearest text is above the chart, or there is none.
+        for markup in ["<h3>Kept result</h3>" + chart, chart] {
+            let ended = try await report(1)
+            ended.reportEntries = [ReportEntry(id: "typing-kept", title: "Kept result", operation: "", body: markup, record: nil)]
+            v.renderReport(ended); try await settled(ended)
+            let below = try await page(ended, "(()=>{const r=document.querySelector('#report-results>.report-entry').getBoundingClientRect();return [r.x+40,r.bottom+20]})()") as! [Double]
+            v.window.makeKeyAndOrderFront(nil); v.window.makeFirstResponder(ended.web)
+            let place = ended.web.convert(NSPoint(x: below[0], y: ended.web.isFlipped ? below[1] : ended.web.bounds.height - below[1]), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                if type == .leftMouseDown { ended.web.mouseDown(with: event) } else { ended.web.mouseUp(with: event) }
+            }
+            let line = "document.querySelector('#report-results>.report-entry').lastElementChild.localName+' '+(getSelection().anchorNode?.parentElement===document.querySelector('#report-results>.report-entry'))"
+            var deadline = Date().addingTimeInterval(8), seen = ""
+            repeat { try await Task.sleep(nanoseconds: 60_000_000); seen = try await page(ended, line) as? String ?? "" } while seen != "p true" && Date() < deadline
+            press(ended, words); deadline = Date().addingTimeInterval(8)
+            var typed = "", held = false
+            repeat {
+                try await Task.sleep(nanoseconds: 60_000_000)
+                typed = (try await page(ended, "document.querySelector('#report-results>.report-entry').lastElementChild.textContent") as? String ?? "").replacingOccurrences(of: "\u{a0}", with: " ")
+                held = ended.reportEntries!.count == 1 && ended.reportEntries![0].editedBody?.replacingOccurrences(of: "&nbsp;", with: " ").contains("<p>" + words) == true
+            } while (typed != words || !held) && Date() < deadline
+            precondition(seen == "p true" && typed == words && held, "a click below a chart that ends the report, then typing: \(seen), \(typed), \(ended.reportEntries!.last?.editedBody?.suffix(300) ?? "no edit")")
+            v.remove(ended)
+        }
+        // Return within one result, or from the middle of one to the middle of the next, is the browser's own.
+        let plain = try await report(1)
+        _ = try await page(plain, "(()=>{const p=document.querySelector('#result-typing-one p'),r=document.createRange();r.selectNodeContents(p);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r)})()")
+        press(plain, "\r" + words)
+        try await expect(plain, "typing-one: First result | First finding | " + words, ids: ["typing-one"], "Return at the end of a paragraph, then typing")
+        v.remove(plain)
+        let undone = try await report(1)
+        try await choose(undone, "one"); press(undone, "\u{7f}"); try await settled(undone)
+        _ = try await page(undone, "StatsDirectReportEditor.command('undo')"); try await settled(undone); press(undone, words)
+        try await expect(undone, "typing-one: \(words)First result | First finding", ids: ["typing-one"], "typing after a deleted result was brought back")
+        v.remove(undone)
+        // A new report: typed, emptied and typed again; a new line or a space first; and a press on its words "Type here…".
+        for (keys, expected, label) in [("ab c\u{7f}\u{7f}\u{7f}\u{7f}", "text: " + words, "typing, deleting it all and typing again"), ("\r\r", "text:  |  | " + words, "two new lines first"), (" ", "text: " + words, "a space first")] {
+            let fresh = try await report(0)
+            press(fresh, keys + words)
+            try await expect(fresh, expected, ids: ["text"], "a new report: " + label)
+            v.remove(fresh)
+        }
+        let invited = try await report(0)
+        _ = try await page(invited, "getSelection().removeAllRanges();document.activeElement.blur()")
+        let place = try await page(invited, "(()=>{const r=document.querySelector('#report-empty p').getBoundingClientRect();return [r.x+40,r.y+r.height/2]})()") as! [Double]
+        v.window.makeKeyAndOrderFront(nil)
+        let spot = invited.web.convert(NSPoint(x: place[0], y: invited.web.isFlipped ? place[1] : invited.web.bounds.height - place[1]), to: nil)
+        // Given to the page itself, as in the picture checks: a window that is not active takes the first press for itself.
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
+            if type == .leftMouseDown { invited.web.mouseDown(with: event) } else { invited.web.mouseUp(with: event) }
+        }
+        try await settled(invited); press(invited, words)
+        try await expect(invited, "text: " + words, ids: ["text"], "a press on the words of a new report puts the caret where they say")
+        v.remove(invited)
+        print("PASS: typing where whole results were, after Return, Delete and Undo, in a report left empty and in a new one"); fflush(stdout)
     }
 }

@@ -38,29 +38,41 @@ function wholeEntry({entry,range}) {
   const all=document.createRange();all.selectNodeContents(entry);
   return range.compareBoundaryPoints(Range.START_TO_START,all)<=0&&range.compareBoundaryPoints(Range.END_TO_END,all)>=0;
 }
-function removeSelection(range,backward) {
-  if(!range)return false;
+// With `line`, Return over whole results: they go in the same way, and an empty paragraph with the caret in it takes their place, at
+// the end of the result before them, else at the start of the one after them. The browser's own command would leave that paragraph,
+// and what is typed next, outside every result. A selection that begins inside a result is left to the browser.
+function removeSelection(range,backward,line=false) {
+  if(!range||line&&range.collapsed)return false;
   if(range.collapsed) {
     const media=adjacentMedia(range,backward);if(!media)return false;
     range=document.createRange();range.selectNode(media);
   }
   const pieces=segments(range);if(!pieces.length)return false;
   const removed=pieces.filter(wholeEntry),partial=pieces.filter(p=>!removed.includes(p));
-  const before=new Map(pieces.map(p=>[p.entry,host.serialize(p.entry)]));
+  if(line&&removed[0]!==pieces[0])return false;
+  const original=entries(),position=original.indexOf(pieces[0].entry);
+  const beside=line?original[position-1]||original.find((entry,i)=>i>position&&!removed.some(p=>p.entry===entry)):null;
+  const touched=[...new Set([...partial.map(p=>p.entry),...(beside?[beside]:[])])];
+  const before=new Map([...pieces.map(p=>p.entry),...touched].map(entry=>[entry,host.serialize(entry)]));
   const encoder=new TextEncoder();
   // Keep this transaction within the same budget as rich cut/paste and undo.
   if([...before.values()].reduce((n,html)=>n+encoder.encode(html).length*2,0)>60_000_000) {
     host.post({action:'transferNotice',text:'This deletion is too large to keep in Undo. Select fewer report sections.'});return true;
   }
   const first=pieces[0],caret=first.range.cloneRange();caret.collapse(true);
-  const original=entries(),position=original.indexOf(first.entry);
   for(const piece of [...partial].reverse())deletePiece(piece);
+  if(beside) {
+    const paragraph=document.createElement('p');paragraph.append(document.createElement('br'));
+    if(position>0)beside.append(paragraph);else beside.prepend(paragraph);
+    caret.selectNodeContents(paragraph);caret.collapse(true);
+  }
   host.protect();
-  const edits=partial.map(({entry})=>({id:entry.dataset.resultId,html:host.serialize(entry)})).filter(e=>e.html!==before.get(pieces.find(p=>p.entry.dataset.resultId===e.id).entry));
+  const edits=touched.map(entry=>({entry,id:entry.dataset.resultId,html:host.serialize(entry)})).filter(e=>e.html!==before.get(e.entry)).map(({id,html})=>({id,html}));
   for(const {entry} of removed){host.detach(entry);entry.remove();}
+  host.heard(touched,removed.map(p=>p.entry));
   if(edits.length||removed.length)host.post({action:'editBodies',edits,remove:removed.map(p=>p.entry.dataset.resultId)});
   const notice=emptyNotice();if(notice)notice.hidden=entries().length>0;
-  if(first.entry.isConnected)selectRange(caret);
+  if(beside||first.entry.isConnected)selectRange(caret);
   else {
     const remaining=entries(),target=remaining[Math.min(position,remaining.length-1)];
     if(target){const next=document.createRange();next.selectNodeContents(target);next.collapse(position<remaining.length);selectRange(next);}
@@ -68,6 +80,7 @@ function removeSelection(range,backward) {
   }
   host.remember();return true;
 }
+export const lineForResults=()=>removeSelection(clampSelection(currentRange()),false,true);
 export function selectAllResults() {
   const list=entries();if(!list.length)return false;
   selectRange(entryRange(list[0],list.at(-1)));anchor=list[0].dataset.resultId;return true;

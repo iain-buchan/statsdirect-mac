@@ -923,6 +923,28 @@ private final class WorksheetMenuProbe: NSObject {
         try check(unpairedRan, "with A1:B3 selected and the worksheet refreshed, the unpaired t test takes the selection without asking again: exactly rows 2–3, reported (reads: \(unpairedRefreshed))")
         v.remove(unpairedHeadings)
 
+        // One cell by itself is where the cursor stands, not data: Windows asks for the data then (IGrid.HasSelection). The user-defined
+        // function takes a selected column without asking, and with the cursor in A3 it took that one row. It waits with no column
+        // chosen, and a column ticked in the form has all its rows. The same holds with the cursor on a column's name.
+        for (row, place) in [(2, "a value"), (0, "a column's name")] {
+            v.tabs.selectTabViewItem(grid.item)
+            _ = try await js(grid, "statsDirectGrid.selectCells({x:0,y:\(row),width:1,height:1});true")
+            try await wait { try await yes(grid, "document.querySelector('.formula label').textContent==='A\(row + 1)'") }
+            expectedColumns = []; expectedRange = nil
+            try await recordColumnReads()
+            let cursor = try await open("ApplyFunction")
+            try await wait { try await yes(cursor, "document.querySelectorAll('.column-chooser input').length===6") }
+            try await Task.sleep(nanoseconds: 700_000_000)
+            let cursorReads = try await columnReads()
+            let nothingTaken = try await yes(cursor, "!document.querySelector('.column-chooser input:checked')&&!document.querySelector('.no-data')")
+            try check(cursorReads == "none" && nothingTaken, "with only the cursor on \(place), the user-defined function takes no data and lists the columns to choose (reads: \(cursorReads))")
+            _ = try await js(cursor, "document.querySelector('.column-chooser input').click();true")
+            try await wait { try await yes(cursor, "document.querySelectorAll('.column-chooser input:checked').length===1") }
+            let allRows = try await js(cursor, "[...document.querySelectorAll('.row-range input')].map(i=>i.value).join('–')") as? String ?? ""
+            try check(allRows == "2–6", "a column ticked there has all its rows, 2–6 (shown: \(allRows))")
+            v.remove(cursor)
+        }
+
         // Continue from Worksheet AI opens the paired t test for the column names alone, which reads none of the rows below them.
         try await select(1, rows: 0...0)
         try await recordColumnReads()
@@ -1138,6 +1160,8 @@ extension AnalysisWorkflowTests {
         try await choose(apart, "Barrels, oil to Gallon (US)")
         try await submit(apart)
         try await wait { apart.completedJobID != nil }
+        // The run is complete a moment before its columns are written, here and below.
+        try await wait { try await yes(grid, "statsDirectGrid.columnValues({columns:[2],first:1,last:1}).columns[0].values[0]!=='Visit date'") }
         let beside = try await yes(grid, """
         (()=>{const columns=statsDirectGrid.columnValues({columns:[0,1,2,3,4,5],first:1,last:13}).columns.map(c=>c.values);
           return columns[0][0]==='First' && columns[1][0]==='Second' && columns[1][8]==='11'
@@ -1442,6 +1466,7 @@ extension AnalysisWorkflowTests {
         try await choose(convert, "Barrels, oil to Gallon (US)")
         try await submit(convert)
         try await wait { convert.completedJobID != nil }
+        try await wait { try await yes(grid, "statsDirectGrid.columnValues({columns:[0],first:1,last:1}).columns[0].values[0]!=='A'") }
         let inPlace = try await yes(grid, """
         (()=>{const read = column => statsDirectGrid.columnValues({columns:[column],first:1,last:11}).columns[0].values;
           return read(0).join('|')==='A {Gallon (US)}|420|840|1260|1680||||||' && read(3).join('|')==='D {Gallon (US)}|42|126|294|378||||||'
@@ -1479,6 +1504,7 @@ extension AnalysisWorkflowTests {
             try await submit(form)
             try await wait { form.completedJobID != nil }
             let read = "statsDirectGrid.columnValues({columns:[\(count)],first:1,last:12}).columns[0].values.join('|')"
+            try await wait { (try await js(sheet, read) as? String)?.hasPrefix("Result|") == true }
             let written = try await js(sheet, read) as? String
             try check(written == "Result|" + expected, "whole columns with a longer one beside them: the results end with the data, with * for a missing value among them (\(expression): \(written ?? "unreadable"))")
         }

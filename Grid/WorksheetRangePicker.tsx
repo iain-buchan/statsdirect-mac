@@ -28,6 +28,7 @@ export function WorksheetRangePicker({request,selectionLabel,read,readSource,rea
         if (source.selectionError) throw new Error(source.selectionError);
         if (source.slices?.length && !request.allowsAreas) throw new Error('Select one worksheet area for this input.');
         if (headingsOnly(source)) throw new Error('This selection contains only column names. Select the data rows.');
+        if (source.cursorOnly) throw new Error('This selection is a single cell. Select the data rows.');
         const count = source.slices?.length ?? source.selection.length;
         const min = request.minimum ?? 1;
         if (count < min || count > role.max) throw new Error(min === role.max

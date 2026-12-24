@@ -138,4 +138,10 @@
   }
   new MutationObserver(ensureDraft).observe(root,{childList:true});
   ensureDraft();
+  // "Type here" stands above the place where typing goes: a press on those words puts the caret there.
+  document.getElementById('report-empty').addEventListener('mousedown',event=>{
+    const line=root.querySelector('.report-entry p');
+    if(event.button!==0||!root.isContentEditable||!line)return;
+    event.preventDefault();root.focus({preventScroll:true});window.getSelection().collapse(line,0);
+  });
 })();

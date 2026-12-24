@@ -196,8 +196,10 @@ extension Viewer {
         } else { pushReportChange(doc, change) }
         for change in changes { updateReportText(doc, id: change.id, html: change.after, refresh: false) }
         if !removed.isEmpty {
+            // The page has taken these results out itself. Sending it the results that remain would also take out what has been
+            // typed there since, in a report left empty.
             doc.reportEntries?.removeAll { removing.contains($0.id) }; doc.reportRevision += 1
-            syncReportEntries(doc, changed: [])
+            doc.operationName = doc.reportEntries?.last?.operation
         }
         doc.hasSVG = doc.reportEntries?.contains(where: { ($0.editedBody ?? $0.body).contains("<svg") }) ?? false
         reportEditHistory(doc)

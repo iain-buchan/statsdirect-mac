@@ -99,10 +99,25 @@ import PDFKit
                 .concat([save.textContent,save.getBoundingClientRect().bottom,innerHeight,body.scrollHeight,body.clientHeight,root.scrollHeight,document.querySelector('[name=colour0]').value]).join(' ');})()
             """) as? String ?? ""
         try check(wrong.hasPrefix("Save options "),"Graphics Options shows Windows' choices, scrolls and keeps Save in view [\(wrong)]")
-        try check(try await yes(page,"""
-            [...document.querySelectorAll('.settings-form input[type=color]')].every(field=>{const s=getComputedStyle(field);
-              return field.clientHeight-parseFloat(s.paddingTop)-parseFloat(s.paddingBottom)>=14&&field.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight)>=30;})
-            """),"each colour has room to be seen in its box")
+        // What is seen in the middle of each box is its colour, however this macOS draws such a field. A series is a closed section, whose
+        // fields have no size on macOS 15: each is opened, as the user does.
+        var unseen:[String]=[]
+        for series in 0..<10 {
+            let field=try await js(page,"""
+                (()=>{const f=document.querySelector('[name=colour\(series)]');for(const d of document.querySelectorAll('details'))d.open=d.contains(f);f.scrollIntoView({block:'center'});const r=f.getBoundingClientRect(),s=getComputedStyle(f);
+                  return [r.x+r.width/2,r.y+r.height/2,parseInt(f.value.slice(1),16),f.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight),f.clientHeight-parseFloat(s.paddingTop)-parseFloat(s.paddingBottom)];})()
+                """) as? [Double] ?? []
+            guard field.count==5 else { unseen.append("\(series): no field");continue }
+            let image=try await page.web.takeSnapshot(configuration:nil)
+            guard let data=image.tiffRepresentation,let picture=NSBitmapImageRep(data:data) else { unseen.append("\(series): no picture");continue }
+            let scale=Double(picture.pixelsWide)/Double(page.web.bounds.width)
+            let middle=picture.colorAt(x:Int(field[0]*scale),y:Int(field[1]*scale))?.usingColorSpace(.sRGB)
+            let seen=[middle?.redComponent ?? -1,middle?.greenComponent ?? -1,middle?.blueComponent ?? -1].map { Int(($0*255).rounded()) }
+            let value=Int(field[2]),chosen=[value>>16&255,value>>8&255,value&255]
+            // The picture is in the screen's own colours, a little off the page's.
+            if field[3]<30 || field[4]<14 || zip(seen,chosen).contains(where:{ abs($0-$1)>45 }) { unseen.append("\(series): \(chosen) seen as \(seen), room \(field[3]) by \(field[4])") }
+        }
+        try check(unseen.isEmpty,"each colour is seen in its box \(unseen)")
         try check(try await yes(page,"[...document.querySelectorAll('input,textarea')].every(field=>!field.spellcheck)"),"what is typed in a form is not changed")
         v.window.setContentSize(size)
         try await set(page,"labelFamily","Verdana");try await set(page,"titleFamily","Georgia");try await set(page,"colour0","#c81e64")

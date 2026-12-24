@@ -259,8 +259,13 @@ import PDFKit
         precondition(report.reportEntries!.isEmpty,"typing into a blank report can be undone")
         v.editReport(report,["action":"redoText"]);try await settled(report)
         precondition(try await report.web.evaluateJavaScript("document.getElementById('report-results').textContent.includes('A new interpretation')") as? Bool==true,"blank-report typing can be redone")
+        // After Redo the caret is in the restored text, as after typing it, so the button is disabled for that text; until 1.2.12 it was
+        // in no result.
+        try await waitForToolbar("(()=>{const b=document.querySelector('[data-command=continueInR]');return b.disabled&&b.dataset.how==='selection'&&b.dataset.target===document.querySelector('.report-entry').dataset.resultId;})()", "after Redo the caret is in the restored text")
         // The R button is disabled while the report has no recorded result (data-how none), its tooltip saying why; the native handler
         // still answers a request with no result in the status line, as the Windows one does for its menu and shortcut
+        _=try await report.web.evaluateJavaScript("getSelection().removeAllRanges();document.activeElement?.blur()")
+        try await waitForToolbar("document.querySelector('[data-command=continueInR]').dataset.how==='none'", "with the cursor in no result the R button has none")
         precondition(try await report.web.evaluateJavaScript("(()=>{const b=document.querySelector('[data-command=continueInR]');return b.disabled&&b.dataset.how==='none'&&b.dataset.target===''&&b.title==='Continue in R: run an analysis into this report first'&&document.querySelector('[data-command=methodHelp]').disabled;})()") as? Bool==true,"plain report text disables the R button, with the reason in its tooltip, and Help")
         v.performReportAction(report,action:"continueInR",resultID:nil)
         precondition(v.status.stringValue=="No result to continue in R: run an analysis into this report first.","a request with no result says so in the status line: \(v.status.stringValue)")

@@ -30,6 +30,24 @@ test('the range picker binds a rectangle to its worksheet revision and reads its
   assert.throws(() => columnValues(book,0,updated),/changed/i);
 });
 
+test('one cell by itself is where the cursor stands: an analysis takes neither its column nor its row from it', () => {
+  const book = new WorkbookStore();
+  book.load({name: 'Cursor', sheets: [{name: 'Values', rows: 20, columns: 3, headerRow: true, cells: [
+    {col: 0, row: 0, text: 'x', kind: 'text'}, {col: 1, row: 0, text: 'y', kind: 'text'},
+    ...[1, 2, 3, 4].map(n => ({col: 0, row: n, text: String(n), kind: 'number'})), ...[5, 6].map((n, i) => ({col: 1, row: i + 1, text: String(n), kind: 'number'}))]}]});
+  const at = (x, y, width = 1, height = 1) => ({x, y, width, height}), taken = selection => analysisMetadata(book, 0, {columns: [], ...selection});
+  for (const cell of [at(0, 2), at(1, 0), at(2, 9)]) for (const picker of [false, true]) {
+    const source = analysisMetadata(book, 0, {columns: [], range: cell}, picker);
+    assert.deepEqual([source.selection, source.range, source.screen, source.slices, source.cursorOnly], [[], undefined, undefined, undefined, true]);
+    // Columns ticked in the form have all their rows, wherever the cursor is.
+    assert.deepEqual([worksheetRows(source, [1]), worksheetRows(source, [1, 0])], [{first: 2, last: 3}, {first: 2, last: 5}]);
+  }
+  // Two cells, a whole column and separate cells are chosen.
+  assert.deepEqual([taken({range: at(0, 2, 1, 2)}).range, taken({range: at(0, 2, 2, 1)}).selection], [{first: 3, last: 4}, [0, 1]]);
+  assert.deepEqual([taken({columns: [1]}).selection, taken({columns: [1], range: undefined}).cursorOnly], [[1], undefined]);
+  assert.equal(taken({areas: [at(0, 2), at(1, 1)], range: at(1, 1)}).slices.length, 2);
+});
+
 test('snapshot round trip keeps every kind, text and formula, and tolerates odd buffer offsets', () => {
   const sheets = [{name: 'Données ✓', columns: [
     column(0, [0, 1, 5, MAX_ROWS - 1], [2, 1, 3, 6], [NaN, 1.5, NaN, NaN], [[0, 'id'], [2, '2024-02-29 12:34:56'], [3, '#DIV/0!']]),

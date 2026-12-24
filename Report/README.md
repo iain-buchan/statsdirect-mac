@@ -32,6 +32,8 @@ Select report content and **Copy** (⌘C), then paste into Excel. Tables remain 
 
 The Enter-after-picture behavior in `editor.mjs` comes from Windows `8c4b1c4545c1d6b2bab9c50285a6bfbf2ca98d25`; `editor.mjs`, `transfer.mjs` and `export.mjs` match Windows `8d6e7a6d98f26eff1535acf226a867a185aaceb2` without moving the calculation-engine pin. This also retains picture selection through a real click with pointer capture and offers optional native image data from the captured clipboard fragment. Native image/keyboard checks are in `Tests/report-image-checks.swift` and run in both report and combined WebKit integration suites (`--images-only` selects them in the report runner).
 
+Mac 1.2.12 keeps the caret inside a result, which that code (and Windows 5.4.19's) did not: `settleCaret`, `absorbStrays` and `protect` in `editor.mjs`, and `lineForResults` in `deletion.mjs`, which is Return over whole results. WebKit also has no place for a letter beside a chart that ends or begins a result: `lineBesidePicture` opens a paragraph when a key is typed there, and a click below a chart that ends the report opens one too (both in `editor.mjs`). Keep these when either file is next brought level with Windows. `Tests/report-deletion-checks.swift` types with key events where results were (`--deletion-only`).
+
 The prebuilt browser bundle and dependency licences are included in `Content/Report`; normal app builds need no JavaScript package installation. Rebuild after changing report JavaScript:
 
 ```sh

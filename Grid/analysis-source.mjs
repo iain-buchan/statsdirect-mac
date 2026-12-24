@@ -32,13 +32,19 @@ function analysisTitle(store, c) {
   return store.excelRows && !(store.headerRow && store.get(c, 0)) ? columnName(c) : store.columnTitle(c);
 }
 
+// One cell by itself is where the cursor stands, not data: Windows asks for the data then (IGrid.HasSelection, GetSelection), also
+// after it has asked once.
+const oneCell = range => range?.width === 1 && range.height === 1;
+
 export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker = false) {
   const sheet = workbook.sheets[sheetIndex], store = sheet.store;
   const firstRow = store.headerRow ? 2 : 1;
   const {areas, rowCount, selectionConflict, revision} = selection;
   const incompatible = selectionConflict || (rowCount && !selection.range && !selection.columns?.length);
   const slices = !incompatible && areas?.length > 1 ? worksheetSlices(areas, store.columns.length) : undefined;
-  const chosen = incompatible || slices ? {selection: []} : worksheetSelection(selection.columns ?? [], selection.range);
+  // Nothing is taken from one cell by itself, neither its column nor its one row.
+  const cursorOnly = !incompatible && !slices && !rowCount && !selection.columns?.length && oneCell(selection.range);
+  const chosen = incompatible || slices || cursorOnly ? {selection: []} : worksheetSelection(selection.columns ?? [], selection.range);
   const columnEnds = store.columns.map((_, c) => columnEnd(store, c));
   const used = store.usedColumns();
   // The workbook and sheet names, the sheet index and whether row 1 holds the titles travel with
@@ -57,6 +63,7 @@ export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker
     formulasStale: store.formulasStale,
     columnEnds,
     ...(forRangePicker ? {pickedRevision: revision} : {}),
+    ...(cursorOnly ? {cursorOnly} : {}),
     width: used.length ? used[used.length - 1] + 1 : 0,
     ...(incompatible ? {selectionError: 'Select worksheet cells or columns for this analysis. Use one kind of selection.'} : {}),
     ...(slices ? {
@@ -128,6 +135,7 @@ export function pickedGroupRanges(workbook, sheetIndex, selection) {
   const sheet = workbook.sheets[sheetIndex], store = sheet.store;
   if (selection.selectionConflict || selection.rowCount) throw new Error('Select cells or column headings for this input.');
   const areas = selection.areas ?? (selection.range ? [selection.range] : []);
+  if (areas.length === 1 && !selection.columns?.length && oneCell(areas[0])) throw new Error('This selection is a single cell. Select the data rows.');
   const ranges = areas.length ? worksheetSlices(areas, store.columns.length) :
     selection.columns.map(column=>({column, firstRow:1, lastRow:columnEnd(store,column)}));
   if (!ranges.length || ranges.some(r=>r.lastRow < r.firstRow)) throw new Error('Select a range containing data.');

@@ -405,4 +405,5 @@
   <Map Name="REPORT_WINDOW" Link="basics/report_window.htm" ResolvedId="1405" />
   <Map Name="COPILOT_SETUP" Link="basics/copilot_setup.htm" ResolvedId="1406" />
   <Map Name="GRAPHICAL_MODELS" Link="graphics/graphical_models.htm" ResolvedId="1407" />
+  <Map Name="PROPENSITY_SCORES" Link="regression_and_correlation/propensity_scores.htm" ResolvedId="1408" />
 </CatapultAliasFile>

@@ -35,7 +35,7 @@ extension Viewer {
             return
         }
         if action == "continueInR" { openRecordInR(entry) }
-        if action == "methodHelp", let path = entry.helpPath ?? (analysisCatalog[entry.operation]?["help"] as? String) {
+        if action == "methodHelp", let path = entry.helpPath ?? methodHelp(ofOperation: entry.operation) {
             openHelp(root.appendingPathComponent(path), title: entry.title)
         }
     }
@@ -171,7 +171,7 @@ extension Viewer {
             // Notebook export resolves a selected input once for every result
             // which references it. Ordinary Continue in R keeps its live reads.
             let pointer: [String: Any] = ["file": frame.file, "path": frame.path, "sheet": frame.sheet,
-                                          "blankBeyond": frame.blankBeyond,
+                                          "blankBeyond": frame.blankBeyond, "mode": frame.mode ?? "",
                                           "columns": frame.columns.map { ["title": $0.title, "column": $0.column, "sheet": $0.sheet ?? frame.sheet,
                                                                           "rows": [$0.rows.lowerBound, $0.rows.upperBound],
                                                                           "hasTitle": $0.hasTitle] }]
@@ -189,8 +189,9 @@ extension Viewer {
             return value
         }
         private func readUncached(_ frame: RunRecordR.Frame) async throws -> [[String: Any]] {
+            let propensity = frame.mode == PropensityRecordReader.mode
             if let grid = RunRecordR.openWorkbook(path: frame.path, file: frame.file, in: viewer.documents) {
-                return try await RunRecordR.read(frame, fromGrid: grid)
+                return propensity ? try await PropensityRecordReader.read(frame, fromGrid: grid) : try await RunRecordR.read(frame, fromGrid: grid)
             }
             if !frame.path.contains("/"), viewer.documents.filter({ $0.kind == "grid" && $0.workbookSourceURL == nil && $0.workbookName == frame.file }).count > 1 {
                 throw RunRecordR.Failure(message: "more than one open workbook is called \(frame.file); close the others to read it")
@@ -210,7 +211,7 @@ extension Viewer {
                 try await reader.open()
                 readers[frame.path] = reader
             }
-            return try await reader.read(frame)
+            return propensity ? try await reader.readPropensity(frame) : try await reader.read(frame)
         }
         func close() async {
             for reader in readers.values { for note in await reader.close() { viewer.status.stringValue = note } }

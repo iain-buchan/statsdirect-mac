@@ -143,7 +143,7 @@ extension Viewer {
         case "captureLearningEvidence": captureLearningEvidence(doc,documentID:body["documentID"] as? String ?? "")
         case "workspace":
             guard doc.learningTask == nil else { return }
-            if let choice = body["choice"] as? String, choice.isEmpty || choice == "__none__" || documents.contains(where:{$0.id == choice && $0.kind != "learn" && !$0.isDiagram}) { doc.learningSourceID = TutorPolicy.disabled ? "__none__" : choice }
+            if let choice = body["choice"] as? String, choice.isEmpty || choice == "__none__" || documents.contains(where:{$0.id == choice && $0.kind != "learn" && !$0.isLocalTool}) { doc.learningSourceID = TutorPolicy.disabled ? "__none__" : choice }
             if let data=documents.first(where:{$0.id==doc.learningSourceID && $0.kind=="grid"}) { selectAIDataDocument(data.id) }
             refreshLearningWorkspace(doc)
         case "aiOptions": configureLearningAI(doc,retry:body["retry"] as? Bool == true)

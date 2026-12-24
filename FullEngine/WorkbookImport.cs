@@ -116,7 +116,7 @@ public static partial class WorkbookIO {
                 }
                 sheets.Add(new Sheet(data.Name, rows, cols, reader.VisibleState is "hidden" or "veryhidden",
                     snapshot == null ? Cells(data).ToList() : new List<Cell>(), count, 0, snapshot,
-                    HiddenSpans: data.HiddenSpans.Count == 0 ? null : data.HiddenSpans));
+                    HiddenSpans: data.HiddenSpans.Count == 0 ? null : data.HiddenSpans, Date1904: date1904 ? true : null));
             } while (reader.NextResult());
             if (sheets.Count == 0) throw new Exception("The workbook contains no worksheets.");
             dataCopies[id] = Path.GetFullPath(path);

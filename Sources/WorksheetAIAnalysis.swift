@@ -32,7 +32,12 @@ struct WorksheetAINotInFront: Error {}
     let menuPath: String
     let worksheetName: String
     let selectionLabel: String
-    var reportTitle: String { destination.title }
+    /// A guided analysis: it opens a tab of its own, takes nothing from the selection and names no report (Windows 5.4.18,
+    /// WorksheetAnalysisProposal).
+    let isGuide: Bool
+    /// What the user reads before Continue about where the results go; nil for a guide, which has `effect` instead.
+    var reportTitle: String? { destination?.title }
+    var effect: String? { isGuide ? "Opens a guide in a tab of its own. You choose the variables there, whatever is selected now." : nil }
     /// The click fingerprint of the moment the selection was captured (Grid/ai-selection.mjs worksheetAISelection).
     let fingerprint: String?
     /// A t test's study design, as Windows gives one to the confirmation of a paired or unpaired t test, whose Change design goes
@@ -44,11 +49,12 @@ struct WorksheetAINotInFront: Error {}
     fileprivate let gridVersion: Int
     fileprivate let webID: ObjectIdentifier
     fileprivate let selection: WorksheetAISelection
-    fileprivate let destination: WorksheetAIReportDestination
+    fileprivate let destination: WorksheetAIReportDestination?
     fileprivate var consumed = false
 
     fileprivate init(method: WorksheetCommand, workbook: Document, selection: WorksheetAISelection, fingerprint: String?,
-                     destination: WorksheetAIReportDestination) {
+                     destination: WorksheetAIReportDestination?) {
+        isGuide = method.isGuide
         methodID = method.id
         methodTitle = method.title
         menuPath = (method.path + [method.label]).joined(separator: " › ")
@@ -140,9 +146,10 @@ private struct WorksheetAISelection: Decodable, Equatable {
 }
 
 extension Viewer {
+    /// The methods that AI Assist names and offers. A guided analysis is one of them, as on Windows since 5.4.18.
     var worksheetAIMethods: [WorksheetCommand] {
         worksheetCommands.filter {
-            !$0.disabled && analysisCatalog[$0.id] != nil
+            !$0.disabled && (analysisCatalog[$0.id] != nil || $0.isGuide)
                 && !["AnalysisOptions", "MetaCalculationOptions", "MetaPlotOptions"].contains($0.id)
         }
     }
@@ -161,12 +168,12 @@ extension Viewer {
         guard let method = worksheetAIMethods.first(where: { $0.id == methodID }) else {
             throw ConversationRScript.Failure(message: "Choose an available method from Analyse.")
         }
-        let destination = worksheetAIReportDestination
+        let destination = method.isGuide ? nil : worksheetAIReportDestination
         let (selection, fingerprint, _) = try await worksheetAIAnalysisSource(workbook, includeSource: false)
-        guard selection.canOpenAnalysis else {
+        guard method.isGuide || selection.canOpenAnalysis else {
             throw ConversationRScript.Failure(message: "Select worksheet cells, worksheet columns, or consecutive rows before choosing a method. Use one kind of selection.")
         }
-        guard destination == worksheetAIReportDestination else { throw worksheetAIAnalysisChanged }
+        guard destination == nil || destination == worksheetAIReportDestination else { throw worksheetAIAnalysisChanged }
         return WorksheetAIAnalysisOffer(method: method, workbook: workbook, selection: selection, fingerprint: fingerprint,
                                         destination: destination)
     }
@@ -182,7 +189,8 @@ extension Viewer {
         offer.consumed = true
         // An edit since a card's reading is that card's to show (its fingerprint holds both revisions), so it is checked below.
         guard offer.workbookID == workbook.id, offer.webID == ObjectIdentifier(workbook.web),
-              offer.gridVersion == workbook.gridVersion || fingerprint != nil, offer.destination == worksheetAIReportDestination,
+              offer.gridVersion == workbook.gridVersion || fingerprint != nil,
+              offer.isGuide || offer.destination == worksheetAIReportDestination,
               let method = worksheetAIMethods.first(where: { $0.id == offer.methodID }) else {
             throw worksheetAIAnalysisChanged
         }
@@ -196,8 +204,17 @@ extension Viewer {
         }
         if let fingerprint, live != fingerprint { throw WorksheetAICardChanged() }
         guard offer.gridVersion == workbook.gridVersion, window.attachedSheet == nil, NSApp.modalWindow == nil,
-              let captured, selection == offer.selection, offer.destination == worksheetAIReportDestination else {
+              let captured, selection == offer.selection,
+              offer.isGuide || offer.destination == worksheetAIReportDestination else {
             throw worksheetAIAnalysisChanged
+        }
+        if offer.isGuide {
+            // The guide of this worksheet, as the menu opens it: with nothing chosen, or as it was left.
+            guard try await bringPropensity(for: workbook) else {
+                offer.consumed = false
+                throw WorksheetAINotInFront()
+            }
+            return
         }
         var source = captured
         if let first = selection.firstRow, let last = selection.lastRow {

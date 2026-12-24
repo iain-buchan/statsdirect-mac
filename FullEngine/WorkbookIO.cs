@@ -47,7 +47,10 @@ public static partial class WorkbookIO {
     public sealed record Sheet(string Name, int Rows, int Columns, bool Hidden, List<Cell> Cells, int Count, int FormulaCount, string Snapshot,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<FormulaRegion> FormulaRegions = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<HiddenSpan> HiddenSpans = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<FormulaRegion> MergedRegions = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<FormulaRegion> MergedRegions = null,
+        // Whether the workbook counts its dates from 1904 (true, or absent): the grid holds a date as text, and this is what
+        // turns it back into the number that the file holds.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Date1904 = null);
     // Zero-based inclusive row/column intervals. These never change calculations or Save As.
     public sealed record HiddenSpan(bool Columns, int First, int Last);
     public sealed record Patch(string Name, List<Cell> Cells);
@@ -276,7 +279,7 @@ public static partial class WorkbookIO {
                 sheets.Add(new Sheet(info.Name, rows, cols, info.Hidden, cells, count, formulas, snapshot,
                     data.FormulaRegions.Count == 0 ? null : data.FormulaRegions,
                     data.HiddenSpans.Count == 0 ? null : data.HiddenSpans,
-                    data.MergedRegions.Count == 0 ? null : data.MergedRegions));
+                    data.MergedRegions.Count == 0 ? null : data.MergedRegions, package.Date1904 ? true : null));
                 index++;
             }
         }
@@ -967,11 +970,15 @@ public static partial class WorkbookIO {
         // Keep the metadata even when cell values are written to sparse snapshots.
         bool Set(string key) => reader.GetAttribute(key) is "1" or "true" or "on";
         bool Zero(string key) => double.TryParse(reader.GetAttribute(key), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && n == 0;
+        // Rows hidden by default (as when every row below the data is hidden): the file then writes out the rows that are shown,
+        // so a row it does not write is hidden and a row it writes is hidden only when it says so.
+        bool hiddenByDefault = false, noDefaultHeight = false;
+        int nextRow = 0;
+        void HideUnwritten(int before) { if (hiddenByDefault && before > nextRow) data.Hide(false, nextRow, before - 1); }
         while (reader.Read()) {
             if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != MainNs) continue;
             if (reader.LocalName == "sheetData") break;
-            if (reader.LocalName == "sheetFormatPr" && (Set("zeroHeight") || Zero("defaultRowHeight")))
-                data.Hide(false, 0, MaxRows - 1);
+            if (reader.LocalName == "sheetFormatPr") { noDefaultHeight = Zero("defaultRowHeight"); hiddenByDefault = noDefaultHeight || Set("zeroHeight"); }
             if (reader.LocalName == "col" && (Set("hidden") || Zero("width"))) {
                 if (int.TryParse(reader.GetAttribute("min"), out var first) && int.TryParse(reader.GetAttribute("max"), out var last)
                     && first >= 1 && last >= first && last <= MaxCols) data.Hide(true, first - 1, last - 1);
@@ -980,6 +987,7 @@ public static partial class WorkbookIO {
         }
         if (reader.EOF) return;
         if (reader.IsEmptyElement) {
+            HideUnwritten(MaxRows);
             if (!valuesOnly) ReadMergedRegions(reader, data);
             return;
         }
@@ -989,7 +997,9 @@ public static partial class WorkbookIO {
             if (reader.NodeType != XmlNodeType.Element) continue;
             if (reader.LocalName == "row") {
                 rowNumber = int.TryParse(reader.GetAttribute("r"), NumberStyles.None, CultureInfo.InvariantCulture, out var rn) ? rn : rowNumber + 1;
-                if (Set("hidden") || Zero("ht")) data.Hide(false, rowNumber - 1, rowNumber - 1);
+                HideUnwritten(rowNumber - 1);
+                nextRow = Math.Max(nextRow, rowNumber);
+                if (Set("hidden") || Zero("ht") || noDefaultHeight && reader.GetAttribute("ht") == null) data.Hide(false, rowNumber - 1, rowNumber - 1);
                 colNumber = 0;
                 continue;
             }
@@ -1064,6 +1074,7 @@ public static partial class WorkbookIO {
             count++; if (formula.Length > 0) formulaCount++;
             rows = Math.Max(rows, row0 + 1); cols = Math.Max(cols, col0 + 1);
         }
+        HideUnwritten(MaxRows);
         if (!valuesOnly) ReadMergedRegions(reader, data);
     }
     // Excel stores merges after sheetData. Graphical models must skip the entire merged heading, including its anchor.

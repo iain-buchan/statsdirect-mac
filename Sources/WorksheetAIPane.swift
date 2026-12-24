@@ -683,6 +683,9 @@ final class WorksheetAIPlotLabel: NSTextField {
     static func analysisRanReply(_ method: String, offerFollows: Bool) -> String {
         "The \(method) analysis has run. Its results are in the report." + (offerFollows ? "" : " Ask here if you would like help with them.")
     }
+    static func guideOpenedReply(_ method: String) -> String {
+        "The \(method) guide is open in a tab of its own. Choose its variables there. Come back to this worksheet to ask for help with it."
+    }
     static func analysisOpenedReply(_ method: String) -> String {
         "The \(method) setup is open in its own tab. Check its options and choose Run. StatsDirect asks for any other data or settings it needs. Ask here if you would like help with the result."
     }
@@ -2472,9 +2475,15 @@ final class WorksheetAIPlotLabel: NSTextField {
                 // Why a Gemini reply ended stays beside its question (Windows 5.4.12). It is never sent with a later one.
                 // A blocked request with nothing shared says how to share, naming the sharing button as it reads (Windows 5.4.17).
                 let turnReason = provider == .gemini && !stopped ? (error as? GeminiFailure).flatMap { $0.kind == .turn ? $0.message : nil } : nil
+                // The conversation then also names the Help page closest to the question (Windows 5.4.18): Gemini cannot search
+                // StatsDirect Help. The line under the question box says the same without the page.
                 let sharingButtonWords = currentQuestionOnly ? "Question only" : "Workbook not shared"
-                let geminiReason = turnReason.map {
-                    GeminiText.failureText($0, nothingShared: !shared && !singleResult, worksheetButton: sharingButtonWords, report: false)
+                let nothingShared = !shared && !singleResult
+                let geminiLine = turnReason.map {
+                    GeminiText.failureText($0, nothingShared: nothingShared, worksheetButton: sharingButtonWords, report: false)
+                }
+                let geminiReason = geminiLine.map {
+                    $0 + GeminiText.helpLink(turnReason ?? "", nothingShared: nothingShared, question: question, help: self.viewer.helpFolder)
                 }
                 if !partial.isEmpty {
                     // An incomplete reply: its completed code can still be copied, or opened in R for review, as on Windows
@@ -2510,7 +2519,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                     let back = conversation === chat && input.string.isEmpty
                     if back { input.string = question; chat.draft = question }
                     // A question that never left says so where it cannot be missed.
-                    showNotice(AIConnectionText.failure(error, questionBack: back), warning: !sent)
+                    showNotice(geminiLine ?? AIConnectionText.failure(error, questionBack: back), warning: !sent)
                 }
             }
         }
@@ -2732,7 +2741,8 @@ final class WorksheetAIPlotLabel: NSTextField {
                 guard seen.insert(id).inserted, let method = catalogue.first(where: { $0.id == id }) else { continue }
                 let button = WorksheetAIWrappingButton(title: method.title, target: self, action: #selector(pickMethod(_:)))
                 button.identifier = NSUserInterfaceItemIdentifier(id)
-                button.setAccessibilityHelp("Review the selection and report destination for this analysis.")
+                button.setAccessibilityHelp(method.isGuide ? "Review what this guide does before it opens."
+                                            : "Review the selection and report destination for this analysis.")
                 // Some titles are wider than the narrowest pane ("Friedman and Cochran (nonparametric two-way ANOVA) tests").
                 button.wrapsTitle = true
                 button.availableTitleWidth = availableChoiceWidth
@@ -3512,8 +3522,11 @@ final class WorksheetAIPlotLabel: NSTextField {
                 offerDetails.isHidden = origin == nil
                 changeSample.isHidden = origin == nil
                 changeDesign.isHidden = origin != nil || prepared.design == nil
-                offerLabel.stringValue = prepared.methodTitle + "\nMenu: " + prepared.menuPath + "\nWorksheet: " + prepared.worksheetName
-                    + "\nSelection: " + prepared.selectionLabel + "\nReport: " + prepared.reportTitle
+                var lines = [prepared.methodTitle, "Menu: " + prepared.menuPath, "Worksheet: " + prepared.worksheetName]
+                lines.append("Selection: " + prepared.selectionLabel)
+                if let report = prepared.reportTitle { lines.append("Report: " + report) }
+                if let effect = prepared.effect { lines.append(effect) }
+                offerLabel.stringValue = lines.joined(separator: "\n")
                 showNotice("")
                 render()
                 // A branch taken with the keyboard leaves the focus on Continue, the offer's first button, as on Windows.
@@ -3554,7 +3567,8 @@ final class WorksheetAIPlotLabel: NSTextField {
                 }
                 // The method opens in a tab in front, which takes the keyboard focus, as Windows' dialog takes it once Continue
                 // has retired the confirmation and cleared the notice line (ScriptAIPane.WorksheetAnalysis.cs:393-397, :441-445).
-                if let opened = viewer.active, opened !== workbook { viewer.window.makeFirstResponder(opened.web) }
+                // A guide's tab has taken the focus itself (PropensityGuide.broughtToFront).
+                if let opened = viewer.active, opened !== workbook, !opened.isLocalTool { viewer.window.makeFirstResponder(opened.web) }
                 cardFocus = false
                 conversation?.showsMethodChoices = false
                 // The card goes and the method starters stay retired, so the conversation says where the analysis went, as on
@@ -3562,7 +3576,8 @@ final class WorksheetAIPlotLabel: NSTextField {
                 // once the method has opened, so a refused Continue leaves the conversation as it was.
                 openedAnalysis = nil
                 if let chat = conversation, workbookID == workbook.id {
-                    appendLocalExchange(Self.continueQuestion, reply: Self.analysisOpenedReply(offer.methodTitle), in: chat)
+                    appendLocalExchange(Self.continueQuestion, reply: offer.isGuide ? Self.guideOpenedReply(offer.methodTitle)
+                                        : Self.analysisOpenedReply(offer.methodTitle), in: chat)
                     // Windows 5.3.43: under that line the conversation keeps the method, the selection at Continue and, after a
                     // sample card, its counts and the reason for the choice. The record is a field of the row beside its text,
                     // and only a row's role and text travel with a later question (ChatGPTTutor.prompt): it stays on this Mac.

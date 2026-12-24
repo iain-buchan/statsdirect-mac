@@ -76,6 +76,7 @@ export class WorkbookStore {
         hidden: sheet.hidden,
         hiddenSpans: sheet.hiddenSpans ?? [],
         mergedRegions: sheet.mergedRegions ?? [],
+        date1904: !!sheet.date1904,
         lettersOnly: !!workbook.dataCopy,
         store
       };

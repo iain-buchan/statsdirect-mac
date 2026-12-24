@@ -6,7 +6,7 @@ import Foundation
 /// exactly as it is: the page shows it and the host reads it from the same reply.
 enum WorksheetAIMarkers {
     private static let marker = try! NSRegularExpression(
-        pattern: #"[ \t]*(?:`\[\[method:([A-Za-z0-9_]+)\]\]`|\[\[method:([A-Za-z0-9_]+)\]\])"#)
+        pattern: #"[ \t]*(?:`\[\[method:([A-Za-z0-9_-]+)\]\]`|\[\[method:([A-Za-z0-9_-]+)\]\])"#)
     private static let fence = try! NSRegularExpression(
         pattern: #"^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})(.*)$"#)
     private static let emptyItem = try! NSRegularExpression(pattern: #"^[ \t>]*(?:[-*+]|\d{1,9}[.)])?[ \t]*$"#)

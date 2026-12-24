@@ -10,6 +10,7 @@ import {worksheetCommands} from './worksheet-commands.mjs';
 import {worksheetRImport} from './worksheet-r.mjs';
 import {graphicalBook, graphicalSnapshot, canSaveTabularDocument} from './graphical-book.mjs';
 import {graphicalSheets, graphicalHeadings, graphicalSelected} from './graphical-headings.mjs';
+import {answered, propensityColumns, propensitySheet, selectedColumns} from './propensity-sheet.mjs';
 import type {WorksheetCommand} from './WorksheetAnalysis';
 import {findCell} from './find.mjs';
 import { columnName, delimitedText, MAX_ROWS, MAX_COLS } from './store.mjs';
@@ -386,6 +387,12 @@ function App() {
         if (valueEdit.current || inlineEdit.current) throw new Error('Finish editing the worksheet before reading headings.');
         return graphicalHeadings(workbook, sheet, row, from, to, expected);
       },
+      // Propensity Scores and Regression (Windows 5.4.18): the worksheet in view, one snapshot of a worksheet for its tab, the
+      // columns that the selection names, and the columns of a recorded run for its script in R (propensity-sheet.mjs).
+      propensitySource: () => answered(() => { commitForRead(); return {sheet: workbook.sheets[sheetIndex].name}; }),
+      propensitySheet: (request: any) => answered(() => { commitForRead(); return propensitySheet(workbook, request); }),
+      propensitySelection: (request: any) => answered(() => { commitForRead(); return {letters: selectedColumns(workbook, sheetIndex, readSelection(), request)}; }),
+      propensityColumns: (request: any) => answered(() => { commitForRead(); return propensityColumns(workbook, request); }),
       matchesWorksheetNames: (names: string[]) =>
         names.length === workbook.sheets.length && names.every((name, index) => workbook.sheets[index].name === name),
       // The cells that go with a question to Claude, Copilot or Gemini: the selected block, or the whole worksheet in view,
@@ -636,6 +643,7 @@ function App() {
     selectionLabel={selectionAddress(dataSelection(selection),{columns:store.columns.length,rows:store.rows}).label}
     read={()=>pickedGroupRanges(workbook,sheetIndex,selectionForAnalysis())}
     readSource={()=>analysisMetadata(workbook,sheetIndex,selectionForAnalysis(),true)}
+    readColumns={columns=>{commitForRead();return selectedColumns(workbook,sheetIndex,readSelection(),columns);}}
     advance={()=>{selectionRef.current=note(empty);setSelection(empty);grid.current?.focus();}}
     finish={result=>{endRangePick(rangePick.token,!result);native('worksheetRangesPicked',{token:rangePick.token,...result});}}/>}
   {findOpen&&<div className="grid-find" role="search" aria-label="Find in worksheet">

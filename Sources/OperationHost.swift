@@ -8,6 +8,8 @@ struct WorksheetCommand: Encodable {
     let path: [String]
     var disabled = false
     var helpKeywords: [String]?
+    /// A guided analysis, which opens in a tab of its own and has its variables chosen there (Windows WorksheetCommand.IsGuide).
+    @MainActor var isGuide: Bool { id == PropensityGuide.command }
 }
 
 extension Viewer {
@@ -31,7 +33,15 @@ extension Viewer {
                         // The Windows menu's own command item (5.4.14), in the place Windows gives it. A local editor with no data
                         // requirement: deliberately outside the worksheet commands and the AI catalogues.
                         item.target = self; item.action = #selector(showGraphicalModels)
-                        item.toolTip = "Draw a causal diagram and review adjustment sets"
+                        item.toolTip = node["tooltip"] as? String
+                    } else if node["command"] as? String == PropensityGuide.command {
+                        // The Windows menu's own command item (5.4.18): a guided analysis in a tab of its own. Analyse and the
+                        // assistants know it by name, as a guide that chooses no variable and runs nothing.
+                        item.target = self; item.action = #selector(showPropensityScores)
+                        item.toolTip = node["tooltip"] as? String
+                        let keywords = helpPane.keywords(forTopic: String(PropensityGuide.helpPath.dropFirst(5)))
+                        worksheetCommands.append(WorksheetCommand(id: PropensityGuide.command, label: title, title: title, path: path,
+                                                                 helpKeywords: keywords.isEmpty ? nil : keywords))
                     } else if let operation = node["operation"] as? String {
                         item.toolTip = analysisCatalog[operation]?["unavailable"] as? String
                         item.target = self; item.action = #selector(openAnalysisOperation(_:)); item.representedObject = operation
@@ -61,6 +71,7 @@ extension Viewer {
         guard active === source, window.attachedSheet == nil,
               let command = worksheetCommands.first(where: { $0.id == id && !$0.disabled }) else { return }
         if command.id == "calculator" { showCalculator(); return }
+        if command.isGuide { showPropensityScores(); return }
         openAnalysisOperation(command.id, label: command.label, sourceID: source.id)
     }
     func openAnalysisOperation(_ operation: String, label: String, sourceID: String?,
@@ -207,7 +218,7 @@ extension Viewer {
         operationRequest(request, doc: doc, id: id)
     }
     func methodHelpPath(_ doc: Document) -> String? {
-        if let operation = doc.operationName, let path = analysisCatalog[operation]?["help"] as? String { return path }
+        if let operation = doc.operationName, let path = methodHelp(ofOperation: operation) { return path }
         return doc.followOnDefinition?["help"] as? String
     }
     func bundledMethodHelpFile(_ path: String) -> URL? {
@@ -327,6 +338,10 @@ extension Viewer {
     func finishWorksheetRangePick(_ grid: Document, _ body: [String: Any]) {
         guard let pick = grid.worksheetRangePick, (body["token"] as? String) == pick.token else { return }
         grid.worksheetRangePick = nil
+        if let guide = propensityGuides.first(where: { $0.document.id == pick.formID }) {
+            guide.picked(active === grid ? body["letters"] as? [String] : nil, from: grid)
+            return
+        }
         guard let form = documents.first(where: { $0.id == pick.formID && $0.analysisJobID == pick.jobID }),
               form.operationSnapshotSourceID == grid.id, !form.analysisCancelled else { return }
         var reply: [String: Any] = ["token": pick.token]
@@ -350,7 +365,8 @@ extension Viewer {
             grid.worksheetRangePick = nil
             grid.web.callAsyncJavaScript("window.statsDirectGrid?.endWorksheetRangePick(token)", arguments: ["token": pick.token],
                                          in: nil, in: .page, completionHandler: nil)
-            operationScript(form, "worksheetRangesPicked", ["token": pick.token])
+            if let guide = propensityGuide(form) { guide.picked(nil) }
+            else { operationScript(form, "worksheetRangesPicked", ["token": pick.token]) }
         }
     }
     // A form reads the worksheet columns it needs when a step is submitted (Grid/analysis-source.mjs).

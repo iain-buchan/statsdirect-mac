@@ -177,6 +177,9 @@ jobs:
           STATSDIRECT_DAG_BOOK_TESTS="$work" bash Scripts/test-graphical-models.sh "$PWD/StatsDirect.app"
           python3 "$tests/workbook-check.py" --exchange "$work/windows-return.xlsx" --origin "$work/mac-origin.xlsx"
           python3 "$tests/workbook-check.py" --exchange "$work"/result-*/saved-windows-origin.xlsx --kept "$work/windows-origin.xlsx"
+      - name: Propensity Scores and Regression
+        if: matrix.group == 'forms'
+        run: R_SCRIPT="$(command -v Rscript)" bash Scripts/test-propensity.sh "$PWD/StatsDirect.app"
       - name: Excel and data file tests
         if: matrix.group == 'engine'
         run: |
@@ -196,6 +199,14 @@ jobs:
         run: |
           node Tests/worksheet-r-rules.mjs "$(command -v Rscript)"
           python3 Tests/test_worksheet_r_examples.py .build/workbook-driver "$(command -v node)" "$(command -v Rscript)"
+      - name: Propensity calculations, records and scripts
+        if: matrix.group == 'engine'
+        # Windows' own tests of the page's calculations and of the script behind Continue in R, from the pinned engine, then
+        # the record and its script through the Mac's engine. ./test.sh above built the engine driver.
+        run: |
+          python3 Tests/Propensity/test_shared.py
+          (cd FullEngine/Upstream/tests/Propensity && STATSDIRECT_RSCRIPT="$(command -v Rscript)" node --test weighting.test.cjs matching.test.cjs recipe.test.cjs)
+          python3 Tests/Propensity/test_record.py Tests/engine-driver
       - name: Offline HTML5 help
         if: matrix.group == 'engine'
         run: |

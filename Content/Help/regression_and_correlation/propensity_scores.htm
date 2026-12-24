@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="en" data-help-target="desktop" data-help-skin="flare" data-help-root="../" data-current-topic="regression_and_correlation/propensity_scores.htm"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Propensity Scores and Regression - StatsDirect</title><link rel="icon" type="image/x-icon" href="../resources/images/sd3.ico"><link rel="stylesheet" href="../help-viewer.css"><link rel="stylesheet" href="../resources/help-editor-runtime/topic.css"><style>#help-topic-body{margin:0;padding:1em;font:10pt Arial,sans-serif;line-height:normal;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}#help-topic-body img,#help-topic-body svg{max-width:100%;height:auto}#help-topic-body details.rcode{margin:1em 0}#help-topic-body details.rcode>div{margin-left:18px}#help-topic-body summary{cursor:pointer}#help-topic-body details.rcode>summary{font-weight:bold;color:#2c5f8a}#help-topic-body details.rcode>summary{list-style:none}#help-topic-body details.rcode>summary::-webkit-details-marker{display:none}#help-topic-body details.rcode>summary:before{content:"";display:inline-block;width:.45em;height:.45em;border-right:.15em solid #2c5f8a;border-bottom:.15em solid #2c5f8a;margin-left:.1em;margin-right:.65em;vertical-align:.12em;transform:rotate(-45deg);transition:transform .15s ease}#help-topic-body details.rcode[open]>summary:before{transform:rotate(45deg);vertical-align:.22em}#help-topic-body .help-topic-nav{font-size:9pt;margin-bottom:1em}#help-topic-body .help-equation{display:inline-block;max-width:100%;overflow:visible;vertical-align:middle}#help-topic-body mjx-container{max-width:100%}#help-topic-body .help-equation mjx-assistive-mml{width:1px!important;height:1px!important}#help-topic-body .help-equation.help-equation-artwork{display:inline!important;vertical-align:baseline!important;overflow:visible!important}
+#help-topic-body .help-equation-artwork>img.help-equation-original{display:inline;vertical-align:baseline;border:0;padding:0;margin:0;max-width:none;height:auto}
+#help-topic-body .help-equation-accessible{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}#help-topic-body .help-embedded .help-topic-nav{display:none}
+html[data-help-skin] #help-topic-body *,html[data-help-skin] #help-topic-body *::before,html[data-help-skin] #help-topic-body *::after{box-sizing:border-box}
+@media screen{html[data-help-skin] #help-topic-body{transform:translateZ(0);padding-top:calc(1em + .1px)}}
+html[data-help-skin="flare"] #help-topic-body img{max-width:none}
+html[data-help-skin="clean-blue"] #help-topic-body{background:#f4f8fc!important}
+html[data-help-skin="clean-blue"] #help-topic-body a:not(svg a):not(math a){color:#124f7c!important}
+html[data-help-skin="warm-paper"] #help-topic-body{background:#fffaf0!important}
+html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){color:#704310!important}
+@media print{html[data-help-skin] #help-topic-body{background:#fff!important}html[data-help-skin] #help-topic-body a:not(svg a):not(math a){color:#000!important}#help-topic-body .help-topic-nav{display:none}}</style><script>window.MathJax={tex:{inlineMath:[['$','$'],['\\(','\\)']],displayMath:[['$$','$$'],['\\[','\\]']]},options:{skipHtmlTags:['script','noscript','style','textarea','pre','code'],ignoreHtmlClass:'help-math-ignore',processHtmlClass:'help-equation-live'},svg:{fontCache:'local'}};</script><script defer src="../resources/help-editor-runtime/mathjax/tex-mml-svg.js"></script></head>
+<body><header><a class="help-identity" href="../contents.htm" aria-label="StatsDirect Help home"><img class="help-logo" src="../resources/images/sd3helplogo.png" width="228" height="33" alt="StatsDirect StatisticalHelp"></a><form id="search-form" role="search"><label class="visually-hidden" for="search">Search help</label><div class="search-row"><input id="search" type="search" placeholder="Search"><button type="submit" aria-label="Search"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4.5"/><path d="m10 10 4.5 4.5"/></svg></button></div></form><strong class="desktop-help-title">StatsDirect Help</strong><button id="navigation-toggle" type="button" aria-controls="help-navigation" aria-expanded="false" aria-label="Browse topics"><svg aria-hidden="true" viewBox="0 0 22 17"><path d="M0 1.5h22M0 8.5h22M0 15.5h22"/></svg>Browse topics</button></header>
+<main><aside id="help-navigation"><nav class="tabs" aria-label="Help navigation"><button id="contents-tab" class="active" aria-pressed="true">Contents</button><button id="index-tab" aria-pressed="false">Index</button></nav><nav id="contents" aria-label="Contents"></nav><section id="keyword-index" aria-label="Keyword index" hidden><label for="index-filter">Type a keyword</label><input id="index-filter" aria-controls="index-entries" type="search" placeholder="Keyword or topic title" autocomplete="off"><p id="index-status" role="status" aria-live="polite"></p><ul id="index-entries" aria-label="Index entries"></ul></section></aside><section id="results" aria-live="polite" hidden><p>Enter words to search all help pages.</p></section><article id="topic" class="help-article" aria-label="Help topic"><div id="help-topic-body" class="help-math-ignore">
+        <h1>
+            Propensity Scores and Regression</h1>
+        <p> </p>
+        <p>Menu location: <b>Analysis_Regression and Correlation_Propensity Scores and Regression</b>.</p>
+        <p> </p>
+        <p>This function compares an outcome between two groups of an observational study, such as people who received a treatment and people who did not, when the groups differ in their characteristics at the start. It estimates a propensity score for each person: the probability of receiving the treatment given the baseline characteristics that were measured, from a logistic regression (<a href="../references/reference_list.htm#ref-rosenbaum-1983">Rosenbaum and Rubin, 1983</a>). The scores are then used in one of two ways. <b>Matching</b> pairs each treated person with a control who has a similar score. <b>Weighting</b> gives each person a weight, so that the two groups resemble one population that you choose. When you have checked that the groups are comparable, StatsDirect estimates the difference in outcome, treated minus control, with a 95% confidence interval.</p>
+        <p>The analysis is a guide of six steps in a tab of its own. It keeps the design of the comparison apart from its result: the outcome comparison stays hidden until you have reviewed how well the baseline characteristics are balanced and how far the scores of the two groups overlap. You can also stop there, and report the design alone.</p>
+        <p>A propensity score can balance only what was measured. A causal reading of the result needs well-defined alternatives, enough overlap between the groups and no unmeasured confounding (<a href="../references/reference_list.htm#ref-rosenbaum-1983">Rosenbaum and Rubin, 1983</a>); the method cannot show that these hold. A causal diagram helps you to choose the baseline variables: see <a href="../graphics/graphical_models.htm">graphical models</a>.</p>
+        <p>The calculation runs on your computer. It uses no AI and it needs no R. Propensity Scores and Regression is in StatsDirect for Windows from version 5.4.18 and in StatsDirect for Mac from version 1.2.11.</p>
+        <p> </p>
+        <h2>Data preparation</h2>
+        <p>Use one worksheet with one row for each person and a heading in row 1 of each column. The rows must be independent: one observation per person. You need:</p>
+        <ul>
+            <li>a <b>treatment</b> (or exposure) column with exactly two values, for example 1 and 0;</li>
+            <li>an <b>outcome</b> column: numbers for a continuous outcome, or two values for a binary outcome;</li>
+            <li>one or more <b>baseline</b> columns, measured before treatment: numbers, or text or codes for categories;</li>
+            <li>if you have one, an <b>identifier</b> column with a different value for each person. It is checked for repeated values and kept out of the model.</li>
+        </ul>
+        <p>An empty cell is a missing value, and so is an asterisk (*), which is StatsDirect's mark for missing data. A row with a missing value in any column that you choose is left out of the whole analysis, and the guide shows how many rows were left out of each group. Rows that are entirely blank are ignored.</p>
+        <p>The analysis uses all the rows below the headings, even if you select only part of a column. To study some of the rows, copy them to a worksheet of their own. A worksheet with hidden rows is refused, so that filtered rows are never used unseen. Hidden columns and columns without a heading cannot be chosen. A cell that holds an error value stops the analysis, and the message names the cell.</p>
+        <p>The worksheet can have up to 50,000 data rows and 500,000 data cells. A design can have up to 59 baseline columns, 25 categories in one categorical variable and 60 coefficients in the score model, counting its intercept.</p>
+        <p> </p>
+        <h2>Starting the guide</h2>
+        <p>Open the workbook, click the worksheet that holds your data and choose <b>Analysis_Regression and Correlation_Propensity Scores and Regression</b>. The guide opens as a tab beside your workbooks and reports, and it works with that worksheet. It starts with no variables chosen, whatever was selected in the worksheet.</p>
+        <ul>
+            <li>The six steps are listed across the top. <b>Next</b> and <b>Back</b> move between them, and you can click an earlier step to return to it. A choice that you change in an earlier step clears the review of balance that followed it.</li>
+            <li><b>Help</b> (F1) opens this page. <b>Close</b> ends the analysis; <b>File_Close</b> (<b>File_Close Document</b> on a Mac) does the same, and <b>File_Print</b> prints the step that you are looking at.</li>
+            <li>Your choices are kept while the tab is open, so you can look at the worksheet or at a report and come back. Choosing the command again from the same worksheet returns to its tab; another worksheet gets a tab of its own.</li>
+            <li>If the worksheet changes while the guide is open, the guide asks you to reload the worksheet and to check the design again.</li>
+        </ul>
+        <p> </p>
+        <h2>Step 1: Variables</h2>
+        <p>Give each column its role: <b>Treatment or exposure</b>, <b>Outcome</b>, <b>Baseline variables</b> and, if you have one, <b>Identifier</b>. The guide asks for the first three in that order; click <b>Identifier</b> to add one. There are three ways to choose a column:</p>
+        <ul>
+            <li>click its heading in the list of the worksheet's columns (type part of a heading or a column letter in the box above the list to find it);</li>
+            <li>choose <b>Select on worksheet…</b> and select the column in the worksheet in the usual way;</li>
+            <li>select cells of the column, or of several baseline columns, in the worksheet, return to the guide and choose <b>Use worksheet selection</b>.</li>
+        </ul>
+        <p>A selection identifies whole columns. To change a role, click its name and choose another column; the × beside a column removes it.</p>
+        <p>Choose baseline variables from your knowledge of the study, not from the data alone. Include the common causes of treatment and outcome, and strong predictors of the outcome, that were measured before treatment. Leave out anything that treatment could have changed: adjusting for a consequence of treatment can remove part of its effect, and adjusting for a common effect of two variables can create an association that is not there (<a href="../references/reference_list.htm#ref-brookhart-2006">Brookhart et al., 2006</a>).</p>
+        <p> </p>
+        <h2>Step 2: Coding</h2>
+        <p>Say which value of the treatment column means treated; the other value is the control group. Say whether the outcome is <b>Continuous</b> or <b>Binary</b>, and for a binary outcome which value is the event to count.</p>
+        <p>Choose <b>Continuous</b> or <b>Categorical</b> for each baseline variable. <b>Suggest types</b> proposes a type for each from its values; check what it proposes. Numbers can stand for categories, such as the codes of treatment centres: treated as continuous they would impose a trend that may mean nothing.</p>
+        <p> </p>
+        <h2>Step 3: Study design</h2>
+        <p>Decide how the groups are to be compared, <b>Weighting</b> or <b>Matching</b>, and which people the answer should describe: the target population. The step shows the study sample: the rows of each group with any data, those left out for a missing value, and those that are complete. If rows were left out, tick the box that says how many complete rows will be used. If values are missing because of how people fared, an analysis of the complete rows may be biased.</p>
+        <p>With weighting there are three target populations. If <i>e</i> is a person's propensity score, the weights are (<a href="../references/reference_list.htm#ref-austin-2015">Austin and Stuart, 2015</a>; <a href="../references/reference_list.htm#ref-li-2018">Li et al., 2018</a>):</p>
+        <table cellspacing="0">
+            <col />
+            <col />
+            <col />
+            <col />
+            <tr>
+                <th style="text-align: left;padding-right: 1em;">Target population</th>
+                <th style="text-align: left;padding-right: 1em;">The question it answers</th>
+                <th style="text-align: left;padding-right: 1em;">Weight of a treated person</th>
+                <th style="text-align: left;padding-right: 1em;">Weight of a control</th>
+            </tr>
+            <tr>
+                <td>People who received treatment (ATT)</td>
+                <td>What did treatment do for those who had it?</td>
+                <td>1</td>
+                <td><i>e</i> / (1 − <i>e</i>)</td>
+            </tr>
+            <tr>
+                <td>Everyone in the study population (ATE)</td>
+                <td>What would treatment do for everyone who was eligible?</td>
+                <td>1 / <i>e</i></td>
+                <td>1 / (1 − <i>e</i>)</td>
+            </tr>
+            <tr>
+                <td>People with overlapping treatment choices (ATO)</td>
+                <td>What does treatment do for people who could plausibly have had either?</td>
+                <td>1 − <i>e</i></td>
+                <td><i>e</i></td>
+            </tr>
+        </table>
+        <p> </p>
+        <p>Changing the target changes the question. For the treated population, a control with a score of 0.8 has weight 4 and a control with a score of 0.2 has weight 0.25: the first counts sixteen times as much as the second. No weights are trimmed.</p>
+        <p>Matching starts from the people who received treatment (ATT). If some treated people find no match, the result describes only those who were matched.</p>
+        <p>Use the box <b>Eligibility, timing and follow-up</b> to record who was eligible, when treatment began and when the outcome was measured; what you write goes into the report. Follow-up should start at the same point for both groups, and the baseline variables should come before treatment. Then tick the box that confirms that each row is an independent person and that you have checked the timing.</p>
+        <p> </p>
+        <h2>Step 4: Score model</h2>
+        <p>The propensity score comes from a logistic regression of treatment on the baseline variables. The outcome takes no part in it. For each continuous variable choose how it enters the model:</p>
+        <ul>
+            <li><b>Linear</b>: one straight-line term. <b>Set all to linear</b> is a simple model to start from.</li>
+            <li><b>Linear + squared</b>: allows one bend.</li>
+            <li><b>Natural spline (3 df)</b>: a smooth curve with more freedom, for a variable with many different values.</li>
+        </ul>
+        <p>A categorical variable enters as one term for each category after the first. <b>Optional interaction</b> lets the effect of one term depend on another. Start simply: you can return to this step when you have seen the balance.</p>
+        <p>For matching, also choose the order and the distance limit, before you see the outcome:</p>
+        <ul>
+            <li><b>Order of treated people.</b> StatsDirect takes one treated person at a time and gives them the nearest control that is still free. A control is used once only. <b>Highest propensity score first</b> starts with the treated people who have the highest scores, for whom similar controls are usually scarcest; <b>Worksheet row order</b> can leave different controls free. This is nearest-neighbour matching: it does not minimise the total distance over all pairs (<a href="../references/reference_list.htm#ref-ho-2026-b">Ho et al., 2026b</a>).</li>
+            <li><b>No caliper</b> or <b>Use a caliper</b>. Without a caliper the distance is the difference between two propensity scores, and every treated person is matched while controls remain, however poor the match. With a caliper the distance is the difference between the logits of the scores, log(<i>e</i> / (1 − <i>e</i>)), and no pair may be further apart than the caliper. You enter the caliper in standard deviations of the logit over all complete rows: 0.2 is a common starting value (<a href="../references/reference_list.htm#ref-austin-2011">Austin, 2011</a>). A treated person with no control inside the caliper stays unmatched.</li>
+        </ul>
+        <p>Choose <b>Fit propensity scores</b> (with matching, <b>Match participants</b>) to go on.</p>
+        <p> </p>
+        <h2>Step 5: Balance and overlap</h2>
+        <p>This step shows what the design has achieved, without the outcome. Look at all of it before you go on.</p>
+        <ul>
+            <li><b>Balance plot</b> shows the absolute standardised mean difference of every baseline measure before and after matching or weighting. Click a measure to see its means or percentages and its distribution in the two groups.</li>
+            <li><b>Overlap &amp; weights</b> (with matching, <b>Overlap &amp; retention</b>) shows the distribution of the scores in each group before and after, how many people lie outside the other group's range of scores, and either the spread of the weights or how many people of each group were matched.</li>
+            <li><b>Means &amp; proportions</b> lists every measure before and after, with its direction.</li>
+            <li><b>Compare fits</b> sets the designs that you have fitted side by side.</li>
+            <li><b>Matched pairs</b> (with matching) lists the pairs and the unmatched people. Sort by distance, or search by worksheet row or identifier.</li>
+        </ul>
+        <p>A <b>standardised mean difference</b> (SMD) is the difference between the group means, treated minus control, divided by a standard deviation that stays the same before and after:</p>
+        <p>
+            <span class="help-equation help-equation-live">$\displaystyle \text{SMD}=\frac{\bar x_{\text{treated}}-\bar x_{\text{control}}}{s}$</span>
+        </p>
+        <p>- where s is the standard deviation of the measure in the original treated group for the treated population (ATT), and the square root of the mean of the two original group variances for the other two targets. For a proportion p the variance is p(1 − p). The plot marks 0.10: a larger difference is flagged for you to look at. The mark is a prompt, not a significance test, and a difference below it is not proof of balance (<a href="../references/reference_list.htm#ref-austin-2015">Austin and Stuart, 2015</a>; <a href="../references/reference_list.htm#ref-greifer-2026-a">Greifer, 2026a</a>).</p>
+        <p>The <b>effective sample size</b> of a weighted group is:</p>
+        <p>
+            <span class="help-equation help-equation-live">$\displaystyle n_{\text{eff}}=\frac{\left(\sum w_i\right)^2}{\sum w_i^2}$</span>
+        </p>
+        <p>- where w<sub>i</sub> are the weights of the people in the group. It falls as the weight gathers in fewer people: a few controls with large weights can come to dominate the comparison.</p>
+        <p>Look at the overlap first. Where few controls resemble the treated people with high scores, no model can supply the missing comparisons. If balance is poor, choose <b>Revise model</b> to return to step 4, change a term (with matching, the order or the caliper), fit again and compare the fits. If the groups cannot be made comparable, choose <b>Design report</b> and say why you stopped. Otherwise tick <b>I have reviewed balance and overlap</b> and go on.</p>
+        <p> </p>
+        <h2>Step 6: Regression or Paired outcome</h2>
+        <p>The last step states the comparison that will be made. <b>Run</b> makes it and adds the result to a StatsDirect report. <b>Design report</b> adds the design alone, without the outcome comparison.</p>
+        <p><b>Weighting.</b> StatsDirect fits a weighted regression of the outcome on treatment alone. For a continuous outcome the result is the difference between the weighted means. For a binary outcome the report gives the two risks and their difference in percentage points. The 95% confidence interval uses a robust (sandwich) standard error that allows for the estimation of the propensity scores (<a href="../references/reference_list.htm#ref-austin-2015">Austin and Stuart, 2015</a>; <a href="../references/reference_list.htm#ref-greifer-2026-c">Greifer, 2026c</a>).</p>
+        <p><b>Matching.</b> StatsDirect subtracts the control's outcome from the treated person's in each pair and takes the mean of these differences. For a binary outcome this is a difference between risks, in percentage points. The 95% confidence interval is a paired t interval: the standard deviation of the differences divided by the square root of the number of pairs, with one fewer degrees of freedom than pairs. It treats the pairs as fixed and independent, so it leaves out the uncertainty of estimating the scores and of choosing the matches, and it can be poor with few pairs. For other approaches see <a href="../references/reference_list.htm#ref-greifer-2026-b">Greifer (2026b)</a>.</p>
+        <p>Both intervals assume independent people. Neither allows for a design chosen after comparing several, so report the designs that you tried.</p>
+        <p> </p>
+        <h2>The report and R</h2>
+        <p>The report gives the comparison and its interpretation, the study sample, the score model with its reference categories, the weights or the matched pairs, the overlap of the scores and the balance of every baseline measure, as tables and plots. It also records which worksheet columns and which choices were used, so that the analysis can be repeated.</p>
+        <p><b>Continue in R</b> on the result in the report writes an R script that repeats the analysis from the recorded choices and the same worksheet rows, for you to inspect, edit and extend. Keep the workbook open and unchanged for it. In the script of a matched analysis, matched_pairs gives the worksheet rows of the two members of each pair. The script of a design report leaves the outcome out.</p>
+        <p> </p>
+        <h2>Technical validation</h2>
+        <p>The propensity scores are fitted by maximum likelihood. A natural spline has boundary knots at the smallest and largest values and two internal knots at the tertiles, as ns(x, df = 3) of R's splines package. The standard error of a weighted comparison is the sandwich estimate for the score model and the outcome model taken together. Matching is one to one, to the nearest neighbour and without replacement.</p>
+        <p>StatsDirect's results were compared with R 4.6.2 on the data of the example below. The weighted analyses were compared with an independent calculation in R for 21 designs covering the three target populations, the three kinds of term, interactions and both kinds of outcome. The matched analyses were compared with the MatchIt package, version 4.8.2 (<a href="../references/reference_list.htm#ref-ho-2026-b">Ho et al., 2026b</a>), for 92 sets of matched pairs: 24 designs of these data (four score models, both orders, with and without a caliper) and 68 further data sets generated to have tied scores. Every matched pair was the same, and the estimates, standard errors and confidence limits agreed to at least seven significant figures.</p>
+        <p> </p>
+        <h2>Example</h2>
+        <p>From <a href="../references/reference_list.htm#ref-dehejia-1999">Dehejia and Wahba (1999)</a>, with the data as supplied with the MatchIt package for R (<a href="../references/reference_list.htm#ref-ho-2026-a">Ho et al., 2026a</a>).</p>
+        <p>Test workbook (Regression worksheet: Training ID, Training, Age (training), Education, Race (training), Married, No diploma, Earnings 1974, Earnings 1975, Earnings 1978).</p>
+        <p> </p>
+        <p>Did a job training programme raise the earnings of the people who joined it? The data are 185 people who took part in a job training programme in the United States, the National Supported Work Demonstration, and 429 people from a national survey who did not (<a href="../references/reference_list.htm#ref-lalonde-1986">LaLonde, 1986</a>). The comparison group was not formed by randomisation, and it differs greatly from the trainees. The mean earnings in 1978 were 6,349.14 dollars for the trainees and 6,984.17 dollars for the comparison group: an unadjusted difference of -635.03 dollars, which says little about the programme.</p>
+        <p> </p>
+        <table cellspacing="0">
+            <col />
+            <col />
+            <col />
+            <col />
+            <tr>
+                <th style="text-align: left;padding-right: 1em;">Column</th>
+                <th style="text-align: left;padding-right: 1em;">Heading</th>
+                <th style="text-align: left;padding-right: 1em;">Meaning</th>
+                <th style="text-align: left;padding-right: 1em;">Role in this example</th>
+            </tr>
+            <tr>
+                <td>CJ</td>
+                <td>Training ID</td>
+                <td>a label for each person</td>
+                <td>Identifier</td>
+            </tr>
+            <tr>
+                <td>CK</td>
+                <td>Training</td>
+                <td>1 = joined the programme, 0 = comparison group</td>
+                <td>Treatment or exposure</td>
+            </tr>
+            <tr>
+                <td>CL</td>
+                <td>Age (training)</td>
+                <td>age in years</td>
+                <td>Baseline, continuous</td>
+            </tr>
+            <tr>
+                <td>CM</td>
+                <td>Education</td>
+                <td>years of schooling</td>
+                <td>Baseline, continuous</td>
+            </tr>
+            <tr>
+                <td>CN</td>
+                <td>Race (training)</td>
+                <td>black, hispan or white, as recorded in the study</td>
+                <td>Baseline, categorical</td>
+            </tr>
+            <tr>
+                <td>CO</td>
+                <td>Married</td>
+                <td>1 = married, 0 = not married</td>
+                <td>Baseline, categorical</td>
+            </tr>
+            <tr>
+                <td>CP</td>
+                <td>No diploma</td>
+                <td>1 = no high school diploma, 0 = diploma</td>
+                <td>Baseline, categorical</td>
+            </tr>
+            <tr>
+                <td>CQ</td>
+                <td>Earnings 1974</td>
+                <td>earnings in 1974, US dollars</td>
+                <td>Baseline, continuous</td>
+            </tr>
+            <tr>
+                <td>CR</td>
+                <td>Earnings 1975</td>
+                <td>earnings in 1975, US dollars</td>
+                <td>Baseline, continuous</td>
+            </tr>
+            <tr>
+                <td>CS</td>
+                <td>Earnings 1978</td>
+                <td>earnings in 1978, US dollars, after the programme</td>
+                <td>Outcome, continuous</td>
+            </tr>
+        </table>
+        <p> </p>
+        <p>The first two rows of each group, of 614 rows in all:</p>
+        <table cellspacing="0" style="caption-side: top;">
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <tr>
+                <td style="text-decoration: underline;">Training ID</td>
+                <td style="text-decoration: underline;text-align: right;">Training</td>
+                <td style="text-decoration: underline;text-align: right;">Age (training)</td>
+                <td style="text-decoration: underline;text-align: right;">Education</td>
+                <td style="text-decoration: underline;">Race (training)</td>
+                <td style="text-decoration: underline;text-align: right;">Married</td>
+                <td style="text-decoration: underline;text-align: right;">No diploma</td>
+                <td style="text-decoration: underline;text-align: right;">Earnings 1974</td>
+                <td style="text-decoration: underline;text-align: right;">Earnings 1975</td>
+                <td style="text-decoration: underline;text-align: right;">Earnings 1978</td>
+            </tr>
+            <tr>
+                <td>NSW1</td>
+                <td style="text-align: right;padding-left: 1em;">1</td>
+                <td style="text-align: right;padding-left: 1em;">37</td>
+                <td style="text-align: right;padding-left: 1em;">11</td>
+                <td>black</td>
+                <td style="text-align: right;padding-left: 1em;">1</td>
+                <td style="text-align: right;padding-left: 1em;">1</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">9930.046</td>
+            </tr>
+            <tr>
+                <td>NSW2</td>
+                <td style="text-align: right;padding-left: 1em;">1</td>
+                <td style="text-align: right;padding-left: 1em;">22</td>
+                <td style="text-align: right;padding-left: 1em;">9</td>
+                <td>hispan</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">1</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">3595.894</td>
+            </tr>
+            <tr>
+                <td>PSID1</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">30</td>
+                <td style="text-align: right;padding-left: 1em;">12</td>
+                <td>white</td>
+                <td style="text-align: right;padding-left: 1em;">1</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">20166.73</td>
+                <td style="text-align: right;padding-left: 1em;">18347.23</td>
+                <td style="text-align: right;padding-left: 1em;">25564.67</td>
+            </tr>
+            <tr>
+                <td>PSID2</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">26</td>
+                <td style="text-align: right;padding-left: 1em;">12</td>
+                <td>white</td>
+                <td style="text-align: right;padding-left: 1em;">1</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">25862.32</td>
+                <td style="text-align: right;padding-left: 1em;">17806.55</td>
+                <td style="text-align: right;padding-left: 1em;">25564.67</td>
+            </tr>
+        </table>
+        <p> </p>
+        <p>To analyse these data in StatsDirect:</p>
+        <ol>
+            <li>Choose <b>Help_Example workbook</b> and click the <b>Regression</b> worksheet. Then choose <b>Analysis_Regression and Correlation_Propensity Scores and Regression</b>.</li>
+            <li><b>Variables.</b> The guide asks first for the treatment: click <b>CK · Training</b> in the list of columns (type training in the box above the list to find it). It then asks for the outcome: click <b>CS · Earnings 1978</b>. It then asks for the baseline variables: click the seven columns from <b>CL · Age (training)</b> to <b>CR · Earnings 1975</b>. Click <b>Identifier</b> and then <b>CJ · Training ID</b>. Choose <b>Next</b>.</li>
+            <li><b>Coding.</b> Under <b>Which value means treated?</b> choose 1. Under <b>Outcome type</b> choose <b>Continuous</b>. Choose <b>Suggest types</b> and check the result: Race (training), Married and No diploma are <b>Categorical</b>; Age (training), Education, Earnings 1974 and Earnings 1975 are <b>Continuous</b>. Choose <b>Next</b>.</li>
+            <li><b>Study design.</b> Choose <b>Weighting</b> and, under <b>Target population</b>, <b>People who received treatment</b>: the question is what training did for the people who took it. The study sample shows 185 treated and 429 control rows, all complete. Tick the box that confirms the independence of the rows and the timing, and choose <b>Next</b>.</li>
+            <li><b>Score model.</b> Choose <b>Set all to linear</b>, leave <b>Optional interaction</b> at None and choose <b>Fit propensity scores</b>.</li>
+            <li><b>Balance.</b> Look at <b>Balance plot</b>, choose <b>Review overlap</b>, and look at <b>Overlap &amp; weights</b> and <b>Means &amp; proportions</b>. Then tick <b>I have reviewed balance and overlap</b> and choose <b>Regression</b>.</li>
+            <li><b>Regression.</b> The step states the comparison that will be made. Choose <b>Run</b>. The result is added to a StatsDirect report, which comes to the front.</li>
+        </ol>
+        <p> </p>
+        <p>For this example:</p>
+        <p> </p>
+        <p><u>Weighted regression</u>
+        </p>
+        <p>Earnings 1978 by Training. Average treatment effect in the treated (ATT).</p>
+        <table cellspacing="0">
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <tr>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Treated mean</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Control mean</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Mean difference</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Standard error</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">95% confidence interval</th>
+            </tr>
+            <tr>
+                <td style="text-align: right;padding-left: 1em;">6,349.14</td>
+                <td style="text-align: right;padding-left: 1em;">5,135.07</td>
+                <td style="text-align: right;padding-left: 1em;">1,214.07</td>
+                <td style="text-align: right;padding-left: 1em;">798.15</td>
+                <td style="text-align: right;padding-left: 1em;">-350.28 to 2,778.43</td>
+            </tr>
+        </table>
+        <p> </p>
+        <p><u>Study sample</u>
+        </p>
+        <table cellspacing="0">
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <tr>
+                <th style="text-align: left;padding-right: 1em;">Study sample</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Treated</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Control</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Uncoded</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Total</th>
+            </tr>
+            <tr>
+                <td>With any selected data</td>
+                <td style="text-align: right;padding-left: 1em;">185</td>
+                <td style="text-align: right;padding-left: 1em;">429</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">614</td>
+            </tr>
+            <tr>
+                <td>Excluded</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+            </tr>
+            <tr>
+                <td>Complete</td>
+                <td style="text-align: right;padding-left: 1em;">185</td>
+                <td style="text-align: right;padding-left: 1em;">429</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">614</td>
+            </tr>
+        </table>
+        <p> </p>
+        <p><u>Propensity score model</u>
+        </p>
+        <p>Logistic regression, 9 coefficients including intercept. Training ~ Age (training) + Education + Race (training) (categorical) + Married (categorical) + No diploma (categorical) + Earnings 1974 + Earnings 1975</p>
+        <p>ATT weights: for propensity score e, 1 for treated people and e / (1 − e) for controls.</p>
+        <table cellspacing="0">
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <tr>
+                <th style="text-align: left;padding-right: 1em;">Group</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">People</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Effective n</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Median</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">95th</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">99th</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Maximum</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Top share</th>
+            </tr>
+            <tr>
+                <td>Treated</td>
+                <td style="text-align: right;padding-left: 1em;">185</td>
+                <td style="text-align: right;padding-left: 1em;">185.0</td>
+                <td style="text-align: right;padding-left: 1em;">1.000</td>
+                <td style="text-align: right;padding-left: 1em;">1.000</td>
+                <td style="text-align: right;padding-left: 1em;">1.000</td>
+                <td style="text-align: right;padding-left: 1em;">1.000</td>
+                <td style="text-align: right;padding-left: 1em;">0.5%</td>
+            </tr>
+            <tr>
+                <td>Control</td>
+                <td style="text-align: right;padding-left: 1em;">429</td>
+                <td style="text-align: right;padding-left: 1em;">99.8</td>
+                <td style="text-align: right;padding-left: 1em;">0.082</td>
+                <td style="text-align: right;padding-left: 1em;">2.401</td>
+                <td style="text-align: right;padding-left: 1em;">3.027</td>
+                <td style="text-align: right;padding-left: 1em;">3.743</td>
+                <td style="text-align: right;padding-left: 1em;">2.0%</td>
+            </tr>
+        </table>
+        <p> </p>
+        <p><u>Overlap</u>
+        </p>
+        <table cellspacing="0">
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <tr>
+                <th style="text-align: left;padding-right: 1em;">Group</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Minimum score</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Maximum score</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Above 0.80</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Outside other range</th>
+            </tr>
+            <tr>
+                <td>Treated</td>
+                <td style="text-align: right;padding-left: 1em;">0.0250</td>
+                <td style="text-align: right;padding-left: 1em;">0.8532</td>
+                <td style="text-align: right;padding-left: 1em;">5</td>
+                <td style="text-align: right;padding-left: 1em;">8</td>
+            </tr>
+            <tr>
+                <td>Control</td>
+                <td style="text-align: right;padding-left: 1em;">0.0091</td>
+                <td style="text-align: right;padding-left: 1em;">0.7892</td>
+                <td style="text-align: right;padding-left: 1em;">0</td>
+                <td style="text-align: right;padding-left: 1em;">57</td>
+            </tr>
+        </table>
+        <p> </p>
+        <p><u>Baseline balance</u>
+        </p>
+        <p>
+            
+            <img src="../resources/images/propensitybalance.png" alt="Balance plot of the example: the absolute standardised mean difference of each of twelve baseline measures before weighting (open circle) and after (filled circle), with a dashed line at 0.10. After weighting all lie below the line except age (0.119) and the proportion under 25 (0.396)." width="520" height="326" border="0" style="-ms-interpolation-mode: bicubic;" />
+        </p>
+        <p>Absolute standardised mean differences before (open) and after (filled) weighting. The dashed line marks 0.10.</p>
+        <table cellspacing="0">
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <tr>
+                <th style="text-align: left;padding-right: 1em;">Baseline measure</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Treated</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Control</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">SMD</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Weighted treated</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Weighted control</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Weighted SMD</th>
+            </tr>
+            <tr>
+                <td>Age (training)</td>
+                <td style="text-align: right;padding-left: 1em;">25.82</td>
+                <td style="text-align: right;padding-left: 1em;">28.03</td>
+                <td style="text-align: right;padding-left: 1em;">-0.309</td>
+                <td style="text-align: right;padding-left: 1em;">25.82</td>
+                <td style="text-align: right;padding-left: 1em;">24.97</td>
+                <td style="text-align: right;padding-left: 1em;">0.119 *</td>
+            </tr>
+            <tr>
+                <td>Under 25</td>
+                <td style="text-align: right;padding-left: 1em;">47.6%</td>
+                <td style="text-align: right;padding-left: 1em;">49.4%</td>
+                <td style="text-align: right;padding-left: 1em;">-0.037</td>
+                <td style="text-align: right;padding-left: 1em;">47.6%</td>
+                <td style="text-align: right;padding-left: 1em;">67.4%</td>
+                <td style="text-align: right;padding-left: 1em;">-0.396 *</td>
+            </tr>
+            <tr>
+                <td>Education</td>
+                <td style="text-align: right;padding-left: 1em;">10.35</td>
+                <td style="text-align: right;padding-left: 1em;">10.24</td>
+                <td style="text-align: right;padding-left: 1em;">0.055</td>
+                <td style="text-align: right;padding-left: 1em;">10.35</td>
+                <td style="text-align: right;padding-left: 1em;">10.40</td>
+                <td style="text-align: right;padding-left: 1em;">-0.028</td>
+            </tr>
+            <tr>
+                <td>Race (training) = black</td>
+                <td style="text-align: right;padding-left: 1em;">84.3%</td>
+                <td style="text-align: right;padding-left: 1em;">20.3%</td>
+                <td style="text-align: right;padding-left: 1em;">1.762</td>
+                <td style="text-align: right;padding-left: 1em;">84.3%</td>
+                <td style="text-align: right;padding-left: 1em;">84.5%</td>
+                <td style="text-align: right;padding-left: 1em;">-0.006</td>
+            </tr>
+            <tr>
+                <td>Race (training) = hispan</td>
+                <td style="text-align: right;padding-left: 1em;">5.9%</td>
+                <td style="text-align: right;padding-left: 1em;">14.2%</td>
+                <td style="text-align: right;padding-left: 1em;">-0.350</td>
+                <td style="text-align: right;padding-left: 1em;">5.9%</td>
+                <td style="text-align: right;padding-left: 1em;">5.9%</td>
+                <td style="text-align: right;padding-left: 1em;">0.001</td>
+            </tr>
+            <tr>
+                <td>Race (training) = white</td>
+                <td style="text-align: right;padding-left: 1em;">9.7%</td>
+                <td style="text-align: right;padding-left: 1em;">65.5%</td>
+                <td style="text-align: right;padding-left: 1em;">-1.882</td>
+                <td style="text-align: right;padding-left: 1em;">9.7%</td>
+                <td style="text-align: right;padding-left: 1em;">9.5%</td>
+                <td style="text-align: right;padding-left: 1em;">0.007</td>
+            </tr>
+            <tr>
+                <td>Married = 0</td>
+                <td style="text-align: right;padding-left: 1em;">81.1%</td>
+                <td style="text-align: right;padding-left: 1em;">48.7%</td>
+                <td style="text-align: right;padding-left: 1em;">0.826</td>
+                <td style="text-align: right;padding-left: 1em;">81.1%</td>
+                <td style="text-align: right;padding-left: 1em;">82.9%</td>
+                <td style="text-align: right;padding-left: 1em;">-0.048</td>
+            </tr>
+            <tr>
+                <td>Married = 1</td>
+                <td style="text-align: right;padding-left: 1em;">18.9%</td>
+                <td style="text-align: right;padding-left: 1em;">51.3%</td>
+                <td style="text-align: right;padding-left: 1em;">-0.826</td>
+                <td style="text-align: right;padding-left: 1em;">18.9%</td>
+                <td style="text-align: right;padding-left: 1em;">17.1%</td>
+                <td style="text-align: right;padding-left: 1em;">0.048</td>
+            </tr>
+            <tr>
+                <td>No diploma = 0</td>
+                <td style="text-align: right;padding-left: 1em;">29.2%</td>
+                <td style="text-align: right;padding-left: 1em;">40.3%</td>
+                <td style="text-align: right;padding-left: 1em;">-0.245</td>
+                <td style="text-align: right;padding-left: 1em;">29.2%</td>
+                <td style="text-align: right;padding-left: 1em;">31.0%</td>
+                <td style="text-align: right;padding-left: 1em;">-0.041</td>
+            </tr>
+            <tr>
+                <td>No diploma = 1</td>
+                <td style="text-align: right;padding-left: 1em;">70.8%</td>
+                <td style="text-align: right;padding-left: 1em;">59.7%</td>
+                <td style="text-align: right;padding-left: 1em;">0.245</td>
+                <td style="text-align: right;padding-left: 1em;">70.8%</td>
+                <td style="text-align: right;padding-left: 1em;">69.0%</td>
+                <td style="text-align: right;padding-left: 1em;">0.041</td>
+            </tr>
+            <tr>
+                <td>Earnings 1974</td>
+                <td style="text-align: right;padding-left: 1em;">2,095.57</td>
+                <td style="text-align: right;padding-left: 1em;">5,619.24</td>
+                <td style="text-align: right;padding-left: 1em;">-0.721</td>
+                <td style="text-align: right;padding-left: 1em;">2,095.57</td>
+                <td style="text-align: right;padding-left: 1em;">2,106.04</td>
+                <td style="text-align: right;padding-left: 1em;">-0.002</td>
+            </tr>
+            <tr>
+                <td>Earnings 1975</td>
+                <td style="text-align: right;padding-left: 1em;">1,532.06</td>
+                <td style="text-align: right;padding-left: 1em;">2,466.48</td>
+                <td style="text-align: right;padding-left: 1em;">-0.290</td>
+                <td style="text-align: right;padding-left: 1em;">1,532.06</td>
+                <td style="text-align: right;padding-left: 1em;">1,496.54</td>
+                <td style="text-align: right;padding-left: 1em;">0.011</td>
+            </tr>
+        </table>
+        <p>SMD = treated minus control divided by the original treated standard deviation. An asterisk flags an absolute SMD above 0.10. Under 25 is a check that StatsDirect adds for this example: it is not a term of the model.</p>
+        <p> </p>
+        <p>Before weighting the two groups were far apart: 84.3% of the trainees were recorded as black against 20.3% of the comparison group (SMD 1.762), and the trainees had earned much less in 1974 (SMD -0.721). After weighting, the controls resemble the trainees in race, marriage, diploma, education and earlier earnings, each with an absolute SMD below 0.10.</p>
+        <p>Two checks remain. The weighted controls are younger than the trainees: 67.4% of them are under 25, against 47.6% of the trainees (SMD -0.396). And the weight is concentrated: the 429 controls carry the information of about 100 people (effective n 99.8), and 57 controls have scores outside the range of the trainees' scores.</p>
+        <p>With this design, training is estimated to have raised the trainees' earnings in 1978 by 1,214.07 dollars (95% confidence interval -350.28 to 2,778.43 dollars). The interval includes zero: these data are compatible with no effect and with a gain of nearly 2,800 dollars. Compare the unadjusted difference of -635.03 dollars, which reflects the differences between the two groups more than any effect of training.</p>
+        <p> </p>
+        <p><u>Revising the model</u>
+        </p>
+        <p>To deal with age, click the tab of the guide to return to it, click step 4, <b>Score model</b>, change Age (training) to <b>Linear + squared</b> and choose <b>Fit propensity scores</b>. Then open <b>Compare fits</b> in step 5. The absolute SMD for being under 25 falls from 0.396 to 0.018, but that for having no diploma rises from 0.041 to 0.141 and the effective number of controls falls from 99.8 to 54.5. Neither fit is simply the better one. Decide which design to carry forward before you look at the outcome, and report the designs that you compared.</p>
+        <p> </p>
+        <p><u>Matching instead</u>
+        </p>
+        <p>The same people can be compared by matching. In the guide:</p>
+        <ol>
+            <li>Click step 3, <b>Study design</b>, and choose <b>Matching</b>. The target stays <b>People who received treatment</b>. Choose <b>Next</b>.</li>
+            <li>In <b>Score model</b> keep the linear terms. Under <b>Order of treated people</b> choose <b>Highest propensity score first</b>, choose <b>No caliper</b> and then <b>Match participants</b>. All 185 trainees are matched and 244 controls are not used, but the pairs are poorly balanced: the absolute SMD for race = black is 1.026, because too few controls resemble the trainees.</li>
+            <li>Choose <b>Revise model</b>, choose <b>Use a caliper</b>, enter 0.2 and choose <b>Match participants</b> again. There are now 117 pairs, and 68 trainees have no control within the caliper. The absolute SMD for race = black is 0.047, though that for marriage is still 0.284. The result describes the 117 matched trainees, not everyone who was trained.</li>
+        </ol>
+        <p> </p>
+        <p>The three designs give:</p>
+        <table cellspacing="0">
+            <col />
+            <col />
+            <col />
+            <col />
+            <col />
+            <tr>
+                <th style="text-align: left;padding-right: 1em;">Design</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Treated mean</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Control mean</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">Mean difference</th>
+                <th style="text-align: right;padding-left: 1em;padding-right: 1em;">95% confidence interval</th>
+            </tr>
+            <tr>
+                <td>Weighting to the treated, linear terms</td>
+                <td style="text-align: right;padding-left: 1em;">6,349.14</td>
+                <td style="text-align: right;padding-left: 1em;">5,135.07</td>
+                <td style="text-align: right;padding-left: 1em;">1,214.07</td>
+                <td style="text-align: right;padding-left: 1em;">-350.28 to 2,778.43</td>
+            </tr>
+            <tr>
+                <td>Matching without a caliper, 185 pairs</td>
+                <td style="text-align: right;padding-left: 1em;">6,349.14</td>
+                <td style="text-align: right;padding-left: 1em;">5,454.78</td>
+                <td style="text-align: right;padding-left: 1em;">894.37</td>
+                <td style="text-align: right;padding-left: 1em;">-495.12 to 2,283.86</td>
+            </tr>
+            <tr>
+                <td>Matching with a caliper of 0.2, 117 pairs</td>
+                <td style="text-align: right;padding-left: 1em;">6,625.71</td>
+                <td style="text-align: right;padding-left: 1em;">4,855.10</td>
+                <td style="text-align: right;padding-left: 1em;">1,770.60</td>
+                <td style="text-align: right;padding-left: 1em;">-56.03 to 3,597.23</td>
+            </tr>
+        </table>
+        <p> </p>
+        <p>The estimates differ, and every interval includes zero. The answer depends on the design, which is why the guide asks you to settle the design from balance and overlap before it shows the outcome.</p>
+        <p> </p>
+        <details class="rcode">
+            <summary class="rcode"><img class="rlogo" src="../resources/images/rcode/r-logo.png" alt="R" title="R code for this example" style="width: 26px;height: 20px;" /> R code</summary>
+            <div>
+                <p class="rcodenote">This R code reproduces the example above. It uses the MatchIt package for the data and for the matching; install the package first with install.packages("MatchIt"). It was checked with R 4.6.2 and MatchIt 4.8.2. Paste it into R, or save it as a script and run it. For your own analysis, <b>Continue in R</b> on the result in the report writes the script for you.</p>
+                <pre class="rcode" xml:space="preserve"># Propensity scores and regression: the StatsDirect help example (the job training
+# data of the MatchIt package, 185 trainees and 429 controls; the Example workbook's
+# Regression worksheet columns Training ID to Earnings 1978 hold the same rows) in R.
+# The weighting part uses base R alone. The matching part uses the MatchIt package,
+# which also supplies the data, so install it first with install.packages("MatchIt")
+library(MatchIt)
+data(lalonde)
+d &lt;- lalonde
+z &lt;- d$treat
+y &lt;- d$re78
+two &lt;- function(x) formatC(x, digits = 2, format = "f", big.mark = ",")
+three &lt;- function(x) formatC(x, digits = 3, format = "f")
+
+# Propensity score: logistic regression of training on the seven baseline variables,
+# with a linear term for each of the four continuous ones
+ps &lt;- glm(treat ~ age + educ + race + married + nodegree + re74 + re75,
+          family = binomial, data = d)
+e &lt;- fitted(ps)
+
+# Weighting to the people who received treatment (ATT): weight 1 for each trainee
+# and e / (1 - e) for each control; the effective sample size of each group
+w &lt;- ifelse(z == 1, 1, e / (1 - e))
+ess &lt;- tapply(w, z, function(v) sum(v)^2 / sum(v^2))
+cat("Effective n: treated", formatC(ess["1"], digits = 1, format = "f"),
+    " control", formatC(ess["0"], digits = 1, format = "f"),
+    " largest weight", three(max(w)), "\n")
+
+# Balance: standardised mean differences, treated minus control, divided by the
+# standard deviation of the original treated group (p(1 - p) for a proportion)
+smd &lt;- function(x, weights) {
+  spread &lt;- if (all(x %in% 0:1)) sqrt(mean(x[z == 1]) * (1 - mean(x[z == 1]))) else sd(x[z == 1])
+  (weighted.mean(x[z == 1], weights[z == 1]) - weighted.mean(x[z == 0], weights[z == 0])) / spread
+}
+measures &lt;- list("Age" = d$age, "Under 25" = as.numeric(d$age &lt; 25),
+                 "Race = black" = as.numeric(d$race == "black"), "Earnings 1974" = d$re74)
+for (name in names(measures))
+  cat(name, "SMD before", three(smd(measures[[name]], rep(1, nrow(d)))),
+      " after weighting", three(smd(measures[[name]], w)), "\n")
+
+# Weighted regression of the outcome on treatment alone: the difference in weighted
+# means. Its standard error comes from the sandwich for the two models together
+# (score model and outcome model), so that it allows for estimating the scores
+X &lt;- model.matrix(ps)
+Z &lt;- cbind(1, z)
+b &lt;- solve(crossprod(Z * w, Z), crossprod(Z * w, y))
+r &lt;- as.vector(y - Z %*% b)
+psi &lt;- cbind((z - e) * X, w * r * Z)
+A &lt;- rbind(cbind(crossprod(X * (e * (1 - e)), X), matrix(0, ncol(X), 2)),
+           cbind(-crossprod(Z * ((1 - z) * e / (1 - e) * r), X), crossprod(Z * w, Z)))
+V &lt;- solve(A) %*% crossprod(psi) %*% t(solve(A))
+se &lt;- sqrt(V[ncol(X) + 2, ncol(X) + 2])
+cat("Weighting: treated mean", two(b[1] + b[2]), " control mean", two(b[1]),
+    " difference", two(b[2]), " standard error", two(se), "\n")
+cat("95% confidence interval", two(b[2] - qnorm(0.975) * se), "to",
+    two(b[2] + qnorm(0.975) * se), "\n")
+
+# Matching: one control for each trainee, nearest propensity score, without
+# replacement, highest score first; then the paired comparison of earnings
+paired &lt;- function(m) {
+  pairs &lt;- m$match.matrix[!is.na(m$match.matrix[, 1]), , drop = FALSE]
+  treated &lt;- y[match(rownames(pairs), rownames(d))]
+  control &lt;- y[match(pairs[, 1], rownames(d))]
+  t &lt;- t.test(treated, control, paired = TRUE)
+  cat(nrow(pairs), "pairs: treated mean", two(mean(treated)), " control mean",
+      two(mean(control)), " difference", two(t$estimate), "\n")
+  cat("95% confidence interval", two(t$conf.int[1]), "to", two(t$conf.int[2]), "\n")
+}
+model &lt;- treat ~ age + educ + race + married + nodegree + re74 + re75
+paired(matchit(model, data = d, method = "nearest", distance = "glm", m.order = "largest"))
+
+# The same with a caliper of 0.2 standard deviations of the logit of the score
+paired(matchit(model, data = d, method = "nearest", distance = "glm",
+               link = "linear.logit", m.order = "largest", caliper = 0.2, std.caliper = TRUE))</pre>
+            </div>
+        </details>
+        <p> </p>
+        <p><a href="../basics/confidence_interval.htm">confidence intervals</a>
+        </p>
+    <footer class="help-shared-footer">
+      <p style="font-family:Arial,sans-serif;font-size:8pt;margin-top:20pt;">Copyright © 1987-2026 Iain E. Buchan. <a href="https://www.statsdirect.com/" target="_blank" rel="noopener noreferrer">StatsDirect website</a>.</p>
+    </footer></div></article></main><button class="navigation-shade" type="button" aria-label="Close Navigation Panel" hidden></button><script>
+if(new URLSearchParams(location.search).get('content')==='1'){
+  const topic=document.getElementById('help-topic-body');document.documentElement.classList.add('help-content-only');document.body.replaceChildren(...topic.childNodes);document.body.id='help-topic-body';document.body.className=topic.className;
+  const request=new URLSearchParams(location.search).get('sdHelpLoad');
+  if(request&&parent!==window)window.addEventListener('load',async()=>{
+    try{
+      await window.MathJax?.startup?.promise;
+      const base=new URL(location.href);base.searchParams.delete('content');base.searchParams.delete('sdHelpLoad');
+      const copy=document.body.cloneNode(true);copy.querySelectorAll('script').forEach(node=>node.remove());
+      for(const element of copy.querySelectorAll('*')){
+        for(const attribute of [...element.attributes]){
+          if(!['href','src','xlink:href'].includes(attribute.name))continue;
+          const value=attribute.value;if(!value||value.startsWith('#')&&element.closest('svg,math'))continue;
+          try{element.setAttributeNS(attribute.namespaceURI,attribute.name,new URL(value,base).href);}catch{/* Keep non-URL artwork attributes unchanged. */}
+        }
+        if(element.hasAttribute('style'))element.setAttribute('style',element.getAttribute('style').replace(/url\((['"]?)([^)'"\s]+)\1\)/gi,(all,quote,url)=>url.startsWith('#')?all:'url("'+new URL(url,base).href+'")'));
+      }
+      parent.postMessage({type:'statsdirect-help-content',request,url:base.href,html:copy.innerHTML},'*');
+    }catch{parent.postMessage({type:'statsdirect-help-content',request,error:true},'*');}
+  },{once:true});
+}
+</script><script src="../contents-data.js"></script><script src="../search-index.js"></script><script src="../keyword-index.js"></script><script src="../help-viewer.js"></script></body></html>

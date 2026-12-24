@@ -2,26 +2,26 @@
   "schemaVersion": 1,
   "format": "statsdirect-builtin-tutor",
   "publisher": "StatsDirectHelpEditor",
-  "publishedAtUtc": "2026-12-23T12:04:24.3810330\u002B00:00",
+  "publishedAtUtc": "2026-12-23T23:14:40.1929810\u002B00:00",
   "sourceCourseId": "statsdirect-health-foundations",
-  "sourceCourseVersion": "2026-11-15-biostatistics",
-  "sourceCourseSha256": "f1a6ce31f1ead3e90e5f2d0b4ae030a452591533039bbce8e26fc730129bce67",
+  "sourceCourseVersion": "2026-11-15-biostatistics-r2",
+  "sourceCourseSha256": "0cd305d84ac7bc310ebf26e9e9d9b7cd6377e072243aa3f826b51aa55c0970a4",
   "sourceFileName": "biostatistics-course.json",
-  "sourceFileSha256": "3779ac876448b0fd685ba232f53c5da0801bce738d6ad8f23e2f997c657b0368",
-  "bankVersion": "2026-11-15-biostatistics-cc2d92a4dc90",
-  "lessonCount": 37,
-  "questionCount": 108,
+  "sourceFileSha256": "f54955069616988b6e386a1435839a96a0b390e04a7922565f3723f6581cb2ec",
+  "bankVersion": "2026-11-15-biostatistics-r2-caea7836e15d",
+  "lessonCount": 38,
+  "questionCount": 111,
   "trackCount": 5,
   "files": [
     {
       "path": "lessons.json",
-      "sha256": "2b4c12848181707cc616bc1ec2ef6189aa40355bb3b3c657a7ef26a6c4808424",
-      "bytes": 402609
+      "sha256": "3111d79f314ee55938259e8a1f441bdcf4f62f84809e3e1b4a7813d2644eb28d",
+      "bytes": 415996
     },
     {
       "path": "questions.json",
-      "sha256": "c3340cd7cd055ad399e499a18529c7f6b20c8c3a3ea040e0d5c18fd89ab0c5ea",
-      "bytes": 248479
+      "sha256": "c518da8098587e374701f3d1780678d6c6f6b9382c699509a13521e54aea6d08",
+      "bytes": 255918
     },
     {
       "path": "tracks.json",
@@ -30,8 +30,8 @@
     },
     {
       "path": "bank.mjs",
-      "sha256": "f7a8616ef676737e836ce85270309f8ee02e3cb8e90817c26f22b86c4b9a2800",
-      "bytes": 249443
+      "sha256": "9b21ced817d739274c41b87dcc724f76ee09062c407f203543ffa807d632d51c",
+      "bytes": 256885
     }
   ],
   "readmeSha256": "d1882f2adea41402cb0e661534eb8b4be05752ec60b9f5e3fe6598d2532e87b4",
@@ -354,6 +354,14 @@
       "date": "2026-11-15",
       "notes": "Worked explanation, bindings and R example checked.",
       "contentSha256": "1a9cfdeda9fc5a00cb8cdf76dcb4f83402964a869e46b0a49112ad2b3aec0cbf"
+    },
+    {
+      "kind": "lessons",
+      "id": "propensity-scores",
+      "reviewer": "Claude (StatsDirect Windows session)",
+      "date": "2026-12-23",
+      "notes": "Adapted from Codex\u0027s prototype of 23 December 2026. Step names checked against StatsDirect for Windows 5.4.18; figures reproduced from the program\u0027s report and in R 4.6.2 with MatchIt 4.8.2; R exercise run; references checked. Release approval is Iain Buchan\u0027s, at the pull request.",
+      "contentSha256": "f25a2eff920f73aa0b73040520fc8b78ff3ed1e41bd8b32f74fe8db2d0ff9ded"
     },
     {
       "kind": "lessons",
@@ -714,6 +722,30 @@
       "date": "2026-11-15",
       "notes": "Answer key, distractors and feedback independently checked.",
       "contentSha256": "e97abf1b707d47a9ba92999c2c022da7cbe31534fe472ee905a8c0ca1be7923c"
+    },
+    {
+      "kind": "questions",
+      "id": "PSCORE-DESIGN-01",
+      "reviewer": "Claude (StatsDirect Windows session)",
+      "date": "2026-12-23",
+      "notes": "Adapted from Codex\u0027s prototype of 23 December 2026. Key and distractors worked by hand; figures as the lesson. Release approval is Iain Buchan\u0027s, at the pull request.",
+      "contentSha256": "83c497dfd8767e33a82dad252eceec5784374545a618f8da293d25aba03d28f9"
+    },
+    {
+      "kind": "questions",
+      "id": "PSCORE-WEIGHT-01",
+      "reviewer": "Claude (StatsDirect Windows session)",
+      "date": "2026-12-23",
+      "notes": "Adapted from Codex\u0027s prototype of 23 December 2026. Key and distractors worked by hand; figures as the lesson. Release approval is Iain Buchan\u0027s, at the pull request.",
+      "contentSha256": "2c61127cf943d51d17b964cff9788d44c036f3c0fd12905181381d54e39094ef"
+    },
+    {
+      "kind": "questions",
+      "id": "PSCORE-BALANCE-01",
+      "reviewer": "Claude (StatsDirect Windows session)",
+      "date": "2026-12-23",
+      "notes": "Adapted from Codex\u0027s prototype of 23 December 2026. Key and distractors worked by hand; figures as the lesson. Release approval is Iain Buchan\u0027s, at the pull request.",
+      "contentSha256": "b258a1ba539511232bb53f73a6d72b7c92fc628da80f28e5214adbd8849ef81c"
     },
     {
       "kind": "questions",

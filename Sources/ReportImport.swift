@@ -219,14 +219,16 @@ extension Viewer {
         return path
     }
 
-    /// The help page of a saved section that is no analysis, such as a diagram: that of the topic whose number is saved with it. The
-    /// help of an analysis is found by its operation.
-    func savedHelpPath(ofTopic topic: Int?, operation: String) -> String? {
-        guard operation.isEmpty, let topic, topic > 0 else { return nil }
+    /// The help page of a section of a saved report or notebook: the page this program saves with it, else that of its analysis, else
+    /// that of the topic whose number Windows saves with it. The number is all there is for a diagram, and for what Windows adds to an
+    /// analysis under names the menus do not have.
+    func savedHelpPath(page: String?, operation: String, topic: Int?) -> String? {
+        if let path = savedHelpPath(page) ?? savedHelpPath(methodHelp(ofOperation: operation)) { return path }
+        guard let topic, topic > 0 else { return nil }
         return savedHelpPath(helpPath(forTopic: String(topic)))
     }
     func savedHelpPath(_ entry: RunRecordR.SavedEntry) -> String? {
-        savedHelpPath(entry.helpPath) ?? savedHelpPath(ofTopic: entry.helpTopic, operation: entry.operation)
+        savedHelpPath(page: entry.helpPath, operation: entry.operation, topic: entry.helpTopic)
     }
 
     @discardableResult func importReport(_ url: URL) async throws -> Document {

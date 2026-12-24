@@ -240,11 +240,11 @@ extension Viewer {
         return Viewer.helpAliases
     }
     func helpPath(forTopic id: String) -> String? { helpTopics[id] }
-    /// The number a report's section is saved with for its help, as on Windows (`helpContextId`), where it is no analysis, such as a
-    /// diagram; 0 is none. An analysis is saved with its page and its operation.
+    /// The number of its help topic that a section of a report or notebook is saved with (`helpContextId`), by which alone Windows opens
+    /// the help of a section; 0 is none, as for text.
     func savedHelpTopic(_ entry: ReportEntry) -> Int {
-        guard entry.operation.isEmpty, let path = entry.helpPath else { return 0 }
-        let numbers = helpTopics.filter { $0.value == path }.keys.compactMap { Int($0) }
+        guard let path = entry.helpPath ?? methodHelp(ofOperation: entry.operation) else { return 0 }
+        let numbers = helpTopics.compactMap { $0.value == path ? Int($0.key) : nil }
         return numbers.min() ?? 0
     }
     // A suggested operation runs on the parent analysis' inputs and results, as on Windows.

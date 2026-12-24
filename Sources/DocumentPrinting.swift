@@ -5,12 +5,16 @@ extension WKWebView {
     /// This page on paper: its name and the date at the head, the page number at the foot, as Windows 5.4.19 prints a page (UI/PagePrinting.cs).
     /// macOS 27 draws both in the margins, clear of the edge that many printers cannot reach, and only while the view is in a window.
     /// Earlier versions leave them out of a web page, and `PrintedEdges` draws them. The page has the same room either way.
-    func pagePrintOperation(title: String) -> NSPrintOperation {
-        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
-        var margin: CGFloat = 54
-        if PrintedEdges.needed { PrintedEdges.add(to: self, name: title); margin -= PrintedEdges.height }
-        else { info.dictionary()[NSPrintInfo.AttributeKey.headerAndFooter] = true }
-        info.topMargin = margin; info.bottomMargin = margin; info.leftMargin = 36; info.rightMargin = 36
+    func pagePrintOperation(title: String, worksheet: NSPrintInfo? = nil) -> NSPrintOperation {
+        let info = (worksheet ?? NSPrintInfo.shared).copy() as! NSPrintInfo
+        if worksheet == nil {
+            info.topMargin = 54; info.bottomMargin = 54; info.leftMargin = 36; info.rightMargin = 36
+        }
+        if PrintedEdges.needed {
+            PrintedEdges.add(to: self, name: title)
+            info.topMargin -= PrintedEdges.height
+            info.bottomMargin -= PrintedEdges.height
+        } else { info.dictionary()[NSPrintInfo.AttributeKey.headerAndFooter] = true }
         // WebKit puts the typing cursor on paper too, where the page has the keyboard.
         evaluateJavaScript("""
         if (!window.statsDirectPrintSheet) {
@@ -21,6 +25,10 @@ extension WKWebView {
         """)
         let operation = printOperation(with: info)
         operation.jobTitle = title
+        if worksheet != nil {
+            operation.showsPrintPanel = true
+            operation.printPanel.options.insert(.showsPreview)
+        }
         return operation
     }
 }
@@ -112,10 +120,12 @@ final class PrintedEdges: NSObject, WKUIDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { continuation?.resume(); continuation = nil }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { continuation?.resume(throwing: error); continuation = nil }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { self.webView(webView, didFail: navigation, withError: error) }
-    func operation() -> NSPrintOperation { web.pagePrintOperation(title: title) }
-    func print(in window: NSWindow) {
+    func operation(worksheet: NSPrintInfo? = nil) -> NSPrintOperation {
+        web.pagePrintOperation(title: title, worksheet: worksheet)
+    }
+    func print(in window: NSWindow, worksheet: NSPrintInfo? = nil) {
         Self.printing.insert(self)
-        operation().runModal(for: window, delegate: self, didRun: #selector(ended(_:success:contextInfo:)), contextInfo: nil)
+        operation(worksheet: worksheet).runModal(for: window, delegate: self, didRun: #selector(ended(_:success:contextInfo:)), contextInfo: nil)
     }
     /// WebKit prints from a thread of its own, and AppKit can report the end of the operation there.
     @objc nonisolated private func ended(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {

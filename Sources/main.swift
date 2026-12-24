@@ -19,6 +19,7 @@ final class Document {
     var tip: String?
     var rPane: RPane?
     var rConsolePane: RConsolePane?
+    var worksheetPrintInfo: NSPrintInfo?
     var worksheetMenuState: [String:Any] = [:]
     var gridDirty = false
     var gridValuePending = false
@@ -514,6 +515,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(runSheetCommand(_:)) {
             guard let action = (menuItem.representedObject as? [String:String])?["command"], let doc = active else { return false }
+            menuItem.state = sheetCommandState(action, doc)
             return sheetCommandEnabled(action, doc)
         }
         if let editor = activeGraphEditor {
@@ -551,6 +553,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if menuItem.action == #selector(showReportFind) { return findableDocument != nil }
         if [#selector(findReportNext), #selector(findReportPrevious)].contains(menuItem.action) {
             return findableReport != nil || findableDocument?.rConsolePane != nil || findableDocument?.kind == "grid"
+        }
+        if menuItem.action == #selector(showReportReplace), let doc = findableDocument, doc.kind == "grid" {
+            return sheetCommandEnabled("replace", doc)
         }
         if isReportFindItem(menuItem) { return findableReport != nil }
         if menuItem.action == #selector(editCommand(_:)) { return calculatorPane.isFocused || helpPane.isFocused || scriptAI.isFocused || active != nil }
@@ -1020,7 +1025,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if let pdf = NSApp.keyWindow?.windowController as? RConsolePDFWindow { pdf.printPDF(); return }
         if helpPane.isFocused { helpPane.printHelp(); return }
         guard let doc = active else { return }
-        if doc.rPane != nil || doc.rConsolePane != nil || doc.kind == "grid" || doc.kind == "analysis" || doc.isDiagram {
+        if doc.kind == "grid" { worksheetPrintPreview(doc); return }
+        if doc.rPane != nil || doc.rConsolePane != nil || doc.kind == "analysis" || doc.isDiagram {
             Task { @MainActor in
                 do {
                     let html = try await self.documentPrintHTML(doc)

@@ -90,12 +90,17 @@ extension Viewer: WKScriptMessageHandler {
             if let text = body["text"] as? String, let token = body["token"] as? String {
                 worksheetPasteboard.clearContents()
                 let success = worksheetPasteboard.setString(text, forType: .string)
+                if success { web.evaluateJavaScript("window.statsDirectGrid.clipboardWritten(\(jsString(token)),\(worksheetPasteboard.changeCount))") }
                 web.evaluateJavaScript("window.statsDirectGrid.completeCut(\(jsString(token)),\(success))")
             }
         case "copy":
             if let text = body["text"] as? String {
-                worksheetPasteboard.clearContents(); worksheetPasteboard.setString(text, forType: .string)
-                gridStatus(doc, "Selection copied to clipboard")
+                worksheetPasteboard.clearContents()
+                let copied = worksheetPasteboard.setString(text, forType: .string)
+                if copied, let token = body["token"] as? String {
+                    web.evaluateJavaScript("window.statsDirectGrid.clipboardWritten(\(jsString(token)),\(worksheetPasteboard.changeCount))")
+                }
+                gridStatus(doc, copied ? "Selection copied to clipboard" : "The selection could not be copied.")
             }
         case "paste":
             if let text = worksheetPasteboard.string(forType: .string) {

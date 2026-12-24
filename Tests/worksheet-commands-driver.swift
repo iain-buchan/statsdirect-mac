@@ -1,0 +1,132 @@
+import Cocoa
+import WebKit
+
+extension AnalysisWorkflowTests {
+    // Real menus, the focused document, the workbook bridge and a private pasteboard.
+    // No print jobs, provider calls, changes to Excel or reader preferences.
+    @MainActor static func worksheetCommands(_ viewer: Viewer) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory:true)
+        try FileManager.default.createDirectory(at:directory, withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let privateBoard = NSPasteboard.withUniqueName(), original = viewer.worksheetPasteboard
+        viewer.worksheetPasteboard = privateBoard
+        defer { viewer.worksheetPasteboard = original; privateBoard.releaseGlobally() }
+        viewer.window.setContentSize(NSSize(width:1120,height:810))
+        viewer.window.makeKeyAndOrderFront(nil)
+        let grid = viewer.newDocument(kind:"grid",title:"Worksheet controls",url:viewer.root.appendingPathComponent("Grid/index.html"))
+        defer { if viewer.documents.contains(where:{$0 === grid}) { viewer.remove(grid) } }
+        try await wait { try await yes(grid, "!!window.statsDirectGrid") }
+        _ = try await grid.web.callAsyncJavaScript("""
+        await statsDirectGrid.loadWorkbook({name:'Commands', sheets:[{name:'Study',rows:100,columns:5,headerRow:true,cells:[
+          {col:0,row:0,text:'Score',kind:'text'}, {col:1,row:0,text:'Identifier',kind:'text'},
+          ...[30,777,10,20].map((v,i)=>({col:0,row:i+1,text:String(v),kind:'number'})),
+          ...['a','hidden sentinel','b','c'].map((v,i)=>({col:1,row:i+1,text:v,kind:'text'}))
+        ]}]}); return true
+        """,arguments:[:],in:nil,contentWorld:.page)
+        try await wait { try await yes(grid, "!!document.querySelector('.canvas canvas')") }
+        func select(_ x:Int,_ y:Int,_ width:Int = 1,_ height:Int = 1) async throws {
+            _ = try await grid.web.callAsyncJavaScript("""
+            statsDirectGrid.selectCells({x,y,width,height})
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+            return true
+            """,arguments:["x":x,"y":y,"width":width,"height":height],in:nil,contentWorld:.page)
+        }
+        func run(_ command: String) async throws {
+            func find(_ menu: NSMenu?) -> NSMenuItem? {
+                for entry in menu?.items ?? [] {
+                    if let data=entry.representedObject as? [String:String], data["command"] == command { return entry }
+                    if let nested = find(entry.submenu) { return nested }
+                }
+                return nil
+            }
+            guard let entry = find(NSApp.mainMenu?.item(withTitle:"Worksheet")?.submenu),
+                  let action = entry.action else { throw NSError(domain:"Missing worksheet menu item " + command,code:1) }
+            try await wait { viewer.validateMenuItem(entry) }
+            try check(NSApp.sendAction(action,to:entry.target,from:entry), "native Worksheet menu dispatches " + command)
+        }
+        func flag(_ key: String,_ expected: Bool) async throws {
+            try await wait { grid.worksheetMenuState[key] as? Bool == expected }
+        }
+        func values(_ expected: String) async throws {
+            try await wait { try await yes(grid,"statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')==='\(expected)'") }
+        }
+        func dismiss(_ name: String) async throws {
+            try await wait { try await yes(grid,"document.querySelector('.worksheet-dialog[open] h2')?.textContent==='\(name)'") }
+            try check(try await yes(grid,"document.querySelector('.worksheet-dialog[open]').getAttribute('aria-labelledby')==='worksheet-dialog-title'"), name + " has an accessible name")
+            _ = try await js(grid,"document.querySelector('.worksheet-dialog[open] .dialog-actions button[type=button]').click();true")
+            try await wait { try await yes(grid,"!document.querySelector('.worksheet-dialog[open]')") }
+        }
+        try await select(0,2)
+        try await run("hideRows")
+        try await flag("hiddenRows",true)
+        try await values("30,10,20")
+        try await select(0,0,2,5)
+        try await run("copyR")
+        try await wait { privateBoard.string(forType:.string)?.contains("copied.data <- worksheet_data") == true }
+        let code = privateBoard.string(forType:.string) ?? ""
+        try check(!code.contains("777") && !code.contains("hidden sentinel") && code.contains("Score"),
+                  "R clipboard uses the visible selection only")
+        try await run("sort")
+        try await flag("dialogOpen",true)
+        try check(!viewer.sheetCommandEnabled("sortCopy",grid) && !viewer.sheetCommandEnabled("freezePanes",grid)
+                  && !viewer.sheetCommandEnabled("goToCell",grid), "Sort keeps other worksheet commands inactive until dismissed")
+        try await dismiss("Sort")
+        try await flag("dialogOpen",false)
+        try check(viewer.sheetCommandEnabled("sortCopy",grid) && viewer.sheetCommandEnabled("goToCell",grid),
+                  "dismissing Sort restores eligible commands")
+        try await run("formatCells")
+        try await dismiss("Format Cells")
+        try await run("sheetSettings")
+        try await dismiss("Sheet Settings")
+        try await select(1,1)
+        try await run("insertComment")
+        try await dismiss("Insert Comment")
+        try await run("freezePanes")
+        try await flag("frozen",true)
+        try await run("lockSheet")
+        try await flag("locked",true)
+        try check(!viewer.sheetCommandEnabled("formatCells",grid) && !viewer.sheetCommandEnabled("deleteRow",grid) &&
+                  viewer.sheetCommandEnabled("describe",grid), "locked sheet remains analysable and refuses edits")
+        try await run("lockSheet")
+        try await flag("locked",false)
+        try await select(0,1,2,4)
+        let start=grid.gridVersion
+        _ = try await js(grid,"statsDirectGrid.worksheetCommand('sort',{key:0,descending:false,header:false}).ok")
+        try await wait { grid.gridVersion > start }
+        try await values("10,20,30")
+        try check(try await yes(grid,"statsDirectGrid.columnValues({columns:[1],first:2,last:5}).columns[0].values.join(',')==='b,c,a'"),
+                  "one-block sort keeps each identifier with its visible observation")
+        _ = try await js(grid,"statsDirectGrid.undo();true")
+        try await values("30,10,20")
+        _ = try await js(grid,"statsDirectGrid.redo();true")
+        try await values("10,20,30")
+        let target=directory.appendingPathComponent("Hidden.xlsx")
+        var saved=false
+        viewer.saveExcel(grid,to:target) { saved=true }
+        try await wait { saved }
+        viewer.remove(grid)
+        viewer.openExcelURL(target)
+        try await wait {
+            guard let active = viewer.active, active !== grid, active.workbookID != nil, active.pendingWorkbook == nil else { return false }
+            return active.worksheetMenuState["hiddenRows"] as? Bool == true
+        }
+        let reopened = viewer.active!
+        defer { viewer.remove(reopened) }
+        try check(reopened.worksheetMenuState["frozen"] as? Bool == true, "saved worksheet reopens with frozen panes and hidden row")
+        _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:3});true")
+        try await run("unhideRows")
+        try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')==='10,777,20,30'") }
+        try check(true,"unhiding after reopen retains the untouched original cell")
+        _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});true")
+        try await run("insertRow")
+        try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:6}).columns[0].values.join(',')===',10,777,20,30'") }
+        try check(true,"native structural preflight accepted before the edit")
+        _ = try await js(reopened,"statsDirectGrid.undo();true")
+        try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')==='10,777,20,30'") }
+        try await run("insertSheet")
+        try await wait { reopened.worksheetMenuState["sheetCount"] as? Int == 2 }
+        _ = try await js(reopened,"statsDirectGrid.undo();true")
+        try await wait { reopened.worksheetMenuState["sheet"] as? String == "Study" }
+        try check(true,"undoing tab insertion returns to the original worksheet")
+    }
+}

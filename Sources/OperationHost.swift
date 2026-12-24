@@ -65,6 +65,10 @@ extension Viewer {
     }
     @objc func openAnalysisOperation(_ sender: NSMenuItem) {
         guard let operation = sender.representedObject as? String else { return }
+        if operation == "SortInPlace", let source = active, source.kind == "grid" {
+            callSheetCommand(source, "sort")
+            return
+        }
         openAnalysisOperation(operation, label: sender.title, sourceID: analysisSourceID)
     }
     func openWorksheetCommand(_ id: String, source: Document) {
@@ -72,6 +76,7 @@ extension Viewer {
               let command = worksheetCommands.first(where: { $0.id == id && !$0.disabled }) else { return }
         if command.id == "calculator" { showCalculator(); return }
         if command.isGuide { showPropensityScores(); return }
+        if command.id == "SortInPlace" { callSheetCommand(source, "sort"); return }
         openAnalysisOperation(command.id, label: command.label, sourceID: source.id)
     }
     func openAnalysisOperation(_ operation: String, label: String, sourceID: String?,

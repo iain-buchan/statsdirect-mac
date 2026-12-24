@@ -79,6 +79,7 @@ final class PropensityWebView: WKWebView {
     private static let changed = "The worksheet has changed. Reload the data and review your design again."
     private static let opening = "Opening analysis…", adding = "Adding the result to the report…"
     private static let stopped = "The analysis could not run. Close this tab and choose Analysis, Regression and Correlation, Propensity Scores and Regression again."
+    private static let scriptOpened = "R script opened in a separate tab."
     private static let prompts = [
         "exposure": "Select treatment or exposure (1 column)", "outcome": "Select outcome (1 column)",
         "baseline": "Select baseline variables (1 or more columns)", "id": "Select record ID (1 column)"
@@ -357,6 +358,13 @@ final class PropensityWebView: WKWebView {
             let role = request["role"] as? String ?? ""
             later { [weak self] in await self?.pick(role) }
         case "selection": later { [weak self] in await self?.useSelection() }
+        case "editScript":
+            guard let spec = request["spec"] as? String, spec.hasPrefix("{"), spec.utf16.count <= 1 << 20 else {
+                post(["type": "error", "message": "Review the analysis settings before opening the R script."]); return
+            }
+            writing = true
+            showCover("Preparing the R script…")
+            later { [weak self] in await self?.finish(spec, reportHTML: nil) }
         case "report":
             let html = request["html"] as? String ?? "", spec = request["spec"] as? String ?? ""
             guard html.utf16.count + spec.utf16.count <= 4 << 20 else {
@@ -368,7 +376,7 @@ final class PropensityWebView: WKWebView {
             }
             writing = true
             showCover(Self.adding)
-            later { [weak self] in await self?.addToReport(html, spec) }
+            later { [weak self] in await self?.finish(spec, reportHTML: html) }
         case "close": DispatchQueue.main.async { [weak self] in self?.requestClose() }
         default: break
         }
@@ -448,9 +456,30 @@ final class PropensityWebView: WKWebView {
             } catch { self.markStale(error.localizedDescription) }
         }
     }
-    /// A design or a result goes into the report that receives results, with its record, as one item. The answer is that it is
-    /// there, or why it is not: a report that was opened for it and has nothing else in it is never left behind.
-    private func addToReport(_ html: String, _ spec: String) async {
+    /// Ask the same writer as Continue in R, binding its single input to this exact worksheet.
+    /// The engine's validated record points only to treatment, baseline and outcome columns. It
+    /// never requests the identifiers. A missing or changed source must not yield a partial script.
+    private func script(_ record: String, viewer: Viewer, grid: Document) async throws -> String {
+        let refused = Refused("Could not prepare the complete R script. Check the worksheet and review the design again.")
+        guard let run = try JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any],
+              run["operation"] as? String == Self.operation, let plan = run["parameters"] as? [String: Any],
+              plan["includeEffect"] as? Bool == true else { throw refused }
+        let requests = RunRecordR.requests(in: run)
+        guard requests.count == 1, let frame = requests[0].frame, frame.mode == PropensityRecordReader.mode,
+              frame.sheet == sheet, source === grid else { throw refused }
+        let columns = try await PropensityRecordReader.read(frame, fromGrid: grid)
+        let input: [String: Any] = ["index": 0, "name": frame.name, "columns": columns]
+        let answer: [String: Any] = try await withCheckedThrowingContinuation { continuation in
+            viewer.analysisRequest(["record": record, "frames": [input]], entry: "statsdirect_r_script") { continuation.resume(with: $0) }
+        }
+        try await checkSource()
+        guard answer["hasRecipe"] as? Bool == true, answer["dataUnavailable"] as? Bool == false,
+              let text = answer["text"] as? String, !text.isEmpty else { throw refused }
+        return text
+    }
+
+    /// Only Run and Design report append a result. Edit R script opens a new, unexecuted script.
+    private func finish(_ spec: String, reportHTML html: String?) async {
         var refusal: String?
         do {
             try await checkSource()
@@ -462,17 +491,30 @@ final class PropensityWebView: WKWebView {
             }
             if let refused = answer["refused"] as? String { throw Refused(refused) }
             guard let record = answer["record"] as? String, RunRecordR.validated(record) != nil else { throw Refused("Could not record the analysis settings.") }
-            let converted = try await ReportImporter.convert(html: html, resources: viewer.root)
-            guard let body = converted["html"] as? String, !body.isEmpty, (converted["warnings"] as? [String] ?? []).isEmpty else {
-                throw Refused("Could not import the complete result.")
+            if let html {
+                let converted = try await ReportImporter.convert(html: html, resources: viewer.root)
+                guard let body = converted["html"] as? String, !body.isEmpty, (converted["warnings"] as? [String] ?? []).isEmpty else {
+                    throw Refused("Could not import the complete result.")
+                }
+                let recipe = await viewer.recipesAvailable(for: [record]).first ?? false
+                try await checkSource()
+                guard !closed else { return }
+                _ = try viewer.addResult(ReportEntry(id: UUID().uuidString, title: Self.caption, operation: Self.operation, body: body,
+                                                     record: record, recipe: recipe, helpPath: Self.helpPath))
+            } else {
+                let text = try await script(record, viewer: viewer, grid: grid)
+                guard !closed, !failed, source === grid, viewer.active === document else {
+                    throw Refused("Return to this analysis tab and try again.")
+                }
+                // makeRScript opens the editable script, unlike openReportInR which runs it.
+                let tab = viewer.makeRScript(script: text, title: Self.caption, saved: true)
+                tab.operationName = Self.operation
+                tab.followOnDefinition = ["help": Self.helpPath]
+                viewer.status.stringValue = Self.scriptOpened
             }
-            let recipe = await viewer.recipesAvailable(for: [record]).first ?? false
-            try await checkSource()
-            guard !closed else { return }
-            _ = try viewer.addResult(ReportEntry(id: UUID().uuidString, title: Self.caption, operation: Self.operation, body: body,
-                                                 record: record, recipe: recipe, helpPath: Self.helpPath))
         } catch {
             refusal = error is Refused || error is ReportFull ? error.localizedDescription
+                : html == nil ? "Could not prepare the R script. Check the worksheet and review the design again."
                 : "Could not confirm that the result reached the report. Check the report before running again."
         }
         writing = false
@@ -481,6 +523,8 @@ final class PropensityWebView: WKWebView {
         uncover()
         if let refusal {
             if stale { markStale(refusal) } else { post(["type": "error", "message": refusal]) }
-        } else { post(["type": "reported", "message": "Result added to the report."]) }
+        } else {
+            post(["type": "reported", "message": html == nil ? Self.scriptOpened : "Result added to the report."])
+        }
     }
 }

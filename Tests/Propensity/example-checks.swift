@@ -214,11 +214,63 @@ extension PropensityChecks {
         try check(rules == true, "the page has its own print layout")
     }
 
+    /// The optional editor uses the reviewed rows, but neither submits the R script nor creates a result.
+    static func editScript(_ v: Viewer, _ guide: PropensityGuide, pairs: Int) async throws -> String {
+        let tabs = v.documents.count
+        func results() -> [String] { v.documents.flatMap { ($0.reportEntries ?? []).map(\.id) } }
+        let before = results(), sharing = v.aiSharing
+        let revision = sharing.revision, history = sharing.historyRevision, approved = sharing.accepted
+        let document = sharing.shareDocument, workbook = sharing.shareWorkbook
+        try await until(guide, "q('#run') && !q('#run').disabled && q('#editScript') && !q('#editScript').disabled", "Run and Edit R script are both available")
+        try await press(guide, "#editScript")
+        try await wait("the standalone R editor") { !guide.writing && v.active?.kind == "r" }
+        guard let tab = v.active, let pane = tab.rConsolePane else { throw failure("No editable R tab") }
+        try check(v.documents.count == tabs + 1 && results() == before && v.propensityGuides.contains(where: { $0 === guide }),
+                  "Edit R script opens one new tab, leaves the guide open and creates no report or result")
+        try check(tab.operationName == PropensityGuide.operation && v.methodHelpPath(tab) == PropensityGuide.helpPath,
+                  "the editor keeps the method's own Help")
+        try await wait("a ready R editor without running the script") {
+            guard pane.session.state == "ready", !tab.web.isLoading else { return false }
+            return try await js(tab.web, "return window.StatsDirectRConsole?.snapshot()?.state === 'ready'") as? Bool == true
+        }
+        let code = pane.sourceText
+        let idle = try await js(tab.web, """
+            const s=StatsDirectRConsole.snapshot(), editor=document.getElementById('script-source');
+            return s.mode==='script' && !s.history.length && !s.transcript.some(e=>e.kind==='input') &&
+                !!editor && !editor.readOnly && !editor.disabled && editor.value===s.script && s.script.includes('d <- data.frame(');
+            """) as? Bool
+        try check(idle == true && !pane.isBusy && !pane.hasWorkspace && !pane.aiWrittenScript,
+                  "Script is editable and ready with no command, execution or prior workspace")
+        let method = pairs == 0 ? "lm(outcome ~ treated" : "matching <- list("
+        try check(code.contains(method) && code.contains("includeEffect <- TRUE") && code.contains("d <- data.frame(") &&
+                  !code.contains("NSW1") && !code.contains("PSID") && !code.contains(eligibility),
+                  "the reviewed analysis has data and its own method without person IDs or the eligibility note")
+        try check(sharing.revision == revision && sharing.historyRevision == history && sharing.accepted == approved &&
+                  sharing.shareDocument == document && sharing.shareWorkbook == workbook,
+                  "opening the editor does not change sharing or consent")
+        _ = try await js(tab.web, """
+            const editor=document.getElementById('script-source');
+            editor.value+='# local edit'; editor.dispatchEvent(new Event('input',{bubbles:true})); return true;
+            """)
+        try await wait("local edits in the R tab") { pane.sourceText.hasSuffix("# local edit") }
+        try check(pane.hasUnsavedChanges && !pane.hasWorkspace && results() == before, "editing the script stays local and never runs it")
+        v.remove(tab)
+        try await front(v, guide.document)
+        try await until(guide, "q('#run') && !q('#run').disabled && q('#editScript') && !q('#editScript').disabled", "return to the unchanged reviewed design")
+        return code
+    }
+
     /// Presses Design report or Run and checks the item that reaches the report.
     static func report(_ v: Viewer, _ guide: PropensityGuide, effect: Bool, pairs: Int) async throws -> ReportEntry {
         let earlier = v.documents.first { $0.kind == "report" }?.reportEntries?.count ?? 0
         let tabs = v.documents.count, opens = earlier == 0 ? 1 : 0
-        if effect { try await press(guide, "#accept"); try await press(guide, "#next") }
+        try check(try await holds(guide, "!q('#editScript')"), "Edit R script stays unavailable before final review")
+        var draft: String?
+        if effect {
+            try await press(guide, "#accept")
+            try await press(guide, "#next")
+            draft = try await editScript(v, guide, pairs: pairs)
+        }
         try await press(guide, effect ? "#run" : "#design")
         try await wait("the result in the report") { v.active?.kind == "report" && v.active?.reportEntries?.count == earlier + 1 && !guide.writing }
         guard let output = v.active, let entry = output.reportEntries?.last, let record = entry.record else { throw failure("No result with a record") }
@@ -226,6 +278,12 @@ extension PropensityChecks {
         try check(entry.title == caption && entry.operation == "PropensityMatchedAnalysis" && entry.recipe && entry.helpPath == PropensityGuide.helpPath,
                   "the result has the analysis name, its Help page and a recipe for Continue in R")
 
+        if let draft {
+            // Only the first comment, the time of the run, may differ.
+            let replay = try await script(v, entry)["text"] as? String ?? ""
+            try check(draft.drop(while: { $0 != "\n" }) == replay.drop(while: { $0 != "\n" }),
+                      "Edit R script and Continue in R use identical data, settings and code")
+        }
         let run = object(record), settings = run["parameters"] as? [String: Any] ?? [:]
         let input = (run["inputs"] as? [[String: Any]])?.first ?? [:], columns = input["columns"] as? [[String: Any]] ?? []
         let plan = settings["target"] as? String == "ATT" && settings["includeEffect"] as? Bool == effect && settings["exposure"] as? String == "CK"
@@ -308,6 +366,7 @@ extension PropensityChecks {
         try await front(v, guide.document)
         try await until(guide, "q('#reload') && document.body.innerText.includes('The worksheet has changed. Reload the data and review your design again.')", "an edit to the worksheet is noticed")
         try check(try await holds(guide, "!q('#run') || q('#run').disabled || q('#run').closest('[inert]')!=null"), "an analysis of a worksheet that has changed cannot be run")
+        try check(try await holds(guide, "!q('#editScript') || q('#editScript').disabled || q('#editScript').closest('[inert]')!=null"), "a stale guide cannot open an R script")
         let printOffered = offered(v, #selector(Viewer.printPage)).enabled
         try check(!guide.canPrint && !printOffered, "the pre-edit design cannot be printed from the stale guide")
         let changed = try await script(v, matched), text = changed["text"] as? String ?? ""

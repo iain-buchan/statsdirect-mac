@@ -77,14 +77,15 @@ if (k == 1) {
   cat("Bias indicators\n")
   cat("Bias indicators need more than three studies with an estimate\n")
 } else {
-  # Fixed effects (Hedges-Olkin): d weighted by the inverse of its variance
+  # Fixed effects (Hedges-Olkin; Mulrow-Oxman for a mean difference): d weighted by the inverse of its variance
+  pooled <- if (type == "m") "wmd+" else "d+"
   w <- 1 / vard
   dplus <- sum(w * d) / sum(w)
   se_dplus <- sqrt(1 / sum(w))
-  cat("Fixed effects (Hedges-Olkin)\n")
-  cat("Pooled effect size d+ = ", six(dplus), " (", pct, " CI = ", six(dplus - z * se_dplus),
+  cat(if (type == "m") "Fixed effects (Mulrow-Oxman)\n" else "Fixed effects (Hedges-Olkin)\n")
+  cat("Pooled effect size ", pooled, " = ", six(dplus), " (", pct, " CI = ", six(dplus - z * se_dplus),
       " to ", six(dplus + z * se_dplus), ")\n", sep = "")
-  cat("Z (test d+ differs from 0) =", six(dplus / se_dplus), " ",
+  cat("Z (test", pooled, "differs from 0) =", six(dplus / se_dplus), " ",
       pv(2 * pnorm(-abs(dplus / se_dplus))), "\n")
 
   # Cochran's Q and the DerSimonian-Laird between-study variance.
@@ -138,9 +139,9 @@ if (k == 1) {
   dsd <- sum(wr * d) / sum(wr)
   se_dsd <- sqrt(1 / sum(wr))
   cat("Random effects (DerSimonian-Laird)\n")
-  cat("Pooled d+ = ", six(dsd), " (", pct, " CI = ", six(dsd - z * se_dsd), " to ",
+  cat("Pooled ", pooled, " = ", six(dsd), " (", pct, " CI = ", six(dsd - z * se_dsd), " to ",
       six(dsd + z * se_dsd), ")\n", sep = "")
-  cat("Z (test d+ differs from 0) =", six(dsd / se_dsd), " ",
+  cat("Z (test", pooled, "differs from 0) =", six(dsd / se_dsd), " ",
       pv(2 * pnorm(-abs(dsd / se_dsd))), "\n")
   cat("% weights (fixed, random)\n")
   print(data.frame(trial, fixed = six(100 * w / sum(w)),

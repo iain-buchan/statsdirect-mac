@@ -11,7 +11,7 @@
 # the risk of death among the controls, for instance
 print(binom.test(xc, nc, conf.level = level))
 
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
 risk <- function(x, n) {
   ci <- binom.test(x, n, conf.level = level)$conf.int
   paste0(x, "/", n, " = ", six(x / n), " (", six(ci[1]), " to ", six(ci[2]), ")")
@@ -20,21 +20,21 @@ risk <- function(x, n) {
 # A relative risk is a ratio of two binomial proportions. Its interval is Koopman's
 # (1984) score interval: the ratios at which the score chi-square, with the two
 # proportions estimated under the constraint that they have that ratio, reaches the
-# critical value. All four cells of this table are non-zero, as the search assumes.
+# critical value. With a count of zero a limit is 0 or infinite.
 koopman <- function(x1, n1, x0, n0) {   # the ratio (x1 / n1) / (x0 / n0)
-  chi2 <- function(theta) {
-    A <- (n0 + n1) * theta
-    B <- -((x0 + n1) * theta + x1 + n0)
-    p0 <- (-B - sqrt(B^2 - 4 * A * (x0 + x1))) / (2 * A)  # constrained estimate
-    p1 <- theta * p0
-    (x1 - n1 * p1)^2 / (n1 * p1 * (1 - p1)) *
-      (1 + n1 * (theta - p1) / (n0 * (1 - p1)))
-  }
   est <- (x1 / n1) / (x0 / n0)
-  f <- function(lt) chi2(exp(lt)) - qchisq(level, 1)
-  lower <- exp(uniroot(f, c(log(est) - 20, log(est)), tol = 1e-12)$root)
-  upper <- exp(uniroot(f, c(log(est), log(est) + 20), tol = 1e-12)$root)
-  c(est, lower, upper)
+  z <- qnorm((1 + level) / 2)
+  if (x1 == n1 && x0 == n0) return(c(est, n1 / (n1 + z^2), (n0 + z^2) / n0))   # everybody in both groups
+  score <- function(theta) {
+    A <- (n0 + n1) * theta
+    B <- (x0 + n1) * theta + x1 + n0
+    # the constrained estimate of the second proportion; neither proportion can be above 1
+    p0 <- min(2 * (x0 + x1) / (B + sqrt(max(0, B^2 - 4 * A * (x0 + x1)))), 1, 1 / theta)
+    p1 <- theta * p0
+    (x1 / n1 - theta * x0 / n0) / sqrt(p1 * (1 - p1) / n1 + theta^2 * p0 * (1 - p0) / n0)
+  }
+  limit <- function(target) exp(uniroot(function(l) score(exp(l)) - target, c(-60, 60), tol = 1e-12)$root)
+  c(est, if (x1 == 0) 0 else limit(z), if (x0 == 0) Inf else limit(-z))
 }
 interval <- function(v) paste0(six(v[1]), " (", six(v[2]), " to ", six(v[3]), ")")
 cat("Estimates with", paste0(100 * level, "%"), "confidence intervals:\n")
@@ -68,8 +68,8 @@ dens <- function(log_or) {
 }
 solve_or <- function(f) exp(uniroot(f, c(-40, 40), tol = 1e-13)$root)
 oor <- c(xt * (nc - xc) / (xc * (nt - xt)),
-         solve_or(function(lo) sum(dens(lo)[x >= xt]) - (1 - level) / 2),
-         solve_or(function(lo) sum(dens(lo)[x <= xt]) - (1 - level) / 2))
+         if (xt == min(x)) 0 else solve_or(function(lo) sum(dens(lo)[x >= xt]) - (1 - level) / 2),
+         if (xt == max(x)) Inf else solve_or(function(lo) sum(dens(lo)[x <= xt]) - (1 - level) / 2))
 cat("Odds ratio of event in treated cf. controls =", interval(oor), "\n")
 
 # The relative risk reduction is 1 - the relative risk of event, its limits likewise
@@ -80,19 +80,22 @@ cat("Relative risk reduction (controls-treated) =", interval(rrr), "\n")
 # differences at which the score chi-square, with the two risks estimated by maximum
 # likelihood under the constraint that they differ by that amount, and the variance
 # multiplied by N / (N - 1), reaches the critical value. The constrained estimate of
-# the treated risk is the root of the derivative of the log likelihood in it.
+# the treated risk is the root of the derivative of the log likelihood in it, or the end of its
+# range if the derivative has no root there.
 z <- qnorm(1 - (1 - level) / 2)
 score <- function(d) {
+  if (d == rd[1]) return(-z^2)
   dl <- function(p) {
     xc / (p + d) - (nc - xc) / (1 - p - d) + xt / p - (nt - xt) / (1 - p)
   }
-  p <- uniroot(dl, c(max(0, -d) + 1e-12, min(1, 1 - d) - 1e-12), tol = 1e-15)$root
+  ends <- c(max(0, -d) + 1e-12, min(1, 1 - d) - 1e-12)
+  p <- if (dl(ends[1]) <= 0) ends[1] else if (dl(ends[2]) >= 0) ends[2] else uniroot(dl, ends, tol = 1e-15)$root
   v <- ((p + d) * (1 - p - d) / nc + p * (1 - p) / nt) * (nc + nt) / (nc + nt - 1)
   (xc / nc - xt / nt - d)^2 / v - z^2
 }
 rd <- c(xc / nc - xt / nt, NA, NA)
-rd[2] <- uniroot(score, c(-1 + 1e-9, rd[1]), tol = 1e-14)$root
-rd[3] <- uniroot(score, c(rd[1], 1 - 1e-9), tol = 1e-14)$root
+rd[2] <- if (rd[1] <= -1 + 1e-9) -1 else uniroot(score, c(-1 + 1e-9, rd[1]), tol = 1e-14)$root
+rd[3] <- if (rd[1] >= 1 - 1e-9) 1 else uniroot(score, c(rd[1], 1 - 1e-9), tol = 1e-14)$root
 cat("Risk difference (controls-treated) =", interval(rd), "\n")
 
 # The number needed to treat is 1 / the risk difference, and its limits are the
@@ -101,27 +104,32 @@ cat("Risk difference (controls-treated) =", interval(rd), "\n")
 # (a negative one), the harm limit first when the interval spans both. The rounded
 # up figures are the whole numbers at or above them
 nnt_text <- function(x, roundup = FALSE) {
+  if (is.na(x)) return("*")
   paste0(if (roundup) ceiling(abs(x)) else six(abs(x)),
          if (x < 0) "_harm" else "_benefit")
 }
 nnt <- function(label, v) {
   l <- v[2:3]
-  l <- if (all(l < 0)) l[order(abs(l))] else sort(l)
+  at <- ifelse(is.na(l), -Inf, l)
+  l <- l[if (all(at < 0)) order(-at) else order(at)]
   cat("NNT [", label, "] = ", nnt_text(v[1]), " (", nnt_text(l[1]), " to ",
       nnt_text(l[2]), ")\n", sep = "")
   cat("NNT [", label, "] (rounded up) = ", nnt_text(v[1], TRUE), " (",
       nnt_text(l[1], TRUE), " to ", nnt_text(l[2], TRUE), ")\n", sep = "")
 }
-nnt("risk difference", 1 / rd)
+# 1 / 0 is infinite, and there is no number from a ratio that is infinite or not available
+one_over <- function(x) ifelse(is.finite(x), ifelse(x == 0, Inf, 1 / x), NA)
+nnt("risk difference", one_over(rd))
 
 # Given an expected risk of the event without treatment at the optional prompt, the
 # report adds the NNTs that assume the relative risk of event, the relative risk of no
 # event or the odds ratio holds at that risk, by the formulae above: here 30%
 if (!is.null(brr)) {   # the expected risk without treatment, when one was given
-er <- brr
+# 1 to 100 is taken as a percentage; the risk in the controls is used if it is not from 0 to 100
+er <- if (brr >= 0 && brr < 1) brr else if (brr >= 1 && brr <= 100) brr / 100 else xc / nc
 cat("Expected risk of event without treatment =", paste0(100 * er, "%"), "\n")
-nnt("risk difference", 1 / rd)
-nnt("relative risk of event", 1 / (er * rrr))
-nnt("relative risk of no event", 1 / ((1 - er) * (rrne - 1)))
-nnt("odds ratio", (1 - er * (1 - oor)) / ((1 - er) * er * (1 - oor)))
+nnt("risk difference", one_over(rd))
+nnt("relative risk of event", one_over(er * rrr))
+nnt("relative risk of no event", one_over((1 - er) * (rrne - 1)))
+nnt("odds ratio", (1 - er * (1 - oor)) * one_over((1 - er) * er * (1 - oor)))
 }

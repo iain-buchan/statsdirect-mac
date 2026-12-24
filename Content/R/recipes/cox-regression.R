@@ -17,6 +17,12 @@ library(survival)
 # ratio and selected confidence limits are exp(coef) and Wald limits.
 if (!exists("confidence") || is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 sd_data <- as.data.frame(predictors, optional = TRUE)
+# A code above 1 stands for that number of events, each with a record of its own
+sd_record <- rep(seq_along(censor), ifelse(is.na(censor), 1, pmax(1, round(censor))))
+sd_data <- sd_data[sd_record, , drop = FALSE]
+time <- time[sd_record]
+censor <- pmin(1, pmax(0, censor[sd_record]))
+if (!is.null(stratum)) stratum <- stratum[sd_record]
 sd_own <- tail(make.unique(c(names(sd_data), "time", "censor", "sd_stratum")), 3)
 sd_data[sd_own] <- list(time, censor, if (is.null(stratum)) rep(1, length(time)) else stratum)
 sd_terms <- encodeString(names(predictors), quote = "`")

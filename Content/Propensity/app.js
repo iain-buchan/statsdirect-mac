@@ -662,6 +662,14 @@ function go(n){
     if(n>=4&&!reviewedSample())throw Error("Review the study sample before continuing.");
     step=n;draw();$("main").focus({preventScroll:true});
 }
+// A table that is wider than its panel can be reached and scrolled by keyboard. Edge sees to this by itself; WebKit needs a tabindex.
+// The observer also sees a table that comes into view when a folded section is opened.
+const wideTables=new ResizeObserver(entries=>{
+    for(const {target:box} of entries)
+        if(box.scrollWidth>box.clientWidth){
+            box.tabIndex=0;box.setAttribute("role","region");box.setAttribute("aria-label","Wide table");
+        }else for(const name of ["tabindex","role","aria-label"])box.removeAttribute(name);
+});
 function draw(keep=false){
     const active=document.activeElement?.id,top=$("main").scrollTop;
     note(step===0?baselineHeadingProblem():"");
@@ -671,10 +679,11 @@ function draw(keep=false){
     $("main").innerHTML='<div class="wrap">'+[variables,coding,study,model,decisions,regression][step]()+'</div>';
     pool();renderPairs();
     // Keep wide tables within their panel. Report HTML is generated separately.
+    wideTables.disconnect();
     for(const table of document.querySelectorAll("main :not(.summary) > table")){
         const box=document.createElement("div");
         box.className="tableScroll";
-        table.replaceWith(box);box.append(table);
+        table.replaceWith(box);box.append(table);wideTables.observe(box);
     }
     const reviewing=step===4 && seenOverlap && seenBalance;
     const singlePair=reviewing&&matching()&&fit.details.pairs.length<2;

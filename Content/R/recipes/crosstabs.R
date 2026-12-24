@@ -1,7 +1,7 @@
 # StatsDirect recipe: Crosstabs of two classifiers with the chi-square and exact tests, as the help shows them in R.
 # From the help's R code (basic_descriptive_statistics/crosstabs.htm); the data and settings above come from the run.
 # data: sex = c1, reaction = c2
-# settings: confidence = cco
+# settings: confidence = cco, exact = doExact
 
 score <- function(v) {   # the row and column scores: the codes as numbers when they are numbers, else the levels in order
   n <- suppressWarnings(as.numeric(as.character(v)))
@@ -12,9 +12,10 @@ score <- function(v) {   # the row and column scores: the codes as numbers when 
 
 # R's standard cross tabulation, with the percentages of each row and column
 pct <- paste0(100 * confidence, "%")
-tab <- table(Sex = sex, Reaction = reaction)
-sex <- score(sex)
-reaction <- score(reaction)
+keep <- !is.na(sex) & !is.na(reaction)   # a person with either one blank is left out
+tab <- table(Sex = sex[keep], Reaction = reaction[keep])
+sex <- score(sex)[keep]
+reaction <- score(reaction)[keep]
 print(tab)
 print(round(100 * prop.table(tab, 1), 2))       # % of row
 print(round(100 * prop.table(tab, 2), 2))       # % of col
@@ -34,7 +35,18 @@ cat("Chi-square =", six(chi$statistic), " DF =", chi$parameter, " ", pv(chi$p.va
 g2 <- 2 * sum(tab * log(tab / chi$expected), na.rm = TRUE)   # 0 log 0 counts as 0
 cat("G-square =", six(g2), " DF =", chi$parameter, " ",
     pv(pchisq(g2, chi$parameter, lower.tail = FALSE)), "\n")
-cat("Fisher-Freeman-Halton exact", pv(fisher.test(tab)$p.value), "\n")
+# The report makes the exact test only if it was asked for. A large table can need more
+# memory than there is; the hybrid approximation is then tried
+if (!exists("exact", inherits = FALSE) || is.null(exact)) exact <- TRUE
+exact_test <- function(x) {
+  if (!exact) return("not calculated")
+  for (hybrid in c(FALSE, TRUE)) {
+    p <- tryCatch(fisher.test(x, workspace = 2.5e7, hybrid = hybrid)$p.value, error = function(e) NA)
+    if (!is.na(p)) return(paste0(pv(p), if (hybrid) " (hybrid approximation)"))
+  }
+  "not possible, use Monte Carlo"
+}
+cat("Fisher-Freeman-Halton exact", exact_test(tab), "\n")
 cat("Expected counts below 5:", sum(chi$expected < 5), "of", length(tab), "\n")
 
 # ANOVA: a chi-square comparing the mean row score (the sex code) between the

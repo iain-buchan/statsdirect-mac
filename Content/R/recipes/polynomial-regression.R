@@ -19,6 +19,19 @@ size <- size[ordered]
 # R's standard regression on the size and its square (poly with raw = TRUE keeps
 # the ordinary powers, so the coefficients are the report's b0, b1 and b2)
 fit <- eval(bquote(lm(kwh ~ poly(size, .(degree), raw = TRUE))))
+# High powers of the size are so nearly combinations of the lower ones that the computer's
+# arithmetic loses figures, and lm() leaves some of them out. From the 6th degree the same curve
+# is fitted to the powers of z, the size less the middle of its range over half the range, and
+# to_size turns the coefficients of these powers into those of the powers of the size
+middle <- 0
+half <- 1
+to_size <- diag(degree + 1)
+if (degree > 5 && length(unique(size)) > degree) {
+  middle <- mean(range(size))
+  half <- diff(range(size)) / 2
+  fit <- eval(bquote(lm(kwh ~ poly((size - .(middle)) / .(half), .(degree), raw = TRUE))))
+  for (j in 0:degree) for (i in 0:j) to_size[i + 1, j + 1] <- choose(j, i) * (-middle)^(j - i) / half^j
+}
 print(summary(fit))
 
 # The report's lines to 6 places, as for multiple linear regression. With no
@@ -31,6 +44,11 @@ pv <- function(p) {
 }
 s <- summary(fit)$coefficients
 df <- fit$df.residual
+if (half != 1) {   # the coefficients of the powers of the size, with their standard errors, t and P
+  b_size <- drop(to_size %*% coef(fit))
+  se_size <- if (df > 0) sqrt(diag(to_size %*% vcov(fit) %*% t(to_size))) else NA
+  s <- cbind(b_size, se_size, b_size / se_size, 2 * pt(-abs(b_size / se_size), max(df, 1)))
+}
 lab <- c("Intercept", "x", paste0("x^", seq_len(degree)[-1]))
 # With fewer distinct sizes than coefficients some powers cannot be estimated: R gives
 # them NA and leaves their rows out of the summary, and the report drops them with
@@ -68,7 +86,7 @@ cat("Durbin-Watson test statistic =", six(sum(diff(e)^2) / sum(e^2)), "\n")
 b <- coef(fit)
 b[is.na(b)] <- 0
 curve_area <- if (min(size) == max(size)) 0 else
-  integrate(function(x) sapply(x, function(v) sum(b * v^(0:degree))), min(size), max(size))$value
+  integrate(function(x) sapply((x - middle) / half, function(z) sum(b * z^(0:degree))), min(size), max(size), rel.tol = 1e-10)$value
 cat("AUC (polynomial function) =", six(curve_area), "\n")
 trapezia <- sum(diff(size) * (head(kwh, -1) + tail(kwh, -1)) / 2)
 cat("AUC (by trapezoidal rule) =", six(trapezia), "\n")

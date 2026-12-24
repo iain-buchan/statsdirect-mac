@@ -5,6 +5,11 @@
 # settings: show_tics = use-tics, show_markers = use-markers
 
 if (is.null(group)) group <- rep(1, length(time))
+# A code above 1 stands for that number of deaths, each with a record of its own
+record <- rep(seq_along(event), ifelse(is.na(event), 1, pmax(1, round(event))))
+time <- time[record]
+group <- group[record]
+event <- pmin(1, pmax(0, event[record]))
 # Older records use the dialog defaults: censorship tics on, event markers off.
 if (!exists("show_tics", inherits = FALSE) || is.null(show_tics)) show_tics <- TRUE
 if (!exists("show_markers", inherits = FALSE) || is.null(show_markers)) show_markers <- FALSE
@@ -30,7 +35,7 @@ print(summary(fit, censored = TRUE))
 
 # The report's tables: every distinct time, with the cumulative hazard H = -ln(S)
 # (Peterson) and its standard error from Greenwood's sum, which is SE(S) / S
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
 z <- qnorm((1 + confidence) / 2)
 s <- summary(fit, censored = TRUE)
 H <- log(1 / s$surv)
@@ -60,7 +65,7 @@ for (k in rownames(means)) {
   m <- which(S <= 0.5)[1]
   med <- means[k, "median"]
   # (a group whose S never falls to 0.5 has no median; the two intervals below need one)
-  cat("Median survival time =", med, "\n")
+  cat("Median survival time =", if (is.na(med)) "*" else med, "\n")
 
   # Andersen's interval: the median +/- z SE(S at the median) / f, where f estimates the
   # density of the survival times at the median by the slope of S between the last time
@@ -80,9 +85,10 @@ for (k in rownames(means)) {
   # Brookmeyer-Crowley: the first times at which the lower and the upper confidence
   # limits of S are 0.5 or below. The times from the lower limit up to the upper are
   # those whose S is within z standard errors of 0.5, so the interval runs up to the
-  # death time that follows the last of them. NA is a limit that the data do not
-  # reach, which the report prints as infinity
+  # death time that follows the last of them. The upper limit is infinite if the data do not
+  # reach it, and there is no interval without a death.
   bc <- means[k, median_limits]
+  bc <- if (all(d == 0)) c("*", "*") else ifelse(is.na(bc), "Inf", bc)
   cat("Brookmeyer-Crowley", pct, "CI for median survival time =", bc[1], "to", bc[2], "\n")
 
   # The mean survival time (the area under S up to the longest time), with the

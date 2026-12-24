@@ -47,13 +47,20 @@ woolf <- function(lor, v) {
       pv(pchisq(het, k - 1, lower.tail = FALSE)), "\n")
 }
 
-# Without the Haldane correction: log(ad/bc) with variance 1/a + 1/b + 1/c + 1/d,
-# which needs every cell of every table to be greater than zero
-cat("For combined tables without Haldane correction:\n")
-woolf(log(a * d / (b * c)), 1 / a + 1 / b + 1 / c + 1 / d)
+# With one table there is nothing to combine, as the report says
+if (k < 2) {
+  cat("There are no combined figures, because they need two or more tables.\n")
+} else {
+  # Without the Haldane correction: log(ad/bc) with variance 1/a + 1/b + 1/c + 1/d,
+  # which needs every cell of every table to be greater than zero
+  if (all(a > 0 & b > 0 & c > 0 & d > 0)) {
+    cat("For combined tables without Haldane correction:\n")
+    woolf(log(a * d / (b * c)), 1 / a + 1 / b + 1 / c + 1 / d)
+  }
 
-# With the Haldane correction: 0.5 is added to each cell for the log odds ratio, and
-# its variance is 1/(a+1) + 1/(b+1) + 1/(c+1) + 1/(d+1)
-cat("For combined tables with Haldane correction:\n")
-woolf(log((a + 0.5) * (d + 0.5) / ((b + 0.5) * (c + 0.5))),
-      1 / (a + 1) + 1 / (b + 1) + 1 / (c + 1) + 1 / (d + 1))
+  # With the Haldane correction: 0.5 is added to each cell for the log odds ratio, and
+  # its variance is 1/(a+1) + 1/(b+1) + 1/(c+1) + 1/(d+1)
+  cat("For combined tables with Haldane correction:\n")
+  woolf(log((a + 0.5) * (d + 0.5) / ((b + 0.5) * (c + 0.5))),
+        1 / (a + 1) + 1 / (b + 1) + 1 / (c + 1) + 1 / (d + 1))
+}

@@ -18,12 +18,12 @@ print(addmargins(counts))
 print(binom.test(tp + fn, n, conf.level = confidence))
 
 # The report prints each rate as a proportion and as a percentage
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
 pc <- function(x) {
-  paste0(formatC(100 * x, digits = 2, format = "f", drop0trailing = TRUE), "%")
+  ifelse(is.na(x), "*", paste0(formatC(100 * x, digits = 2, format = "f", drop0trailing = TRUE), "%"))
 }
 rate <- function(x, n) {
-  ci <- binom.test(x, n, conf.level = confidence)$conf.int
+  ci <- if (n > 0) binom.test(x, n, conf.level = confidence)$conf.int else c(0, 1)   # a rate of nobody
   paste0(six(x / n), " (", six(ci[1]), " to ", six(ci[2]), "), ", pc(x / n), " (",
          pc(ci[1]), " to ", pc(ci[2]), ")")
 }
@@ -57,19 +57,21 @@ cat(rate(tn, fp + tn), "\n")
 # proportions estimated under the constraint that they have that ratio, reaches
 # the selected confidence critical value
 koopman <- function(x1, n1, x0, n0, level) {
-  chi2 <- function(theta) {
+  est <- (x1 / n1) / (x0 / n0)
+  if (x1 + x0 == 0) return(c(est, 0, Inf))
+  if (n1 == 0 || n0 == 0) return(c(NA, NA, NA))
+  z <- qnorm((1 + level) / 2)
+  if (x1 == n1 && x0 == n0) return(c(est, n1 / (n1 + z^2), (n0 + z^2) / n0))   # everybody in both groups
+  score <- function(theta) {
     A <- (n0 + n1) * theta
-    B <- -((x0 + n1) * theta + x1 + n0)
-    p0 <- (-B - sqrt(B^2 - 4 * A * (x0 + x1))) / (2 * A)  # constrained estimate
+    B <- (x0 + n1) * theta + x1 + n0
+    # the constrained estimate of the second proportion; neither proportion can be above 1
+    p0 <- min(2 * (x0 + x1) / (B + sqrt(max(0, B^2 - 4 * A * (x0 + x1)))), 1, 1 / theta)
     p1 <- theta * p0
-    (x1 - n1 * p1)^2 / (n1 * p1 * (1 - p1)) *
-      (1 + n1 * (theta - p1) / (n0 * (1 - p1)))
+    (x1 / n1 - theta * x0 / n0) / sqrt(p1 * (1 - p1) / n1 + theta^2 * p0 * (1 - p0) / n0)
   }
-  est <- (x1 / n1) / (x0 / n0)                             # both counts non-zero here
-  f <- function(lt) chi2(exp(lt)) - qchisq(level, 1)
-  lower <- exp(uniroot(f, c(log(est) - 20, log(est)), tol = 1e-12)$root)
-  upper <- exp(uniroot(f, c(log(est), log(est) + 20), tol = 1e-12)$root)
-  c(est, lower, upper)
+  limit <- function(target) exp(uniroot(function(l) score(exp(l)) - target, c(-60, 60), tol = 1e-12)$root)
+  c(est, if (x1 == 0) 0 else limit(z), if (x0 == 0) Inf else limit(-z))
 }
 cat("Likelihood Ratio\n")
 lr_pos <- koopman(tp, tp + fn, fp, fp + tn, level = confidence)
@@ -99,8 +101,12 @@ dens <- function(log_or) {
   w / sum(w)
 }
 solve_or <- function(f) exp(uniroot(f, c(-40, 40), tol = 1e-13)$root)
-cmle <- solve_or(function(lo) sum(x * dens(lo)) - tp)
-cmle_lower <- solve_or(function(lo) sum(dens(lo)[x >= tp]) - (1 - confidence) / 2)
-cmle_upper <- solve_or(function(lo) sum(dens(lo)[x <= tp]) - (1 - confidence) / 2)
+# With tp at the least that it can be the estimate and the lower limit are 0; with tp at the
+# greatest the estimate and the upper limit are infinite
+least <- tp == min(x)
+greatest <- tp == max(x)
+cmle <- if (least) 0 else if (greatest) Inf else solve_or(function(lo) sum(x * dens(lo)) - tp)
+cmle_lower <- if (least) 0 else solve_or(function(lo) sum(dens(lo)[x >= tp]) - (1 - confidence) / 2)
+cmle_upper <- if (greatest) Inf else solve_or(function(lo) sum(dens(lo)[x <= tp]) - (1 - confidence) / 2)
 cat("Conditional maximum likelihood estimate = ", six(cmle), " (", six(cmle_lower),
     " to ", six(cmle_upper), ")\n", sep = "")

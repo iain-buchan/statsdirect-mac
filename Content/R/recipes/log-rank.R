@@ -1,24 +1,35 @@
 # StatsDirect recipe: Log-rank and Wilcoxon tests of survival, as the help shows them in R.
 # From the help's R code (survival_analysis/logrank.htm); the data and settings above come from the run.
-# data: stage = gid, time = times, dead = deaths, stratum = strata
+# data: stage = gid, time = times, dead = deaths, stratum = strata, scores = group_scores
 # settings: confidence = gamma, wt_method = wt_method
 
 if (!is.numeric(stage)) stage <- as.integer(factor(stage, levels = unique(stage)))   # groups named in text are numbered in order of appearance
+if (!is.null(stratum) && !is.numeric(stratum)) stratum <- as.integer(factor(stratum, levels = unique(stratum)))
+# A record with a blank is left out, and a code above 1 stands for that number of deaths
+keep <- !is.na(stage) & !is.na(time) & !is.na(dead)
+if (!is.null(stratum)) keep <- keep & !is.na(stratum)
+record <- rep(which(keep), pmax(1, floor(dead[keep])))
+stage <- stage[record]
+time <- time[record]
+dead <- pmin(1, dead[record])
+if (!is.null(stratum)) stratum <- stratum[record]
 # Log-rank and Wilcoxon tests: the StatsDirect help example (Armitage and Berry 1994,
 # survival in days of lymphoma patients with stage III or stage IV disease; the test
 # workbook's Survival worksheet columns Stage group, Time and Censor) in R
 pct <- paste0(100 * confidence, "%")
+k <- max(stage)   # the number of groups
+if (is.null(scores) || length(scores) < k) scores <- seq_len(k)   # for the test for trend with more than two groups
 if (!requireNamespace("survival", quietly = TRUE)) install.packages("survival", repos = "https://cloud.r-project.org")
 library(survival)
 
 # R's standard test: the log-rank test. Its Observed and Expected are the report's
 # observed deaths and extents of exposure to risk of death, and its chi-square is the
 # report's, both using the hypergeometric variance at each death time
-print(survdiff(Surv(time, dead) ~ stage))
+if (any(dead == 1)) print(survdiff(Surv(time, dead) ~ stage))
 
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
 pv <- function(p) {
-  if (p < 0.0001) "P < 0.0001" else
+  if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
 
@@ -27,9 +38,10 @@ pv <- function(p) {
 # deaths, the weighted score U and its variance matrix V. The log-rank weight is 1.
 # The Peto-Prentice weight is a survivor function estimate: the product over the
 # distinct times up to and including the current time of (n - d + 1) / (n + 1).
-# The chi-square drops the last group's row and column, as V is singular.
+# The chi-square drops the last group's row and column, as V is singular. There is no
+# chi-square if what is left is singular too, as it is without a death. The test for trend
+# compares the sum of the scores of the groups times U with its variance.
 rank_test <- function(time, dead, group, wilcoxon = FALSE) {
-  k <- max(group)
   O <- tabulate(group[dead == 1], k)
   E <- numeric(k)
   U <- numeric(k)
@@ -49,9 +61,15 @@ rank_test <- function(time, dead, group, wilcoxon = FALSE) {
       V <- V + w^2 * (diag(ni * n, k) - outer(ni, ni)) * d * (n - d) / (n^2 * (n - 1))
     }
   }
-  chi <- as.numeric(t(U[-k]) %*% solve(V[-k, -k]) %*% U[-k])
-  p <- pchisq(chi, k - 1, lower.tail = FALSE)
-  list(O = O, E = E, U = U, V = V, chi = chi, p = p)
+  list(O = O, E = E, U = U, V = V)
+}
+show_chi <- function(r, label) {
+  chi <- tryCatch(sum(r$U[-k] * solve(r$V[-k, -k], r$U[-k])), error = function(e) NA)
+  cat(label, six(chi), " ", pv(pchisq(chi, k - 1, lower.tail = FALSE)), "\n")
+  if (k > 2) {
+    trend <- sum(r$U * scores)^2 / sum(outer(scores, scores) * r$V)
+    cat("Chi-square for trend =", six(trend), " ", pv(pchisq(trend, 1, lower.tail = FALSE)), "\n")
+  }
 }
 show_test <- function(r, groups = TRUE) {
   if (groups) {
@@ -65,7 +83,7 @@ show_test <- function(r, groups = TRUE) {
   cat("test statistics:", six(r$U), "\n")
   cat("variance-covariance matrix:\n")
   for (i in seq_along(r$O)) cat(six(r$V[i, ]), "\n")
-  cat("Chi-square for equivalence of death rates =", six(r$chi), " ", pv(r$p), "\n")
+  show_chi(r, "Chi-square for equivalence of death rates =")
 }
 cat("Log-rank (Peto):\n")
 lr <- rank_test(time, dead, stage)
@@ -73,16 +91,18 @@ show_test(lr)
 
 # Hazard ratio: the ratio of the relative rates, with the approximate interval from the
 # standard error of its log given above
-hazard_ratio <- function(O, E, i, j, level = 0.95) {
-  hr <- (O[i] / E[i]) / (O[j] / E[j])
-  half <- qnorm((1 + level) / 2) * sqrt(1 / E[i] + 1 / E[j])
-  cat("Group ", i, " vs. Group ", j, " = ", six(hr), " (", six(hr * exp(-half)), " to ",
-      six(hr * exp(half)), ")\n", sep = "")
+hazard_ratios <- function(O, E, level = 0.95) {
+  cat("Hazard Ratio (approximate", pct, "confidence interval)\n")
+  for (i in 1:(k - 1)) for (j in (i + 1):k) {
+    hr <- (O[i] / E[i]) / (O[j] / E[j])
+    half <- if (O[i] > 0 && O[j] > 0) qnorm((1 + level) / 2) * sqrt(1 / E[i] + 1 / E[j]) else NA
+    cat("Group ", i, " vs. Group ", j, " = ", six(hr), " (", six(hr * exp(-half)), " to ",
+        six(hr * exp(half)), ")\n", sep = "")
+  }
 }
-cat("Hazard Ratio (approximate", pct, "confidence interval)\n")
-hazard_ratio(lr$O, lr$E, 1, 2, level = confidence)
+hazard_ratios(lr$O, lr$E, level = confidence)
 
-# Conditional maximum likelihood estimate: a 2 by 2 table at each death time (deaths
+# With two groups, the conditional maximum likelihood estimate: a 2 by 2 table at each death time (deaths
 # and survivors by group among those at risk) and the exact test of a common odds
 # ratio across the tables. R's estimate, interval and two sided P agree with the
 # report's Fisher figures to five decimal places
@@ -96,10 +116,14 @@ death_tables <- function(time, dead, group) {
   }
   array(cells, c(2, 2, length(cells) / 4))
 }
-tables <- death_tables(time, dead, stage)
+tables <- if (k == 2 && any(dead == 1)) death_tables(time, dead, stage)
+if (is.null(tables) || dim(tables)[3] == 0) {
+  if (k == 2) cat("Conditional maximum likelihood estimates: * (nobody died with both groups at risk)\n")
+} else {
 # R uses uniroot's default tolerance for the estimate and limits. The report
 # values below use tighter roots, so the last digits can differ.
-print(mantelhaen.test(tables, exact = TRUE, conf.level = confidence))
+print(if (dim(tables)[3] > 1) mantelhaen.test(tables, exact = TRUE, conf.level = confidence) else
+        fisher.test(tables[, , 1], conf.level = confidence))   # one time of death gives one table
 
 # The same from the conditional distribution of the total deaths in group 1 given the
 # margins of every table: the product of the hypergeometric polynomials of the tables,
@@ -143,31 +167,35 @@ limit <- function(target, half) {
   exp(uniroot(tail, c(-30, 30), target = target, half = half, tol = 1e-12)$root)
 }
 mean_deaths <- function(log_ratio) sum(prob(exp(log_ratio)) * support) - A
-cmle <- exp(uniroot(mean_deaths, c(-30, 30), tol = 1e-12)$root)
+# With A at the least that it can be the estimate and the lower limits are 0; with A at the
+# greatest the estimate and the upper limits are infinite.
+least <- observed == 1
+greatest <- !least && observed == length(poly)
+cmle <- if (least) 0 else if (greatest) Inf else exp(uniroot(mean_deaths, c(-30, 30), tol = 1e-12)$root)
+from <- function(half) if (least) 0 else limit((1 - confidence) / 2, half)
+to <- function(half) if (observed == length(poly)) Inf else limit((1 + confidence) / 2, 1 - half)
 cat("Conditional maximum likelihood estimates:\n")
 cat("Hazard Ratio =", six(cmle), "\n")
-cat("Exact Fisher", pct, "confidence interval =", six(limit((1 - confidence) / 2, 0)), "to",
-    six(limit((1 + confidence) / 2, 1)), "\n")
+cat("Exact Fisher", pct, "confidence interval =", six(from(0)), "to", six(to(0)), "\n")
 cat("Exact Fisher one sided ", pv(min(upper, lower)), ", two sided ",
-    pv(sum(p[p <= p[observed]])), "\n", sep = "")
-cat("Exact mid-P", pct, "confidence interval =", six(limit((1 - confidence) / 2, 0.5)), "to",
-    six(limit((1 + confidence) / 2, 0.5)), "\n")
+    pv(sum(p[p <= p[observed] * (1 + 1e-7)])), "\n", sep = "")
+cat("Exact mid-P", pct, "confidence interval =", six(from(0.5)), "to", six(to(0.5)), "\n")
 cat("Exact mid-P one sided ", pv(min(upper_mid, 1 - upper_mid)), ", two sided ",
     pv(min(1, 2 * min(upper_mid, 1 - upper_mid))), "\n", sep = "")
+}
 
 # Generalised Wilcoxon test. R's nearest is the Peto and Peto modification, with the
 # Kaplan-Meier estimate as the weight (rho = 1): chi-square 5.45, against the report's
 # 5.488 with the Peto-Prentice weight described above
-print(survdiff(Surv(time, dead) ~ stage, rho = 1))
+if (any(dead == 1)) print(survdiff(Surv(time, dead) ~ stage, rho = 1))
 wilcoxon_name <- c("Peto-Prentice", "Gehan-Breslow", "Tarone-Ware")[as.integer(wt_method)]
 cat("Generalised Wilcoxon (", wilcoxon_name, "):\n", sep = "")
 show_test(rank_test(time, dead, stage, wilcoxon = TRUE), groups = FALSE)
 
 # A stratified run: the test within each stratum, then the scores and variance matrices summed over the strata for the combined test
 if (!is.null(stratum)) {
-  if (!is.numeric(stratum)) stratum <- as.integer(factor(stratum, levels = unique(stratum)))
   strata <- sort(unique(stratum))
-  print(survdiff(Surv(time, dead) ~ stage + strata(stratum)))
+  if (any(dead == 1)) print(survdiff(Surv(time, dead) ~ stage + strata(stratum)))
   combined <- function(wilcoxon) {
     total <- NULL
     for (s in strata) {
@@ -178,15 +206,12 @@ if (!is.null(stratum)) {
     }
     cat("COMBINED STRATA: group, deaths, extent of exposure to risk of death, relative rate\n")
     for (i in seq_along(total$O)) cat(i, total$O[i], six(total$E[i]), six(total$O[i] / total$E[i]), "\n")
-    k <- length(total$O)
-    chi <- as.numeric(t(total$U[-k]) %*% solve(total$V[-k, -k]) %*% total$U[-k])
-    cat("overall chi-square =", six(chi), " ", pv(pchisq(chi, k - 1, lower.tail = FALSE)), "\n")
+    show_chi(total, "overall chi-square =")
     total
   }
   cat("Log-rank (Peto), stratified:\n")
   total <- combined(wilcoxon = FALSE)
-  cat("Hazard Ratio (approximate", pct, "confidence interval)\n")
-  hazard_ratio(total$O, total$E, 1, 2, level = confidence)
+  hazard_ratios(total$O, total$E, level = confidence)
   cat("Generalised Wilcoxon (", wilcoxon_name, "), stratified:\n", sep = "")
   total <- combined(wilcoxon = TRUE)
 }

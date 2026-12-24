@@ -95,7 +95,8 @@ p <- fitted(fit)
 w <- if (is.null(weight)) 1 else weight   # the prior weights, as the report weights the rows
 ll <- sum(w * (responders * log(p) + (total - responders) * log(1 - p)))
 p0 <- sum(w * responders) / sum(w * total)
-ll0 <- sum(w * (responders * log(p0) + (total - responders) * log(1 - p0)))
+xlog <- function(x, p) ifelse(x == 0, 0, x * log(p))   # 0 when nobody, or everybody, responds
+ll0 <- sum(w * (xlog(responders, p0) + xlog(total - responders, 1 - p0)))
 cat("Log likelihood with all covariates =", formatC(ll, digits = 4, format = "f"), "\n")
 cat("Deviance with all covariates =", six(dev), " df =", fit$df.residual,
     " rank =", fit$rank, "\n")

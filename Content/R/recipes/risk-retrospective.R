@@ -22,7 +22,7 @@ d <- counts[2, 2]   # controls without it
 # figures, so the last digits differ from the report, which is exact to 6 places.
 print(fisher.test(counts, conf.level = confidence))
 
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
 pv <- function(p) {
   if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
@@ -36,34 +36,44 @@ cat("Observed odds ratio =", six(odds), "\n")
 # the power at which the continuity corrected sample size formula of Casagrande, Pike
 # and Smith (1978), in the form given by Fleiss, returns the size of the exposed group.
 alpha <- 1 - confidence
-p1 <- a / (a + c)
-p0 <- b / (b + d)
-m <- (b + d) / (a + c)                    # unexposed per exposed subject
+n1 <- a + c                               # factor present
+n0 <- b + d                               # factor absent
+p1 <- a / n1
+p0 <- b / n0
+m <- n0 / n1                              # unexposed per exposed subject
 z <- qnorm(1 - alpha / 2)
 pbar <- (p1 + m * p0) / (m + 1)
-size_for_power <- function(power) {
-  zb <- qnorm(power)
-  n <- (z * sqrt((1 + 1 / m) * pbar * (1 - pbar)) +
-          zb * sqrt(p0 * (1 - p0) / m + p1 * (1 - p1)))^2 / (p0 - p1)^2
-  n * (1 + sqrt(1 + 2 * (m + 1) / (n * m * abs(p0 - p1))))^2 / 4
+# If no root is bracketed, as when the power is all but certain, the normal power without the
+# correction is given.
+null_sd <- sqrt((1 + 1 / m) * pbar * (1 - pbar))
+alt_sd <- sqrt(p0 * (1 - p0) / m + p1 * (1 - p1))
+shift <- sqrt(n1) * (p0 - p1)
+power <- pnorm((-z * null_sd - shift) / alt_sd) +
+  pnorm((z * null_sd - shift) / alt_sd, lower.tail = FALSE)
+if (is.finite(power) && p0 != p1 && power > alpha) {
+  size_error <- function(power) {
+    np <- ((z * null_sd + qnorm(power) * alt_sd) / (p0 - p1))^2
+    (sqrt(np) + sqrt(np + 2 * (m + 1) / (m * abs(p0 - p1))))^2 / 4 - n1
+  }
+  bracket <- c(alpha, min(power, 1 - 1e-12))
+  if (prod(vapply(bracket, size_error, numeric(1))) < 0)
+    power <- uniroot(size_error, bracket, tol = 1e-10)$root
 }
-power <- uniroot(function(pw) size_for_power(pw) - (a + c), c(alpha, 1 - 1e-12),
-                 tol = 1e-10)$root         # the size falls as the power asked for falls
-cat(sprintf("Approximate power (for %g%% significance) = ", 100 * alpha),
-    formatC(100 * power, digits = 2, format = "f", drop0trailing = TRUE), "%\n",
-    sep = "")
+power_shown <- if (is.na(power)) "*" else if (power > 0.9999) "> 99.99%" else if (power < 0.0001) "< 0.01%" else
+  paste0("= ", formatC(100 * power, digits = 2, format = "f", drop0trailing = TRUE), "%")
+cat("Approximate power (for ", 100 * alpha, "% significance) ", power_shown, "\n", sep = "")
 
-# Woolf's (logit) interval from the standard error of the log odds ratio
+# Woolf's (logit) interval from the standard error of the log odds ratio, which needs four
+# counts above zero
 se <- sqrt(1 / a + 1 / b + 1 / c + 1 / d)
-cat("Approximate (Woolf, logit)", pct, "confidence interval =",
-    six(exp(log(odds) - z * se)), "to", six(exp(log(odds) + z * se)), "\n")
+if (all(counts > 0))
+  cat("Approximate (Woolf, logit)", pct, "confidence interval =",
+      six(exp(log(odds) - z * se)), "to", six(exp(log(odds) + z * se)), "\n")
 
 # The conditional estimate and exact limits to full precision. Given the margins, the
 # top left cell a can take the values lo to hi, with probabilities proportional to the
 # central hypergeometric probabilities times (odds ratio)^a
 m1 <- a + b                    # cases
-n1 <- a + c                    # factor present
-n0 <- b + d                    # factor absent
 lo <- max(0, m1 - n0)
 hi <- min(m1, n1)
 x <- lo:hi
@@ -73,15 +83,18 @@ prob <- function(psi) {        # the distribution of a when the odds ratio is ps
   w / sum(w)
 }
 cat("Conditional maximum likelihood estimates:\n")
-# The estimate makes the expected value of a equal to the observed a
-cmle <- exp(uniroot(function(l) sum(x * prob(exp(l))) - a, c(-30, 30),
-                    tol = 1e-12)$root)
+# The estimate makes the expected value of a equal to the observed a. It is 0 when a is the
+# least that it can be, and infinite when a is the greatest.
+cmle <- if (a == lo) 0 else if (a == hi) Inf else
+  exp(uniroot(function(l) sum(x * prob(exp(l))) - a, c(-30, 30), tol = 1e-12)$root)
 cat("Conditional estimate of odds ratio =", six(cmle), "\n")
 
 # Exact Fisher limits: the lower limit is the odds ratio under which a or more is
 # a 2.5% upper tail, the upper limit the one under which a or fewer is a 2.5% lower
 # tail. The mid-P limits count half of the probability of a itself in each tail.
 limit <- function(upper, half) {
+  if (!upper && a == lo) return(0)
+  if (upper && a == hi) return(Inf)
   tail <- function(l) {
     p <- prob(exp(l))
     if (upper) sum(p[x < a]) + half * p[x == a] else sum(p[x > a]) + half * p[x == a]
@@ -114,7 +127,7 @@ cat("Exact mid-P one sided ", pv(mid), ", two sided ", pv(min(2 * mid, 1)), "\n"
 # and the attributable fraction Px (OR - 1) / (1 + Px (OR - 1)) is then the same as
 # 1 - (b / (a + b)) / (d / (c + d)), whose large sample variance is Walter's (1978).
 # All three are printed as percentages.
-if (odds > 1 && is.finite(odds)) {
+if (is.finite(odds) && odds > 1) {
   if (is.null(px) || !is.finite(px) || px < 0 || px > 1) {
     px <- c / (c + d)
     par <- px * (odds - 1) / (1 + px * (odds - 1))

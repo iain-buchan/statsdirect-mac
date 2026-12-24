@@ -35,7 +35,7 @@ prob <- function(psi) {        # the distribution of a when the odds ratio is ps
   w <- exp(lw - max(lw))
   w / sum(w)
 }
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
 pv <- function(p) {
   if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))

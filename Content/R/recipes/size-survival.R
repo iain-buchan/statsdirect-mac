@@ -20,7 +20,7 @@ size_survival <- function(ct, et, at, fut, m, power, alpha) {
   hr <- ct / et                           # experimental hazard relative to controls
   tbar <- (ct + et) / 2                   # the average of the two median survival times
   k <- log(2) * at / tbar
-  pa <- (1 - exp(-k)) / k                 # probability of surviving the accrual period,
+  pa <- if (at == 0) 1 else (1 - exp(-k)) / k   # probability of surviving the accrual period,
                                           # averaged over the recruitment times
   p <- 1 - pa * exp(-log(2) * fut / tbar) # probability of dying before the study ends
   n <- (qnorm(1 - alpha / 2) + qnorm(power))^2 * ((1 + 1 / m) / p) / log(hr)^2

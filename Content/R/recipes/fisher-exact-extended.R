@@ -24,7 +24,9 @@ pv <- function(p) {
 
 # Given the margins, A is hypergeometric: the k = 20 breast-fed infants are a sample of
 # the 42, of whom m = 5 have normal teeth and n = 37 malocclusion, and A counts the
-# normal teeth in the sample
+# normal teeth in the sample. The report puts the lesser of A and D first, turning the
+# table round if it has to: the probabilities are the same.
+if (teeth[1, 1] > teeth[2, 2]) teeth <- matrix(rev(teeth), 2)
 a <- teeth[1, 1]
 m <- sum(teeth[, 1])
 n <- sum(teeth[, 2])

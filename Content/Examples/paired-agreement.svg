@@ -86,11 +86,11 @@
   </g>
   <line x1="122" y1="80" x2="129" y2="80" style="stroke:#868686;stroke-linecap:square;" />
   <text x="590.5" y="723">
-    <tspan dy="0.8em" style="font-family:'Arial',sans-serif;font-size:20px;font-weight:bold;fill:#000000;text-anchor:middle;">Mean ((PEFR Before + PEFR After) / 2)</tspan>
+    <tspan dy="0.8em" style="font-family:'Arial',sans-serif;font-size:20px;fill:#000000;text-anchor:middle;">Mean ((PEFR Before + PEFR After) / 2)</tspan>
   </text>
   <g transform="translate(77,385)">
     <text x="0" y="0" transform="rotate(-90)">
-      <tspan dy="0" style="font-family:'Arial',sans-serif;font-size:20px;font-weight:bold;fill:#000000;text-anchor:middle;">Difference (PEFR Before - PEFR After)</tspan>
+      <tspan dy="0" style="font-family:'Arial',sans-serif;font-size:20px;fill:#000000;text-anchor:middle;">Difference (PEFR Before - PEFR After)</tspan>
     </text>
   </g>
   <text x="1052" y="34">

@@ -4,9 +4,14 @@
 # settings: per = nunit, conf = cco
 
 per <- as.numeric(per)
-if (is.null(age)) age <- paste("Group", seq_along(deaths))
+if (is.null(age)) age <- paste("stratum", seq_along(deaths))
 blank <- is.na(age) | !nzchar(trimws(age))
 age[blank] <- paste("stratum", which(blank))
+keep <- complete.cases(deaths, person_time, reference)   # a stratum with a blank is left out
+deaths <- deaths[keep]
+person_time <- person_time[keep]
+reference <- reference[keep]
+age <- age[keep]
 # Direct standardization: the StatsDirect help example (Curtin and Klein 1995, stroke
 # deaths in males of a hypothetical US state, standardized to the 1940 US Standard
 # Million; the test workbook's Rates worksheet columns Age Bands, Index Events, Index

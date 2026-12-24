@@ -1,7 +1,7 @@
 # StatsDirect recipe: Exact and chi-square tests of an r by c table of counts, as the help shows them in R.
 # From the help's R code (chi_square_tests/rc.htm); the data and settings above come from the run.
 # matrix: counts
-# settings: confidence = cco
+# settings: confidence = cco, exact = doExact
 # hand-edited: the confidence level and the data come from the run, as the header says
 
 # R by c contingency table: the StatsDirect help example (Armitage and Berry 1994,
@@ -9,6 +9,10 @@
 pct <- paste0(100 * confidence, "%")
 print(addmargins(counts))
 n <- sum(counts)
+# A row or column without any counts is left out of the tests; the others keep their numbers as scores
+row_score <- unname(which(rowSums(counts) > 0))
+column_score <- unname(which(colSums(counts) > 0))
+counts <- counts[row_score, column_score, drop = FALSE]
 six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
 pv <- function(p) {
   if (p < 0.0001) "P < 0.0001" else
@@ -32,14 +36,25 @@ cat("Chi-square =", six(chi$statistic), " DF =", chi$parameter, " ", pv(chi$p.va
 g2 <- 2 * sum(counts * log(counts / chi$expected), na.rm = TRUE)  # 0 log 0 counts as 0
 cat("G-square =", six(g2), " DF =", chi$parameter, " ",
     pv(pchisq(g2, chi$parameter, lower.tail = FALSE)), "\n")
-cat("Fisher-Freeman-Halton exact", pv(fisher.test(counts)$p.value), "\n")
+# The report makes the exact test only if it was asked for. A large table can need more
+# memory than there is; the hybrid approximation is then tried
+if (!exists("exact", inherits = FALSE) || is.null(exact)) exact <- TRUE
+exact_test <- function(x) {
+  if (!exact) return("not calculated")
+  for (hybrid in c(FALSE, TRUE)) {
+    p <- tryCatch(fisher.test(x, workspace = 2.5e7, hybrid = hybrid)$p.value, error = function(e) NA)
+    if (!is.na(p)) return(paste0(pv(p), if (hybrid) " (hybrid approximation)"))
+  }
+  "not possible, use Monte Carlo"
+}
+cat("Fisher-Freeman-Halton exact", exact_test(counts), "\n")
 
 # The trend and ANOVA statistics score the rows 1 to 4 and the columns 1 to 3
 # (equally spaced scores, as the report uses unless others are given). One pair
 # of scores per mother makes them ordinary vectors of 66 values (whole-number
 # counts, as a contingency table has).
-grief <- rep(as.vector(row(counts)), as.vector(counts))
-support <- rep(as.vector(col(counts)), as.vector(counts))
+grief <- rep(row_score[row(counts)], as.vector(counts))
+support <- rep(column_score[col(counts)], as.vector(counts))
 
 # ANOVA: does the mean grief score differ between the support columns? The
 # chi-square is (n - 1) times the between-column sum of squares over the total

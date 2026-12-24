@@ -46,9 +46,9 @@ delta <- function(shuffle, pairs, average) {
 
 # The P value refers delta, standardised by its mean and variance, to the Pearson type
 # III distribution with the same skewness, which is a gamma distribution
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
 pv <- function(p) {
-  if (p < 0.0001) "P < 0.0001" else
+  if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
 p_type3 <- function(t, skew) {
@@ -69,7 +69,8 @@ report <- function(pairs, average, reference) {
   cat("Variance of delta:", six(v), "\n")
   cat("Skewness of delta:", six(skew), "\n")
   cat("Agreement coefficient R:", six(1 - observed / mu), "\n")
-  cat("Significance:", pv(p_type3((observed - mu) / sqrt(v), skew)), "\n")
+  # when every arrangement of the measurements gives the same delta, as when all of them are equal but one, P is 1
+  cat("Significance:", pv(if (v > 1e-12 * mu^2) p_type3((observed - mu) / sqrt(v), skew) else 1), "\n")
 }
 cat("Number of measurements:", length(measurement), " observers:", b, " objects:", n,
     " dimensions:", length(unique(dimension)), "\n")

@@ -248,7 +248,7 @@
         check(order === "largest" || order === "data", "Choose the order for matching treated people.");
         check(caliper == null || (Number.isFinite(caliper) && caliper > 0),
             "Use a positive caliper in standard deviations of the logit, or turn it off.");
-        const n = a.length, distance = caliper == null ? ps : eta;
+        const n = a.length, distance = Array.from(caliper == null ? ps : eta);
         let width = null;
         if (caliper != null) {
             const shifted = eta.map(x => x - eta[0]);
@@ -260,6 +260,15 @@
                 "The logit caliper has no usable width. Check the model and caliper.");
         }
         const sorted = Array.from(a.keys()).sort((i, j) => distance[i] - distance[j] || i - j);
+        // Scores that are equal in theory can differ in their last digits.
+        // Give each run of them one value, so that rounding decides no pair.
+        const rounding = 64 * Number.EPSILON * distance.reduce((v, x) => Math.max(v, Math.abs(x)), 1);
+        for (let k = 1, last = distance[sorted[0]]; k < n; ++k) {
+            const i = sorted[k], x = distance[i];
+            if (x - last <= rounding) distance[i] = distance[sorted[k - 1]];
+            last = x;
+        }
+        sorted.sort((i, j) => distance[i] - distance[j] || i - j);
         const treated = Array.from(a.keys()).filter(i => a[i]);
         if (order === "largest") treated.sort((i, j) => distance[j] - distance[i] || i - j);
         const left = new Int32Array(n), right = new Int32Array(n), rank = new Int32Array(n);

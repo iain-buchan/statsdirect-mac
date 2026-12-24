@@ -26,12 +26,46 @@ function setup(opts={},data=base) {
   const column=c=>Array.from({length:data.length},(_,i)=>store.get(c,i));
   return {book,store,sort,replace,column};
 }
+// Sort a block containing the subject ID, with only an unrelated column outside it hidden.
+const visibleSubject=opts=>setup({hiddenSpans:[{first:2,last:2},{first:4,last:4,columns:true}],...opts});
+
+for (const [label,selection] of [['cells',rect()],['column headers',{columns:[0,1,2,3],rows:[]}],
+    ['row headers',{columns:[],rows:[0,1,2,3,4,5,6,7]}]]) {
+  for (const filtered of [false,true]) test('Sort refuses hidden subject IDs in '+label+', filtered='+filtered,()=>{
+    const {book,store,sort}=setup({comments:[{col:1,row:1,text:'Subject H1',visible:false}]});
+    if (filtered) worksheetAction(book,0,rect(),'autoFilter',{mode:'equals',column:2,query:'AA',header:true});
+    const initial=book.export(), revision=store.version, previousFilter=store.autoFilter;
+    assert.throws(()=>sort({},selection),filtered?/hidden column.*AutoFilter/i:/hidden column/i);
+    assert.deepEqual(book.export(),initial);
+    assert.equal(store.version,revision);
+    assert.equal(store.autoFilter,previousFilter);
+    assert.equal(book.undo(),filtered?0:-1);
+    if (filtered) assert.equal(store.autoFilter,null);
+  });
+}
+test('A blocked whole-column sort does not read the hidden column or its extent',()=>{
+  const {store,sort}=setup();
+  for (const method of ['get','kind','columnUsedRows','formulaResultSpans']) {
+    store[method]=()=>assert.fail('Unexpected call to '+method);
+  }
+  assert.throws(()=>sort({},{columns:[0,1,2,3],rows:[]}),/hidden column/i);
+});
+test('After unhiding, sort moves the subject IDs too and Undo restores the original worksheet',()=>{
+  const {book,sort,column}=setup(), initial=book.export();
+  worksheetAction(book,0,rect(),'unhideColumns');
+  assert.equal(sort().changed,true);
+  assert.deepEqual(column(1),['Hidden','H3','hidden','H6','H7','H1','H4','H5']);
+  assert.equal(book.undo(),0);
+  assert.equal(book.undo(),0);
+  assert.deepEqual(book.export(),initial);
+});
 for (const descending of [false,true]) test('Sort is stable with blanks last, hidden gaps and untouched cells, descending='+descending,()=>{
-  const {book,store,sort,column}=setup(), initial=book.export();
+  const {book,store,sort,column}=visibleSubject(), initial=book.export();
   assert.ok(sort({descending}).changed);
   assert.deepEqual(column(3),descending?['Order','1','1','3','2','4','5','4']:['Order','2','1','4','5','1','3','4']);
   assert.deepEqual(column(2),descending?['Name','AA','secret','zz','bb','aa','AA','empty']:['Name','bb','secret','aa','AA','AA','zz','empty']);
-  for (const c of [1,4]) assert.deepEqual(column(c),base.map(r=>String(r[c])));
+  assert.deepEqual(column(1),descending?['Hidden','H1','hidden','H4','H3','H6','H7','H5']:['Hidden','H3','hidden','H6','H7','H1','H4','H5']);
+  assert.deepEqual(column(4),base.map(r=>String(r[4])));
   assert.equal(store.kind(0,7),'blank');
   assert.equal(store.kind(0,5),'number');
   assert.equal(book.undo(),0);assert.deepEqual(book.export(),initial);
@@ -39,17 +73,17 @@ for (const descending of [false,true]) test('Sort is stable with blanks last, hi
   assert.equal(sort({descending}).changed,false);
 });
 test('Sort accepts a sequence of distinct visible keys with independent directions',()=>{
-  const {sort,column,book}=setup();
+  const {sort,column,book}=visibleSubject();
   sort({keys:[{key:0,descending:false},{key:2,descending:true},{key:3,descending:true}]});
   assert.deepEqual(column(3),['Order','2','1','5','4','3','1','4']);
   book.undo();
   assert.throws(()=>sort({keys:[{key:0},{key:0}]}),/once|distinct|duplicate/i);
-  assert.throws(()=>sort({key:1}),/visible/i);
+  assert.throws(()=>sort({key:4},rect(0,0,5)),/hidden column/i);
   assert.throws(()=>sort({key:4}),/selection|selected/i);
   assert.equal(book.undo(),-1);
 });
 test('Sort moves imported styles and comments, including explicit reset, with the data',()=>{
-  const {sort,book,store}=setup({styles:[{col:2,row:1,bold:true}],comments:[{col:2,row:1,text:'keep note',visible:false}]});
+  const {sort,book,store}=visibleSubject({styles:[{col:2,row:1,bold:true}],comments:[{col:2,row:1,text:'keep note',visible:false}]});
   assert.ok(sort().changed);
   assert.equal(store.comments.get('2,5')?.text,'keep note');assert.equal(store.comments.has('2,1'),false);
   assert.equal(store.formats.get('2,5')?.bold,true);
@@ -60,7 +94,7 @@ test('Sort moves imported styles and comments, including explicit reset, with th
   assert.equal(store.comments.get('2,1').text,'keep note');
 });
 test('Nonadjacent selections refuse to sort without a partial mutation',()=>{
-  const {sort,book}=setup(), sel=rect();
+  const {sort,book}=visibleSubject(), sel=rect();
   sel.current.rangeStack=[{x:0,y:10,width:1,height:4}];
   assert.throws(()=>sort({},sel),/one block/i);
   assert.throws(()=>sort({},{columns:[0,2],rows:[]}),/one block/i);
@@ -68,7 +102,7 @@ test('Nonadjacent selections refuse to sort without a partial mutation',()=>{
 });
 for(const what of ['formula','merged','array','locked']) test('Sort refuses '+what+' targets atomically',()=>{
   const region={firstColumn:2,lastColumn:3,firstRow:3,lastRow:4};
-  const {store,sort,book}=setup({mergedRegions:what==='merged'?[region]:[],formulaRegions:what==='array'?[region]:[]});
+  const {store,sort,book}=visibleSubject({mergedRegions:what==='merged'?[region]:[],formulaRegions:what==='array'?[region]:[]});
   if (what==='formula') store.cols[2].formula.set(3,'3+4');
   if (what==='locked') store.locked=true;
   const initial=book.export();
@@ -76,12 +110,12 @@ for(const what of ['formula','merged','array','locked']) test('Sort refuses '+wh
   assert.deepEqual(book.export(),initial);assert.equal(book.undo(),-1);
 });
 test('Skipped formula and hidden values never enter the sort keys or change',()=>{
-  const {store,sort,column}=setup();
+  const {store,sort,column}=visibleSubject();
   store.cols[2].formula.set(2,'3+4');
   store.cols[0].formula.set(0,'3+5');
-  store.cols[1].formula.set(3,'3+6');
+  store.cols[4].formula.set(3,'3+6');
   const get=store.get.bind(store);
-  store.get=(c,r)=>{assert.ok(c!==1 && c!==4 && r!==2 && r!==0);return get(c,r);};
+  store.get=(c,r)=>{assert.ok(c!==4 && r!==2 && r!==0);return get(c,r);};
   sort();store.get=get;
   assert.equal(column(2)[2],'secret');
 });

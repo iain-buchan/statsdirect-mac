@@ -73,15 +73,24 @@ function singleRange(store,selection) {
   if (first<0 || last-first+1!==count.length) refuse();
   if (selection.columns.length) {
     if (last>=store.columns.length) refuse();
-    let height=0;
-    for (let col=first;col<=last;col++) height=Math.max(height,store.columnUsedRows(col));
-    return {x:first,y:0,width:count.length,height};
+    return {x:first,y:0,width:count.length};
   }
   if (last>=store.rows) refuse();
   return {x:0,y:first,width:store.columns.length,height:count.length};
 }
 export function sortBlock(store,selection) {
   const range=singleRange(store,selection), axes=hiddenAxes(store);
+  // Skipping a hidden column would separate its IDs or measurements from the
+  // other cells in each row. Refuse before reading even the column extents.
+  if (axes.columns.intersects(range.x,range.x+range.width-1)) {
+    const step=store.autoFilter?'Remove AutoFilter, unhide the columns and reapply your filter before sorting.':
+      'Unhide the columns before sorting.';
+    throw new Error('The selection includes hidden columns. Nothing was sorted. '+step);
+  }
+  if (selection.columns.length) {
+    range.height=0;
+    for (let c=range.x;c<range.x+range.width;c++) range.height=Math.max(range.height,store.columnUsedRows(c));
+  }
   if (axes.rows.count(range.y,range.y+range.height-1)<2) throw new Error('Select at least two visible data rows to sort.');
   return range;
 }

@@ -34,6 +34,10 @@ def tab(name='Study', **edits):
     return dict(name=name, sourceName=name, **edits)
 
 
+def shift(kind, col=0, row=0, width=1, height=1):
+    return dict(kind=kind, col=col, row=row, width=width, height=height)
+
+
 class WorksheetTests(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
@@ -209,6 +213,9 @@ class WorksheetTests(unittest.TestCase):
         self.assertTrue(locked['sheets'][0]['locked'])
         self.assertTrue(openpyxl.load_workbook(self.out).active.protection.sheet)
         self.save(locked, [tab()], {'Study': [number(0, 1, 87)]}, fail='protected')
+        relocked = self.save(locked, [tab(locked=True)], {'Study': [number(0, 1, 99)]})
+        self.assertTrue(relocked['sheets'][0]['locked'])
+        self.assertEqual(openpyxl.load_workbook(self.out).active['A2'].value, 99)
         unlocked = self.save(locked, [tab(locked=False)], {'Study': [number(0, 1, 87)]})
         self.assertFalse(unlocked['sheets'][0].get('locked'))
         self.assertEqual(openpyxl.load_workbook(self.out).active['A2'].value, 87)
@@ -222,6 +229,130 @@ class WorksheetTests(unittest.TestCase):
         self.save(opened, [dict(name='Changed', sourceName='Study')], fail='protected')
         self.save(opened, [tab(hiddenSpans=[span(1, 1)])])
         self.assertTrue(openpyxl.load_workbook(self.out).security.lockStructure)
+
+
+    def shifted(self, opened, steps, *, fail=None, more=None):
+        settings = [tab(shifts=steps)] + [tab(s['name']) for s in opened['sheets'][1:]]
+        pre = self.request('validateInserts', id=opened['id'], worksheetEdits=settings)
+        if fail:
+            self.assertIn(fail, pre.get('error', ''))
+        else:
+            self.assertTrue(pre.get('ok'), pre)
+        return self.save(opened, settings, fail=fail, **(more or {}))
+
+    def test_insert_rows(self):
+        self.rich()
+        self.study.row_dimensions[2].height = 22
+        self.study.row_dimensions[3].hidden = True
+        self.study.freeze_panes = 'B3'
+        self.book.create_sheet('Summary')['B3'] = '=Study!$B$2+Study!$B$3'
+        self.book.save(self.source)
+        self.shifted(self.open(self.source), [shift('insertRows', row=0, height=2)])
+        result = openpyxl.load_workbook(self.out)
+        ws = result.active
+        self.assertEqual(ws['A3'].value, 'ID')
+        self.assertEqual(ws['C4'].value, '=SUM(B4:B5)')
+        self.assertEqual(result['Summary']['B3'].value, '=Study!$B$4+Study!$B$5')
+        self.assertEqual(ws.row_dimensions[4].height, 22)
+        self.assertTrue(ws.row_dimensions[5].hidden)
+        self.assertEqual(ws.freeze_panes, 'B5')
+        self.assertEqual(ws.tables['Visits'].ref, 'A3:B5')
+        self.assertEqual(ws['D7'].comment.text, 'Keep me')
+        self.assertIn('D7:E7', ws.merged_cells)
+        self.assertEqual(str(ws.data_validations.dataValidation[0].sqref), 'B4:B5')
+
+    def test_delete_rows_and_columns(self):
+        self.study.insert_rows(1)
+        self.study.insert_cols(1)
+        self.study['A1'] = 'discard'
+        self.study['D3'] = '=SUM(C3:C4)'
+        self.study['C4'].comment = Comment('Keep me', 'Synthetic')
+        self.study.column_dimensions['C'].width = 28
+        self.study.row_dimensions[4].height = 21
+        self.study.merge_cells('B8:C8')
+        self.study.add_table(Table(displayName='Visits', ref='B2:C4'))
+        self.book.save(self.source)
+        self.shifted(self.open(self.source), [shift('deleteRows'), shift('deleteColumns')])
+        ws = openpyxl.load_workbook(self.out).active
+        self.assertEqual(ws['A1'].value, 'ID')
+        self.assertEqual(ws['C2'].value, '=SUM(B2:B3)')
+        self.assertEqual(ws['B3'].comment.text, 'Keep me')
+        self.assertEqual(ws.tables['Visits'].ref, 'A1:B3')
+        self.assertEqual(ws.row_dimensions[3].height, 21)
+        self.assertEqual(ws.column_dimensions['B'].width, 28)
+        self.assertIn('A7:B7', ws.merged_cells)
+
+    def test_cell_shifts(self):
+        self.study['D1'] = '=B3'
+        self.study['B3'].font = Font(bold=True)
+        self.study['B15'] = 33
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        for kind, pos, last in (('down', 'B5', 'B17'), ('up', 'B2', 'B14'),
+                                ('left', 'A3', 'B15'), ('right', 'D3', 'B15')):
+            with self.subTest(kind=kind):
+                args = (1, 1, 1, 2 if kind == 'down' else 1) if kind in ('down','up') else (0, 2, 2 if kind == 'right' else 1, 1)
+                self.shifted(opened, [shift(kind, *args)])
+                ws = openpyxl.load_workbook(self.out).active
+                self.assertEqual(ws[pos].value, 16)
+                self.assertTrue(ws[pos].font.bold)
+                self.assertEqual(ws['D1'].value, '=' + pos)
+                self.assertEqual(ws[last].value, 33)
+                self.assertEqual(ws['A2'].value, 1)
+                if kind in ('down', 'up'):
+                    self.assertEqual(ws['A3'].value, 2)
+                else:
+                    self.assertEqual(ws['B2'].value, 12)
+
+    def test_ordered_shifts_and_rename(self):
+        self.study['C4'] = '=B3'
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        edits = [dict(name='Result', sourceName='Study', shifts=[shift('insertColumns', col=1),
+                 shift('insertRows', row=1), shift('down', 2, 2), shift('right', 2, 4)])]
+        # The older inserts payload can coexist but must not shift the same column twice.
+        self.save(opened, edits, {'Result': [number(2, 2, 45)]}, inserts=[dict(name='Result', inserts=[dict(col=1, count=1)])])
+        ws = openpyxl.load_workbook(self.out).active
+        self.assertEqual(ws.title, 'Result')
+        self.assertEqual(ws['C3'].value, 45)
+        self.assertEqual(ws['C4'].value, 12)
+        self.assertEqual(ws['D5'].value, 16)
+        self.assertEqual(ws['E5'].value, '=D5')
+
+    def test_unsafe_shifts(self):
+        self.rich()
+        self.study['D5'].comment = None  # isolate the merge/overflow refusals
+        self.study['A1048576'] = 8
+        self.study['XFD5'] = 7
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        for operation, refusal in ((shift('insertRows', row=5), 'last row'),
+                                   (shift('right', row=4), 'last column'),
+                                   (shift('deleteColumns', col=1), 'table'),
+                                   (shift('up', 1, 1), 'table'),
+                                   (shift('left', 4, 4), 'merged'),
+                                   (shift('insertRows', row=1, height=0), 'Invalid'),
+                                   (shift('unknown'), 'Invalid')):
+            with self.subTest(operation=operation):
+                self.shifted(opened, [operation], fail=refusal)
+
+    def test_deleted_formula_target(self):
+        self.book.create_sheet('Summary')['A1'] = '=Study!B3'
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        self.shifted(opened, [shift('deleteRows', row=2)], fail='reference')
+        self.shifted(opened, [shift('deleteColumns', col=1)], fail='reference')
+        self.shifted(opened, [shift('up', 1, 2)], fail='reference')
+
+    def test_sparse_shift_limit(self):
+        self.study['B1048576'] = 88
+        self.study['A4'] = 1
+        self.book.save(self.source)
+        self.shifted(self.open(self.source), [shift('down', 0, 3, 1, 1048572)])
+        result = openpyxl.load_workbook(self.out).active
+        self.assertEqual(result['A1048576'].value, 1)
+        self.assertEqual(result['B1048576'].value, 88)
+        self.assertIsNone(result['A4'].value)
 
 
 if __name__ == '__main__':

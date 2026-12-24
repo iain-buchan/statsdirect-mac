@@ -16,14 +16,16 @@ public static partial class WorkbookIO {
     static object ValidateInsertions(Request request) {
         if (string.IsNullOrEmpty(request.Id) || dataCopies.ContainsKey(request.Id)) return new { ok = true };
         if (!originals.TryGetValue(request.Id, out var original)) throw new Exception("The source workbook is no longer open.");
-        var path = Path.Combine(Path.GetTempPath(), "StatsDirect-insert-" + Guid.NewGuid().ToString("N") + ".xlsx");
+        var path = Path.Combine(Path.GetTempPath(), "StatsDirect-insert-" + Guid.NewGuid().ToString("N"));
         var edits = request.WorksheetEdits;
         bool tabs = TabsChanged(original.names, edits);
         var inserts = request.Inserts ?? new();
         if (edits != null) CheckWorksheetLocks(original.locks, edits.Select(e => new SheetData { Name = e.Name }).ToList(), edits, inserts);
-        if (!tabs && inserts.Count == 0) return new { ok = true };
-        try { InsertWorkbookColumns(original.path, path, inserts, tabs: tabs ? edits : null); return new { ok = true }; }
-        finally { if (File.Exists(path)) File.Delete(path); }
+        if (!tabs && inserts.Count == 0 && edits?.Any(e => e.Shifts?.Count > 0) != true) return new { ok = true };
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(path);
+        else Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try { TransformWorkbook(original.path, path, edits, tabs, inserts, null); return new { ok = true }; }
+        finally { Directory.Delete(path, recursive: true); }
     }
 
     sealed class ColumnReferences : CopyVisitor {
@@ -38,7 +40,14 @@ public static partial class WorkbookIO {
             return sheet;
         }
         public bool Deleted(string sheet) => destinations != null && sheet != null && !destinations.ContainsKey(sheet);
-        public ColumnReferences(List<SheetInserts> inserts, List<string> sheets, List<WorksheetEdit> tabs) {
+        readonly string shiftSheet;
+        readonly Shift shift;
+        readonly List<WorksheetEdit> settings;
+        public Shift Step(string sheet) => string.Equals(sheet, shiftSheet, StringComparison.OrdinalIgnoreCase) ? shift : null;
+        public bool ExplicitLockChange(string sheet) => settings?.Any(e => e.SourceName == sheet && e.Locked != null) == true;
+        public ColumnReferences(List<SheetInserts> inserts, List<string> sheets, List<WorksheetEdit> tabs,
+                                string shiftSheet, Shift shift, List<WorksheetEdit> settings) {
+            this.shiftSheet = shiftSheet; this.shift = shift; this.settings = settings;
             destinations = tabs?.Where(e => e.SourceName != null).ToDictionary(e => e.SourceName, e => e.Name, StringComparer.OrdinalIgnoreCase);
             shifts = new(StringComparer.OrdinalIgnoreCase); sheetOrder = sheets;
             foreach (var sheet in inserts) {
@@ -50,11 +59,14 @@ public static partial class WorkbookIO {
         }
         public List<Insert> For(string sheet) => shifts.TryGetValue(sheet ?? "", out var result) ? result : new();
         public int Column(string sheet, int col, bool clip = false) {
+            if (Step(sheet) is { Whole: true, Vertical: false } step) return step.Required(col);
             foreach (var ins in For(sheet)) if (col > ins.Col) col = checked(col + ins.Count);
             if (col > MaxCols && !clip) throw new Exception($"Inserting columns in '{sheet}' would move cells or references beyond Excel's last column (XFD).");
             return Math.Min(col, MaxCols);
         }
         ReferenceArea Area(string sheet, ReferenceArea area) {
+            if (shift != null && string.IsNullOrEmpty(sheet)) throw new Exception("A workbook name uses an unqualified reference. Give the name an explicit worksheet in Excel first.");
+            if (Step(sheet) is Shift step) return step.Transform(area);
             if (area.First.IsRow) return area;
             // A range ending at the edge of the worksheet keeps that edge, as Excel does.
             RowCol Move(RowCol c) => new(c.RowType, c.RowType == ReferenceAxisType.None ? 0 : c.RowValue, c.ColumnType,
@@ -70,6 +82,7 @@ public static partial class WorkbookIO {
         }
         public string Range(string text, string sheet) => string.Join(" ", text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(r => Formula(r, sheet)));
         public void Intact(string text, string sheet, string feature) {
+            if (Step(sheet) is Shift step) { step.Intact(text, feature); return; }
             var pieces = text.Replace("$", "").Split(':');
             var (_, first) = ParseAddress(pieces[0]); var (_, last) = ParseAddress(pieces[^1]);
             foreach (var ins in For(sheet)) {
@@ -95,7 +108,8 @@ public static partial class WorkbookIO {
         }
     }
 
-    static void InsertWorkbookColumns(string sourcePath, string targetPath, List<SheetInserts> inserts, List<SheetData> patches = null, List<WorksheetEdit> tabs = null) {
+    static void InsertWorkbookColumns(string sourcePath, string targetPath, List<SheetInserts> inserts, List<SheetData> patches = null, List<WorksheetEdit> tabs = null,
+                                      string shiftSheet = null, Shift shift = null, List<WorksheetEdit> settings = null) {
         using var source = ZipFile.OpenRead(sourcePath);
         var package = new Package(source, true);
         var book = ReadXml(source, "xl/workbook.xml");
@@ -104,7 +118,7 @@ public static partial class WorkbookIO {
             var origins = tabs.ToDictionary(t => t.Name, t => t.SourceName);
             inserts = inserts.Where(s => origins[s.Name] != null).Select(s => s with { Name = origins[s.Name] }).ToList();
         }
-        var refs = new ColumnReferences(inserts, names, tabs);
+        var refs = new ColumnReferences(inserts, names, tabs, shiftSheet, shift, settings);
         var replaced = new Dictionary<string, XDocument>(StringComparer.OrdinalIgnoreCase);
         var sheetParts = package.Sheets.ToDictionary(s => s.Entry, s => s, StringComparer.OrdinalIgnoreCase);
         var headers = new Dictionary<string, SortedDictionary<int, List<XElement>>>(StringComparer.OrdinalIgnoreCase);
@@ -117,7 +131,8 @@ public static partial class WorkbookIO {
             int? index = (int?)name.Attribute("localSheetId");
             string context = index.HasValue && index >= 0 && index < names.Count ? names[index.Value] : null;
             if (refs.Deleted(context)) continue;
-            if (GraphAnchorName((string)name.Attribute("name")) && GraphReference(name, package) is GraphicalAnchor anchor && refs.Deleted(anchor.Sheet)) {
+            if (GraphAnchorName((string)name.Attribute("name")) && GraphReference(name, package) is GraphicalAnchor anchor &&
+                (refs.Deleted(anchor.Sheet) || refs.Step(anchor.Sheet)?.Deletes(anchor.Row, ParseAddress(anchor.Column + "1").col) == true)) {
                 name.Remove();
                 continue;
             }
@@ -140,6 +155,7 @@ public static partial class WorkbookIO {
                     replaced[part] = drawing;
                 } else if (type.EndsWith("/table")) {
                     var table = ReadXml(source, part);
+                    refs.Step(info.Name)?.Intact((string)table.Root.Attribute("ref"), "an Excel table");
                     ExpandTable(source, part, table, info.Name, refs, headers, patches, replaced);
                     AdjustFeatures(table.Root, info.Name, refs);
                     replaced[part] = table;
@@ -230,7 +246,25 @@ public static partial class WorkbookIO {
             }
             if (node.Name.Namespace != S && !IsExcelExtension(node.Name.Namespace)) continue;
             string kind = node.Name.LocalName;
-            if (moving && kind == "sheetProtection" && (string)node.Attribute("sheet") is "1" or "true" && (string)node.Attribute("insertColumns") is not ("0" or "false"))
+            if (refs.Step(sheet) is Shift step) {
+                if (kind == "mergeCell") step.Intact((string)node.Attribute("ref"), "a merged range");
+                if (kind == "autoFilter") step.Intact((string)node.Attribute("ref"), "an AutoFilter");
+                if (kind == "brk") throw new Exception("A worksheet with manual page breaks cannot safely shift cells. Make this change in Excel.");
+                if (kind is "selection" or "sheetView" or "pane") {
+                    foreach (string key in new[] { "activeCell", "topLeftCell", "sqref" })
+                        if (node.Attribute(key) is XAttribute a) {
+                            try { a.Value = refs.Range(a.Value, sheet); }
+                            catch (Exception) { a.Value = "A1"; }
+                        }
+                    if (kind == "pane" && step.Whole && (string)node.Attribute("state") is "frozen" or "frozenSplit" &&
+                        node.Attribute(step.Vertical ? "ySplit" : "xSplit") is XAttribute boundary) {
+                        int position = (int)boundary;
+                        if (position >= step.Start) boundary.Value = (step.Insert ? position + step.Size : Math.Max(position - step.Size, step.Start - 1)).ToString(CultureInfo.InvariantCulture);
+                    }
+                    continue;
+                }
+            }
+            if (moving && !refs.ExplicitLockChange(sheet) && kind == "sheetProtection" && (string)node.Attribute("sheet") is "1" or "true" && (string)node.Attribute("insertColumns") is not ("0" or "false"))
                 throw new Exception($"Worksheet '{sheet}' is protected against column insertion. Unprotect it in Excel or write the results in a new worksheet.");
             if (!node.HasElements && kind is "formula" or "formula1" or "formula2" or "calculatedColumnFormula" or "totalsRowFormula") node.Value = refs.Formula(node.Value, sheet);
             string context = kind == "dataRef" && node.Attribute("sheet") != null ? (string)node.Attribute("sheet") : sheet;
@@ -248,7 +282,7 @@ public static partial class WorkbookIO {
                 bool fullWidth = ((int?)node.Attribute("min") ?? 0) == 0 && (int?)node.Attribute("max") == MaxCols-1;
                 if (!fullWidth) foreach (string limit in new[] { "min", "max" }) if (node.Attribute(limit) is XAttribute bound) bound.Value = (refs.Column(sheet,int.Parse(bound.Value,CultureInfo.InvariantCulture)+1,true)-1).ToString(CultureInfo.InvariantCulture);
             }
-            if (kind == "autoFilter" && node.Attribute("ref") != null) {
+            if (moving && kind == "autoFilter" && node.Attribute("ref") != null) {
                 // colId is relative to the left edge of the filter range; insertion inside a
                 // filter shifts only filter columns to its right.
                 // The original range was shifted above, so invert its first column for each step.
@@ -268,6 +302,31 @@ public static partial class WorkbookIO {
             if (moving && kind == "brk" && node.Parent?.Name == S+"colBreaks") node.SetAttributeValue("id", refs.Column(sheet,(int)node.Attribute("id")));
         }
         AdjustDrawing(element, sheet, refs);
+    }
+
+    static void MoveCellFormula(XElement cell, int rowNumber, int col, string sheet, ColumnReferences refs, Dictionary<string,string> shared) {
+        var f = cell.Element(S+"f");
+        if (f == null) return;
+        string type = (string)f.Attribute("t");
+        if (type == "dataTable") {
+            if (f.Attribute("ref") is XAttribute table) {
+                refs.Intact(table.Value, sheet, "a what-if data table");
+                table.Value = refs.Range(table.Value, sheet);
+            }
+            foreach (string input in new[] { "r1", "r2" })
+                if (f.Attribute(input) is XAttribute reference) reference.Value = refs.Range(reference.Value,sheet);
+        }
+        if (type == "shared") {
+            string id = (string)f.Attribute("si");
+            if (id == null || !shared.TryGetValue(id,out var master)) throw new Exception("A shared formula has no master expression.");
+            f.Value = FormulaConverter.ToA1(master,rowNumber,col);
+            f.Attribute("t")?.Remove(); f.Attribute("si")?.Remove(); f.Attribute("ref")?.Remove();
+        }
+        if (type == "array" && f.Attribute("ref") is XAttribute range) {
+            refs.Intact(range.Value,sheet,"an array formula"); range.Value = refs.Range(range.Value,sheet);
+        }
+        f.Value = refs.Formula(f.Value,sheet,rowNumber,col);
+        cell.Elements(S+"v").Remove(); cell.Elements(S+"is").Remove(); cell.Attribute("t")?.Remove();
     }
 
     static void InsertSheet(ZipArchiveEntry entry, Stream output, string sheet, ColumnReferences refs, SortedDictionary<int, List<XElement>> headers) {
@@ -291,7 +350,18 @@ public static partial class WorkbookIO {
         using var writer = XmlWriter.Create(output, PartSettings());
         bool more = reader.Read();
         int rowNumber = 0;
+        var step = refs.Step(sheet);
         while (more) {
+            if (step != null && reader.NodeType == XmlNodeType.Element && reader.NamespaceURI == MainNs) {
+                if (reader.LocalName == "sheetData") {
+                    ShiftData(entry, reader, writer, sheet, refs, shared, step);
+                    more = reader.Read();
+                    continue;
+                }
+                // The original bounding box may be invalid for a partial shift.
+                // It is optional. Derive it from the actual cells on reopen.
+                if (reader.LocalName == "dimension") { reader.Skip(); more = !reader.EOF; continue; }
+            }
             if (reader.NodeType == XmlNodeType.Element && reader.NamespaceURI == MainNs && reader.LocalName != "worksheet" && reader.LocalName != "sheetData") {
                 var node = (XElement)XNode.ReadFrom(reader);
                 if (node.Name == S+"row") {
@@ -303,34 +373,13 @@ public static partial class WorkbookIO {
                     foreach (var cell in node.Elements(S+"c")) {
                         if (cell.Attribute("r") is XAttribute address) (_,col) = ParseAddress(address.Value); else col++;
                         cell.SetAttributeValue("r", ColumnName(refs.Column(sheet,col))+rowNumber.ToString(CultureInfo.InvariantCulture));
-                        var f = cell.Element(S+"f");
-                        if (f == null) continue;
-                        string type = (string)f.Attribute("t");
-                        if (type == "dataTable") {
-                            if (f.Attribute("ref") is XAttribute table) {
-                                refs.Intact(table.Value, sheet, "a what-if data table");
-                                table.Value = refs.Range(table.Value, sheet);
-                            }
-                            foreach (string input in new[] { "r1", "r2" })
-                                if (f.Attribute(input) is XAttribute reference) reference.Value = refs.Range(reference.Value,sheet);
-                        }
-                        if (type == "shared") {
-                            string id = (string)f.Attribute("si");
-                            if (id == null || !shared.TryGetValue(id,out var master)) throw new Exception("A shared formula has no master expression.");
-                            f.Value = FormulaConverter.ToA1(master,rowNumber,col);
-                            f.Attribute("t")?.Remove(); f.Attribute("si")?.Remove(); f.Attribute("ref")?.Remove();
-                        }
-                        if (type == "array" && f.Attribute("ref") is XAttribute range) {
-                            refs.Intact(range.Value,sheet,"an array formula"); range.Value = refs.Range(range.Value,sheet);
-                        }
-                        f.Value = refs.Formula(f.Value,sheet,rowNumber,col);
-                        cell.Elements(S+"v").Remove(); cell.Elements(S+"is").Remove(); cell.Attribute("t")?.Remove();
+                        MoveCellFormula(cell, rowNumber, col, sheet, refs, shared);
                     }
                     MergeRowCells(node,styles);
                     AddTableHeaders(node, rowNumber, headers);
                     AdjustFeaturesInRow(node, sheet, refs);
                 } else if (node.Name == S+"cols") {
-                    InsertColumnStyles(node,sheet,refs);
+                    if (step != null) ShiftColumnStyles(node, step); else InsertColumnStyles(node,sheet,refs);
                 } else AdjustFeatures(node,sheet,refs);
                 node.WriteTo(writer); more = !reader.EOF; continue;
             }

@@ -206,6 +206,9 @@ public static partial class WorkbookIO {
 
     static void AdjustVml(XDocument drawing, string sheet, ColumnReferences refs) {
         foreach (var data in drawing.Descendants(VmlExcel+"ClientData")) {
+            var step = refs.Step(sheet);
+            if (step is { Whole:false }) throw new Exception("A partial shift on a sheet with comments or drawings must be made in Excel.");
+            if (step is { Vertical:true } && data.Element(VmlExcel+"Row") is XElement row) row.Value = (step.Required((int)row+1)-1).ToString(CultureInfo.InvariantCulture);
             if (data.Element(VmlExcel+"Column") is XElement column) column.Value = (refs.Column(sheet,(int)column+1)-1).ToString(CultureInfo.InvariantCulture);
             foreach (var formula in data.Elements().Where(e=>e.Name.LocalName is "FmlaLink" or "FmlaRange" or "FmlaTxbx" or "FmlaPict" or "FmlaGroup")) formula.Value = refs.Formula(formula.Value,sheet);
             if (data.Element(VmlExcel+"Anchor") is not XElement anchor) continue;
@@ -214,6 +217,12 @@ public static partial class WorkbookIO {
             bool Flag(string name) { var e = data.Element(VmlExcel+name); return e != null && e.Value.Trim() is "" or "True" or "true" or "1" or "t"; }
             int start = coordinates[0], end = coordinates[4];
             if (Flag("MoveWithCells") || Flag("SizeWithCells")) {
+                if (step is { Vertical:true }) {
+                    int firstRow = coordinates[2];
+                    coordinates[2] = step.Required(firstRow + 1) - 1;
+                    coordinates[6] = Flag("SizeWithCells") ? step.Required(coordinates[6] + 1) - 1 : coordinates[6] + coordinates[2] - firstRow;
+                    if (coordinates[6] >= MaxRows) throw new Exception("An Excel object would move beyond Excel's last row.");
+                }
                 coordinates[0] = refs.Column(sheet,start+1)-1;
                 coordinates[4] = Flag("SizeWithCells") ? refs.Column(sheet,end+1)-1 : end+coordinates[0]-start;
             }
@@ -232,6 +241,18 @@ public static partial class WorkbookIO {
             bool control = anchor.Name.LocalName == "anchor";
             if (control && !XmlFlag(anchor,"moveWithCells") && !XmlFlag(anchor,"sizeWithCells")) continue;
             bool preserveWidth = behavior == "oneCell" || control && !XmlFlag(anchor,"sizeWithCells");
+            if (refs.Step(sheet) is Shift step) {
+                if (!step.Whole) throw new Exception("A partial shift on a sheet with drawings must be made in Excel.");
+                if (step.Vertical) {
+                    var rows = anchor.Descendants().Where(e => e.Name.LocalName == "row" && (e.Name.Namespace == Xdr || e.Name.Namespace == S || IsExcelExtension(e.Name.Namespace))).ToList();
+                    int offset = rows.Count == 0 ? 0 : step.Required((int)rows[0]+1)-1-(int)rows[0];
+                    foreach (var row in rows) {
+                        int moved = preserveWidth ? (int)row+offset : step.Required((int)row+1)-1;
+                        if (moved >= MaxRows) throw new Exception("An Excel drawing would move beyond Excel's last row.");
+                        row.Value = moved.ToString(CultureInfo.InvariantCulture);
+                    }
+                }
+            }
             int delta = columns.Count == 0 ? 0 : refs.Column(sheet,(int)columns[0]+1)-1-(int)columns[0];
             foreach (var col in columns) {
                 int moved = preserveWidth ? (int)col+delta : refs.Column(sheet,(int)col+1)-1;

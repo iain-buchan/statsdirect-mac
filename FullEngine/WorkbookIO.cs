@@ -1369,15 +1369,12 @@ public static partial class WorkbookIO {
             if (source == null) { using var stream = File.Create(temporary); WriteWorkbook(stream, sheets); }   // a new workbook already holds the cells where the grid put them
             else {
                 long edits = sheets.Sum(s => s.Columns.Values.Sum(c => (long)c.Rows.Count));
-                if (edits == 0 && !tabs && inserts.Count == 0 && !(visibility && originalHasFormulas)) {
+                bool shape = tabs || inserts.Count > 0 || settings?.Any(e => e.Shifts?.Count > 0) == true;
+                if (edits == 0 && !shape && !(visibility && originalHasFormulas)) {
                     CopyContents(source, temporary);
                     recalculated = false;
                 } else {
-                    if (tabs || inserts.Count > 0) {
-                        var insertedSource = Path.Combine(staging, "inserted.xlsx");
-                        InsertWorkbookColumns(source, insertedSource, inserts, sheets, tabs ? settings : null);
-                        source = insertedSource;
-                    }
+                    if (shape) source = TransformWorkbook(source, staging, settings, tabs, inserts, sheets);
                     bool patched = false;
                     if (settings == null && !request.Stream && !originalHasFormulas && edits + originalCells <= ClosedXmlCells && !NeedsExcelCalculation(source)) {
                         CopyContents(source, temporary);

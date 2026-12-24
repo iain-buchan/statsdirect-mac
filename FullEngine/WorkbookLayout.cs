@@ -10,7 +10,7 @@ using System.Xml.Linq;
 public static partial class WorkbookIO {
     // An omitted field leaves the original setting alone. An empty interval list
     // explicitly reveals all rows and columns. No worksheet values travel here.
-    public sealed record WorksheetEdit(string Name, string SourceName, List<HiddenSpan> HiddenSpans = null, bool? Locked = null) {
+    public sealed record WorksheetEdit(string Name, string SourceName, List<HiddenSpan> HiddenSpans = null, bool? Locked = null, List<Shift> Shifts = null) {
         internal bool LayoutChanged => HiddenSpans != null || Locked != null;
     }
 
@@ -22,12 +22,12 @@ public static partial class WorkbookIO {
             var edit = settings?[i];
             string name = edit?.SourceName ?? sheets[i].Name;
             if (!locks.TryGetValue(name, out bool password)) continue;
-            if (edit?.Locked == false && !password) continue;
+            if (edit?.Locked != null && !password) continue;
             // Legacy result insertion has its own sheetProtection.insertColumns guard.
             // Only permit values going into those freshly inserted columns.
             var insertion = inserts.FirstOrDefault(s => s.Name == sheets[i].Name);
             if (edit == null && insertion != null && sheets[i].Columns.Keys.All(c => IsInserted(c, insertion.Inserts))) continue;
-            if (edit?.HiddenSpans != null || edit?.Locked == false || sheets[i].Columns.Values.Any(c => c.Rows.Count > 0) ||
+            if (edit?.HiddenSpans != null || edit?.Shifts?.Count > 0 || edit?.Locked == false || sheets[i].Columns.Values.Any(c => c.Rows.Count > 0) ||
                 inserts.Any(s => s.Name == sheets[i].Name))
                 throw new Exception($"Worksheet '{name}' is protected. Unlock it before making changes.");
         }

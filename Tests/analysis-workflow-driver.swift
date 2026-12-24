@@ -1117,28 +1117,35 @@ extension AnalysisWorkflowTests {
         }
 
         let numericRange = ["x": 0, "y": 2, "width": 1, "height": 4]
-        let refusal = "Choose one worksheet range for an analysis that writes results to the worksheet."
-        // These operations always write data. A disjoint input cannot even reach the engine.
+        // Separate ranges, on rows of their own: the results go after the last of their columns, from the top of the worksheet
+        // (Windows 5.4.19). Until 1.2.12 this was refused.
+        try await select(1, 9, stack: [numericRange])
+        let before = countWorksheets(), ranked = report.reportEntries?.count ?? 0
+        let apart = try open("Rank")
+        try await wait { try await yes(apart, "document.querySelectorAll('.worksheet-slice').length===2 && !document.querySelector('[role=alert]') && document.querySelector('select[name=output-placement]')?.value==='AfterSelection'") }
+        try await submit(apart)
+        try await wait { try await prompt(apart, contains: "Select tie correction") }
+        try await submit(apart)
+        try await wait { apart.completedJobID != nil && report.reportEntries?.count == ranked + 1 }
+        let beside = try await yes(grid, """
+        (()=>{const columns=statsDirectGrid.columnValues({columns:[0,1,2,3,4,5],first:1,last:13}).columns.map(c=>c.values);
+          return columns[0][0]==='First' && columns[1][0]==='Second' && columns[1][8]==='11'
+            && columns[2].slice(0,6).join('|')==='Rank: First|3|1|4|2|' && columns[3].slice(0,6).join('|')==='Rank: Second|1|2|3|4|'
+            && columns[4][0]==='Visit date' && columns[5][12]==='preserve';})()
+        """)
+        try check(beside && countWorksheets() == before, "Rank: results from separate ranges go after the last of their columns, from the top, and nothing is overwritten")
+        viewer.remove(apart)
+        try await undoWrite("Rank from separate ranges")
+
         let required: [(String,Int,Int,String,[String])] = [
             ("Rank", 0, 3, "Rank: First", ["3","1","4","2"]),
             ("Dates", 2, 5, "Visit date~Days from", ["2","5","8","14"])
         ]
         for (operation, column, firstRow, title, values) in required {
-            try await select(1, 9, stack: [numericRange])
             let worksheets = countWorksheets(), results = report.reportEntries?.count ?? 0
+            try await select(column, firstRow)
             let form = try open(operation)
             defer { viewer.remove(form) }
-            let refused = "document.querySelector('[role=alert]')?.textContent===\(viewer.jsString(refusal))"
-            try await wait { try await yes(form, refused) }
-            let revision = form.operationRevision
-            try await submit(form)
-            try await wait { try await yes(form, "document.querySelectorAll('[role=alert]').length>=2") }
-            try check(form.operationRevision == revision && (report.reportEntries?.count ?? 0) == results,
-                      "\(operation): separate ranges are refused before an engine answer or report")
-            try await assertSourceUnchanged("\(operation): refusal leaves the source and worksheet count intact", worksheets: worksheets)
-
-            try await select(column, firstRow)
-            try await click(form, button: "Refresh worksheet")
             try await placeAfterSelection(form)
             if operation == "Rank" {
                 try await wait { try await prompt(form, contains: "Select tie correction") }
@@ -1153,7 +1160,7 @@ extension AnalysisWorkflowTests {
                 && result.values.slice(firstRow-1, firstRow+3).join(',')===values.join(',') && result.values[firstRow+3]==='';
             """, arguments: ["column": column, "firstRow": firstRow, "title": title, "values": values], in: nil, contentWorld: .page) as? Bool == true
             try check(output && countWorksheets() == worksheets,
-                      "\(operation): a corrected rectangle writes its header and exact aligned values after the source column")
+                      "\(operation): a rectangle writes its header and exact aligned values after the source column")
             try await undoWrite(operation)
         }
 
@@ -1167,11 +1174,20 @@ extension AnalysisWorkflowTests {
             """)
         }
 
-        // The optional output of an accepted disjoint input goes to its own worksheet without touching the source.
+        // Sort opens a sorted copy of one block: areas that are apart are refused by name (Windows 5.4.19).
+        try await select(1, 9, stack: [numericRange])
+        let unsorted = try open("SortInPlace"), sheets = countWorksheets()
+        try await wait { try await yes(unsorted, "document.querySelector('[role=alert]')?.textContent==='Sort works on one block of cells, and you selected separate areas: A3:A6, B9:B12. Select one block, then press Refresh worksheet.'") }
+        try await assertSourceUnchanged("Sort: separate areas are refused by name, and nothing is sorted", worksheets: sheets)
+        viewer.remove(unsorted)
+
+        // The optional output of an accepted disjoint input goes to its own worksheet, when that is chosen, without touching the source.
         try await select(1, 9, stack: [numericRange])
         let worksheets = countWorksheets(), results = report.reportEntries?.count ?? 0
         let summary = try open("UnivariateSummary")
-        try await wait { try await yes(summary, "!!document.querySelector('.worksheet-slice')&&document.body.innerText.includes('If you save output columns, they open in a new worksheet.')") }
+        try await wait { try await yes(summary, "!!document.querySelector('.worksheet-slice')&&document.querySelector('select[name=output-placement]')?.value==='AfterSelection'") }
+        _ = try await js(summary, "(()=>{const select=document.querySelector('select[name=output-placement]');select.value='new';select.dispatchEvent(new Event('change',{bubbles:true}));return true})()")
+        try await wait { summary.outputPlacement == "new" }
         try await submit(summary)
         try await enableSummaryOutput(summary)
         try await submit(summary)
@@ -1293,8 +1309,8 @@ extension AnalysisWorkflowTests {
             }
         }
 
-        for scenario in ["forward", "reverse", "new", "changed", "single", "single-changed"] {
-            let reverse = scenario == "reverse", single = scenario.hasPrefix("single")
+        for scenario in ["forward", "reverse", "replace", "new", "changed", "single", "single-changed"] {
+            let reverse = scenario == "reverse", replacing = scenario == "replace", single = scenario.hasPrefix("single")
             let first = reverse ? d : a, last = reverse ? a : d
             _ = try await grid.web.callAsyncJavaScript("""
             statsDirectGrid.selectCells({...last,stack:single?[]:[first]});return true;
@@ -1313,15 +1329,16 @@ extension AnalysisWorkflowTests {
                         document.querySelector('select[name=output-placement]')?.value === 'AfterSelection';
                     """, arguments: ["first": first, "last": last], in: nil, contentWorld: .page) as? Bool == true
                 }
-                try check(try await yes(form, "Array.from(document.querySelector('select[name=output-placement]').options,o=>o.value).join(',')==='AfterSelection,new'"),
-                          "Apply Function offers insertion after the first selected area and a new worksheet (\(scenario))")
+                try check(try await yes(form, "['new','AfterSelection','BeforeSelection','ReplaceSelection','LastColumn','FirstColumn'].every(place=>[...document.querySelector('select[name=output-placement]').options].some(o=>o.value===place))"),
+                          "Apply Function offers separate areas the places that it offers one range (\(scenario))")
             }
-            if scenario == "new" {
-                _ = try await js(form, """
-                (()=>{const select=document.querySelector('select[name=output-placement]');select.value='new';
-                  select.dispatchEvent(new Event('change',{bubbles:true}));return true;})()
-                """)
-                try await wait { form.outputPlacement == "new" }
+            if scenario == "new" || replacing {
+                let place = replacing ? "ReplaceSelection" : "new"
+                _ = try await form.web.callAsyncJavaScript("""
+                const select=document.querySelector('select[name=output-placement]');select.value=place;
+                select.dispatchEvent(new Event('change',{bubbles:true}));return true;
+                """, arguments: ["place": place], in: nil, contentWorld: .page)
+                try await wait { form.outputPlacement == place }
             }
             let docsBefore = Set(viewer.documents.filter { $0.kind == "grid" }.map(\.id))
             let reportsBefore = report.reportEntries?.count ?? 0
@@ -1378,16 +1395,17 @@ extension AnalysisWorkflowTests {
                 let values = try await js(grid, "statsDirectGrid.columnValues({columns:[4],first:1,last:9}).columns[0].values.join(',')") as? String
                 try check(values == ",,,,,2,6,14,18", "one-range Apply Function still writes beside the original data rows on an unheaded worksheet")
             } else {
-                let column = reverse ? 4 : 1
+                // After the last of the selected columns, A and D, in either order of selecting them. In place of them, the one result
+                // takes the place of the first alone: D, which was selected too, and what lies between them stay.
+                let column = replacing ? 0 : 4, end = replacing ? 6 : 7
                 let pasted = try await grid.web.callAsyncJavaScript("""
-                const bridge = statsDirectGrid;
-                const data = bridge.columnValues({columns:[column], first:1,last:6}).columns[0].values;
-                const shifted = bridge.columnValues({columns:[7], first:11,last:11}).columns[0].values[0];
-                const gap = bridge.columnValues({columns:[column===1?2:1], first:3,last:3}).columns[0].values[0];
-                return data[0] === 'Paired difference' && data.slice(1,5).join(',') === expected &&
-                  data[5] === '' && shifted === 'end sentinel' && gap === 'gap sentinel';
-                """, arguments: ["column": column, "expected": expected], in: nil, contentWorld: .page) as? Bool == true
-                try check(pasted, "Apply Function inserts after the first selected area with title row 1 and four exact values (\(scenario))")
+                const read = (column, first, last) => statsDirectGrid.columnValues({columns:[column], first, last}).columns[0].values;
+                const data = read(column, 1, 6);
+                return data[0] === 'Paired difference' && data.slice(1,5).join(',') === expected && data[5] === '' &&
+                  read(end, 11, 11)[0] === 'end sentinel' && read(1, 3, 3)[0] === 'gap sentinel' && read(3, 6, 9).join(',') === '1,3,7,9' &&
+                  (column === 0 || read(0, 1, 4).join(',') === '10,20,30,40');
+                """, arguments: ["column": column, "end": end, "expected": expected], in: nil, contentWorld: .page) as? Bool == true
+                try check(pasted, "Apply Function writes \(replacing ? "in place of the first selected column alone" : "after the last selected column"), with title row 1 and four exact values (\(scenario))")
             }
             if scenario != "new" {
                 viewer.tabs.selectTabViewItem(grid.item)

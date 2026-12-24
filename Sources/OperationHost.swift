@@ -129,15 +129,14 @@ extension Viewer {
             if var input=value as? [String:Any], input["columns"] != nil {
                 if input["worksheetRevision"] != nil { takeWorksheetRevision(&input, doc); value = input }
                 let slices = input["slices"] is [[String: Any]]
-                if doc.operationName == "ApplyFunction" {
-                    // Keep the geometry from the submitted worksheet read, independent of subsequent selection changes.
-                    let target = input.removeValue(forKey: "worksheetWriteTarget") as? [String: Any]
-                    if slices, let target, target["sheet"] is Int, target["sheetName"] is String,
-                       let sourceID = doc.operationSnapshotSourceID {
-                        doc.operationSliceOutput = (sourceID, target)
-                    } else { doc.operationSliceOutput = nil }
-                    value = input
-                }
+                // Separate areas: where the results go keeps the geometry of the submitted read, whatever is selected later. As on
+                // Windows, whose current selection is that of the last question, the last data given decide the place.
+                let target = input.removeValue(forKey: "worksheetWriteTarget") as? [String: Any]
+                if slices, let target, target["sheet"] is Int, target["sheetName"] is String,
+                   let sourceID = doc.operationSnapshotSourceID {
+                    doc.operationSliceOutput = (sourceID, target)
+                } else { doc.operationSliceOutput = nil }
+                value = input
                 doc.operationInputRange = input["range"] as? [String: Any]
                 doc.operationInputEntered = input["range"] == nil && !slices
                 // The workbook a worksheet frame came from, as the Document names it (the grid's own name differs for a new
@@ -155,8 +154,9 @@ extension Viewer {
                     if var input = candidate as? [String: Any], input["worksheetRevision"] != nil {
                         takeWorksheetRevision(&input, doc); fields[name] = input
                     }
-                    guard var input = fields[name] as? [String: Any], input["slices"] is [[String: Any]],
-                          var worksheet = input["worksheet"] as? [String: Any],
+                    guard var input = fields[name] as? [String: Any], input["slices"] is [[String: Any]] else { continue }
+                    input["worksheetWriteTarget"] = nil; fields[name] = input
+                    guard var worksheet = input["worksheet"] as? [String: Any],
                           let source = documents.first(where: { $0.id == doc.operationSnapshotSourceID }), source.kind == "grid" else { continue }
                     worksheet["workbook"] = source.workbookName
                     worksheet["workbookPath"] = source.workbookSourceURL?.path
@@ -201,6 +201,7 @@ extension Viewer {
                 doc.operationInputRange = parent.operationInputRange
                 doc.operationInputRevision = parent.operationInputRevision
                 doc.operationHasSliceInput = parent.operationHasSliceInput
+                doc.operationSliceOutput = parent.operationSliceOutput
                 doc.operationInputEntered = parent.operationInputEntered
                 doc.operationSourceSnapshot = parent.operationSourceSnapshot
                 doc.operationSnapshotSourceID = parent.operationSnapshotSourceID
@@ -488,12 +489,11 @@ extension Viewer {
         // user chose otherwise; an instant form, which recalculates on every edit, never writes back.
         let live = doc.operationSourceSnapshot?["lazy"] as? Bool == true && !doc.operationInputEntered
         let instant = doc.operationName.flatMap({ analysisCatalog[$0]?["instant"] as? Bool }) == true
-        let sliceOutput = doc.operationHasSliceInput ? doc.operationSliceOutput : nil
+        let sliceOutput = doc.operationSliceOutput
         // One range: the results belong to the document and sheet the analysis read, whichever the form shows now.
         let read = sliceOutput == nil ? doc.operationInputRevision : nil
         let placement: String
         if instant || doc.operationReportDestination != nil { placement = "new" }
-        else if doc.operationHasSliceInput { placement = sliceOutput != nil && doc.outputPlacement != "new" ? "AfterSelection" : "new" }
         else { placement = doc.outputPlacement ?? (live ? (output["placement"] as? String ?? "new") : "new") }
         let sourceID = sliceOutput?.documentID ?? (read?["document"] as? String) ?? doc.operationSourceID ?? doc.operationSnapshotSourceID
         if placement != "new", !frames.isEmpty, let source = documents.first(where: { $0.id == sourceID }), source.kind == "grid" {
@@ -512,9 +512,20 @@ extension Viewer {
             self.writeAnalysisFrames(request, to: source) { result in
                 switch result {
                 case .success(let value):
-                    let message = (value as? [String: Any])?["message"] as? String ?? "The results were written into the worksheet."
-                    if sliceOutput == nil, var revision = (value as? [String: Any])?["revision"] as? [String: Any] {
-                        revision["document"] = source.id; doc.operationInputRevision = revision
+                    let written = value as? [String: Any]
+                    let message = written?["message"] as? String ?? "The results were written into the worksheet."
+                    // A follow-on of this run writes beside the same columns, wherever this write has moved them.
+                    let moved = written?["input"] as? [Int] ?? []
+                    if var revision = written?["revision"] as? [String: Any] {
+                        if let sliceOutput {
+                            var target = sliceOutput.target
+                            target["revision"] = revision
+                            if !moved.isEmpty { target["columns"] = moved }
+                            doc.operationSliceOutput = (sliceOutput.documentID, target)
+                        } else {
+                            revision["document"] = source.id; doc.operationInputRevision = revision
+                            if !moved.isEmpty { doc.operationInputRange?["columns"] = moved }
+                        }
                     }
                     // The worksheet's columns may have moved: the form's snapshot is refreshed so a rerun sees them. The record of
                     // the run was written at the report step, before this write-back, so when the output was inserted before the

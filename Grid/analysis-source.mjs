@@ -60,8 +60,7 @@ export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker
     width: used.length ? used[used.length - 1] + 1 : 0,
     ...(incompatible ? {selectionError: 'Select worksheet cells or columns for this analysis. Use one kind of selection.'} : {}),
     ...(slices ? {
-      slices: slices.map(slice => describeSlice(store, slice)), revision,
-      firstArea: {x: areas[0].x, width: areas[0].width}
+      slices: slices.map(slice => describeSlice(store, slice)), revision, areas: areas.map(areaName)
     } : {}),
     lazy: true,
     ...chosen
@@ -83,6 +82,11 @@ export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker
 
 // One rectangle can contribute several variables. Repeat columns and overlaps have
 // independent identities by position in this ordered list.
+// An area of cells as a worksheet address: A1, or A1:B12.
+export function areaName({x, y, width, height}) {
+  const first = columnName(x) + (y + 1);
+  return width === 1 && height === 1 ? first : `${first}:${columnName(x + width - 1)}${y + height}`;
+}
 export function worksheetSlices(areas, width) {
   const slices = [];
   for (const {x, y, width: columns, height: rows} of areas) {

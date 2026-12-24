@@ -6,18 +6,19 @@ const LABELS = {FirstColumn: 'as the first columns', BeforeSelection: 'before th
 const BLANK = {text: '', kind: 'blank'};
 // Plans the edits for `frames` (engine output frames: {columns, cells:[{col,row,text,kind}], lengths, missingIndicator, placement})
 // in `store` at `placement`, relative to the analysis input `range` ({firstRow, lastRow, columns}).
-// Returns {edits:[[col,row,text,kind]], rows, cols, written:[{x,y,width,height}], message}; the caller applies the edits as one undo step.
+// Returns {edits:[[col,row,text,kind]], rows, cols, written:[{x,y,width,height}], shown, message}; the caller applies the edits as
+// one undo step and selects `shown`, the blocks of the first frame written. `input` is where the columns of `range` are afterwards.
 export function planWriteBack(store, frames, placement, range, options = {}) {
   if (!Array.isArray(frames) || !frames.length) throw new Error('There is no data to write.');
   if (!PLACEMENTS.includes(placement)) throw new Error('Unknown write position.');
   const edits = [], written = [], inserts = [];
   const header = !!store.headerRow || !!options.startAtTop;
   let rows = store.rows, cols = store.columns.length;
-  // The selected columns of the analysis input, as the Windows grid uses its current selection.
-  const selected = Array.isArray(range?.columns) ? range.columns.filter(c => Number.isInteger(c) && c >= 0 && c < MAX_COLS) : [];
-  let selection = selected.length ? {x: Math.min(...selected), width: Math.max(...selected) - Math.min(...selected) + 1} : null;
-  let position = placement, fellBack = false;
-  if (!selection && (position === 'BeforeSelection' || position === 'AfterSelection' || position === 'ReplaceSelection')) { position = 'LastColumn'; fellBack = true; }
+  // The selected columns of the analysis input, each once and in the order in which the analysis took them, as the Windows grid
+  // uses its current selection (SelectedAreas.Columns). Columns may have been selected apart.
+  let selection = Array.isArray(range?.columns) ? [...new Set(range.columns.filter(c => Number.isInteger(c) && c >= 0 && c < MAX_COLS))] : [];
+  let position = placement, fellBack = false, shown = 0, input = selection;
+  if (!selection.length && (position === 'BeforeSelection' || position === 'AfterSelection' || position === 'ReplaceSelection')) { position = 'LastColumn'; fellBack = true; }
   const virtual = store.cols.map(source => ({source, edits: new Map()}));
   const column = c => { while (virtual.length <= c) virtual.push({source: null, edits: new Map()}); return virtual[c]; };
   // A column that an array, spill or data-table result reaches is used, even where the file saved none of its values:
@@ -45,28 +46,39 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
     // Windows selects a written frame and chains the next one after it, unless that frame's own
     // step replaces the selection (never the position the user chose for the first frame).
     const here = index === 0 ? position : frame.placement === 'ReplaceSelection' ? 'ReplaceSelection' : 'AfterSelection';
-    let first, shift = false;
+    // The results from the first new column on, and the results that take the place of columns selected apart.
+    let first, shift = false, replaced = [];
     switch (here) {
       case 'FirstColumn': first = 0; shift = true; break;
-      case 'BeforeSelection': first = selection.x; shift = true; break;
-      case 'AfterSelection': first = selection.x + selection.width; shift = true; break;
-      case 'ReplaceSelection': first = selection.x; break;
+      case 'BeforeSelection': first = Math.min(...selection); shift = true; break;
+      case 'AfterSelection': first = Math.max(...selection) + 1; shift = true; break;
+      case 'ReplaceSelection':
+        // Of columns selected apart, each result takes the place of one, in the order in which the analysis took them. What lies
+        // between them was not selected and stays; results beyond them are inserted after the last (Windows 5.4.19).
+        if (selection.some((c, i) => c !== selection[0] + i)) {
+          replaced = selection.slice(0, count);
+          first = Math.max(...replaced) + 1; shift = count > replaced.length;
+        } else first = selection[0];
+        break;
       default: first = usedEnd();
     }
-    const end = usedEnd();
+    const end = usedEnd(), added = count - replaced.length;
     if (shift && first >= end && !options.backed) shift = false;   // nothing to the right to move
-    if ((shift ? Math.max(end + count, first + count) : Math.max(end, first + count)) > MAX_COLS) throw new Error('No room to write output data on the sheet.');
-    if (shift) {
-      inserts.push({col: first, count});
-      column(first);
-      virtual.splice(first, 0, ...Array.from({length: count}, () => ({source: null, edits: new Map()})));
-      cols = Math.min(MAX_COLS, Math.max(cols + count, end + count));
-      for (const previous of written) if (previous.x >= first) previous.x += count;
-    } else if (here === 'ReplaceSelection') {
-      for (let c = first; c < first + count; c++) {
+    if ((shift ? Math.max(end + added, first + added) : Math.max(end, first + added)) > MAX_COLS) throw new Error('No room to write output data on the sheet.');
+    const columns = [...replaced, ...Array.from({length: added}, (_, i) => first + i)];
+    if (here === 'ReplaceSelection') {
+      for (const c of replaced.length ? replaced : columns) {
         if (column(c).source?.formula.size > 0) throw new Error('The selected columns hold formulas, which are read-only here. Write the results elsewhere.');
         for (const r of rowsOf(c)) { movedCol(c).set(r, BLANK); }
       }
+    }
+    if (shift) {
+      inserts.push({col: first, count: added});
+      column(first);
+      virtual.splice(first, 0, ...Array.from({length: added}, () => ({source: null, edits: new Map()})));
+      cols = Math.min(MAX_COLS, Math.max(cols + added, end + added));
+      for (const previous of written) if (previous.x >= first) previous.x += added;
+      input = input.map(c => c >= first ? c + added : c);
     }
     // Values go beside the analysis rows when the output has one value per input row, otherwise from
     // the first data row. A frame without titles (a rotated block) starts in the title row, as on Windows.
@@ -76,7 +88,7 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
       ? range.firstRow - 1 : header ? 1 : 0;
     if (top + length > MAX_ROWS) throw new Error('This exceeds the Excel worksheet dimensions.');
     for (let v = 0; v < count; v++) {
-      const c = first + v, title = cell.get(`${v},0`);
+      const c = columns[v], title = cell.get(`${v},0`);
       if (header && titled && title) { movedCol(c).set(0, {text: title.text, kind: 'text'}); }
       for (let r = 0; r < (lengths[v] ?? 0); r++) {
         const got = cell.get(`${v},${r + 1}`), text = got ? got.text : missing, kind = got ? got.kind : 'text';   // the missing indicator is text
@@ -84,12 +96,17 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
       }
     }
     const y = header && titled ? 0 : top;
-    rows = Math.max(rows, top + length); cols = Math.max(cols, first + count);
-    written.push({x: first, y, width: count, height: Math.max(1, top + length - y)});
-    selection = {x: first, width: count};
+    rows = Math.max(rows, top + length); cols = Math.max(cols, ...columns.map(c => c + 1));
+    // Each run of neighbouring columns is one block.
+    columns.forEach((c, v) => {
+      if (v && c === columns[v - 1] + 1) written.at(-1).width++;
+      else written.push({x: c, y, width: 1, height: Math.max(1, top + length - y)});
+    });
+    shown ||= written.length;
+    selection = columns;
   });
   const total = written.reduce((n, w) => n + w.width, 0);
   const message = total === 0 ? 'No columns were written: the analysis produced no data' : `Wrote ${total} column${total === 1 ? '' : 's'} ${fellBack ? LABELS.LastColumn + ' (no columns were selected)' : LABELS[placement]}`;
   virtual.forEach((col,c) => { for (const [r, cell] of col.edits) edits.push([c,r,cell.text,cell.kind]); });
-  return {edits, rows, cols, written, inserts, message};
+  return {edits, rows, cols, written, shown: written.slice(0, shown), input, inserts, message};
 }

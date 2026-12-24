@@ -40,10 +40,10 @@ function prepareWriteFrames(request: any, sheetIndex: number) {
   let range = request?.range;
   if (sliceTarget) {
     requireWorksheetRevision(workbook, target, sliceTarget.revision);
-    const {x, width} = sliceTarget.area ?? {};
-    if (request.placement !== 'AfterSelection' || !Number.isInteger(x) || !Number.isInteger(width)
-        || x < 0 || width < 1 || width > target.columns.length - x) throw new Error('Refresh worksheet to choose the output location.');
-    range = {columns: Array.from({length: width}, (_, i) => x + i)};
+    const {columns} = sliceTarget;
+    if (!Array.isArray(columns) || !columns.length || !columns.every((c: any) => Number.isInteger(c) && c >= 0 && c < target.columns.length))
+      throw new Error('Refresh worksheet to choose the output location.');
+    range = {columns};
   } else if (request?.revision) {
     // One range: the sheet must be the one the analysis read, its cells unchanged, or the results would sit beside (or
     // replace) values they were not computed from.
@@ -465,11 +465,12 @@ function App() {
         const applied = plan.edits.length > 0 && target.apply(plan.edits, Math.max(target.rows, plan.rows), Math.max(target.columns.length, plan.cols), plan.inserts);
         if (applied) changed();
         const shown = target === store;
-        if (shown && applied && plan.written.length) setSelection({...empty, current: {cell: [plan.written[0].x, plan.written[0].y], range: plan.written[0], rangeStack: []}});
+        const block = plan.shown.at(-1);
+        if (shown && applied && block) setSelection({...empty, current: {cell: [block.x, block.y], range: block, rangeStack: plan.shown.slice(0, -1)}});
         const where = sheet.name ? ` in worksheet ${sheet.name}` : '';
         setMessage(plan.message + where + (applied ? ' · Undo restores the previous cells' : ''));
         // The revision after the write: a follow-on of this analysis writes beside these results only while it holds.
-        return {message: plan.message + where, written: plan.written, revision: readRevision(workbook, sheet)};
+        return {message: plan.message + where, written: plan.written, input: plan.input, revision: readRevision(workbook, sheet)};
       },
       clearSelection: () => { selectionRef.current = note(empty); setSelection(empty); },
       printHTML: () => {

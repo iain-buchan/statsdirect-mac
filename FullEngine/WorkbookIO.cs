@@ -58,7 +58,8 @@ public static partial class WorkbookIO {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ViewSettings Settings = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<CellStyle> Styles = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? StylesOmitted = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<CellNote> Comments = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<CellNote> Comments = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PageSettings PageSetup = null);
     // Zero-based inclusive row/column intervals, in final sheet coordinates when saving.
     public sealed record HiddenSpan(bool Columns, int First, int Last);
     public sealed record Patch(string Name, List<Cell> Cells);
@@ -143,6 +144,7 @@ public static partial class WorkbookIO {
         public bool Locked, LockProtected, StylesOmitted;
         public Freeze Freeze;
         public ViewSettings Settings;
+        public PageSettings PageSetup = PageSettings.Defaults;
         public readonly List<ColumnWidth> Widths = new();
         public readonly List<CellStyle> Styles = new();
         public void Hide(bool columns, int first, int last) {
@@ -298,7 +300,7 @@ public static partial class WorkbookIO {
                     data.Locked ? true : null, data.LockProtected ? true : null,
                     data.Freeze, data.Widths.Count == 0 ? null : data.Widths, data.Settings ?? (dataCopy ? null : package.Defaults),
                     data.Styles.Count == 0 ? null : data.Styles, data.StylesOmitted ? true : null,
-                    dataCopy ? null : ReadNotes(zip, info.Entry)));
+                    dataCopy ? null : ReadNotes(zip, info.Entry), dataCopy ? null : data.PageSetup));
                 index++;
             }
         }
@@ -1029,7 +1031,7 @@ public static partial class WorkbookIO {
         if (reader.EOF) return;
         if (reader.IsEmptyElement) {
             HideUnwritten(MaxRows);
-            if (!valuesOnly) ReadMergedRegions(reader, data);
+            if (!valuesOnly) ReadAfterData(reader, data);
             return;
         }
         int depth = reader.Depth;
@@ -1121,31 +1123,42 @@ public static partial class WorkbookIO {
             rows = Math.Max(rows, row0 + 1); cols = Math.Max(cols, col0 + 1);
         }
         HideUnwritten(MaxRows);
-        if (!valuesOnly) ReadMergedRegions(reader, data);
+        if (!valuesOnly) ReadAfterData(reader, data);
     }
     // Excel stores merges after sheetData. Graphical models must skip the entire merged heading, including its anchor.
     // Keep rectangles in the file's coordinates without materialising cells or changing the sheet's used dimensions.
-    static void ReadMergedRegions(XmlReader reader, SheetData data) {
+    static void ReadAfterData(XmlReader reader, SheetData data) {
         while (reader.Read()) {
-            if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != MainNs) continue;
-            if (reader.LocalName == "mergeCells") break;
+            if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != MainNs || reader.Depth != 1) continue;
             if (reader.LocalName == "sheetProtection" && reader.GetAttribute("sheet") is "1" or "true" or "on") {
                 data.Locked = true;
                 data.LockProtected = reader.GetAttribute("password") != null || reader.GetAttribute("hashValue") != null ||
                     reader.GetAttribute("algorithmName") != null || reader.GetAttribute("saltValue") != null;
+            } else if (reader.LocalName == "pageMargins") {
+                double? Read(string key, double? fallback) =>
+                    double.TryParse(reader.GetAttribute(key), NumberStyles.Float, CultureInfo.InvariantCulture, out double n) &&
+                    n >= 0 && n <= 100 ? n : fallback;
+                var page = data.PageSetup;
+                data.PageSetup = page with { Top = Read("top", page.Top), Bottom = Read("bottom", page.Bottom),
+                    Left = Read("left", page.Left), Right = Read("right", page.Right) };
+            } else if (reader.LocalName == "pageSetup") {
+                data.PageSetup = data.PageSetup with {
+                    Orientation = reader.GetAttribute("orientation") == "landscape" ? "landscape" : "portrait",
+                    BlackAndWhite = reader.GetAttribute("blackAndWhite") is "1" or "true" or "on"
+                };
+            } else if (reader.LocalName == "mergeCells") {
+                using var merges = reader.ReadSubtree();
+                while (merges.ReadToFollowing("mergeCell", MainNs)) {
+                    var region = FormulaResultRegion(merges.GetAttribute("ref"));
+                    if (region == null) {
+                        // An unreadable merge makes heading positions uncertain. Keep ordinary workbook handling intact.
+                        data.MergedRegions.Clear();
+                        data.MergedRegions.Add(new FormulaRegion(0, MaxRows - 1, 0, MaxCols - 1));
+                        break;
+                    }
+                    data.MergedRegions.Add(region);
+                }
             }
-        }
-        if (reader.EOF) return;
-        using var merges = reader.ReadSubtree();
-        while (merges.ReadToFollowing("mergeCell", MainNs)) {
-            var region = FormulaResultRegion(merges.GetAttribute("ref"));
-            if (region == null) {
-                // An unreadable merge makes heading positions uncertain. Keep ordinary workbook handling intact.
-                data.MergedRegions.Clear();
-                data.MergedRegions.Add(new FormulaRegion(0, MaxRows - 1, 0, MaxCols - 1));
-                return;
-            }
-            data.MergedRegions.Add(region);
         }
     }
     static FormulaRegion FormulaResultRegion(string reference) {

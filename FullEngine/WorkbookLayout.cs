@@ -11,9 +11,9 @@ public static partial class WorkbookIO {
     // An omitted field leaves the original setting alone. An empty interval list
     // explicitly reveals all rows and columns. No worksheet values travel here.
     public sealed record WorksheetEdit(string Name, string SourceName, List<HiddenSpan> HiddenSpans = null, bool? Locked = null, List<Shift> Shifts = null,
-        Freeze Freeze = null, List<ColumnWidth> Widths = null, ViewSettings Settings = null, List<CellStyle> Styles = null, List<CellNote> Comments = null) {
+        Freeze Freeze = null, List<ColumnWidth> Widths = null, ViewSettings Settings = null, List<CellStyle> Styles = null, List<CellNote> Comments = null, PageSettings PageSetup = null) {
         internal bool LayoutChanged => Locked != null || Formatting;
-        internal bool Formatting => HiddenSpans != null || Freeze != null || Widths?.Count > 0 || Settings != null || Styles?.Count > 0 || Comments?.Count > 0;
+        internal bool Formatting => PageSetup != null || HiddenSpans != null || Freeze != null || Widths?.Count > 0 || Settings != null || Styles?.Count > 0 || Comments?.Count > 0;
     }
 
     static void CheckWorksheetLocks(Dictionary<string, bool> locks, List<SheetData> sheets,
@@ -134,6 +134,38 @@ public static partial class WorkbookIO {
         if (cols.HasElements) cols.WriteTo(writer);
     }
 
+    public sealed record PageSettings(string Orientation = null, bool? BlackAndWhite = null,
+                                      double? Top = null, double? Bottom = null, double? Left = null, double? Right = null) {
+        internal static readonly PageSettings Defaults = new("portrait", false, 0.75, 0.75, 0.5, 0.5);
+
+        // OOXML margins are measured in inches. Preserve printer-specific data,
+        // header/footer offsets, paper size, scaling and any extension fields.
+        internal XElement Margins(XElement existing) {
+            var element = existing ?? new XElement(S + "pageMargins", new XAttribute("header", 0.3), new XAttribute("footer", 0.3));
+            void Set(string key, double? value, double? fallback) {
+                if (value == null && element.Attribute(key) != null) return;
+                double n = value ?? fallback.Value;
+                if (!(n >= 0 && n <= 100)) throw new Exception("Invalid print margin.");
+                element.SetAttributeValue(key, n);
+            }
+            Set("left", Left, Defaults.Left);
+            Set("right", Right, Defaults.Right);
+            Set("top", Top, Defaults.Top);
+            Set("bottom", Bottom, Defaults.Bottom);
+            return element;
+        }
+
+        internal XElement Setup(XElement existing) {
+            var element = existing ?? new XElement(S + "pageSetup");
+            if (Orientation != null) {
+                if (Orientation is not ("portrait" or "landscape")) throw new Exception("Invalid page orientation.");
+                element.SetAttributeValue("orientation", Orientation);
+            }
+            if (BlackAndWhite != null) element.SetAttributeValue("blackAndWhite", BlackAndWhite.Value ? 1 : 0);
+            return element;
+        }
+    }
+
     static void WriteLayout(Stream from, Stream into, WorksheetEdit edit, StyleWriter styles, string drawing) {
         using var reader = XmlReader.Create(from);
         using var writer = XmlWriter.Create(into, PartSettings());
@@ -154,6 +186,17 @@ public static partial class WorkbookIO {
             drawing = null;
         }
         bool pendingLock = edit.Locked == true;
+        bool margins = edit.PageSetup != null, setup = margins;
+        void WritePage(XElement existing = null) {
+            if (margins) {
+                edit.PageSetup.Margins(existing?.Name == S + "pageMargins" ? existing : null).WriteTo(writer);
+                margins = false;
+            }
+            if (setup && existing?.Name != S + "pageMargins") {
+                edit.PageSetup.Setup(existing).WriteTo(writer);
+                setup = false;
+            }
+        }
         if (reader.MoveToContent() != XmlNodeType.Element || reader.LocalName != "worksheet" || reader.NamespaceURI != MainNs)
             throw new Exception("The worksheet layout could not be read.");
         writer.WriteStartElement(reader.Prefix, reader.LocalName, MainNs);
@@ -191,6 +234,13 @@ public static partial class WorkbookIO {
                 pendingLock = false;
             } else {
                 if (pendingLock && dataWritten && reader.LocalName != "sheetCalcPr") Protect();
+                if (setup && reader.LocalName is "pageMargins" or "pageSetup") {
+                    WritePage((XElement)XNode.ReadFrom(reader));
+                    continue;
+                }
+                if (setup && reader.LocalName is "headerFooter" or "rowBreaks" or "colBreaks" or "customProperties" or
+                    "cellWatches" or "ignoredErrors" or "smartTags" or "drawing" or "legacyDrawing" or "legacyDrawingHF" or
+                    "picture" or "oleObjects" or "controls" or "webPublishItems" or "tableParts" or "extLst") WritePage();
                 if (drawing != null && reader.LocalName is "legacyDrawingHF" or "picture" or "oleObjects" or "controls" or "webPublishItems" or "tableParts" or "extLst")
                     WriteLegacy();
                 writer.WriteNode(reader, false);
@@ -198,6 +248,7 @@ public static partial class WorkbookIO {
         }
         if (!dataWritten) throw new Exception("The worksheet has no sheet data.");
         if (pendingLock) Protect();
+        if (setup) WritePage();
         if (drawing != null) WriteLegacy();
         writer.WriteEndElement();
         void Protect() {

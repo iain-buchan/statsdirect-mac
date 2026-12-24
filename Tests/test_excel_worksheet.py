@@ -509,6 +509,58 @@ class WorksheetTests(unittest.TestCase):
         self.assertIsNone(result['Study']['D5'].comment)
         self.assertEqual(result['Other']['C2'].comment.text, 'note')
 
+    def test_page_setup_preserves_headers_and_print_options(self):
+        self.rich()
+        ws = self.study
+        ws.page_setup.orientation = 'landscape'
+        ws.page_setup.paperSize = ws.PAPERSIZE_A4
+        ws.page_setup.scale = 90
+        ws.page_setup.blackAndWhite = True
+        ws.page_margins.left, ws.page_margins.right = 1.2, 1.5
+        ws.page_margins.header, ws.page_margins.footer = 0.35, 0.4
+        ws.oddHeader.left.text = 'Test heading'
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        before = opened['sheets'][0]['pageSetup']
+        self.assertEqual(before['orientation'], 'landscape')
+        self.assertEqual((before['left'], before['right']), (1.2, 1.5))
+        self.assertTrue(before['blackAndWhite'])
+        change = dict(orientation='portrait', top=0.4, bottom=0.5, blackAndWhite=False)
+        saved = self.save(opened, [tab(pageSetup=change)])
+        self.assertEqual(saved['sheets'][0]['pageSetup'], dict(before, **change))
+        ws = openpyxl.load_workbook(self.out).active
+        self.assertEqual((ws.page_margins.top, ws.page_margins.bottom), (0.4, 0.5))
+        self.assertEqual((ws.page_margins.header, ws.page_margins.footer), (0.35, 0.4))
+        self.assertEqual(ws.page_setup.orientation, 'portrait')
+        self.assertFalse(ws.page_setup.blackAndWhite)
+        self.assertEqual(str(ws.page_setup.paperSize), ws.PAPERSIZE_A4)
+        self.assertEqual(ws.page_setup.scale, 90)
+        self.assertEqual(ws.oddHeader.left.text, 'Test heading')
+        self.assertIn('D5:E5', ws.merged_cells)
+
+    def test_page_setup_new_sheet_and_validation(self):
+        self.book.save(self.source)
+        change = dict(orientation='landscape', blackAndWhite=True, top=1.1)
+        opened = self.open(self.source)
+        settings = [tab(), dict(name='Results', sourceName=None, pageSetup=change,
+                               locked=True, comments=[dict(col=0,row=0,text='new')])]
+        saved = self.save(opened, settings)
+        page = saved['sheets'][1]['pageSetup']
+        self.assertEqual(page, dict(change, bottom=0.75, left=0.5, right=0.5))
+        ws = openpyxl.load_workbook(self.out)['Results']
+        self.assertTrue(ws.protection.sheet)
+        self.assertTrue(ws.page_setup.blackAndWhite)
+        self.assertEqual(ws.page_margins.left, 0.5)
+        self.assertEqual(ws.page_margins.top, 1.1)
+        self.assertEqual(ws['A1'].comment.text, 'new')
+        with ZipFile(self.out) as z:
+            tags = [child.tag.removeprefix(NS) for child in ET.fromstring(z.read('xl/worksheets/sheet2.xml'))]
+            order = ['sheetProtection', 'pageMargins', 'pageSetup', 'legacyDrawing']
+            self.assertEqual([tag for tag in tags if tag in order], order)
+        for bad in (dict(left=-0.1), dict(bottom=101), dict(orientation='diagonal')):
+            with self.subTest(bad=bad):
+                self.save(opened, [tab(pageSetup=bad)], fail='Invalid')
+
     def test_invalid_layout(self):
         self.book.save(self.source)
         opened = self.open(self.source)

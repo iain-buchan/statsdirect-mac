@@ -1,4 +1,4 @@
-"""Real host and recipe checks for the 1-based visible acquisition map."""
+"""Filtered acquisition uses the unchanged Windows record and verifies any reread."""
 from test_menu import ROOT, Session
 import json, os, subprocess
 
@@ -18,12 +18,23 @@ def paired(rows, count, slices=False):
         data['slices'][0]=dict(column=0,firstRow=1,lastRow=count+1,hasTitle=True)
     answer = session.run('TPaired',dict(data=data,gamma=95,doAgreement=False))
     record = json.loads(answer['record'])
-    frames = [dict(name='data',columns=data['columns'])]
+    frames = [dict(name='data',columns=data['columns'],verifyOriginal=bool(rows))]
     driver.stdin.write(json.dumps(dict(record=record,frames=frames))+'\n')
     driver.stdin.flush()
     result = json.loads(driver.stdout.readline())
     assert result.get('hasRecipe') and not result.get('dataUnavailable'),str(result)[:200]
     pointers=next(item for item in record['inputs'] if item['name']=='data')['columns']
+    if rows and not record.get('data'):
+        for wrong in ('changed', 'revealed', 'same_count'):
+            columns=json.loads(json.dumps(data['columns']))
+            if wrong=='changed': columns[0]['values'][2]='999999'
+            if wrong=='revealed': columns[0]['values'].insert(1,'777')
+            if wrong=='same_count': columns[1]['values'][1]='-123'
+            bad=[dict(name='data',columns=columns,verifyOriginal=True)]
+            driver.stdin.write(json.dumps(dict(record=record,frames=bad))+'\n')
+            driver.stdin.flush()
+            answer=json.loads(driver.stdout.readline())
+            assert answer.get('dataUnavailable'),str(answer)[:250]
     return pointers, record.get('data'), result['text']
 
 session=Session()
@@ -34,16 +45,15 @@ try:
         ref,held,recipe=paired(None,count)
         for slices in [False,True]:
             cols,retained,script=paired(rows,count,slices)
-            assert [c.get('visibleRows') for c in cols]==[rows,rows],str(cols)[:300]
+            assert all('visibleRows' not in c for c in cols),str(cols)[:300]
             assert [c['hash'] for c in cols]==[c['hash'] for c in ref]
             assert held==retained and bool(held)==(count==5)
             assert all(c['rows']==[1,rows[-1]] and not c.get('contiguousSource') for c in cols)
-            assert 'Visible worksheet rows' in script and '2, 4–5, 7–' in script
             code=lambda text:[line.partition('   # ')[0] for line in text.splitlines() if line.strip() and not line.strip().startswith('#')]
             assert code(recipe)==code(script),[(a[:120],b[:120]) for a,b in zip(code(recipe),code(script)) if a!=b][:5]
-            print('PASS',count,'slices' if slices else 'block','same hash, data and executable R, explicit source rows')
+            print('PASS',count,'slices' if slices else 'block','same hash, data and executable R, original physical bounds')
         mixed,_,_=paired(rows,count,'overlap')
-        assert 'visibleRows' not in mixed[0] and mixed[1].get('visibleRows')==rows, str(mixed)[:500]
+        assert mixed[0]['contiguousSource'] and not mixed[1]['contiguousSource'], str(mixed)[:500]
         print('PASS overlapping column with different bounds and visibility',count)
 finally:
     session.finish()

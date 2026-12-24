@@ -61,13 +61,14 @@ enum RunRecordR {
         var rows: ClosedRange<Int>
         var hasTitle: Bool
         var sheet: String? = nil
-        var visibleRows: [Int]? = nil
+        var verifyOriginal: Bool = false
         /// The first row of data.
         var firstRow: Int { hasTitle ? rows.lowerBound + 1 : rows.lowerBound }
-        var count: Int { visibleRows?.count ?? max(0, rows.upperBound - firstRow + 1) }
-        func checkVisibility(_ current: [Int]?) throws {
-            if current == visibleRows { return }
-            if current == nil, count == rows.upperBound - firstRow + 1 { return }
+        // Charge the entire physical span to the read budget. When an unheld
+        // column originally had gaps, only its ordered value hash can verify it.
+        var count: Int { max(0, rows.upperBound - firstRow + 1) }
+        func checkVisibility(_ currentCount: Int) throws {
+            if currentCount == count || (verifyOriginal && currentCount > 0 && currentCount < count) { return }
             throw Failure(message: "the visible worksheet rows have changed since the analysis")
         }
     }
@@ -140,10 +141,10 @@ enum RunRecordR {
                     reason = "the record does not say where \(title.isEmpty ? "a column" : title) is"; break
                 }
                 let titled = column["hasTitle"] as? Bool ?? false
-                let map = rowMap(column["visibleRows"], first: titled ? first+1 : first, last: last)
-                if column["visibleRows"] != nil && map == nil { reason = "invalid visible worksheet rows"; break }
+                let verify = column["contiguousSource"] as? Bool == false
+                if verify && (column["hash"] as? String)?.count != 16 { reason = "the recorded filtered values cannot be verified"; break }
                 columns.append(Pointer(title: title, column: index, rows: first...last, hasTitle: titled,
-                                       sheet: column["sheet"] as? String, visibleRows: map))
+                                       sheet: column["sheet"] as? String, verifyOriginal: verify))
             }
             if reason == nil, columns.isEmpty { reason = "the record names no columns" }
             let frame = Frame(name: name, file: file, path: path, sheet: input["sheet"] as? String ?? "", columns: columns, mode: input["mode"] as? String)
@@ -199,15 +200,21 @@ enum RunRecordR {
             guard let read = result["columns"] as? [[String: Any]], read.count == columns.count else { throw Failure(message: "the worksheet did not return the selected columns") }
             if (result["errors"] as? Int ?? 0) > 0 { throw Failure(message: "the selection contains Excel errors") }
             if (result["uncached"] as? Int ?? 0) > 0 { throw Failure(message: "the selection holds formula cells whose results are not saved") }
-            rowMaps[span] = result["visibleRows"] as? [Int]
+            if let raw = result["visibleRows"] {
+                guard let rows = rowMap(raw, first: span.rows.lowerBound, last: span.rows.upperBound) else {
+                    throw Failure(message: "invalid visible worksheet rows")
+                }
+                rowMaps[span] = rows
+            }
             obtained[span] = Dictionary(uniqueKeysWithValues: zip(columns, read))
         }
         return try frame.columns.map { pointer in
             guard pointer.count > 0 else { return ["title": pointer.title, "values": [String](), "kinds": [String]()] }
             let span = ReadSpan(sheet: pointer.sheet ?? frame.sheet, rows: pointer.firstRow...pointer.rows.upperBound)
-            try pointer.checkVisibility(rowMaps[span])
+            let expected = rowMaps[span]?.count ?? pointer.count
+            try pointer.checkVisibility(expected)
             guard let column = obtained[span]?[pointer.column], let values = column["values"] as? [Any], let kinds = column["kinds"] as? [String],
-                  values.count == pointer.count, kinds.count == pointer.count else { throw Failure(message: "the worksheet did not return the selected rows") }
+                  values.count == expected, kinds.count == expected else { throw Failure(message: "the worksheet did not return the selected rows") }
             return ["title": pointer.title, "values": values.map(text), "kinds": kinds]
         }
     }
@@ -242,12 +249,6 @@ enum RunRecordR {
                             // none. Windows's readers take that range; its values are the held ones, never read again by the pointers.
                             guard let rows = r as? [Any], rows.count == 2, let a = integer(rows[0]), let b = integer(rows[1]), a >= 1, a <= maxRow,
                                   (a <= b && b <= maxRow) || (held && (b < 0 || b == a - 1)) else { return nil }
-                        }
-                        if let visible = column["visibleRows"] {
-                            guard let rows = column["rows"] as? [Any], rows.count == 2,
-                                  let a = integer(rows[0]), let b = integer(rows[1]) else { return nil }
-                            let start = column["hasTitle"] as? Bool == true ? a + 1 : a
-                            guard rowMap(visible, first: start, last: b) != nil else { return nil }
                         }
                         if let h = column["hash"], !(h is NSNull) {
                             guard let hash = h as? String, hash.count == 16, hash.unicodeScalars.allSatisfy({ ($0.value >= 0x30 && $0.value <= 0x39) || ($0.value >= 0x61 && $0.value <= 0x66) }) else { return nil }
@@ -499,12 +500,12 @@ final class EngineWorkbookReader {
                 let lo = max(start,span.places.lowerBound), hi = min(end-1,span.places.upperBound)
                 if lo <= hi { omitted.insert(integersIn: lo...hi) }
             }
-            let actual = omitted.isEmpty ? nil : (start..<end).compactMap { omitted.contains($0) ? nil : $0+1 }
+            let actual = end - start - omitted.count
             try pointer.checkVisibility(actual)
             if sheet.hiddenSpans.contains(where: { $0.columns && $0.places.contains(pointer.column-1) }) {
                 guard frame.blankBeyond else { throw RunRecordR.Failure(message: "a column of the worksheet is hidden") }
-                output.append(["title": "", "values": Array(repeating: "", count: pointer.count),
-                               "kinds": Array(repeating: "blank", count: pointer.count)])
+                output.append(["title": "", "values": Array(repeating: "", count: actual),
+                               "kinds": Array(repeating: "blank", count: actual)])
                 continue
             }
             let key = ReadColumn(span: RunRecordR.ReadSpan(sheet: name, rows: pointer.firstRow...pointer.rows.upperBound), column: pointer.column)

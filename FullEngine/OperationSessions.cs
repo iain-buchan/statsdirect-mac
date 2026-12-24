@@ -203,7 +203,7 @@ internal sealed class OperationJob {
         Check(); return value;
     }
     public void Record(string title, object value, string name = null, string kind = null, string mode = null) { lock (sync) history.Add(new InputRecord(title, value, name, kind, mode)); }
-    public void SetRecord(string json) { bool has = RScriptIO.HasRecipe(json, Operation.Name); lock (sync) { record = json; recipe = has; } }
+    public void SetRecord(string json) { json = VisibleWorksheetRows.Attach(json, HistorySnapshot()); bool has = RScriptIO.HasRecipe(json, Operation.Name); lock (sync) { record = json; recipe = has; } }
     public void Answer(int requestedToken, JsonElement value) {
         lock (sync) {
             Check(); if (state != "input" || token != requestedToken || answer.HasValue) throw new Exception("That input step has already changed. Use the current form.");

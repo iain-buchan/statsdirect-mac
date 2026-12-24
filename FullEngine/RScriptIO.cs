@@ -69,7 +69,7 @@ public static partial class RScriptIO {
             var taken = new Dictionary<string, int>();
             RScript script;
             lock (EngineExecution.Gate) script = RScriptWriter.Write(record, title, pointer => Read(pointer, frames, asked, relocate, taken));
-            return JsonSerializer.Serialize(new { text = script.Text, hasRecipe = script.HasRecipe, detail = script.Detail, dataUnavailable = script.DataUnavailable, asked, relocate }, json);
+            return JsonSerializer.Serialize(new { text = VisibleWorksheetRows.Comment(record) + script.Text, hasRecipe = script.HasRecipe, detail = script.Detail, dataUnavailable = script.DataUnavailable, asked, relocate }, json);
         } catch (Exception ex) { return JsonSerializer.Serialize(new { error = ex.Message }, json); }
     }
     // Whether the shared recipes hold the one the writer would write this record's script from (RRecipes.Find of the record, which

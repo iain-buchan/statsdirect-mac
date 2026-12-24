@@ -43,11 +43,10 @@ internal static class HostParameters {
                 var matchedFrame = f.HasLength ? null : MatchedFrame(f, context);
                 if (f.HasLength) d["length"] = f.Length(processor, context);
                 else if (matchedFrame != null) d["length"] = matchedFrame.MaxRows;
-                // The worksheet rows (numbered from 1) of the selection this one is matched to, when they are known and run without
-                // a gap: the form proposes them (Grid/operation-data.mjs worksheetRows), since CheckSelectedRows and
-                // CheckPredictorRows accept no others. Windows proposes nothing: each range is selected on its worksheet.
-                if (matchedFrame != null && matchedFrame.MaxRows >= 1 && MatchedRows(matchedFrame) is int[] matchedRows
-                    && matchedRows[^1] - matchedRows[0] == matchedRows.Length - 1)
+                // The form proposes these physical bounds when they contain the requested number
+                // of visible rows. CheckSelectedRows and CheckPredictorRows still compare every
+                // physical row, including the gaps from a filter or hidden rows.
+                if (matchedFrame != null && matchedFrame.MaxRows >= 1 && MatchedRows(matchedFrame) is { Length: > 0 } matchedRows)
                     d["matchedRows"] = new { first = matchedRows[0] + 1, last = matchedRows[^1] + 1 };
                 // Windows lets these frames come from long data: one data column plus group identifiers
                 // (or treatment and block identifiers), pivoted into one variable per group.
@@ -237,9 +236,8 @@ internal static class HostParameters {
     // the count (CheckSelectedRows, Windows GridSelectionProcessor.MatchesWorksheetRows and MismatchedRowsMessage).
     // The reference is the first variable of the first earlier frame named by same-length-as that has as many values as that
     // frame has rows and a worksheet origin. Rows are compared by number, on any sheet. Unknown rows (typed data, padded
-    // values, hidden rows not mapped when read) leave the count alone to decide. The Mac worksheet hides no rows, so a column's
-    // rows are those of its range; a heading is named, as on Windows, when its origin counts the header row in (the data start
-    // directly under it). Typed predictors have no worksheet column to name, so their count is refused as any other selection's.
+    // values) leave the count alone to decide. Typed predictors have no worksheet column to name, so their count is refused
+    // as any other selection's.
     static DataFrame MatchedFrame(FrameParameter f, ParameterBag context) {
         if (f.SameLengthAsParameter != null)
             foreach (string name in f.SameLengthAsParameter)
@@ -301,7 +299,7 @@ internal static class HostParameters {
     // The zero-based worksheet rows of a column's data values, in order, or null when its origin cannot say: no worksheet range,
     // padded values, or hidden rows that were not mapped when the values were read (Windows CellArrayProcessor.WorksheetDataRows,
     // 69d0f55c and ca83bf01). Windows finds the visible rows of matched sets read with hidden rows again on the predictor's
-    // sheet; the Mac worksheet hides no rows, so such an origin, from Windows, is unknown here. As on Windows, a column read
+    // sheet; the Mac records the physical data rows at acquisition. As on Windows, a column read
     // without keeping its rows aligned (NumericReplaceMissing, Variant) is placed by the first data row recorded with its
     // origin (WorksheetOrigins), the row-aligned numeric readers and the category and text readers by their range, and the
     // rows of any other reader (one that drops missing values, among others) are not known.
@@ -556,13 +554,15 @@ internal static class HostParameters {
                 throw new ArgumentException("Choose a valid range of worksheet rows for each selected column.");
             bool hasTitle = titled.GetBoolean();
             int rows = lastRow - firstRow + 1;
-            int valuesCount = rows - (hasTitle ? 1 : 0);
+            var mapped = VisibleWorksheetRows.Read(slice, firstRow + (hasTitle ? 1 : 0), lastRow);
+            int valuesCount = mapped?.Length ?? rows - (hasTitle ? 1 : 0);
             var data = columns[i];
             if (valuesCount < 1 || data.ValueKind != JsonValueKind.Object || OriginText(data, "title") == null ||
                 !data.TryGetProperty("values", out var values) || values.ValueKind != JsonValueKind.Array || values.GetArrayLength() != valuesCount)
                 throw new ArgumentException("The values must match the selected worksheet rows after any heading is removed.");
             int top = firstRow - 1;
-            origins[i] = new WorksheetOrigin(workbook, sheetName, column, top, rows, mode, hasTitle, false, 0) {
+            origins[i] = new WorksheetOrigin(workbook, sheetName, column, top, rows, mode, hasTitle, mapped != null, 0) {
+                DataRowIndices = mapped,
                 FirstDataRow = mode == DataAcquisitionMode.NumericReplaceMissing ? top + (hasTitle ? 1 : 0) : -1
             };
         }
@@ -583,7 +583,11 @@ internal static class HostParameters {
         // Windows 5.3.36 (CellColumnSelection.GetWorksheetOrigin): these two readers take their values from consecutive rows
         // from the first data row, which places every value. On the Mac that row is the first row of the answer's range.
         int firstDataRow = mode is DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.Variant ? firstRow - 1 : -1;
-        return columnIndices.Select(c => new WorksheetOrigin(workbook, sheetName, c, topRow, rows, mode, hasTitle, false, 0) { FirstDataRow = firstDataRow }).ToArray();
+        var mapped = VisibleWorksheetRows.Read(range,firstRow,lastRow);
+        if (mapped != null && columns.EnumerateArray().Any(c => c.GetProperty("values").GetArrayLength() != mapped.Length))
+            throw new ArgumentException("The visible worksheet rows do not match the selected data.");
+        return columnIndices.Select(c => new WorksheetOrigin(workbook, sheetName, c, topRow, rows, mode, hasTitle, mapped != null, 0)
+            { FirstDataRow = firstDataRow, DataRowIndices = mapped }).ToArray();
     }
     static string OriginText(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
     static bool OriginInteger(JsonElement element, string name, out int value) { value = 0; return element.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out value); }

@@ -70,7 +70,7 @@ enum PropensityGuide {
         }
         let current = record(true)
         let frame = RunRecordR.requests(in: current)[0].frame!
-        check(try valid(current) && frame.columns[0].count == 5 && frame.columns[0].verifyOriginal, "filtered reads budget five physical rows and require a hash check")
+        check(try valid(current) && frame.columns[0].count == 5 && frame.columns[0].hasValueHash, "filtered reads budget five physical rows and require a hash check")
         let malformed: [Any] = [[], [1,4,5,6], [2,4,4,6], [2,5,4,6], [2,4,5,7], [2,4,5.5,6], [2,"4",5,6] as [Any], true, NSNull()]
         for value in malformed {
             check(RunRecordR.rowMap(value, first: 2, last: 6) == nil, "reject malformed visible rows \(value)")
@@ -121,7 +121,9 @@ enum PropensityGuide {
         try await test("revealed candidate requires engine verification", [], frame, [all])
         try await test("changed candidate requires engine verification", [["first":3,"last":3,"columns":false]], frame, [["10","777","","30"]])
         try await test("old record without filter", [], plain, [all])
-        try await test("new filter", [off], plain, nil)
+        try await test("new filter with hash", [off], plain, [kept])
+        let unhashed = RunRecordR.requests(in:record(false,hash:nil))[0].frame!
+        try await test("new filter without hash", [off], unhashed, nil)
         try await test("outside range", [["first":6,"last":7,"columns":false]], plain, [all])
         let b = RunRecordR.requests(in:record(true,columns:[2]))[0].frame!
         try await test("hidden column", [off,concealed], b, nil)

@@ -238,15 +238,6 @@ public static partial class RScriptIO {
             }
             pending.RemoveAll(p => shorter.Contains(p.Column));
         }
-        // Coordinates alone cannot recover a filter. Never substitute a
-        // changed set of visible values for an unembedded, noncontiguous
-        // acquisition. A matching relocation is still allowed on pass two.
-        bool verify = frame.TryGetProperty("verifyOriginal", out var verification) &&
-            verification.ValueKind == JsonValueKind.True;
-        if (verify && (pointer.Columns.Any(c => string.IsNullOrEmpty(c.Hash)) || result.Columns.Any(c => c.Changed))) {
-            relocate.AddRange(pending.Select(p => p.Request));
-            return new FrameValues { Unavailable = "the visible worksheet values do not match the original analysis. Restore the original data and filter or repeat the analysis" };
-        }
         relocate.AddRange(pending.Select(p => p.Request));
         if (result.Columns.All(column => column.Values.Length == 0))
             return new FrameValues { Unavailable = "Enter at least one observation." };

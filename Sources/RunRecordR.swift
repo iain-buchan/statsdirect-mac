@@ -61,14 +61,14 @@ enum RunRecordR {
         var rows: ClosedRange<Int>
         var hasTitle: Bool
         var sheet: String? = nil
-        var verifyOriginal: Bool = false
+        var hasValueHash: Bool = false
         /// The first row of data.
         var firstRow: Int { hasTitle ? rows.lowerBound + 1 : rows.lowerBound }
-        // Charge the entire physical span to the read budget. When an unheld
-        // column originally had gaps, only its ordered value hash can verify it.
+        // Charge the entire physical span to the read budget. If a filter has
+        // changed, the usual hash check and script warning apply to visible values.
         var count: Int { max(0, rows.upperBound - firstRow + 1) }
         func checkVisibility(_ currentCount: Int) throws {
-            if currentCount == count || (verifyOriginal && currentCount > 0 && currentCount < count) { return }
+            if currentCount == count || (hasValueHash && currentCount > 0 && currentCount < count) { return }
             throw Failure(message: "the visible worksheet rows have changed since the analysis")
         }
     }
@@ -141,10 +141,10 @@ enum RunRecordR {
                     reason = "the record does not say where \(title.isEmpty ? "a column" : title) is"; break
                 }
                 let titled = column["hasTitle"] as? Bool ?? false
-                let verify = column["contiguousSource"] as? Bool == false
-                if verify && (column["hash"] as? String)?.count != 16 { reason = "the recorded filtered values cannot be verified"; break }
+                let verify = (column["hash"] as? String)?.count == 16
+                if column["contiguousSource"] as? Bool == false && !verify { reason = "the recorded filtered values cannot be verified"; break }
                 columns.append(Pointer(title: title, column: index, rows: first...last, hasTitle: titled,
-                                       sheet: column["sheet"] as? String, verifyOriginal: verify))
+                                       sheet: column["sheet"] as? String, hasValueHash: verify))
             }
             if reason == nil, columns.isEmpty { reason = "the record names no columns" }
             let frame = Frame(name: name, file: file, path: path, sheet: input["sheet"] as? String ?? "", columns: columns, mode: input["mode"] as? String)

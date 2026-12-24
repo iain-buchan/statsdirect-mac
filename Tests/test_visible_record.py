@@ -18,23 +18,27 @@ def paired(rows, count, slices=False):
         data['slices'][0]=dict(column=0,firstRow=1,lastRow=count+1,hasTitle=True)
     answer = session.run('TPaired',dict(data=data,gamma=95,doAgreement=False))
     record = json.loads(answer['record'])
-    frames = [dict(name='data',columns=data['columns'],verifyOriginal=bool(rows))]
+    frames = [dict(name='data',columns=data['columns'])]
     driver.stdin.write(json.dumps(dict(record=record,frames=frames))+'\n')
     driver.stdin.flush()
     result = json.loads(driver.stdout.readline())
     assert result.get('hasRecipe') and not result.get('dataUnavailable'),str(result)[:200]
     pointers=next(item for item in record['inputs'] if item['name']=='data')['columns']
-    if rows and not record.get('data'):
+    if not record.get('data'):
         for wrong in ('changed', 'revealed', 'same_count'):
             columns=json.loads(json.dumps(data['columns']))
             if wrong=='changed': columns[0]['values'][2]='999999'
-            if wrong=='revealed': columns[0]['values'].insert(1,'777')
+            if wrong=='revealed':
+                for c in columns: c['values'].insert(1,'777')
             if wrong=='same_count': columns[1]['values'][1]='-123'
-            bad=[dict(name='data',columns=columns,verifyOriginal=True)]
+            bad=[dict(name='data',columns=columns)]
             driver.stdin.write(json.dumps(dict(record=record,frames=bad))+'\n')
             driver.stdin.flush()
             answer=json.loads(driver.stdout.readline())
-            assert answer.get('dataUnavailable'),str(answer)[:250]
+            assert not answer.get('dataUnavailable') and answer.get('hasRecipe'),str(answer)[:250]
+            note='has changed in the workbook since the analysis ran'
+            assert note in answer['text'],str(answer)[:250]
+            if wrong=='changed': assert '999999' in answer['text']
     return pointers, record.get('data'), result['text']
 
 session=Session()

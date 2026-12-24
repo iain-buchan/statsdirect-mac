@@ -50,6 +50,7 @@ function worksheet() {
     if (!node?.type) return;
     if (predicate(node)) return node.props;
     for (const child of node.children.flat()) {
+      if (child == null) continue;
       const match=find(predicate,child);
       if (match) return match;
     }
@@ -168,12 +169,27 @@ test('hide and undo both notify the host before announcing changed data',()=>{
 });
 
 
-const openSort=()=>{
-  const w=worksheet();
-  w.select(0,0,3,3);
+test('Sort refuses a hidden column before opening the dialog, then accepts a block outside it',()=>{
+  const w=worksheet(); w.select(0,0,3,3);
+  const result=w.command('sort'); w.render();
+  assert.equal(result.ok,false);
+  assert.match(result.message,/hidden column/i);
+  assert.ok(!w.messages.findLast(m=>m.action==='worksheetState')?.dialogOpen);
+  assert.equal(w.api().isWorkbookEdited(),false);
+  w.select(2,0,2,3);
   assert.equal(w.command('sort').dialog,true);w.render();
   const dialog=w.find(({type})=>type?.name==='WorksheetDialog');
-  assert.equal(dialog.request.address,'A1:C3');
+  assert.equal(dialog.request.address,'C1:D3');
+  assert.equal(dialog.finish({keys:[{key:2,descending:true}],header:false}),'');
+  assert.deepEqual(w.text().slice(0,3).map(row=>row.slice(0,3)),[['A1','B1','C3'],['A2','B2','C2'],['A3','B3','C1']]);
+});
+
+const openSort=()=>{
+  const w=worksheet();
+  w.select(0,0,1,3);
+  assert.equal(w.command('sort').dialog,true);w.render();
+  const dialog=w.find(({type})=>type?.name==='WorksheetDialog');
+  assert.equal(dialog.request.address,'A1:A3');
   return {w,dialog};
 };
 
@@ -220,7 +236,7 @@ test('Freeze is suspended behind Sort',()=>{
 });
 test('Edit Undo cannot remove the previous edit while Sort is open',()=>{
   const w=worksheet(); w.select(0,0); w.api().pasteText('A1a'); w.render();
-  w.select(0,0,3,3); assert.equal(w.command('sort').ok,true); w.render();
+  w.select(0,0,1,3); assert.equal(w.command('sort').ok,true); w.render();
   w.api().editCommand('undo');
   assert.equal(w.text()[0][0],'A1a');
 });
@@ -254,13 +270,13 @@ test('After cancelling a modal, Edit Paste anywhere outside the gaps still works
 test('After a guarded failed command, Sort submit changes only selected visible cells',()=>{
   const {w,dialog}=openSort();w.command('inspect');
   assert.equal(dialog.finish({keys:[{key:0,descending:true}],header:false}),'');
-  assert.deepEqual(w.text().slice(0,3).map(row=>row.slice(0,3)),[['A3','B1','C3'],['A2','B2','C2'],['A1','B3','C1']]);
+  assert.deepEqual(w.text().slice(0,3).map(row=>row.slice(0,3)),[['A3','B1','C1'],['A2','B2','C2'],['A1','B3','C3']]);
 });
 test('Native menu state disables sheet commands for an open modal and restores them on cancel',()=>{
   for(const hide of [false,true]){
     const w=worksheet();
     const flag=()=>w.messages.findLast(m=>m.action==='worksheetState')?.dialogOpen;
-    w.select(0,0,3,3);assert.ok(!flag());
+    w.select(0,0,hide?3:1,3);assert.ok(!flag());
     if (hide) w.api().pasteText('1\t2');
     else w.command('sort');
     w.render();
@@ -313,4 +329,254 @@ test('Undo within a single unhidden sheet retains the selected cell',()=>{
   w.api().pasteText('example');w.render();
   w.api().undo();w.render();
   assert.deepEqual(w.grid().gridSelection.current.cell,[2,2]);
+});
+
+// Pending validation must never race a later worksheet edit.
+const wbook=(flags={})=>({name:'A.xlsx',id:'source',sheets:['One','Two','Three'].map((name,i)=>({
+  name,columns:5,rows:100,headerRow:true,cells:[{col:0,row:0,text:'ID',kind:'text'},{col:0,row:1,text:name,kind:'text'}],...flags[i]}))});
+const fresh=(flags={})=>{const w=worksheet();w.api().applyWorkbook(wbook(flags));w.render();w.select(0,1);return w;};
+const request={placement:'FirstColumn',frames:[{columns:1,lengths:[1],cells:[{col:0,row:0,text:'Output',kind:'text'},{col:0,row:1,text:'result',kind:'text'}]}]};
+const tab=(w,name)=>{const btn=w.find(n=>n.props.role==='tab'&&n.children[0]===name);assert.ok(btn);btn.onClick();w.render();};
+for(const pending of ['inline','value'])test('input in '+pending+' editor during asynchronous reference check stays on A2 and aborts stale analysis',()=>{
+ const w=fresh();
+ const prepared=w.api().prepareWriteFrames(request);
+ if(pending==='inline'){const e=w.edit(0,1);e.type('typed');}
+ else{const inp=w.find(n=>n.type==='input'&&n.props['aria-label']?.includes('ell'));if(!inp)throw new Error('No input');inp.onFocus?.();inp.onChange({currentTarget:{value:'typed'}});}
+ let err;
+ try{w.api().writeFrames({token:prepared.token});}catch(e){err=e.message;}
+ w.render();
+ const ok=w.api().finishValueEdit();
+ w.render();
+ assert.equal(ok,true);
+ assert.match(err??'',/changed/);
+ assert.equal(w.text()[1][0],'typed');
+ assert.equal(w.text()[0][0],'ID');
+ assert.equal(w.text()[1][1],'');
+});
+test('changed sheet, changed selection, lock, hide and edits during structural check invalidate commit',()=>{
+ for(const mode of ['switch','selection','locked','hidden','edited','other edit','undo']){
+  const w=fresh(),pre=w.command('prepareShift',{command:'deleteRow'});
+  assert.ok(pre.ok);
+  if(mode==='switch')tab(w,'Two');
+  if(mode==='selection')w.select(1,1);
+  if(mode==='locked')w.command('lockSheet');
+  if(mode==='hidden')w.command('hideRows');
+  if(mode==='edited')w.api().setCellText({row:4,col:3,text:'other'});
+  if(mode==='other edit'){tab(w,'Two');w.api().setCellText({row:4,col:3,text:'other'});tab(w,'One');w.select(0,1);}
+  if(mode==='undo'){w.api().setCellText({row:4,col:3,text:'other'});w.api().undo();}
+  w.render();
+  const res=w.command('deleteRow',{},pre.token);
+  assert.ok(!res.ok,mode);
+  assert.equal(w.text()[1][0],mode==='switch'?'Two':'One',mode);
+ }
+});
+test('Ctrl+Z and redo across tabs with a hidden row, pending old token and locked owner',()=>{
+ const w=fresh();
+ w.api().setCellText({row:2,col:0,text:'sheet one'});w.render();
+ tab(w,'Two');w.select(0,1);w.api().setCellText({row:2,col:0,text:'sheet two'});w.render();
+ w.command('hideRows');w.render();w.command('lockSheet');w.render();
+ tab(w,'Three');w.select(0,1);const p=w.command('prepareShift',{command:'deleteRow'});assert.ok(p.ok);
+ w.api().editCommand('undo');w.render();
+ assert.equal(w.command('inspect').sheet,'Three');
+ tab(w,'Two');w.command('lockSheet');w.render();tab(w,'Three');w.api().editCommand('undo');w.render();
+ assert.equal(w.command('inspect').sheet,'Two');assert.equal(w.command('inspect').hiddenRows,false);
+ w.api().editCommand('undo');w.render();assert.equal(w.text()[2]?.[0]??'','');
+ w.api().editCommand('undo');w.render();assert.equal(w.command('inspect').sheet,'One');
+ w.api().editCommand('redo');w.render();assert.equal(w.text()[2][0],'sheet one');
+ w.api().editCommand('redo');w.render();assert.equal(w.command('inspect').sheet,'Two');assert.equal(w.text()[2][0],'sheet two');
+ w.api().editCommand('redo');w.render();assert.equal(w.command('inspect').hiddenRows,true);
+ tab(w,'Three');assert.equal(w.command('deleteRow',{},p.token).ok,false);
+});
+test('ordinary delayed insert without any edit',()=>{
+ const w=fresh();const p=w.api().prepareWriteFrames(request);w.api().writeFrames(p);w.render();
+ assert.deepEqual(w.text()[1].slice(0,2),['result','One']);
+});
+
+// Toolbar Paste goes to AppKit for the text. Simulate that reply arriving
+// after another worksheet command or while either editor contains a draft.
+function clipboardRequest(w,command) {
+  w.find(n=>n.type==='Toolbar').actions.find(a=>a.id===command).run();
+  const sent=w.messages.at(-1);
+  assert.equal(sent.action,command);
+  assert.ok(sent.token);
+  return sent.token;
+}
+for(const editor of ['inline','value']) for(const action of ['paste','cut'])
+  test('a delayed '+action+' reply preserves the newer '+editor+' draft in one undo step',()=>{
+    const w=fresh(),token=clipboardRequest(w,action);
+    if(editor==='inline')w.edit(0,1).type('preserve');
+    else w.find(n=>n.props.id==='cellValue').onChange({currentTarget:{value:'preserve'}});
+    if(action==='cut')w.api().completeCut(token,true);
+    else w.api().gridContextCommand(token,'paste','new');
+    w.render();w.api().finishValueEdit();w.render();
+    assert.equal(w.text()[1][0],'preserve');
+    w.api().undo();w.render();assert.equal(w.text()[1][0],'One');
+  });
+for(const mode of ['selection','sheet','lock','revision'])
+  test('a toolbar paste is cancelled after a change of '+mode,()=>{
+    const w=fresh(),token=clipboardRequest(w,'paste');
+    if(mode==='selection')w.select(1,1);
+    if(mode==='sheet'){tab(w,'Two');w.select(0,1);}
+    if(mode==='lock')w.command('lockSheet');
+    if(mode==='revision')w.api().setCellText({col:1,row:1,text:'revised'});
+    w.render();w.api().gridContextCommand(token,'paste','unexpected');w.render();
+    assert.equal(w.text()[1][0],mode==='sheet'?'Two':'One');
+    assert.equal(w.text()[1][1],mode==='revision'?'revised':'');
+  });
+test('an ordinary toolbar paste and cut each complete once and undo normally',()=>{
+  const w=fresh(),token=clipboardRequest(w,'paste');
+  w.api().gridContextCommand(token,'paste','new');w.render();
+  assert.equal(w.text()[1][0],'new');
+  w.api().gridContextCommand(token,'paste','again');w.render();
+  assert.equal(w.text()[1][0],'new');
+  w.api().undo();w.render();assert.equal(w.text()[1][0],'One');
+  const cut=clipboardRequest(w,'cut');
+  w.api().completeCut(cut,true);w.render();assert.equal(w.text()[1]?.[0]??'','');
+  w.api().undo();w.render();assert.equal(w.text()[1][0],'One');
+});
+test('a toolbar paste token cannot approve a hidden destination',()=>{
+  const w=fresh();w.select(1,1);w.command('hideColumns');w.render();w.select(0,1);
+  const token=clipboardRequest(w,'paste');
+  w.api().gridContextCommand(token,'paste','A\tB');w.render();
+  const dialog=w.find(n=>n.type?.name==='HiddenPasteDialog');
+  assert.ok(dialog);assert.equal(w.text()[1][1],'');
+  dialog.finish(true);w.render();assert.equal(w.text()[1][1],'B');
+});
+
+// Sharing and visible extent at the actual worksheet bridge.
+const cell=(col,row,text,kind='text')=>({col,row,text,kind});
+const colData= [cell(0,0,'Group'),cell(1,0,'Score'), cell(2,0,'Private Heading'),
+  cell(0,1,'Y'),cell(1,1,'10','number'),cell(2,1,'Private C2'),cell(0,2,'N'),cell(1,2,'Secret B3'),
+  cell(0,3,'Y'),cell(1,3,'40','number'),cell(0,4,'Y'),cell(1,4,'Secret B5')];
+const base={name:'Practice',columns:6,rows:100,headerRow:true,cells:colData};
+const hide=[{columns:true,first:2,last:2},{first:2,last:2},{first:4,last:4}];
+const book=(first={},other=[])=>{
+ const w=worksheet();
+ w.api().applyWorkbook({name:'Study',sheets:[{...base,...first},...other]}); w.render();
+ w.messages.length=0;
+ return w;
+};
+const read=(w,cols=[0,1],firstRow=2,lastRow=4,scope={})=>w.api().worksheetAIData({columns:cols,firstRow,lastRow},scope);
+const filter=(w,header=true)=>{w.select(0,0,2,5);assert.ok(w.command('autoFilter',{column:0,mode:'equals',query:'Y',header}).ok);w.render();};
+const retired=w=>w.messages.filter(m=>m.action==='worksheetVisibilityChanged').length;
+const retiredFirst=w=>assert.deepEqual(w.messages.filter(m=>['worksheetVisibilityChanged','changed'].includes(m.action)).map(m=>m.action),['worksheetVisibilityChanged','changed']);
+const hiddenText=/Secret B[35]|Private Heading|Private C2/;
+test('Combined filter and manual hiding exclude all sentinel values from copy, print, R, visible sheet metadata',()=>{
+ const w=book({hiddenSpans:[hide[0],hide[2]]});filter(w);retiredFirst(w);
+ w.select(0,0,3,5);
+ assert.equal(w.api().copyText(),'Group\tScore\nY\t10\nY\t40');
+ assert.doesNotMatch(w.api().printHTML(),hiddenText);assert.match(w.api().printHTML(),/>4<\/th>/);
+ assert.doesNotMatch(JSON.stringify(w.api().tutorInfo()),hiddenText);
+ const r=w.command('copyR');assert.ok(r.ok);assert.doesNotMatch(JSON.stringify(r.data),hiddenText);
+});
+test('Filter clear, Undo, Redo each retire sharing before Changed and retain pre-existing hidden rows',()=>{
+ const w=book({hiddenSpans:[hide[0],hide[2]]});filter(w);
+ for(const choose of [()=>w.command('autoFilter',{clear:true}),()=>w.api().undo(),()=>w.api().redo()]) {
+  w.messages.length=0;choose();w.render();retiredFirst(w);
+  w.select(0,0,3,5);assert.doesNotMatch(w.api().copyText(),/Secret B5|Private/);
+ }
+});
+test('All AI sheet and selected read routes refuse gaps without returning hidden cells',()=>{
+ const w=book({hiddenSpans:hide});
+ assert.deepEqual(w.api().copilotSelection(),{empty:true,notice:'hidden'});
+ w.select(0,1,2,3);
+ assert.deepEqual(w.api().copilotSelection(),{blocked:'hidden'});
+ assert.deepEqual(w.api().localSummaryData(),{blocked:'hidden'});
+ assert.throws(()=>read(w),/hidden/);
+ assert.throws(()=>w.api().tutorData({columns:[1],firstRow:2,lastRow:4}),/hidden/);
+ w.select(0,1,2,1);
+ assert.deepEqual(read(w,[1],2,2).columns[0].values,['10']);
+ assert.deepEqual(read(w,[1],2,2).rowCoverage,{firstDataRow:2,lastDataRow:4,hasEarlierRows:false,hasLaterRows:true});
+ assert.doesNotMatch(JSON.stringify(w.api().tutorInfo()),hiddenText);
+});
+test('Hidden row 1 does not surface in any heading, AI data, print or copy',()=>{
+ const w=book({hiddenSpans:[{first:0,last:0}]});
+ w.select(0,0,3,4);
+ assert.throws(()=>read(w),/hidden/);
+ assert.deepEqual(w.api().copilotSelection(),{blocked:'hidden'});
+ assert.deepEqual(w.api().tutorInfo().sheets[0].columns,[]);
+ assert.doesNotMatch(w.api().copyText()+w.api().printHTML()+JSON.stringify(w.grid().columns),/Group|Score|Private Heading/);
+});
+test('Switching between visible sheets leaves sharing unchanged and no old selection',()=>{
+ const w=book({hiddenSpans:hide},[{...base,name:'Second',cells:[cell(0,0,'Other')]}]);w.select(0,0,2,5);
+ const tab=w.find(n=>n.props.role==='tab' && n.children[0]==='Second');
+ tab.onClick();w.render();
+ assert.equal(retired(w),0);assert.equal(w.api().worksheetAISelection().sheetName,'Second');
+ assert.throws(()=>w.api().copyText(),/Select/);
+ assert.doesNotMatch(w.api().printHTML(),/Score|Secret|Private/);
+});
+test('An Excel-hidden worksheet cannot be chosen from the visible tab strip',()=>{
+ const w=book({},[{...base,name:'Concealed',hidden:true}]);
+ const tab=w.find(n=>n.props.role==='tab' && n.children[0]==='Concealed');
+ if(tab && !tab.disabled) {tab.onClick();w.render();}
+ assert.notEqual(w.api().worksheetAISelection().sheetName,'Concealed');
+});
+test('Regardless of tab state, hidden sheet AI data is refused',()=>{
+ const w=book({},[{...base,name:'Concealed',hidden:true}]);
+ assert.throws(()=>w.api().tutorData({sheetIndex:1,columns:[1],firstRow:2,lastRow:4}),/Show this worksheet/);
+ assert.deepEqual(w.api().tutorInfo().sheets[1].columns,[]);
+});
+for(const command of ['insertColumn','insertRow','deleteColumn','deleteRow'])test(command+' with no hidden spans does not report a visibility change',()=>{
+ const w=book();w.select(0,1);
+ assert.ok(w.command(command).ok);w.render();
+ assert.equal(retired(w),0);
+});
+test('Header false and 100% filter with no actual hidden changes does not revoke consent',()=>{
+ const w=book({headerRow:false,cells:[cell(0,0,'Y'),cell(0,1,'Y')]});w.select(0,0,1,2);
+ assert.ok(w.command('autoFilter',{column:0,mode:'nonblank',header:false}).ok);w.render();
+ assert.equal(retired(w),0);
+});
+for (const [command,direction] of [['insertCells','down'],['deleteSpecial','up'],['insertCells','right'],['deleteSpecial','left']]) {
+  test(command+' '+direction+' cannot bring a hidden value into the approved visible range',()=>{
+    const w=book({hiddenSpans:hide}); w.select(1,1);
+    const result=w.command(command,{direction});
+    assert.equal(result.ok,false);
+    assert.match(result.message,/hidden/);
+    assert.equal(retired(w),0);
+    assert.ok(!w.messages.some(m=>m.action==='changed'));
+    assert.equal(read(w,[1],2,2).columns[0].values[0],'10');
+    assert.doesNotMatch(w.api().printHTML(), hiddenText);
+  });
+}
+
+test('Unselected print ignores a distant hidden row instead of treating 500000 blank visible rows as used',()=>{
+ const w=book({rows:500001,columns:2,cells:[cell(0,0,'Header'),cell(0,1,'Visible'),cell(1,500000,'Private edge')],hiddenSpans:[{first:500000,last:500000}]});
+ const html=w.api().printHTML();
+ assert.match(html,/Visible/);assert.doesNotMatch(html,/Private edge/);assert.equal(html.match(/<tr>/g).length,3);
+});
+test('Whole column copy ignores a distant hidden row when computing the used extent',()=>{
+ const w=book({rows:500001,columns:2,cells:[cell(0,0,'Header'),cell(0,1,'Visible'),cell(1,500000,'Private edge')],hiddenSpans:[{first:500000,last:500000}]});
+ w.api().selectColumns([[0,1]]);w.render();
+ assert.equal(w.api().copyText(),'Header\nVisible');
+});
+test('Whole-sheet print ignores a distant hidden column when computing used width and row end',()=>{
+ const w=book({rows:20001,columns:500,cells:[cell(0,0,'Header'),cell(0,1,'Visible'),cell(499,20000,'Private edge')],hiddenSpans:[{columns:true,first:499,last:499}]});
+ assert.equal(w.api().printHTML().match(/<tr>/g).length,3);
+});
+test('Explicit print and copy preserve selected trailing visible blanks around a hidden final value',()=>{
+ const w=book({rows:100,columns:2,cells:[cell(0,0,'Header'),cell(0,1,'Visible'),cell(0,5,'Private edge')],hiddenSpans:[{first:5,last:5}]});
+ w.select(0,0,1,8);
+ assert.equal(w.api().printHTML().match(/<tr>/g).length,8);
+ assert.equal(w.api().copyText(),'Header\nVisible\n\n\n\n\n\n');
+});
+test('A newly applied percentage format agrees in print, local Summary and the AI value-unit hint',()=>{
+ const w=book({columns:2,cells:[cell(0,0,'Rate'),cell(0,1,'0.25','number'),cell(0,2,'0.5','number')]});
+ w.select(0,1,1,2);
+ assert.ok(w.command('formatCells',{format:{numberFormat:'0%'}}).ok);w.render();
+ assert.match(w.api().printHTML(),/25%/);assert.match(w.api().printHTML(),/50%/);
+ assert.equal(w.api().localSummaryData().columns[0].localKind,'percent');
+ assert.equal(w.api().tutorData().columns[0].unit,'percent');
+});
+
+test('Select All ignores a distant hidden value, including when copying the selection',()=>{
+  const w=book({columns:1,rows:500001,cells:[cell(0,0,'Header'),cell(0,1,'Visible'),cell(0,500000,'Secret')],
+    hiddenSpans:[{first:500000,last:500000}]});
+  w.api().editCommand('selectAll');w.render();
+  assert.equal(w.api().copyText(),'Header\nVisible');
+});
+test('No visible worksheet cannot replace a visible book with private data',()=>{
+  const w=book();const before=w.text();
+  assert.throws(()=>w.api().applyWorkbook({name:'Private', sheets:[{...base,hidden:true}]}),/visible worksheet/);
+  w.render();assert.deepEqual(w.text(),before);
+  assert.equal(w.api().worksheetAISelection().sheetName,'Practice');
 });

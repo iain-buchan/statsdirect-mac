@@ -103,8 +103,10 @@ extension Viewer: WKScriptMessageHandler {
                 gridStatus(doc, copied ? "Selection copied to clipboard" : "The selection could not be copied.")
             }
         case "paste":
+            guard active === doc, !doc.gridUnavailable, window.attachedSheet == nil, NSApp.modalWindow == nil,
+                  let token = body["token"] as? String, UUID(uuidString: token) != nil else { return }
             if let text = worksheetPasteboard.string(forType: .string) {
-                web.evaluateJavaScript("window.statsDirectGrid.pasteText(\(jsString(text)))")
+                web.evaluateJavaScript("window.statsDirectGrid?.gridContextCommand(\(jsString(token)),'paste',\(jsString(text)))")
             } else { gridStatus(doc, "The clipboard does not contain text to paste.") }
         default: break
         }

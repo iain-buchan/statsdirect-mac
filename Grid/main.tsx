@@ -243,12 +243,16 @@ function App() {
   }, []);
   // Hiding data retires anything the user previously authorised the tutor
   // to see, even if an Undo restores the old spans before the next render.
-  const knownSpans = useRef(new WeakMap<object,object>());
+  type Span = {columns?:boolean, first:number, last:number};
+  const knownSpans = useRef(new WeakMap<object,Span[]>());
   for (const {store:s} of workbook.sheets) if (!knownSpans.current.has(s)) knownSpans.current.set(s,s.hiddenSpans);
   const changed = useCallback(() => {
     let visibilityChanged = false;
     for (const {store:s} of workbook.sheets) {
-      if (knownSpans.current.has(s) && knownSpans.current.get(s) !== s.hiddenSpans) visibilityChanged = true;
+      const old=knownSpans.current.get(s), now=s.hiddenSpans;
+      if (old && old!==now && (old.length!==now.length || old.some((span,i)=>
+          span.first!==now[i].first || span.last!==now[i].last || !!span.columns!==!!now[i].columns)))
+        visibilityChanged=true;
       knownSpans.current.set(s,s.hiddenSpans);
     }
     if (visibilityChanged) native('worksheetVisibilityChanged');
@@ -339,7 +343,7 @@ function App() {
       x: s.columns.first() ?? 0,
       y: s.rows.first() ?? 0,
       width: s.columns.length || 1,
-      height: Math.max(1, store.usedRows())
+      height: Math.max(1, view.visibleUsedRows())
     };
   };
   const editableCells = (action: 'copy' | 'clear') => {
@@ -390,14 +394,14 @@ function App() {
       case 'selectAll': {
         if (!view.rows.count || !view.columns.count) { setMessage('There are no visible cells to select.'); break; }
         const all: GridSelection = {...empty, current: {cell: [view.columns.at(0), view.rows.at(0)],
-          range: {x: 0, y: 0, width: store.columns.length, height: Math.max(view.rows.at(0) + 1, store.usedRows())}, rangeStack: []}};
+          range: {x: 0, y: 0, width: store.columns.length, height: Math.max(view.rows.at(0) + 1, view.visibleUsedRows())}, rangeStack: []}};
         selectedAll.current = all;
         setSelection(all);
         break;
       }
       case 'paste':
         requireOneWorksheetArea(selectionRef.current, 'paste');
-        if (clipboard === undefined) native('paste');
+        if (clipboard === undefined) native('paste', {token:captureContext(selectionRef.current)});
         else paste(clipboard);
         break;
     }
@@ -613,7 +617,9 @@ function App() {
       },
       gridContextCommand: (token: string, command: WorksheetEditCommand, clipboard?: string) => {
         if (modalOpen) return;
-        try { verifyContext(token); }
+        // A draft may have started while AppKit was reading the clipboard.
+        // Keep that edit and let the resulting revision retire the old request.
+        try { verifyContext(token); commitForRead(); verifyContext(token); }
         catch (error) {setMessage((error as Error).message); return;}
         pendingContext.current = null;
         if (command === 'paste' && clipboard === undefined) return;
@@ -628,7 +634,8 @@ function App() {
         pendingCut.current=null;
         if(modalOpen){setMessage('The worksheet dialog is open. The original cells have been kept.');return;}
         if(!success){setMessage('The clipboard could not be written; cells have been kept.');return;}
-        if(pending.store!==store||pending.version!==store.version||pending.revision!==workbook.revision){setMessage('Selection copied; the worksheet changed, so no cells were cleared.');return;}
+        const stale=()=>pending.store!==store || pending.version!==store.version || pending.revision!==workbook.revision;
+        if(stale() || !finishValueEdit() || stale()){setMessage('Selection copied; the worksheet changed, so no cells were cleared.');return;}
         attempt(()=>{if(store.apply(pending.edits))changed();setMessage('Selection cut to clipboard · Undo restores the cells');});
       },
       isWorkbookEdited: () => workbook.edited,
@@ -697,9 +704,15 @@ function App() {
       },
       // Output frames of an analysis written into a worksheet as the Windows grid writes them (write-back.mjs):
       // one undo step, the written columns selected when the sheet is the one shown.
-      prepareWriteFrames: (request: any) => prepareWriteFrames(request, sheetIndex),
+      prepareWriteFrames: (request: any) => {
+        commitForRead();
+        return prepareWriteFrames(request, sheetIndex);
+      },
       cancelWriteFrames: (token: string) => { if (prepared?.token === token) prepared = null; },
       writeFrames: (request: any) => {
+        // The native insertion check is asynchronous. A new edit must
+        // invalidate the old plan before any cells are moved or replaced.
+        commitForRead();
         if (!request.token) {
           const info = prepareWriteFrames(request,sheetIndex);
           if (info.validate) { prepared = null; throw new Error('This workbook needs an insertion check before writing results.'); }
@@ -758,7 +771,9 @@ function App() {
         return {sheets: data.sheets.length, cells: workbook.sheets.reduce((n: number, s: any) => n + s.store.count(), 0)};
       },
       applyWorkbook: (data: any) => {
-        finishValueEdit();
+        if (data.sheets?.length && !data.sheets.some((sheet:any)=>!sheet.hidden))
+          throw new Error('This workbook contains no visible worksheets. Show a worksheet in Excel, save, then reopen it.');
+        commitForRead();
         const wasHidden = workbook.sheets.some(sh => sh.hiddenSpans?.length);
         setSheetIndex(workbook.load(data));
         if (wasHidden || workbook.sheets.some(sh => sh.hiddenSpans?.length)) native('worksheetVisibilityChanged');
@@ -987,12 +1002,12 @@ function App() {
       <button disabled={store.locked || !findText} onClick={()=>worksheetCommand('replace',{query:findText,replacement,all:true})}>Replace All Visible Cells</button>
     </div>}
   </div>}
-  {workbook.sheets.length > 1 && <div className="sheetbar" role="tablist" aria-label="Worksheets">{workbook.sheets.map((sheet: any, i: number) => <button key={sheet.name} role="tab" aria-selected={i === sheetIndex} onClick={() => {
+  {workbook.sheets.length > 1 && <div className="sheetbar" role="tablist" aria-label="Worksheets">{workbook.sheets.map((sheet: any, i: number) => sheet.hidden ? null : <button key={sheet.name} role="tab" aria-selected={i === sheetIndex} onClick={() => {
         if (!finishValueEdit()) return;
         setSheetIndex(i);
         setSelection(empty);
-        setMessage(sheet.name + (sheet.hidden ? " (hidden in Excel)" : ""));
-      }}>{sheet.name}{sheet.hidden ? " (hidden)" : ""}</button>)}</div>}
+        setMessage(sheet.name);
+      }}>{sheet.name}</button>)}</div>}
   {/* Glide's accessibility table indexes visible rows consecutively and omits row markers.
       Announce the physical worksheet address when those positions differ. */}
   <div className="formula"><label htmlFor="cellValue" aria-live={view.hidden?'polite':undefined}

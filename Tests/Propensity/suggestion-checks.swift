@@ -67,7 +67,7 @@ extension PropensityChecks {
         let own = page("How do I run a propensity score analysis in StatsDirect?")
         try check(own == may + caption + "](https://www.statsdirect.com/help/regression_and_correlation/propensity_scores.htm)",
                   "a how-to question about propensity scores names this chapter of the Help, with its link")
-        try check(page("How do I draw a causal diagram?").hasPrefix(may + "Graphical Models (Causal Diagrams)](")
+        try check(page("How do I draw a causal diagram?").hasPrefix(may + "Graphical Model Designer (Causal Diagrams)](")
                   && page("How do I do a paired t test?").hasPrefix(may + "Paired Student t Test](")
                   && page("How do I calculate a median?").hasPrefix(may + "Central Tendency (Mean, Median, Mode)]("),
                   "other how-to questions name their closest page")

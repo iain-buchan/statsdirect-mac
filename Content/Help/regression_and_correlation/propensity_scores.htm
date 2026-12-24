@@ -19,7 +19,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p>This function compares an outcome between two groups of an observational study, such as people who received a treatment and people who did not, when the groups differ in their characteristics at the start. It estimates a propensity score for each person: the probability of receiving the treatment given the baseline characteristics that were measured, from a logistic regression (<a href="../references/reference_list.htm#ref-rosenbaum-1983">Rosenbaum and Rubin, 1983</a>). The scores are then used in one of two ways. <b>Matching</b> pairs each treated person with a control who has a similar score. <b>Weighting</b> gives each person a weight, so that the two groups resemble one population that you choose. When you have checked that the groups are comparable, StatsDirect estimates the difference in outcome, treated minus control, with a 95% confidence interval.</p>
         <p>The analysis is a guide of six steps in a tab of its own. It keeps the design of the comparison apart from its result: the outcome comparison stays hidden until you have reviewed how well the baseline characteristics are balanced and how far the scores of the two groups overlap. You can also stop there, and report the design alone.</p>
-        <p>A propensity score can balance only what was measured. A causal reading of the result needs well-defined alternatives, enough overlap between the groups and no unmeasured confounding (<a href="../references/reference_list.htm#ref-rosenbaum-1983">Rosenbaum and Rubin, 1983</a>); the method cannot show that these hold. A causal diagram helps you to choose the baseline variables: see <a href="../graphics/graphical_models.htm">graphical models</a>.</p>
+        <p>A propensity score can balance only what was measured. A causal reading of the result needs well-defined alternatives, enough overlap between the groups and no unmeasured confounding (<a href="../references/reference_list.htm#ref-rosenbaum-1983">Rosenbaum and Rubin, 1983</a>); the method cannot show that these hold. A causal diagram helps you to choose the baseline variables: see the <a href="../graphics/graphical_models.htm">Graphical Model Designer</a>.</p>
         <p>The calculation runs on your computer. It uses no AI and it needs no R. Propensity Scores and Regression is in StatsDirect for Windows from version 5.4.18 and in StatsDirect for Mac from version 1.2.11.</p>
         <p> </p>
         <h2>Data preparation</h2>
@@ -139,7 +139,10 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <h2>The report and R</h2>
         <p>The report gives the comparison and its interpretation, the study sample, the score model with its reference categories, the weights or the matched pairs, the overlap of the scores and the balance of every baseline measure, as tables and plots. It also records which worksheet columns and which choices were used, so that the analysis can be repeated.</p>
-        <p><b>Continue in R</b> on the result in the report writes an R script that repeats the analysis from the recorded choices and the same worksheet rows, for you to inspect, edit and extend. Keep the workbook open and unchanged for it. In the script of a matched analysis, matched_pairs gives the worksheet rows of the two members of each pair. The script of a design report leaves the outcome out.</p>
+        <p>To inspect or change the R script before the analysis runs, choose <b>Edit R script…</b> beside <b>Run</b> (from Windows version 5.4.19 and Mac version 1.2.12). A separate tab opens with the selected analysis data, including the outcome. The script waits for you to run it. Changes that you make there leave the guide and the report unchanged.</p>
+        <p>When you compare designs, set includeEffect to FALSE before you run the script. This skips the outcome comparison. To keep the outcome values out of the script altogether, choose <b>Design report</b> in the guide.</p>
+        <p><b>Continue in R</b> on a report opens the script and runs it straight away. Keep the workbook open and unchanged for it. In a matched analysis, matched_pairs lists both worksheet rows of each pair. Each run matches again. If you change the design, check again who is included, the balance and the overlap before you interpret the outcome.</p>
+        <p>A script that was saved from Windows version 5.4.18 or Mac version 1.2.11 can give a wrong result after you edit it. Write a new script from a later version.</p>
         <p> </p>
         <h2>Technical validation</h2>
         <p>The propensity scores are fitted by maximum likelihood. A natural spline has boundary knots at the smallest and largest values and two internal knots at the tertiles, as ns(x, df = 3) of R's splines package. The standard error of a weighted comparison is the sandwich estimate for the score model and the outcome model taken together. Matching is one to one, to the nearest neighbour and without replacement.</p>
@@ -155,69 +158,57 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
             <col />
             <col />
             <col />
-            <col />
             <tr>
-                <th style="text-align: left;padding-right: 1em;">Column</th>
                 <th style="text-align: left;padding-right: 1em;">Heading</th>
                 <th style="text-align: left;padding-right: 1em;">Meaning</th>
                 <th style="text-align: left;padding-right: 1em;">Role in this example</th>
             </tr>
             <tr>
-                <td>CJ</td>
                 <td>Training ID</td>
                 <td>a label for each person</td>
                 <td>Identifier</td>
             </tr>
             <tr>
-                <td>CK</td>
                 <td>Training</td>
                 <td>1 = joined the programme, 0 = comparison group</td>
                 <td>Treatment or exposure</td>
             </tr>
             <tr>
-                <td>CL</td>
                 <td>Age (training)</td>
                 <td>age in years</td>
                 <td>Baseline, continuous</td>
             </tr>
             <tr>
-                <td>CM</td>
                 <td>Education</td>
                 <td>years of schooling</td>
                 <td>Baseline, continuous</td>
             </tr>
             <tr>
-                <td>CN</td>
                 <td>Race (training)</td>
                 <td>black, hispan or white, as recorded in the study</td>
                 <td>Baseline, categorical</td>
             </tr>
             <tr>
-                <td>CO</td>
                 <td>Married</td>
                 <td>1 = married, 0 = not married</td>
                 <td>Baseline, categorical</td>
             </tr>
             <tr>
-                <td>CP</td>
                 <td>No diploma</td>
                 <td>1 = no high school diploma, 0 = diploma</td>
                 <td>Baseline, categorical</td>
             </tr>
             <tr>
-                <td>CQ</td>
                 <td>Earnings 1974</td>
                 <td>earnings in 1974, US dollars</td>
                 <td>Baseline, continuous</td>
             </tr>
             <tr>
-                <td>CR</td>
                 <td>Earnings 1975</td>
                 <td>earnings in 1975, US dollars</td>
                 <td>Baseline, continuous</td>
             </tr>
             <tr>
-                <td>CS</td>
                 <td>Earnings 1978</td>
                 <td>earnings in 1978, US dollars, after the programme</td>
                 <td>Outcome, continuous</td>
@@ -301,7 +292,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p>To analyse these data in StatsDirect:</p>
         <ol>
             <li>Choose <b>Help_Example workbook</b> and click the <b>Regression</b> worksheet. Then choose <b>Analysis_Regression and Correlation_Propensity Scores and Regression</b>.</li>
-            <li><b>Variables.</b> The guide asks first for the treatment: click <b>CK · Training</b> in the list of columns (type training in the box above the list to find it). It then asks for the outcome: click <b>CS · Earnings 1978</b>. It then asks for the baseline variables: click the seven columns from <b>CL · Age (training)</b> to <b>CR · Earnings 1975</b>. Click <b>Identifier</b> and then <b>CJ · Training ID</b>. Choose <b>Next</b>.</li>
+            <li><b>Variables.</b> The guide asks first for the treatment: click <b>Training</b> in the list of columns (type training in the box above the list to find it). It then asks for the outcome: click <b>Earnings 1978</b>. It then asks for the baseline variables: click the seven columns from <b>Age (training)</b> to <b>Earnings 1975</b>. Click <b>Identifier</b> and then <b>Training ID</b>. Choose <b>Next</b>.</li>
             <li><b>Coding.</b> Under <b>Which value means treated?</b> choose 1. Under <b>Outcome type</b> choose <b>Continuous</b>. Choose <b>Suggest types</b> and check the result: Race (training), Married and No diploma are <b>Categorical</b>; Age (training), Education, Earnings 1974 and Earnings 1975 are <b>Continuous</b>. Choose <b>Next</b>.</li>
             <li><b>Study design.</b> Choose <b>Weighting</b> and, under <b>Target population</b>, <b>People who received treatment</b>: the question is what training did for the people who took it. The study sample shows 185 treated and 429 control rows, all complete. Tick the box that confirms the independence of the rows and the timing, and choose <b>Next</b>.</li>
             <li><b>Score model.</b> Choose <b>Set all to linear</b>, leave <b>Optional interaction</b> at None and choose <b>Fit propensity scores</b>.</li>
@@ -644,7 +635,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <details class="rcode">
             <summary class="rcode"><img class="rlogo" src="../resources/images/rcode/r-logo.png" alt="R" title="R code for this example" style="width: 26px;height: 20px;" /> R code</summary>
             <div>
-                <p class="rcodenote">This R code reproduces the example above. It uses the MatchIt package for the data and for the matching; install the package first with install.packages("MatchIt"). It was checked with R 4.6.2 and MatchIt 4.8.2. Paste it into R, or save it as a script and run it. For your own analysis, <b>Continue in R</b> on the result in the report writes the script for you.</p>
+                <p class="rcodenote">This R code reproduces the example above. It uses the MatchIt package for the data and for the matching; install the package first with install.packages("MatchIt"). It was checked with R 4.6.2 and MatchIt 4.8.2. Paste it into R, or save it as a script and run it. For your own analysis, choose <b>Edit R script…</b> in the guide to inspect the script before it runs, or <b>Continue in R</b> on a report to run it straight away.</p>
                 <pre class="rcode" xml:space="preserve"># Propensity scores and regression: the StatsDirect help example (the job training
 # data of the MatchIt package, 185 trainees and 429 controls; the Example workbook's
 # Regression worksheet columns Training ID to Earnings 1978 hold the same rows) in R.

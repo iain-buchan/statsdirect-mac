@@ -48,6 +48,8 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p>There must be a stratum indicator variable to denote the strata. In case-control studies with 1:1 matching this would mean a code for each pair (i.e. two rows marked stratum x, one with a case + covariates and the other with a control + covariates). For 1:m matched studies there will be 1+m rows of data for each stratum/matching-group.</p>
         <p> </p>
+        <p>A predictor must vary within strata. One that has the same value for all the members of each stratum, or that can be worked out from the other predictors, is left out of the model and marked in the report.</p>
+        <p> </p>
         <p><u>Technical validation</u>
         </p>
         <p>The regression is fitted by maximisation of the natural logarithm of the conditional likelihood function using Newton-Raphson iteration as described by <a href="../references/reference_list.htm#ref-krailo-1984">Krailo et al. (1984)</a>, <a href="../references/reference_list.htm#ref-smith-1981">Smith et al. (1981)</a> and <a href="../references/reference_list.htm#ref-howard-1972">Howard (1972)</a>.</p>

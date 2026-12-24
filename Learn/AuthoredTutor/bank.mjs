@@ -1,5 +1,5 @@
 // Generated StatsDirect built-in tutor source. Edit the authoring course, then publish again.
-export const bankVersion = "2026-11-15-biostatistics-r2-caea7836e15d";
+export const bankVersion = "2026-11-15-biostatistics-r3-73201fd3c563";
 export const tracks = {
   "foundation": {
     "title": "Medical undergraduate",

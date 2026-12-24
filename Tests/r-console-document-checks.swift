@@ -18,12 +18,12 @@ extension RConsoleIntegrationTests {
             try? FileManager.default.removeItem(at: folder)
         }
         viewer.newRTab()
-        guard let doc = viewer.active, let pane = doc.rConsolePane else { throw LegacyReportError("File New Script did not create an interactive console") }
+        guard let doc = viewer.active, let pane = doc.rConsolePane else { throw LegacyReportError("File New R Session did not create an interactive console") }
         try await makeConsoleVisible(viewer, doc); try await ready(doc)
         if let directory = pane.session.sessionFolder { directories.append(directory) }
         let initial = try await snapshot(doc)
         try check(initial["mode"] as? String == "script" && (initial["history"] as? [String] ?? []).isEmpty && pane.sourceText.isEmpty,
-                  "File New Script opens Script view without executing source or adding history")
+                  "File New R Session opens Script view without executing source or adding history")
         // The page's own Help button, in the window as it opens: empty, so Help is for the window itself.
         let help = viewer.helpPane
         _ = try await evaluate(doc, "document.getElementById('help').click(); true")

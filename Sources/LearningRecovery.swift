@@ -23,7 +23,7 @@ extension Viewer {
             // The source file can be reopened. The terminated renderer's edits and undo history are gone.
             let loss = unsaved ? " Unsaved worksheet edits could not be recovered." : ""
             let label = NSTextField(wrappingLabelWithString: "The worksheet stopped." + loss)
-            let button = NSButton(title: doc.openedFileURL == nil ? "New Worksheet" : "Reopen Saved Workbook",
+            let button = NSButton(title: doc.openedFileURL == nil ? "New Data Workbook" : "Reopen Saved Workbook",
                                   target: self, action: #selector(reopenStoppedWorksheet(_:)))
             button.identifier = NSUserInterfaceItemIdentifier(doc.id)
             let panel = NSStackView(views: [label, button])

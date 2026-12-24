@@ -400,9 +400,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         app.addItem(.separator())
         add(app, "Quit StatsDirect", #selector(NSApplication.terminate(_:)), "q", target: NSApp)
         let file = menu("File")
-        add(file, "New Worksheet", #selector(newWorksheet), "n")
+        add(file, "New Data Workbook", #selector(newWorksheet), "n")
         add(file, "New Report", #selector(newReport))
-        add(file, "New Script", #selector(newRTab), "r")
+        add(file, "New R Session", #selector(newRTab), "r")
         if InteractiveRConsole.enabled {
             add(file, "New C# Script", #selector(newCSharpScript))
             add(file, "New VB Script", #selector(newVBScript))

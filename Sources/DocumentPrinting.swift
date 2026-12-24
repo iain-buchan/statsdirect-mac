@@ -1,12 +1,27 @@
 import Cocoa
 import WebKit
 
+extension WKWebView {
+    /// This page on paper: its name and the date at the head, the page number at the foot, as Windows 5.4.19 prints a page (UI/PagePrinting.cs).
+    /// AppKit draws both in the margins, clear of the edge that many printers cannot reach. Where macOS leaves them out, the page prints without.
+    func pagePrintOperation(title: String) -> NSPrintOperation {
+        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+        info.topMargin = 54; info.bottomMargin = 54; info.leftMargin = 36; info.rightMargin = 36
+        info.dictionary()[NSPrintInfo.AttributeKey.headerAndFooter] = true
+        let operation = printOperation(with: info)
+        operation.jobTitle = title
+        return operation
+    }
+}
+
 /// A separate offline page prints the complete snapshot, not a virtual grid's
 /// visible canvas. The native print sheet supplies preview, page ranges and PDF.
 @MainActor final class DocumentPrintView: NSObject, WKNavigationDelegate {
     let web: WKWebView
+    private let title: String
     private var continuation: CheckedContinuation<Void, Error>?
     init(title: String) {
+        self.title = title
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         web = WKWebView(frame: NSRect(x: 0, y: 0, width: 720, height: 900), configuration: configuration)
@@ -25,9 +40,9 @@ import WebKit
             pre {font:10pt Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;}
             figure {margin:12px 0;break-inside:avoid;} img {max-width:100%;height:auto;}
             /* A diagram fits one page. WebKit prints with the layout's width alone, so the height left on the sheet, upright or on its
-               side, A4 or US Letter, is worked out from that width. */
+               side, A4 or US Letter, under a name of up to two lines, is worked out from that width. */
             .diagram {container-type:inline-size;}
-            .diagram svg {display:block;width:auto;height:auto;max-width:100%;max-height:min(620pt,calc(1088pt - 95cqw));}
+            .diagram svg {display:block;width:auto;height:auto;max-width:100%;max-height:min(569pt,calc(1037pt - 95cqw));}
             .input-entry {color:#0645ad;} .stderr {color:#a32424;}
             </style></head><body>\(html)</body></html>
             """, baseURL: nil)
@@ -37,11 +52,10 @@ import WebKit
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { continuation?.resume(); continuation = nil }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { continuation?.resume(throwing: error); continuation = nil }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { self.webView(webView, didFail: navigation, withError: error) }
+    func operation() -> NSPrintOperation { web.pagePrintOperation(title: title) }
     func print(in window: NSWindow) {
-        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
-        info.topMargin = 36; info.bottomMargin = 36; info.leftMargin = 36; info.rightMargin = 36
         // The operation retains its view for the lifetime of the print sheet.
-        web.printOperation(with: info).runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        operation().runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
     }
 }
 extension Viewer {

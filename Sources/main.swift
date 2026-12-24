@@ -992,10 +992,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
         // The step in view: the page's own print layout leaves its step bar and buttons out.
         if let guide = propensityGuide(doc), !guide.canPrint { return }
-        let web = doc.web
-        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
-        info.topMargin = 36; info.bottomMargin = 36; info.leftMargin = 36; info.rightMargin = 36
-        web.printOperation(with: info).runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        doc.web.pagePrintOperation(title: doc.title).runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
     }
     /// Save As always asks where: for a report with the format choice (HTML, or a Word or PDF copy), for anything else as Save does.
     @objc func saveDocumentAs() {

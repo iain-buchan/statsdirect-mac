@@ -95,24 +95,41 @@ extension GraphicalChecks {
                 let page = try await DocumentPrintView.load(html: body, title: tab.title)
                 let pdf = try await printed(page, on: v.window, paper: paper, side: side)
                 let text = pdf.string ?? ""
+                try numbered(pdf, "\(kind), \(side == .portrait ? "A4 upright" : "US Letter on its side")")
                 try check(pdf.pageCount == 1 && text.contains(words) && text.contains("Biscuits"),
                           "\(kind) prints on one sheet, \(side == .portrait ? "A4 upright" : "US Letter on its side"), with its name: \(pdf.pageCount) \(text.debugDescription.prefix(120))")
             }
         }
-        _ = try await js(editor.web, "window.statsDirectDAG.command('undo');window.statsDirectDAG.command('undo');return true")
+        // Any page longer than a sheet: every sheet has its number, and nothing of the page is lost at a margin.
+        let long = try await DocumentPrintView.load(html: (1...150).map { "<p>Line \($0).</p>" }.joined(), title: "Report & 1.html")
+        let sheets = try await printed(long, on: v.window, paper: NSSize(width: 595, height: 842), side: .portrait)
+        try check(sheets.pageCount > 2 && (1...150).allSatisfy { sheets.string?.contains("Line \($0).") == true }, "a long page prints whole on \(sheets.pageCount) sheets")
+        try numbered(sheets, "a long page", name: "Report & 1.html")
+        // The diagram's own Undo button: with the cursor in the field above, Edit ▸ Undo takes back the typing there.
+        _ = try await js(editor.web, "const b=document.getElementById('undo');b.click();b.click();return true")
         try await wait("an empty diagram again") { !editor.drawn && !v.validateMenuItem(item) }
         try check(try await js(editor.web, "return window.statsDirectDAG.encode()") as? String == before, "Printing changes nothing in the diagram")
+    }
+
+    /// The name and the number on every sheet. macOS 27 draws them; an earlier macOS may leave them out, which is no fault of the page.
+    static func numbered(_ pdf: PDFDocument, _ what: String, name: String? = nil) throws {
+        let count = pdf.pageCount
+        let sheets = (0..<count).map { pdf.page(at: $0)?.string ?? "" }
+        let all = sheets.enumerated().allSatisfy { $1.contains("Page \($0 + 1) of \(count)") && (name.map($1.contains) ?? true) }
+        guard all || ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 else {
+            print("NOTE: this macOS prints \(what) without page numbers"); return
+        }
+        try check(all, "every sheet has its page number at the foot: \(what)")
     }
 
     /// The pages of a print operation, saved as a PDF with no print panel.
     static func printed(_ page: DocumentPrintView, on window: NSWindow, paper: NSSize, side: NSPrintInfo.PaperOrientation) async throws -> PDFDocument {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("diagram-\(UUID().uuidString).pdf")
         defer { try? FileManager.default.removeItem(at: file) }
-        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
-        info.topMargin = 36; info.bottomMargin = 36; info.leftMargin = 36; info.rightMargin = 36
+        let operation = page.operation(), info = operation.printInfo
         info.paperSize = paper; info.orientation = side
         info.jobDisposition = .save; info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = file
-        let operation = page.web.printOperation(with: info)
+        operation.printInfo = info
         operation.showsPrintPanel = false; operation.showsProgressPanel = false
         operation.view?.frame = NSRect(origin: .zero, size: info.imageablePageBounds.size)
         operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)

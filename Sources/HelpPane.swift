@@ -523,8 +523,7 @@ final class HelpPane: NSObject, WKNavigationDelegate, WKUIDelegate, NSSplitViewD
     @objc func back() { cancelHelpCommands(); web.goBack() }
     @objc func forward() { cancelHelpCommands(); web.goForward() }
     @objc func printHelp() {
-        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
-        web.printOperation(with:info).runModal(for:floatingWindow?.isVisible == true ? floatingWindow! : owner!,delegate:nil,didRun:nil,contextInfo:nil)
+        web.pagePrintOperation(title:web.title ?? "Help").runModal(for:floatingWindow?.isVisible == true ? floatingWindow! : owner!,delegate:nil,didRun:nil,contextInfo:nil)
     }
     @objc func toggleMode() {
         guard !hasModal, !moving else { return }

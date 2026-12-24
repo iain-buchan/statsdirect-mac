@@ -124,7 +124,8 @@
   }
   document.addEventListener('selectionchange',()=>remember(window.getSelection()?.anchorNode));
   root.addEventListener('pointerdown',event=>remember(event.target));
-  root.addEventListener('keydown',event=>{if(event.key==='F1'){event.preventDefault();invoke('methodHelp');}});
+  // F1 never reaches this page: the app takes the key, and asks here for the result that the toolbar's Method Help would explain.
+  window.StatsDirectMacReport={currentResult:()=>current()?.dataset.resultId ?? null};
   // An empty report still accepts typing and paste. The native model records
   // this draft only upon an actual edit, preserving clean state and undo.
   function ensureDraft() {

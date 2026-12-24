@@ -678,10 +678,19 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     @objc func currentMethodHelp() {
         if calculatorPane.isFocused { calculatorHelp(); return }
         if let guide = activePropensity { guide.showHelp(); return }
+        if let doc = active, doc.kind == "report" { showReportHelp(doc); return }
+        if let doc = active, doc.kind == "r" { showScriptHelp(doc); return }
         if let doc = active, let path = methodHelpPath(doc) {
             openHelp(root.appendingPathComponent(path), title: doc.title)
         } else if active?.kind == "analysis" { chiSquareHelp() }
         else { helpLibrary() }
+    }
+    /// Help and F1 in a script window, as Windows's frmScript.HelpTopic: the topic of the result whose script it holds; the
+    /// R script window's own topic when the window is empty or its script belongs to no result.
+    func showScriptHelp(_ doc: Document) {
+        let script = doc.rConsolePane?.sourceText ?? doc.rPane?.editor.string ?? ""
+        if !script.isEmpty, let path = methodHelpPath(doc) { openHelp(root.appendingPathComponent(path), title: doc.title) }
+        else { helpPane.showTopic("1401") }
     }
     @objc func showAbout() {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0"
@@ -752,11 +761,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
                 }
             }
         }
-        pane.showHelp = { [weak self, weak doc] in
-            guard let self, let doc else { return }
-            if let path = self.methodHelpPath(doc) { self.openHelp(self.root.appendingPathComponent(path), title: doc.title) }
-            else { self.helpLibrary() }
-        }
+        pane.showHelp = { [weak self, weak doc] in if let self, let doc { self.showScriptHelp(doc) } }
         pane.languageChanged = { [weak self, weak doc] language in
             guard let self, let doc else { return }
             let label = language == "CSharp" ? "C#" : language

@@ -24,6 +24,14 @@ extension RConsoleIntegrationTests {
         let initial = try await snapshot(doc)
         try check(initial["mode"] as? String == "script" && (initial["history"] as? [String] ?? []).isEmpty && pane.sourceText.isEmpty,
                   "File New Script opens Script view without executing source or adding history")
+        // The page's own Help button, in the window as it opens: empty, so Help is for the window itself.
+        let help = viewer.helpPane
+        _ = try await evaluate(doc, "document.getElementById('help').click(); true")
+        try await wait("the R script window topic") {
+            (try? await help.web.evaluateJavaScript("document.readyState === 'complete' ? location.pathname : ''")) as? String == "/basics/r_script_window.htm"
+        }
+        try check(help.visible && viewer.active === doc, "Help in an empty script window opens the R script window topic beside it")
+        help.hide()
         let source = (0..<100).map { "# retained line \($0)" }.joined(separator: "\n")
             + "\nneverExecuted <- stop('DO_NOT_RUN_SOURCE')\n# literal Needle[1] <tag> & value\n# second Needle[1]\n"
         _ = try await doc.web.callAsyncJavaScript("""

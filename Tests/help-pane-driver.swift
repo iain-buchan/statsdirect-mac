@@ -1031,6 +1031,8 @@ import WebKit
         try await checkTopicAliases(h)
         try await checkMissingPageHelp(v)
         try await checkTopicCallers(v)
+        try await checkReportHelp(v)
+        try await checkScriptHelp(v)
 
         let pdf=try await web.pdf(configuration:WKPDFConfiguration())
         try check(pdf.count>1000,"help can be printed to PDF")
@@ -1080,6 +1082,96 @@ import WebKit
             try check(pane.notice.stringValue == topicUnavailable,"\(name), with a help ID the help does not map, shows the help contents and Windows's status line")
         }
         v.calculatorPane.hide()
+    }
+    @MainActor static func pressF1(_ v: Viewer) async throws { try await press(v.window,String(UnicodeScalar(0xF704)!),122) }
+    /// Asks for help in one of the app's ways, with another topic in the pane first, and waits for the page that should answer.
+    @MainActor static func checkHelpPage(_ v: Viewer,_ page: String,_ message: String,_ request: () async throws -> Void) async throws {
+        let web=v.helpPane.web
+        v.helpPane.showTopic("1213")
+        try await until(web,"location.pathname==='/methods/method_selection.htm' && document.readyState==='complete'")
+        try await request()
+        try await until(web,"location.pathname===\(literal(page)) && document.readyState==='complete'")
+        try check(true,message)
+    }
+    static let pairedPage = "/parametric_methods/paired_t.htm", ranksPage = "/nonparametric_methods/mann_whitney.htm"
+    /// F1 in a report is for the result the cursor is in, the one the toolbar's Method Help explains, and not for the report's
+    /// last result. Text belongs to no analysis, so F1 there opens the Report window topic, as on Windows.
+    @MainActor static func checkReportHelp(_ v: Viewer) async throws {
+        guard let worksheet=v.active else { throw NSError(domain:"HelpPaneTests",code:8,userInfo:[NSLocalizedDescriptionKey:"No active document beside the report"]) }
+        let report=v.makeReport(), reportPage="/basics/report_window.htm"
+        defer { v.remove(report); v.tabs.selectTabViewItem(worksheet.item) }
+        let toolbarHelp="document.querySelector('[data-command=methodHelp]')"
+        func add(_ entry: ReportEntry) async throws {
+            v.appendReport(entry,to:report)
+            try await until(report.web,"!!document.querySelector('[data-result-id=\(entry.id)]') && !!\(toolbarHelp)")
+        }
+        /// Puts the cursor in an item of the report and waits until the page's toolbar follows it there.
+        func cursor(_ id: String) async throws {
+            _ = try await js(report.web,"(()=>{getSelection().selectAllChildren(document.querySelector('[data-result-id=\(id)] p'));return true})()")
+            try await until(report.web,"document.querySelector('[data-command=continueInR]').dataset.target===\(literal(id))")
+        }
+        func pressToolbarHelp() async throws { _ = try await js(report.web,"(()=>{\(toolbarHelp).click();return true})()") }
+        try await until(report.web,"!!\(toolbarHelp)")
+        try await checkHelpPage(v,reportPage,"F1 in an empty report opens the Report window topic") { try await pressF1(v) }
+        try await add(ReportEntry(id:"help-paired",title:"Paired",operation:"TPaired",body:"<p>Paired result</p>",record:nil,helpPath:"Help"+pairedPage))
+        try await add(ReportEntry(id:"help-ranks",title:"Ranks",operation:"MannWhitney",body:"<p>Ranks result</p>",record:nil,helpPath:"Help"+ranksPage))
+        try await checkHelpPage(v,ranksPage,"F1 in a report whose cursor is in no result opens the latest result's topic") { try await pressF1(v) }
+        try await cursor("help-paired")
+        try await checkHelpPage(v,pairedPage,"F1 opens the topic of the result the cursor is in, not of the report's last result") { try await pressF1(v) }
+        try await checkHelpPage(v,pairedPage,"the toolbar's Method Help opens the same topic as F1") { try await pressToolbarHelp() }
+        try await cursor("help-ranks")
+        try await checkHelpPage(v,ranksPage,"F1 follows the cursor to another result") { try await pressF1(v) }
+        try await add(ReportEntry(id:"help-note",title:"Text",operation:"",body:"<p>A note</p>",record:nil))
+        try await cursor("help-paired")
+        try await checkHelpPage(v,pairedPage,"F1 opens the topic of the result the cursor is in when the report ends with text") { try await pressF1(v) }
+        try await cursor("help-note")
+        try check((try await js(report.web,"\(toolbarHelp).disabled")) as? Bool == true,"the toolbar's Method Help is dimmed while the cursor is in text")
+        try await checkHelpPage(v,reportPage,"F1 with the cursor in text opens the Report window topic") { try await pressF1(v) }
+        try check(v.active === report,"F1 leaves the report in front")
+    }
+    /// Help in a script window is for the result its script came from. An empty window, and a script of no result, have the
+    /// R script window's own topic (Windows's frmScript.HelpTopic).
+    @MainActor static func checkScriptHelp(_ v: Viewer) async throws {
+        guard let worksheet=v.active else { throw NSError(domain:"HelpPaneTests",code:9,userInfo:[NSLocalizedDescriptionKey:"No active document beside the script"]) }
+        let windowPage="/basics/r_script_window.htm"
+        defer { v.tabs.selectTabViewItem(worksheet.item) }
+        /// The window empty, with a script of the user's own, with a result's script, and with that script cleared.
+        func checkWindow(_ name: String,_ doc: Document,_ write: (String) async throws -> Void,_ pressHelp: () async throws -> Void) async throws {
+            func both(_ page: String,_ what: String) async throws {
+                try await checkHelpPage(v,page,"Help in \(name) \(what)",pressHelp)
+                try await checkHelpPage(v,page,"F1 in \(name) \(what)") { try await pressF1(v) }
+            }
+            try await both(windowPage,"that is empty opens the R script window topic")
+            try await write("x <- 1")
+            try await both(windowPage,"that holds the user's own script opens the R script window topic")
+            doc.operationName="TPaired"
+            try await both(pairedPage,"that holds a result's script opens the result's topic")
+            try await write("")
+            try await both(windowPage,"whose result's script has been cleared opens the R script window topic")
+        }
+        // The console's own page would start R, so a plain page stands in for it and posts what its Help button posts;
+        // Tests/r-console-document-checks.swift presses the button itself.
+        let console=v.newDocument(kind:"r",title:"Console help fixture")
+        defer { v.remove(console) }
+        let pane=RConsolePane(viewer:v,document:console,script:"",saved:true,autoRun:false)
+        console.rConsolePane=pane
+        console.web.loadHTMLString("<!doctype html><title>Console help fixture</title><p>Fixture</p>",baseURL:v.root)
+        try await until(console.web,"!!window.webkit?.messageHandlers?.statsDirectRConsole")
+        func post(_ action: String,_ source: String = "") async throws {
+            let message="{protocolVersion:1,sessionId:\(literal(pane.session.sessionId)),generation:\(pane.session.generation),action:\(literal(action)),source:\(literal(source))}"
+            _ = try await js(console.web,"(()=>{window.webkit.messageHandlers.statsDirectRConsole.postMessage(\(message));return true})()")
+        }
+        try await checkWindow("an R console",console,{ source in
+            try await post("scriptChanged",source)
+            try await nativeUntil { pane.sourceText == source }
+        },{ try await post("help") })
+        let script=v.makeRScript(language:"CSharp")
+        defer { v.remove(script) }
+        guard let editor=script.rPane?.editor, let view=script.rPane?.view else { throw NSError(domain:"HelpPaneTests",code:10,userInfo:[NSLocalizedDescriptionKey:"The script window has no editor"]) }
+        func buttons(_ view: NSView) -> [NSButton] { (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons) }
+        guard let button=buttons(view).first(where: { $0.title == "Method Help" }) else { throw NSError(domain:"HelpPaneTests",code:11,userInfo:[NSLocalizedDescriptionKey:"The script window has no Method Help button"]) }
+        try await checkWindow("a C# script window",script,{ editor.string=$0 },{ button.performClick(nil) })
+        try check(v.active === script,"F1 and Method Help leave the script window in front")
     }
     #endif
 }

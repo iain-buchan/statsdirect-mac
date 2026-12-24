@@ -22,7 +22,7 @@ import { measurementColumns, measurementTransfer, pairedDifferencePlot, selected
 import { decodeSnapshot, encodeSnapshot } from './snapshot.mjs';
 import {analysisMetadata, pickedGroupRanges, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision, requireReadSheet, readRevision} from './analysis-source.mjs';
 import {planWriteBack} from './write-back.mjs';
-import { WorkbookStore, cellKind } from './workbook.mjs';
+import { WorkbookStore, cellKind, showsHiddenRows } from './workbook.mjs';
 import { selectAdjacentCell, cellMovement, makeArrowKeyEditor } from './navigation';
 import { useColumnDragSelection } from './column-selection';
 import { activeAreaAlone, analysisWorksheetSelection, dataSelection, hasMultipleWorksheetAreas, noteSelection, requireOneWorksheetArea, singleWorksheetSelection, worksheetAreas } from './worksheet-selection-policy.mjs';
@@ -770,6 +770,7 @@ function App() {
   <footer><span role="status">{message}</span><span>{store.rows.toLocaleString()} rows × {store.columns.length} columns · {store.count().toLocaleString()} filled cells</span></footer>
   {workbook.formulaCount > 0 && <p className="formula-note">{workbook.formulaCount} formula cells show results from the last Excel save and are read-only. Formulas are retained on export and recalculate in Excel. {workbook.edited ? "After editing, reopen the recalculated file before analysing formula cells." : ""}</p>}
   {workbook.importNotice && <p className="formula-note">{workbook.importNotice}</p>}
+  {showsHiddenRows(workbook.sheets[sheetIndex]) && <p className="formula-note">Rows that are hidden or filtered out in Excel are shown here, and analyses include them. To leave them out, copy the visible rows to a new worksheet in Excel, then open the workbook again.</p>}
 
  </main>;
 }

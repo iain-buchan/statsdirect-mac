@@ -3,7 +3,7 @@
 // A form used to receive every cell of the sheet as JSON. It now receives metadata (column
 // titles, the extent of each column, the selection) and asks for the chosen columns when the
 // user submits a step, so a sheet of Excel's full size costs the form nothing until then.
-import { MAX_COLS, MAX_ROWS } from './store.mjs';
+import { MAX_COLS, MAX_ROWS, columnName } from './store.mjs';
 import { worksheetSelection } from './operation-data.mjs';
 
 // Inline small tables for instant forms. Larger selections are read by the entry form
@@ -27,6 +27,11 @@ export function columnEnd(store, c) {
   return end;
 }
 
+// A column without a title goes by its letter in an analysis and in its report, as on Windows (IGetCells.GetColumnTitle).
+function analysisTitle(store, c) {
+  return store.excelRows && !(store.headerRow && store.get(c, 0)) ? columnName(c) : store.columnTitle(c);
+}
+
 export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker = false) {
   const sheet = workbook.sheets[sheetIndex], store = sheet.store;
   const firstRow = store.headerRow ? 2 : 1;
@@ -45,7 +50,7 @@ export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker
     sheet: sheetIndex,
     sheetName: sheet.name,
     hasTitle: !!store.headerRow,
-    columns: store.columns.map((_, c) => store.columnTitle(c)),
+    columns: store.columns.map((_, c) => analysisTitle(store, c)),
     firstRow,
     // A whole column may end with a formula cell that holds no value, which the analysis then refuses by name.
     rows: Math.max(firstRow, store.usedRows(), columnEnds.reduce((a, b) => Math.max(a, b), 0), chosen.range?.last ?? 0),
@@ -189,7 +194,7 @@ function readSlices(workbook, sheetIndex, request) {
     const data = columnValues(workbook, sheetIndex, {...request, slices: undefined, columns: [column], first: firstRow + (hasTitle ? 1 : 0), last: lastRow});
     errors += data.errors;
     uncached += data.uncached;
-    const title = heading === 'first' ? choices.first : heading === 'nearby' ? choices.nearby.label : store.columnTitle(column);
+    const title = heading === 'first' ? choices.first : heading === 'nearby' ? choices.nearby.label : analysisTitle(store, column);
     return {title, values: data.columns[0].values, origin: {column, firstRow, lastRow, hasTitle}};
   });
   if (request.alignPeerTitles && !request.headingsOnly) {
@@ -242,7 +247,7 @@ export function columnValues(workbook, sheetIndex, request) {
       if (kind === 'error') errors++;
       if (store.formulaUnavailable(c, r)) uncached++;
     }
-    return {title: store.columnTitle(c), values, kinds};
+    return {title: analysisTitle(store, c), values, kinds};
   });
   // The revision and sheet the cells were read at go with them: write-back and the copy of the original columns check them,
   // so an edit made while the form was open is neither overwritten nor paired with results computed from the old value.

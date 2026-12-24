@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { WorkbookStore } from './workbook.mjs';
+import { WorkbookStore, showsHiddenRows } from './workbook.mjs';
 const fixture = () => ({
   id: 'workbook-fixture',
   name: 'sample.xlsx',
@@ -182,4 +182,14 @@ test('insertions export only new/edited values at their final coordinates, inclu
   assert.deepEqual(w.exportColumns().sheets[0].inserts,[{col:1,count:1}]);
   s.undo(); assert.deepEqual(w.export().sheets[0].cells,[{col:1,row:1,text:'12',kind:'text'}]);
   s.undo(); assert.deepEqual(w.export().sheets[0].cells,[]);
+});
+
+test('Rows hidden or filtered out in Excel are announced when they hold data', () => {
+  const load = hiddenSpans => { const w = new WorkbookStore(); w.load({name: 'filtered.xlsx', sheets: [{name: 'Data', rows: 9, columns: 2, headerRow: true, hiddenSpans,
+    cells: [{col: 0, row: 0, text: 'Weight', kind: 'text'}, {col: 0, row: 1, text: '61', kind: 'number'}, {col: 0, row: 4, text: '70', kind: 'number'}]}]}); return showsHiddenRows(w.sheets[0]); };
+  assert.equal(load(undefined), false);
+  assert.equal(load([{columns: true, first: 0, last: 0}]), false);   // a hidden column
+  assert.equal(load([{columns: false, first: 5, last: 8}]), false);  // rows below the data
+  assert.equal(load([{columns: false, first: 2, last: 3}]), true);   // an analysis of the column reads these
+  assert.equal(load([{columns: true, first: 1, last: 1}, {columns: false, first: 4, last: 8}]), true);
 });

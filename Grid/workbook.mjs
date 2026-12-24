@@ -23,6 +23,9 @@ function dateAboveAnother(store, c) {
     if (store.kind(c, r) === 'text' && isDateText(store.get(c, r))) return true;
   return false;
 }
+// Whether rows that Excel hides, or filters out, hold anything. This worksheet shows them, and analyses read them.
+export const showsHiddenRows = sheet => (sheet.hiddenSpans ?? []).some(span => !span.columns && span.first < sheet.store.usedRows());
+
 export class WorkbookStore {
   constructor(example) {
     this.revision = 0;

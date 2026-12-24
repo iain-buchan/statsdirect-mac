@@ -89,7 +89,7 @@ namespace StatsDirect.UI
         object IUserInterface.OutputReport(IRenderable renderable, Operation operation, object preferredOutputLocation, object run)
         {
             CheckCancellation();
-            Html.Append(new HtmlRenderer(this).Render(renderable));
+            Html.Append(HostParameters.Report(renderable, this));
             if (run is OperationRun operationRun && !string.IsNullOrEmpty(operationRun.Record)) Record = operationRun.Record;
             return null;
         }

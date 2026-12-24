@@ -137,10 +137,26 @@ void CheckSelectionPastData(string id, FrameParameter frame, ParameterBag contex
     var mode = frame.SelectionMode;
     int rows = columns[0].Values.Length;
     var answer = RectangleAnswer(RunPastData(columns, beyond));
-    if (KeepsRows(mode) && resolvedRows is int required) {
-        Refuses(frame, answer, context, mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows
-            ? Formatting.PredictorRowCountMessage(columns[0].Column, rows + beyond, required) : RowCounts(required, rows + beyond));
+    // Windows GridSelectionProcessor.EndAfter: where the rows are fixed, by an earlier selection or by the last value of an input that
+    // takes no missing one, empty cells below them are left out. A typed * or a value below them is not: the selection is refused.
+    bool noMissing = frame.PreserveRowAlignment && frame.Validators?.Any(validator => validator.ValidatorName == "NoMissingData") == true;
+    if (mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows && resolvedRows is int predictorRows) {
+        Refuses(frame, answer, context, Formatting.PredictorRowCountMessage(columns[0].Column, rows + beyond, predictorRows));
         pastDataCases.Add((id, mode, "refused: every selected row is kept, and an earlier selection fixes their number"));
+    } else if (KeepsRows(mode) && (resolvedRows != null || noMissing)) {
+        var acquired = Parse(frame, answer, context)[frame.Name].AsDataFrame;
+        Equal(new[] { acquired.MinRows, acquired.MaxRows }, new[] { rows, rows }, "rows of a selection whose cells below the data are empty");
+        for (int i = 0; i < acquired.VariableCount; i++)
+            if (acquired.Variables[i].Origin is WorksheetOrigin origin)
+                Equal(new { origin.Column, origin.TopRow, origin.Rows }, new { columns[i].Column, TopRow = columns[i].FirstRow - 1, Rows = rows + (columns[i].HasTitle ? 1 : 0) }, "worksheet rows that are left");
+        if (SupportsSliceMode(mode, embedded: false)) CheckAcquiredFrame(frame, context, columns, answer);
+        foreach (string below in new[] { "*", "7" }) {
+            var filled = RunPastData(columns, beyond);
+            filled[^1] = filled[^1] with { Values = filled[^1].Values[..^1].Append(below).ToArray() };
+            if (resolvedRows is int required) Refuses(frame, RectangleAnswer(filled), context, RowCounts(required, rows + beyond));
+            else Equal(Parse(frame, RectangleAnswer(filled), context)[frame.Name].AsDataFrame.MaxRows, rows + beyond, "rows of a selection with " + below + " below the data");
+        }
+        pastDataCases.Add((id, mode, resolvedRows != null ? "ends where an earlier selection fixes the rows, unless something stands below them" : "ends at the data, unless something stands below them"));
     } else if (SupportsSliceMode(mode, embedded: false)) {
         CheckAcquiredFrame(frame, context, columns, answer, beyond);
         pastDataCases.Add((id, mode, KeepsRows(mode) ? "every selected row kept" : "ends at the data"));

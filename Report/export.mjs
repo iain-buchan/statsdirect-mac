@@ -40,7 +40,7 @@ function clean(root, helpRoot, includeMethodLinks = true) {
     el.classList.remove('report-editing');
     if(el.getAttribute('role')==='textbox')el.removeAttribute('role');
     for(const name of ['data-report-chart-index','data-result-id','data-hidden-charts','data-help','data-r'])el.removeAttribute(name);
-    for(const attr of [...el.attributes]) if(/^on/i.test(attr.name)||['srcdoc','action','formaction','contenteditable','nonce','integrity'].includes(attr.name.toLowerCase())) el.removeAttribute(attr.name);
+    for(const attr of [...el.attributes]) if(/^on/i.test(attr.name)||['srcdoc','action','formaction','contenteditable','autocorrect','nonce','integrity'].includes(attr.name.toLowerCase())) el.removeAttribute(attr.name);
     if(el.localName==='a') {
       const original=el.getAttribute('href')??'';
       let href; try { href=new URL(original,document.baseURI).href; } catch { href=''; }

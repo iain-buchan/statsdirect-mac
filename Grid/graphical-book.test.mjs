@@ -105,13 +105,28 @@ test('missing, broken and ambiguous references remain unresolved, external links
   save(w,{id:entry.id,diagram:current(w).diagram,confirmed:[],retain:ids.slice(0,4)});
   assert.deepEqual(graphicalSnapshot(w),{graphicalModels:snap.graphicalModels,graphicalAnchors:{}});
   assert.equal(node(w,4).link.workbook,'External.xlsx');
-  const updated = save(w,{id:entry.id,diagram:current(w).diagram,confirmed:['prior'],retain:ids.slice(1,4)});
+  assert.deepEqual(current(w).diagram.nodes.map(n => n.link.workbook.startsWith('Missing column · ')),[true,true,true,true,false]);
+  const again = current(w).diagram;
+  again.nodes[0].link.workbook = w.name;   // the user links this variable again
+  const updated = save(w,{id:entry.id,diagram:again,confirmed:['prior'],retain:ids.slice(1,4)});
   assert.deepEqual(updated.models[0].confirmed,['prior']);
   assert.equal(updated.models[0].anchors.prior,entry.anchors.prior);
   const ambiguous = new WorkbookStore(), source = raw(fixture());
   source.sheets.push({...source.sheets[0]});
   ambiguous.load(source);
   assert.deepEqual(current(ambiguous).confirmed,[]);
+});
+
+test('the link of a deleted column does not keep the place that the next column has now', () => {
+  const snap = fixture(), [entry] = snap.graphicalModels.models, a = snap.graphicalAnchors;
+  delete a[entry.anchors.practice];
+  a[entry.anchors.exam].column = 'C'; a[entry.anchors.survey].column = 'D';
+  const w = open({...snap, name:'Renamed.xlsx'}), before = graphicalSnapshot(w);
+  assert.deepEqual(current(w).diagram.nodes.map(n => [n.link.workbook, n.link.column, n.link.heading]), [
+    ['Renamed.xlsx','A','Prior score'], ['Renamed.xlsx','B','Coaching'], ['Missing column · Renamed.xlsx','C','Practice'],
+    ['Renamed.xlsx','C','Exam score'], ['Renamed.xlsx','D','Survey reply']]);
+  assert.deepEqual(graphicalSnapshot(w), before);
+  assert.doesNotMatch(JSON.stringify(before), /Missing column/, 'the workbook keeps the diagram as it was saved');
 });
 
 test('unsafe addresses stay unconfirmed and cannot be explicitly accepted, even when text matches', () => {

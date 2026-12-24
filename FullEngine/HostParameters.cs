@@ -10,6 +10,14 @@ using StatsDirect.Utilities;
 
 internal static class HostParameters {
     static object Choice(string value, string label, bool selected = false) => new { value, label, selected };
+    // A report as the shared renderer writes it. Two templates give some of their figures no format (the fits of single records after logistic
+    // regression, the standardised Pearson residual after Poisson regression), and one that is missing came out as the number that stands for
+    // it, -1.7976931348623157E+308. It is * here, as in every other table.
+    internal static string Report(IRenderable renderable, ITemplateHost host) =>
+        new StatsDirect.TemplateProcessing.HtmlRenderer(host).Render(renderable).Replace(">" + Constant.MISSING + "<", ">" + Formatting.ASTERISK + "<");
+    // What a number may be. A limit that the operation does not set is not a figure to show.
+    static string Limits(string number, double least, double most, bool atLeast, bool atMost) =>
+        atLeast && atMost ? $"Enter {number} from {least} to {most}." : atLeast ? $"Enter {number} of {least} or more." : atMost ? $"Enter {number} of {most} or less." : $"Enter {number}.";
     static FilledParameter Previous(string name, ParameterBag context) => name != null && context.TryGetValue(name, out var value) && value?.IsInputParameter == true ? value : null;
     internal static Dictionary<string, object> Describe(Parameter p, ITemplateProcessor processor, ParameterBag context, SDPreferences preferences, bool? groupsByIdentifier = null) {
         // Windows reopens follow-on controls with their existing inputs. Generated
@@ -130,8 +138,8 @@ internal static class HostParameters {
         switch (p) {
             case BooleanParameter: if (input.ValueKind != JsonValueKind.True && input.ValueKind != JsonValueKind.False) throw new ArgumentException("Select yes or no."); value = input.GetBoolean(); break;
             case ConfidenceIntervalParameter: var confidence = Number(input) / 100; if (confidence <= 0 || confidence >= 1) throw new ArgumentException("Confidence must be greater than 0 and less than 100 percent."); value = confidence; break;
-            case DoubleParameter n: var x = Number(input); if (x < n.MinimumValue(processor, context) || x > n.MaximumValue(processor, context)) throw new ArgumentException($"Enter a value from {n.MinimumValue(processor, context)} to {n.MaximumValue(processor, context)}."); value = x; break;
-            case IntegerParameter n: x = Number(input); if (x != Math.Truncate(x) || x < n.MinimumValue || x > n.MaximumValue) throw new ArgumentException($"Enter a whole number from {n.MinimumValue} to {n.MaximumValue}."); value = (int)x; break;
+            case DoubleParameter n: var x = Number(input); double least = n.MinimumValue(processor, context), most = n.MaximumValue(processor, context); if (x < least || x > most) throw new ArgumentException(Limits("a value", least, most, least > double.MinValue, most < double.MaxValue)); value = x; break;
+            case IntegerParameter n: x = Number(input); if (x != Math.Truncate(x) || x < n.MinimumValue || x > n.MaximumValue) throw new ArgumentException(Limits("a whole number", n.MinimumValue, n.MaximumValue, n.MinimumValue > int.MinValue, n.MaximumValue < int.MaxValue)); value = (int)x; break;
             case StringParameter s: var text = input.GetString() ?? ""; if (s.MaxLength > 0 && text.Length > s.MaxLength) throw new ArgumentException("The text is too long."); value = text; break;
             case DateParameter: value=ParseDate(input.GetString());break;
             case OptionParameter o: text = input.GetString(); if (!o.Options.Any(x => x.Value == text && x.AvailableIf(processor, context))) throw new ArgumentException("Choose one of the available options."); value = text; break;
@@ -163,7 +171,11 @@ internal static class HostParameters {
                 // when nothing does, columns that must be equally long and are not can be padded with missing data, if the user agrees.
                 var reference = f.HasLength ? null : MatchedFrame(f, context);
                 int? requiredRows = f.HasLength ? f.Length(processor, context) : reference?.MaxRows;
+                // Where a blank cell is refused, the empty cells below the last value are not part of the data.
+                if (fromWorksheet && requiredRows == null && f.PreserveRowAlignment && f.Validators?.Any(v => v.ValidatorName == "NoMissingData") == true)
+                    EndAfter(frame, ParameterBag.RowsWithData(frame.Variables.ToArray()), input);
                 if (requiredRows is int needed) {
+                    if (fromWorksheet && frame.MinRows > needed) EndAfter(frame, needed, input);
                     if (f.SelectionMode == DataAcquisitionMode.Text && reference != null && LabelsEveryNumber(frame, needed, reference)) PadLabels(frame, needed);
                     if (frame.MinRows != needed || frame.MaxRows != needed) throw new ArgumentException(RowCountMessage(needed, frame.MinRows, frame.MaxRows));
                     if (reference != null) CheckSelectedRows(f, frame, reference);
@@ -334,13 +346,32 @@ internal static class HostParameters {
     // - dates: the same, but a cell marked * holds no date and does not keep its row;
     // - text with its formulas or without titles: every column at the last entry of the longest;
     // - categories: every column at the last category in any of them, or at its own last row where that comes first.
-    // The other modes are not cut. NumericPreserveRows, NumericCodingTextToDummiesPreserveRows and CategoryCombineAllColumns keep every
+    // The other modes are not cut here (see EndAfter). NumericPreserveRows, NumericCodingTextToDummiesPreserveRows and CategoryCombineAllColumns keep every
     // selected row, since other selections are placed beside them row by row; NumericSkipMissing and GroupIdentifiers leave out every
     // missing value, wherever it is.
     internal static bool EndsAtData(DataAcquisitionMode mode) => mode is DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.Text
         or DataAcquisitionMode.CategoryReplaceMissing or DataAcquisitionMode.DateReplaceMissing or DataAcquisitionMode.TextWithFormulae
         or DataAcquisitionMode.TextNoTitles or DataAcquisitionMode.Variant or DataAcquisitionMode.NumericCodingTextToCategories
         or DataAcquisitionMode.NumericCodingTextToDummies;
+    // Windows GridSelectionProcessor.EndAfter (5.4.19, not compiled here), for the modes that keep every selected row: the frame ends after
+    // `rows` when the worksheet cells below them are empty. With a value or a typed * below, it stays as it is, and is refused as before.
+    static void EndAfter(DataFrame frame, int rows, JsonElement input) {
+        var cells = input.GetProperty("columns").EnumerateArray().Select(c => c.GetProperty("values")).ToArray();
+        if (rows < 1 || cells.Length != frame.VariableCount) return;
+        var longer = new List<(IVariable variable, WorksheetOrigin origin, int[] places)>();
+        for (int i = 0; i < cells.Length; i++) {
+            var variable = frame.Variables[i];
+            if (variable.Length <= rows) continue;
+            if (variable.Origin is not WorksheetOrigin origin || WorksheetDataRows(origin, variable.Length) is not int[] places
+                || cells[i].EnumerateArray().Skip(rows).Any(v => v.ValueKind != JsonValueKind.Null && v.ToString() != "")) return;
+            longer.Add((variable, origin, places));
+        }
+        foreach (var (variable, origin, places) in longer) {
+            variable.TruncateDataToLength(rows);
+            origin.Rows = places[rows - 1] - origin.TopRow + 1;
+            if (origin.DataRowIndices != null) origin.DataRowIndices = places[..rows];
+        }
+    }
     // An answer read from the worksheet says which rows it came from: one range for every column, or a slice for each of them.
     internal static bool IsWorksheetSelection(JsonElement input) => input.ValueKind == JsonValueKind.Object
         && (input.TryGetProperty("slices", out _) || input.TryGetProperty("range", out var range) && range.ValueKind == JsonValueKind.Object);

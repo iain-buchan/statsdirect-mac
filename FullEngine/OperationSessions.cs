@@ -397,7 +397,7 @@ internal sealed partial class OperationHost : ITemplateHost {
     public void Error(string message, string caption) { job.Check(); throw new InvalidOperationException(caption + ": " + message); }
     public void Warning(string message, string caption) { Html.Append("<p class='note'>").Append(System.Net.WebUtility.HtmlEncode(caption + ": " + message)).Append("</p>"); }
     public object OutputReport(IRenderable renderable, Operation operation, object preferredOutputLocation, object run) {
-        job.Check(); Html.Append(new HtmlRenderer(this).Render(renderable));
+        job.Check(); Html.Append(HostParameters.Report(renderable, this));
         if (run is OperationRun operationRun && !string.IsNullOrEmpty(operationRun.Record)) job.SetRecord(operationRun.Record);
         return null;
     }

@@ -2,7 +2,8 @@
 
 The time series summary and contraction of frequencies refuse interior and final missing identifiers,
 groups and categories at the picker. The checks answer with the worksheet selection the Mac form
-sends and compare the exact validation message, as Windows's ValidationPolicyChecks does.
+sends and compare the exact validation message, as Windows's ValidationPolicyChecks does. Whole columns end with the data when
+the cells below them are empty (Windows 5.4.19, GridSelectionProcessor.EndAfter; HostParameters.EndAfter here).
 The complete analyses check grouped and ungrouped report means and the contracted worksheet counts.
 """
 import os
@@ -27,6 +28,12 @@ SELECTIONS = [('a blank cell', ['p1', 'p2', None, 'p4', 'p2']),
               ('a final blank cell', ['p1', 'p2', 'p3', 'p4', None]),
               ('a final typed * marker', ['p1', 'p2', 'p3', 'p4', '*']),
               ('every value present', ['p1', 'p2', 'p3', 'p4', 'p2'])]
+
+# Whole columns on a sheet where another column is longer (SequentialSelectionChecks.WholeColumns): five identifiers and more cells below.
+BELOW = [('empty cells below', [None] * 4), ('a value below the empty cells', [None] * 4 + ['p3']), ('a typed * below', ['*'] + [None] * 4),
+         ('a blank last identifier and empty cells below', [None] * 4)]
+ROWS = ('Error: each selected column must provide 5 data rows. This selection provides %d rows.\r\n\r\nSelect matching row ranges, checking '
+        'their first and last rows and any blank or hidden rows.')
 
 checks = 0
 failures = []
@@ -155,7 +162,11 @@ def selected(session, operation, frame, label, values):
     column = {'subjectIds': 2, 'groups': 3, 'categories': 0}[frame]
     answers = dict(before(operation, frame), **{frame: cells('Subject', values, column)})
     _, state = walk(session, operation, answers, until=frame)
-    if label != 'every value present':
+    if operation == 'ContractFrequencies' and label == 'a final blank cell':
+        # nothing says that the last row holds an observation: the data end above it
+        check(state.get('state') == 'complete' and output_columns(state) == [['p1', 'p2', 'p3', 'p4'], ['1', '1', '1', '1']],
+              f'{operation} {frame} ends above {label}', outcome(state) if state.get('state') != 'complete' else output_columns(state))
+    elif label != 'every value present':
         check(refusal(state) == (frame, NO_MISSING), f'{operation} {frame} with {label} is refused by NoMissingData', outcome(state))
     elif operation == 'TimeSeriesSummary':
         next_prompt = 'groups' if frame == 'subjectIds' else 'ci'
@@ -166,6 +177,25 @@ def selected(session, operation, frame, label, values):
         check(state.get('state') == 'complete' and output_columns(state) == [['p1', 'p2', 'p3', 'p4'], ['1', '2', '1', '1']],
               f'{operation} {frame} with {label} is accepted',
               outcome(state) if state.get('state') != 'complete' else output_columns(state))
+
+
+def whole_column(session, operation, frame, label, below):
+    ids = SELECTIONS[-1][1][:-1] + [None] if label.startswith('a blank') else SELECTIONS[-1][1]
+    column = {'subjectIds': 2, 'groups': 3, 'categories': 0}[frame]
+    answers = dict(before(operation, frame), **{frame: cells('Subject', ids + below, column)})
+    _, state = walk(session, operation, answers, until=frame)
+    if operation == 'ContractFrequencies':
+        if label in ('empty cells below', 'a blank last identifier and empty cells below'):
+            counts = [['p1', 'p2', 'p3', 'p4'], ['1', '1' if ids[-1] is None else '2', '1', '1']]
+            check(state.get('state') == 'complete' and output_columns(state) == counts, f'{operation} {frame} with {label} counts the data alone',
+                  outcome(state) if state.get('state') != 'complete' else output_columns(state))
+        else: check(refusal(state) == (frame, NO_MISSING), f'{operation} {frame} with {label} is refused as before', outcome(state))
+    elif label == 'empty cells below':
+        check(state.get('state') == 'input' and not state['prompt'].get('error') and state['prompt'].get('name') == ('groups' if frame == 'subjectIds' else 'ci'),
+              f'{operation} {frame} with {label} is accepted', outcome(state))
+    else:
+        message = NO_MISSING if ids[-1] is None else ROWS % (5 + len(below))
+        check(refusal(state) == (frame, message), f'{operation} {frame} with {label} is refused as before', outcome(state))
 
 
 def summarised(session, blank):
@@ -212,6 +242,8 @@ if __name__ == '__main__':
             attempt(f'{operation} {frame} definition', lambda: defined(session, operation, frame))
             for label, values in SELECTIONS:
                 attempt(f'{operation} {frame} with {label}', lambda: selected(session, operation, frame, label, values))
+            for label, below in BELOW:
+                attempt(f'{operation} {frame} with {label}', lambda: whole_column(session, operation, frame, label, below))
         for blank in (True, False):
             attempt('time series summary, ' + ('blank' if blank else 'complete'), lambda: summarised(session, blank))
             attempt('contraction of frequencies, ' + ('blank' if blank else 'complete'), lambda: contracted(session, blank))

@@ -304,6 +304,7 @@ extension GraphicalChecks {
         _ = try await web.callAsyncJavaScript("statsDirectDAG.openText(text);return true", arguments: ["text": text], in: nil, contentWorld: .page)
         let before = try await js(web, "return statsDirectDAG.encode()") as? String
         try check(v.documents.count == 1 && v.active === editor.document, "No report is open before the diagram is added")
+        try await wait("the answer about its workbook") { try await js(web, "return statsDirectDAG.place('prior')") as? String == "closed" }
         _ = try await js(web, "document.getElementById('report').click();return true")
         try await wait("report item") { v.documents.contains { $0.reportEntries?.isEmpty == false } }
         guard let report = v.documents.first(where: { $0.reportEntries != nil }), let entry = report.reportEntries?.last else {
@@ -327,7 +328,8 @@ extension GraphicalChecks {
         let heads = has("Variable\n") && has("Role\n") && has("Worksheet column\n") && has("Column heading\n")
         let rows = body.contains("<table") && has("Study!A1\n") && has("Prior score\n")
         let source = has("The worksheet columns are in Coaching study.xlsx.") && !words.contains("not found")
-        try check(heads && rows && source, "The variables are listed with role, worksheet column and heading, the workbook is named, and nothing is said about columns whose workbook is not open")
+            && has("The linked columns were not compared with Coaching study.xlsx, which was not open.")
+        try check(heads && rows && source, "The variables are listed with role, worksheet column and heading, the workbook is named, and the item says that it was not open and none of its columns is marked")
         let behind = editor.visible && !editor.inFront && menuTitle(v, #selector(Viewer.saveDocument)) != "Save Diagram…"
         let front = v.active === report && behind && strip(v) == [GraphicalModelsEditor.caption, report.title]
         let after = try await js(web, "return statsDirectDAG.encode()") as? String

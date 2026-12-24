@@ -38,9 +38,8 @@ if(route==='keep-unsaved'||route==='after-other-save'){
  const d=data(),links=d.nodes.filter(n=>n.link);
  await until(settledLinks,'where the columns are');
  const ok=links.filter(n=>found(n.id));
- // By the headings in the workbook, whatever its hidden names say. A link whose name is gone still says another file name.
- const expected=({'saved-repair':3,broken:3,'saved-broken':3,unsafe:0,external:2,renamed:4,'saved-renamed':4,
-   'excel-deleted':4,'saved-excel-deleted':4,'excel-heading':4,'saved-excel-heading':4})[route]??5;
+ // By the hidden names in the workbook, which follow a column through a new heading.
+ const expected=({repair:3,broken:3,unsafe:0,external:2,'excel-deleted':4})[name]??5;
  check(links.length===5&&ok.length===expected,'automatically finds '+expected+' of the five columns');
  check(ok.every(n=>n.link.workbook===(route==='repair'?'Coaching study.xlsx':route+'.xlsx')),'the columns are found in the newly opened workbook');
  check(by('diagrams').value.length===32&&dag.stored(),'editor is bound to the saved model');
@@ -81,7 +80,7 @@ if(route==='keep-unsaved'||route==='after-other-save'){
    const letters=name==='excel-cell'?'ABCDE':'ABDEF';
    const headings=['Prior score','Coaching','Practice','Exam score','Survey reply'];
    const selector=by('diagrams'),saved=route.startsWith('saved-');
-   const deleted=name==='excel-deleted', renamed=name==='excel-heading';
+   const deleted=name==='excel-deleted';
    const originalLabel=name==='excel-heading'?'Practice after Excel':'Practice – Mac workbook';
    const editedLabel=name==='excel-heading'?'Practice refined':'Practice after Excel';
    const verify=(index,edited)=>{
@@ -99,11 +98,12 @@ if(route==='keep-unsaved'||route==='after-other-save'){
      for(const [i,heading] of headings.entries()){
        const n=model.nodes[i],link=n.link;
        if(deleted&&i===2){
-         check(!n.hidden&&link?.heading==='Practice'&&link.column==='C'&&dag.place(n.id)==='here'&&by('relink').textContent==='Link to '+route+'.xlsx',
-           title+' does not take the replacement D1 for the deleted Practice column by itself: one button offers it');
+         check(!n.hidden&&link?.heading==='Practice'&&link.column==='C'&&link.workbook==='Missing column · '+route+'.xlsx'&&dag.place(n.id)==='changed'&&
+           by('relink').hidden&&assertText('review','The linked column of '+labels[i]+' (')&&!assertText('review','Missing column'),
+           title+' does not take the replacement D1 for the deleted Practice column by itself: its variable is named as not found');
          continue;
        }
-       check(!n.hidden&&dag.place(n.id)===(renamed&&i===2?'changed':'same')&&link?.workbook===route+'.xlsx'&&link.sheet===sheet&&
+       check(!n.hidden&&found(n.id)&&link?.workbook===route+'.xlsx'&&link.sheet===sheet&&
          link.column===letters[i]&&link.row===1&&link.heading===heading,title+' attaches '+n.id+' to '+sheet+'!'+letters[i]+'1 ('+heading+')');
      }
      check(model.exposure===keys[1]&&model.outcome===keys[3]&&model.adjust.length===1&&model.adjust[0]===keys[0]&&
@@ -119,30 +119,43 @@ if(route==='keep-unsaved'||route==='after-other-save'){
    verify(0,false);
    if(deleted){
      await read('F');
-     check(by('headings').querySelector('[data-column="D"] span')?.textContent==='Practice'&&dag.place('C')==='here',
+     check(by('headings').querySelector('[data-column="D"] span')?.textContent==='Practice'&&dag.place('C')==='changed',
        'reading the headings links nothing by itself');
+     const before=dag.encode();
+     focus('C');change('column','D');click('link');await confirm('yes');
+     await until(()=>allFound()&&by('bookLinks').hidden,'the explicit repair of the deleted column');
+     check(data().nodes.find(n=>n.id==='C').link.column==='D','the user links the variable to the replacement column');
+     click('undo');
+     await until(()=>dag.place('C')==='changed','Undo of the repair');
+     check(dag.encode()===before,'Undo takes the repair back');
    }
    if(!saved){
      focus('C');change('label',editedLabel);click('total');
      practice.label=editedLabel;
-     check(JSON.stringify(data())===JSON.stringify(d)&&d.nodes.every(n=>found(n.id)===!((deleted||renamed)&&n.id==='C')),
+     check(JSON.stringify(data())===JSON.stringify(d)&&d.nodes.every(n=>found(n.id)===!(deleted&&n.id==='C')),
        'editing C changes only its display label, in the editor: the workbook keeps the stored diagram');
    }
  }
  if(name==='moved')check(d.nodes.slice(0,5).every((n,i)=>n.link.sheet==="Study's follow-up"&&n.link.column==='BCDEF'[i]&&n.link.row===4),'name targets override stale positions after moving the range and renaming the sheet');
  if(name==='letters')check(practice.link.row===0&&practice.link.column==='C'&&practice.link.heading==='','row zero stays letters only');
- if(name==='renamed')check(practice.label==='Practice'&&practice.link.heading==='Practice'&&dag.place('practice')==='changed'&&assertText('notice','Not found in the workbook: C · Practice.'),
-   'a changed cell never replaces the label or the heading snapshot, and its column is marked as not found');
+ if(name==='renamed')check(practice.label==='Practice'&&practice.link.heading==='Practice'&&found('practice')&&by('bookLinks').hidden,
+   'a changed cell never replaces the label or the heading snapshot, and the link stays with its column');
  if(['broken','external','unsafe'].includes(name)){
-   const offered=()=>dag.place('practice')==='here'&&!by('relink').hidden&&by('relink').textContent==='Link to '+route+'.xlsx';
-   check(offered()&&practice.link.workbook!==route+'.xlsx','a link whose name in the workbook is missing or unsafe is not moved by itself: one button offers this workbook');
+   const gone=links.filter(n=>!found(n.id));
+   const unfound=()=>gone.every(n=>dag.place(n.id)==='changed')&&by('relink').hidden&&!by('bookLinks').hidden&&
+     assertText('review',gone.length===1?'The linked column of ':'These linked columns were not found: ');
+   check(unfound()&&practice.link.workbook==='Missing column · '+route+'.xlsx','a link whose name in the workbook is missing or unsafe is not made again by itself: its variable is named as not found');
    await read();
-   check(offered(),'reading the headings links nothing by itself');
+   check(unfound(),'reading the headings links nothing by itself');
    const before=dag.encode();
-   click('relink');
-   await until(()=>allFound()&&by('relink').hidden,'the links to this workbook');
-   check(linked().every((n,i)=>n.link.workbook===route+'.xlsx'&&n.link.column==='ABCDE'[i])&&data().adjust[0]===d.adjust[0],'the button links every variable to its column in this workbook');
-   click('undo');
+   for(const n of gone){
+     focus(n.id);change('column','ABCDE'[links.findIndex(l=>l.id===n.id)]);click('link');await confirm('yes');
+     await until(()=>found(n.id),'the link of '+n.id);
+   }
+   check(allFound()&&by('bookLinks').hidden&&linked().every((n,i)=>n.link.workbook===route+'.xlsx'&&n.link.column==='ABCDE'[i])&&data().adjust[0]===d.adjust[0],
+     'the user links each of these variables to its column again');
+   for(const n of gone)click('undo');
+   await until(()=>dag.place('practice')==='changed','Undo of the links');
    check(dag.encode()===before,'Undo takes the links back');
  }
  if(name==='multiple') {

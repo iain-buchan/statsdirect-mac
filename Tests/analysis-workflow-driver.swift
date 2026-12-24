@@ -1455,6 +1455,34 @@ extension AnalysisWorkflowTests {
         try await wait { try await js(grid, "statsDirectGrid.csvData()") as? String == original }
         try check(true, "one Undo brings both replaced columns back")
 
+        // Whole columns on a sheet where another column is longer (Iain, 24 December 2026; Windows 5.4.19): the results end with the data
+        // of the selected columns and have * for a missing value among them. Windows filled them with * down to the sheet's last row.
+        for (count, expression, expected) in [(1, "X1*2", "2|4|*|8|10||||||"), (2, "X1+X2", "11|22|*|44|*||||||")] {
+            let sheet = viewer.newDocument(kind: "grid", title: "Whole columns", url: viewer.root.appendingPathComponent("Grid/index.html"))
+            defer { viewer.remove(sheet) }
+            try await wait { try await yes(sheet, "!!window.statsDirectGrid") }
+            _ = try await sheet.web.callAsyncJavaScript("""
+            const columns = [['a',1,2,'',4,5], ['b',10,20,30,40], ['c',1,2,3,4,5,6,7,8,9,10,11]];
+            await statsDirectGrid.loadWorkbook({name:'Whole columns',sheets:[{name:'Data',rows:20,columns:5,headerRow:true,
+              cells:columns.flatMap((values,col)=>values.map((value,row)=>({col,row,text:String(value),kind:row?'number':'text'}))).filter(cell=>cell.text!=='')}]});
+            return true;
+            """, arguments: [:], in: nil, contentWorld: .page)
+            try await wait { try await yes(sheet, "statsDirectGrid.analysisSource().columns.length>=3") }
+            viewer.tabs.selectTabViewItem(sheet.item)
+            _ = try await js(sheet, "statsDirectGrid.selectColumns([[0,\(count)]]);true")
+            viewer.openAnalysisOperation("ApplyFunction", label: "Apply Function", sourceID: sheet.id)
+            let form = viewer.active!
+            defer { viewer.remove(form) }
+            try await text(form, "expression", "Enter an expression", expression)
+            try await submit(form)
+            try await text(form, "new_column_name", "New column name", "Result")
+            try await submit(form)
+            try await wait { form.completedJobID != nil }
+            let read = "statsDirectGrid.columnValues({columns:[\(count)],first:1,last:12}).columns[0].values.join('|')"
+            let written = try await js(sheet, read) as? String
+            try check(written == "Result|" + expected, "whole columns with a longer one beside them: the results end with the data, with * for a missing value among them (\(expression): \(written ?? "unreadable"))")
+        }
+
         // Reliability audit A1, Codex's retest of 19 Dec 2026: Start another run refreshes the form's source while a run is under
         // way. The run read First; the form then shows Second, unedited like First (the same version in the same workbook
         // revision). The results belong to First: written beside First's Weight column, Second left alone. In a new worksheet

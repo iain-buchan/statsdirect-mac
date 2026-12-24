@@ -1085,14 +1085,12 @@ check(not not_suggested and len(with_follow_ons) >= 15, 'every operation with fo
 # used on the sheet (a rectangle dragged past the data or a last row typed below them does the same). The columns end where Windows ends them
 # (StatsDirectUI/UI/CellArrayProcessor.cs; HostParameters.EndsAtData), so each result, report, column written back and R script is that of the
 # data alone. Up to Mac 1.2.11 columns of numbers and of text kept the blank rows. Where an analysis places its selections side by side row by
-# row, Windows keeps every row selected and so does the Mac: the figures are those of the data, the report may add how many rows it left out,
-# and a script's vectors can end in the NA of rows kept beside a longer selection. The two-level inputs, which FullEngine/HostComplexData.cs
-# puts together, are given as entered data here too.
+# row, Windows keeps every row selected and so does the Mac, and only a script's vectors can end in the NA of those rows: the reports count
+# no observation there, and what is saved ends with the data (5.4.19, ParameterBag.RowsWithData; HostParameters.EndAfter for subjects and
+# groups that must have every value). The two-level inputs, which FullEngine/HostComplexData.cs puts together, are given as entered data here too.
 KEPT_ROWS = {'NumericPreserveRows', 'CategoryCombineAllColumns'}
 # Labels end at their data, and fit numbers that keep every row selected when they reach the last number (Windows 5.4.19): the rows after them
-# have an empty label. Subjects and groups that keep every row must match times that end at their data. Windows asks for matching ranges there,
-# with the same number of rows; so does the Mac, in the same words.
-ASKED_AGAIN = {'TimeSeriesSummary': (168, 208)}
+# have an empty label.
 # Such labels are longer than their own cells, so the record holds their values and the script does not say where they were in the worksheet.
 PADDED_LABELS = {'ProportionMeta'}
 MONTE_CARLO = {'AbridgedLifetable': ('med_lci', 'med_uci', 'elb_mc_lci', 'elb_mc_uci')}   # simulated afresh in every run
@@ -1116,34 +1114,24 @@ def script_of(run):   # less when it ran and the rows selected, which the past s
     return re.sub(r', from StatsDirect, .*|(rows? \d+ to )\d+', r'\1', rs.write(run['record'], None, [])['text']) if isinstance(run.get('record'), str) else ''
 def results(run, op): return {k: re.sub(r'userdir <- "[^"]*"', '', v) if isinstance(v, str) else v for k, v in run['values'].items() if k not in MONTE_CARLO.get(op, ())}
 def without_tails(value): return re.sub(r'(, ?(NA|""))+\)', ')', value) if isinstance(value, str) else value
-selections = collections.Counter(); past_data = {}; beside_rows = set(); left_out = set()
+selections = collections.Counter(); past_data = {}; beside_rows = set()
 for op in runnable:
     made = []; exact = run_example(s, examples[op], select=in_worksheet(0, made))
     if not made: continue
     selections[op] = len(made)
     try: past = run_example(s, examples[op], select=in_worksheet(40, []))
-    except AssertionError as e:
-        required, provided = ASKED_AGAIN.get(op, (0, 0))
-        if str(e) != '%s: Error: each selected column must provide %d data rows. This selection provides %d rows.\r\n\r\nSelect matching row ranges, checking their first and last rows and any blank or hidden rows.' % (op, required, provided): past_data[op] = str(e)
-        else: selections[op] = 0
-        continue
+    except AssertionError as e: past_data[op] = str(e); continue
     a, b = results(exact, op), results(past, op); before, after = report_lines(exact['html']), report_lines(past['html']); scripts = [script_of(exact), script_of(past)]
     if op in PADDED_LABELS: scripts = [re.sub(r'(  # trial), column \d+, rows \d+ to ', r'\1', text) for text in scripts]
     if isinstance(past.get('record'), str) and any(i.get('mode') in KEPT_ROWS for i in json.loads(past['record'])['inputs']):
         beside_rows.add(op); scripts = [without_tails(text) for text in scripts]; a, b = ({k: without_tails(v) for k, v in x.items()} for x in (a, b))
-        # the lines the report adds, each naming the rows left out (40 for each selection), which a list of titles can carry as well
-        added = [line for line in after if line not in before]
-        if added and all(re.search(r'\b(40|80|120|160)\b', line) for line in added):
-            left_out.add(op); after = [line for line in after if line not in added]
-            a, b = ({k: v for k, v in x.items() if is_number(v)} for x in (a, b))
     differing = [what for what, same in (('results', alike(a, b)), ('report', before == after or op in MONTE_CARLO), ('charts', charts(exact['html']) == charts(past['html'])),
                                          ('columns written back', alike(exact.get('frames'), past.get('frames'))), ('R script', scripts[0] == scripts[1])) if not same]
     if differing: past_data[op] = ', '.join(differing)
 for op, why in sorted(past_data.items()): print('      %s past its data: %s' % (op, why.replace('\r\n', ' ')[:300]), flush=True)
-asked_again = {op for op, n in selections.items() if n == 0}
-check(not past_data and len(selections) >= 90 and asked_again == set(ASKED_AGAIN),
-      'the help\'s examples of %d operations, %d worksheet selections, give the same results, report, charts, written columns and R script when each selection runs 40 rows past its data (%d of them keep rows beside others, and %d of those reports add how many were left out); %s ask for matching ranges, as on Windows'
-      % (len(selections) - len(asked_again), sum(selections.values()), len(beside_rows), len(left_out), ' and '.join(sorted(asked_again))) + ('; differing: ' + ', '.join(sorted(past_data)) if past_data else ''))
+check(not past_data and len(selections) >= 90,
+      'the help\'s examples of %d operations, %d worksheet selections, give the same results, report, charts, written columns and R script when each selection runs 40 rows past its data (%d of them keep rows beside others)'
+      % (len(selections), sum(selections.values()), len(beside_rows)) + ('; differing: ' + ', '.join(sorted(past_data)) if past_data else ''))
 # Where the dialog differs from the help's example: settings the dialog does not record under the example's name (asked on a branch the
 # default answers do not take; worked out from the inputs the dialog takes instead; written back by the operation as a result under the same
 # name). The rank correlation calculators record the score (df2) they work

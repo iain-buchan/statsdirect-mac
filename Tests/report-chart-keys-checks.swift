@@ -130,6 +130,9 @@ extension ReportExportTests {
             precondition(sized, "the toolbar has the width of the selected chart")
             let hidden = try await doc.web.evaluateJavaScript(caret) as? String ?? ""
             precondition(hidden == "rgba(0, 0, 0, 0)", "no caret is drawn while a chart is selected: \(hidden)")
+            // WebKit sends a press on the scroll bar as a mousedown without a selectstart.
+            let gone = try await doc.web.evaluateJavaScript("document.documentElement.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));getSelection().isCollapsed") as? Bool
+            precondition(gone == false, "the chart stays selected after a press on the scroll bar")
             let at = try await doc.web.evaluateJavaScript(place) as! [Double]
             _ = try await doc.web.evaluateJavaScript("window.pressed=0;document.addEventListener('click',()=>setTimeout(()=>window.pressed++));0")
             pressPage(v, doc.web, at: at)

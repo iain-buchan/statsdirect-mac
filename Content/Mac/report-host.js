@@ -138,11 +138,16 @@
   };
   root.addEventListener('pointerdown',event=>remember(event.target));
   // To WebKit a selected chart is a caret at the nearest text, and a press just there changes nothing: the chart stayed selected and took what was
-  // typed. Let go of first, it leaves the press to put the caret where it was made. (A press that starts a drag has no mousedown: transfer.mjs.)
+  // typed. Let go of first, it leaves the press to put the caret where it was made. WebKit sends selectstart for a press that is about to do so, not
+  // for one on the scroll bar. (A press that starts a drag has no mousedown: transfer.mjs.)
+  let pressed=false;
   document.addEventListener('mousedown',event=>{
+    pressed=!event.button&&!event.shiftKey&&!event.ctrlKey&&!event.target.closest('.report-controls,.report-media');
+    setTimeout(()=>{pressed=false;});
+  });
+  document.addEventListener('selectstart',()=>{
     const selection=window.getSelection();
-    if(event.button||event.shiftKey||event.ctrlKey||event.defaultPrevented||!root.isContentEditable||selection.isCollapsed)return;
-    if(event.target.closest('.report-controls,.report-media'))return;
+    if(!pressed||!root.isContentEditable||selection.isCollapsed)return;
     if([...root.querySelectorAll('.report-media')].some(media=>selection.containsNode(media)))selection.removeAllRanges();
   });
   // F1 never reaches this page: the app takes the key, and asks here for the result that the toolbar's Method Help would explain.

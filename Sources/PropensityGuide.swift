@@ -225,7 +225,7 @@ final class PropensityWebView: WKWebView {
         viewer.window.makeFirstResponder(web)
     }
     private func post(_ message: [String: Any]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: message) else { return }
+        guard let data = try? JSONSerialization.checkedData(withJSONObject: message) else { return }
         post(text: String(decoding: data, as: UTF8.self))
     }
     private func post(text: String) {

@@ -70,11 +70,7 @@ extension Viewer {
     }
     func analysisRequest(_ request: [String: Any], entry: String = "statsdirect_analysis", completion: @escaping (Result<[String: Any], Error>) -> Void) {
         do {
-            // The encoder ends the app, instead of throwing, on a value JSON cannot hold, such as a word a form read as a number.
-            guard JSONSerialization.isValidJSONObject(request) else {
-                throw NSError(domain: "StatsDirect.Analysis", code: 3, userInfo: [NSLocalizedDescriptionKey: "StatsDirect could not read one of the values entered. Check them and try again."])
-            }
-            let data = try JSONSerialization.data(withJSONObject: request)
+            let data = try JSONSerialization.checkedData(withJSONObject: request)
             let json = String(decoding: data, as: UTF8.self)
             if libraryHandle == nil { libraryHandle = dlopen(Bundle.main.bundleURL.appendingPathComponent("Contents/Frameworks/StatsDirectEngine.dylib").path, RTLD_NOW | RTLD_LOCAL) }
             guard let handle = libraryHandle, let symbol = dlsym(handle, entry), let freeSymbol = dlsym(handle, entry + "_free") else {
@@ -128,5 +124,16 @@ extension Viewer {
                 } catch { self.showError(error.localizedDescription) }
             }
         }
+    }
+}
+
+extension JSONSerialization {
+    /// `data(withJSONObject:)` ends the app, instead of throwing, on a value JSON cannot hold, such as a word a form read as a number.
+    /// Values that come from a page are written with this, which throws. A single value is allowed with `.fragmentsAllowed`.
+    static func checkedData(withJSONObject object: Any, options: WritingOptions = []) throws -> Data {
+        guard isValidJSONObject([object]), options.contains(.fragmentsAllowed) || isValidJSONObject(object) else {
+            throw NSError(domain: "StatsDirect.Analysis", code: 3, userInfo: [NSLocalizedDescriptionKey: "StatsDirect could not read one of the values entered. Check them and try again."])
+        }
+        return try data(withJSONObject: object, options: options)
     }
 }

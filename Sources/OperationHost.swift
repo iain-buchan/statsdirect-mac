@@ -254,7 +254,7 @@ extension Viewer {
         doc.parentJobID = parentJob; doc.parentDocumentID = parent.id; doc.followOnDefinition = definition
     }
     func operationScript(_ doc: Document, _ method: String, _ object: Any) {
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.fragmentsAllowed]) else { return }
+        guard let data = try? JSONSerialization.checkedData(withJSONObject: object, options: [.fragmentsAllowed]) else { return }
         let bridge = doc.kind == "analysis" ? "statsDirectChiSquare" : "statsDirectOperation"
         doc.web.evaluateJavaScript("window.\(bridge)?.\(method)(\(String(decoding: data, as: UTF8.self)))")
     }
@@ -381,7 +381,9 @@ extension Viewer {
         let stopped = Self.stoppedWorksheetMessage
         guard !source.gridUnavailable else { operationScript(doc, "columnData", ["token": token, "error": stopped]); return }
         var request = body; request["action"] = nil; request["token"] = nil
-        guard let data = try? JSONSerialization.data(withJSONObject: request) else { return }
+        let data: Data
+        do { data = try JSONSerialization.checkedData(withJSONObject: request) }
+        catch { operationScript(doc, "columnData", ["token": token, "error": error.localizedDescription]); return }
         source.web.evaluateJavaScript("window.statsDirectGrid.columnValues(\(String(decoding: data, as: UTF8.self)))") { value, error in
             guard self.documents.contains(where: { $0 === doc }) else { return }
             if source.gridUnavailable { self.operationScript(doc, "columnData", ["token": token, "error": stopped]) }

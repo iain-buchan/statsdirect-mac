@@ -5,7 +5,7 @@ import Foundation
 enum LearningRecordFile {
     static let maximumBytes = 10_000_000
     static func data(_ state: [String: Any]) throws -> Data {
-        try JSONSerialization.data(withJSONObject: state, options: [.sortedKeys, .withoutEscapingSlashes])
+        try JSONSerialization.checkedData(withJSONObject: state, options: [.sortedKeys, .withoutEscapingSlashes])
     }
     /// Whether a record is within the limit, measured on the compact form whatever form a copy is then written in: a
     /// record that can be saved can also be exported.

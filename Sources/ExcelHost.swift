@@ -30,7 +30,7 @@ extension Viewer {
     }
     func workbookRequest(_ request: [String: Any], completion: @escaping (Result<[String: Any], Error>) -> Void) {
         do {
-            let data = try JSONSerialization.data(withJSONObject: request)
+            let data = try JSONSerialization.checkedData(withJSONObject: request)
             let json = String(decoding: data, as: UTF8.self)
             let functions = try workbookFunctions()
             workbookQueue.async {

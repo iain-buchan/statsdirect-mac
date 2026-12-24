@@ -48,7 +48,7 @@ extension Viewer {
             doc.learningReplyEvent = ["action":action,"value":payload,"partial":partial]
         }
         guard doc.learningRendererReady, !doc.learningNeedsRecovery,
-              let data = try? JSONSerialization.data(withJSONObject:value,options:[.fragmentsAllowed]) else { return }
+              let data = try? JSONSerialization.checkedData(withJSONObject:value,options:[.fragmentsAllowed]) else { return }
         // A callback the page does not have is passed by.
         doc.web.evaluateJavaScript("window.statsDirectLearn?.\(action)?.(\(String(decoding:data,as:UTF8.self)))")
     }

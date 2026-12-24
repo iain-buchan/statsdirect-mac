@@ -57,7 +57,8 @@ extension Viewer {
         return page(title, body, bodyClass: "engine-report", additionalCSS: css)
     }
 
-    @objc func newReport() { _ = makeReport() }
+    // With the keyboard: its page puts the caret in the first line, so that typing can start at once.
+    @objc func newReport() { window.makeFirstResponder(makeReport().web) }
 
     func makeReport() -> Document {
         reportNumber += 1

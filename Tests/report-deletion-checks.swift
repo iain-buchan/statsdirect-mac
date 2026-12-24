@@ -3,6 +3,10 @@ import PDFKit
 import WebKit
 
 extension ReportExportTests {
+    // The key of each letter, as a real press has it.
+    static let keyCodes: [String: UInt16] = ["a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
+        "o": 31, "u": 32, "i": 34, "\r": 36, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46, " ": 49, "\u{7f}": 51]
+
     @MainActor static func deletions(_ v: Viewer, output: URL) async throws {
         let report = v.makeReport()
         let first = ReportEntry(id: "delete-first", title: "First result", operation: "TPaired", body: """
@@ -161,6 +165,7 @@ extension ReportExportTests {
         v.remove(reopened); v.tabs.selectTabViewItem(report.item)
         print("PASS: deleted results stay absent in HTML/PDF/DOCX and reopened HTML; surviving tables and vector charts remain"); fflush(stdout)
         try await typingWhereResultsWere(v)
+        try await typingAnywhereOnThePage(v)
     }
 
     /// What is typed where a whole result was lands in the report, in the order typed and with its spaces, however the result was
@@ -176,7 +181,7 @@ extension ReportExportTests {
         func press(_ doc: Document, _ keys: String, flags: NSEvent.ModifierFlags = []) {
             v.window.makeKeyAndOrderFront(nil); v.window.makeFirstResponder(doc.web)
             for key in keys.map(String.init) {
-                let code: UInt16 = key == "\r" ? 36 : key == "\u{7f}" ? 51 : key == " " ? 49 : 0
+                let code = keyCodes[key.lowercased()]!
                 for type in [NSEvent.EventType.keyDown, .keyUp] {
                     v.window.sendEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.window.windowNumber,
                         context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!)
@@ -314,5 +319,107 @@ extension ReportExportTests {
         try await expect(invited, "text: " + words, ids: ["text"], "a press on the words of a new report puts the caret where they say")
         v.remove(invited)
         print("PASS: typing where whole results were, after Return, Delete and Undo, in a report left empty and in a new one"); fflush(stdout)
+    }
+
+    // A real click anywhere on the page, then words: they are in the report, in one piece, at the nearest place. WebKit alone does so only
+    // within the editable region, which ends part of the way down the page, and only where there is text.
+    @MainActor static func typingAnywhereOnThePage(_ v: Viewer) async throws {
+        let words = "one two three"
+        let title = "<h3>Kept result</h3>", table = "<table><tbody><tr><td>Mean</td><td>12.5</td></tr></tbody></table>"
+        let chart = "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60' viewBox='0 0 120 60'><rect width='120' height='60' fill='#ddd'/></svg>"
+        let beside = "(()=>{const r=document.querySelector('#report-results>.report-entry:last-child p').getBoundingClientRect();return [2,r.y+r.height/2]})()"
+        let low = "[60,innerHeight-12]", onChart = "(()=>{const r=document.querySelector('#report-results svg').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()"
+        func entry(_ i: Int, _ edge: String) -> String { "(()=>{const r=document.querySelectorAll('#report-results>.report-entry')[\(i)].getBoundingClientRect();return [r.x+60,\(edge)]})()" }
+        func page(_ doc: Document, _ script: String) async throws -> Any { try await doc.web.evaluateJavaScript(script) ?? NSNull() }
+        func press(_ keys: String) {
+            for key in keys.map(String.init) {
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    v.window.sendEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.window.windowNumber,
+                        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCodes[key]!)!)
+                }
+            }
+        }
+        // Each result as its blocks: a chart, a table, or the text of a paragraph.
+        func shape(_ doc: Document) async throws -> String {
+            let script = "[...document.querySelectorAll('#report-results>.report-entry')].map(e=>[...e.childNodes].filter(n=>n.nodeType!==3||n.data.trim()).map(n=>n.nodeType===3?'LOOSE '+n.data:n.matches('.report-media')?'chart':n.matches('table')?'table':n.localName+':'+n.textContent).join(' ')).join(' / ')"
+            return (try await page(doc, script) as? String ?? "").replacingOccurrences(of: "\u{a0}", with: " ")
+        }
+        func reaches(_ doc: Document, _ expected: String) async throws -> String {
+            let deadline = Date().addingTimeInterval(8); var seen = ""
+            repeat { try await Task.sleep(nanoseconds: 60_000_000); seen = try await shape(doc) } while seen != expected && Date() < deadline
+            return seen
+        }
+        func click(_ doc: Document, _ place: String) async throws {
+            let at = try await page(doc, place) as! [Double]
+            let spot = doc.web.convert(NSPoint(x: at[0], y: doc.web.isFlipped ? at[1] : doc.web.bounds.height - at[1]), to: nil)
+            v.window.makeKeyAndOrderFront(nil); v.window.makeFirstResponder(doc.web)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
+                if type == .leftMouseDown { doc.web.mouseDown(with: event) } else { doc.web.mouseUp(with: event) }
+            }
+            try await settled(doc); try await Task.sleep(nanoseconds: 120_000_000)
+        }
+        let cases: [(String, [String], String, String)] = [
+            ("low on the page, below text", [title + "<p>Finding</p>"], low, "h3:Kept result p:Finding" + words),
+            ("low on the page, below a chart", [title + chart], low, "h3:Kept result chart p:" + words),
+            ("low on the page, below a chart alone", [chart], low, "chart p:" + words),
+            ("low on the page, below a table", [title + table], low, "h3:Kept result table p:" + words),
+            ("above the first result, at its left edge", [title + "<p>Finding</p>"], "(()=>{const r=document.querySelector('#report-results h3').getBoundingClientRect();return [r.x+1,document.getElementById('report-results').getBoundingClientRect().top-4]})()", "h3:" + words + "Kept result p:Finding"),
+            ("on a chart alone", [chart], onChart, "chart p:" + words),
+            ("on a chart between paragraphs", [title + chart + "<p>After it</p>"], onChart, "h3:Kept result chart p:" + words + " p:After it"),
+            ("in the margin beside a result whose neighbour above ends with a chart", [title + chart, title + "<p>Finding</p>"], beside, "h3:Kept result chart / h3:Kept result p:" + words + "Finding"),
+            ("between two charts, under the first", [chart, chart], entry(0, "r.bottom+10"), "chart p:" + words + " / chart"),
+            ("between two charts, over the second", [chart, chart], entry(1, "r.top+12"), "chart / p:" + words + " chart")]
+        for (label, bodies, place, expected) in cases {
+            let doc = v.makeReport(); doc.reportEditing = true
+            doc.reportEntries = bodies.enumerated().map { ReportEntry(id: "place-\($0.offset)", title: "Kept result", operation: "", body: $0.element, record: nil) }
+            v.renderReport(doc); try await settled(doc)
+            if place == low {
+                let below = try await page(doc, "document.getElementById('report-results').getBoundingClientRect().bottom<innerHeight-12") as? Bool
+                precondition(below == true, "\(label): the click is below the editable region")
+            }
+            let before = try await shape(doc)
+            try await click(doc, place)
+            precondition(doc.reportUndo.isEmpty && doc.reportEntries!.allSatisfy { $0.editedBody == nil }, "\(label): a click alone changes nothing")
+            press(words)
+            let seen = try await reaches(doc, expected)
+            precondition(seen == expected, "\(label), then typing: \(seen)")
+            // The page tells the app a moment after it has changed.
+            func held() -> Bool { doc.reportEntries!.contains { $0.editedBody?.replacingOccurrences(of: "&nbsp;", with: " ").contains(words) == true } }
+            let told = Date().addingTimeInterval(8)
+            while !held() && Date() < told { try await Task.sleep(nanoseconds: 60_000_000) }
+            precondition(held() && doc.reportUndo.count == 1, "\(label): the words are in the report \(held()), as one step of Undo, \(doc.reportUndo.count)")
+            _ = try await page(doc, "StatsDirectReportEditor.command('undo')")
+            let undone = try await reaches(doc, before)
+            precondition(undone == before, "\(label), Undo: \(undone)")
+            v.remove(doc)
+        }
+        // The line that a click opened and left empty is not saved with a change elsewhere in the result.
+        let left = v.makeReport(); left.reportEditing = true
+        left.reportEntries = [ReportEntry(id: "place-0", title: "Kept result", operation: "", body: title + chart, record: nil)]
+        v.renderReport(left); try await settled(left); try await click(left, low)
+        let opened = try await shape(left)
+        precondition(opened == "h3:Kept result chart p:", "a line is open below the chart: \(opened)")
+        _ = try await page(left, "(()=>{const t=document.querySelector('#report-results h3').firstChild,s=getSelection();s.collapse(t,t.length)})()")
+        press("s")
+        let changed = try await reaches(left, "h3:Kept results chart p:")
+        let deadline = Date().addingTimeInterval(8)
+        while left.reportEntries![0].editedBody == nil && Date() < deadline { try await Task.sleep(nanoseconds: 60_000_000) }
+        let body = left.reportEntries![0].editedBody ?? "none"
+        precondition(changed == "h3:Kept results chart p:" && body.contains("Kept results") && body.hasSuffix("</svg>"), "a line left empty is not saved: \(body.suffix(200))")
+        v.remove(left)
+        // A new report has the keyboard and its caret from the start, also when the keyboard was outside the tabs (in Help or the AI pane).
+        let elsewhere = NSTextField(frame: NSRect(x: 4, y: 4, width: 120, height: 22))
+        v.window.contentView!.addSubview(elsewhere); v.window.makeFirstResponder(elsewhere)
+        defer { elsewhere.removeFromSuperview() }
+        v.newReport()
+        let fresh = v.active!
+        precondition(fresh.kind == "report" && fresh.reportEntries?.isEmpty == true, "a new report is in front")
+        try await settled(fresh)
+        press(words)
+        let typed = try await reaches(fresh, "p:" + words)
+        precondition(typed == "p:" + words, "typing in a new report without a click: \(typed), in the other field \(elsewhere.stringValue)")
+        v.remove(fresh)
+        print("PASS: typing after a click anywhere on the page, on a chart and beside one, and in a new report without a click"); fflush(stdout)
     }
 }

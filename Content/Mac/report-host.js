@@ -138,10 +138,13 @@
   }
   new MutationObserver(ensureDraft).observe(root,{childList:true});
   ensureDraft();
-  // "Type here" stands above the place where typing goes: a press on those words puts the caret there.
-  document.getElementById('report-empty').addEventListener('mousedown',event=>{
+  // "Type here" stands above the place where typing goes: an empty report has its caret there from the start, and a press on those words puts it there.
+  function caretInDraft() {
     const line=root.querySelector('.report-entry p');
-    if(event.button!==0||!root.isContentEditable||!line)return;
-    event.preventDefault();root.focus({preventScroll:true});window.getSelection().collapse(line,0);
-  });
+    if(!root.isContentEditable||!line)return false;
+    root.focus({preventScroll:true});window.getSelection().collapse(line,0);return true;
+  }
+  const notice=document.getElementById('report-empty');
+  notice.addEventListener('mousedown',event=>{if(event.button===0&&caretInDraft())event.preventDefault();});
+  if(!notice.hidden)caretInDraft();
 })();

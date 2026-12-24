@@ -24,6 +24,10 @@ import WebKit
             thead {display:table-header-group;} tr {break-inside:avoid;} section+section {break-before:page;}
             pre {font:10pt Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;}
             figure {margin:12px 0;break-inside:avoid;} img {max-width:100%;height:auto;}
+            /* A diagram fits one page. WebKit prints with the layout's width alone, so the height left on the sheet, upright or on its
+               side, A4 or US Letter, is worked out from that width. */
+            .diagram {container-type:inline-size;}
+            .diagram svg {display:block;width:auto;height:auto;max-width:100%;max-height:min(620pt,calc(1088pt - 95cqw));}
             .input-entry {color:#0645ad;} .stderr {color:#a32424;}
             </style></head><body>\(html)</body></html>
             """, baseURL: nil)
@@ -55,9 +59,9 @@ extension Viewer {
             return title + "<pre>\(htmlEscape(snapshot?["source"] as? String ?? pane.sourceText))</pre>"
         }
         if let pane = doc.rPane { return "<h1>\(htmlEscape(doc.title))</h1><pre>\(htmlEscape(pane.editor.string))</pre>" }
-        let bridge = doc.kind == "analysis" ? "statsDirectChiSquare" : "statsDirectGrid"
+        let bridge = doc.isDiagram ? "statsDirectDAG" : doc.kind == "analysis" ? "statsDirectChiSquare" : "statsDirectGrid"
         let value = try await doc.web.evaluateJavaScript("window.\(bridge).printHTML()")
-        guard let html = value as? String else { throw LegacyReportError("The worksheet is still loading.") }
+        guard let html = value as? String else { throw LegacyReportError("The \(doc.isDiagram ? "diagram" : "worksheet") is still loading.") }
         return html
     }
 }

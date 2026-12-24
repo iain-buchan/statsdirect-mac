@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import UniformTypeIdentifiers
 import WebKit
 
@@ -73,6 +74,53 @@ extension GraphicalChecks {
         let groups = v.documentTabs.arrangedSubviews.compactMap { $0 as? NSStackView }
         return groups.compactMap { ($0.arrangedSubviews.first as? NSButton)?.title }
     }
+    /// File ▸ Print prints the diagram alone under its name, on one page (Windows 5.4.14 prints it from the page's own print layout).
+    static func printsAlone(_ v: Viewer, _ editor: GraphicalModelsEditor, _ item: NSMenuItem) async throws {
+        guard let tab = editor.document else { throw failure("The diagram's tab is closed") }
+        let before = try await js(editor.web, "return window.statsDirectDAG.encode()") as? String ?? ""
+        // A name with characters that HTML reserves, and one variable with a long name.
+        let words = "Tea & <biscuits> study"
+        _ = try await js(editor.web, """
+            document.getElementById('manual').value='Biscuits & cream per day';document.getElementById('add').click();
+            const t=document.getElementById('title');t.value='\(words)';t.dispatchEvent(new Event('change'));return true;
+            """)
+        try await wait("something drawn") { editor.drawn && v.validateMenuItem(item) }
+        let html = try await v.documentPrintHTML(tab)
+        try check(html.hasPrefix("<h1>Tea &amp; &lt;biscuits&gt; study</h1><figure class=\"diagram\"><svg") && html.hasSuffix("</svg></figure>")
+                  && html.contains("Biscuits &amp; cream") && !html.contains("<button"), "Print takes the picture of the diagram and its name, and none of the lists or tools")
+        for (paper, side) in [(NSSize(width: 595, height: 842), NSPrintInfo.PaperOrientation.portrait), (NSSize(width: 612, height: 792), .landscape)] {
+            // The same layout with a picture far taller than a sheet: it is made to fit.
+            let tall = html.replacingOccurrences(of: #"<svg([^>]*?) width="[^"]*" height="[^"]*""#, with: #"<svg$1 width="700" height="2400""#, options: .regularExpression)
+            for (kind, body) in [("this diagram", html), ("a tall diagram", tall)] {
+                let page = try await DocumentPrintView.load(html: body, title: tab.title)
+                let pdf = try await printed(page, on: v.window, paper: paper, side: side)
+                let text = pdf.string ?? ""
+                try check(pdf.pageCount == 1 && text.contains(words) && text.contains("Biscuits"),
+                          "\(kind) prints on one sheet, \(side == .portrait ? "A4 upright" : "US Letter on its side"), with its name: \(pdf.pageCount) \(text.debugDescription.prefix(120))")
+            }
+        }
+        _ = try await js(editor.web, "window.statsDirectDAG.command('undo');window.statsDirectDAG.command('undo');return true")
+        try await wait("an empty diagram again") { !editor.drawn && !v.validateMenuItem(item) }
+        try check(try await js(editor.web, "return window.statsDirectDAG.encode()") as? String == before, "Printing changes nothing in the diagram")
+    }
+
+    /// The pages of a print operation, saved as a PDF with no print panel.
+    static func printed(_ page: DocumentPrintView, on window: NSWindow, paper: NSSize, side: NSPrintInfo.PaperOrientation) async throws -> PDFDocument {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("diagram-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+        info.topMargin = 36; info.bottomMargin = 36; info.leftMargin = 36; info.rightMargin = 36
+        info.paperSize = paper; info.orientation = side
+        info.jobDisposition = .save; info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = file
+        let operation = page.web.printOperation(with: info)
+        operation.showsPrintPanel = false; operation.showsProgressPanel = false
+        operation.view?.frame = NSRect(origin: .zero, size: info.imageablePageBounds.size)
+        operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        var pdf: PDFDocument?
+        try await wait("the printed page") { pdf = PDFDocument(url: file); return (pdf?.pageCount ?? 0) > 0 }
+        return pdf!
+    }
+
     static func menuTitle(_ v: Viewer, _ action: Selector) -> String {
         let item = NSMenuItem(title: "", action: action, keyEquivalent: "")
         _ = v.validateMenuItem(item)
@@ -110,7 +158,8 @@ extension GraphicalChecks {
         let saves = menuTitle(v, #selector(Viewer.saveDocument)) == "Save Diagram…"
         let copies = menuTitle(v, #selector(Viewer.saveDocumentAs)) == "Save Diagram As…"
         let printItem = NSMenuItem(title: "Print…", action: #selector(Viewer.printPage), keyEquivalent: "")
-        try check(saves && copies && !v.validateMenuItem(printItem), "With the tab in front the File menu saves the diagram, and Print waits")
+        try check(saves && copies && !v.validateMenuItem(printItem), "With the tab in front the File menu saves the diagram, and Print waits while there is nothing drawn")
+        try await printsAlone(v, opened, printItem)
         v.openFile()
         try await wait("the Open panel") { v.window.attachedSheet is NSOpenPanel }
         let openPanel = v.window.attachedSheet as? NSOpenPanel

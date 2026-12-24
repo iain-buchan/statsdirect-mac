@@ -191,7 +191,7 @@ extension Viewer {
                 self.didOpenDocument(doc)
                 if let warning = doc.graphicalModelsWarning { self.gridStatus(doc, warning) }
                 if doc.hasGraphicalModels && self.active === doc {
-                    // A workbook that holds a diagram opens with the Graphical models tab behind it.
+                    // A workbook that holds a diagram opens with the Graphical Model Designer tab behind it.
                     if self.graphicalModels == nil {
                         self.graphicalModels = GraphicalModelsEditor(viewer: self)
                         self.graphicalModels?.show(focus: false)

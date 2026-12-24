@@ -85,7 +85,7 @@ const confirmAction=async (title,lines,label,cls='primary')=>
 function track(dirty=false) {
   ++editGeneration;
   const text=JSON.stringify(model);
-  post('state',{text,file:file?.token||'',dirty:dirty||saved!==text}).catch(fail);
+  post('state',{text,file:file?.token||'',dirty:dirty||saved!==text,drawn:model.nodes.length>0}).catch(fail);
   storage();
 }
 function record(old, next) {
@@ -422,7 +422,7 @@ async function readHeadings() {
     (matches().length?' Confirm matching links to finish the review.':''),skipped>0);
   headings();linkProperties();
 }
-// Windows 5.4.17: the columns that are selected in the worksheet are listed as headings when Graphical models is chosen from
+// Windows 5.4.17: the columns that are selected in the worksheet are listed as headings when Graphical Model Designer is chosen from
 // the Graphics menu, and at Refresh. The grid reads row 1 of those columns, or the selected cells when they lie in one row,
 // and nothing else. One selected cell lists nothing, and the list stays as it is. Nothing is added to the diagram.
 async function selectedHeadings() {
@@ -441,7 +441,7 @@ async function selectedHeadings() {
     'No usable headings in the columns you selected. Check hidden, merged or formula headings, or choose the row and columns and Read headings.',!usable);
   headings();linkProperties();draw();
 }
-// The Graphical models command was chosen with this workbook in front.
+// The Graphical Model Designer command was chosen with this workbook in front.
 async function chosen(id) {
   try { await settledCatalog(id||'');await selectedHeadings(); } catch(e) {fail(e);}
 }
@@ -632,7 +632,7 @@ click('how',()=>dialog('How to draw a causal diagram',[
   'Add to report puts the picture, the minimal adjustment sets, your adjustment test and the variables with their worksheet columns into the report that receives results. The report holds a picture: use Save diagram to keep the diagram itself for later editing.',
   'Earlier versions could save diagrams inside an Excel workbook. Such a workbook still opens its diagram and lists its diagrams under Workbook. Changes to one are not written to the workbook: choose Save diagram to keep it as a file.',
   'Export SVG makes a picture for other programs. Links store source names and saved headings. Neither a picture nor a diagram file holds worksheet observations.',
-  'Graphical Model Designer is a tab beside your workbooks and reports. File, Save and Save As do what Save diagram does, and File, Open opens a diagram file. Closing the tab closes the diagram, and StatsDirect asks first when it has unsaved changes. Help opens the full Help page.'
+  'Graphical Model Designer is a tab beside your workbooks and reports. File, Save and Save As do what Save diagram does, File, Open opens a diagram file, and File, Print prints the diagram alone under its name. Closing the tab closes the diagram, and StatsDirect asks first when it has unsaved changes. Help opens the full Help page.'
 ],[['','Done','primary']]));
 click('new',async()=>{if(await canReplace())replace(blank(),true,'New diagram.');});
 click('start',()=>sample(false));
@@ -906,6 +906,8 @@ window.onkeydown=e=>{
 window.statsDirectDAG=Object.freeze({command,openText,openWorkbook,offer,selected:chosen,encode:()=>encodeDiagram(model),
   stored:()=>!!(boundHere()&&libraryDoc===book.id&&library?.models.some(r=>r.id===binding.record.id)),reportItem,
   kept:()=>({file:file?.name||'',changed:hasChanges(),workbook:binding?.workbook||''}),
+  // File, Print: the diagram alone under its name, as StatsDirect for Windows prints it. The picture is that of Export SVG.
+  printHTML:()=>element('h1',model.title).outerHTML+'<figure class="diagram">'+exportSVG(model)+'</figure>',
   svg:()=>exportSVG(model),reviewed:id=>!!(find(id)&&reviewed(find(id)))});
 async function start() {
   const state=await post('ready');

@@ -491,7 +491,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             if menuItem.action == #selector(saveDocument) { menuItem.title = editor.hasFile ? "Save Diagram" : "Save Diagram…"; return editor.ready }
             if menuItem.action == #selector(saveDocumentAs) { menuItem.title = "Save Diagram As…"; return editor.ready }
             if menuItem.action == #selector(editCommand(_:)), editor.hasKeyboard { return editor.ready }
-            if menuItem.action == #selector(printPage), !helpPane.isFocused { return false }
+            if menuItem.action == #selector(printPage), !helpPane.isFocused { return editor.ready && editor.drawn }
         }
         if let guide = activePropensity {
             // Its results are kept in a report: Save and Save As are shown and not offered (Windows 5.4.18).
@@ -832,7 +832,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         closeDocument(doc)
     }
     func closeDocument(_ doc: Document, sourceRead: Bool = false, tableConfirmed: Bool = false) {
-        // The Graphical models tab asks about its own unsaved diagram.
+        // The Graphical Model Designer tab asks about its own unsaved diagram.
         if doc.isDiagram { graphicalModels?.requestClose(); return }
         if let guide = propensityGuide(doc) { guide.requestClose(); return }
         if doc.fileBusy { showError("Please wait for the file save to finish."); return }
@@ -980,7 +980,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if let pdf = NSApp.keyWindow?.windowController as? RConsolePDFWindow { pdf.printPDF(); return }
         if helpPane.isFocused { helpPane.printHelp(); return }
         guard let doc = active else { return }
-        if doc.rPane != nil || doc.rConsolePane != nil || doc.kind == "grid" || doc.kind == "analysis" {
+        if doc.rPane != nil || doc.rConsolePane != nil || doc.kind == "grid" || doc.kind == "analysis" || doc.isDiagram {
             Task { @MainActor in
                 do {
                     let html = try await self.documentPrintHTML(doc)

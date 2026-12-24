@@ -1,5 +1,6 @@
 import Cocoa
 import WebKit
+import PDFKit
 
 @main @MainActor
 struct GraphicalChecks {

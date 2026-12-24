@@ -15,7 +15,7 @@ extension Viewer {
         graphicalModels?.takeSelection()
     }
     /// A causal diagram that was kept as a file of its own, from File ▸ Open, Open Recent or a file given to StatsDirect: the
-    /// Graphical models tab takes it, and asks first when the diagram on screen has unsaved changes.
+    /// Graphical Model Designer tab takes it, and asks first when the diagram on screen has unsaved changes.
     func openDiagramURL(_ url: URL) {
         let text: String
         do { text = try GraphicalModelsEditor.diagramText(url) }
@@ -32,13 +32,13 @@ extension Viewer {
 }
 
 extension Document {
-    /// The kind of the Graphical models tab. No other document has it.
+    /// The kind of the Graphical Model Designer tab. No other document has it.
     static let diagramKind = "diagram"
-    /// The Graphical models tab is never data: no analysis, assistant or Learning question reads it, and it is not offered to them.
+    /// The Graphical Model Designer tab is never data: no analysis, assistant or Learning question reads it, and it is not offered to them.
     var isDiagram: Bool { kind == Document.diagramKind }
 }
 
-/// The Graphical models editor: one document tab, as wide as the window, beside workbooks, reports and scripts. Iain's ruling of
+/// The Graphical Model Designer editor: one document tab, as wide as the window, beside workbooks, reports and scripts. Iain's ruling of
 /// 22 December 2026: the pane docked at the right in Windows 5.4.15 left a diagram too little room; Windows 5.4.16 has the
 /// same tab. Closing the tab closes the editor, after a question when the diagram has unsaved changes. It is local: it never
 /// registers a tutor, analysis, generic grid or file URL message handler.
@@ -59,6 +59,8 @@ extension Document {
     private(set) var ready = false
     private var recovery: String?
     private(set) var changed = false
+    /// The diagram on screen has a variable, so there is something to print.
+    private(set) var drawn = false
     /// The workbook that was last in front. The editor's own tab in front is no other workbook: the page keeps reading this one.
     private weak var lastWorkbook: Document?
     /// The diagram files of this session, by the token that the page holds for each: the page never learns where a file is.
@@ -67,7 +69,7 @@ extension Document {
     private var fileToken = ""
     /// The diagram on screen has a file of its own: Save writes to it without asking for a name.
     var hasFile: Bool { files[fileToken] != nil }
-    /// A diagram file opened from the File menu, and the Graphical models command, while the page was still loading.
+    /// A diagram file opened from the File menu, and the Graphical Model Designer command, while the page was still loading.
     private var offered: (url: URL, text: String)?
     private var selectionDue = false
     /// A file that is no diagram, with the reason as the user reads it.
@@ -269,7 +271,7 @@ extension Document {
         let arguments: [String: Any] = ["text": given.text, "name": given.url.lastPathComponent, "file": token(given.url)]
         web.callAsyncJavaScript("return await window.statsDirectDAG.offer(text, name, file)", arguments: arguments, in: nil, in: .page) { _ in }
     }
-    /// The Graphical models command was chosen: the headings of the columns that are selected in the worksheet are listed, with
+    /// The Graphical Model Designer command was chosen: the headings of the columns that are selected in the worksheet are listed, with
     /// no further request. A page that is still loading lists them when it is ready.
     func takeSelection() {
         guard ready else { selectionDue = true; return }
@@ -440,6 +442,7 @@ extension Document {
             if let text = body["text"] as? String, text.utf8.count <= limit { recovery = text }
             fileToken = body["file"] as? String ?? ""
             changed = body["dirty"] as? Bool == true
+            drawn = body["drawn"] as? Bool == true
             showChanged()
             reply(true,nil)
         case "catalog": reply(books(viewer),nil)

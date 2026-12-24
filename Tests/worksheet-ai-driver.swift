@@ -1497,22 +1497,24 @@ extension WorksheetAIHarness {
         for answer in ["yes", "no"] {
             viewer.tabs.selectTabViewItem(workbook.item)
             try await wait("The worksheet did not return in front") { viewer.active === workbook }
+            // The confirmation of a method chosen from the list takes the place of the question about the report, as on Windows
+            // (ScriptAIPane.BrowseWorksheetMethods): no Yes typed after it can allow the report to be read.
             pane.prepareAnalysis("TPaired")
-            try await wait("The analysis offer did not cover the report card") {
-                pane.offer != nil && pane.clarification?.card.reportID == a3.id && pane.guidance.isHidden
+            try await wait("The analysis offer did not take the report card's place") {
+                pane.offer != nil && pane.clarification == nil && pane.guidance.isHidden
             }
-            // Try the permission-changing Yes with its report in front. No is tried with the worksheet in front.
+            // Try Yes with the report in front. No is tried with the worksheet in front.
             if answer == "yes" { viewer.tabs.selectTabViewItem(a3.item) }
-            try await wait("The offer did not keep the report card hidden") {
+            try await wait("The report card came back under the offer") {
                 viewer.active === (answer == "yes" ? a3 : workbook) && pane.offer != nil
-                    && pane.clarification?.card.reportID == a3.id && pane.guidance.isHidden
+                    && pane.clarification == nil && pane.guidance.isHidden
             }
-            try await sendOrdinaryAnswer(answer, "hidden report card, typed " + answer, offersReport: answer == "yes")
+            try await sendOrdinaryAnswer(answer, "analysis offer in the report card's place, typed " + answer, offersReport: answer == "yes")
             try check(!(await text(pane)).contains(WorksheetAIPane.reportNotReadReply),
                       "typing " + answer + " under an analysis offer adds no local report refusal")
             viewer.tabs.selectTabViewItem(a3.item)
             try await wait("The unapproved report was not in front") { viewer.active === a3 }
-            try await ask(question, a3, "A3 after the hidden-card test, still unapproved")
+            try await ask(question, a3, "A3 after the analysis offer, still unapproved")
         }
         try await refuse("A3, typed No with full stops", typed: " \t nO..\n")
         try await ask(question, a3, "A3 asked again")

@@ -105,7 +105,7 @@ import PDFKit
         try await wait("saved graphics options") { UserDefaults.standard.dictionary(forKey:SavedOptions.graphics) != nil }
         let saved=SavedOptions.read(SavedOptions.graphics)
         try check(saved["labelFont"] as? String=="Verdana;0;15pt" && saved["titleFont"] as? String=="Georgia;1;22pt" && saved["boxAxes"] as? Bool==true && saved["useColour"] as? Bool==true
-            && (saved["markers"] as? String)?.hasPrefix("1;200,30,100;1;0;6|2;158,65,62;")==true,"the choices are saved in the form that Windows uses \(saved)")
+            && (saved["markers"] as? String)?.hasPrefix("1;200,30,100;1;0;0;6|2;158,65,62;")==true,"the choices are saved in the form that Windows uses \(saved)")
         try await wait("the page after saving") { try await yes(page,"document.body.innerText.includes('Graphics options saved')&&document.body.innerText.includes('including after restarting StatsDirect')") }
         try check(v.status.stringValue=="Graphics options saved · Applied to new charts","the status line says what was saved")
         v.remove(page)

@@ -357,7 +357,12 @@
       transcriptDirty = false;
       lastTranscriptTop = transcript.scrollTop;
     }
-    if (script.value !== model.script && doc.activeElement !== script) { renderingScript = true; script.value = model.script; renderingScript = false; }
+    if (script.value !== model.script && doc.activeElement !== script) {
+      const opened = !script.value;
+      renderingScript = true; script.value = model.script; renderingScript = false;
+      // A script that is opened is read from its first line, where its settings are. What the console adds later leaves the cursor at the end.
+      if (opened) { script.setSelectionRange(0, 0); script.scrollTop = 0; }
+    }
     input.disabled = !model.acceptsInput();
     const question = model.state === 'input' ? model.entries.find(entry => entry.kind === 'question' && entry.requestId === model.requestId) : null;
     // The current prompt remains visible beside the answer even while the

@@ -506,6 +506,8 @@ import PDFKit
         try await settled(report)
         try await hostEdit(report, after: edits, "the edited interpretation") { $0?.contains("Edited interpretation") == true }
         precondition(report.reportDirty)
+        let marked=try await report.web.evaluateJavaScript("(()=>{const r=document.getElementById('report-results');return r.isContentEditable&&r.spellcheck&&r.getAttribute('autocorrect')==='off';})()") as? Bool
+        precondition(marked==true,"a misspelt word in a report is marked and not changed")
         edits = report.reportRevision
         try await report.web.evaluateJavaScript("window.getSelection().selectAllChildren(document.getElementById('edit-note'));StatsDirectReportEditor.command('bold');StatsDirectReportEditor.command('underline');")
         try await settled(report)
@@ -1143,6 +1145,7 @@ extension ReportExportTests {
         v.saveReport(captioned)
         try await wait("Save to the report's own file") { !captioned.fileBusy && FileManager.default.fileExists(atPath:savedReport.path) }
         let savedHTML=try String(contentsOf:savedReport,encoding:.utf8)
+        precondition(!savedHTML.contains("autocorrect"),"the editor's own setting is in the saved report")
         try check(savedHTML.contains("<html") && !captioned.reportDirty && v.status.stringValue=="Saved Saved report.html","Save wrote \(savedHTML.count) bytes · \(v.status.stringValue)")
         v.remove(captioned); v.activeReportID=report.id
         print("PASS: Save writes a report's own HTML file again without asking; Save As is the panel with the format choice");fflush(stdout)

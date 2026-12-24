@@ -184,6 +184,11 @@ final class PropensityWebView: WKWebView {
     /// that the record holds exactly the numbers that the page used.
     private static let bridge = """
     (() => {
+      // What is typed stays as typed (as Grid/build.mjs says for the worksheet); a misspelt word in a note is marked, not changed.
+      document.documentElement.setAttribute('spellcheck', 'false');
+      addEventListener('focusin', event => {
+        if (event.target.matches?.('textarea')) { event.target.setAttribute('spellcheck', 'true'); event.target.setAttribute('autocorrect', 'off'); }
+      }, true);
       const listeners = [], host = window.webkit.messageHandlers.\(channel);
       const webview = Object.freeze({
         postMessage: message => host.postMessage(message.spec === undefined ? message : {...message, spec: JSON.stringify(message.spec)}),

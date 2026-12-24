@@ -328,7 +328,8 @@ export function history(undo,redo) {
 export function setEditing(value,notify=true) {
   editing=value;
   document.body.classList.toggle('report-editing',value);
-  const root=region();if(root){root.contentEditable=String(value);protect();}
+  // autocorrect: macOS marks a misspelt word but does not change it; a change also took the click that ended the word, on Save for instance.
+  const root=region();if(root){root.contentEditable=String(value);root.setAttribute('autocorrect','off');protect();}
   const toggle=document.getElementById('report-edit-toggle');
   if(toggle){toggle.textContent=value?'Done':'Edit report';toggle.title=value?'Done editing':'Edit report';toggle.setAttribute('aria-label',toggle.title);toggle.setAttribute('aria-pressed',String(value));}
   const tools=document.getElementById('report-format-tools');if(tools)tools.hidden=!value;

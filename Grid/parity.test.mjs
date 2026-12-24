@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {WorkbookStore} from './workbook.mjs';
 import {csvWorkbook,parseCSV} from './csv.mjs';
 import {worksheetPrintHTML,entryTablePrintHTML} from './printing.mjs';
@@ -25,4 +26,9 @@ test('legacy export includes unchanged loaded cells, while regular save remains 
  assert.equal(book.exportColumns().sheets[0].columns.length,0);
  const all=book.exportColumns(true).sheets[0].columns;assert.equal(all.length,2);assert.equal(all[1].texts.get(0),'0012');
  assert.equal(book.exportColumns().sheets[0].columns.length,0);
+});
+
+test('macOS does not correct what is typed in a cell, a form or a diagram, and the click that ends a word is not lost',async()=>{
+ for(const page of ['Grid/index','Grid/operation','Grid/chi-square','GraphicalModels/index'])
+  assert.match(await readFile(new URL(`../Content/${page}.html`,import.meta.url),'utf8'),/<body spellcheck="false">/,page);
 });

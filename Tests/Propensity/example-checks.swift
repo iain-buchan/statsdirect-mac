@@ -57,6 +57,9 @@ extension PropensityChecks {
         try await press(guide, "#weight")
         try await press(guide, "[name='target'][value='ATT']")
         try await choose(guide, "#plan", eligibility)
+        _ = try await page(guide, "q('#plan').dispatchEvent(new FocusEvent('focusin',{bubbles:true}))")
+        try check(try await holds(guide, "q('#plan').spellcheck && q('#plan').getAttribute('autocorrect')==='off' && [...document.querySelectorAll('input')].every(field=>!field.spellcheck)"),
+                  "typed values are not changed, and a misspelt word in the note is marked only")
         try await press(guide, "#confirmStudy")
         try await press(guide, "#next")
         try await press(guide, "#allLinear")
@@ -249,6 +252,11 @@ extension PropensityChecks {
             """) as? Bool
         try check(idle == true && !pane.isBusy && !pane.hasWorkspace && !pane.aiWrittenScript,
                   "Script is editable and ready with no command, execution or prior workspace")
+        let top = try await js(tab.web, """
+            const editor=document.getElementById('script-source');
+            return document.activeElement===editor && editor.selectionStart===0 && editor.selectionEnd===0 && editor.scrollTop===0 && editor.scrollHeight>editor.clientHeight;
+            """) as? Bool
+        try check(top == true, "a long script opens at its first line, where its settings are")
         let method = pairs == 0 ? "lm(outcome ~ treated" : "matching <- list("
         try check(code.contains(method) && code.contains("includeEffect <- TRUE") && code.contains("d <- data.frame(") &&
                   !code.contains("NSW1") && !code.contains("PSID") && !code.contains(eligibility),

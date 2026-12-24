@@ -3,7 +3,16 @@ import WebKit
 import UniformTypeIdentifiers
 
 // The Learning page talks to its host through window.statsDirectHost (Learn/HOST-CONTRACT.md); on the Mac it forwards to the WebKit message handler.
-let learningHostScript = WKUserScript(source: "window.statsDirectHost={platform:'mac',postMessage:body=>window.webkit?.messageHandlers?.statsDirectLearn?.postMessage(body)};", injectionTime: .atDocumentStart, forMainFrameOnly: true)
+// What people type there stays as typed: a name, a course title or a search is never corrected, and a question or an answer is marked but not
+// changed. A change also took the click that ended the word, on Ask for instance.
+let learningHostScript = WKUserScript(source: """
+window.statsDirectHost={platform:'mac',postMessage:body=>window.webkit?.messageHandlers?.statsDirectLearn?.postMessage(body)};
+addEventListener('focusin',event=>{
+  const field=event.target;
+  if(field.matches?.('textarea'))field.setAttribute('autocorrect','off');
+  else if(field.matches?.('input'))field.setAttribute('spellcheck','false');
+},true);
+""", injectionTime: .atDocumentStart, forMainFrameOnly: true)
 
 extension Viewer {
     var learningFolder: URL {

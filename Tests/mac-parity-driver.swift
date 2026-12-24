@@ -99,6 +99,11 @@ import PDFKit
                 .concat([save.textContent,save.getBoundingClientRect().bottom,innerHeight,body.scrollHeight,body.clientHeight,root.scrollHeight,document.querySelector('[name=colour0]').value]).join(' ');})()
             """) as? String ?? ""
         try check(wrong.hasPrefix("Save options "),"Graphics Options shows Windows' choices, scrolls and keeps Save in view [\(wrong)]")
+        try check(try await yes(page,"""
+            [...document.querySelectorAll('.settings-form input[type=color]')].every(field=>{const s=getComputedStyle(field);
+              return field.clientHeight-parseFloat(s.paddingTop)-parseFloat(s.paddingBottom)>=14&&field.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight)>=30;})
+            """),"each colour has room to be seen in its box")
+        try check(try await yes(page,"[...document.querySelectorAll('input,textarea')].every(field=>!field.spellcheck)"),"what is typed in a form is not changed")
         v.window.setContentSize(size)
         try await set(page,"labelFamily","Verdana");try await set(page,"titleFamily","Georgia");try await set(page,"colour0","#c81e64")
         _=try await js(page,"document.querySelector('[name=boxAxes]').click();document.querySelector('.settings-form .actions button[type=submit]').click()")

@@ -133,5 +133,10 @@ extension GraphicalChecks {
         try await doubleClick(second, 0)
         try await shown("the diagram of the second report", "This is the diagram in \(second.title).")
         v.tabs.selectTabViewItem(report.item)
+
+        // A report prints from its own tab, with its name, the date and the page number, as the other documents do.
+        let pages = try await printed(report.web.pagePrintOperation(title: v.printTitle(report)), on: v.window, paper: NSSize(width: 595, height: 842), side: .portrait)
+        try numbered(pages, "a report", name: report.title)
+        try check(pages.string?.contains("StatsDirect-DAG") == false, "A printed report shows the picture and not the diagram that it carries")
     }
 }

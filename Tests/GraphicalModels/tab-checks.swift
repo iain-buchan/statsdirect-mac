@@ -107,13 +107,27 @@ extension GraphicalChecks {
         let sheets = try await printed(long, on: v.window, paper: NSSize(width: 595, height: 842), side: .portrait)
         try check(sheets.pageCount > 2 && (1...150).allSatisfy { sheets.string?.contains("Line \($0).") == true }, "a long page prints whole on \(sheets.pageCount) sheets")
         try numbered(sheets, "a long page", name: "Report & 1.html")
+        // Before macOS 27 the app draws the head and foot itself. The sheets are the same.
+        let drawn = PrintedEdges.needed
+        PrintedEdges.needed = true
+        defer { PrintedEdges.needed = drawn }
+        let older = try await printed(long, on: v.window, paper: NSSize(width: 595, height: 842), side: .portrait)
+        try numbered(older, "a long page, as before macOS 27", name: "Report & 1.html")
+        func lines(_ pdf: PDFDocument) -> [[Int]] {
+            (0..<pdf.pageCount).map { sheet -> [Int] in
+                let text = pdf.page(at: sheet)?.string ?? ""
+                return (1...150).filter { text.contains("Line \($0).") }
+            }
+        }
+        try check(lines(older) == lines(sheets), "and the same lines stand on the same sheets")
         // The diagram's own Undo button: with the cursor in the field above, Edit ▸ Undo takes back the typing there.
         _ = try await js(editor.web, "const b=document.getElementById('undo');b.click();b.click();return true")
         try await wait("an empty diagram again") { !editor.drawn && !v.validateMenuItem(item) }
         try check(try await js(editor.web, "return window.statsDirectDAG.encode()") as? String == before, "Printing changes nothing in the diagram")
     }
 
-    /// The name and the number on every sheet. macOS 27 draws them; an earlier macOS may leave them out, which is no fault of the page.
+    /// The name and the number on every sheet. macOS 27 draws them, and before that the app does (`PrintedEdges`). On an earlier macOS
+    /// a page without them is noted and not failed: it prints as it did before 1.2.12.
     static func numbered(_ pdf: PDFDocument, _ what: String, name: String? = nil) throws {
         let count = pdf.pageCount
         let sheets = (0..<count).map { pdf.page(at: $0)?.string ?? "" }
@@ -124,11 +138,15 @@ extension GraphicalChecks {
         try check(all, "every sheet has its page number at the foot: \(what)")
     }
 
-    /// The pages of a print operation, saved as a PDF with no print panel.
     static func printed(_ page: DocumentPrintView, on window: NSWindow, paper: NSSize, side: NSPrintInfo.PaperOrientation) async throws -> PDFDocument {
+        defer { withExtendedLifetime(page) {} }
+        return try await printed(page.operation(), on: window, paper: paper, side: side)
+    }
+    /// The pages of a print operation, saved as a PDF with no print panel.
+    static func printed(_ operation: NSPrintOperation, on window: NSWindow, paper: NSSize, side: NSPrintInfo.PaperOrientation) async throws -> PDFDocument {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("diagram-\(UUID().uuidString).pdf")
         defer { try? FileManager.default.removeItem(at: file) }
-        let operation = page.operation(), info = operation.printInfo
+        let info = operation.printInfo
         info.paperSize = paper; info.orientation = side
         info.jobDisposition = .save; info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = file
         operation.printInfo = info

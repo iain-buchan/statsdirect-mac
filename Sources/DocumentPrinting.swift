@@ -3,15 +3,59 @@ import WebKit
 
 extension WKWebView {
     /// This page on paper: its name and the date at the head, the page number at the foot, as Windows 5.4.19 prints a page (UI/PagePrinting.cs).
-    /// AppKit draws both in the margins, clear of the edge that many printers cannot reach, and only while the view is in a window.
-    /// Where macOS leaves them out, the page prints without.
+    /// macOS 27 draws both in the margins, clear of the edge that many printers cannot reach, and only while the view is in a window.
+    /// Earlier versions leave them out of a web page, and `PrintedEdges` draws them. The page has the same room either way.
     func pagePrintOperation(title: String) -> NSPrintOperation {
         let info = NSPrintInfo.shared.copy() as! NSPrintInfo
-        info.topMargin = 54; info.bottomMargin = 54; info.leftMargin = 36; info.rightMargin = 36
-        info.dictionary()[NSPrintInfo.AttributeKey.headerAndFooter] = true
+        var margin: CGFloat = 54
+        if PrintedEdges.needed { PrintedEdges.add(to: self, name: title); margin -= PrintedEdges.height }
+        else { info.dictionary()[NSPrintInfo.AttributeKey.headerAndFooter] = true }
+        info.topMargin = margin; info.bottomMargin = margin; info.leftMargin = 36; info.rightMargin = 36
         let operation = printOperation(with: info)
         operation.jobTitle = title
         return operation
+    }
+}
+
+/// The head and foot of a printed web page before macOS 27. WebKit asks the page's UI delegate for them (WKUIDelegatePrivate.h, since
+/// macOS 10.12), so this one stands in front of the delegate that the page has and hands everything else on to it.
+final class PrintedEdges: NSObject, WKUIDelegate {
+    @MainActor static var needed: Bool = { if #available(macOS 27, *) { return false } else { return true } }()
+    nonisolated static let height: CGFloat = 18
+    private static var key: UInt8 = 0
+    private let name: String, moment = Date().formatted(date: .numeric, time: .shortened)
+    nonisolated(unsafe) private weak var page: NSObject?
+
+    @MainActor static func add(to web: WKWebView, name: String) {
+        let behind = (web.uiDelegate as? PrintedEdges)?.page ?? web.uiDelegate as? NSObject
+        let edges = PrintedEdges(name: name, page: behind)
+        objc_setAssociatedObject(web, &key, edges, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        web.uiDelegate = edges
+    }
+    private init(name: String, page: NSObject?) { self.name = name; self.page = page; super.init() }
+    override func responds(to selector: Selector!) -> Bool { super.responds(to: selector) || page?.responds(to: selector) == true }
+    override func forwardingTarget(for selector: Selector!) -> Any? { page }
+
+    // WebKit may print from a thread of its own.
+    @objc(_webViewHeaderHeight:) nonisolated func headerHeight(_ web: WKWebView) -> CGFloat { Self.height }
+    @objc(_webViewFooterHeight:) nonisolated func footerHeight(_ web: WKWebView) -> CGFloat { Self.height }
+    @objc(_webView:drawHeaderInRect:forPageWithTitle:URL:) nonisolated func drawHeader(_ web: WKWebView, in rect: CGRect, title: String?, url: URL?) {
+        let date = draw(moment, in: rect, atEnd: true)
+        draw(name, in: CGRect(x: rect.minX, y: rect.minY, width: max(0, rect.width - date - 12), height: rect.height), atEnd: false)
+    }
+    @objc(_webView:drawFooterInRect:forPageWithTitle:URL:) nonisolated func drawFooter(_ web: WKWebView, in rect: CGRect, title: String?, url: URL?) {
+        guard let operation = NSPrintOperation.current else { return }
+        // With a range of pages chosen in the panel, how many the document has is not known here.
+        let whole = operation.printInfo.dictionary()[NSPrintInfo.AttributeKey.allPages] as? Bool ?? true
+        draw("Page \(operation.currentPage)" + (whole ? " of \(operation.pageRange.length)" : ""), in: rect, atEnd: true)
+    }
+    /// One line, cut short where it does not fit; the width that it takes.
+    @discardableResult nonisolated private func draw(_ text: String, in rect: CGRect, atEnd: Bool) -> CGFloat {
+        let style = NSMutableParagraphStyle(); style.lineBreakMode = .byTruncatingTail; style.alignment = atEnd ? .right : .left
+        let words = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 8), .foregroundColor: NSColor.black, .paragraphStyle: style])
+        let size = words.size()
+        words.draw(with: CGRect(x: rect.minX, y: rect.midY - size.height / 2, width: rect.width, height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        return size.width
     }
 }
 

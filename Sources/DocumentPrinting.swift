@@ -11,6 +11,14 @@ extension WKWebView {
         if PrintedEdges.needed { PrintedEdges.add(to: self, name: title); margin -= PrintedEdges.height }
         else { info.dictionary()[NSPrintInfo.AttributeKey.headerAndFooter] = true }
         info.topMargin = margin; info.bottomMargin = margin; info.leftMargin = 36; info.rightMargin = 36
+        // WebKit puts the typing cursor on paper too, where the page has the keyboard.
+        evaluateJavaScript("""
+        if (!window.statsDirectPrintSheet) {
+          window.statsDirectPrintSheet = new CSSStyleSheet();
+          window.statsDirectPrintSheet.replaceSync('@media print { * { caret-color: transparent !important; } }');
+          document.adoptedStyleSheets = [...document.adoptedStyleSheets, window.statsDirectPrintSheet];
+        }
+        """)
         let operation = printOperation(with: info)
         operation.jobTitle = title
         return operation

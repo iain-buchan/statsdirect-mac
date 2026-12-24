@@ -125,6 +125,7 @@ final class HelpPane: NSObject, WKNavigationDelegate, WKUIDelegate, NSSplitViewD
     static var keyboardNavigation: () -> Bool = { NSApp.isFullKeyboardAccessEnabled }
     // Injectable only for native verification; normal clicks use the system browser.
     var willShow: (() -> Void)?
+    var didHide: (() -> Void)?
     var externalLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
     // The help pages are the web reader. Inside this pane its banner, search box and menu button repeat the native
     // Home, Contents, Index and search controls, so they are hidden here only, as in the Windows help window (5.3.4).
@@ -589,6 +590,7 @@ final class HelpPane: NSObject, WKNavigationDelegate, WKUIDelegate, NSSplitViewD
         visible = false; temporarilyFloating = false
         view.removeFromSuperview(); floatingWindow?.orderOut(nil); split?.adjustSubviews()
         if owner?.isVisible == true { (owner?.attachedSheet ?? owner)?.makeKeyAndOrderFront(nil) }
+        didHide?()
     }
     func windowShouldClose(_ sender:NSWindow) -> Bool { hide(); return false }
     func splitView(_ splitView:NSSplitView,constrainMinCoordinate proposedMinimumPosition:CGFloat,ofSubviewAt dividerIndex:Int) -> CGFloat { 320 }

@@ -1480,6 +1480,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         stop()
         view.removeFromSuperview()
         viewer.workspaceSplit.adjustSubviews()
+        viewer.giveKeyboardToDocument()
     }
 
     /// The narrowest the divider can make the pane: the split's delegate (HelpPane) stops it 340 points from the right edge.

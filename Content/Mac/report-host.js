@@ -125,7 +125,27 @@
   document.addEventListener('selectionchange',()=>remember(window.getSelection()?.anchorNode));
   root.addEventListener('pointerdown',event=>remember(event.target));
   // F1 never reaches this page: the app takes the key, and asks here for the result that the toolbar's Method Help would explain.
-  window.StatsDirectMacReport={currentResult:()=>current()?.dataset.resultId ?? null};
+  // WebKit lets go of the selection when another document or pane takes the keyboard, and has the caret at the start of the report when the
+  // report gets it back. The page does not hear of all this, or late, so the app says when the keyboard goes and when it is back
+  // (ReportWebView, Sources/main.swift). What Find has selected in the meantime stays.
+  let left=null;
+  function letGo(selection) {
+    if(!selection.rangeCount)return true;
+    if(!selection.isCollapsed||!root.contains(selection.anchorNode))return false;
+    const before=document.createRange();before.setStart(root,0);before.setEnd(selection.anchorNode,selection.anchorOffset);
+    return !before.toString().trim()&&!before.cloneContents().querySelector('.report-media,svg,img,table,hr');
+  }
+  function keyboard(here) {
+    const selection=window.getSelection();
+    if(!here) {
+      if(selection.rangeCount&&root.contains(selection.anchorNode))left=selection.getRangeAt(0).cloneRange();
+      return;
+    }
+    const range=left;left=null;
+    if(!range||!root.isContentEditable||document.activeElement!==root||!root.contains(range.commonAncestorContainer)||!letGo(selection))return;
+    selection.removeAllRanges();selection.addRange(range);
+  }
+  window.StatsDirectMacReport={currentResult:()=>current()?.dataset.resultId ?? null,keyboard};
   // An empty report still accepts typing and paste. The native model records
   // this draft only upon an actual edit, preserving clean state and undo.
   function ensureDraft() {

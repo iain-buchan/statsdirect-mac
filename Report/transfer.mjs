@@ -150,7 +150,12 @@ export function cutPrepared(token) {
   });
 }
 // The region takes the focus (so that keys reach the editor) and the range becomes the selection.
-export function selectRange(range){region()?.focus({preventScroll:true});const sel=selection();sel.removeAllRanges();sel.addRange(range);}
+export function selectRange(range){
+  region()?.focus({preventScroll:true});
+  const sel=selection();sel.removeAllRanges();sel.addRange(range);
+  // selectionchange is asynchronous. A key can arrive first and need this exact range.
+  host?.remember?.();
+}
 function insertion(html,entry) {
   const holder=document.createElement('div');holder.innerHTML=html;
   let next=Math.max(-1,...[...entry.querySelectorAll('svg[data-report-chart-index]')].map(el=>Number(el.dataset.reportChartIndex)))+1;

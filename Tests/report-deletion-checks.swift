@@ -412,6 +412,8 @@ extension ReportExportTests {
         v.remove(left)
         try await wordsWithoutAKey(v)
         try await typingAfterAChangeOfTabs(v)
+        try await keysOnCharts(v)
+        try await printsNoCaret(v)
         // A new report has the keyboard and its caret from the start, also when the keyboard was outside the tabs (in Help or the AI pane).
         let elsewhere = NSTextField(frame: NSRect(x: 4, y: 4, width: 120, height: 22))
         v.window.contentView!.addSubview(elsewhere); v.window.makeFirstResponder(elsewhere)
@@ -576,11 +578,22 @@ extension ReportExportTests {
             }
         }
         func hasKeyboard(_ doc: Document) -> Bool { (v.window.firstResponder as? NSView)?.isDescendant(of: doc.web) == true }
+        // A page has the keyboard only in the active window. Another program that comes forward during the test takes that away.
+        func inFront(_ what: String) async throws {
+            for _ in 0..<50 where !(NSApp.isActive && v.window.isKeyWindow) {
+                NSApp.activate(ignoringOtherApps: true); v.window.makeKeyAndOrderFront(nil)
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            if !(NSApp.isActive && v.window.isKeyWindow) { print("NOTE: not the active window before \(what): app active \(NSApp.isActive), window key \(v.window.isKeyWindow)"); fflush(stdout) }
+        }
         let doc = try await oneResult(v, "<h3>Kept result</h3><p>Finding</p>"), other = try await oneResult(v, "<h3>Other result</h3>")
         v.tabs.selectTabViewItem(doc.item)
         _ = try await doc.web.evaluateJavaScript("(()=>{const n=document.querySelector('#report-results p').firstChild;document.getElementById('report-results').focus();getSelection().collapse(n,n.length)})()")
+        // The page hears of a new caret a moment after it has been placed. A person takes longer than that to change the tab.
+        try await settled(doc); try await Task.sleep(nanoseconds: 200_000_000)
         // Twice there and back: AppKit itself gave the keyboard to a document only the first time.
         for (round, word) in ["one", "two"].enumerated() {
+            try await inFront("round \(round)")
             v.tabs.selectTabViewItem(other.item); try await Task.sleep(nanoseconds: 200_000_000)
             precondition(hasKeyboard(other), "round \(round): the other document has the keyboard, not \(String(describing: v.window.firstResponder))")
             v.tabs.selectTabViewItem(doc.item); try await Task.sleep(nanoseconds: 200_000_000)
@@ -588,22 +601,49 @@ extension ReportExportTests {
             type(word)
             let expected: String = round == 0 ? "h3:Kept result p:Findingone" : "h3:Kept result p:Findingonetwo"
             let seen = try await blocksReach(doc, expected)
-            precondition(seen == expected, "typing after the report came back to the front, round \(round): \(seen)")
+            precondition(seen == expected, "typing after the report came back to the front, round \(round): \(seen) (app active \(NSApp.isActive), window key \(v.window.isKeyWindow))")
         }
+        // A pane beside the documents had the keyboard and is closed: the document has it again.
+        try await inFront("the calculator")
+        v.calculatorPane.open(); try await Task.sleep(nanoseconds: 200_000_000)
+        precondition(v.calculatorPane.isFocused && !hasKeyboard(doc), "the calculator that has just opened has the keyboard")
+        v.calculatorPane.hide(); try await Task.sleep(nanoseconds: 200_000_000)
+        precondition(hasKeyboard(doc), "the report has the keyboard after the calculator, not \(String(describing: v.window.firstResponder))")
+        v.helpPane.open(); try await Task.sleep(nanoseconds: 500_000_000); v.window.makeFirstResponder(v.helpPane.web)
+        precondition(v.helpPane.isFocused && !hasKeyboard(doc), "Help has the keyboard")
+        v.helpPane.hide(); try await Task.sleep(nanoseconds: 200_000_000)
+        precondition(hasKeyboard(doc), "the report has the keyboard after Help, not \(String(describing: v.window.firstResponder))")
         // The keyboard back from elsewhere in the window: the caret is where it was, and a click puts it where the click is.
+        try await inFront("the last keys")
         v.window.makeFirstResponder(nil); try await Task.sleep(nanoseconds: 200_000_000)
         v.window.makeFirstResponder(doc.web); try await Task.sleep(nanoseconds: 200_000_000)
         type("one")
         let again = try await blocksReach(doc, "h3:Kept result p:Findingonetwoone")
         precondition(again == "h3:Kept result p:Findingonetwoone", "typing after the keyboard came back: \(again)")
+        // The keyboard goes and comes several times in one go: WebKit tells the page of some of it late, and of some of it not at all.
+        for round in 0..<3 {
+            v.window.makeFirstResponder(nil); v.window.makeFirstResponder(doc.web)
+            v.calculatorPane.open(); v.calculatorPane.hide()
+            v.tabs.selectTabViewItem(other.item); v.tabs.selectTabViewItem(doc.item)
+            try await Task.sleep(nanoseconds: round == 0 ? 20_000_000 : 250_000_000)
+        }
+        type("two")
+        let quick = try await blocksReach(doc, "h3:Kept result p:Findingonetwoonetwo")
+        precondition(quick == "h3:Kept result p:Findingonetwoonetwo", "typing after the keyboard went and came quickly: \(quick)")
+        // What Find selects while it has the keyboard stays selected when the report gets it back.
+        v.window.makeFirstResponder(nil); try await Task.sleep(nanoseconds: 200_000_000)
+        let found = try await v.reportFindNext(doc, term: "Kept", matchCase: true, backwards: false)
+        v.window.makeFirstResponder(doc.web); try await Task.sleep(nanoseconds: 200_000_000)
+        let kept = try await doc.web.evaluateJavaScript("String(getSelection())") as? String ?? ""
+        precondition(found && kept == "Kept", "the word that Find has selected, back in the report: \(kept)")
         v.window.makeFirstResponder(nil); try await Task.sleep(nanoseconds: 200_000_000)
         let first = try await doc.web.evaluateJavaScript("(()=>{const r=document.createRange(),n=document.querySelector('#report-results p').firstChild;r.setStart(n,0);r.setEnd(n,1);const b=r.getBoundingClientRect();return [b.x+1,b.y+b.height/2]})()") as! [Double]
         // The window hands over the keyboard and then the click, in one go, as AppKit does.
         v.window.makeFirstResponder(doc.web); pressPage(v, doc.web, at: first)
         try await settled(doc); try await Task.sleep(nanoseconds: 200_000_000)
         type("two")
-        let clicked = try await blocksReach(doc, "h3:Kept result p:twoFindingonetwoone")
-        precondition(clicked == "h3:Kept result p:twoFindingonetwoone", "typing after a click that brings the keyboard back: \(clicked)")
+        let clicked = try await blocksReach(doc, "h3:Kept result p:twoFindingonetwoonetwo")
+        precondition(clicked == "h3:Kept result p:twoFindingonetwoonetwo", "typing after a click that brings the keyboard back: \(clicked)")
         v.remove(other); v.remove(doc)
         print("PASS: a document that comes to the front has the keyboard, and typing goes on where the caret was"); fflush(stdout)
     }

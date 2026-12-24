@@ -181,6 +181,13 @@ final class ReportWebView: WKWebView {
     /// text again, which it does a moment later, unless another key has been pressed since.
     private var lastKey: NSEvent?
     override func keyDown(with event: NSEvent) { lastKey = event; super.keyDown(with: event) }
+    /// The page of a report hears that the keyboard goes before WebKit lets go of the selection, and that it is back after WebKit has
+    /// put the caret at the start of the report: typing goes on where the caret was (keyboard, Content/Mac/report-host.js).
+    override func resignFirstResponder() -> Bool { tellKeyboard(false); return super.resignFirstResponder() }
+    override func becomeFirstResponder() -> Bool { let taken = super.becomeFirstResponder(); if taken { tellKeyboard(true) }; return taken }
+    private func tellKeyboard(_ here: Bool) {
+        if document?.kind == "report" { evaluateJavaScript("window.StatsDirectMacReport?.keyboard(\(here))") }
+    }
     func repeatAccent(tries: Int = 30) {
         guard let key = lastKey, key.characters?.isEmpty == true, tries > 0 else { return }
         guard inputContext != nil else {
@@ -317,7 +324,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             self?.scriptAI.hide()
             self?.worksheetAI?.makeRoomForHelp()
         }
+        helpPane.didHide = { [weak self] in self?.giveKeyboardToDocument() }
         calculatorPane.attach(to: documentSplit, owner: window)
+        calculatorPane.didHide = { [weak self] in self?.giveKeyboardToDocument() }
         calculatorPane.showHelp = { [weak self] in self?.calculatorHelp() }
         calculatorPane.evaluate = { [weak self] expression, completion in
             let culture = Locale.current.identifier.components(separatedBy:"@")[0].replacingOccurrences(of:"_",with:"-")
@@ -673,9 +682,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if windowsMenu != nil { updateWindowMenu() }
         giveKeyboardToDocument()
     }
-    /// The document in front has the keyboard, so that one can go on typing after a change of tabs. AppKit left it with the window when
-    /// a document came back to the front, and what was typed then was lost. Someone typing in a pane beside the documents keeps it.
-    private func giveKeyboardToDocument() {
+    /// The document in front has the keyboard, so that one can go on typing after a change of tabs and when a pane has been closed. AppKit
+    /// left it with the window, and what was typed then was lost. Someone typing in a pane beside the documents keeps it.
+    func giveKeyboardToDocument() {
         guard let doc = active, let shown = doc.item.view else { return }
         if let held = window.firstResponder as? NSView, held.window === window,
            !held.isDescendant(of: tabs) || held.isDescendant(of: shown) { return }

@@ -2394,7 +2394,9 @@ extension WorksheetAIHarness {
         try check(viewer.chatGPTTutor.account != nil && !loggedInAgain && pane.input.string == "KEEP_WHILE_CONNECTING",
                   "the existing account becomes usable without signing in again and the draft is ready to send")
         pane.input.string = ""
+        viewer.window.makeFirstResponder(pane.input)
         pane.hide()
+        try check(viewer.active != nil && viewer.window.firstResponder === viewer.active?.web, "the worksheet has the keyboard when AI Assist is closed")
     }
 
     func sharedReads() async throws -> (Document, Document) {

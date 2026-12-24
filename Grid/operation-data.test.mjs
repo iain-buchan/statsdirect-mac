@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {worksheetInput,worksheetRows,worksheetSelection,refusedWorksheetAnswer,headingsOnly,HEADINGS_ONLY} from './operation-data.mjs';
+import {worksheetInput,worksheetRows,worksheetSelection,refusedWorksheetAnswer,headingsOnly,HEADINGS_ONLY,columnsWanted} from './operation-data.mjs';
 const source={name:'Book / Sheet',firstRow:2,rows:4,columns:['A','B'],cells:[{col:0,row:1,text:'12'},{col:0,row:3,text:'14'},{col:1,row:1,text:'20'},{col:1,row:2,text:'21'}]};
 test('worksheet selection preserves requested column order, row alignment and missing tail',()=>{
  const value=worksheetInput(source,[1,0],2,4);
@@ -211,4 +211,12 @@ test('a refused worksheet answer is restored as its worksheet columns and rows, 
   assert.deepEqual(refusedWorksheetAnswer({...live,workbook:'other.xlsx'},answer),{gone:true});
   assert.deepEqual(refusedWorksheetAnswer({...live,columns:['y','x1']},answer),{gone:true});
   assert.deepEqual(refusedWorksheetAnswer({...source,name:'Other / Sheet'},snapshot),{gone:true});
+});
+test('the form says how many columns to choose',()=>{
+  const inOrder='Choose columns in the order required by the question. ';
+  assert.equal(columnsWanted(1,1),'Choose one column.');
+  assert.equal(columnsWanted(2,2),inOrder+'2 columns are needed.');
+  assert.equal(columnsWanted(2,200),inOrder+'2–200 columns allowed.');
+  assert.equal(columnsWanted(1,10000),inOrder+'At least one column.');
+  assert.equal(columnsWanted(2,10000),inOrder+'At least 2 columns.');
 });

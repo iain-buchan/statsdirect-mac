@@ -73,6 +73,12 @@ export function worksheetInput(source, selected, first, last, layout) {
 // `match` is the prompt of labels or categories that go with numbers already chosen: how many rows those have, and which. A range
 // with one row more, or one that starts in the row above them, begins with its heading (Windows CellArrayProcessor: rowLengthHint + 1
 // and StartsAboveData). Labels may be fewer than the rows selected for the numbers, so their count alone does not show it.
+// What the form says above the columns to tick. A maximum of 10,000 or more stands for no limit.
+export function columnsWanted(min, max) {
+  if (min === 1 && max === 1) return 'Choose one column.';
+  const allowed = max >= 10000 ? `At least ${min === 1 ? 'one column' : `${min} columns`}.` : min === max ? `${min} columns are needed.` : `${min}–${max} columns allowed.`;
+  return 'Choose columns in the order required by the question. ' + allowed;
+}
 export function suggestedSliceHeading(slice, mode, match) {
   if (slice.firstRow === 1 && slice.sheet) return 'sheet';
   const numeric = typeof mode === 'string' && mode.startsWith('Numeric');

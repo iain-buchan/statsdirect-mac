@@ -654,7 +654,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if let doc = active, doc.kind == "grid" { analysisSourceID = doc.id }
         if let doc = active, doc.reportEntries != nil { activeReportID = doc.id }
         window.title = active.map { "\($0.title) · StatsDirect" } ?? "StatsDirect"
-        status.stringValue = running ? "Running analysis…" : "\(documents.count) open documents · \(active?.kind.capitalized ?? "Ready")"
+        status.stringValue = running ? "Running analysis…" : "\(openDocuments) · \(active?.kind.capitalized ?? "Ready")"
         if windowsMenu != nil { updateWindowMenu() }
     }
     @discardableResult
@@ -949,8 +949,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
         tabs.removeTabViewItem(doc.item)
         graphicalModels?.workbooksChanged()
-        updateWindowMenu(); status.stringValue = "\(documents.count) open documents"
+        updateWindowMenu(); status.stringValue = openDocuments
     }
+    private var openDocuments: String { documents.count == 1 ? "1 open document" : "\(documents.count) open documents" }
     @objc func back() { helpPane.back() }
     @objc func forward() { helpPane.forward() }
     /// File ▸ Open… opens documents whatever tab is in front, as on Windows. A diagram file is opened with the Graphical

@@ -166,7 +166,7 @@ struct GroupIdentifierTests {
         // identifier "01" as the text label it is (not 1) and naming the blocks, so the R script sees the labels. A column without a
         // title is named by its letter, as on Windows.
         let nestedRecord=nestedResult["record"] as? String ?? ""
-        precondition(nestedRecord.contains("\"kind\":\"frame2d\"") && nestedRecord.contains("B_01 (C_north)"),"the nested record: \(nestedRecord)")
+        precondition(nestedRecord.contains("\"kind\":\"frame2d\"") && nestedRecord.contains("B_01 (C_east)") && nestedRecord.contains("B_1 (C_north)"),"the nested record: \(nestedRecord)")
         print("PASS: native nested group/subgroup selection and layout fallback; distinct subgroups calculate; numeric-looking group identifiers stay as text in R")
 
         // Analysis of covariance from long data: a predictor column, two Y replicate columns and a group identifier column.

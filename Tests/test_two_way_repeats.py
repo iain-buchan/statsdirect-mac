@@ -212,7 +212,7 @@ def nested_groups(session):
 
 PREDICTORS = 'Select predictor (X) series — one column per group'
 NO_PAIRS = 'Error: group %s has no rows with both X and Y observations.'
-NO_NUMBERS = 'You must select numerical data for this function'
+NO_NUMBERS = 'Error: group %s has no numeric observations.'
 
 
 def sheet(first=2, **columns):
@@ -267,7 +267,7 @@ def covariance(session):
     right = {key: value[0] for key, value in by_column(x1, y1, x2, y2).items()}
     def again(target, wrong, label): asked_again(session, 'GroupedCovariance', right, target, wrong, 'covariance, ' + label)
     again(outcomes[0], [(sheet(Y1=y1[:5]), row_count(6, 5)), (sheet(Y1=y1 + [13]), row_count(6, 7))], 'a row of Y too few, then one too many')
-    again(outcomes[1], [(sheet(Y2=['', '*', '', '', '', '']), NO_NUMBERS)], 'a Y column without a number')
+    again(outcomes[1], [(sheet(Y2=['', '*', '', '', '', '']), NO_PAIRS % 'High')], 'a Y column without a number')
     again(outcomes[0], [(sheet(Y1=['', '', 5, '', '', '']), NO_PAIRS % 'Low')], 'Y values only where X is blank')
     # As many rows, but one row down: every value would stand beside the wrong X value.
     again(outcomes[0], [(sheet(3, Y1=y1), 'Error: column A provides data from rows 3 to 8. Each selected column must provide data from rows 2 to 7.\r\n\r\n'
@@ -283,7 +283,7 @@ def covariance(session):
             session.request(action='answer', id=id, token=state['token'], value=given[key]); state = session.wait(id)
         at = state['prompt']['prompt']; session.request(action='cancel', id=id); state = session.wait(id)
         check(at.startswith('Group 2:') and state.get('state') == 'cancelled' and not state.get('html'), f'covariance: Cancel at "{at}" ends the analysis: {state.get("state")}')
-    again(PREDICTORS, [(sheet(Low=['', '*', '', '', '', ''], High=x2), NO_NUMBERS)], 'an X column without a number')
+    again(PREDICTORS, [(sheet(Low=['', '*', '', '', '', ''], High=x2), NO_NUMBERS % 'Low')], 'an X column without a number')
 
 
 def grouped_ranges(session):

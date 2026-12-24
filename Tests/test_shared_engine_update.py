@@ -722,21 +722,34 @@ def selection_end_rules(session, reference):
             'The groups have different numbers of observations. Choose groups of equal size, or accept padding with missing data.')
     print("PASS: a matched selection is refused in Windows's words by its rows of data, and unequal columns of one selection are padded to the longest only on agreement", flush=True)
 
-    # Correlations, sample sizes and other numbers aligned row by row keep every row selected (NumericPreserveRows), so labels that end at
-    # their data match numbers selected to theirs, not numbers selected past them. Windows refuses the same labels in the same words.
+    # Correlations, sample sizes and other numbers aligned row by row keep every row selected (NumericPreserveRows). Labels that end at their
+    # data match numbers selected to theirs and, since Windows 5.4.19, numbers selected past them: they fit when they reach the last number
+    # and start with the first. The rows after them have an empty label, and the results are those of the data alone.
     r, n, studies = [.51, .42, .4, .36], [60, 90, 130, 45], ['A', 'B', 'C', 'D']
     correlations = lambda numbers, labels: {'r': to_row(numbers, ['r'], [r]), 'n': to_row(numbers, ['n'], [n]),
                                             **({'studies': to_row(labels, ['Study'], [studies])} if labels else {})}
     exact, _ = completed(session, 'MetaCorrelation', correlations(5, 5))
     past, lengths = completed(session, 'MetaCorrelation', correlations(5, LAST_USED))
     assert lengths == {'r': None, 'n': 4, 'studies': 4} and past['values'] == exact['values'], (lengths, past['values'])
-    refused(session, 'MetaCorrelation', correlations(LAST_USED, LAST_USED), 'studies', row_count(298, 4))
+    for labels in (5, LAST_USED):
+        beyond, lengths = completed(session, 'MetaCorrelation', correlations(LAST_USED, labels))
+        kept = next(item for item in json.loads(beyond['record'])['inputs'] if item['name'] == 'studies')
+        assert beyond['values'] == exact['values'] and lengths == {'r': None, 'n': 298, 'studies': 298}, (labels, lengths, beyond['values'])
+        assert kept['kind'] == 'entered' and kept['columns'][0]['values'][:5] == [*studies, ''] and len(kept['columns'][0]['values']) == 298, kept
+    # Labels that stop short of the last number, or start one row below the first, do not fit.
+    short = correlations(LAST_USED, None) | {'studies': to_row(4, ['Study'], [studies[:3]])}
+    refused(session, 'MetaCorrelation', short, 'studies', row_count(298, 3))
+    lower = to_row(6, ['Study'], [['Heading', *studies]])
+    lower['range']['firstRow'] = 3; lower['columns'][0]['values'] = lower['columns'][0]['values'][1:]; lower['worksheet']['hasTitle'] = False
+    refused(session, 'MetaCorrelation', correlations(LAST_USED, None) | {'studies': lower}, 'studies', row_count(298, 4))
     unnamed, lengths = completed(session, 'MetaCorrelation', correlations(LAST_USED, None))
     pointer, held = acquired(unnamed, 'r')
     assert lengths['n'] == 298 and pointer['mode'] == 'NumericPreserveRows' and pointer['columns'][0]['rows'] == [1, 5] and held == [r], (lengths, pointer)
     totals, events = to_row(LAST_USED, ['Total'], [[100, 120, 90]]), to_row(LAST_USED, ['Events'], [[12, 20, 15]])
-    refused(session, 'ProportionMeta', {'sn': totals, 'sr': events, 'strata': to_row(LAST_USED, ['Study'], [['A', 'B', 'C']])}, 'strata', row_count(298, 3))
-    print('PASS: numbers kept row by row still ask for every row selected, and labels selected past their data match numbers selected to theirs', flush=True)
+    named = lambda numbers: completed(session, 'ProportionMeta', {'sn': to_row(numbers, ['Total'], [[100, 120, 90]]), 'sr': to_row(numbers, ['Events'], [[12, 20, 15]]),
+                                                                'strata': to_row(LAST_USED, ['Study'], [['A', 'B', 'C']])})[0]
+    assert named(LAST_USED)['values'] == named(4)['values'], named(LAST_USED)['values']
+    print('PASS: numbers kept row by row still ask for every row selected, and labels fit them when they reach the last number, as on Windows', flush=True)
 
     # A column without data is left out among others with some. Too few others are asked for again.
     result, _ = completed(session, 'OneWay', {'data': to_row(LAST_USED, ['One', 'Blank', 'Two', 'Three'], [groups[0], [], *groups[1:]])})
@@ -744,7 +757,11 @@ def selection_end_rules(session, reference):
     assert [c['title'] for c in pointer['columns']] == titles and [c['column'] for c in pointer['columns']] == [1, 3, 4] and held == groups, (pointer, held)
     compare(figures(result), reference['one_way'], 'one-way analysis of variance beside a blank column')
     refused(session, 'OneWay', {'data': to_row(LAST_USED, ['One', 'Blank'], [groups[0], []])}, 'data',
-            'Choose at least 2 columns with data. The selected rows are blank in column B.')
+            'Error: you must select 2 columns or more that have data, but only one of the 2 that you selected has data.')
+    windows = (ROOT / 'FullEngine/Upstream/StatsDirectUI/UI/frmSpreadsheetGear.cs').read_text(encoding='utf-8-sig')
+    for words in ('ERRCOLON + "you must select " + minimumColumns + " columns" + (minimumColumns == maximumColumns ? "" : " or more") + " that have data, but "',
+                  '(withData == 1 ? "only one" : "only " + withData) + " of the " + cellSelection.TotalColumns + " that you selected has data."'):
+        assert words in windows, words
     # Where missing values are left out altogether, Windows refuses a column without a number. The Mac gave a rank sum of -1.8E+308.
     for blank in ([], ['*'] * 4):
         for sample in (to_row(LAST_USED, ['One', 'Blank'], [groups[0], blank]), columns(groups[0], blank or [''])):

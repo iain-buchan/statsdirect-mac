@@ -158,12 +158,13 @@ internal static class HostParameters {
                 if (count < f.MinimumColumns(processor, context) || count > f.MaximumColumns(processor, context)) throw new ArgumentException($"Choose {f.MinimumColumns(processor, context)} to {f.MaximumColumns(processor, context)} columns.");
                 // Windows ProcessCellArrayNumericSkipMissing: where missing values are left out, a column without a number is refused.
                 if (!longLayout && f.SelectionMode == DataAcquisitionMode.NumericSkipMissing && frame.MinRows == 0) throw new ArgumentException("You must select numerical data for this function");
-                if (fromWorksheet && EndsAtData(f.SelectionMode)) LeaveOutBlankColumns(frame, f.MinimumColumns(processor, context));
+                if (fromWorksheet && EndsAtData(f.SelectionMode)) LeaveOutBlankColumns(frame, f.MinimumColumns(processor, context), f.MaximumColumns(processor, context));
                 // Windows GridSelectionProcessor.GetCellEqual: when an earlier input fixes the number of rows, every column must have it;
                 // when nothing does, columns that must be equally long and are not can be padded with missing data, if the user agrees.
                 var reference = f.HasLength ? null : MatchedFrame(f, context);
                 int? requiredRows = f.HasLength ? f.Length(processor, context) : reference?.MaxRows;
                 if (requiredRows is int needed) {
+                    if (f.SelectionMode == DataAcquisitionMode.Text && reference != null && LabelsEveryNumber(frame, needed, reference)) PadLabels(frame, needed);
                     if (frame.MinRows != needed || frame.MaxRows != needed) throw new ArgumentException(RowCountMessage(needed, frame.MinRows, frame.MaxRows));
                     if (reference != null) CheckSelectedRows(f, frame, reference);
                 } else if (f.ColumnsAreSameLength && frame.MinRows != frame.MaxRows) {
@@ -232,6 +233,25 @@ internal static class HostParameters {
             foreach (string name in f.SameLengthAsParameter)
                 if (context.TryGetValue(name, out var earlier) && earlier != null) return earlier.HasData && earlier.IsDataFrame ? earlier.AsDataFrame : null;
         return null;
+    }
+    // Windows GridSelectionProcessor.LabelsEveryNumber and RowsWithNumbers (5.4.19): labels fit numbers that were selected past their
+    // last row when they go at least as far as the last number and, where the worksheet rows of both are known, start with the first.
+    // The rows after them have no number to label, and their labels are empty, as a blank cell is read.
+    static bool LabelsEveryNumber(DataFrame labels, int required, DataFrame numbers) {
+        int last = RowsWithNumbers(numbers);
+        int[] rows = MatchedRows(numbers);
+        return last > 0 && labels.Variables.All(v => v.Length >= last && v.Length < required
+            && !(rows != null && v.Origin is WorksheetOrigin origin && WorksheetDataRows(origin, v.Length) is int[] own && own[0] != rows[0]));
+    }
+    static int RowsWithNumbers(DataFrame frame) => frame.Variables.All(v => v is DoubleVariable)
+        ? frame.Variables.Cast<DoubleVariable>().Select(v => Array.FindLastIndex(v.Data, n => n != Constant.MISSING) + 1).DefaultIfEmpty(0).Max() : 0;
+    static void PadLabels(DataFrame labels, int required) {
+        foreach (var variable in labels.Variables) {
+            int length = variable.Length;
+            if (variable.Origin is WorksheetOrigin origin) origin.WasPadded = true;
+            variable.EnsureLengthAndPadWithMissing(required);
+            if (variable is StringVariable text) Array.Fill(text.Data, string.Empty, length, required - length);
+        }
     }
     static int[] MatchedRows(DataFrame matched) =>
         WorksheetDataRows(matched.Variables.FirstOrDefault(v => v.Length == matched.MaxRows && v.Origin is WorksheetOrigin)?.Origin as WorksheetOrigin, matched.MaxRows);
@@ -324,17 +344,20 @@ internal static class HostParameters {
     // An answer read from the worksheet says which rows it came from: one range for every column, or a slice for each of them.
     internal static bool IsWorksheetSelection(JsonElement input) => input.ValueKind == JsonValueKind.Object
         && (input.TryGetProperty("slices", out _) || input.TryGetProperty("range", out var range) && range.ValueKind == JsonValueKind.Object);
-    // As on Windows (#1131), a selected column without any data is left out when another has some. Windows does not count the columns
-    // again after that; here too few of them are asked for again, naming those that are blank.
-    internal static void LeaveOutBlankColumns(DataFrame frame, int minimum) {
-        if (frame.VariableCount < 2) return;
-        var blank = Enumerable.Range(0, frame.VariableCount).Where(i => frame.Variables[i].Length == 0).ToArray();
-        if (blank.Length > 0 && frame.VariableCount - blank.Length < minimum) {
-            string names = string.Join(", ", blank.Select(i => frame.Variables[i].Origin is WorksheetOrigin origin ? Formatting.ToExcelColumnName(origin.Column) : frame.Variables[i].Title));
-            throw new ArgumentException($"Choose at least {minimum} columns with data. The selected rows are blank in column{(blank.Length == 1 ? "" : "s")} {names}.");
-        }
-        foreach (int i in blank.Reverse()) frame.Variables.RemoveAt(i);
+    // As on Windows (#1131), a selected column without any data is left out when another has some. When too few are left, the selection
+    // is asked for again.
+    internal static void LeaveOutBlankColumns(DataFrame frame, int minimum, int maximum) {
+        int selected = frame.VariableCount;
+        if (selected < 2) return;
+        for (int i = selected - 1; i >= 0; i--) if (frame.Variables[i].Length == 0) frame.Variables.RemoveAt(i);
+        int withData = frame.VariableCount;
+        if (withData < selected && withData < minimum) throw new ArgumentException(TooFewColumnsMessage(minimum, maximum, withData, selected));
     }
+    // Windows's words (5.4.19, frmSpreadsheetGear.cs, which is not compiled here; Tests/test_shared_engine_update.py compares them with
+    // the pinned file).
+    internal static string TooFewColumnsMessage(int minimum, int maximum, int withData, int selected) =>
+        Formatting.ERRCOLON + "you must select " + minimum + " columns" + (minimum == maximum ? "" : " or more") + " that have data, but "
+        + (withData == 1 ? "only one" : "only " + withData) + " of the " + selected + " that you selected has data.";
     // reread: the columns a record points to are read again for an R script, without a host: the dummy-coding prompts are not
     // asked (a pointer frame was recorded 1:1 only when the coding was declined, so the declined result is the recorded one).
     // endAtData: the columns are those of a worksheet selection, so each ends where Windows ends it (EndsAtData). Without it, a frame

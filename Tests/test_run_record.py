@@ -89,7 +89,8 @@ check(not differing and all(manifest.get(op) == entry for op, entry in pinned.it
       'Content/R holds the pinned engine\'s %d recipes and %d manifest entries unchanged (the Mac manifest has %d) beside session.R and data-files.R' % (len(list((upstream / 'recipes').glob('*.R'))), len(pinned), len(manifest)))
 missing = [op for op in manifest if not (ROOT / 'FullEngine/publish/Operations' / (op + '.xml')).is_file()]
 helpers = {'chart-common.R', 'dose-response-common.R', 'kappa-common.R'}
-headed = [f.name for f in (ROOT / 'Content/R/recipes').glob('*.R') if f.name not in helpers and not f.read_text().startswith('# StatsDirect recipe:')]
+# the first line is one that RScriptWriter.Parse takes for a line about the recipe itself, and leaves out of the script
+headed = [f.name for f in (ROOT / 'Content/R/recipes').glob('*.R') if f.name not in helpers and not re.match('# (StatsDirect recipe|From the help|hand-edited)', f.read_text())]
 check(len(manifest) >= 28 and not missing and not headed and all((ROOT / 'Content/R/recipes' / e['file']).is_file() for e in manifest.values()),
       'every manifest operation is a published operation with a headed recipe file')
 # the recipes against the definitions of the operations they are mapped to, as tests/RScript/Script.cs CheckRecipes: every setting a recipe
@@ -739,7 +740,9 @@ REAL_RUN_COLUMNS = {'Chi2byNWithTrend': {'data': [{'title': 'score', 'values': [
 # The help's paired example shows the agreement analysis, which the 5.3.7 recipe prints only when the run asked for it (doAgreement); the
 # Mantel-Haenszel screen's example shows the exact limits, which the 5.3.8 recipe takes from the run's own choice (try_exact, which has no default).
 REAL_RUN_SETTINGS = {'SurvivalPlot': {'group-count': 2}, 'WeiLachin': {'nr': 4}, 'PoissonRegression': {'has-exposure': 'true'}, 'TPaired': {'doAgreement': True},
-                     'MantelHaenszelScreen': {'try_exact': True}}
+                     'MantelHaenszelScreen': {'try_exact': True},
+                     # the script makes the exact test of a table only if the run did (Windows 5.4.19)
+                     **{op: {'doExact': True} for op in ('Crosstabs', 'ExactChiRbyC', 'ExactChiRbyCScreen', 'ExactFisherRbyC')}}
 def run_example(session, example, parent=None, keep=False, extra=None, preferences=None, select=None):
     """Answers the operation's prompts from the example: frames by the name the operation asks them by, else the example's columns in order (one
     at a time to a single-column prompt, the rest to a wider one), a screen-typed 2 by 2 from its cell settings, the Distributions calculator's
@@ -1082,9 +1085,12 @@ check(not not_suggested and len(with_follow_ons) >= 15, 'every operation with fo
 # and a script's vectors can end in the NA of rows kept beside a longer selection. The two-level inputs, which FullEngine/HostComplexData.cs
 # puts together, are given as entered data here too.
 KEPT_ROWS = {'NumericPreserveRows', 'CategoryCombineAllColumns'}
-# Labels end at their data but must match numbers that keep every row selected, and subjects and groups that keep every row must match times
-# that end at their data. Windows asks for matching ranges there, with the same number of rows; so does the Mac, in the same words.
-ASKED_AGAIN = {'ProportionMeta': (62, 22), 'TimeSeriesSummary': (168, 208)}
+# Labels end at their data, and fit numbers that keep every row selected when they reach the last number (Windows 5.4.19): the rows after them
+# have an empty label. Subjects and groups that keep every row must match times that end at their data. Windows asks for matching ranges there,
+# with the same number of rows; so does the Mac, in the same words.
+ASKED_AGAIN = {'TimeSeriesSummary': (168, 208)}
+# Such labels are longer than their own cells, so the record holds their values and the script does not say where they were in the worksheet.
+PADDED_LABELS = {'ProportionMeta'}
 MONTE_CARLO = {'AbridgedLifetable': ('med_lci', 'med_uci', 'elb_mc_lci', 'elb_mc_uci')}   # simulated afresh in every run
 def in_worksheet(blank_rows, made):
     def select(p, value):
@@ -1105,7 +1111,7 @@ def alike(a, b):
 def script_of(run):   # less when it ran and the rows selected, which the past selection extends
     return re.sub(r', from StatsDirect, .*|(rows? \d+ to )\d+', r'\1', rs.write(run['record'], None, [])['text']) if isinstance(run.get('record'), str) else ''
 def results(run, op): return {k: re.sub(r'userdir <- "[^"]*"', '', v) if isinstance(v, str) else v for k, v in run['values'].items() if k not in MONTE_CARLO.get(op, ())}
-def without_tails(value): return re.sub(r'(, ?NA)+\)', ')', value) if isinstance(value, str) else value
+def without_tails(value): return re.sub(r'(, ?(NA|""))+\)', ')', value) if isinstance(value, str) else value
 selections = collections.Counter(); past_data = {}; beside_rows = set(); left_out = set()
 for op in runnable:
     made = []; exact = run_example(s, examples[op], select=in_worksheet(0, made))
@@ -1118,6 +1124,7 @@ for op in runnable:
         else: selections[op] = 0
         continue
     a, b = results(exact, op), results(past, op); before, after = report_lines(exact['html']), report_lines(past['html']); scripts = [script_of(exact), script_of(past)]
+    if op in PADDED_LABELS: scripts = [re.sub(r'(  # trial), column \d+, rows \d+ to ', r'\1', text) for text in scripts]
     if isinstance(past.get('record'), str) and any(i.get('mode') in KEPT_ROWS for i in json.loads(past['record'])['inputs']):
         beside_rows.add(op); scripts = [without_tails(text) for text in scripts]; a, b = ({k: without_tails(v) for k, v in x.items()} for x in (a, b))
         # the lines the report adds, each naming the rows left out (40 for each selection), which a list of titles can carry as well
@@ -1196,6 +1203,9 @@ for op in recorded:
                 continue  # the real chart also records its font and scale defaults
             if key == 'chartSettings':
                 assert isinstance(got, dict) and got.get('type') and got.get('markers'), ('portable native chart settings', got)
+                if op == 'HistogramPlotText':   # drawn in characters: its script needs the bins of the run alone (Windows 5.4.19)
+                    assert [h['edges'] for h in got['histograms']] == [h['edges'] for h in value['histograms']], ('the bins of the run', got['histograms'], value['histograms'])
+                    continue
                 title = got['histograms'][0]['title'] if op == 'HistogramPlot' else got['title']
                 assert title == value['title'], ('selected Mac title', title, value['title'])
                 continue  # check actual Mac defaults/replay separately; do not require controls that only Windows exposes
@@ -1235,11 +1245,10 @@ agreed += model_agreed; failures += model_failures
 # Mac's real runs found on 11 October 2026 (Crosstabs's text classifiers, KappaScreen's binding, LogisticRegression's rest list, the
 # survival plot's and Wei-Lachin's frames asked once per group kept as the last ask alone) were changed in the shared code at e99fe24a,
 # and MiscRelRisk's labels are covered by the subset comparison above.
-# The 2 by 2 example takes the Fisher test, which the dialog asks only for a cohort or neither study: a case-control run records no
-# doFisher, so its script prints no Fisher P, as the engine's own report for that run has none. (At 2570f206 the Mac's real runs found two
-# recipes binding a setting no dialog run records, the method comparison's "methods" and the normal plot's score method; Windows changed
-# both at 3cc4cbc9, and the real runs below check them.)
-EXPECTED_REAL_DIFFERENCES = {'Chi2by2'}
+# (At 2570f206 the Mac's real runs found two recipes binding a setting no dialog run records, the method comparison's "methods" and the
+# normal plot's score method; Windows changed both at 3cc4cbc9, and the real runs below check them. The 2 by 2 table's script prints the
+# Fisher P of its example since 5.4.19, whichever study was chosen.)
+EXPECTED_REAL_DIFFERENCES = set()
 unexpected = sorted(set(failures) - EXPECTED_REAL_DIFFERENCES); newly_agreeing = sorted(EXPECTED_REAL_DIFFERENCES - set(failures))
 check(not unexpected and not newly_agreeing, 'the scripts of the real runs print the help\'s figures: %d of %d agree%s' % (agreed, len(recorded), ('; differing as listed: ' + ', '.join(sorted(failures))) if failures else '')
       + ('; unexpected: ' + ', '.join(unexpected) if unexpected else '') + ('; now agreeing, remove from the list: ' + ', '.join(newly_agreeing) if newly_agreeing else ''))
@@ -1256,7 +1265,18 @@ PLOT_PAGES = {'PlotMultipleLinearRegressionResiduals': 4, 'PlotResidualsSimple':
               # the Cox regression's survival and hazard plots and, split by the help's binary predictor, the log-log plot; the logistic
               # regression's eight diagnostic plots; the linearized model through the data; the polynomial's curve alone and with its two bands
               'CoxHazardPlots': 3, 'LogisticRegressionDiagnostics': 8, 'LinearizedEstimatePlot': 1, 'PolynomialRegressionPlot': 3}
-plots_drawn = []
+import html as html_module
+def report_text(h):
+    """The report's text, a line for each block, as the help replay reads a page."""
+    t = re.sub(r'<script.*?</script>', '', h or '', flags=re.S); t = re.sub(r'</(p|div|h[1-6]|li|tr|table)>', '\n', t, flags=re.I); t = re.sub(r'<br\s*/?>', '\n', t, flags=re.I)
+    x = html_module.unescape(re.sub(r'<[^>]+>', ' ', t)).replace('\xa0', ' ')
+    return '\n'.join(l for l in (re.sub(r'[ \t]+', ' ', line).strip() for line in x.split('\n')) if l)
+def numbers(text, pattern): return [float(m.group(1)) for m in re.finditer(pattern, text, re.M)]
+# R prints the recipe's figures to 6 decimal places, so a figure near 0 can differ from the engine's by half a unit in the sixth
+def near(a, b, rel=1e-5): return abs(a - b) <= rel * max(abs(a), abs(b)) + 6e-7
+# a section after the parent's analysis that prints and draws nothing: the subset that the run chose (Windows 5.4.19)
+PRINTED_SECTIONS = {'MultipleLinearRegressionBestSubset': [r'^F = (-?[0-9.]+)', r"^Mallows' Cp = (-?[0-9.]+)"]}
+plots_drawn = []; printed_sections = []
 # a parent run answered otherwise than its example, so that it offers the follow-on: the agreement analysis offers the exact P simulation
 # only when no observer is marked as the reference standard, and the example (2570f206) marks observer 1
 PARENT_ANSWERS = {'UniversalAgreementSimulateExactP': {'reference': None}}
@@ -1319,10 +1339,17 @@ for op, parent_op in follow_on_runs:
             drawn = run_r('options(device = function(...) grDevices::pdf(file = "plot-%03d.pdf", onefile = FALSE, ...))\n' + child_script['text']
                           + '\ngraphics.off()\ncat("PLOT PAGES", length(list.files(pattern = "^plot-[0-9]+[.]pdf$")), "\\n")\n')
             pages = int(re.search(r'^PLOT PAGES (\d+)', drawn, re.M).group(1))
-            assert pages == PLOT_PAGES[op], 'draws %d page(s) in R, %d expected' % (pages, PLOT_PAGES[op])
+            if op in PRINTED_SECTIONS:
+                assert pages == 0, 'draws %d page(s) in R, none expected' % pages
+                for figure in PRINTED_SECTIONS[op]:
+                    ours = numbers(report_text(child.get('html')), figure); theirs = numbers(drawn, figure)
+                    assert ours and theirs and near(theirs[-1], ours[0], 1e-5), '%s: the report has %s, its script %s' % (figure, ours, theirs)
+                printed_sections.append(op)
+            else:
+                assert pages == PLOT_PAGES[op], 'draws %d page(s) in R, %d expected' % (pages, PLOT_PAGES[op])
+                plots_drawn.append(op)
             if op in FOLLOW_ON_ANSWERS and 'reggamma' in FOLLOW_ON_ANSWERS[op]:
                 assert '\nlevel <- %s\n' % literal(FOLLOW_ON_ANSWERS[op]['reggamma']) in child_script['text'], 'the plot does not take the level the follow-on was given as its own setting'
-            plots_drawn.append(op)
         elif not contextual:
             # below the title, each script's detail line names its own operation's recipe (a follow-on routed by its parent shares the
             # parent's recipe but keeps its own detail); every other line is the parent's
@@ -1337,6 +1364,7 @@ for op, parent_op in follow_on_runs:
         assert child_script['text'] == expected, 'line %d differs from the writer\'s rules: engine %r, expected %r' % first_difference(child_script['text'], expected)
     except AssertionError as e: follow_on_problems.append(op if parent_op == INHERITING.get(op) else '%s after %s' % (op, parent_op)); print('      %s after %s: %s' % (op, parent_op, str(e).replace('\n', ' | ')[:600]), flush=True)
 check(not follow_on_problems and sorted(plots_drawn) == sorted(PLOT_PAGES), 'the chart follow-ons of the regressions (%d) draw their plots in R after the parent\'s analysis, from the plots sections the manifest names' % len(plots_drawn))
+check(sorted(printed_sections) == sorted(PRINTED_SECTIONS), 'the best subset regression\'s own section prints F and Mallows\' Cp of the report\'s subset after the parent\'s analysis')
 check(not follow_on_problems, 'the %d follow-on operations run from a parent run record the frames they inherit (%d), marked inherited, and their scripts use the correct recipe, inherited data and selected follow-on settings (the %d writing to the worksheet alone leave no record; the %d routed by their parent run from each of its %d parents)' % (len(INHERITING), inherited_frames, without_record, len(ROUTED_PARENTS), sum(len(v) for v in ROUTED_PARENTS.values()))
       + ('; failing: ' + ', '.join(follow_on_problems) if follow_on_problems else ''))
 
@@ -1346,15 +1374,6 @@ check(not follow_on_problems, 'the %d follow-on operations run from a parent run
 # engine's: its scalar outputs, or the report's own lines where the figure sits in a table. The data are small and made up: R is the
 # independent route to the same model. Where the engine runs R itself (LOESS, the method comparison) or the record is built by hand on
 # Windows, the record is built here from the example and the script's run checked.
-import html as html_module
-def report_text(h):
-    """The report's text, a line for each block, as the help replay reads a page."""
-    t = re.sub(r'<script.*?</script>', '', h or '', flags=re.S); t = re.sub(r'</(p|div|h[1-6]|li|tr|table)>', '\n', t, flags=re.I); t = re.sub(r'<br\s*/?>', '\n', t, flags=re.I)
-    x = html_module.unescape(re.sub(r'<[^>]+>', ' ', t)).replace('\xa0', ' ')
-    return '\n'.join(l for l in (re.sub(r'[ \t]+', ' ', line).strip() for line in x.split('\n')) if l)
-def numbers(text, pattern): return [float(m.group(1)) for m in re.finditer(pattern, text, re.M)]
-# R prints the recipe's figures to 6 decimal places, so a figure near 0 can differ from the engine's by half a unit in the sixth
-def near(a, b, rel=1e-5): return abs(a - b) <= rel * max(abs(a), abs(b)) + 6e-7
 def agree(r, engine, rel=1e-5): return len(r) == len(engine) > 0 and all(near(a, b, rel) for a, b in zip(r, engine))
 def shown(v): return ' '.join('%.7g' % x for x in v)
 def columns_of(*pairs): return [{'title': title, 'values': list(values)} for title, values in pairs]
@@ -1476,7 +1495,7 @@ check('rep(imr, floor(weights))' in script and 'births <-' not in script and nea
 # the effect size meta-analysis as a weighted mean difference, then from effect sizes given
 en = [20, 25, 30]; em = [5.1, 4.8, 5.5]; es = [1.2, 1.5, 1.1]; cn = [22, 24, 28]; cm = [4.2, 4.1, 4.9]; cs = [1.3, 1.4, 1.0]
 state, record, script, r, report = option_run('Effect', [('en', [('en', en)]), ('em', [('em', em)]), ('es', [('es', es)]), ('cn', [('cn', cn)]), ('cm', [('cm', cm)]), ('cs', [('cs', cs)])], {'gamma': 0.95, 'type': 'm', 'strata': None})
-r_pooled = numbers(r, r'^Pooled effect size d\+ = (-?[0-9.]+)')[0]; engine_pooled = numbers(report, r'^Pooled effect size \S+ = (-?[0-9.]+)')[0]
+r_pooled = numbers(r, r'^Pooled effect size wmd\+ = (-?[0-9.]+)')[0]; engine_pooled = numbers(report, r'^Pooled effect size \S+ = (-?[0-9.]+)')[0]   # named as in the report (Windows 5.4.19)
 print('      weighted mean difference: engine d+ %.7g, R %.7g' % (engine_pooled, r_pooled), flush=True)
 check('type <- "m"' in script and near(r_pooled, engine_pooled, 1e-4), 'R\'s pooled weighted mean difference gives the engine\'s')
 state, record, script, r, report = option_run('Effect', [('en', [('en', en)]), ('cn', [('cn', cn)]), ('g', [('g', [0.5, 0.3, 0.8])])], {'gamma': 0.95, 'type': 'g', 'strata': None})
@@ -1526,6 +1545,10 @@ r_rr = numbers(r, r'^Relative risk = (-?[0-9.]+)')[0]; engine_rr = numbers(repor
 r_koop = numbers(r, r'^Approximate \(Koopman\) 95% confidence interval = (-?[0-9.]+)')[0]; engine_koop = numbers(report, r'^Approximate \(Koopman\) 95% confidence interval = (-?[0-9.]+)')[0]
 print('      2 by 2 cohort: engine relative risk %.7g from %.7g, R %.7g from %.7g' % (engine_rr, engine_koop, r_rr, r_koop), flush=True)
 check('study <- "cohort"' in script and 'Odds Ratio =' not in r and "Fisher's Exact Test" not in r and near(r_rr, engine_rr, 1e-4) and near(r_koop, engine_koop, 1e-4), 'R\'s 2 by 2 of a cohort study gives the engine\'s relative risk and Koopman limit, with no odds ratio and no exact test')
+
+# a table whose run did not ask for the exact test: the script does not make it either (Windows 5.4.19), which a large table could not end
+state = run_example(s, examples['ExactChiRbyC'], extra={'doExact': False}); script = rs.write(state['record'], None, [])['text']; r = run_r(script)
+check(re.search(r'^exact <- FALSE\b', script, re.M) and 'Fisher-Freeman-Halton exact not calculated' in r, 'the script of a table run without the exact test says that it was not calculated')
 
 # the crossover trial with baselines
 state, record, script, r, report = option_run('Crossover', [(name, [(title, values)]) for name, title, values in [('group1drug', 'd1', [12, 15, 11, 14, 13, 16]), ('group1placebo', 'p1', [10, 12, 9, 11, 12, 13]), ('group1baseline', 'b1', [9, 11, 8, 10, 11, 12]),

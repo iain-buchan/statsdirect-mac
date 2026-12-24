@@ -23,7 +23,7 @@ from test_two_way_repeats import TAIL, result, row_count, text
 
 ROOT = Path(__file__).resolve().parents[1]
 PREDICTORS = 'Select predictor (X) series — one column per group'
-NO_NUMBERS = 'You must select numerical data for this function'
+NO_NUMBERS = 'Error: group {} has no numeric observations.'
 NO_PAIRS = 'Error: group {} has no rows with both X and Y observations.'
 MISSING = ('', '*')
 X1, Y1, X2, Y2 = [1, 2, 3, 4, 5], [2, 3, 5, 7, 10], [2, 3, 4, 5, 6], [3, 6, 8, 11, 12]
@@ -169,18 +169,16 @@ def asked_again(session):
     """Refused selections, each with its reason. The run then ends as the one without them."""
     longer = sheet(X1 + [6], Y1 + [11], X2 + [7], Y2 + [15])
     gap = sheet(x1=[1, 2, '', 4, 5])
-    ends_early = sheet(x1=[1, 2, 3, 4, ''])
     other_rows = lambda column, got, needed: f'Error: column {column} provides data from rows {got}. Each selected column must provide data from rows {needed}{TAIL}'
     for label, data, wrong in (
             ('Y one row out', longer, [(1, selection(longer, [1], 3, 7), other_rows('B', '3 to 7', '2 to 6'))]),
             ('Y one row out in the last group, twice', longer, [(2, selection(longer, [3], 3, 7), other_rows('D', '3 to 7', '2 to 6'))] * 2),
             ('Y a row short', longer, [(1, selection(longer, [1], 2, 5), row_count(5, 4))]),
             ('Y a row too many', longer, [(1, selection(longer, [1], 2, 7), row_count(5, 6))]),
-            ('a Y value below the last X value', ends_early, [(1, selection(ends_early, [1], 2, 6), row_count(4, 5))]),
             ('only the Y values beside an X, typed', gap, [(1, typed(Y1=[2, 3, 7, 10]), row_count(5, 4))]),
             ('no Y beside an X', gap, [(1, typed(Y1=['*', '*', 5, '*', '*']), NO_PAIRS.format('G_a'))]),
-            ('a Y column without a number', gap, [(2, typed(Y2=['', '*', '', '', '']), NO_NUMBERS)]),
-            ('an X column without a number', gap, [(0, typed(G_a=[1, 2, '', 4, 5], G_b=['', '', '*', '', '']), NO_NUMBERS)])):
+            ('a Y column without a number', gap, [(2, typed(Y2=['', '*', '', '', '']), NO_PAIRS.format('G_b'))]),
+            ('an X column without a number', gap, [(0, typed(G_a=[1, 2, '', 4, 5], G_b=['', '', '*', '', '']), NO_NUMBERS.format('G_b'))])):
         straight, _ = run(session, data, (2, 6))
         state, asked = run(session, data, (2, 6), [(group, answer) for group, answer, _ in wrong])
         errors = [(0 if p['prompt'] == PREDICTORS else int(p['prompt'][6])) for p in asked if p.get('error')], [p['error'] for p in asked if p.get('error')]
@@ -197,6 +195,11 @@ def other_ranges(session):
     below = sheet([1, 2, '', 4, 5, '', ''], Y1 + ['', ''], X2 + ['', ''], Y2 + ['', ''])
     x, y1, y2 = typed(G_a=data['G_a'], G_b=data['G_b']), typed(Y1=data['Y1']), typed(Y2=data['Y2'])
     of_x = {'first': 2, 'last': 6}
+    # Y from every row selected for X, whose last cells are blank: a Y value there has no X beside it and is left out, as in any row.
+    ends_early = sheet(x1=[1, 2, 3, 4, ''])
+    state, asked = run(session, ends_early, (2, 6), outcomes={1: selection(ends_early, [1], 2, 6), 2: selection(ends_early, [3], 2, 6)})
+    check([p.get('error') for p in asked] == [None] * 3 and asked[1]['length'] == 4, f'a Y value beside a blank last X value: no selection is asked for again [got {asked[1:]}]')
+    right_pairs(session, 'a Y value beside a blank last X value', state, ends_early, (2, 6))
     for label, source, rows, given, expected in (
             ('X from the worksheet, Y typed', data, (2, 6), dict(outcomes={1: y1, 2: y2}), of_x),
             ('X typed, Y from the worksheet', data, (2, 6), dict(predictors=x), None),
@@ -213,8 +216,8 @@ def other_ranges(session):
 
 def windows_words():
     """The refusals say what the pinned Windows source says. Neither of its files is compiled for the Mac."""
-    for name, words in (('CellArrayProcessor.cs', f'"{NO_NUMBERS}"'),
-                        ('GridSelectionProcessor.cs', 'Formatting.ERRCOLON + "group " + unusableGroup + " has no rows with both X and Y observations."')):
+    for name, words in (('GridSelectionProcessor.cs', 'Formatting.ERRCOLON + "group " + empty.Title + " has no numeric observations."'),
+                        ('GridSelectionProcessor.cs', 'Formatting.ERRCOLON + "group " + predictor.Title + " has no rows with both X and Y observations."')):
         source = (ROOT / 'FullEngine/Upstream/StatsDirectUI/UI' / name).read_text(encoding='utf-8-sig')
         check(words in source, f'{name} of the pinned Windows source refuses with {words}')
 

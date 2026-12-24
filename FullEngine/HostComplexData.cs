@@ -31,7 +31,7 @@ internal static class HostComplexData {
                 bool cut = endAtData && HostParameters.IsWorksheetSelection(input);
                 var frame = HostParameters.ReadFrame(input, keepRows ? DataAcquisitionMode.NumericPreserveRows : DataAcquisitionMode.NumericReplaceMissing, endAtData: cut);
                 if (frame.VariableCount < min || frame.VariableCount > max) throw new ArgumentException($"Select {min} to {max} columns.");
-                if (cut) HostParameters.LeaveOutBlankColumns(frame, min);
+                if (cut) HostParameters.LeaveOutBlankColumns(frame, min, max);
                 if (!keepRows && length > 0 && (frame.MinRows != length || frame.MaxRows != length)) throw new ArgumentException(HostParameters.RowCountMessage(length, frame.MinRows, frame.MaxRows));
                 if (equal && frame.MinRows != frame.MaxRows) throw new ArgumentException("All columns must have equal length. Use * for missing observations.");
                 check?.Invoke(frame);
@@ -196,9 +196,8 @@ internal static class HostComplexData {
         // values is left out. The blanks of each column were once closed up first, so every value below a blank was paired with that
         // of another row. With Y replicates each X value has its own column of Y values, so there a blank X is only left out.
         static bool Missing(double v)=>v==Constant.MISSING;
-        const string noNumbers="You must select numerical data for this function";   // Windows CellArrayProcessor
         var predictors=AskFrame(job,"Select predictor (X) series — one column per group",2,200,keepRows:true,
-            check:f=>{if(f.Variables.Cast<DoubleVariable>().Any(v=>v.Data.All(Missing)))throw new ArgumentException(noNumbers);});
+            check:f=>{if(f.Variables.FirstOrDefault(v=>((DoubleVariable)v).Data.All(Missing))is{}empty)throw new ArgumentException(NoNumbers(empty.Title));});
         int k=predictors.VariableCount;
         bool replicate=host.GetBoolean("Use Y replicates", "Grouped linear covariance",false,out _);
         var outcomes=new List<double[][]>();int maxreps=1;   // the Y values at each X value of each group
@@ -207,18 +206,18 @@ internal static class HostComplexData {
             if(replicate){
                 int n=x.Data.Count(v=>!Missing(v));
                 var frame=AskFrame(job,$"Group {g+1}: one column of Y replicates for each X value",n,n,clear:true,
-                    check:f=>{if(f.Variables.Cast<DoubleVariable>().Any(v=>v.Data.All(Missing)))throw new ArgumentException(noNumbers);});
+                    check:f=>{if(f.Variables.Cast<DoubleVariable>().Any(v=>v.Data.All(Missing)))throw new ArgumentException("You must select numerical data for this function");});   // Windows CellArrayProcessor
                 outcomes.Add(frame.Variables.Cast<DoubleVariable>().Select(v=>v.Data.Where(y=>!Missing(y)).ToArray()).ToArray());
                 maxreps=Math.Max(maxreps,outcomes[g].Max(y=>y.Length));
                 continue;
             }
-            // The rows to the last X value are offered. More are accepted where the Y column is blank below them.
+            // The rows to the last X value are offered. More are accepted as far as the rows selected for X, where a Y value has a blank
+            // X beside it and is left out, or where the Y column is blank below them.
             int length=Array.FindLastIndex(x.Data,v=>!Missing(v))+1;
             int[] rows=HostParameters.WorksheetDataRows(x.Origin as WorksheetOrigin,x.Length)?[..length];
             AskFrame(job,$"Group {g+1}: Y outcomes for {x.Title}",1,1,true,length,clear:true,keepRows:true,rows:rows,check:f=>{
                 var outcome=(DoubleVariable)f.Variables[0];var y=outcome.Data;int last=Array.FindLastIndex(y,v=>!Missing(v))+1;
-                if(last==0)throw new ArgumentException(noNumbers);
-                if(y.Length<length||last>length){int provided=Math.Max(last,Math.Min(y.Length,length));throw new ArgumentException(HostParameters.RowCountMessage(length,provided,provided));}
+                if(y.Length<length||last>x.Length){int provided=Math.Max(last,Math.Min(y.Length,length));throw new ArgumentException(HostParameters.RowCountMessage(length,provided,provided));}
                 if(rows!=null&&outcome.Origin is WorksheetOrigin origin&&HostParameters.WorksheetDataRows(origin,y.Length)is int[] own&&!own.AsSpan(0,length).SequenceEqual(rows))
                     throw new ArgumentException(Formatting.SelectedRowsMessage(origin.Column,HostParameters.HeadingRow(origin,own),own[0],own[length-1],rows[0],rows[^1]));
                 var both=Enumerable.Range(0,length).Where(r=>!Missing(x.Data[r])&&!Missing(y[r])).ToArray();
@@ -241,8 +240,9 @@ internal static class HostComplexData {
         }
         return data;
     }
-    // Windows's words for a group that no row can be used for (GridSelectionProcessor.Gidxyr, which is not compiled here;
-    // Tests/test_two_way_repeats.py compares them with the pinned file).
+    // Windows's words for an X column without a number and for a group that no row can be used for (GridSelectionProcessor, which is not
+    // compiled here; Tests/test_two_way_repeats.py compares them with the pinned file).
+    internal static string NoNumbers(string group)=>Formatting.ERRCOLON+"group "+group+" has no numeric observations.";
     internal static string NoPairs(string group)=>Formatting.ERRCOLON+"group "+group+" has no rows with both X and Y observations.";
     static double Confidence(OperationJob job, OperationHost host) {
         if (host.Preferences.CanDefaultConfidenceInterval) {

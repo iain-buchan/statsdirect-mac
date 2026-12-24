@@ -228,13 +228,18 @@
         return { m, weighted, variance };
     }
     function diagnose(row, a, groups, totals, target) {
-        const [c, t] = byGroup(a, row.values).map((x, g) => moments(x, groups[g], totals[g], row.binary));
+        // One common origin preserves small contrasts when both means have a large offset.
+        const origin = row.binary ? 0 : row.values[0];
+        const centered = row.values.map(x => x - origin);
+        const [c, t] = byGroup(a, centered).map((x, g) => moments(x, groups[g], totals[g], row.binary));
         // Use a fixed unweighted denominator at both stages, including for
         // indicator differences. Zero variance gives an undefined SMD.
         const sd = Math.sqrt(target === "ATT" ? t.variance : (t.variance + c.variance) / 2);
         const smd = difference => sd > 0 ? difference / sd : null;
-        return { ...row, t0: t.m, c0: c.m, t1: t.weighted, c1: c.weighted,
-            smd0: smd(t.m - c.m), smd1: smd(t.weighted - c.weighted) };
+        const diff0 = t.m - c.m, diff1 = t.weighted - c.weighted;
+        return { ...row, t0: origin + t.m, c0: origin + c.m,
+            t1: origin + t.weighted, c1: origin + c.weighted, diff0, diff1,
+            smd0: smd(diff0), smd1: smd(diff1) };
     }
 
     // The two closest available controls bracket each treated person in
@@ -246,9 +251,12 @@
         const n = a.length, distance = caliper == null ? ps : eta;
         let width = null;
         if (caliper != null) {
-            const mean = sum(eta) / n;
-            width = caliper * Math.sqrt(sum(eta.map(x => (x - mean) ** 2)) / (n - 1));
-            check(Number.isFinite(width) && width > 0,
+            const shifted = eta.map(x => x - eta[0]);
+            const mean = sum(shifted) / n;
+            const sd = Math.sqrt(sum(shifted.map(x => (x - mean) ** 2)) / (n - 1));
+            const scale = eta.reduce((v, x) => Math.max(v, Math.abs(x)), 1);
+            width = caliper * sd;
+            check(sd > 64 * Number.EPSILON * scale && Number.isFinite(width) && width > 0,
                 "The logit caliper has no usable width. Check the model and caliper.");
         }
         const sorted = Array.from(a.keys()).sort((i, j) => distance[i] - distance[j] || i - j);

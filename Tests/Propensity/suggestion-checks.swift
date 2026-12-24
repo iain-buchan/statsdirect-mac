@@ -57,7 +57,7 @@ extension PropensityChecks {
         try await wait("the suggested guide closed") { v.propensityGuides.isEmpty && v.active === grid }
     }
 
-    /// The Help page that the conversation names when Gemini asked for a tool with nothing shared (Windows 5.4.18,
+    /// The Help page that the conversation names when Gemini asked for a tool with nothing shared (Windows 5.4.19,
     /// tests/Learning/GeminiPaneChecks.cs): found on this Mac, from the packaged Help.
     static func closestPages(_ v: Viewer) throws {
         func page(_ question: String, nothingShared: Bool = true, message: String = GeminiText.toolBlocked, help: URL? = nil) -> String {
@@ -71,8 +71,20 @@ extension PropensityChecks {
                   && page("How do I do a paired t test?").hasPrefix(may + "Paired Student t Test](")
                   && page("How do I calculate a median?").hasPrefix(may + "Central Tendency (Mean, Median, Mode)]("),
                   "other how-to questions name their closest page")
-        let none = ["What is the mean of my data?", "Can you see my data?", "Which test should I use for my two columns?", "Analyse this", ""]
+        let none = ["What is the mean of my data?", "Can you see my data?", "Which test should I use for my two columns?", "Analyse this", "", "   "]
         try check(none.allSatisfy { page($0).isEmpty }, "no page is named for a question about the user's own data")
+        // Windows 5.4.19: the usual names of weighting, matching and causal diagrams, which are not in the chapters' titles.
+        let weighting = ["How do I do inverse probability weighting?", "How do I fit inverse-probability weighted regression?", "How do I use IPTW?",
+                         "How do I check covariate balance?", "How can I check balance with an SMD?", "How do I balance covariates after matching?",
+                         "How do I use standardised mean differences in matching?", "How do I choose a caliper?"]
+        let diagrams = ["How do I draw a DAG?", "How do I draw a directed acyclic graph?"], diagram = page("How do I draw a causal diagram?")
+        try check(weighting.allSatisfy { page($0) == own } && diagrams.allSatisfy { page($0) == diagram },
+                  "questions with the usual names of weighting, matching and causal diagrams name their chapter")
+        let others = ["How do I use an SMD?", "How do I use an SMD for meta-analysis?", "How do I use inverse variance weighting for SMD in a meta-analysis?",
+                      "How do I use IPW for missing data?"]
+        try check(others.allSatisfy { page($0) != own }, "an SMD alone, a meta-analysis and weighting for missing data do not name propensity scores")
+        try check((weighting + diagrams).allSatisfy { page($0, nothingShared: false).isEmpty && page($0, message: GeminiText.timedOut).isEmpty },
+                  "the usual names give no page for a shared document or another failure")
         let median = "How do I calculate a median?"
         try check(page(median, nothingShared: false).isEmpty && page(median, message: GeminiText.timedOut).isEmpty
                   && page(median, help: v.helpFolder.appendingPathComponent("no-help-here")).isEmpty,

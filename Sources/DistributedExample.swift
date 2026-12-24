@@ -4,8 +4,8 @@ import Foundation
 /// Check the file reached through the bundled example action against the known example data for this version.
 /// An ordinary file open does not use this check to grant sharing.
 enum DistributedExample {
-    static let length = 127_345
-    static let sha256 = "3d2fae318d683b56eab0c31547000541a02334568de3c8a006e41481363736be"
+    static let length = 127_363
+    static let sha256 = "503008affdda776a2831c5b7f02f7dbef8d7cf60b0bf725dd3da5190d1d75757"
 
     static func verifiedContents(_ url: URL) -> Data? {
         guard (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize == length,

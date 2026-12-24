@@ -627,12 +627,12 @@ click('how',()=>dialog('How to draw a causal diagram',[
   'Choose Connect, then select a cause followed by its effect. You can also use the Cause and Effect menus. Select any arrow to remove it.',
   'Drag variables to move them. Drag the background to pan. Tab to a variable, press Return to select it, then use the arrow keys to move it. Option and an arrow key pan the view.',
   'Under Total effect, choose a suggested set or tick variables under Adjust for to check a set of your own. Open Paths for explanations. The diagram represents assumptions, not estimates.',
-  'To list columns without typing a range, select them in the worksheet, then choose Graphics, Graphical models, or Refresh here: the headings in row 1 of those columns are listed under Column headings. A selection within one row lists those cells.',
+  'To list columns without typing a range, select them in the worksheet, then choose Graphics, Graphical Models, or Refresh here: the headings in row 1 of those columns are listed under Column headings. A selection within one row lists those cells.',
   'Save diagram keeps the editable diagram, with its heading details, as a file of its own: it asks for a name the first time and then saves to the same file. File, Save As saves under another name. Open diagram opens a diagram file: confirm its column links again before relying on them.',
   'Add to report puts the picture, the minimal adjustment sets, your adjustment test and the variables with their worksheet columns into the report that receives results. The report holds a picture: use Save diagram to keep the diagram itself for later editing.',
   'Earlier versions could save diagrams inside an Excel workbook. Such a workbook still opens its diagram and lists its diagrams under Workbook. Changes to one are not written to the workbook: choose Save diagram to keep it as a file.',
   'Export SVG makes a picture for other programs. Links store source names and saved headings. Neither a picture nor a diagram file holds worksheet observations.',
-  'Graphical models is a tab beside your workbooks and reports. File, Save and Save As do what Save diagram does, and File, Open opens a diagram file. Closing the tab closes the diagram, and StatsDirect asks first when it has unsaved changes. Help opens the full Help page.'
+  'Graphical Models is a tab beside your workbooks and reports. File, Save and Save As do what Save diagram does, and File, Open opens a diagram file. Closing the tab closes the diagram, and StatsDirect asks first when it has unsaved changes. Help opens the full Help page.'
 ],[['','Done','primary']]));
 click('new',async()=>{if(await canReplace())replace(blank(),true,'New diagram.');});
 click('start',()=>sample(false));

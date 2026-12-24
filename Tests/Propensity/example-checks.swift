@@ -107,11 +107,11 @@ extension PropensityChecks {
     /// Every value of the training columns against the file that Windows' tests hold, and the columns before them.
     static func teachingData(_ book: Document) async throws {
         let held = try await read(book, "Regression"), people = try people()
-        let letters = ["CJ", "CK", "CL", "CM", "CN", "CO", "CP", "CQ", "CR", "CS"]
+        let letters = ["CI", "CJ", "CK", "CL", "CM", "CN", "CO", "CP", "CQ", "CR"]
         let headings = ["Training ID", "Training", "Age (training)", "Education", "Race (training)", "Married", "No diploma", "Earnings 1974", "Earnings 1975", "Earnings 1978"]
         let block = held.names.suffix(10)
-        try check(held.names.count > 20 && !held.names.contains { $0.0 == "CI" } && block.map(\.0) == letters && block.map(\.1) == headings,
-                  "the training variables are columns CJ to CS, and the empty column before them is not offered")
+        try check(held.names.count > 20 && block.map(\.0) == letters && block.map(\.1) == headings,
+                  "the training variables are columns CI to CR, the last ten")
         var differences = 0
         for (j, letter) in letters.enumerated() {
             let values = held.columns[letter] ?? []
@@ -150,33 +150,33 @@ extension PropensityChecks {
         try await back("Cancel returns to the guide")
         try check(try await holds(guide, emptyRoles), "Cancel in the selection bar chooses nothing and returns to the guide")
 
-        // CK and CL are columns 89 and 90 of the worksheet: 88 and 89 from nought.
+        // CJ and CK are columns 89 and 90 of the worksheet: 88 and 89 from nought.
         try await pick("exposure")
-        try await grid(book, "selectCells({x:88,y:1,width:2,height:2})")
-        try await wait("the selection shown") { try await js(book.web, "return document.querySelector('.range-picker span').textContent.includes('CK')") as? Bool == true }
+        try await grid(book, "selectCells({x:87,y:1,width:2,height:2})")
+        try await wait("the selection shown") { try await js(book.web, "return document.querySelector('.range-picker span').textContent.includes('CJ')") as? Bool == true }
         try await bar("Use selection")
         try await wait("the refusal in the bar") {
             try await js(book.web, "return document.querySelector('.range-picker [role=alert]')?.textContent.includes('just one visible column')===true") as? Bool == true
         }
         try check(v.active === book && guide.picking, "two columns are refused for the treatment, in the bar, where the selection can be corrected")
-        try await grid(book, "selectCells({x:88,y:2,width:1,height:2})")
+        try await grid(book, "selectCells({x:87,y:2,width:1,height:2})")
         try await wait("the corrected selection") { try await js(book.web, "return !document.querySelector('.range-picker [role=alert]')") as? Bool == true }
         try await bar("Use selection")
         try await back("Use selection returns to the guide")
-        try await until(guide, "role('exposure')==='CK' && !role('outcome') && !role('baseline') && !role('id')", "the treatment")
+        try await until(guide, "role('exposure')==='CJ' && !role('outcome') && !role('baseline') && !role('id')", "the treatment")
         try check(true, "the column chosen on the worksheet becomes the treatment, and nothing else is chosen")
 
         // Coming back to the guide's tab ends a choice that is still open.
         try await pick("outcome")
         try await front(v, guide.document)
         try await back("coming back ends the choice")
-        let kept = try await holds(guide, "role('exposure')==='CK' && !role('outcome')")
+        let kept = try await holds(guide, "role('exposure')==='CJ' && !role('outcome')")
         let closed = try await js(book.web, "return !document.querySelector('.range-picker')") as? Bool
         try check(kept && closed == true,
                   "coming back to the guide ends the choice of columns and keeps the roles")
 
         // A selection on another worksheet assigns nothing, and says where to select.
-        try await column(guide, "CS")
+        try await column(guide, "CR")
         try await front(v, book)
         try await sheet(book, "Nonparametric")
         try await front(v, guide.document)
@@ -189,19 +189,19 @@ extension PropensityChecks {
         try check(v.active === guide.document, "columns are chosen only on the guide's own worksheet, and the guide says which that is")
         try await front(v, book)
         try await sheet(book, "Regression")
-        try await grid(book, "selectCells({x:86,y:1,width:2,height:1})")
+        try await grid(book, "selectCells({x:95,y:1,width:2,height:1})")
         try await front(v, guide.document)
         try await press(guide, "#useSelection")
-        try await until(guide, "q('#notice').innerText.includes('Column CI is hidden or has no heading') && role('baseline')===''", "a selection with a column that has no heading assigns nothing")
+        try await until(guide, "q('#notice').innerText.includes('Column CS is hidden or has no heading') && role('baseline')===''", "a selection with a column that has no heading assigns nothing")
         try await front(v, book)
-        try await grid(book, "selectCells({x:89,y:2,width:7,height:2})")
+        try await grid(book, "selectCells({x:88,y:2,width:7,height:2})")
         try await front(v, guide.document)
         try check(try await holds(guide, "role('baseline')===''"), "a new selection on the worksheet never assigns columns on its own")
         try await press(guide, "#useSelection")
-        try await until(guide, "role('baseline')==='CL,CM,CN,CO,CP,CQ,CR' && role('outcome')==='CS' && !role('id')", "seven baseline variables from the worksheet's selection")
+        try await until(guide, "role('baseline')==='CK,CL,CM,CN,CO,CP,CQ' && role('outcome')==='CR' && !role('id')", "seven baseline variables from the worksheet's selection")
         try await press(guide, "[data-role='id']")
-        try await column(guide, "CJ")
-        try await until(guide, "role('id')==='CJ'", "the record ID")
+        try await column(guide, "CI")
+        try await until(guide, "role('id')==='CI'", "the record ID")
         try check(true, "baseline variables come from the worksheet's selection, and the outcome and the record ID from the list")
     }
 
@@ -286,7 +286,7 @@ extension PropensityChecks {
         }
         let run = object(record), settings = run["parameters"] as? [String: Any] ?? [:]
         let input = (run["inputs"] as? [[String: Any]])?.first ?? [:], columns = input["columns"] as? [[String: Any]] ?? []
-        let plan = settings["target"] as? String == "ATT" && settings["includeEffect"] as? Bool == effect && settings["exposure"] as? String == "CK"
+        let plan = settings["target"] as? String == "ATT" && settings["includeEffect"] as? Bool == effect && settings["exposure"] as? String == "CJ"
         let sizes = (settings["vars"] as? [Any])?.count == 7 && (settings["rows"] as? [Any])?.count == 614 && columns.count == (effect ? 9 : 8)
         try check(run["title"] as? String == caption && input["sheet"] as? String == "Regression" && input["mode"] as? String == "PropensityRows" && plan && sizes,
                   effect ? "the record keeps the design, its rows and the released outcome" : "the record of a design keeps no pointer to the outcome")
@@ -375,7 +375,7 @@ extension PropensityChecks {
         try await edit(book, column: 89, row: 1, "37")
         try check(try await script(v, matched)["dataUnavailable"] as? Bool != true, "with the value as it was, Continue in R writes the script again")
         try await press(guide, "#reload")
-        try await until(guide, "role('exposure')==='CK' && !q('#run') && !q('#reload')", "Reload worksheet restarts the review with the same variables")
+        try await until(guide, "role('exposure')==='CJ' && !q('#run') && !q('#reload')", "Reload worksheet restarts the review with the same variables")
         try check(guide.canPrint && offered(v, #selector(Viewer.printPage)).enabled, "printing returns after a successful reload")
         v.closeDocument(guide.document)
 

@@ -425,7 +425,7 @@
         <menu-item label="&amp;Control" operation="ControlPlot" />
         <menu-item label="&amp;Error Bars" operation="ErrorPlot" />
         <menu-item label="&amp;Forest (Meta-analysis)" operation="CochranePlot" />
-        <menu-item label="&amp;Graphical models" command="graphical-models" tooltip="Draw a causal diagram and review adjustment sets" />
+        <menu-item label="&amp;Graphical Models" command="graphical-models" tooltip="Draw a causal diagram and review adjustment sets" />
         <menu-item label="&amp;Histogram" operation="HistogramPlot" />
         <menu-item label="H&amp;istogram (Text)" operation="HistogramPlotText" />
         <menu-item label="&amp;Ladder" operation="LadderPlot" />

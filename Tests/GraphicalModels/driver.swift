@@ -104,12 +104,12 @@ struct GraphicalChecks {
         }
         try check(!v.automaticUpdates && v.updateCheckTask == nil && v.documents.count == 1, "Offline startup with a single worksheet")
         guard let graphics = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Graphics" })?.submenu,
-              let i = graphics.items.firstIndex(where: { $0.title == "Graphical models" }),
+              let i = graphics.items.firstIndex(where: { $0.title == "Graphical Models" }),
               i > 0, i + 2 < graphics.items.count else { throw failure("Graphics menu position") }
         let items = graphics.items
-        try check(items.filter { $0.title == "Graphical models" }.count == 1 &&
+        try check(items.filter { $0.title == "Graphical Models" }.count == 1 &&
                   items[i-1].title == "Forest (Meta-analysis)" && items[i+1].title == "Histogram" &&
-                  items[i+2].title == "Histogram (Text)", "Graphical models occurs once between Forest and both Histogram commands")
+                  items[i+2].title == "Histogram (Text)", "Graphical Models occurs once between Forest and both Histogram commands")
         try check(items[i+1].representedObject as? String == "HistogramPlot" &&
                   items[i+2].representedObject as? String == "HistogramPlotText" &&
                   [items[i+1], items[i+2]].allSatisfy { $0.action == #selector(Viewer.openAnalysisOperation(_:)) },

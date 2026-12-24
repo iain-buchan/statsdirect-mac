@@ -1,7 +1,7 @@
 # StatsDirect example workbook
 
-`test.xlsx` is copied unchanged from `StatsDirectUI/Assets/Data/test.xlsx` in https://github.com/iain-buchan/statsdirect at tag v5.4.18 (commit `ffa8b4bcb9a9b120bb3f6526f5ce3c5618ac8ca7`). Windows last changed the file in commit `0c1fcb5a4dd16996dba6ec35f3b543b060db20ef` (23 December 2026), which added the job training study to the Regression sheet for Propensity Scores and Regression.
+`test.xlsx` is copied unchanged from `StatsDirectUI/Assets/Data/test.xlsx` in https://github.com/iain-buchan/statsdirect at tag v5.4.19 (commit `b83dbfe86c945f176ac59b74e72378c18414f640`). Windows last changed the file in commit `79d96f4277030509c9c4aedb80b14af8bc0242b5` (24 December 2026), which moved the job training study of the Regression sheet, for Propensity Scores and Regression, one column to the left (CI to CR).
 
-SHA-256: `3d2fae318d683b56eab0c31547000541a02334568de3c8a006e41481363736be`.
+SHA-256: `503008affdda776a2831c5b7f02f7dbef8d7cf60b0bf725dd3da5190d1d75757`.
 
 It contains 11 worksheets and 22 formula cells. The repository's StatsDirect license applies; see `STATSDIRECT-LICENSE.txt` at the project root. The application opens this file as an independent in-memory workbook and suggests a different name on export.

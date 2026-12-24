@@ -176,6 +176,21 @@ final class Document {
 // to the context menu, from what the editor reported at the right-click.
 final class ReportWebView: WKWebView {
     weak var document: Document?
+    /// The key pressed last. WebKit refuses an accent (Option-E) where a report has no place for text, before the page hears of the
+    /// key. The page then opens a line there and asks for the key once more (Report/editor.mjs). It is sent as soon as WebKit takes
+    /// text again, which it does a moment later, unless another key has been pressed since.
+    private var lastKey: NSEvent?
+    override func keyDown(with event: NSEvent) { lastKey = event; super.keyDown(with: event) }
+    func repeatAccent(tries: Int = 30) {
+        guard let key = lastKey, key.characters?.isEmpty == true, tries > 0 else { return }
+        guard inputContext != nil else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in self?.repeatAccent(tries: tries - 1) }
+            return
+        }
+        guard let copy = key.cgEvent?.copy(), let again = NSEvent(cgEvent: copy) else { return }
+        lastKey = nil
+        NSApp.postEvent(again, atStart: true)
+    }
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         if let document, document.kind != "help" {
@@ -656,6 +671,15 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         window.title = active.map { "\($0.title) · StatsDirect" } ?? "StatsDirect"
         status.stringValue = running ? "Running analysis…" : "\(openDocuments) · \(active?.kind.capitalized ?? "Ready")"
         if windowsMenu != nil { updateWindowMenu() }
+        giveKeyboardToDocument()
+    }
+    /// The document in front has the keyboard, so that one can go on typing after a change of tabs. AppKit left it with the window when
+    /// a document came back to the front, and what was typed then was lost. Someone typing in a pane beside the documents keeps it.
+    private func giveKeyboardToDocument() {
+        guard let doc = active, let shown = doc.item.view else { return }
+        if let held = window.firstResponder as? NSView, held.window === window,
+           !held.isDescendant(of: tabs) || held.isDescendant(of: shown) { return }
+        window.makeFirstResponder(doc.rPane?.editor ?? doc.web)
     }
     @discardableResult
     func newDocument(kind: String, title: String, url: URL? = nil, html: String? = nil, access: URL? = nil) -> Document {

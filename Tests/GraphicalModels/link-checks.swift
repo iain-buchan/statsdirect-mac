@@ -27,6 +27,11 @@ extension GraphicalChecks {
             for _ in 0..<280 { now = try await links(); if now == expected { return }; try await Task.sleep(nanoseconds: 25_000_000) }
             throw failure(what + ": " + now)
         }
+        /// The page has looked at the open workbooks once more, also where that changes nothing in the links. The first call lets the look start.
+        func looked() async throws {
+            _ = try await js(web, "return true")
+            try await wait("the look at the open workbooks") { try await js(web, "return !document.getElementById('refresh').disabled") as? Bool == true }
+        }
         func words(_ id: String) async throws -> String { try await js(web, "return document.getElementById('\(id)').textContent") as? String ?? "" }
         /// What Workbook links on the Total effect tab says, or nothing when it is not shown.
         func panel() async throws -> String { try await js(web, "return document.getElementById('bookLinks').hidden?'':[...document.querySelectorAll('#bookLinks p')].map(p=>p.textContent).join(' ')") as? String ?? "" }
@@ -119,8 +124,13 @@ extension GraphicalChecks {
         second.workbookName = "Coaching study.xlsx"
         try await set(second, 0, "Baseline")
         try await wanted("a column that only the workbook behind has", "ABCDE")
-        try await set(second, 0, "Prior score")
-        second.workbookName = "Second study.xlsx"; editor.workbooksChanged()
+        try await set(second, 0, "Prior score"); try await looked()
+        // The second gets another name while the designer looks for the columns in it, which takes a third of a second here. The links
+        // keep their name, which the first still has.
+        _ = try await js(second.web, "const g=window.statsDirectGrid,places=g.graphicalPlaces;g.graphicalPlaces=async links=>{g.graphicalPlaces=places;await new Promise(r=>setTimeout(r,300));return places(links)};return true")
+        editor.workbooksChanged(); try await Task.sleep(nanoseconds: 100_000_000)
+        second.workbookName = "Second study.xlsx"; try await looked()
+        editor.workbooksChanged(); try await looked()
         try await wanted("the two names apart again", "ABCDE")
 
         // A workbook saved under another name while the designer is open is still the diagram's workbook.

@@ -34,7 +34,7 @@ function clean(root, helpRoot, includeMethodLinks = true) {
     links.append(link);entry.append(links);
   }
   root.querySelectorAll('.report-chart[hidden],.report-annotation:empty').forEach(e=>e.remove());
-  root.querySelectorAll('script,iframe,object,embed,form,button,input,textarea,select,link,base,meta[http-equiv],.report-r-link,.report-links span,.report-controls,.code-actions').forEach(e=>e.remove());
+  root.querySelectorAll('script,iframe,object,embed,form,button,input,textarea,select,link,base,meta[http-equiv],.report-r-link,.report-links span,.report-controls,[data-report-caret],.code-actions').forEach(e=>e.remove());
   root.querySelectorAll('.report-media,.report-chart').forEach(e=>e.replaceWith(...e.childNodes));
   for(const el of [root,...root.querySelectorAll('*')]) {
     el.classList.remove('report-editing');

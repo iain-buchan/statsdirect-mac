@@ -75,7 +75,7 @@ function removeSelection(range,backward,line=false) {
   if(beside||first.entry.isConnected)selectRange(caret);
   else {
     const remaining=entries(),target=remaining[Math.min(position,remaining.length-1)];
-    if(target){const next=document.createRange();next.selectNodeContents(target);next.collapse(position<remaining.length);selectRange(next);}
+    if(target){const next=document.createRange(),start=position<remaining.length;next.selectNodeContents(target);next.collapse(start);selectRange(next);host.meant(target,!start);}
     else region()?.focus({preventScroll:true});
   }
   host.remember();return true;

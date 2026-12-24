@@ -369,12 +369,16 @@ extension Document {
         noteWorkbook(viewer); noteNames(viewer)
         let open = viewer.documents.filter { $0.kind == "grid" }
         let front = open.first { $0 === lastWorkbook }
+        // The names as they are now: a workbook that gets another one while its columns are looked for is not followed by it here. The
+        // look that comes after every new name does that, unless another open workbook still has the name in the links.
+        let names = Dictionary(open.map { ($0.id, Self.fileName($0)) }, uniquingKeysWith: { first, _ in first })
+        func called(_ doc: Document) -> String { names[doc.id] ?? Self.fileName(doc) }
         var answers = [[String: Any]](repeating: ["state": "closed"], count: links.count)
         // All the links to one workbook are asked of it together, so that no two of them get the same column.
         let named = Dictionary(grouping: links.indices) { Self.folded(links[$0]["workbook"] as? String ?? "") }
         var closed: [Int] = [], taken: Set<[String]> = []
         for (name, members) in named.sorted(by: { $0.value[0] < $1.value[0] }) {
-            let now = open.filter { Self.folded(Self.fileName($0)) == name }
+            let now = open.filter { Self.folded(called($0)) == name }
             let candidates = now.isEmpty ? open.filter { knownNames[$0.id]?.contains(name) == true } : now
             guard !candidates.isEmpty else { closed += members; continue }
             // Two open workbooks of one name: the one in front first, and each link takes the first in which its column is found.
@@ -385,10 +389,10 @@ extension Document {
                 guard let places = await placesOf(left.map { links[$0] }, in: doc) else { allRead = false; continue }
                 for (index, place) in zip(left, places) {
                     guard let place else { continue }
-                    answers[index] = ["state": "same", "workbook": Self.fileName(doc)].merging(place) { old, _ in old }
+                    answers[index] = ["state": "same", "workbook": called(doc)].merging(place) { old, _ in old }
                     if doc === front { taken.insert([place["sheet"] ?? "", place["column"] ?? ""]) }
                 }
-                if places.contains(where: { $0 != nil }) { followed[Self.folded(Self.fileName(doc))] = doc.id }
+                if places.contains(where: { $0 != nil }) { followed[Self.folded(called(doc))] = doc.id }
                 left = zip(left, places).filter { $0.1 == nil }.map { $0.0 }
             }
             for index in left { answers[index] = ["state": allRead ? "changed" : "unknown"] }
@@ -396,7 +400,7 @@ extension Document {
         if let front, !closed.isEmpty, let places = await placesOf(closed.map { links[$0] }, in: front) {
             for (at, index) in closed.enumerated() {
                 guard let place = places[at], !taken.contains([place["sheet"] ?? "", place["column"] ?? ""]) else { continue }
-                answers[index] = ["state": "here", "workbook": Self.fileName(front)].merging(place) { old, _ in old }
+                answers[index] = ["state": "here", "workbook": called(front)].merging(place) { old, _ in old }
             }
         }
         return answers

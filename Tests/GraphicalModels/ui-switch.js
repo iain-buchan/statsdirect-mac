@@ -11,9 +11,12 @@ const links=()=>data().nodes.filter(n=>n.link).length===5&&data().nodes.slice(0,
  found(n.id)&&n.link.workbook===workbook&&n.link.sheet==='Study'&&n.link.row===1&&n.link.column==='ABCDE'[i]);
 function verify(index,label,description){
  const d=data(),node=d.nodes[2];
- check(shows(index)&&links()&&node.id===(index?'practice':'C')&&node.link.heading==='Practice'&&
-   node.label===label&&document.querySelector('[data-node="'+node.id+'"]')?.getAttribute('aria-label').includes(label)&&
-   d.adjust.length===1&&d.adjust[0]===(index?'prior':'A')&&assertText('verdict','adjustment is sufficient'),description);
+ const parts={ready:ready(),chosen:selector.selectedIndex===index,title:by('title').value===titles[index]&&d.title===titles[index],'no question':!panel.open,
+   links:links(),node:node.id===(index?'practice':'C')&&node.link.heading==='Practice'&&node.label===label,
+   drawn:!!document.querySelector('[data-node="'+node.id+'"]')?.getAttribute('aria-label').includes(label),
+   adjusted:d.adjust.length===1&&d.adjust[0]===(index?'prior':'A')&&assertText('verdict','adjustment is sufficient')};
+ const wrong=Object.keys(parts).filter(k=>!parts[k]);
+ check(!wrong.length,description+(wrong.length?' (not yet or not right: '+wrong.join(', ')+'; links '+d.nodes.map(n=>n.link?dag.place(n.id):'none').join(' ')+')':''));
 }
 async function clean(index,label,description){
  chooseDiagram(index);
@@ -27,7 +30,8 @@ async function prompt(index){
  check(by('question').textContent==='Discard unsaved changes?'&&assertText('detail','Save the diagram first if you want to keep your edits.')&&
    choices==='=Cancel|yes=Discard','an unsaved diagram asks Discard unsaved changes?, with Cancel and Discard and no Update in workbook');
 }
-await until(()=>ready()&&data().nodes.length>=5,'two stored diagrams');
+// The links are looked up in the workbook after the diagram has opened: a moment later on a slow machine.
+await until(()=>ready()&&data().nodes.length>=5&&links(),'two stored diagrams');
 if(route==='switch'){
  check(!by('loadModel')&&!by('saveBook')&&!by('modelNote').hidden&&by('subtitle').textContent==='From the workbook · trial.xlsx',
    'the diagram selector needs no button of its own, and there is no Save in workbook');

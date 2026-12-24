@@ -106,6 +106,7 @@ extension Viewer {
         if action == "find" { showFindBar(doc, replace: false); return }
         if action == "ai" { scriptAI.open(doc,reportResultID:body["resultID"] as? String); return }
         if action == "editing" { doc.reportEditing = body["value"] as? Bool ?? false; return }
+        if action == "repeatAccent" { (doc.web as? ReportWebView)?.repeatAccent(); return }
         // What the pointer was on at a right-click, for the context menu the shell shows.
         if action == "context" {
             doc.reportContext = body

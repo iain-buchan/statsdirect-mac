@@ -147,8 +147,8 @@ extension CopilotRegistration {
         count += 1
         print("PASS: \(what)"); fflush(stdout)
     }
-    static func wait(_ what: String, _ condition: () async -> Bool) async throws {
-        let until = ProcessInfo.processInfo.systemUptime + 20
+    static func wait(_ what: String, seconds: Double = 20, _ condition: () async -> Bool) async throws {
+        let until = ProcessInfo.processInfo.systemUptime + seconds
         while ProcessInfo.processInfo.systemUptime < until {
             if await condition() { return }
             try await Task.sleep(nanoseconds:50_000_000)
@@ -678,8 +678,15 @@ extension CopilotRegistration {
         guard let worksheet = v.active else { throw CopilotFailure.changed }
         v.openWorksheetAI(worksheet)
         guard let pane = v.worksheetAI else { throw CopilotFailure.changed }
-        try await wait("blank worksheet") { pane.visible && worksheet.gridPageReady && !worksheet.web.isLoading &&
-            worksheet.pendingWorkbook == nil && worksheet.aiWorksheet != nil && !v.aiService.isCheckingAccount }
+        do {
+            try await wait("blank worksheet", seconds: 60) { pane.visible && worksheet.gridPageReady && !worksheet.web.isLoading &&
+                worksheet.pendingWorkbook == nil && worksheet.aiWorksheet != nil && !v.aiService.isCheckingAccount }
+        } catch {
+            // The first page of a new process. It takes two or three seconds on the hosted machine, but once took more than twenty.
+            print("NOTE: pane \(pane.visible), page ready \(worksheet.gridPageReady), page loading \(worksheet.web.isLoading)")
+            print("NOTE: workbook waiting \(worksheet.pendingWorkbook != nil), state read \(worksheet.aiWorksheet != nil), account check \(v.aiService.isCheckingAccount)")
+            fflush(stdout); throw error
+        }
         func grid(_ doc: Document,_ script: String) async throws {
             _ = try await doc.web.callAsyncJavaScript(script + ";return true",arguments:[:],in:nil,contentWorld:.page)
         }

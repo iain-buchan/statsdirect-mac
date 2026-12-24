@@ -396,7 +396,7 @@ extension ReportExportTests {
             precondition(undone == before, "\(label), Undo: \(undone)")
             v.remove(doc)
         }
-        // The line that a click opened and left empty is not saved with a change elsewhere in the result.
+        // The line that a click opened and left empty goes away with the caret, and is not saved with a change elsewhere in the result.
         let left = v.makeReport(); left.reportEditing = true
         left.reportEntries = [ReportEntry(id: "place-0", title: "Kept result", operation: "", body: withChart, record: nil)]
         v.renderReport(left); try await settled(left); try await click(left, low)
@@ -404,12 +404,14 @@ extension ReportExportTests {
         precondition(opened == "h3:Kept result chart p:", "a line is open below the chart: \(opened)")
         _ = try await page(left, "(()=>{const t=document.querySelector('#report-results h3').firstChild,s=getSelection();s.collapse(t,t.length)})()")
         press("s")
-        let changed = try await reaches(left, "h3:Kept results chart p:")
+        let changed = try await reaches(left, "h3:Kept results chart")
         let deadline = Date().addingTimeInterval(8)
         while left.reportEntries![0].editedBody == nil && Date() < deadline { try await Task.sleep(nanoseconds: 60_000_000) }
         let body = left.reportEntries![0].editedBody ?? "none"
-        precondition(changed == "h3:Kept results chart p:" && body.contains("Kept results") && body.hasSuffix("</svg>"), "a line left empty is not saved: \(body.suffix(200))")
+        precondition(changed == "h3:Kept results chart" && body.contains("Kept results") && body.hasSuffix("</svg>"), "a line left empty is not saved: \(changed), \(body.suffix(200))")
         v.remove(left)
+        try await wordsWithoutAKey(v)
+        try await typingAfterAChangeOfTabs(v)
         // A new report has the keyboard and its caret from the start, also when the keyboard was outside the tabs (in Help or the AI pane).
         let elsewhere = NSTextField(frame: NSRect(x: 4, y: 4, width: 120, height: 22))
         v.window.contentView!.addSubview(elsewhere); v.window.makeFirstResponder(elsewhere)
@@ -423,5 +425,186 @@ extension ReportExportTests {
         precondition(typed == "p:" + words, "typing in a new report without a click: \(typed), in the other field \(elsewhere.stringValue)")
         v.remove(fresh)
         print("PASS: typing after a click anywhere on the page, on a chart and beside one, and in a new report without a click"); fflush(stdout)
+    }
+
+    /// Each result as its blocks: a chart, a table, or the text of a paragraph.
+    @MainActor static func blocks(_ doc: Document) async throws -> String {
+        let block = "n=>n.nodeType===3?'LOOSE '+n.data:n.matches('.report-media')?'chart':n.localName==='table'?'table':n.localName+':'+n.textContent"
+        let script = "[...document.querySelectorAll('#report-results>.report-entry')].map(e=>[...e.childNodes].filter(n=>n.nodeType!==3||n.data.trim()).map(\(block)).join(' ')).join(' / ')"
+        let seen = try await doc.web.evaluateJavaScript(script) as? String ?? ""
+        return seen.replacingOccurrences(of: "\u{a0}", with: " ")
+    }
+    @MainActor static func blocksReach(_ doc: Document, _ expected: String) async throws -> String {
+        let deadline = Date().addingTimeInterval(8); var seen = ""
+        repeat { try await Task.sleep(nanoseconds: 60_000_000); seen = try await blocks(doc) } while seen != expected && Date() < deadline
+        return seen
+    }
+    @MainActor static func oneResult(_ v: Viewer, _ body: String) async throws -> Document {
+        let doc = v.makeReport(); doc.reportEditing = true
+        doc.reportEntries = [ReportEntry(id: "place-0", title: "Kept result", operation: "", body: body, record: nil)]
+        v.renderReport(doc); try await settled(doc)
+        v.window.makeKeyAndOrderFront(nil); v.window.makeFirstResponder(doc.web)
+        return doc
+    }
+    /// The app has been told of a change: a moment after the page made it.
+    @MainActor static func told(_ doc: Document, steps: Int) async throws -> Int {
+        let deadline = Date().addingTimeInterval(8)
+        while doc.reportUndo.count < steps && Date() < deadline { try await Task.sleep(nanoseconds: 60_000_000) }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        return doc.reportUndo.count
+    }
+
+    /// An accent, an input method, dictation and the emoji panel give their words to the page without a key, or before it. With a chart
+    /// selected they took the chart out and joined the paragraphs around it. An accent is one step of Undo, not two or three.
+    @MainActor static func wordsWithoutAKey(_ v: Viewer) async throws {
+        let title = "<h3>Kept result</h3>"
+        let chart = "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60' viewBox='0 0 120 60'><rect width='120' height='60' fill='#ddd'/></svg>"
+        let onChart = "(()=>{const r=document.querySelector('#report-results svg').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()"
+        let nowhere = NSRange(location: NSNotFound, length: 0), afterOne = NSRange(location: 1, length: 0)
+        func select(_ doc: Document) async throws {
+            let at = try await doc.web.evaluateJavaScript(onChart) as! [Double]
+            pressPage(v, doc.web, at: at); try await settled(doc); try await Task.sleep(nanoseconds: 120_000_000)
+        }
+        func input(_ doc: Document) -> any NSTextInputClient {
+            guard let client = doc.web as? any NSTextInputClient else { preconditionFailure("the page takes text input") }
+            return client
+        }
+        let between = "\(title)\(chart)<p>After it</p>", ending = "\(title)\(chart)", written = "\(title)<p>Finding</p>"
+        /// Puts the caret at the end of the first element of this kind.
+        func caret(_ doc: Document, in name: String) async throws {
+            _ = try await doc.web.evaluateJavaScript("(()=>{const n=document.querySelector('#report-results \(name)').firstChild;document.getElementById('report-results').focus();getSelection().collapse(n,n.length)})()")
+            try await settled(doc)
+        }
+        // The last: whether the chart is selected with a click; otherwise the caret is at the end of the paragraph.
+        let places: [(String, String, String, Bool)] = [
+            ("with a chart between paragraphs selected", between, "h3:Kept result chart p:# p:After it", true),
+            ("at the end of a paragraph", written, "h3:Kept result p:Finding#", false)]
+        for (label, body, pattern, clicked) in places {
+            for accent in [true, false] {
+                let doc = try await oneResult(v, body), before = try await blocks(doc)
+                if clicked { try await select(doc) } else { try await caret(doc, in: "p") }
+                let words: String = accent ? "\u{e9}" : "\u{1f600}", what: String = accent ? "an accented letter" : "an emoji"
+                let expected: String = pattern.replacingOccurrences(of: "#", with: words)
+                if accent {
+                    input(doc).setMarkedText("\u{b4}", selectedRange: afterOne, replacementRange: nowhere)
+                    let pending = pattern.replacingOccurrences(of: "#", with: "\u{b4}"), seen = try await blocksReach(doc, pending)
+                    precondition(seen == pending, "an accent begun \(label): \(seen)")
+                }
+                input(doc).insertText(words, replacementRange: nowhere)
+                let seen = try await blocksReach(doc, expected)
+                precondition(seen == expected, "\(what) \(label): \(seen)")
+                let steps = try await told(doc, steps: 1)
+                precondition(steps == 1, "\(what) \(label) is one step of Undo, not \(steps)")
+                _ = try await doc.web.evaluateJavaScript("StatsDirectReportEditor.command('undo')")
+                let undone = try await blocksReach(doc, before)
+                precondition(undone == before, "\(label), Undo of \(what): \(undone)")
+                v.remove(doc)
+            }
+        }
+        // Option-E and E as the keyboard sends them, through the app's own queue: at the far ends of a report that ends or begins with a
+        // chart, and with a chart selected in a report that has no text, where WebKit first refuses the accent.
+        func press(_ code: CGKeyCode, _ flags: CGEventFlags) async throws {
+            for down in [true, false] {
+                guard let made = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { continue }
+                made.flags = flags
+                if let event = NSEvent(cgEvent: made) { NSApp.postEvent(event, atStart: false) }
+            }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
+        let begins = "\(chart)<p>After it</p>"
+        let typed: [(String, String, String)] = [
+            ("in a paragraph", written, "h3:Kept result p:Finding\u{e9}"),
+            ("at the end of a report that ends with a chart", ending, "h3:Kept result chart p:\u{e9}"),
+            ("at the start of a report that begins with a chart", begins, "p:\u{e9} chart p:After it"),
+            ("with a chart selected in a report without text", chart, "chart p:\u{e9}")]
+        for (label, body, expected) in typed {
+            let doc = try await oneResult(v, body), before = try await blocks(doc)
+            if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true); try await Task.sleep(nanoseconds: 300_000_000) }
+            if body == chart {
+                try await select(doc)
+                let shelf = NSPasteboard.withUniqueName(); defer { shelf.releaseGlobally() }
+                _ = try await v.transferReportClipboard(doc, command: "copy", pasteboard: shelf)
+                let copied = shelf.string(forType: .html) ?? ""
+                precondition(copied.contains("alt=\"StatsDirect chart\""), "Copy \(label): \(copied.prefix(300))")
+            } else { try await caret(doc, in: body == ending ? "h3" : "p") }
+            if body == ending { try await press(125, .maskCommand) }
+            if body == begins { try await press(126, .maskCommand) }
+            try await press(14, .maskAlternate); try await press(14, [])
+            let seen = try await blocksReach(doc, expected)
+            // The keyboard in use may have no accent on Option-E: the first case tells.
+            if body == written, seen != expected { print("NOTE: no accent with Option-E and E on this keyboard: \(seen)"); v.remove(doc); break }
+            precondition(seen == expected, "an accent typed \(label): \(seen)")
+            let steps = try await told(doc, steps: 1)
+            precondition(steps == 1, "an accent typed \(label) is one step of Undo, not \(steps)")
+            _ = try await doc.web.evaluateJavaScript("StatsDirectReportEditor.command('undo')")
+            let undone = try await blocksReach(doc, before)
+            precondition(undone == before, "\(label), Undo of an accent: \(undone)")
+            v.remove(doc)
+        }
+        // An accent begun and taken back leaves the report as it was.
+        let taken = try await oneResult(v, between), before = try await blocks(taken)
+        try await select(taken)
+        input(taken).setMarkedText("\u{b4}", selectedRange: afterOne, replacementRange: nowhere)
+        _ = try await blocksReach(taken, "h3:Kept result chart p:\u{b4} p:After it")
+        input(taken).setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: nowhere)
+        _ = try await blocksReach(taken, "h3:Kept result chart p: p:After it")
+        _ = try await taken.web.evaluateJavaScript("(()=>{const n=document.querySelector('#report-results h3').firstChild;getSelection().collapse(n,0)})()")
+        let after = try await blocksReach(taken, before)
+        precondition(after == before && taken.reportUndo.isEmpty && taken.reportEntries![0].editedBody == nil, "an accent taken back changes nothing: \(after), \(taken.reportUndo.count) steps")
+        v.remove(taken)
+        // Words pasted over a selected chart take its place, in a paragraph of their own.
+        let pasted = try await oneResult(v, between), board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.clearContents(); board.setString("pasted words", forType: .string)
+        try await select(pasted)
+        _ = try await v.transferReportClipboard(pasted, command: "paste", pasteboard: board)
+        let replaced = try await blocksReach(pasted, "h3:Kept result p:pasted words p:After it")
+        precondition(replaced == "h3:Kept result p:pasted words p:After it", "words pasted over a chart: \(replaced)")
+        v.remove(pasted)
+        print("PASS: accents, emoji and pasted words with a chart selected or beside one, each as one step of Undo"); fflush(stdout)
+    }
+
+    /// The document that comes to the front has the keyboard. Until 1.2.12 AppKit left it with the window when a document came back, so
+    /// what was typed after a look at the worksheet was lost. Someone typing beside the documents, in AI Assist for example, keeps it.
+    @MainActor static func typingAfterAChangeOfTabs(_ v: Viewer) async throws {
+        func type(_ keys: String) {
+            for key in keys.map(String.init) {
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    v.window.sendEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: v.window.windowNumber,
+                        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCodes[key]!)!)
+                }
+            }
+        }
+        func hasKeyboard(_ doc: Document) -> Bool { (v.window.firstResponder as? NSView)?.isDescendant(of: doc.web) == true }
+        let doc = try await oneResult(v, "<h3>Kept result</h3><p>Finding</p>"), other = try await oneResult(v, "<h3>Other result</h3>")
+        v.tabs.selectTabViewItem(doc.item)
+        _ = try await doc.web.evaluateJavaScript("(()=>{const n=document.querySelector('#report-results p').firstChild;document.getElementById('report-results').focus();getSelection().collapse(n,n.length)})()")
+        // Twice there and back: AppKit itself gave the keyboard to a document only the first time.
+        for (round, word) in ["one", "two"].enumerated() {
+            v.tabs.selectTabViewItem(other.item); try await Task.sleep(nanoseconds: 200_000_000)
+            precondition(hasKeyboard(other), "round \(round): the other document has the keyboard, not \(String(describing: v.window.firstResponder))")
+            v.tabs.selectTabViewItem(doc.item); try await Task.sleep(nanoseconds: 200_000_000)
+            precondition(hasKeyboard(doc), "round \(round): the report has the keyboard again, not \(String(describing: v.window.firstResponder))")
+            type(word)
+            let expected: String = round == 0 ? "h3:Kept result p:Findingone" : "h3:Kept result p:Findingonetwo"
+            let seen = try await blocksReach(doc, expected)
+            precondition(seen == expected, "typing after the report came back to the front, round \(round): \(seen)")
+        }
+        // The keyboard back from elsewhere in the window: the caret is where it was, and a click puts it where the click is.
+        v.window.makeFirstResponder(nil); try await Task.sleep(nanoseconds: 200_000_000)
+        v.window.makeFirstResponder(doc.web); try await Task.sleep(nanoseconds: 200_000_000)
+        type("one")
+        let again = try await blocksReach(doc, "h3:Kept result p:Findingonetwoone")
+        precondition(again == "h3:Kept result p:Findingonetwoone", "typing after the keyboard came back: \(again)")
+        v.window.makeFirstResponder(nil); try await Task.sleep(nanoseconds: 200_000_000)
+        let first = try await doc.web.evaluateJavaScript("(()=>{const r=document.createRange(),n=document.querySelector('#report-results p').firstChild;r.setStart(n,0);r.setEnd(n,1);const b=r.getBoundingClientRect();return [b.x+1,b.y+b.height/2]})()") as! [Double]
+        // The window hands over the keyboard and then the click, in one go, as AppKit does.
+        v.window.makeFirstResponder(doc.web); pressPage(v, doc.web, at: first)
+        try await settled(doc); try await Task.sleep(nanoseconds: 200_000_000)
+        type("two")
+        let clicked = try await blocksReach(doc, "h3:Kept result p:twoFindingonetwoone")
+        precondition(clicked == "h3:Kept result p:twoFindingonetwoone", "typing after a click that brings the keyboard back: \(clicked)")
+        v.remove(other); v.remove(doc)
+        print("PASS: a document that comes to the front has the keyboard, and typing goes on where the caret was"); fflush(stdout)
     }
 }

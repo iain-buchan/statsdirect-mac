@@ -1,4 +1,4 @@
-import {projectedMerges,trackLegacy} from './worksheet-shifts.mjs';
+import {projectedMerges,trackLegacy,retainedLayoutBytes} from './worksheet-shifts.mjs';
 import {hiddenAxes, unavailableRow, firstIndex} from './analysis-visibility.mjs';
 // Typed columnar worksheet store.
 //
@@ -554,7 +554,7 @@ export class GridStore {
     }
     const merges=projectedMerges(this.mergedRegions,inserts);
     const patches = [];
-    let bytes = 0;
+    let bytes = inserts.length ? inserts.length*retainedLayoutBytes(this) : 0;
     for (const b of batches) {
       const c = b.col;
       if (c < 0 || c >= MAX_COLS) throw new Error('Cell is outside the worksheet.');

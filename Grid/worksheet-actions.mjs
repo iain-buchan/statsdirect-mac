@@ -2,7 +2,7 @@ import {sortAction, replaceAction} from './worksheet-edits.mjs';
 import {appearanceAction} from './worksheet-appearance.mjs';
 import {MAX_ROWS, MAX_COLS, columnName,editHistory} from './store.mjs';
 import {WorkbookStore} from './workbook.mjs';
-import {shiftStep} from './worksheet-shifts.mjs';
+import {shiftStep,checkShiftVisibility} from './worksheet-shifts.mjs';
 import {layoutEdit} from './worksheet-layout.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
 import {worksheetAreas} from './worksheet-selection-policy.mjs';
@@ -151,6 +151,7 @@ export function prepareShift(workbook,index,selection,command,options={}) {
   if(change?.name)worksheetEdits[index].name=change.name;
   if(!change) {
     const op=shape(selection,command,options);
+    checkShiftVisibility(sheet.store,op);
     if(sheet.sourceName)worksheetEdits[index].shifts=[...sheet.store.shifts,op];
   }
   const inserts=sheets.map((s,i)=>({name:worksheetEdits[i].name,
@@ -173,6 +174,11 @@ function fillOrClear(store,selection,command,options) {
     const clear=command==='clearSelection', down=command==='fillDown';
     const right=Math.min(x+width,store.columns.length),bottom=Math.min(y+height,store.rows);
     const startCol=x,startRow=y;
+    if (!clear) {
+      const axes=hiddenAxes(store);
+      if (down ? axes.rows.hidden(y) : axes.columns.hidden(x))
+        throw new Error('The fill source is hidden. Select a visible starting cell.');
+    }
     if(!clear && (down?startRow+1>=bottom:startCol+1>=right))
       throw new Error(down?'Select two or more rows.':'Select two or more columns.');
     for (const regions of [store.mergedRegions,store.formulaRegions]) {

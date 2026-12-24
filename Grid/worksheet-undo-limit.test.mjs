@@ -118,3 +118,17 @@ test('a uniform imported width spanning the last columns survives analysis inser
   assert.equal(book.undo(),0);assert.equal(store.widths.get(last-1),24);
   assert.equal(store.widths.get(last),24);
 });
+
+test('structural changes charge retained layout maps to the same Undo budget as data',()=>{
+  const widths=Array.from({length:1024},(_,col)=>({col,width:10}));
+  const book=open({widths}),s=book.sheets[0].store;
+  output(s);
+  assert.ok(s.undoBytes>=widths.length*32,'an analysis insertion retained the original widths');
+  const used=s.undoBytes;
+  action(book,'insertColumn');
+  assert.ok(s.undoBytes-used>=widths.length*32+MAX_COLS*16,'a manual insert also retained the old column labels');
+  assert.equal(book.undo(),0);
+  assert.equal(book.undo(),0);
+  assert.equal(s.widths.size,widths.length);
+  assert.equal(s.widths.get(0),10);
+});

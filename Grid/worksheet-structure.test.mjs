@@ -208,3 +208,25 @@ test('an early edit after a shift cannot truncate a distant value on CSV export 
   w.undo();w.undo();s.apply([[0,1,'again']]);
   assert.equal(s.usedRows(),10);assert.ok(s.csv().includes('tail'));
 });
+
+for (const [direction,columns] of [['down',false],['up',false],['left',true],['right',true]]) {
+  test(direction+' cannot shift hidden values into a visible cell, including after selection review',()=>{
+    const w=make({hiddenSpans:[{first:2,last:2,columns}]}), s=w.sheets[0].store;
+    const command=['down','right'].includes(direction)?'insertCells':'deleteSpecial';
+    const sel=rect(1,1), initial=matrix(s);
+    assert.throws(()=>prepareShift(w,0,sel,command,{direction}), /hidden/);
+    assert.throws(()=>action(w,command,{direction},sel),/hidden/);
+    assert.deepEqual(initial,matrix(s));assert.equal(w.undo(),-1);
+    assert.ok(action(w,command,{direction},rect(columns?3:1,columns?1:3)).changed);
+    assert.equal(w.undo(),0);assert.deepEqual(initial,matrix(s));
+  });
+}
+for(const [cmd,columns] of [['fillDown',false],['fillRight',true]]) {
+  test(cmd+' cannot expose a hidden first cell even when overwriting a gap is confirmed',()=>{
+    const w=make({hiddenSpans:[{first:0,last:0,columns}]}),s=w.sheets[0].store, before=matrix(s);
+    const sel=columns?{columns:[],rows:[1]}:{columns:[1],rows:[]};
+    assert.throws(()=>action(w,cmd,{confirmed:true},sel),/hidden/);
+    assert.deepEqual(matrix(s),before);
+    assert.equal(w.undo(),-1);
+  });
+}

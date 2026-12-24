@@ -125,6 +125,13 @@ function moveMap(map,d,originals=false) {
   return out;
 }
 const cellMaps=['formats','comments','initialFormats','initialComments'];
+// A step retains a second map of physical positions while sharing the
+// immutable values. Include both the persisted and edited lookup tables.
+export function retainedLayoutBytes(store) {
+  let bytes=256+64*(store.hiddenSpans.length+store.mergedRegions.length+store.formulaRegions.length);
+  for(const key of cellMaps) bytes+=store[key].size*96;
+  return bytes+(store.widths.size+store.initialWidths.size)*48;
+}
 export function projectedMerges(regions,inserts) {
   for (const insert of inserts) regions=shiftedRegions(regions,dimensions(legacyShift(insert)),true,true);
   return regions;
@@ -181,6 +188,15 @@ export function trackLegacy(store,ins,forward) {
   }
   store.formulaIndex=null;
 }
+// A partial shift changes the cells but leaves the hidden axis in place.
+// Do not pull a previously hidden identifier or observation into view.
+export function checkShiftVisibility(store,op) {
+  const d=dimensions(op);
+  if (!d.whole && store.hiddenSpans.some(s=>!!s.columns!==d.vertical && s.last>=d.at))
+    throw new Error(d.vertical
+      ? 'This shift crosses hidden rows. Unhide them first or move entire rows.'
+      : 'This shift crosses hidden columns. Unhide them first or move entire columns.');
+}
 function check(store,d) {
   const {vertical,add,at,n,cross,end}=d;
   if (store.autoFilter) throw new Error('Remove AutoFilter before changing the shape of the sheet.');
@@ -228,13 +244,13 @@ function moveColumns(store,d,removed) {
 }
 export function shiftStep(store,op) {
   const d=dimensions(op);
+  checkShiftVisibility(store,op);
   check(store,d);
   const next=layout(store,d,false);
   const prior=Object.fromEntries(Object.keys(next).map(key=>[key,store[key]]));
   const oldExtent=store.cols.length,oldRows=store.rows,oldColumns=store.columns.slice(),oldCSV=store.csvRows;
   const removed=new Map(), removedOriginals=new Map();
-  let bytes=oldColumns.length*16+64*(store.hiddenSpans.length+store.mergedRegions.length+store.formulaRegions.length);
-  for(const k of cellMaps) bytes+=store[k].size*88;
+  let bytes=oldColumns.length*16+retainedLayoutBytes(store);
   if(!d.add) {
     for(let c=d.vertical?d.cross:d.at;c<Math.min(store.cols.length,d.vertical?d.end:d.at+d.n);c++) {
       let cut;

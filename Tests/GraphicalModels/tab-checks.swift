@@ -289,7 +289,7 @@ extension GraphicalChecks {
         guard let report = v.documents.first(where: { $0.reportEntries != nil }), let entry = report.reportEntries?.last else {
             throw failure("No report item")
         }
-        try await wait("page told") { try await js(web, "return document.getElementById('notice').textContent") as? String == "Added to \(report.title)." }
+        try await wait("page told") { try await js(web, "return document.getElementById('notice').textContent") as? String == "Added to \(report.title). Double-click the diagram there to edit it." }
         let plain = entry.title == "Graphical model" && entry.operation.isEmpty && entry.record == nil && report.reportEntries?.count == 1
         try check(plain, "Add to report makes one item, Graphical model, with no operation and no run record, in the report that receives results")
         // The report takes the item as it takes R output: through its importer, which writes each element's style into it.
@@ -351,17 +351,19 @@ extension GraphicalChecks {
               {...good,title:'x'.repeat(101)}, {...good,sets:Array(13).fill([])}, {...good,own:{names:[],verdict:'x'}},
               {...good,own:'x'}, {...good,notes:Array(9).fill('x')}, {...good,variables:[]},
               {...good,variables:[{...variable,role:'Instrument'}]}, {...good,variables:[{...variable,workbook:''}]},
-              {...good,variables:[{...variable,review:'yes'}]}, {...good,exposure:5}, 'item', null];
+              {...good,variables:[{...variable,review:'yes'}]}, {...good,exposure:5}, 'item', null,
+              {...good,diagram:undefined}, {...good,diagram:5}, {...good,diagram:'{'}, {...good,diagram:good.diagram.replace('StatsDirect-DAG','Another-DAG')}];
             for(const bad of details)out.push(await send(bad));
             return out;
             """) as? [String]
         let pictures = Array(repeating: GraphicalReport.notAPicture, count: 12)
-        let details = Array(repeating: GraphicalReport.malformed, count: 12)
+        let details = Array(repeating: GraphicalReport.malformed, count: 16)
         try check(refusals == pictures + details && report.reportEntries?.count == 1,
                   "A picture that is not the editor's own drawing, or details that are not as the editor writes them, is refused with the reason and adds nothing")
         let variable: [String: Any] = ["name": "<x>", "role": "Measured", "column": "", "heading": "", "workbook": "", "review": false]
         let none: [[String]] = []
         var item: [String: Any] = ["title": "<b>&\"'", "svg": sample, "exposure": "", "outcome": "", "sets": none, "own": NSNull()]
+        item["diagram"] = "{\"format\": \"StatsDirect-DAG\"}"
         item["unmeasured"] = ["<i>U</i>"]
         item["notes"] = ["a < b"]
         item["variables"] = [variable]
@@ -373,6 +375,8 @@ extension GraphicalChecks {
         item["title"] = "Untitled diagram"
         let unnamed = try GraphicalReport.html(item)
         try check(unnamed.hasPrefix("<h2>Graphical model</h2><figure><svg"), "A diagram that was given no name goes in under the heading alone")
+
+        try await editFromReport(v, editor, report, sent: before ?? "")
 
         // Its help stays with it in a saved report and in a notebook, which say it by the topic's number, as on Windows. Neither gains
         // the link an analysis has there to its method.
@@ -389,10 +393,22 @@ extension GraphicalChecks {
             let linked = text.contains("Method and worked example")
             let reopened = try await notebook ? v.importNotebook(file) : v.importReport(file)
             let page = reopened.reportEntries?.first?.helpPath ?? "none"
+            let carries = reopened.reportEntries?.first.map { carried(in: $0.body) } ?? nil
             for doc in v.documents where !already.contains(doc.id) { v.remove(doc) }
             try check(numbered && !linked && page == "Help" + helpPage,
                       "Saved as .\(kind) and opened again, the diagram keeps its Help page, with no link to a method (number \(numbered), link \(linked), page \(page))")
+            try check(carries != nil && carries == carried(in: body), "Saved as .\(kind) and opened again, the picture still carries the diagram, to be edited again")
         }
+        let word = folder.appendingPathComponent("report.docx")
+        try await v.reportExportData(report, format: .docx).write(to: word)
+        let unzip = Process(), unzipped = Pipe()
+        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        unzip.arguments = ["-p", word.path]
+        unzip.standardOutput = unzipped
+        try unzip.run()
+        let parts = String(decoding: unzipped.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        unzip.waitUntilExit()
+        try check(parts.contains("<svg") && !parts.contains(GraphicalReport.diagramAttribute), "A Word file holds the picture alone")
         // Closing the tab in front returns to the tab that was in front before it, in order of use (Windows 5.4.17). Iain's
         // sequence on Windows: Graphical models, Add to report, close the report; the first workbook came forward.
         guard let diagramTab = editor.document else { throw failure("No diagram tab") }

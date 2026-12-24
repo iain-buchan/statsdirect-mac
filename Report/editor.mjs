@@ -3,6 +3,7 @@ import {installTransfer,transferring,prepareClipboard,cutPrepared,preparePaste,p
 import {installDeletion,selectAllResults,selectResult} from './deletion.mjs';
 import {region,entries,entryOf,entryById,entrySelector,inRegion,elementOf,field,emptyNotice,protectedSelector} from './region.mjs';
 import {exportableSvg} from './exportable.mjs';
+import {diagramOf} from './diagram.mjs';
 export {prepareClipboard,cutPrepared,preparePaste,pastePrepared,selectResult,explicitPictureWidth};
 let contextPicture=null;   // the chart under the pointer at the last right-click, for Save chart as SVG or PNG
 // The report is one editable region (see region.mjs). Results are blocks in it,
@@ -420,7 +421,13 @@ function describe(node) {
   contextPicture=picture;
   return {resultId:entry?.dataset.resultId??null,help:entry?.dataset.help||null,r:entry?.dataset.r||null,title:entry?.getAttribute('aria-label')||null,
     hasSelection:!!selection&&!selection.isCollapsed&&inRegion(selection.anchorNode),editable:editing&&inRegion(node)&&!elementOf(node)?.closest('[contenteditable="false"]'),
-    picture:!!picture,pictureWidth:picture?pictureWidth(picture):null,chartKind:picture?(picture.localName==='img'?'png':'svg'):null,inReport:inRegion(node)};
+    picture:!!picture,pictureWidth:picture?pictureWidth(picture):null,chartKind:picture?(picture.localName==='img'?'png':'svg'):null,diagram:!!diagramOf(picture),inReport:inRegion(node)};
+}
+// The diagram that the picture under the pointer carries (diagram.mjs), for the host's Edit diagram.
+export function contextDiagram() {
+  const diagram=contextPicture?.isConnected?diagramOf(contextPicture):null;
+  if(!diagram)throw new Error('No diagram is under the pointer.');
+  return diagram;
 }
 // The chart under the pointer as a file, for the host's Save chart as SVG or PNG: its own markup for an SVG file (the xmlns
 // ensured), or a PNG drawn from it on a canvas at the given scale of its size on the page, on white. A raster picture gives
@@ -519,6 +526,12 @@ export function start({editing:initial=false,undo=false,redo=false,post:bridge=n
   document.addEventListener('pointerdown',event=>{if(inRegion(event.target))pendingSize=null;});
   document.addEventListener('input',event=>{if(editing&&inRegion(event.target)&&!performing&&!transferring()&&!field(event.target)){changed(event.inputType);updateControls();}});
   document.addEventListener('contextmenu',event=>{context=describe(event.target);post({action:'context',...context});});
+  // A double-click on a diagram opens it in the Graphical Model Designer. On any other picture it does what it always did.
+  // The pointer capture of a picture's drag retargets the event to the region, so the picture is found by its place.
+  document.addEventListener('dblclick',event=>{
+    const at=document.elementFromPoint(event.clientX,event.clientY),diagram=at&&inRegion(at)?diagramOf(at.closest('.report-media svg')):null;
+    if(diagram){event.preventDefault();post({action:'editDiagram',diagram});}
+  });
   document.addEventListener('beforeinput',event=>{
     if(!event.defaultPrevented&&!event.isComposing&&editing&&!field(event.target)&&inRegion(event.target)&&
        event.inputType==='insertParagraph'&&paragraphAfterPicture())event.preventDefault();

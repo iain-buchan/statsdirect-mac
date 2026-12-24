@@ -120,10 +120,12 @@ function replace(next, clean, message, from=null) {
   result=analyse(model); show('total');render();fit();track();
   notice(message,model.nodes.some(n=>n.link));
 }
-function openText(text, from=null) {
-  const next=decodeDiagram(text);
-  replace(next,true,next.nodes.some(n=>n.link)
-    ?'Review worksheet links. Read the saved columns and confirm the links before relying on them.'
+// `report`: the diagram comes from a picture in the report of that name. It has no file, so Save asks for a name.
+function openText(text, from=null, report='') {
+  const next=decodeDiagram(text), links=next.nodes.some(n=>n.link);
+  replace(next,true,report
+    ?'Opened the diagram in '+report+'. Add to report adds the changed diagram as a new item.'+(links?' Confirm the column links before relying on them.':'')
+    :links?'Review worksheet links. Read the saved columns and confirm the links before relying on them.'
     :from?'Opened '+from.name+'.':'Diagram opened.',from);
 }
 // Save diagram writes the editable diagram to a file of its own: it asks for a name the first time and then saves to the
@@ -629,7 +631,7 @@ click('how',()=>dialog('How to draw a causal diagram',[
   'Under Total effect, choose a suggested set or tick variables under Adjust for to check a set of your own. Open Paths for explanations. The diagram represents assumptions, not estimates.',
   'To list columns without typing a range, select them in the worksheet, then choose Graphics, Graphical Model Designer, or Refresh here: the headings in row 1 of those columns are listed under Column headings. A selection within one row lists those cells.',
   'Save diagram keeps the editable diagram, with its heading details, as a file of its own: it asks for a name the first time and then saves to the same file. File, Save As saves under another name. Open diagram opens a diagram file: confirm its column links again before relying on them.',
-  'Add to report puts the picture, the minimal adjustment sets, your adjustment test and the variables with their worksheet columns into the report that receives results. The report holds a picture: use Save diagram to keep the diagram itself for later editing.',
+  'Add to report puts the picture, the minimal adjustment sets, your adjustment test and the variables with their worksheet columns into the report that receives results. To change it later, double-click the diagram in the report, or right-click it and choose Edit Diagram: it opens here again, and Add to report adds the changed diagram as a new item. Use Save diagram to keep the diagram as a file of its own too.',
   'Earlier versions could save diagrams inside an Excel workbook. Such a workbook still opens its diagram and lists its diagrams under Workbook. Changes to one are not written to the workbook: choose Save diagram to keep it as a file.',
   'Export SVG makes a picture for other programs. Links store source names and saved headings. Neither a picture nor a diagram file holds worksheet observations.',
   'Graphical Model Designer is a tab beside your workbooks and reports. File, Save and Save As do what Save diagram does, File, Open opens a diagram file, and File, Print prints the diagram alone under its name. Closing the tab closes the diagram, and StatsDirect asks first when it has unsaved changes. Help opens the full Help page.'
@@ -810,20 +812,27 @@ async function openWorkbook(id) {
     loadRecord(library.models.find(r=>r.id===library.active));
   } catch(e) {fail(e);}
 }
-// A diagram file opened from the File menu: taken as Open diagram takes one, after the question about unsaved changes.
-async function offer(text,name,token) {
+// A diagram file opened from the File menu, or the diagram that a picture in the report `name` carries: taken as Open diagram takes
+// one, after the question about unsaved changes. The report keeps its picture (Windows 5.4.19).
+async function offer(text,name,token,report=false) {
   try {
-    if(fileBusy||switching||reporting||$('dialog').open) {notice('Finish what is on screen, then open '+name+' again.',true);return false;}
-    decodeDiagram(text);
+    const what=report?'the diagram in '+name:name;
+    if(fileBusy||switching||reporting||$('dialog').open) {notice('Finish what is on screen, then open '+what+' again.',true);return false;}
+    let next;
+    try {next=decodeDiagram(text);}
+    catch(e) {throw report?Error('The diagram in '+name+' cannot be edited, because the copy of it in the picture is damaged. '+
+      "Open the diagram's own file if you saved one, or draw it again."):e;}
+    // The diagram on screen is the one in the report: it stays, with its undo, its file and its checked links.
+    if(report&&JSON.stringify(next)===JSON.stringify(model)) {notice('This is the diagram in '+name+'.');return true;}
     const startingEdit=editGeneration;
     if(!await canReplace())return false;
     if(startingEdit!==editGeneration)throw Error('Your diagram changed. Your edits have been kept.');
-    openText(text,{token,name});
+    openText(text,report?null:{token,name},report?name:'');
     return true;
   } catch(e) {fail(e);return false;}
 }
-// One report item, as Windows 5.4.15 has it: the picture, what the Total effect tab states, and the variables with their
-// worksheet columns. The host checks every part and writes the item itself: nothing from here reaches a report as markup.
+// One report item, as Windows has it: the picture with the diagram that it carries, what the Total effect tab states, and the
+// variables with their worksheet columns. The host checks every part and writes the item itself: nothing from here reaches a report as markup.
 function reportItem() {
   const current=validate(model), found=analyse(current);
   const plain=n=>n.label+(current.nodes.some(o=>o!==n&&o.label===n.label)?' ('+(current.nodes.indexOf(n)+1)+')':'');
@@ -833,7 +842,7 @@ function reportItem() {
   const review=n=>{const live=find(n.id);return !!(live?.link&&!reviewed(live));};
   const pair=!!current.exposure&&!!current.outcome&&current.exposure!==current.outcome;
   const title=current.title.trim();
-  const item={title:title&&title!==blank().title?title:'Untitled diagram',svg:reportSVG(current),
+  const item={title:title&&title!==blank().title?title:'Untitled diagram',svg:reportSVG(current),diagram:encodeDiagram(current),
     exposure:pair?by(current.exposure):'',outcome:pair?by(current.outcome):'',sets:[],own:null,notes:[],
     unmeasured:current.nodes.filter(n=>n.hidden).map(plain),
     variables:current.nodes.map(n=>({name:plain(n),role:role(n),column:n.link?n.link.sheet+'!'+n.link.column+(n.link.row||''):'',
@@ -859,7 +868,7 @@ click('report',async()=>{
   catch {throw Error('Cannot add this diagram to a report. Check variable names and positions.');}
   reporting=true;updateLibrary();
   notice('Adding the diagram to a report…');
-  try {notice('Added to '+await post('report',{item})+'.');}
+  try {notice('Added to '+await post('report',{item})+'. Double-click the diagram there to edit it.');}
   finally {reporting=false;updateLibrary();}
 });
 $('diagrams').onchange=run(async()=>{
@@ -916,7 +925,7 @@ async function start() {
   else {render();fit();track();}
   await settledCatalog();
   // A diagram file that the File menu opened while the page was loading comes before the workbook's own diagram.
-  if(state.offered) await offer(state.offered.text,state.offered.name,state.offered.file);
+  if(state.offered) await offer(state.offered.text,state.offered.name,state.offered.file,state.offered.report);
   else if(!state.recovery && library?.active && !model.nodes.length && saved===JSON.stringify(model)) {
     loadRecord(library.models.find(r=>r.id===library.active));
   }

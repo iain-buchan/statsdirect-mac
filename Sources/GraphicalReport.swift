@@ -5,6 +5,9 @@ import Foundation
 /// report unchecked or unescaped. It is a picture with notes, not an analysis: the item has no operation and no run record.
 enum GraphicalReport {
     static let title = "Graphical model"
+    /// The attribute in which a picture carries its diagram. The report editor and StatsDirect for Windows use the same name
+    /// (Report/diagram.mjs).
+    static let diagramAttribute = "data-statsdirect-diagram"
     static let notAPicture = "The diagram did not produce a picture that a report can take."
     static let malformed = "The diagram's details could not be read. Refresh the diagram and try again."
     static let busy = "Finish what is in progress, then add the diagram to the report."
@@ -38,8 +41,35 @@ enum GraphicalReport {
         return groups
     }
 
-    /// The picture as the report takes it: only the editor's own drawing elements, sized, with its corner at 0 0.
-    static func picture(_ value: Any?) throws -> String {
+    /// A diagram as a picture carries it, so that it can be opened again from the report: what a diagram file holds, on one line of
+    /// plain ASCII. The characters that the report's sanitizers act on are written as JSON escapes, so that no name in a diagram can
+    /// cost the picture its diagram (Windows 5.4.19, GraphicalReport.Carried). The numbers stay as the page wrote them.
+    static func carried(_ value: Any?) throws -> String {
+        guard let text = value as? String, text.utf8.count <= pictureLimit,
+              let model = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+              model["format"] as? String == "StatsDirect-DAG" else { throw Refused(malformed) }
+        var line = "", quoted = false, afterBackslash = false
+        for character in text.unicodeScalars {
+            if !quoted {
+                if character.properties.isWhitespace { continue }
+                quoted = character == "\""
+                line.unicodeScalars.append(character)
+            } else if character.isASCII && !"<>&'(".unicodeScalars.contains(character) {
+                line.unicodeScalars.append(character)
+                if afterBackslash { afterBackslash = false }
+                else if character == "\\" { afterBackslash = true }
+                else if character == "\"" { quoted = false }
+            } else {
+                for unit in String(character).utf16 { line += String(format: "\\u%04x", Int(unit)) }
+            }
+        }
+        guard line.utf8.count <= pictureLimit else { throw Refused(malformed) }
+        return line
+    }
+
+    /// The picture as the report takes it: only the editor's own drawing elements, sized, with its corner at 0 0, and the diagram
+    /// that it carries (`carried`).
+    static func picture(_ value: Any?, carrying diagram: String? = nil) throws -> String {
         guard let markup = value as? String, markup.utf8.count <= pictureLimit,
               !markup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Refused(notAPicture) }
         // No document type, comment, instruction or marked section, and nothing fetched: one tree of elements and no more.
@@ -76,6 +106,9 @@ enum GraphicalReport {
         let width = root.attribute(forName: "width")?.stringValue, height = root.attribute(forName: "height")?.stringValue
         guard width == size[1], height == size[2] else { throw Refused(notAPicture) }
         guard let across = Double(size[1]), let down = Double(size[2]), across >= 1, down >= 1 else { throw Refused(notAPicture) }
+        if let diagram, let attribute = XMLNode.attribute(withName: diagramAttribute, stringValue: diagram) as? XMLNode {
+            root.addAttribute(attribute)
+        }
         return root.xmlString(options: .nodeCompactEmptyElement)
     }
 
@@ -118,7 +151,7 @@ enum GraphicalReport {
         // The editor's own words for a diagram that was given no name are not a name: such a diagram goes in under the heading alone.
         let name = try words(item["title"], 100)
         if name != "Untitled diagram" { html += "<p><strong>" + name + "</strong></p>" }
-        html += "<figure>" + (try picture(item["svg"])) + "</figure>"
+        html += "<figure>" + (try picture(item["svg"], carrying: carried(item["diagram"]))) + "</figure>"
 
         let exposure = try words(item["exposure"]), outcome = try words(item["outcome"])
         if !exposure.isEmpty && !outcome.isEmpty {

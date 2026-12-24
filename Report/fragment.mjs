@@ -3,6 +3,7 @@ import createDOMPurify from 'dompurify';
 import {borderProperties} from './presentation.mjs';
 import {pictureAlignment,setPictureAlignment} from './chart-size.mjs';
 import {isolateSvgStyles,namespaceSvgIDs} from './svg-isolation.mjs';
+import {diagramAttribute,diagramOf} from './diagram.mjs';
 
 const purifier=createDOMPurify(window);
 export const presentation=['font-family','font-size','font-style','font-weight','text-decoration','text-decoration-line','text-align','vertical-align','color','background-color','white-space','line-height','margin-left','margin-right','margin-top','margin-bottom','padding','padding-left','padding-right','padding-top','padding-bottom','border','border-top','border-bottom','border-left','border-right','border-collapse','border-spacing','list-style-type',...borderProperties];
@@ -27,6 +28,7 @@ purifier.addHook('afterSanitizeAttributes',node=>{
       if(!allowed)node.removeAttribute(attr.name);
     }
     if(attr.name==='src'&&!rasterURL(attr.value))node.removeAttribute(attr.name);
+    if(attr.name===diagramAttribute&&!diagramOf(node))node.removeAttribute(attr.name);
     if(attr.name!=='style'){
       const value=attr.value.replace(/url\(\s*["']?#[^\s"'()<>]+["']?\s*\)/gi,'');
       if(/url\s*\(/i.test(value)||(svgReferences.test(attr.name)
@@ -42,7 +44,7 @@ purifier.addHook('afterSanitizeAttributes',node=>{
 // content is ever attached to the privileged report document.
 export function cleanFragment(html,{freshIDs=true}={}) {
   if(new TextEncoder().encode(html).length>30_000_000)throw new Error('The selected content is too large to paste. Select a smaller part of the report.');
-  const root=purifier.sanitize(html,{RETURN_DOM_FRAGMENT:true,FORCE_BODY:true,ALLOW_DATA_ATTR:false,ADD_TAGS:['use'],
+  const root=purifier.sanitize(html,{RETURN_DOM_FRAGMENT:true,FORCE_BODY:true,ALLOW_DATA_ATTR:false,ADD_ATTR:[diagramAttribute],ADD_TAGS:['use'],
     FORBID_TAGS:['script','iframe','object','embed','form','input','button','textarea','select','link','base','meta','foreignObject','animate','animateColor','animateMotion','animateTransform','set','video','audio','source','track'],
     FORBID_ATTR:['contenteditable','tabindex','autofocus','draggable','poster','background','cite','download']});
   root.querySelectorAll('.report-controls,.report-r-link,.code-actions,.report-chart[hidden]').forEach(el=>el.remove());

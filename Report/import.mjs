@@ -7,6 +7,7 @@ import {chartFontMap,restoreChartFontFallbacks,fitChartText} from './fonts.mjs';
 import {normalizeLegacyLayout} from './legacy-layout.mjs';
 import {pictureAlignment,setPictureAlignment} from './chart-size.mjs';
 import {isolateSvgStyles,namespaceSvgIDs} from './svg-isolation.mjs';
+import {diagramAttribute,diagramOf} from './diagram.mjs';
 
 const properties = new Set(['font-family','font-size','font-style','font-weight','text-decoration','text-decoration-line','text-align','vertical-align','color','background-color','white-space','line-height','margin-left','margin-right','margin-top','margin-bottom','padding','padding-left','padding-right','padding-top','padding-bottom','border','border-top','border-bottom','border-left','border-right','border-collapse','border-spacing','width','height','max-width','list-style-type','fill','stroke','stroke-width','stroke-linecap','stroke-linejoin','stroke-dasharray','stroke-dashoffset','stroke-miterlimit','opacity','fill-opacity','stroke-opacity','fill-rule','clip-rule','clip-path','mask','filter','marker-start','marker-mid','marker-end','text-anchor','dominant-baseline','stop-color','stop-opacity',...borderProperties]);
 function safeStyle(style) {
@@ -28,6 +29,7 @@ DOMPurify.addHook('afterSanitizeAttributes', (node, _data, config) => {
       if (!allowed) node.removeAttribute(attr.name);
     }
     if (attr.name === 'src' && !rasterURL(attr.value) && !(config.STATSDIRECT_ATTACHMENTS && attr.value.startsWith('attachment:'))) node.removeAttribute(attr.name);
+    if (attr.name === diagramAttribute && !diagramOf(node)) node.removeAttribute(attr.name);
     // An SVG presentation attribute (fill, stroke, filter, clip-path, mask, marker-*) may name only the document's own definitions.
     if (attr.name !== 'style') {
       const value = attr.value.replace(/url\(\s*["']?#[^\s"'()<>]+["']?\s*\)/gi,'');
@@ -39,7 +41,7 @@ DOMPurify.addHook('afterSanitizeAttributes', (node, _data, config) => {
   if (node.style) { const css=safeStyle(node.style); if(css)node.setAttribute('style',css);else node.removeAttribute('style'); } else node.removeAttribute('style');
 });
 function purify(html, attachments=false) {
-  return DOMPurify.sanitize(html,{STATSDIRECT_ATTACHMENTS:attachments,ADD_URI_SAFE_ATTR:attachments?['src']:[],WHOLE_DOCUMENT:true,ADD_TAGS:['use'],FORBID_TAGS:['script','iframe','object','embed','form','input','button','textarea','select','link','base','meta','foreignObject','animate','animateColor','animateMotion','animateTransform','set','video','audio','source','track'],FORBID_ATTR:['contenteditable','tabindex','autofocus','poster','background','cite','download'],ALLOW_DATA_ATTR:false,RETURN_DOM:true});
+  return DOMPurify.sanitize(html,{STATSDIRECT_ATTACHMENTS:attachments,ADD_URI_SAFE_ATTR:attachments?['src']:[],WHOLE_DOCUMENT:true,ADD_ATTR:[diagramAttribute],ADD_TAGS:['use'],FORBID_TAGS:['script','iframe','object','embed','form','input','button','textarea','select','link','base','meta','foreignObject','animate','animateColor','animateMotion','animateTransform','set','video','audio','source','track'],FORBID_ATTR:['contenteditable','tabindex','autofocus','poster','background','cite','download'],ALLOW_DATA_ATTR:false,RETURN_DOM:true});
 }
 
 // Export adds a portable method link. It is host chrome when reopened,

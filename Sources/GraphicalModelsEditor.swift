@@ -26,8 +26,20 @@ extension Viewer {
         }
         if graphicalModels == nil { graphicalModels = GraphicalModelsEditor(viewer: self) }
         graphicalModels?.show()
-        graphicalModels?.offer(url, text)
+        graphicalModels?.offer(text, named: url.lastPathComponent, from: url)
         noteRecentDocument(url)
+    }
+    /// Opens the diagram that a picture in a report carries: a double-click on the picture, or Edit Diagram in its menu. The report
+    /// keeps its picture, and Add to report adds the changed diagram as a new item (Windows 5.4.19).
+    func editDiagram(_ value: Any?, in doc: Document) {
+        guard let text = try? GraphicalReport.carried(value) else {
+            showError("The diagram in " + doc.title + " cannot be edited, because the copy of it in the picture is damaged. "
+                + "Open the diagram's own file if you saved one, or draw it again.")
+            return
+        }
+        if graphicalModels == nil { graphicalModels = GraphicalModelsEditor(viewer: self) }
+        graphicalModels?.show()
+        graphicalModels?.offer(text, named: doc.title, from: nil)
     }
 }
 
@@ -69,8 +81,9 @@ extension Document {
     private var fileToken = ""
     /// The diagram on screen has a file of its own: Save writes to it without asking for a name.
     var hasFile: Bool { files[fileToken] != nil }
-    /// A diagram file opened from the File menu, and the Graphical Model Designer command, while the page was still loading.
-    private var offered: (url: URL, text: String)?
+    /// A diagram file opened from the File menu, or the diagram of a picture in a report (`url` is nil and `name` the report's), and
+    /// the Graphical Model Designer command, while the page was still loading.
+    private var offered: (text: String, name: String, url: URL?)?
     private var selectionDue = false
     /// A file that is no diagram, with the reason as the user reads it.
     struct NotDiagram: Error { let reason: String }
@@ -262,14 +275,17 @@ extension Document {
         }
         return text
     }
-    /// A diagram file opened from the main window: the page takes it as it takes one from Open diagram. A page that is still
-    /// loading takes it when it is ready.
-    func offer(_ url: URL, _ text: String) {
-        offered = (url, text)
-        guard ready, let given = offered else { return }
+    /// A diagram file opened from the main window, or the diagram of a picture in a report (`url` is nil, `name` is the report's):
+    /// the page takes it as it takes one from Open diagram. A page that is still loading takes it when it is ready.
+    func offer(_ text: String, named name: String, from url: URL?) {
+        offered = (text, name, url)
+        guard ready, let arguments = takeOffered() else { return }
+        web.callAsyncJavaScript("return await window.statsDirectDAG.offer(text, name, file, report)", arguments: arguments, in: nil, in: .page) { _ in }
+    }
+    private func takeOffered() -> [String: Any]? {
+        guard let given = offered else { return nil }
         offered = nil
-        let arguments: [String: Any] = ["text": given.text, "name": given.url.lastPathComponent, "file": token(given.url)]
-        web.callAsyncJavaScript("return await window.statsDirectDAG.offer(text, name, file)", arguments: arguments, in: nil, in: .page) { _ in }
+        return ["text": given.text, "name": given.name, "file": given.url.map { token($0) } ?? "", "report": given.url == nil]
     }
     /// The Graphical Model Designer command was chosen: the headings of the columns that are selected in the worksheet are listed, with
     /// no further request. A page that is still loading lists them when it is ready.
@@ -433,10 +449,8 @@ extension Document {
             ready = true; reloading = false
             var state: [String: Any] = ["recovery": recovery ?? "", "dirty": changed, "selected": selectionDue]
             if let url = files[fileToken] { state["file"] = fileToken; state["fileName"] = url.lastPathComponent }
-            if let given = offered {
-                state["offered"] = ["text": given.text, "name": given.url.lastPathComponent, "file": token(given.url)]
-            }
-            offered = nil; selectionDue = false
+            if let given = takeOffered() { state["offered"] = given }
+            selectionDue = false
             reply(state, nil)
         case "state":
             if let text = body["text"] as? String, text.utf8.count <= limit { recovery = text }

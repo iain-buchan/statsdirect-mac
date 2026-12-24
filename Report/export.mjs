@@ -3,6 +3,7 @@ import {wordEquation} from './math.mjs';
 import {explicitPictureWidth,pictureAlignment,setPictureAlignment} from './chart-size.mjs';
 import {inlinePresentation} from './fragment.mjs';
 import {exportableSvg} from './exportable.mjs';
+import {diagramAttribute} from './diagram.mjs';
 import {Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, ImageRun, ExternalHyperlink, HeadingLevel, WidthType, TableLayoutType, AlignmentType, BorderStyle, LevelFormat, ShadingType, VerticalAlignTable} from 'docx';
 
 const MAX_HTML = 30_000_000;
@@ -84,6 +85,8 @@ async function snapshot({title,helpRoot,format,includeMethodLinks = true}) {
       const view=src.viewBox?.baseVal;
       width=view?.width||src.getBoundingClientRect().width||640;height=view?.height||src.getBoundingClientRect().height||400;
       const vector=src.cloneNode(true);clean(vector,helpRoot);
+      // Word carries a diagram's picture alone. A notebook opens in StatsDirect again and keeps the diagram that its picture carries.
+      if(format!=='notebook')vector.removeAttribute(diagramAttribute);
       vector.setAttribute('xmlns','http://www.w3.org/2000/svg');vector.setAttribute('width',String(width));vector.setAttribute('height',String(height));
       // Raster fallbacks use intrinsic coordinates; the chosen report width is
       // applied by the Word drawing/HTML layout, never baked into the chart.

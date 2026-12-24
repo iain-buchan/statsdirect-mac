@@ -19,15 +19,19 @@ internal static class HostComplexData {
     // column chosen, as on Windows (GridSelectionProcessor.ClearSelection), so that the earlier one is not used again unnoticed.
     // `keepRows`: every selected row is kept, blank or not, for `check` to match by row with an earlier selection, whose zero-based
     // worksheet rows are `rows`; `length` is then the number of rows that the form offers, and `check` decides which to accept.
+    // `endAtData`: a worksheet selection that runs past the data ends where Windows ends it (HostParameters.EndsAtData), each column at
+    // its own last entry, and a blank column among others is left out.
     internal static DataFrame AskFrame(OperationJob job, string title, int min, int max, bool equal = false, int length = 0, int columns = 0, Action<DataFrame> check = null,
-        bool clear = false, bool keepRows = false, int[] rows = null) {
+        bool clear = false, bool keepRows = false, int[] rows = null, bool endAtData = false) {
         var matched = rows is { Length: > 0 } && rows[^1] - rows[0] == rows.Length - 1 ? new { first = rows[0] + 1, last = rows[^1] + 1 } : null;
         string error = null;
         while (true) {
             var input = job.Ask(new() { ["kind"]="grid",["title"]=title,["prompt"]=title,["minColumns"]=columns>0?columns:min,["maxColumns"]=columns>0?columns:max,["rows"]=Math.Max(12,length),["length"]=length,["equalLength"]=equal,["clearSelection"]=clear,["matchedRows"]=matched,["error"]=error });
             try {
-                var frame = HostParameters.ReadFrame(input, keepRows ? DataAcquisitionMode.NumericPreserveRows : DataAcquisitionMode.NumericReplaceMissing);
+                bool cut = endAtData && HostParameters.IsWorksheetSelection(input);
+                var frame = HostParameters.ReadFrame(input, keepRows ? DataAcquisitionMode.NumericPreserveRows : DataAcquisitionMode.NumericReplaceMissing, endAtData: cut);
                 if (frame.VariableCount < min || frame.VariableCount > max) throw new ArgumentException($"Select {min} to {max} columns.");
+                if (cut) HostParameters.LeaveOutBlankColumns(frame, min);
                 if (!keepRows && length > 0 && (frame.MinRows != length || frame.MaxRows != length)) throw new ArgumentException(HostParameters.RowCountMessage(length, frame.MinRows, frame.MaxRows));
                 if (equal && frame.MinRows != frame.MaxRows) throw new ArgumentException("All columns must have equal length. Use * for missing observations.");
                 check?.Invoke(frame);
@@ -63,10 +67,12 @@ internal static class HostComplexData {
         var number = HostAmendments.Form(job, title, new[]{HostAmendments.Field("n",title,2,"integer",2,100)}, v=>{double n=HostParameters.Number(v.GetProperty("n"));if(n<2||n>100||n!=Math.Truncate(n))throw new ArgumentException("Enter a whole number from 2 to 100.");});
         int count = (int)HostParameters.Number(number.GetProperty("n")); var frames = new List<DataFrame>();
         for(int i=0;i<count;i++) {
-            // As on Windows, a later repeat must have the first one's rows, then its treatments, or it is asked for again.
+            // As on Windows, a later repeat must have the first one's rows, then its treatments, or it is asked for again. The numbers of
+            // columns are also those that Windows asks for here (FillFrameParameter2D, ReadRepeatedObservations): a group can have a single
+            // sub-group, and its sub-groups can differ in length. The template's own limits are for identifier columns.
             int subjects=repeats&&i>0?frames[0].MaxRows:0,treatments=repeats&&i>0?frames[0].VariableCount:0;
-            frames.Add(AskFrame(job,repeats?$"Repeat {i+1}: subjects in rows, treatments in columns":$"Group {i+1}: one column per subgroup",p.MinimumColumns(processor,context),p.MaximumColumns(processor,context),p.ColumnsAreSameLength,subjects,treatments,
-                f=>{if(treatments>0&&f.VariableCount!=treatments)throw new ArgumentException(RepeatsDiffer);},clear:i>0));
+            frames.Add(AskFrame(job,repeats?$"Repeat {i+1}: subjects in rows, treatments in columns":$"Group {i+1}: one column per subgroup",repeats?2:1,repeats?200:90,repeats,subjects,treatments,
+                f=>{if(treatments>0&&f.VariableCount!=treatments)throw new ArgumentException(RepeatsDiffer);},clear:i>0,endAtData:!repeats));   // Windows keeps every row of a repeat, blank or not
         }
         var result = new DataFrame2D();
         if(repeats) {
@@ -200,7 +206,8 @@ internal static class HostComplexData {
             var x=(DoubleVariable)predictors.Variables[g];
             if(replicate){
                 int n=x.Data.Count(v=>!Missing(v));
-                var frame=AskFrame(job,$"Group {g+1}: one column of Y replicates for each X value",n,n,clear:true);
+                var frame=AskFrame(job,$"Group {g+1}: one column of Y replicates for each X value",n,n,clear:true,
+                    check:f=>{if(f.Variables.Cast<DoubleVariable>().Any(v=>v.Data.All(Missing)))throw new ArgumentException(noNumbers);});
                 outcomes.Add(frame.Variables.Cast<DoubleVariable>().Select(v=>v.Data.Where(y=>!Missing(y)).ToArray()).ToArray());
                 maxreps=Math.Max(maxreps,outcomes[g].Max(y=>y.Length));
                 continue;

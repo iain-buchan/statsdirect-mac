@@ -322,11 +322,11 @@ internal static class HostParameters {
         or DataAcquisitionMode.TextNoTitles or DataAcquisitionMode.Variant or DataAcquisitionMode.NumericCodingTextToCategories
         or DataAcquisitionMode.NumericCodingTextToDummies;
     // An answer read from the worksheet says which rows it came from: one range for every column, or a slice for each of them.
-    static bool IsWorksheetSelection(JsonElement input) => input.ValueKind == JsonValueKind.Object
+    internal static bool IsWorksheetSelection(JsonElement input) => input.ValueKind == JsonValueKind.Object
         && (input.TryGetProperty("slices", out _) || input.TryGetProperty("range", out var range) && range.ValueKind == JsonValueKind.Object);
     // As on Windows (#1131), a selected column without any data is left out when another has some. Windows does not count the columns
     // again after that; here too few of them are asked for again, naming those that are blank.
-    static void LeaveOutBlankColumns(DataFrame frame, int minimum) {
+    internal static void LeaveOutBlankColumns(DataFrame frame, int minimum) {
         if (frame.VariableCount < 2) return;
         var blank = Enumerable.Range(0, frame.VariableCount).Where(i => frame.Variables[i].Length == 0).ToArray();
         if (blank.Length > 0 && frame.VariableCount - blank.Length < minimum) {

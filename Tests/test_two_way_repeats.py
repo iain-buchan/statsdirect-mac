@@ -150,6 +150,9 @@ def windows_source():
           f'FillFrameParameter2D names the repeats by their column titles, in parentheses [got {got}]; {advice}')
     nested = code('case DataAcquisitionMode2D.GroupThenBlock:', 'case DataAcquisitionMode2D.BlockThenGroup:')
     check(nested and '.Name' not in nested, f'FillFrameParameter2D gives nested groups no name; {advice}')
+    check('GetCellArray(0, DataAcquisitionMode.NumericReplaceMissing, 1, 90,' in nested, f'FillFrameParameter2D reads 1 to 90 sub-groups, whose blank ends it cuts; {advice}')
+    read = code('private DataFrame ReadRepeatedObservations(', '}')
+    check('DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 2, 200,' in read, f'ReadRepeatedObservations reads 2 to 200 treatments and keeps their rows; {advice}')
 
 
 def repeats(session):
@@ -163,7 +166,7 @@ def repeats(session):
         report = text(state.get('html') or '')
         check(page and report == page[0], f'{how}: the report is the help page\'s\n  page   {page and page[0]}\n  report {report}')
         limits = [(p.get('minColumns'), p.get('maxColumns')) for p in asked if p['kind'] == 'grid']
-        check(limits == [(2, 100), (3, 3), (3, 3)], f'{how}: a later repeat asks for the first one\'s number of treatments [got {limits}]')
+        check(limits == [(2, 200), (3, 3), (3, 3)], f'{how}: a later repeat asks for the first one\'s number of treatments [got {limits}]')
         check([bool(p.get('clearSelection')) for p in asked if p['kind'] == 'grid'] == [False, True, True], f'{how}: as on Windows, a later repeat starts with no column chosen')
 
         def again(target, wrong, label): asked_again(session, operation, right, target, wrong, f'{how}, {label}')
@@ -179,6 +182,32 @@ def repeats(session):
     uneven = {'source': 'Entered data', 'columns': [{'title': t, 'values': v} for t, v in (('a', ['1', '2', '3']), ('b', ['4', '5']), ('c', ['6', '7', '8']))]}
     again(REPEATS[1], [(uneven, row_count(3, 2, 3))], 'columns of different lengths')
     again(REPEATS[0], [(uneven, UNEQUAL)], 'columns of different lengths in the first repeat')
+
+
+GROUPS = [f'Group {group}: one column per subgroup' for group in (1, 2)]
+
+
+def nested_groups(session):
+    """Each group of a nested analysis is a selection of its own, whose columns end where their data do, as on Windows. The rows below
+    them once stayed in the record and the R script, and a blank column among the others stopped the run."""
+    def group(rows, **columns): return sheet(**{title: values + [''] * (rows - len(values)) for title, values in columns.items()})
+    first, second = dict(A1=[1, 2, 3], A2=[2, 3, 5]), dict(B1=[4, 5, 7], B2=[6, 7, 9, 8])
+    def ran(a, b):
+        state, asked = drive(session, 'TwoWayNested', {GROUPS[0]: [a], GROUPS[1]: [b]})
+        return result(state), asked, state
+    right, asked, _ = ran(group(3, **first), group(4, **second))
+    check(right is not None and [(p.get('minColumns'), p.get('maxColumns')) for p in asked] == [(1, 90), (1, 90)], f'nested groups take 1 to 90 sub-groups [got {[(p.get("minColumns"), p.get("maxColumns")) for p in asked]}]')
+    def kept(run): return run and (run[0], run[1], [i.get('value') for i in run[3]['inputs']])
+    frames = kept(right) and kept(right)[2][0]['frames']
+    check(frames and [len(c['values']) for f in frames for c in f] == [3, 3, 3, 4], f'each sub-group is recorded to its own last value [got {frames}]')
+    for how, a, b in (('40 rows past the data', group(44, **first), group(44, **second)),
+                      ('with a blank column among the sub-groups', group(44, **first, A3=[]), group(44, **second))):
+        got, _, state = ran(a, b)
+        check(kept(got) == kept(right), f'nested groups selected {how} give the results, report and record of the data alone [got {state.get("state")}: {state.get("error")}]')
+    single, _, state = ran(group(3, A1=[1, 2, 3]), group(4, **second))
+    check(single is not None, f'a group can have a single sub-group [got {state.get("state")}: {state.get("error")}]')
+    asked_again(session, 'TwoWayNested', {GROUPS[0]: group(3, **first), GROUPS[1]: group(4, **second)}, GROUPS[1],
+                [(group(4, B1=[], B2=[]), 'Enter at least one observation.')], 'nested groups, a group without data')
 
 
 PREDICTORS = 'Select predictor (X) series — one column per group'
@@ -278,10 +307,10 @@ if __name__ == '__main__':
     windows_source()
     session = Session()
     try:
-        for part in (repeats, covariance, grouped_ranges): part(session)
+        for part in (repeats, nested_groups, covariance, grouped_ranges): part(session)
     finally:
         session.finish()
     if failures: sys.exit(f'{failures} of {checks} checks failed: selections that do not fit an earlier one')
     print(f'PASS: {checks} checks of selections that do not fit an earlier one: later repeats (treatments and rows), Y outcomes and grouped '
           'ranges are asked for again in the pinned Windows source\'s words and the run ends as if right first time; the help page\'s two-way '
-          'example gives the page\'s report, with its Variables line')
+          'example gives the page\'s report, with its Variables line; nested groups end where their data do')

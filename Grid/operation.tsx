@@ -225,8 +225,8 @@ function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOn
         if(!source?.revision)throw new Error('Refresh worksheet to use separate worksheet ranges.');
         if(sliceChoices.some(c=>!c))throw new Error('The worksheet is still being read for these rows. Press Continue again.');
         const chosen=draftBounds.map((s,i)=>({...s,heading:sliceHeading(sliceChoices[i],p.mode,drafts[i].heading)}));
-        const counts=chosen.map((s,i)=>sliceData(sliceChoices[i],s.heading).count);
-        if(p.length&&counts.some(count=>count!==p.length))throw new Error(`Each selected range must provide ${p.length} data rows.`);
+        // The engine checks the number of rows, as for one rectangle: a range selected past its data ends where the data end
+        // (HostParameters.EndsAtData), so its rows cannot be counted here.
         return worksheetSliceInput(source,chosen,p);
       }
       if(longOnly&&!longLayout)return {layout:'columns'};

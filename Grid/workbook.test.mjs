@@ -83,6 +83,25 @@ test('all sheets are retained and Excel row-one headers are not observations', (
   assert.equal(store.csv().split('\r\n')[0], 'Before,After,');
   assert.deepEqual(book.export().sheets.map(s => s.cells), [[], []]);
 });
+test('undo and redo go through the edits of the whole workbook, the latest first, whichever worksheet holds them', () => {
+  const book = new WorkbookStore();
+  book.load(fixture());
+  const [first, second] = book.sheets.map(sheet => sheet.store), before = [first.get(0, 1), second.get(0, 1)];
+  assert.deepEqual([book.undoSheet(), book.undo(), book.redo()], [-1, -1, -1]);
+  first.apply([[0, 1, '101']]); second.apply([[0, 1, '201']]); first.apply([[0, 1, '102']]);
+  assert.deepEqual([book.undoSheet(), book.undo(), first.get(0, 1)], [0, 0, '101']);
+  assert.deepEqual([book.undo(), second.get(0, 1), first.get(0, 1)], [1, before[1], '101']);
+  assert.deepEqual([book.undo(), first.get(0, 1), book.undo()], [0, before[0], -1]);
+  assert.deepEqual([book.redo(), first.get(0, 1)], [0, '101']);
+  assert.deepEqual([book.redo(), second.get(0, 1)], [1, '201']);
+  assert.deepEqual([book.redo(), first.get(0, 1), book.redo()], [0, '102', -1]);
+  // An edit on any worksheet ends what could be done again, also after that edit is itself undone.
+  assert.equal(book.undo(), 0);
+  second.apply([[1, 1, '7']]);
+  assert.equal(book.redo(), -1);
+  assert.equal(book.undo(), 1);
+  assert.deepEqual([book.redo(), second.get(1, 1), first.get(0, 1), book.redo()], [1, '7', '101', -1]);
+});
 test('export contains only edits, preserves text identifiers, and undo removes the patch', () => {
   const book = new WorkbookStore();
   book.load(fixture());

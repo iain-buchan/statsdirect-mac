@@ -48,6 +48,27 @@ struct WriteBackTests {
         try await ProviderLearningTests.wait {(try? await v.learningJavaScript(grid,"({ok:statsDirectGrid.csvData().split(/\\r?\\n/)[0]==='dose,note'})"))?["ok"] as? Bool == true}
         print("PASS: native transform output written into the source worksheet after the selected column, moving the note column along, selected, and undone in one step")
 
+        // Undo goes through the edits of the whole workbook, as on Windows: a worksheet that changes behind the one shown comes to the front.
+        let two=v.newDocument(kind:"grid",title:"Undo fixture",url:v.root.appendingPathComponent("Grid/index.html"))
+        defer {v.remove(two)}
+        try await ProviderLearningTests.wait {(try? await v.learningJavaScript(two,"({ok:!!window.statsDirectGrid})"))?["ok"] as? Bool == true}
+        _=try await BetaFeedbackTests.asyncJavaScript(two,"await statsDirectGrid.loadWorkbook({name:'Undo',sheets:['First','Second'].map(name=>({name,columns:1,rows:3,headerRow:true,cells:[['dose','1','2']].flatMap((values,col)=>values.map((text,row)=>({col,row,text})))}))});return {ok:true};")
+        let shown="({name:document.querySelector('.sheetbar [aria-selected=true]')?.textContent??'',text:statsDirectGrid.csvData().split(/\\r?\\n/)[1],message:document.body.innerText})"
+        try await ProviderLearningTests.wait {(try? await v.learningJavaScript(two,shown))?["name"] as? String=="First"}
+        _=try await v.learningJavaScript(two,"({ok:(statsDirectGrid.setCellText({col:0,row:1,text:'11'}),true)})")
+        _=try await v.learningJavaScript(two,"({ok:([...document.querySelectorAll('.sheetbar button')][1].click(),true)})")
+        try await ProviderLearningTests.wait {(try? await v.learningJavaScript(two,shown))?["name"] as? String=="Second"}
+        _=try await v.learningJavaScript(two,"({ok:(statsDirectGrid.setCellText({col:0,row:1,text:'22'}),true)})")
+        @MainActor func step(_ command:String,_ name:String,_ text:String) async throws {
+            _=try await v.learningJavaScript(two,"({ok:(statsDirectGrid.\(command)(),true)})")
+            try await ProviderLearningTests.wait {let now=try? await v.learningJavaScript(two,shown);return now?["name"] as? String==name && now?["text"] as? String==text}
+        }
+        try await step("undo","Second","1");try await step("undo","First","1")
+        let told=try await v.learningJavaScript(two,shown)
+        try check((told["message"] as? String)?.contains("Undone in worksheet First")==true,"the worksheet that changed is named")
+        try await step("redo","First","11");try await step("redo","Second","22")
+        print("PASS: Undo and Redo go through the edits of both worksheets, the latest first, and show the worksheet that changes")
+
         let path=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent(".build/feedback-native/column-insert.xlsx")
         v.openExcelURL(path)
         let formatted=try await ExcelImportTests.loaded(v,path)

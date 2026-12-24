@@ -1,3 +1,4 @@
+import {loadLayout,layoutEdit} from './worksheet-layout.mjs';
 import { loadGraphicalModels } from './graphical-book.mjs';
 import { GridStore, columnName, kindIndex, editHistory } from './store.mjs';
 import { rTableFingerprint, rTableGuarded } from './r-data.mjs';
@@ -56,6 +57,7 @@ export class WorkbookStore {
       store.locked = !!sheet.locked;
       store.lockProtected = !!sheet.lockProtected;
       store.formulaRegions = sheet.formulaRegions ?? [];
+      loadLayout(store,sheet);
       // A sheet carries typed `columnar` records (decoded from a snapshot file), per-column
       // `batches` from the CSV loader, per-cell `cells`, or a combination.
       if (sheet.columnar) store.setLoadedColumns(sheet.columnar);
@@ -85,7 +87,7 @@ export class WorkbookStore {
         initialLock: store.locked,
         get hiddenSpans() { return store.hiddenSpans; },
         set hiddenSpans(value) { store.hiddenSpans = value; },
-        mergedRegions: sheet.mergedRegions ?? [],
+        get mergedRegions() { return store.mergedRegions; },
         date1904: !!sheet.date1904,
         lettersOnly: !!workbook.dataCopy,
         store
@@ -106,24 +108,22 @@ export class WorkbookStore {
   }
   // Undo and Redo act on the whole workbook, as on Windows: the latest edit first, whichever worksheet holds it. Each returns the place
   // of the worksheet that changed, or -1 when there is nothing to undo or to redo.
-  worksheetEdits() {
-    let any = this.sheets.length !== this.sourceSheets?.length;
-    const edits = this.sheets.map((sheet,index)=>{
-      const {store,name,sourceName = null} = sheet;
-      const edit = {name,sourceName};
-      if (this.sourceSheets?.[index] !== sheet || sourceName && sourceName !== name) any = true;
-      if (store.hiddenSpans !== sheet.initialSpans && (store.hiddenSpans.length || sheet.initialSpans?.length))
-        edit.hiddenSpans = store.hiddenSpans;
-      if (!!sheet.initialLock !== store.locked) edit.locked = store.locked;
-      if (Object.keys(edit).length > 2) any = true;
+  worksheetEdits(target,proposed=[]) {
+    let any=this.sheets.length !== this.sourceSheets?.length;
+    const edits=this.sheets.map((sheet,index)=>{
+      const edit=layoutEdit(sheet,sheet===target?proposed:[]);
+      if (this.sourceSheets?.[index] !== sheet || sheet.sourceName && sheet.sourceName!==sheet.name ||
+          Object.keys(edit).length>2 || sheet.renamed) any=true;
       return edit;
     });
-    return any ? edits : undefined;
+    return any?edits:undefined;
   }
   undoSheet() {
     let sheet = -1, latest = 0;
     this.sheets.forEach(({store}, i) => { const step = store.undoStack.at(-1); if (step && step.order > latest) { latest = step.order; sheet = i; } });
-    return sheet;
+    // The history budget is per sheet. Do not skip an expired change on a
+    // different tab, such as an edit to the sheet this step would remove.
+    return this.sheets.some(({store}) => store.expiredOrder > latest) ? -1 : sheet;
   }
   redoSheet() {
     let sheet = -1, earliest = Infinity;
@@ -133,7 +133,10 @@ export class WorkbookStore {
     });
     return sheet;
   }
-  undo() { const sheet = this.undoSheet(); return sheet >= 0 && this.sheets[sheet].store.undo() ? sheet : -1; }
+  undo() {
+    const current=this.sheets[this.undoSheet()];
+    return current?.store.undo() ? this.sheets.indexOf(current) : -1;
+  }
   redo() { const sheet = this.redoSheet(); return sheet >= 0 && this.sheets[sheet].store.redo() ? sheet : -1; }
   changed() {
     this.revision++;

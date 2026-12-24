@@ -1,3 +1,4 @@
+import {projectedMerges,trackLegacy} from './worksheet-shifts.mjs';
 import {hiddenAxes, unavailableRow, firstIndex} from './analysis-visibility.mjs';
 // Typed columnar worksheet store.
 //
@@ -163,7 +164,7 @@ function longWholeNumber(text) {
   return /^[+-]?\d+$/.test(text) && !Number.isSafeInteger(Number(text));
 }
 
-class Column {
+export class Column {
   constructor() {
     this.chunks = new Map();
     this.text = new Map();
@@ -214,7 +215,7 @@ class Column {
     ch.kind[i] = kind; ch.num[i] = num;
     if (Number.isNaN(num)) this.text.set(r, text); else this.text.delete(r);
     if (!was) this.count++;
-    if (r > this.max) { this.max = r; this.maxDirty = false; }
+    if (!this.maxDirty && r > this.max) this.max = r;
   }
   setFlags(r, flags) { this.chunk(r, true).flags[r & MASK] = flags; }
   used() {
@@ -254,14 +255,19 @@ export class GridStore {
     this.undoStack = [];
     this.redoStack = [];
     this.undoBytes = 0;
+    this.expiredOrder = 0;
     this.originals = new Map();
     this.version = 0;
     // Columns inserted before existing ones since the file was loaded ({col, count}, in order, in the
     // coordinates of the moment), for the Excel save path to move the file's cells, styles and formulas.
-    this.inserts = [];
     this.shifts = [];
     this.hiddenSpans = [];
     this.locked = this.lockProtected = false;
+    this.autoFilter = null;
+    this.mergedRegions = [];
+    this.initialFormats = new Map();
+    this.initialComments = new Map();
+    this.initialWidths = new Map();
     this.widths = new Map();
     this.formats = new Map();
     this.comments = new Map();
@@ -305,12 +311,6 @@ export class GridStore {
     let spans = index.byColumn.get(c);
     if (spans) return spans;
     let original = c;
-    for (let i = this.inserts.length - 1; i >= 0; i--) {
-      const {col, count} = this.inserts[i];
-      if (original < col) continue;
-      if (original < col + count) { original = -1; break; }
-      original -= count;
-    }
     const piece = original < 0 ? -1 : firstIndex(index.cuts.length, i => index.cuts[i] > original) - 1;
     spans = piece >= 0 && piece < index.spans.length ? index.spans[piece] : NO_FORMULA_SPANS;
     index.byColumn.set(c, spans);
@@ -394,8 +394,8 @@ export class GridStore {
     this.cols.forEach((col, c) => { if (col.count > 0) used.push(c); });
     return used;
   }
-  get canUndo() { return this.undoStack.length > 0; }
-  get canRedo() { return this.redoStack.length > 0; }
+  get canUndo() { return !this.locked && this.undoStack.length > 0; }
+  get canRedo() { return !this.locked && this.redoStack.length > 0; }
   // Every populated cell, plus formula cells without a cached result, in column order.
   forEachCell(fn) {
     this.cols.forEach((col, c) => col.forEach((r, text, k) => fn(c, r, text, KINDS[k], col.formula.get(r) ?? '')));
@@ -543,6 +543,7 @@ export class GridStore {
   applyBatches(batches, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null) {
     if (this.locked) throw new Error('This worksheet is locked.');
     if (rows > MAX_ROWS || cols > MAX_COLS) throw new Error('This exceeds the Excel worksheet dimensions.');
+    if (inserts.length && this.autoFilter) throw new Error('Remove AutoFilter before inserting results.');
     const preview = this.cols.slice(), origins = new Map(this.cols.map((col,c) => [col,c]));
     for (const ins of inserts) {
       if (!Number.isInteger(ins.col) || !Number.isInteger(ins.count) || ins.col < 0 || ins.count < 1 || ins.col + ins.count > MAX_COLS) throw new Error('Invalid column insertion.');
@@ -551,6 +552,7 @@ export class GridStore {
       preview.splice(ins.col,0,...Array.from({length:ins.count},() => new Column()));
       preview.length = Math.min(preview.length, MAX_COLS);
     }
+    const merges=projectedMerges(this.mergedRegions,inserts);
     const patches = [];
     let bytes = 0;
     for (const b of batches) {
@@ -565,6 +567,7 @@ export class GridStore {
         if (before >= at + count) before -= count; else if (before >= at) before = -1;
       }
       const results = before >= 0 && this.formulaResultSpans(before).length > 0;
+      const merged = merges.length ? merges.filter(m=>m.firstColumn<=c && c<=m.lastColumn) : null;
       // Last write to a cell wins; collect the distinct rows in order of first appearance.
       const index = new Map();
       for (let i = 0; i < n; i++) {
@@ -584,6 +587,8 @@ export class GridStore {
         const oldKind = col.kindAt(r);
         if ((col.formula.has(r) || results && this.formulaResult(before, r)) && (text !== current || kind !== oldKind)) throw new Error('Formula cells are read-only. Edit their formulas in Excel.');
         if (text === current && kind === oldKind) continue;
+        if (text && merged?.some(m=>r>=m.firstRow && r<=m.lastRow && (c!==m.firstColumn || r!==m.firstRow)))
+          throw new Error('Only the top left cell of a merged range can hold a value. Unmerge the cells in Excel first.');
         rowsOut[k] = r;
         beforeKind[k] = oldKind; beforeNum[k] = col.numAt(r);
         if (oldKind !== BLANK && Number.isNaN(beforeNum[k])) beforeText.set(k, current);
@@ -595,7 +600,8 @@ export class GridStore {
       cols = Math.max(cols, c + 1);
       if (changed) {
         patches.push({col: c, rows: rowsOut.subarray(0, k), before: {num: beforeNum.subarray(0, k), kind: beforeKind.subarray(0, k), text: beforeText}, after: {num: afterNum.subarray(0, k), kind: afterKind.subarray(0, k), text: afterText}});
-        bytes += k * 26;
+        // subarray retains its full backing buffer until this step expires.
+        bytes += rowsOut.byteLength + beforeNum.byteLength + beforeKind.byteLength + afterNum.byteLength + afterKind.byteLength;
         for (const t of beforeText.values()) bytes += t.length * 2;
         for (const t of afterText.values()) bytes += t.length * 2;
       }
@@ -604,8 +610,8 @@ export class GridStore {
     const step = {patches, oldRows: this.rows, newRows: rows, oldCols: this.columns.length, newCols: cols, bytes, inserts: inserts.map(i => ({col: i.col, count: i.count}))};
     return this.commitStep(step, metadata);
   }
-  change(redo, undo, bytes = 0) {
-    return this.commitStep({patches:[]}, {redo,undo,bytes});
+  change(redo, undo, bytes = 0, canUndo) {
+    return this.commitStep({patches:[]}, {redo,undo,bytes,canUndo});
   }
   commitStep(step, metadata) {
     if (this.locked) throw new Error('This worksheet is locked.');
@@ -620,22 +626,26 @@ export class GridStore {
     step.order = editHistory.edited = ++editHistory.steps;
     this.undoStack.push(step);
     this.undoBytes += step.bytes;
-    while (this.undoStack.length > UNDO_STEPS || this.undoBytes > UNDO_BYTES && this.undoStack.length > 1) this.undoBytes -= this.undoStack.shift().bytes;
+    while (this.undoStack.length > UNDO_STEPS || this.undoBytes > UNDO_BYTES && this.undoStack.length > 1) {
+      const expired = this.undoStack.shift();
+      this.undoBytes -= expired.bytes;
+      this.expiredOrder = expired.order;
+    }
     return true;
   }
+  // The compact legacy writer protocol is a projection of the change list.
+  // This never records another copy of the edit or its retained Undo data.
+  get inserts() {
+    return this.shifts.filter(s=>s.analysis).map(s=>({col:s.col,count:s.width}));
+  }
   shiftColumns(ins, forward) {
+    trackLegacy(this,ins,forward);
     if (forward) {
-      Object.defineProperty(ins,'spanBefore',{value:this.hiddenSpans, configurable:true});
-      this.hiddenSpans = this.hiddenSpans.flatMap(span => {
-        if (!span.columns || span.last < ins.col) return [span];
-        const shifted = {...span,first:Math.max(span.first,ins.col)+ins.count,last:Math.min(MAX_COLS-1,span.last+ins.count)};
-        return [...(span.first < ins.col ? [{...span,last:ins.col-1}] : []),...(shifted.first<=shifted.last?[shifted]:[])];
-      });
       while (this.cols.length < ins.col) this.cols.push(new Column());
       this.cols.splice(ins.col,0,...Array.from({length:ins.count},() => new Column()));
       this.columns.splice(ins.col,0,...Array.from({length:ins.count},(_,c) => columnName(ins.col+c)));
       this.cols.length = Math.min(MAX_COLS, this.cols.length);
-    } else { this.hiddenSpans = ins.spanBefore; this.cols.splice(ins.col, ins.count); this.columns.splice(ins.col,ins.count); }
+    } else { this.cols.splice(ins.col, ins.count); this.columns.splice(ins.col,ins.count); }
     const moved = new Map();
     for (const [key,cell] of this.originals) {
       let [c,r] = key.split(',').map(Number);
@@ -647,44 +657,75 @@ export class GridStore {
     this.originals = moved;
   }
   replay(step, forward) {
-    if (step.metadata && !forward) step.metadata.undo();
-    if (forward) for (const ins of step.inserts ?? []) this.shiftColumns(ins,true);
-    for (const p of step.patches) {
-      const col = this.col(p.col), side = forward ? p.after : p.before, key = p.col;
-      for (let i = 0; i < p.rows.length; i++) {
-        const r = p.rows[i], flags = col.flagsAt(r);
-        if (flags & LOADED && !(flags & MODIFIED)) {
-          this.originals.set(`${key},${r}`, this.loaded(p.col, r));
-          col.setFlags(r, LOADED | MODIFIED);
-        }
-        col.write(r, side.kind[i], side.num[i], side.text.get(i) ?? '');
-      }
+    const changes=step.inserts??[], applied=[], oldExtent=this.cols.length;
+    const applyLayout=step.metadata && step.oldRows!==undefined;
+    if (step.metadata && !applyLayout) {
+      if(forward)step.metadata.redo();else step.metadata.undo();
+      this.version++;
+      return;
     }
-    if (!forward) for (const ins of [...(step.inserts ?? [])].reverse()) this.shiftColumns(ins,false);
+    let metadataApplied=false,inserted=0;
+    try {
+      if (!forward && applyLayout) { metadataApplied=true; step.metadata.undo(); }
+      if (forward) for (const ins of changes) { this.shiftColumns(ins,true); inserted++; }
+      for (const p of step.patches) {
+        const col = this.col(p.col), side = forward ? p.after : p.before;
+        // Retain only flags, not a second copy of the values. The patch already
+        // contains the inverse values, including their exact source types.
+        const part={p,col,flags:new Uint8Array(p.rows.length),written:0};
+        applied.push(part);
+        for (let i = 0; i < p.rows.length; i++) {
+          const r = p.rows[i], flags = col.flagsAt(r);
+          part.flags[i]=flags;
+          part.written=i+1;
+          if (flags & LOADED && !(flags & MODIFIED)) {
+            this.originals.set(`${p.col},${r}`, this.loaded(p.col, r));
+            col.setFlags(r, LOADED | MODIFIED);
+          }
+          col.write(r, side.kind[i], side.num[i], side.text.get(i) ?? '');
+        }
+      }
+      if (forward && applyLayout) { metadataApplied=true; step.metadata.redo(); }
+    } catch (error) {
+      if (metadataApplied && forward) step.metadata.undo();
+      for (const {p,col,flags,written} of applied.reverse()) {
+        const side=forward?p.before:p.after;
+        for(let i=written-1;i>=0;i--) {
+          const r=p.rows[i];
+          Column.prototype.write.call(col,r,side.kind[i],side.num[i],side.text.get(i)??'');
+          if(flags[i]&LOADED && !(flags[i]&MODIFIED))this.originals.delete(`${p.col},${r}`);
+          col.setFlags(r,flags[i]);
+        }
+      }
+      if (metadataApplied && !forward) step.metadata.redo();
+      while(inserted>0)this.shiftColumns(changes[--inserted],false);
+      if(this.cols.length>oldExtent)this.cols.length=oldExtent;
+      throw error;
+    }
+    if (!forward) for (const ins of [...changes].reverse()) this.shiftColumns(ins,false);
     this.version++;
     if (step.oldRows !== undefined) {
       this.rows = forward ? step.newRows : step.oldRows;
       this.growColumns(forward ? step.newCols : step.oldCols);
     }
-    if (step.inserts?.length) {
-      if (forward) this.inserts.push(...step.inserts);
-      else this.inserts.splice(-step.inserts.length);
-      this.formulaIndex?.byColumn.clear();
-    }
-    if (step.metadata && forward) step.metadata.redo();
   }
   undo() {
-    const s = this.undoStack.pop();
+    if (this.locked) return false;
+    if (this.undoStack.at(-1)?.metadata?.canUndo?.()===false) return false;
+    const s = this.undoStack.at(-1);
     if (!s) return false;
     this.replay(s, false);
+    this.undoStack.pop();
     s.undone = ++editHistory.steps;
     this.redoStack.push(s);
     return true;
   }
   redo() {
-    const s = this.redoStack.pop();
-    if (!s) return false;
+    if (this.locked) return false;
+    const s = this.redoStack.at(-1);
+    if (!s || s.metadata?.canUndo?.()===false) return false;
     this.replay(s, true);
+    this.redoStack.pop();
     this.undoStack.push(s);
     return true;
   }

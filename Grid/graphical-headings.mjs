@@ -18,19 +18,6 @@ export function columnIndex(value) {
   return n - 1;
 }
 
-// Refer to the original column or to the *specific* insertion that created the column.
-// Undo removes that insertion. Redo restores it, but a subsequent insertion at the same
-// position is a distinct column and must never inherit the old link.
-export function columnOrigin(c, inserts) {
-  for (let i = inserts.length - 1; i >= 0; i--) {
-    const insertion = inserts[i];
-    if (c < insertion.col) continue;
-    if (c < insertion.col + insertion.count) return {c, insertion};
-    c -= insertion.count;
-  }
-  return {c, insertion:null};
-}
-
 // Eligibility alone is safe when reopening an embedded link. Never fetch cell text
 // here. Only the explicit heading picker below may read a confirmed heading.
 export function headingGuard(sheet, row) {
@@ -40,12 +27,10 @@ export function headingGuard(sheet, row) {
   const columns = hiddenSpans.filter(s => s.columns);
   const merges = row ? mergedRegions.filter(m => m.firstRow <= r && r <= m.lastRow) : [];
   return c => {
-    const origin = columnOrigin(c, store.inserts);
-    const source = origin.insertion ? -1 : origin.c;
     if (sheet.hidden || hiddenRow || columns.some(s => s.first <= c && c <= s.last)) return 'Hidden';
     if (!row) return '';
     if (sheet.lettersOnly) return 'Values only';
-    if (merges.some(m => m.firstColumn <= source && source <= m.lastColumn)) return 'Merged';
+    if (merges.some(m => m.firstColumn <= c && c <= m.lastColumn)) return 'Merged';
     if (store.readOnly(c, r)) return 'Formula';
     if (store.kind(c, r) === 'error') return 'Error';
     return '';

@@ -30,9 +30,20 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
   if (!selection.length && (position === 'BeforeSelection' || position === 'AfterSelection' || position === 'ReplaceSelection')) { position = 'LastColumn'; fellBack = true; }
   const virtual = store.cols.map((source,c) => ({source, hidden:axes.columns.hidden(c), edits: new Map()}));
   const column = c => { while (virtual.length <= c) virtual.push({source: null, hidden:axes.columns.hidden(virtual.length), edits: new Map()}); return virtual[c]; };
-  // A column that an array, spill or data-table result reaches is used, even where the file saved none of its values:
-  // its rows are read-only results, which output never goes over.
-  for (let c = 0; c < store.columns.length; c++) if (store.formulaResultSpans(c).length) column(c).results = true;
+  // Merged areas and array, spill or data-table results can extend beyond the last
+  // populated column. Mark each covered column once, even where wide spans overlap.
+  // Inserting a result then moves this flag together with the column it describes.
+  const mark = (regions, flag) => {
+    if (!regions?.length) return;
+    const changes = new Int32Array(MAX_COLS + 1);
+    for (const region of regions) {
+      changes[region.firstColumn]++;
+      changes[region.lastColumn + 1]--;
+    }
+    for (let c = 0, depth = 0; c < MAX_COLS; c++) if ((depth += changes[c]) > 0) column(c)[flag] = true;
+  };
+  mark(store.mergedRegions, 'merged');
+  mark(store.formulaRegions, 'results');
   const movedCol = c => column(c).edits;
   const at = (c, r) => column(c).edits.get(r) ?? {text: column(c).source?.get(r) ?? ''};
   const rowsOf = c => {
@@ -42,7 +53,7 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
   };
   const usedEnd = () => {
     let end = 0;
-    virtual.forEach((col,c) => { if (col.results || col.source?.count || col.source?.formula.size || col.source?.extra.size || col.source?.rMetadata || col.source?.displayWidth || [...col.edits.values()].some(v => v.text !== '')) end = c+1; });
+    virtual.forEach((col,c) => { if (col.merged || col.results || col.source?.count || col.source?.formula.size || col.source?.extra.size || col.source?.rMetadata || col.source?.displayWidth || [...col.edits.values()].some(v => v.text !== '')) end = c+1; });
     return end;
   };
   frames.forEach((frame, index) => {
@@ -62,13 +73,10 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
       case 'BeforeSelection': first = Math.min(...selection); shift = true; break;
       case 'AfterSelection': first = Math.max(...selection) + 1; shift = true; break;
       case 'ReplaceSelection':
-        // Of columns selected apart, each result takes the place of one, in the order in which the analysis took them. What lies
-        // between them was not selected and stays; results beyond them are inserted after the last (Windows 5.4.19).
-        if (selection.some((c, i) => c !== selection[0] + i) ||
-          Array.from({length:count},(_,i)=>selection[0]+i).some(c=>column(c).hidden)) {
-          replaced = selection.slice(0, count);
-          first = Math.max(...replaced) + 1; shift = count > replaced.length;
-        } else first = selection[0];
+        // Replace only selected columns, in selection order. Insert extras after the
+        // entire selection, even when it is one continuous block (Windows 5.4.20).
+        replaced = selection.slice(0, count);
+        first = Math.max(...selection) + 1; shift = count > replaced.length;
         break;
       default: first = usedEnd();
     }
@@ -79,10 +87,15 @@ export function planWriteBack(store, frames, placement, range, options = {}) {
     if ((shift ? Math.max(end + added, first + added) : Math.max(end, first + added)) > MAX_COLS) throw new Error('No room to write output data on the sheet.');
     const columns = [...replaced, ...Array.from({length: added}, (_, i) => first + i)];
     if (here === 'ReplaceSelection') {
-      for (const c of replaced.length ? replaced : columns) {
-        if ([...column(c).source?.formula.keys() ?? []].some(r=>!hidden.hidden(r))) throw new Error('The selected columns hold formulas, which are read-only here. Write the results elsewhere.');
-        for (const r of rowsOf(c)) { movedCol(c).set(r, BLANK); }
+      // Refuse before even planning a clear. Checking all selected result columns
+      // also guards the insertion boundary after the last one when there are extras.
+      for (const c of replaced) {
+        const target = column(c);
+        if (target.merged) throw new Error('The selected columns contain merged cells. Write the results elsewhere.');
+        if (target.results) throw new Error('Formula cells are read-only. Edit their formulas in Excel.');
+        if ([...target.source?.formula.keys() ?? []].some(r=>!hidden.hidden(r))) throw new Error('The selected columns hold formulas, which are read-only here. Write the results elsewhere.');
       }
+      for (const c of replaced) for (const r of rowsOf(c)) movedCol(c).set(r, BLANK);
     }
     if (shift) {
       inserts.push({col: first, count: added});

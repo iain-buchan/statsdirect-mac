@@ -2,7 +2,8 @@
 // from the sheet objects used for analysis, AI, printing and tabular exports.
 import {validate} from '../Content/GraphicalModels/model.mjs';
 import {columnName, MAX_COLS, MAX_ROWS} from './store.mjs';
-import {columnIndex, columnOrigin, graphicalHeadings, headingGuard} from './graphical-headings.mjs';
+import {cellOrigin,resolveOrigin} from './worksheet-shifts.mjs';
+import {columnIndex, graphicalHeadings, headingGuard} from './graphical-headings.mjs';
 import {linkKey, MISSING, relocate} from './graphical-links.mjs';
 
 const state = new WeakMap();
@@ -26,21 +27,14 @@ function locate(workbook, target) {
   const c = columnIndex(target.column);
   if (c >= MAX_COLS || sheets.length !== 1) return null;
   const [sheet] = sheets;
-  return {sheet, row:target.row, ...columnOrigin(c, sheet.store.inserts)};
+  return cellOrigin(sheet,c,target.row-1);
 }
 
 // Positions from the engine are absolute references, never the addresses in the
 // diagram's saved labels. Keep insert ownership until the workbook is reopened.
 function current(workbook, anchor) {
   if (!anchor || !workbook.sheets.includes(anchor.sheet)) return null;
-  const {sheet, row, insertion} = anchor;
-  const changes = sheet.store.inserts;
-  const step = insertion ? changes.indexOf(insertion) : -1;
-  if (insertion && step < 0) return null;
-  let c = anchor.c;
-  for (let i = step+1; i < changes.length; i++) if (c >= changes[i].col) c += changes[i].count;
-  if (c >= MAX_COLS) return null;
-  return {sheet,row,c};
+  return resolveOrigin(anchor);
 }
 
 export function loadGraphicalModels(workbook, input) {

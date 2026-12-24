@@ -180,6 +180,7 @@ struct PropensityChecks {
                 viewer.window.makeKeyAndOrderFront(nil)
                 try await tabChecks(viewer)
                 try await readers(viewer)
+                try await reviewChecks(viewer)
                 try await exampleChecks(viewer)
                 print("PASS: Propensity Scores and Regression checks (\(passes))"); fflush(stdout); exit(0)
             } catch {

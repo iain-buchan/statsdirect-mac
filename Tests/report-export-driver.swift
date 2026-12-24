@@ -199,6 +199,22 @@ import PDFKit
         try await networkIsolation(v, output: output)
         try await helpLinkRoundTrips(v, output: output)
         try await officeClipboard(v, output: output)
+        await printedElsewhere()
+    }
+
+    /// AppKit can report the end of printing on WebKit's print thread, not the main one: the export ends as reported.
+    @MainActor static func printedElsewhere() async {
+        let printer=ReportPDFPrinter()
+        nonisolated(unsafe) let operation=NSPrintOperation(view:NSView())
+        var reason=""
+        do {
+            _=try await withCheckedThrowingContinuation { (pending: CheckedContinuation<Data,Error>) in
+                printer.start("<p>Twelve</p>",pending)
+                Thread.detachNewThread { printer.printed(operation,success:false,contextInfo:nil) }
+            }
+        } catch { reason=error.localizedDescription }
+        precondition(reason=="PDF printing did not complete.","the end of printing reported off the main thread: \(reason)")
+        print("PASS: the end of printing can be reported on another thread than the main one");fflush(stdout)
     }
 
     /// Resume the remaining release checks after a qualified report prefix.
@@ -210,6 +226,7 @@ import PDFKit
         try await networkIsolation(v, output: output)
         try await helpLinkRoundTrips(v, output: output)
         try await officeClipboard(v, output: output)
+        await printedElsewhere()
     }
 
     @MainActor static func macReportControls(_ v: Viewer) async throws {

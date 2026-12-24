@@ -148,8 +148,17 @@ function localBlock(sheet, index, selection) {
   } else if (cols.length || rows.length) return null;
   return checkedBlock(sheet, index, r);
 }
+// Only a real percentage format gives a fraction percentage units. A format
+// change or full style paste supersedes the import flag. Keep Excel's own
+// per-value decision for untouched custom formats with conditional sections.
+function percentage(store, column, row) {
+  const key = column + ',' + row, style = store.formats?.get(key);
+  if (style?.numberFormat === '0%' || style?.numberFormat === '0.00%') return true;
+  if (style?.reset || (style?.numberFormat && style.numberFormat !== store.initialFormats?.get(key)?.numberFormat)) return false;
+  return store.cols[column]?.extra.get(row)?.percent === true;
+}
+
 // Local Copilot summaries have no need for a whole-sheet fallback, worksheet names, headings, coverage, or R bindings.
-// Keep the original cell types local. Only an actual imported percentage format distinguishes 25% from the number 0.25.
 export function localSummaryData(workbook, index, selection = {}) {
   const sheet = workbook.sheets[index], area = localBlock(sheet, index, selection);
   if (!area) return {empty:true};
@@ -165,7 +174,7 @@ export function localSummaryData(workbook, index, selection = {}) {
       if (kind === 'blank') return null;
       if (kind === 'error') hasErrors = true;
       if (kind !== 'number' && kind !== 'datetime') { text = true; return null; }
-      const current = kind === 'number' && store.cols[c]?.extra.get(row)?.percent === true ? 'percent' : kind;
+      const current = kind === 'number' && percentage(store,c,row) ? 'percent' : kind;
       unit = unit && unit !== current ? 'mixed' : current;
       return store.get(c,row);
     });
@@ -335,7 +344,7 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     characters+=value.length;if(kind==='error')hasErrors=true;
     if(!unavailable&&store.formulaUnavailable(c,r))unavailable=[c,r];
     if(value!==''&&kind!=='number')text=true;
-    if(kind==='number'){numbers++;if(store.cols[c]?.extra.get(r)?.percent===true)percentages++;}
+    if(kind==='number'){numbers++;if(percentage(store,c,r))percentages++;}
     return value===''?null:value;
   });return {index:c,title:aiTitle(store,c),values,...(text?{rText:true}:{}),...(numbers&&percentages===numbers?{unit:'percent'}:{})};});
   if(characters>50000)throw Error('The selected text is too large for the tutor. Choose a smaller range.');

@@ -159,3 +159,56 @@ test('Default Font respects a subsequent lock on another sheet for both Undo and
   other.locked=false;
   assert.equal(book.redo(),0);assert.equal(other.settings.fontName,'Georgia');
 });
+test('Percentage units follow Format Cells and Undo, including mixed formats and imported styles',async()=>{
+  const {localSummaryData,tutorData}=await import('./tutor-data.mjs');
+  const {book}=make({hiddenSpans:[],cells:[
+    {col:0,row:0,text:'Rate',kind:'text'},
+    {col:0,row:1,text:'0.25',kind:'number',percent:true},
+    {col:0,row:2,text:'0.5',kind:'number',percent:true}
+  ],styles:[{col:0,row:1,numberFormat:'0%'},{col:0,row:2,numberFormat:'[>0]0.000%;0'}]});
+  const selection={range:rect(0,1,1,2).current.range};
+  function check(kind) {
+    const result=tutorData(book,0,selection).columns[0];
+    assert.equal(localSummaryData(book,0,selection).columns[0].localKind,kind);
+    assert.equal(result.unit,kind==='percent'?'percent':undefined);
+    assert.deepEqual(result.values,['0.25','0.5']);
+  }
+  check('percent');
+  await action(book,'formatCells',{format:{bold:true}},rect(0,2)); check('percent');
+  await action(book,'formatCells',{format:{numberFormat:'General'}},rect(0,1)); check('mixed');
+  await action(book,'formatCells',{format:{numberFormat:'0.00'}},rect(0,2)); check('number');
+  book.undo(); check('mixed'); book.undo(); check('percent'); book.redo(); check('mixed');
+  await action(book,'formatCells',{format:{numberFormat:'0.00%'}},rect(0,1,1,2)); check('percent');
+});
+test('Paste Special Formats removes a previous percentage hint on full style reset',async()=>{
+  const {localSummaryData,tutorData}=await import('./tutor-data.mjs');
+  const {WorksheetClipboard}=await import('./worksheet-clipboard.mjs');
+  const {book,store}=make({hiddenSpans:[],cells:[
+    {col:0,row:1,text:'0.25',kind:'number',percent:true},{col:0,row:2,text:'0.5',kind:'number',percent:true},
+    {col:1,row:1,text:'12',kind:'number'},{col:1,row:2,text:'13',kind:'number'}
+  ],styles:[1,2].map(row=>({col:0,row,numberFormat:'0%'}))});
+  const selection={range:rect(0,1,1,2).current.range}, clipboard=new WorksheetClipboard();
+  const text=clipboard.capture(store,[1,2],[1],'token');
+  clipboard.written('token',1);
+  clipboard.paste(store,worksheetView(store).pasteAt(0,1),{mode:'formats',text,changeCount:1});
+  assert.equal(localSummaryData(book,0,selection).columns[0].localKind,'number');
+  assert.equal(tutorData(book,0,selection).columns[0].unit,undefined);
+  assert.equal(store.get(0,1),'0.25');
+  book.undo();
+  assert.equal(tutorData(book,0,selection).columns[0].unit,'percent');
+});
+test('Whole-column AutoFilter ends at visible data and refuses an unavailable trailing formula',async()=>{
+  const opts={column:0,mode:'nonblank',header:true}, selection={columns:[0],rows:[]};
+  const {book,store}=make({hiddenSpans:[{first:500000,last:500000}],cells:[
+    {col:0,row:0,text:'Rate',kind:'text'},{col:0,row:1,text:'2',kind:'number'},
+    {col:0,row:500000,text:'private',kind:'text'}
+  ]});
+  const prior=store.hiddenSpans;
+  await action(book,'autoFilter',opts,selection);
+  assert.equal(store.autoFilter.range.height,2);
+  assert.equal(store.hiddenSpans,prior);
+  await action(book,'autoFilter',{clear:true});
+  store.setLoaded([{col:0,row:4,text:'',kind:'number',formula:'1+2'}]);
+  await assert.rejects(action(book,'autoFilter',opts,selection),/Excel/);
+  assert.equal(store.hiddenSpans,prior);
+});

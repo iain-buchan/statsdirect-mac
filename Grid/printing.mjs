@@ -5,9 +5,9 @@ export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => 
 // Print the chosen cells, or the used rectangle when nothing is selected. Split
 // wide ranges into readable page-width bands; never print Glide's canvas viewport.
 export function worksheetPrintHTML(store, selection = {}, title = 'Worksheet', date1904 = false) {
-  const used = store.usedColumns(), end = Math.max(1,store.usedRows());
   const range = selection.range;
   const view = worksheetView(store);
+  const used = range ? undefined : view.visibleBounds();
   // Expand only visible indices after checking the area. A whole-row selection
   // from Glide can span a million rows and still contain just a few intervals.
   const printable = (axis, selected, from, n) => {
@@ -22,8 +22,8 @@ export function worksheetPrintHTML(store, selection = {}, title = 'Worksheet', d
       indices: () => visible.flatMap(([a,b]) => Array.from({length:b-a},(_,i)=>axis.at(a+i)))
     };
   };
-  const xs = printable(view.columns,selection.columns,range?.x ?? 0,range?.width ?? Math.max(1,(used.at(-1)??0)+1));
-  const ys = printable(view.rows,selection.rows,range?.y ?? 0,range?.height ?? end);
+  const xs = printable(view.columns,selection.columns,range?.x ?? 0,range?.width ?? Math.max(1,used.columns));
+  const ys = printable(view.rows,selection.rows,range?.y ?? 0,range?.height ?? Math.max(1,used.rows));
   if (!xs.count || !ys.count) throw new Error('Select visible cells to print.');
   if (xs.count * ys.count > 250000) throw new Error('This print range is too large. Select a smaller range of cells or columns and choose Print again. No cells have been omitted.');
   const columns = xs.indices(), rows = ys.indices();

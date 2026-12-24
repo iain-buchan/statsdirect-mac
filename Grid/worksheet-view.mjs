@@ -1,4 +1,5 @@
 import {columnName, scanDelimited} from './store.mjs';
+import {columnEnd} from './analysis-source.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
 
 // Glide has contiguous indices. All store, analysis and host addresses are physical,
@@ -67,8 +68,22 @@ export function worksheetView(store) {
   const physical = ([c, r]) => [columns.at(c), rows.at(r)];
   const display = ([c, r]) => [columns.rank(c), rows.rank(r)];
   const hidden = columns.hasHidden || rows.hasHidden;
+  // Implicit ranges end at the last visible data, not at a distant hidden
+  // value. Explicit rectangles keep every selected visible blank. Compute
+  // this on demand so the view remains useful after ordinary cell edits.
+  function visibleBounds() {
+    const used = store.usedColumns();
+    if (!hidden) return {rows:store.usedRows(), columns:(used.at(-1) ?? -1)+1};
+    let bottom = 0, right = 0;
+    for (const col of used) {
+      const end = columnEnd(store,col,axes);
+      if (end > 0) { bottom = Math.max(bottom,end); right = col + 1; }
+    }
+    return {rows:bottom, columns:right};
+  }
+  const visibleUsedRows = () => hidden ? visibleBounds().rows : store.usedRows();
   return {
-    columns, rows, hidden, physical, display,
+    columns, rows, hidden, physical, display, visibleBounds, visibleUsedRows,
     toWorksheet: s => hidden ? mapSelection(s, columns.physicalRange, rows.physicalRange, physical) : s,
     toGrid: s => hidden ? mapSelection(s, columns.displayRange, rows.displayRange, display) : s,
     // The copied source omits hidden data. The destination is an ordinary
@@ -86,6 +101,7 @@ export function visibleCells(view, selection, usedRows, action) {
     return intervals.map(([a, b]) => axis.displayRange(a, b)).filter(Boolean);
   }
   const xs = runs(selection.columns, view.columns, range?.x ?? 0, range?.width ?? view.columns.size);
+  if (view.hidden && !range && !selection.rows.length) usedRows = view.visibleUsedRows();
   const ys = runs(selection.rows, view.rows, range?.y ?? 0, range?.height ?? Math.max(1, usedRows));
   if (!xs.length || !ys.length) throw new Error('Select visible cells to ' + action + '.');
   const length = runs => runs.reduce((sum, [a, b]) => sum + b - a, 0);

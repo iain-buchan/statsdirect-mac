@@ -1,4 +1,5 @@
 import {columnName} from './store.mjs';
+import {columnEnd} from './analysis-source.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
 import {visibleCells, worksheetView} from './worksheet-view.mjs';
 import {requireOneWorksheetArea, worksheetAreas} from './worksheet-selection-policy.mjs';
@@ -195,7 +196,7 @@ function filterRows(store,selection,options) {
       if (selection.columns.length) {
         let height=0;
         for (const [a,b] of axes.columns.visible(start,end))
-          for (let col=a;col<=b;col++) height=Math.max(height,store.columnUsedRows(col));
+          for (let col=a;col<=b;col++) height=Math.max(height,columnEnd(store,col,axes));
         range={x:start,width:bounds.length,y:0,height};
       } else range={x:0,width:store.columns.length,y:start,height:bounds.length};
     }
@@ -227,7 +228,8 @@ function filterRows(store,selection,options) {
   }
   const rows=hiddenAxes({hiddenSpans:spans}).rows;
   if (!rows.count(0,store.rows-1)) throw new Error('Leave at least one row visible.');
-  const changed=replace(spans,{column,mode,query,header,range,previousSpans:prior});
+  // A filter matching every visible row leaves the sharing scope intact.
+  const changed=replace(hidden.length ? spans : prior,{column,mode,query,header,range,previousSpans:prior});
   const row=rows.next(range.y);
   return {changed,cell:[column,row<store.rows?row:rows.previous(store.rows-1)],
     message:matches===1?'1 row matches the filter':matches+' rows match the filter'};

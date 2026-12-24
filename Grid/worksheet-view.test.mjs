@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {worksheetView, visibleCells, hiddenPasteAddress} from './worksheet-view.mjs';
 import {worksheetPrintHTML} from './printing.mjs';
-import {MAX_ROWS, MAX_COLS} from './store.mjs';
+import {GridStore, MAX_ROWS, MAX_COLS} from './store.mjs';
 
 // CompactSelection stores its runs as [start,end) and merges adjacent selections.
 class Runs {
@@ -11,7 +11,14 @@ class Runs {
   static empty() { return new Runs(); }
   add(pair) { return new Runs(...this.items, pair); }
 }
-const view = (hiddenSpans, columns=10, rows=MAX_ROWS) => worksheetView({hiddenSpans, columns:{length:columns}, rows});
+const view = (hiddenSpans, columns=10, rows=MAX_ROWS, used=0) => {
+  const store = new GridStore();
+  store.hiddenSpans=hiddenSpans;
+  store.columns.length=columns;
+  store.rows=rows;
+  if (used) store.setLoaded([{col:0,row:used-1,text:'last',kind:'text'}]);
+  return worksheetView(store);
+};
 const rect = (x,y,width,height) => ({x,y,width,height});
 const normal = {rows:new Runs(), columns:new Runs()};
 const hidden = [{first:3,last:5},{first:1,last:2,columns:true},{first:2,last:4},{first:1,last:1}];
@@ -57,12 +64,12 @@ test('whole-column and whole-row selections retain sparse runs, including a mill
   assert.deepEqual(v.toGrid(physical),visual);
 });
 test('copy, cut and clear exclude hidden cells and count only visible cells against the limit',()=>{
-  const v=view(hidden);
+  const v=view(hidden,10,MAX_ROWS,7);
   assert.deepEqual(visibleCells(v,{...normal,columns:new Runs([0,4],[7,8])},7,'copy'),{cols:[0,3,7],rows:[0,6]});
   assert.deepEqual(visibleCells(v,{...normal,rows:new Runs([0,7])},7,'clear'),{cols:[0,3,4,5,6,7,8,9],rows:[0,6]});
   assert.throws(()=>visibleCells(v,{...normal,columns:new Runs([1,3])},7,'copy'),/visible/);
   assert.throws(()=>visibleCells(v,{...normal,rows:new Runs([0,MAX_ROWS])},7,'clear'),/100,000/);
-  const two=view([{first:1,last:MAX_ROWS-2}]);
+  const two=view([{first:1,last:MAX_ROWS-2}],10,MAX_ROWS,MAX_ROWS);
   assert.deepEqual(visibleCells(two,{...normal,columns:new Runs([2,3])},MAX_ROWS,'copy'),{cols:[2],rows:[0,MAX_ROWS-1]});
 });
 test('paste uses consecutive physical destinations and names any hidden targets',()=>{
@@ -77,8 +84,12 @@ test('paste uses consecutive physical destinations and names any hidden targets'
   assert.equal(hiddenPasteAddress(v,3,6,'a\tb\t'),'D7:F7');
 });
 test('printing skips hidden cells, preserves addresses and never reads a hidden heading',()=>{
-  const store = {columns:['A','B','C','D'], rows:MAX_ROWS, hiddenSpans:hidden,
-    usedColumns:()=>[0,1,2,3], usedRows:()=>7, get:(x,y)=>[0,3].includes(x)&&[0,6].includes(y)?'shown':'hidden'};
+  const store = new GridStore();
+  store.hiddenSpans=hidden;
+  store.rows=MAX_ROWS;
+  store.setLoaded([0,1,2,3].flatMap(col=>[0,2,6].map(row=>({col,row,text:'shown',kind:'text'}))));
+  const get=store.get.bind(store);
+  store.get=(x,y)=>[0,3].includes(x)&&[0,6].includes(y)?get(x,y):'hidden';
   for (const scope of [{},{range:rect(0,0,4,7)},{columns:[0,2,3],rows:[0,2,6]},{rows:new Runs([0,7])}]) {
     const html=worksheetPrintHTML(store,scope);
     assert.doesNotMatch(html,/hidden/);

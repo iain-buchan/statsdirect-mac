@@ -1,5 +1,6 @@
 import {columnName, MAX_ROWS} from './store.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
+import {filteredRowSpans} from './worksheet-view.mjs';
 import {hasMultipleWorksheetAreas, indexRuns, worksheetAreas} from './worksheet-selection-policy.mjs';
 import {visibleActiveCell} from './worksheet-appearance.mjs';
 import {copiedFormat} from './worksheet-clipboard.mjs';
@@ -7,7 +8,7 @@ import {findCell} from './find.mjs';
 
 // Limit temporary storage while planning an undoable edit. A large, sparse
 // selection need not allocate an entry for every coordinate in the block.
-function editsFor(store) {
+function editsFor(store, visibilityChange=false) {
   const batches=new Map(), moves=[];
   let count=0, bytes=0;
   function check(cost) {
@@ -33,9 +34,12 @@ function editsFor(store) {
       if (m[side]===undefined) store[m.field].delete(m.key);
       else store[m.field].set(m.key,m[side]);
     }
+    // A previously hidden value may now be visible, even though the sheet's
+    // hidden positions did not change. Invalidate sharing on Undo and Redo too.
+    if (visibilityChange) store.visibilityRevision=(store.visibilityRevision??0)+1;
   }
   function apply() {
-    const metadata=moves.length?{redo:()=>replay('value'),undo:()=>replay('previous'),bytes}:undefined;
+    const metadata=moves.length || visibilityChange?{redo:()=>replay('value'),undo:()=>replay('previous'),bytes}:undefined;
     return store.applyBatches([...batches.values()],store.rows,store.columns.length,[],metadata);
   }
   return {write,move,apply};
@@ -73,25 +77,28 @@ function singleRange(store,selection) {
   if (first<0 || last-first+1!==count.length) refuse();
   if (selection.columns.length) {
     if (last>=store.columns.length) refuse();
-    return {x:first,y:0,width:count.length};
+    let height=0;
+    for (let c=first;c<=last;c++) height=Math.max(height,store.columnUsedRows(c));
+    return {x:first,y:0,width:count.length,height};
   }
   if (last>=store.rows) refuse();
   return {x:0,y:first,width:store.columns.length,height:count.length};
 }
-export function sortBlock(store,selection) {
+// A filter removes rows from the permutation. Manual hiding affects only
+// display, so those rows still take part, at their original physical positions.
+function sortPlan(store,selection,header) {
   const range=singleRange(store,selection), axes=hiddenAxes(store);
-  // Skipping a hidden column would separate its IDs or measurements from the
-  // other cells in each row. Refuse before reading even the column extents.
-  if (axes.columns.intersects(range.x,range.x+range.width-1)) {
-    const step=store.autoFilter?'Remove AutoFilter, unhide the columns and reapply your filter before sorting.':
-      'Unhide the columns before sorting.';
-    throw new Error('The selection includes hidden columns. Nothing was sorted. '+step);
-  }
-  if (selection.columns.length) {
-    range.height=0;
-    for (let c=range.x;c<range.x+range.width;c++) range.height=Math.max(range.height,store.columnUsedRows(c));
-  }
-  if (axes.rows.count(range.y,range.y+range.height-1)<2) throw new Error('Select at least two visible data rows to sort.');
+  const rows=hiddenAxes({hiddenSpans:filteredRowSpans(store)}).rows;
+  const first=range.y+(header?1:0), last=range.y+range.height-1;
+  const size=rows.count(first,last);
+  return {range,columns:axes.columns,rows,first,last,size,manual:size-axes.rows.count(first,last)};
+}
+export function sortHiddenRows(store,selection,header=false) {
+  return sortPlan(store,selection,header).manual;
+}
+export function sortBlock(store,selection) {
+  const {range,size}=sortPlan(store,selection,false);
+  if (size<2) throw new Error('Select at least two data rows that are not filtered out.');
   return range;
 }
 
@@ -118,44 +125,47 @@ function compare(store,keys,a,b) {
 export function sortAction(store,selection,options) {
   if (store.locked) throw new Error('This worksheet is locked.');
   if (store.stylesOmitted) throw new Error('Some cell formats are unavailable. Sort this worksheet in Excel.');
-  const {x,y,width,height}=sortBlock(store,selection), axes=hiddenAxes(store);
-  const first=axes.rows.next(y)+(options.header?1:0), last=y+height-1, right=x+width-1;
+  const {range,columns,rows,first,last,size,manual}=sortPlan(store,selection,options.header);
+  const x=range.x, right=x+range.width-1;
   const keys=options.keys??[{key:options.key,descending:options.descending}];
   if (!Array.isArray(keys) || !keys.length || keys.some(({key,descending})=>!Number.isInteger(key) ||
-      key<x || key>right || axes.columns.hidden(key) || (descending!=null && typeof descending!=='boolean')))
+      key<x || key>right || columns.hidden(key) || (descending!=null && typeof descending!=='boolean')))
     throw new Error('Choose a visible sort column in the selected block.');
   if (new Set(keys.map(({key})=>key)).size!==keys.length) throw new Error('Use each sort column only once.');
-  const size=axes.rows.count(first,last);
-  if (size<2) throw new Error('Select at least two visible data rows to sort.');
+  if (size<2) throw new Error('Select at least two data rows that are not filtered out.');
+  if (manual && options.confirmed!==true)
+    throw new Error('The sort includes '+manual.toLocaleString()+' hidden '+(manual===1?'row':'rows')+'. Confirm before sorting.');
   for (const region of store.mergedRegions??[]) {
-    if (axes.rows.count(Math.max(first,region.firstRow),Math.min(last,region.lastRow)) &&
-        axes.columns.count(Math.max(x,region.firstColumn),Math.min(right,region.lastColumn)))
+    if (region.firstColumn<=right && region.lastColumn>=x &&
+        rows.count(Math.max(first,region.firstRow),Math.min(last,region.lastRow)))
       throw new Error('The selected block contains merged cells. Sort these cells in Excel.');
   }
   const participating=new Set();
-  for (const [a,b] of axes.columns.visible(x,right)) for(let c=a;c<=b;c++) {
+  // The key must be visible, but hidden columns (including case IDs) move
+  // with every other cell, style and comment inside the selected block.
+  for (let c=x;c<=right;c++) {
     const column=store.cols[c];
     if (column?.count) participating.add(c);
-    for (const r of column?.formula.keys()??[]) if (r>=first && r<=last && !axes.rows.hidden(r))
+    for (const r of column?.formula.keys()??[]) if (r>=first && r<=last && !rows.hidden(r))
       throw new Error('The selected block contains formulas. Sort these cells in Excel.');
     for (const span of store.formulaResultSpans(c))
-      if (axes.rows.count(Math.max(first,span.firstRow),Math.min(last,span.lastRow)))
+      if (rows.count(Math.max(first,span.firstRow),Math.min(last,span.lastRow)))
         throw new Error('The selected block contains formula results. Sort these cells in Excel.');
   }
   const styled=new Set();
   for (const items of [store.formats,store.comments]) for (const key of items.keys()) {
     const [c,r]=key.split(',').map(Number);
-    if (c>=x && c<=right && !axes.columns.hidden(c) && r>=first && r<=last && !axes.rows.hidden(r)) {
+    if (c>=x && c<=right && r>=first && r<=last && !rows.hidden(r)) {
       styled.add(c); participating.add(c);
     }
   }
   // Sort indices, never worksheet rows or an array of copies of the data.
   const targets=new Uint32Array(size);
   let i=0;
-  for (const [a,b] of axes.rows.visible(first,last)) for (let r=a;r<=b;r++) targets[i++]=r;
+  for (const [a,b] of rows.visible(first,last)) for (let r=a;r<=b;r++) targets[i++]=r;
   const sources=targets.slice().sort((a,b)=>compare(store,keys,a,b));
   if (sources.every((r,i)=>r===targets[i])) return {changed:false,message:'The selected cells are already in order.'};
-  const plan=editsFor(store);
+  const plan=editsFor(store,manual>0);
   for (const c of participating) {
     const hasStyle=styled.has(c);
     for (let i=0;i<size;i++) {
@@ -170,7 +180,7 @@ export function sortAction(store,selection,options) {
       }
     }
   }
-  return {changed:plan.apply(),message:'Sorted '+size.toLocaleString()+' visible rows in place.'};
+  return {changed:plan.apply(),message:'Sorted '+size.toLocaleString()+' rows in place.'};
 }
 
 // The Find bar matches literal text, without regard to case. Keep replacements

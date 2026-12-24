@@ -219,7 +219,11 @@ try {
     }
     case 'sort': {
       apply('hideRows',rect(1,2));
-      apply('sort',rect(0,0,3,4),{key:1,descending:true,header:true});
+      const selection=rect(0,0,3,4), options={key:1,descending:true,header:true};
+      const before=JSON.stringify([book.export(),book.worksheetEdits(),data().undoStack.length,data().version]);
+      assert.throws(()=>apply('sort',selection,options),/hidden|confirm/i);
+      assert.equal(JSON.stringify([book.export(),book.worksheetEdits(),data().undoStack.length,data().version]),before);
+      apply('sort',selection,{...options,confirmed:true});
       history();
       apply('replace',rect(2,1,1,3),{query:'three',replacement:'edited',all:true});
       history();
@@ -229,6 +233,62 @@ try {
       assert(!data().formats.get('1,1')?.bold);
       assert(data().formats.get('1,3')?.bold);
       assert.equal(data().comments.get('1,3').text,'existing value');
+      break;
+    }
+    case 'sortIds':
+    case 'sortManual':
+    case 'sortMixed':
+    case 'sortForeign':
+    case 'sortFormula': {
+      // B contains hidden IDs. Except for sortIds, row 4 was manually hidden.
+      // In the mixed case the merged run of hidden rows is 3, 4, 5, but
+      // only 3 and 5 were filtered out. Reopen before sorting to recover it.
+      const range=rect(0,0,3,8), options={key:0,header:true};
+      if (mode==='sortMixed') {
+        view('autoFilter',range,{column:2,header:true,mode:'equals',query:'keep'});
+        await save('filtered');
+        assert.equal(data().autoFilter.column,2);
+      }
+      const records=()=>Array.from({length:9},(_,row)=>[
+        ...[0,1,2,3].map(col=>data().get(col,row)), data().comments.get('1,'+row)?.text,
+        !!data().formats.get('1,'+row)?.bold
+      ]);
+      const before=records(), spans=structuredClone(data().hiddenSpans);
+      assert.throws(()=>apply('sort',range,{key:1,header:true,confirmed:true}),/visible|hidden/i);
+      if (mode==='sortManual' || mode==='sortMixed') {
+        assert.throws(()=>apply('sort',range,options),/confirm/i);
+        assert.deepEqual(records(),before);
+        assert.equal(data().undoStack.length,0);
+        options.confirmed=true;
+      }
+      if (mode==='sortFormula') {
+        assert.throws(()=>apply('sort',range,{...options,confirmed:true}),/formula/i);
+        assert.deepEqual(records(),before);
+        assert.equal(data().undoStack.length,0);
+      } else {
+        if (mode==='sortForeign') assert(data().filterRowsBlocked);
+        apply('sort',range,options);
+        const after=records();
+        assert.notDeepEqual(after,before);
+        assert.equal(book.undo(),0);
+        assert.deepEqual(records(),before);
+        assert.deepEqual(data().hiddenSpans,spans);
+        assert.equal(book.redo(),0);
+        assert.deepEqual(records(),after);
+      }
+      assert.deepEqual(data().hiddenSpans,spans);
+      const sorted=records();
+      await save('saved');
+      assert.deepEqual(records(),sorted);
+      assert.deepEqual(data().hiddenSpans,spans);
+      if (mode==='sortMixed') {
+        assert.equal(data().autoFilter.query,'keep');
+        view('autoFilter',range,{clear:true});
+        history();
+        await save('second');
+        assert.deepEqual(records(),sorted);
+        assert.equal(data().autoFilter,null);
+      }
       break;
     }
     case 'reset': {

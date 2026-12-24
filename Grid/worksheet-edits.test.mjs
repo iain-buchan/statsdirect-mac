@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
+import * as edits from './worksheet-edits.mjs';
 import {worksheetAction} from './worksheet-actions.mjs';
 
 const rect=(x=0,y=0,width=4,height=8)=>({current:{cell:[x,y],range:{x,y,width,height},rangeStack:[]},rows:[],columns:[]});
@@ -26,39 +27,126 @@ function setup(opts={},data=base) {
   const column=c=>Array.from({length:data.length},(_,i)=>store.get(c,i));
   return {book,store,sort,replace,column};
 }
-// Sort a block containing the subject ID, with only an unrelated column outside it hidden.
-const visibleSubject=opts=>setup({hiddenSpans:[{first:2,last:2},{first:4,last:4,columns:true}],...opts});
-
-for (const [label,selection] of [['cells',rect()],['column headers',{columns:[0,1,2,3],rows:[]}],
-    ['row headers',{columns:[],rows:[0,1,2,3,4,5,6,7]}]]) {
-  for (const filtered of [false,true]) test('Sort refuses hidden subject IDs in '+label+', filtered='+filtered,()=>{
-    const {book,store,sort}=setup({comments:[{col:1,row:1,text:'Subject H1',visible:false}]});
-    if (filtered) worksheetAction(book,0,rect(),'autoFilter',{mode:'equals',column:2,query:'AA',header:true});
-    const initial=book.export(), revision=store.version, previousFilter=store.autoFilter;
-    assert.throws(()=>sort({},selection),filtered?/hidden column.*AutoFilter/i:/hidden column/i);
-    assert.deepEqual(book.export(),initial);
-    assert.equal(store.version,revision);
+// Windows sorts manually hidden rows at their physical positions. A filtered
+// row stays fixed. Subject IDs are hidden, but remain part of the block.
+const data=[
+  ['Key','Subject','Name','Arm','Outside'],
+  [30,'N30','thirty','yes',1],
+  [50,'N50','fifty','yes',2],
+  [15,'N15','fifteen','no',3],
+  [10,'N10','ten','yes',4],
+  [20,'N20','twenty','yes',5]
+];
+const idColumn={first:1,last:1,columns:true}, manual={first:2,last:2};
+const block=()=>rect(0,0,4,data.length);
+const filter=book=>worksheetAction(book,0,block(),'autoFilter',{column:3,mode:'equals',query:'yes',header:true});
+for (const [label,selection] of [['cells',block()],['column headers',{columns:[0,1,2,3],rows:[]}],
+    ['row headers',{columns:[],rows:[0,1,2,3,4,5]}]]) {
+  for (const filtered of [false,true]) test('Sort moves hidden IDs and confirmed manual rows in '+label+', filtered='+filtered,()=>{
+    const {book,store,sort,column}=setup({comments:[{col:1,row:2,text:'Subject N50',visible:false}],
+      styles:[{col:1,row:2,bold:true}]},data);
+    if (filtered) filter(book);
+    const initial=book.export(), revision=store.version, previousFilter=store.autoFilter, spans=store.hiddenSpans;
+    if (filtered) {
+      assert.deepEqual(previousFilter.previousSpans,[manual,idColumn]);
+      assert.deepEqual(spans.find(s=>!s.columns),{first:2,last:3,columns:false});
+    }
+    for(const confirmed of [undefined,false,1,'true']) {
+      assert.throws(()=>sort({confirmed},selection),/1 hidden row/i);
+      assert.deepEqual(book.export(),initial);
+      assert.equal(store.version,revision);
+      assert.equal(store.visibilityRevision??0,0);
+    }
+    assert.equal(edits.sortHiddenRows(store,selection,true),1);
+    assert.equal(sort({confirmed:true},selection).changed,true);
+    const order=filtered?[0,4,5,3,1,2]:[0,4,3,5,1,2];
+    for(let c=0;c<5;c++){
+      const expected=c===4&&!selection.rows.length?data:order.map(i=>data[i]);
+      assert.deepEqual(column(c),expected.map(row=>String(row[c])));
+    }
+    assert.equal(store.hiddenSpans,spans);
     assert.equal(store.autoFilter,previousFilter);
-    assert.equal(book.undo(),filtered?0:-1);
-    if (filtered) assert.equal(store.autoFilter,null);
+    assert.equal(store.comments.get('1,5')?.text,'Subject N50');
+    assert.equal(store.formats.get('1,5')?.bold,true);
+    assert.equal(store.visibilityRevision,1);
+    const sorted=book.export();
+    assert.equal(sort({confirmed:true},selection).changed,false);
+    assert.equal(store.visibilityRevision,1);
+    assert.equal(book.undo(),0);
+    assert.deepEqual(book.export(),initial);
+    assert.equal(store.visibilityRevision,2);
+    assert.equal(store.autoFilter,previousFilter);
+    assert.equal(book.redo(),0);
+    assert.equal(store.visibilityRevision,3);
+    assert.deepEqual(book.export(),sorted);
+    if (filtered) {
+      worksheetAction(book,0,block(),'autoFilter',{clear:true});
+      assert.deepEqual(store.hiddenSpans,[manual,idColumn]);
+      assert.equal(column(1)[3],'N15');
+    }
   });
 }
-test('A blocked whole-column sort does not read the hidden column or its extent',()=>{
-  const {store,sort}=setup();
-  for (const method of ['get','kind','columnUsedRows','formulaResultSpans']) {
-    store[method]=()=>assert.fail('Unexpected call to '+method);
-  }
-  assert.throws(()=>sort({},{columns:[0,1,2,3],rows:[]}),/hidden column/i);
+test('A hidden ID column moves with its row without a hidden-row confirmation and cannot be the sort key',()=>{
+  const {sort,column,store,book}=setup({hiddenSpans:[idColumn]},data);
+  assert.throws(()=>sort({key:1},block()),/visible/i);
+  assert.equal(sort({},block()).changed,true);
+  assert.deepEqual(column(1),['Subject','N10','N15','N20','N30','N50']);
+  assert.equal(store.visibilityRevision??0,0);
+  assert.equal(book.undo(),0);
+  assert.deepEqual(column(1),data.map(r=>r[1]));
+  assert.equal(store.visibilityRevision??0,0);
 });
-test('After unhiding, sort moves the subject IDs too and Undo restores the original worksheet',()=>{
-  const {book,sort,column}=setup(), initial=book.export();
-  worksheetAction(book,0,rect(),'unhideColumns');
-  assert.equal(sort().changed,true);
-  assert.deepEqual(column(1),['Hidden','H3','hidden','H6','H7','H1','H4','H5']);
-  assert.equal(book.undo(),0);
-  assert.equal(book.undo(),0);
+test('A confirmed manual row sort with no styles revokes sharing in both directions',()=>{
+  const {sort,column,store,book}=setup({hiddenSpans:[manual]},data);
+  assert.throws(()=>sort({},block()),/1 hidden row/i);
+  assert.equal(sort({confirmed:true},block()).changed,true);
+  assert.equal(column(0)[2],'15');
+  assert.equal(store.visibilityRevision,1);
+  book.undo();
+  assert.equal(store.visibilityRevision,2);
+  book.redo();
+  assert.equal(store.visibilityRevision,3);
+});
+test('Count excludes the physical header when requested and works without reading a cell',()=>{
+  const {store,sort}=setup({hiddenSpans:[{first:0,last:2},idColumn]},data);
+  for(const method of ['get','kind','formulaResultSpans'])store[method]=()=>assert.fail('Unexpected '+method);
+  assert.equal(edits.sortHiddenRows(store,block()),3);
+  assert.equal(edits.sortHiddenRows(store,block(),true),2);
+  assert.equal(edits.sortHiddenRows(store,rect(0,3,4,3),true),0);
+  assert.throws(()=>sort({},block()),/2 hidden rows/i);
+});
+for (const restored of [false,true]) test('A filtered-only row stays untouched without confirmation, restored='+restored,()=>{
+  const options={hiddenSpans:[idColumn]};
+  const source=setup(options,data);
+  filter(source.book);
+  const {store,sort,column}=restored?setup({hiddenSpans:source.store.hiddenSpans,autoFilter:source.store.autoFilter},data):source;
+  assert.ok(store.autoFilter);
+  assert.equal(edits.sortHiddenRows(store,block(),true),0);
+  assert.equal(sort({},block()).changed,true);
+  assert.deepEqual(column(1),['Subject','N10','N20','N15','N30','N50']);
+  assert.equal(store.visibilityRevision??0,0);
+});
+test('Excel-owned filter exclusions all stay fixed, even when confirmed',()=>{
+  const {store,column,sort}=setup({hiddenSpans:[{first:2,last:3},idColumn],filterBlocked:true},data);
+  assert.equal(store.filterRowsBlocked,true);
+  assert.equal(sort({confirmed:true},block()).changed,true);
+  assert.equal(edits.sortHiddenRows(store,block(),true),0);
+  assert.deepEqual(column(1),['Subject','N10','N50','N15','N20','N30']);
+  assert.equal(store.visibilityRevision??0,0);
+});
+for(const what of ['formula','merged','array']) test('Sort refuses '+what+' cells in a hidden ID column atomically',()=>{
+  const region={firstColumn:1,lastColumn:1,firstRow:2,lastRow:3};
+  const {store,sort,book}=setup({mergedRegions:what==='merged'?[region]:[],formulaRegions:what==='array'?[region]:[]},data);
+  if(what==='formula')store.cols[1].formula.set(2,'3+4');
+  const initial=book.export();
+  assert.throws(()=>sort({confirmed:true},block()),/formula|merged/i);
   assert.deepEqual(book.export(),initial);
+  assert.equal(store.visibilityRevision??0,0);
+  assert.equal(book.undo(),-1);
 });
+// Existing stability and value-semantics tests use an externally filtered row.
+const visibleSubject=opts=>setup({filterBlocked:true,hiddenSpans:[{first:2,last:2},{first:4,last:4,columns:true}],...opts});
+
 for (const descending of [false,true]) test('Sort is stable with blanks last, hidden gaps and untouched cells, descending='+descending,()=>{
   const {book,store,sort,column}=visibleSubject(), initial=book.export();
   assert.ok(sort({descending}).changed);
@@ -78,7 +166,7 @@ test('Sort accepts a sequence of distinct visible keys with independent directio
   assert.deepEqual(column(3),['Order','2','1','5','4','3','1','4']);
   book.undo();
   assert.throws(()=>sort({keys:[{key:0},{key:0}]}),/once|distinct|duplicate/i);
-  assert.throws(()=>sort({key:4},rect(0,0,5)),/hidden column/i);
+  assert.throws(()=>sort({key:4},rect(0,0,5)),/visible/i);
   assert.throws(()=>sort({key:4}),/selection|selected/i);
   assert.equal(book.undo(),-1);
 });
@@ -164,11 +252,29 @@ test('A sparse full-height, 16-column rectangle sorts and undoes without a secon
     cells.push({col,row:last,text:String(10+col),kind:'number'});
     cells.push({col,row:1,text:'hidden '+col,kind:'text'});
   }
-  const {store,sort,book}=setup({cells,columns:16,rows:height,hiddenSpans:[{first:1,last:1}]});
+  const {store,sort,book}=setup({cells,columns:16,rows:height,filterBlocked:true,hiddenSpans:[{first:1,last:1},{columns:true,first:12,last:12}]});
   assert.ok(sort({header:false},rect(0,0,16,height)).changed);
   assert.equal(store.get(15,0),'25');assert.equal(store.get(15,1),'hidden 15');
   assert.equal(store.get(15,2),'65');assert.equal(store.get(15,last),'');
   assert.ok(store.undoBytes<65536);
   assert.equal(book.undo(),0);assert.equal(store.get(15,last),'25');
   assert.equal(book.redo(),0);assert.equal(store.get(15,0),'25');
+});
+test('A sort that would exceed Undo limits through hidden data leaves every cell and approval intact',()=>{
+  // Reuse just two strings to exercise the byte limit without a large allocation.
+  const cells=[], rows=4200, values=['a'.repeat(32767),'b'.repeat(32767)];
+  for(let row=0;row<rows;row++){
+    cells.push({row,col:0,kind:'number',text:String(rows-row)});
+    cells.push({row,col:1,kind:'text',text:values[row%2]});
+  }
+  const {store,sort,book}=setup({rows,columns:2,headerRow:false,cells});
+  const version=store.version;
+  assert.throws(()=>sort({header:false,confirmed:true},{columns:[0,1],rows:[]}),/too large to undo/i);
+  assert.equal(store.version,version);
+  assert.equal(store.visibilityRevision??0,0);
+  assert.equal(book.undo(),-1);
+  for(let r=0;r<rows;r++) {
+    assert.equal(store.get(0,r),String(rows-r));
+    assert.equal(store.get(1,r),values[r%2]);
+  }
 });

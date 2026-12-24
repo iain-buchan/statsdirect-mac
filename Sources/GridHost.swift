@@ -100,7 +100,9 @@ extension Viewer: WKScriptMessageHandler {
                 if copied, let token = body["token"] as? String {
                     web.evaluateJavaScript("window.statsDirectGrid.clipboardWritten(\(jsString(token)),\(worksheetPasteboard.changeCount))")
                 }
-                gridStatus(doc, copied ? "Selection copied to clipboard" : "The selection could not be copied.")
+                let status = body["includesHiddenRows"] as? Bool == true
+                    ? "Selection copied, including rows hidden by hand." : "Selection copied to clipboard"
+                gridStatus(doc, copied ? status : "The selection could not be copied.")
             }
         case "paste":
             guard active === doc, !doc.gridUnavailable, window.attachedSheet == nil, NSApp.modalWindow == nil,

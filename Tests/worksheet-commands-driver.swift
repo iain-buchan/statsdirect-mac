@@ -78,9 +78,13 @@ extension AnalysisWorkflowTests {
         try await flag("hiddenColumns",true)
         try await select(0,1,3,4)
         try await run("sort")
-        try await wait { try await yes(grid,"document.querySelector('footer [role=status]').textContent.includes('Nothing was sorted')") }
+        try await flag("dialogOpen",true)
+        try check(try await yes(grid,"document.querySelector('#worksheet-explanation').textContent.includes('Hidden columns')"),
+                  "Sort explains which hidden identifier columns will move")
+        try await dismiss("Sort")
+        try await flag("dialogOpen",false)
         try await values("30,777,10,20")
-        try check(true,"a hidden identifier cannot silently separate from its observation")
+        try check(true,"cancelling leaves the original data with its hidden identifiers")
         try await run("unhideColumns")
         try await flag("hiddenColumns",false)
         try await select(0,2)
@@ -88,6 +92,9 @@ extension AnalysisWorkflowTests {
         try await flag("hiddenRows",true)
         try await values("30,10,20")
         try await select(0,0,2,5)
+        _ = try await js(grid,"statsDirectGrid.editCommand('copy');true")
+        try await wait { privateBoard.string(forType:.string)?.contains("777\thidden sentinel") == true }
+        try check(true,"explicit Copy includes a row hidden by hand")
         try await run("copyR")
         try await wait { privateBoard.string(forType:.string)?.contains("copied.data <- worksheet_data") == true }
         let code = privateBoard.string(forType:.string) ?? ""
@@ -95,6 +102,8 @@ extension AnalysisWorkflowTests {
                   "R clipboard uses the visible selection only")
         try await run("sort")
         try await flag("dialogOpen",true)
+        try check(try await yes(grid,"document.querySelector('#worksheet-explanation').textContent.includes('includes 1 hidden row') && document.querySelector('.worksheet-dialog button[type=submit]').disabled"),
+                  "Sort counts hidden observations and needs confirmation")
         try check(!viewer.sheetCommandEnabled("sortCopy",grid) && !viewer.sheetCommandEnabled("freezePanes",grid)
                   && !viewer.sheetCommandEnabled("goToCell",grid), "Sort keeps other worksheet commands inactive until dismissed")
         try await dismiss("Sort")
@@ -118,20 +127,25 @@ extension AnalysisWorkflowTests {
         try await flag("locked",false)
         try await select(0,1,2,4)
         let start=grid.gridVersion
-        _ = try await js(grid,"statsDirectGrid.worksheetCommand('sort',{key:0,descending:false,header:false}).ok")
+        try await run("sort")
+        try await flag("dialogOpen",true)
+        _ = try await js(grid,"document.querySelector('input[name=confirmHidden]').click();true")
+        try await wait { try await yes(grid,"!document.querySelector('.worksheet-dialog button[type=submit]').disabled") }
+        _ = try await js(grid,"document.querySelector('.worksheet-dialog button[type=submit]').click();true")
+        try await flag("dialogOpen",false)
         try await wait { grid.gridVersion > start }
-        try await values("10,20,30")
-        try check(try await yes(grid,"statsDirectGrid.columnValues({columns:[1],first:2,last:5}).columns[0].values.join(',')==='b,c,a'"),
+        try await values("10,30,777")
+        try check(try await yes(grid,"statsDirectGrid.columnValues({columns:[1],first:2,last:5}).columns[0].values.join(',')==='b,a,hidden sentinel'"),
                   "one-block sort keeps each identifier with its visible observation")
         _ = try await js(grid,"statsDirectGrid.undo();true")
         try await values("30,10,20")
         _ = try await js(grid,"statsDirectGrid.redo();true")
-        try await values("10,20,30")
+        try await values("10,30,777")
         try await select(0,0,2,5)
-        let filtered = try await yes(grid,"statsDirectGrid.worksheetCommand('autoFilter',{column:0,mode:'equals',query:'20',header:true}).ok")
+        let filtered = try await yes(grid,"statsDirectGrid.worksheetCommand('autoFilter',{column:0,mode:'equals',query:'30',header:true}).ok")
         try check(filtered, "apply a filter across a manually hidden observation")
         try await flag("filtered",true)
-        try await values("20")
+        try await values("30")
         let target=directory.appendingPathComponent("Hidden.xlsx")
         var saved=false
         viewer.saveExcel(grid,to:target) { saved=true }
@@ -147,18 +161,18 @@ extension AnalysisWorkflowTests {
         try check(reopened.worksheetMenuState["frozen"] as? Bool == true, "saved worksheet reopens with frozen panes and hidden row")
         try check(reopened.worksheetMenuState["filtered"] as? Bool == true, "the filter can be cleared after reopen")
         try await run("autoFilter")
-        try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')==='10,20,30'") }
+        try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')==='10,30,777'") }
         try check(true,"removing the reopened filter keeps the manually hidden row")
         _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:3});true")
         try await run("unhideRows")
-        try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')==='10,777,20,30'") }
-        try check(true,"unhiding after reopen retains the untouched original cell")
+        try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')==='10,20,30,777'") }
+        try check(true,"unhiding after reopen shows every sorted value in order")
         _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});true")
         try await run("insertRow")
-        try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:6}).columns[0].values.join(',')===',10,777,20,30'") }
+        try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:6}).columns[0].values.join(',')===',10,20,30,777'") }
         try check(true,"native structural preflight accepted before the edit")
         _ = try await js(reopened,"statsDirectGrid.undo();true")
-        try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')==='10,777,20,30'") }
+        try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')==='10,20,30,777'") }
         try await run("insertSheet")
         try await wait { reopened.worksheetMenuState["sheetCount"] as? Int == 2 }
         _ = try await js(reopened,"statsDirectGrid.undo();true")

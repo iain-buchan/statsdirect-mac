@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {worksheetView, visibleCells, hiddenPasteAddress} from './worksheet-view.mjs';
+import {worksheetView, visibleCells, hiddenPasteAddress, filteredRowSpans} from './worksheet-view.mjs';
 import {worksheetPrintHTML} from './printing.mjs';
 import {GridStore, MAX_ROWS, MAX_COLS} from './store.mjs';
 
@@ -63,7 +63,7 @@ test('whole-column and whole-row selections retain sparse runs, including a mill
   assert.deepEqual(physical,{columns:new Runs([0,4],[7,9]),rows:new Runs([0,MAX_ROWS])});
   assert.deepEqual(v.toGrid(physical),visual);
 });
-test('copy, cut and clear exclude hidden cells and count only visible cells against the limit',()=>{
+test('implicit axis selections exclude hidden cells and count only visible cells against the limit',()=>{
   const v=view(hidden,10,MAX_ROWS,7);
   assert.deepEqual(visibleCells(v,{...normal,columns:new Runs([0,4],[7,8])},7,'copy'),{cols:[0,3,7],rows:[0,6]});
   assert.deepEqual(visibleCells(v,{...normal,rows:new Runs([0,7])},7,'clear'),{cols:[0,3,4,5,6,7,8,9],rows:[0,6]});
@@ -112,4 +112,24 @@ test('an edited worksheet layout cannot be marked clean by a tabular export',()=
   for (const type of ['csv','rds','rdata']) assert.equal(canSaveTabularDocument(w,type),true);
   w.sheets[0].store.locked=true;
   for (const type of ['csv','rds','rdata']) assert.equal(canSaveTabularDocument(w,type),false);
+});
+
+test('filtered row spans subtract manually hidden rows from an AutoFilter union', ()=>{
+  const manual=[{first:2,last:3},{first:7,last:7},{columns:true,first:1,last:1}];
+  const hiddenSpans=[{first:1,last:4},{first:6,last:7},manual[2]];
+  assert.deepEqual(filteredRowSpans({hiddenSpans,autoFilter:{previousSpans:manual}}),[
+    {first:1,last:1},{first:4,last:4},{first:6,last:6}
+  ]);
+  assert.deepEqual(filteredRowSpans({hiddenSpans}),[]);
+  assert.deepEqual(filteredRowSpans({hiddenSpans,filterRowsBlocked:true}),hiddenSpans.slice(0,2));
+  assert.deepEqual(filteredRowSpans({hiddenSpans,autoFilter:{}}),hiddenSpans.slice(0,2));
+});
+
+test('a hidden destination reached only by the repeated portion is included in confirmation',()=>{
+  const v=view([{first:3,last:3},{first:4,last:4,columns:true}]);
+  assert.equal(hiddenPasteAddress(v,0,0,'a\nb',rect(0,0,1,4)),'A1:A4');
+  assert.equal(hiddenPasteAddress(v,0,0,'a\tb',rect(0,0,6,1)),'A1:F1');
+  assert.equal(hiddenPasteAddress(v,0,0,'a\nb',rect(0,0,1,5)),undefined);
+  assert.equal(hiddenPasteAddress(v,0,0,'a\tb\nc',rect(0,0,6,4)),undefined);
+  assert.equal(hiddenPasteAddress(v,0,0,'a\nb',rect(0,0,1,2)),undefined);
 });

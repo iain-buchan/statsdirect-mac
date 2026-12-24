@@ -134,6 +134,73 @@ class GridWorkbook(unittest.TestCase):
         self.assertIsNone(s['B2'].comment)
         self.assertEqual(s['B4'].comment.text,'existing value')
 
+    def sort_seed(self, *, manual=True, foreign=False, formula=False):
+        b = openpyxl.Workbook()
+        s = b.active
+        s.title = 'Study'
+        s.append(['Score', 'ID', 'Group', 'Outside'])
+        for row, score in enumerate([8, 9, 10, 2, 3, 3, 0, -99], 2):
+            s.append([score, 'ID-'+str(row), 'skip' if row in (3, 5) else 'keep', row])
+        s.column_dimensions['B'].hidden = True
+        if manual:
+            s.row_dimensions[4].hidden = True
+        s['B4'].comment = Comment('Fourth row', 'Synthetic')
+        s['B4'].font = Font(bold=True)
+        s['B3'].comment = Comment('Second record', 'Synthetic')
+        if formula:
+            s['B4'] = '=A4+100'
+        if foreign:
+            s.auto_filter.ref = 'A1:C8'
+            s.auto_filter.add_filter_column(2, ['keep'])
+            s.sheet_properties.filterMode = True
+            s.row_dimensions[3].hidden = s.row_dimensions[5].hidden = True
+        b.save(self.directory/'seed.xlsx')
+        return list(s.values)
+
+    def check_sorted(self, sheet, seed, order, hidden):
+        # Compare every selected field, not just the key. Column D and the
+        # sentinel below the range stay put. The two scores of 3 stay stable.
+        expected = [seed[0]] + [seed[source-1][:3] + (row,) for row, source in enumerate(order, 2)] + [seed[-1]]
+        self.assertEqual(list(sheet.values), expected)
+        self.assertTrue(sheet.column_dimensions['B'].hidden)
+        self.assertEqual([i for i in range(1, 10) if sheet.row_dimensions[i].hidden], hidden)
+        for row, source in enumerate(order, 2):
+            cell = sheet.cell(row, 2)
+            self.assertEqual(cell.font.bold, source == 4)
+            self.assertEqual(cell.comment.text if cell.comment else None,
+                             {3:'Second record', 4:'Fourth row'}.get(source))
+
+    def test_sort_hidden_ids_without_hidden_rows(self):
+        seed = self.sort_seed(manual=False)
+        self.check_sorted(self.flow('sortIds')['Study'], seed, [8, 5, 6, 7, 2, 3, 4], [])
+
+    def test_sort_hidden_ids_and_manual_rows(self):
+        seed = self.sort_seed()
+        self.check_sorted(self.flow('sortManual')['Study'], seed, [8, 5, 6, 7, 2, 3, 4], [4])
+
+    def test_sort_mixed_hidden_and_filter_rows(self):
+        seed = self.sort_seed()
+        sheet = self.flow('sortMixed')['Study']
+        order = [8, 3, 6, 5, 7, 2, 4]
+        self.check_sorted(sheet, seed, order, [3, 4, 5])
+        self.assertEqual(sheet.auto_filter.ref, 'A1:C8')
+        self.assertEqual(sheet.auto_filter.filterColumn[0].colId, 2)
+        self.assertEqual(sheet.auto_filter.filterColumn[0].customFilters.customFilter[0].val, 'keep')
+        cleared = openpyxl.load_workbook(self.directory/'second.xlsx')['Study']
+        self.check_sorted(cleared, seed, order, [4])
+        self.assertIsNone(cleared.auto_filter.ref)
+
+    def test_sort_preserves_externally_filtered_rows(self):
+        seed = self.sort_seed(foreign=True)
+        sheet = self.flow('sortForeign')['Study']
+        # Excel does not distinguish manual row 4, so all three stay fixed.
+        self.check_sorted(sheet, seed, [8, 3, 4, 5, 6, 7, 2], [3, 4, 5])
+        self.assertEqual(sheet.auto_filter.filterColumn[0].filters.filter, ['keep'])
+
+    def test_sort_refuses_formula_in_hidden_cell(self):
+        seed = self.sort_seed(formula=True)
+        self.check_sorted(self.flow('sortFormula')['Study'], seed, [2, 3, 4, 5, 6, 7, 8], [4])
+
     def test_clipboard(self):
         b = self.flow('clipboard')
         s = b['Study']

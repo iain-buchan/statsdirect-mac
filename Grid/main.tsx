@@ -29,9 +29,9 @@ import { worksheetView, visibleCells, hiddenPasteAddress } from './worksheet-vie
 import { FrozenRows } from './FrozenRows';
 import { freezeLayout } from './worksheet-freeze.mjs';
 import { worksheetRenderers } from './worksheet-markers';
-import { WorksheetClipboard } from './worksheet-clipboard.mjs';
+import { WorksheetClipboard, clipboardCells, pasteBlock } from './worksheet-clipboard.mjs';
 import { WorksheetDialog, needsWorksheetDialog, type DialogRequest } from './WorksheetDialog';
-import { sortBlock } from './worksheet-edits.mjs';
+import { sortBlock, sortHiddenRows } from './worksheet-edits.mjs';
 import { applyPageSetup, readPageSetup, cellAppearance, columnLabel, columnPixels, displayText, fittedWidths, fontFamily,
   visibleActiveCell, visibleColumnIndexes, widthInCharacters } from './worksheet-appearance.mjs';
 import { worksheetAction, prepareShift } from './worksheet-actions.mjs';
@@ -114,7 +114,7 @@ function App() {
   const renderers = useMemo(() => worksheetRenderers(view.rows), [view]);
   const imageWindowLoader = useMemo(() => new ImageWindowLoaderImpl(), []);
   const [dialog,setDialog] = useState<DialogRequest | null>(null);
-  const [pendingPaste,setPendingPaste] = useState<{address:string;token:string;text:string} | null>(null);
+  const [pendingPaste,setPendingPaste] = useState<{address:string;token:string;text:string;cut?:boolean} | null>(null);
   // A modal makes the page behind it inert, but native Edit commands and
   // delayed paste callbacks enter through the bridge, outside DOM dispatch.
   const modalOpen=!!(dialog || pendingPaste);
@@ -246,7 +246,11 @@ function App() {
   // to see, even if an Undo restores the old spans before the next render.
   type Span = {columns?:boolean, first:number, last:number};
   const knownSpans = useRef(new WeakMap<object,Span[]>());
-  for (const {store:s} of workbook.sheets) if (!knownSpans.current.has(s)) knownSpans.current.set(s,s.hiddenSpans);
+  const knownVisibility = useRef(new WeakMap<object,number>());
+  for (const {store:s} of workbook.sheets) if (!knownSpans.current.has(s)) {
+    knownSpans.current.set(s,s.hiddenSpans);
+    knownVisibility.current.set(s,s.visibilityRevision??0);
+  }
   const changed = useCallback(() => {
     let visibilityChanged = false;
     for (const {store:s} of workbook.sheets) {
@@ -254,6 +258,9 @@ function App() {
       if (old && old!==now && (old.length!==now.length || old.some((span,i)=>
           span.first!==now[i].first || span.last!==now[i].last || !!span.columns!==!!now[i].columns)))
         visibilityChanged=true;
+      // Sorting a manually hidden observation can change which records are visible without moving a hidden slot.
+      if (old && knownVisibility.current.get(s)!==(s.visibilityRevision??0)) visibilityChanged=true;
+      knownVisibility.current.set(s,s.visibilityRevision??0);
       knownSpans.current.set(s,s.hiddenSpans);
     }
     if (visibilityChanged) native('worksheetVisibilityChanged');
@@ -351,11 +358,12 @@ function App() {
     const s = selectionRef.current;
     requireOneWorksheetArea(s, action === 'copy' ? 'copy' : 'clear cells');
     if (!hasSelection(s)) throw new Error('Select the cells to ' + action + '.');
-    return visibleCells(view, s, store.usedRows(), action);
+    if (action==='copy' && s!==selectedAll.current) return clipboardCells(store,s);
+    return {...visibleCells(view,s,store.usedRows(),action), includesHiddenRows:false};
   };
-  const copy = (token?:string) => {
+  const copy = () => {
     const {rows,cols} = editableCells('copy');
-    return token ? worksheetClipboard.capture(store, rows, cols, token) : delimitedText(store, rows, cols);
+    return delimitedText(store, rows, cols);
   };
   const paste = (text: string, confirmedToken?:string) => {
     if (modalOpen && (!confirmedToken || pendingPaste?.token!==confirmedToken)) return;
@@ -371,12 +379,13 @@ function App() {
         throw new Error('Select the cell where the paste should start.');
       const area = range();
       if (!view.columns.count || !view.rows.count) throw new Error('Unhide the rows and columns before pasting.');
-      const address=!confirmedToken && hiddenPasteAddress(view,area.x,area.y,text);
+      const destination = s===selectedAll.current ? undefined : s.current?.range;
+      const address=!confirmedToken && hiddenPasteAddress(view,area.x,area.y,text,destination);
       if (address) {
         setPendingPaste({address,token:captureContext(s),text});
         return;
       }
-      if (store.paste(area.x, area.y, text)) {
+      if (pasteBlock(store,area.x,area.y,text,destination)) {
         changed();
         setMessage('Pasted data · Undo restores the previous cells');
       }
@@ -388,7 +397,8 @@ function App() {
       case 'cut': cut(); break;
       case 'copy': {
         const token = crypto.randomUUID();
-        native('copy', {text: copy(token), token});
+        const {rows,cols,includesHiddenRows}=editableCells('copy');
+        native('copy', {text:worksheetClipboard.capture(store,rows,cols,token),token,includesHiddenRows});
         break;
       }
       case 'clear': clear(); break;
@@ -488,8 +498,8 @@ function App() {
         const filter = command === 'autoFilter';
         if (filter) requireFilterAccess(store);
         const needColumn = command==='sort' || (filter && !store.autoFilter);
-        if (command==='sort') sortBlock(store,selected);
-        else if (needColumn) requireOneWorksheetArea(selected,'filter rows');
+        const block = command==='sort' ? sortBlock(store,selected) : undefined;
+        if (!block && needColumn) requireOneWorksheetArea(selected,'filter rows');
         const indexes = needColumn ? visibleColumnIndexes(selected,view) : [];
         if (needColumn && !indexes.length) throw new Error('Select a rectangular range of cells.');
         if (command === 'formatCells' && !hasSelection(selected)) throw new Error('Select the cells to format.');
@@ -497,7 +507,13 @@ function App() {
         else {
           const ticket = token ?? captureContext(selected);
           const firstRow=view.rows.at(view.rows.rank(range().y));
+          const manual=block ? sortHiddenRows(store,selected,false) : 0;
           setDialog({
+            sortScope:block?{
+              manual, withHeader:sortHiddenRows(store,selected,true),
+              hiddenColumns:block.width-(view.columns.rank(block.x+block.width)-view.columns.rank(block.x)),
+              filtered:block.height-(view.rows.rank(block.y+block.height)-view.rows.rank(block.y))-manual
+            }:undefined,
             command:command as DialogRequest['command'], token:ticket, hidden:view.hidden,
             sheet:workbook.sheets[sheetIndex].name,
             address:note && active ? columnName(active[0]) + (active[1]+1) :
@@ -507,7 +523,7 @@ function App() {
             columns:indexes.map(index=>{
               const letter=columnName(index);
               if (command!=='sort') return {index,label:columnLabel(store,view,index)};
-              const value=store.get(index,firstRow);
+              const value=block && firstRow!==block.y ? '' : store.get(index,firstRow);
               return {index,label:value?letter+' · '+value:letter};
             }),
             headerRow:!!store.headerRow && firstRow===0
@@ -544,9 +560,10 @@ function App() {
         if (!hasSelection(target) && store.count()) throw new Error('Select the cell where the paste should start.');
         if (!view.columns.count || !view.rows.count) throw new Error('Unhide the rows and columns before pasting.');
         const area = range();
-        if (options.confirmed!==true && hiddenPasteAddress(view,area.x,area.y,options.text))
+        const destination = target===selectedAll.current ? undefined : target.current?.range;
+        if (options.confirmed!==true && hiddenPasteAddress(view,area.x,area.y,options.text,destination))
           throw new Error('Confirm the copy destination before replacing hidden cells.');
-        result = worksheetClipboard.paste(store,view.pasteAt(area.x,area.y),options);
+        result = worksheetClipboard.paste(store,view.pasteAt(area.x,area.y,destination),options);
       } else result = worksheetAction(workbook, sheetIndex, target, command, options);
       pendingContext.current = null;
       if (result.changed) changed();
@@ -898,11 +915,19 @@ function App() {
     return rows.flatMap(r=>cols.map(c=>[c,r,'']));
   };
   const clear=()=>{if(store.apply(clearEdits()))changed();};
-  const cut=()=>{
+  const cut=(confirmedToken?:string)=>{
+    if (confirmedToken) { verifyContext(confirmedToken);commitForRead();verifyContext(confirmedToken); }
     const selection=selectionRef.current;
     if(!selection.current&&!selection.columns.length&&!selection.rows.length)return;
     requireOneWorksheetArea(selection, 'cut');
-    const token=crypto.randomUUID(),text=copy(token),edits=clearEdits();
+    const {rows,cols,includesHiddenRows}=editableCells('copy');
+    if (includesHiddenRows && !confirmedToken) {
+      const address=selectionAddress(selection,{columns:store.columns.length,rows:store.rows}).label;
+      setPendingPaste({cut:true,address,token:captureContext(selection),text:''});
+      return;
+    }
+    const token=crypto.randomUUID(),text=worksheetClipboard.capture(store,rows,cols,token);
+    const edits=rows.flatMap(r=>cols.map(c=>[c,r,'']));
     pendingCut.current={token,edits,store,version:store.version,revision:workbook.revision};
     native('cut',{text,token});
   };
@@ -986,8 +1011,9 @@ function App() {
     setDialog(null);
     return '';
   }}/>}
-  {pendingPaste && <HiddenPasteDialog address={pendingPaste.address} finish={approved=>{
-    if (approved) paste(pendingPaste.text,pendingPaste.token);
+  {pendingPaste && <HiddenPasteDialog address={pendingPaste.address} cut={pendingPaste.cut} finish={approved=>{
+    if (approved && pendingPaste.cut) attempt(()=>cut(pendingPaste.token));
+    else if (approved) paste(pendingPaste.text,pendingPaste.token);
     if (pendingContext.current?.token===pendingPaste.token) pendingContext.current=null;
     setPendingPaste(null);
   }}/>}
@@ -1204,7 +1230,7 @@ function App() {
   <footer><span role="status">{message}</span><span>{store.rows.toLocaleString()} rows × {store.columns.length} columns · {store.count().toLocaleString()} filled cells</span></footer>
   {workbook.formulaCount > 0 && <p className="formula-note">{workbook.formulaCount} formula cells show results from the last Excel save and are read-only. Formulas are retained on export and recalculate in Excel. {workbook.edited ? "After editing, reopen the recalculated file before analysing formula cells." : ""}</p>}
   {workbook.importNotice && <p className="formula-note">{workbook.importNotice}</p>}
-  {view.hidden && <p className="formula-note">The worksheet and analyses omit hidden rows and columns, including rows hidden by a filter.</p>}
+  {view.hidden && <p className="formula-note">Analyses omit hidden cells. {store.filterRowsBlocked?'Rows hidden by an Excel filter stay out of Copy and Sort.':'Copy includes manually hidden rows in selected blocks and skips filtered rows.'}</p>}
 
  </main>;
 }

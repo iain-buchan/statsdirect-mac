@@ -109,18 +109,18 @@ test('a typed editor commits once to the physical coordinate before range pickin
   w.api().undo();
   assert.equal(w.text()[2][2],'C3');
 });
-test('copy omits hidden cells, physical paste prompts before crossing them',()=>{
+test('copy takes manually hidden rows, omits hidden columns and asks before replacing hidden cells',()=>{
   const w=worksheet();
   w.select(0,0,3,3);
   const text=w.api().copyText();
-  assert.equal(text,'A1\tC1\nA3\tC3');
+  assert.equal(text,'A1\tC1\nA2\tC2\nA3\tC3');
   w.api().pasteText(text);
   w.render();
   const dialog=w.find(({type})=>type?.name==='HiddenPasteDialog');
-  assert.equal(dialog.address,'A1:B2');
+  assert.equal(dialog.address,'A1:B3');
   assert.equal(w.text()[1][1],'B2');
   dialog.finish(true);
-  assert.equal(w.text()[1][1],'C3');
+  assert.equal(w.text()[1][1],'C2');
   w.api().undo();
   assert.equal(w.text()[1][1],'B2');
 });
@@ -169,21 +169,49 @@ test('hide and undo both notify the host before announcing changed data',()=>{
 });
 
 
-test('Sort refuses a hidden column before opening the dialog, then accepts a block outside it',()=>{
-  const w=worksheet(); w.select(0,0,3,3);
-  const result=w.command('sort'); w.render();
-  assert.equal(result.ok,false);
-  assert.match(result.message,/hidden column/i);
-  assert.ok(!w.messages.findLast(m=>m.action==='worksheetState')?.dialogOpen);
-  assert.equal(w.api().isWorkbookEdited(),false);
-  w.select(2,0,2,3);
+test('Sort keeps hidden IDs with records and requires approval to move manually hidden observations',()=>{
+  const w=worksheet();w.select(0,0,3,3);
   assert.equal(w.command('sort').dialog,true);w.render();
   const dialog=w.find(({type})=>type?.name==='WorksheetDialog');
-  assert.equal(dialog.request.address,'C1:D3');
-  assert.equal(dialog.finish({keys:[{key:2,descending:true}],header:false}),'');
-  assert.deepEqual(w.text().slice(0,3).map(row=>row.slice(0,3)),[['A1','B1','C3'],['A2','B2','C2'],['A3','B3','C1']]);
+  assert.equal(dialog.request.address,'A1:C3');
+  assert.equal(dialog.request.sortScope.manual,1);
+  assert.equal(dialog.request.sortScope.hiddenColumns,1);
+  assert.deepEqual(dialog.request.columns.map(c=>c.index),[0,2]);
+  const options={keys:[{key:0,descending:true}],header:true};
+  const before=w.text();
+  assert.match(dialog.finish(options),/hidden/i);
+  assert.deepEqual(before,w.text());
+  w.messages.length=0;
+  assert.equal(dialog.finish({...options,confirmed:true}),'');w.render();
+  assert.deepEqual(w.text().slice(0,3).map(row=>row.slice(0,3)),[['A1','B1','C1'],['A3','B3','C3'],['A2','B2','C2']]);
+  assert.equal(retired(w),1);
+  w.api().undo();w.render();assert.deepEqual(w.text(),before);assert.equal(retired(w),2);
+  w.api().redo();w.render();assert.equal(retired(w),3);
 });
-
+test('Cut over a manual gap needs explicit approval before the clipboard request and again waits for success',()=>{
+ const w=worksheet();w.select(0,0,1,3);
+ for(const approved of [false,true]) {
+  w.api().editCommand('cut');w.render();
+  const d=w.find(({type})=>type?.name==='HiddenPasteDialog');
+  assert.equal(d.cut,true);
+  assert.ok(!w.messages.some(m=>m.action==='cut'));
+  d.finish(approved);w.render();
+  assert.equal(w.text()[1][0],'A2');
+ }
+ const request=w.messages.find(m=>m.action==='cut');
+ assert.equal(request.text,'A1\nA2\nA3');
+ w.api().completeCut(request.token,true);w.render();
+ assert.deepEqual(w.text().slice(0,3).map(row=>row[0]),['','','']);
+ w.api().undo();w.render();assert.equal(w.text()[1][0],'A2');
+});
+test('Two cells tiled over four rows wait for the full hidden destination and undo together',()=>{
+ const w=worksheet();w.select(0,0,1,4);
+ w.api().pasteText('value 1\nvalue 2');w.render();
+ const d=w.find(({type})=>type?.name==='HiddenPasteDialog');
+ assert.equal(d.address,'A1:A4');assert.equal(w.text()[1][0],'A2');
+ d.finish(true);w.render();assert.deepEqual(w.text().slice(0,4).map(r=>r[0]),['value 1','value 2','value 1','value 2']);
+ w.api().undo();w.render();assert.equal(w.text()[1][0],'A2');assert.equal(w.text()[2][0],'A3');
+});
 const openSort=()=>{
   const w=worksheet();
   w.select(0,0,1,3);
@@ -226,7 +254,7 @@ test('A late plain paste cannot land behind Sort',()=>{
 test('Inspection while Sort is open leaves the original submit token intact',()=>{
   const {w,dialog}=openSort();
   const inspected=w.command('inspect');
-  assert.equal(dialog.finish({keys:[{key:0,descending:true}],header:false}),'');
+  assert.equal(dialog.finish({keys:[{key:0,descending:true}],header:false,confirmed:true}),'');
   assert.equal(inspected.ok,false);
 });
 test('Freeze is suspended behind Sort',()=>{
@@ -264,12 +292,17 @@ test('Shift F10 context on a hidden-gap cell uses the physical selection',async(
 });
 test('After cancelling a modal, Edit Paste anywhere outside the gaps still works',()=>{
   const {w,dialog}=openSort();dialog.finish();w.render();
+  w.api().editCommand('paste','new');w.render();
+  const pending=w.find(({type})=>type?.name==='HiddenPasteDialog');
+  assert.equal(pending.address,'A1:A3');
+  pending.finish(false);w.render();assert.equal(w.text()[0][0],'A1');
+  w.select(0,0,1,1);
   w.api().editCommand('paste','new');
   assert.equal(w.text()[0][0],'new');
 });
-test('After a guarded failed command, Sort submit changes only selected visible cells',()=>{
+test('After a guarded failed command, confirmed Sort changes only selected columns',()=>{
   const {w,dialog}=openSort();w.command('inspect');
-  assert.equal(dialog.finish({keys:[{key:0,descending:true}],header:false}),'');
+  assert.equal(dialog.finish({keys:[{key:0,descending:true}],header:false,confirmed:true}),'');
   assert.deepEqual(w.text().slice(0,3).map(row=>row.slice(0,3)),[['A3','B1','C1'],['A2','B2','C2'],['A1','B3','C3']]);
 });
 test('Native menu state disables sheet commands for an open modal and restores them on cancel',()=>{
@@ -477,10 +510,10 @@ const filter=(w,header=true)=>{w.select(0,0,2,5);assert.ok(w.command('autoFilter
 const retired=w=>w.messages.filter(m=>m.action==='worksheetVisibilityChanged').length;
 const retiredFirst=w=>assert.deepEqual(w.messages.filter(m=>['worksheetVisibilityChanged','changed'].includes(m.action)).map(m=>m.action),['worksheetVisibilityChanged','changed']);
 const hiddenText=/Secret B[35]|Private Heading|Private C2/;
-test('Combined filter and manual hiding exclude all sentinel values from copy, print, R, visible sheet metadata',()=>{
+test('Explicit Copy includes manual rows only. Print, R and visible sheet metadata omit both kinds of hidden rows',()=>{
  const w=book({hiddenSpans:[hide[0],hide[2]]});filter(w);retiredFirst(w);
  w.select(0,0,3,5);
- assert.equal(w.api().copyText(),'Group\tScore\nY\t10\nY\t40');
+ assert.equal(w.api().copyText(),'Group\tScore\nY\t10\nY\t40\nY\tSecret B5');
  assert.doesNotMatch(w.api().printHTML(),hiddenText);assert.match(w.api().printHTML(),/>4<\/th>/);
  assert.doesNotMatch(JSON.stringify(w.api().tutorInfo()),hiddenText);
  const r=w.command('copyR');assert.ok(r.ok);assert.doesNotMatch(JSON.stringify(r.data),hiddenText);
@@ -489,7 +522,7 @@ test('Filter clear, Undo, Redo each retire sharing before Changed and retain pre
  const w=book({hiddenSpans:[hide[0],hide[2]]});filter(w);
  for(const choose of [()=>w.command('autoFilter',{clear:true}),()=>w.api().undo(),()=>w.api().redo()]) {
   w.messages.length=0;choose();w.render();retiredFirst(w);
-  w.select(0,0,3,5);assert.doesNotMatch(w.api().copyText(),/Secret B5|Private/);
+  w.select(0,0,3,5);assert.match(w.api().copyText(),/Secret B5/);assert.doesNotMatch(w.api().copyText(),/Private/);
  }
 });
 test('All AI sheet and selected read routes refuse gaps without returning hidden cells',()=>{
@@ -505,13 +538,14 @@ test('All AI sheet and selected read routes refuse gaps without returning hidden
  assert.deepEqual(read(w,[1],2,2).rowCoverage,{firstDataRow:2,lastDataRow:4,hasEarlierRows:false,hasLaterRows:true});
  assert.doesNotMatch(JSON.stringify(w.api().tutorInfo()),hiddenText);
 });
-test('Hidden row 1 does not surface in any heading, AI data, print or copy',()=>{
+test('An explicitly copied hidden row 1 remains absent from headings, AI data and print',()=>{
  const w=book({hiddenSpans:[{first:0,last:0}]});
  w.select(0,0,3,4);
  assert.throws(()=>read(w),/hidden/);
  assert.deepEqual(w.api().copilotSelection(),{blocked:'hidden'});
  assert.deepEqual(w.api().tutorInfo().sheets[0].columns,[]);
- assert.doesNotMatch(w.api().copyText()+w.api().printHTML()+JSON.stringify(w.grid().columns),/Group|Score|Private Heading/);
+ assert.match(w.api().copyText(),/Group/);
+ assert.doesNotMatch(w.api().printHTML()+JSON.stringify(w.grid().columns),/Group|Score|Private Heading/);
 });
 test('Switching between visible sheets leaves sharing unchanged and no old selection',()=>{
  const w=book({hiddenSpans:hide},[{...base,name:'Second',cells:[cell(0,0,'Other')]}]);w.select(0,0,2,5);
@@ -569,11 +603,11 @@ test('Whole-sheet print ignores a distant hidden column when computing used widt
  const w=book({rows:20001,columns:500,cells:[cell(0,0,'Header'),cell(0,1,'Visible'),cell(499,20000,'Private edge')],hiddenSpans:[{columns:true,first:499,last:499}]});
  assert.equal(w.api().printHTML().match(/<tr>/g).length,3);
 });
-test('Explicit print and copy preserve selected trailing visible blanks around a hidden final value',()=>{
+test('Explicit copy includes a manual gap while print preserves only selected visible blanks',()=>{
  const w=book({rows:100,columns:2,cells:[cell(0,0,'Header'),cell(0,1,'Visible'),cell(0,5,'Private edge')],hiddenSpans:[{first:5,last:5}]});
  w.select(0,0,1,8);
  assert.equal(w.api().printHTML().match(/<tr>/g).length,8);
- assert.equal(w.api().copyText(),'Header\nVisible\n\n\n\n\n\n');
+ assert.equal(w.api().copyText(),'Header\nVisible\n\n\n\nPrivate edge\n\n\n');
 });
 test('A newly applied percentage format agrees in print, local Summary and the AI value-unit hint',()=>{
  const w=book({columns:2,cells:[cell(0,0,'Rate'),cell(0,1,'0.25','number'),cell(0,2,'0.5','number')]});
@@ -614,13 +648,40 @@ test('Reopened AutoFilter removal retires prior visibility and keeps earlier hid
   const w=book({autoFilter,hiddenSpans});
   w.select(0,0,2,5);
   assert.equal(w.command('inspect').filtered,true);
-  assert.doesNotMatch(w.api().copyText(),/Secret/);
+  assert.doesNotMatch(w.api().copyText(),/Secret B3/);assert.match(w.api().copyText(),/Secret B5/);
   assert.ok(w.command('autoFilter',{clear:true}).changed); w.render();
   retiredFirst(w);
   assert.equal(w.command('inspect').filtered,false);
   w.select(0,0,2,5);
   assert.match(w.api().copyText(),/Secret B3/);
-  assert.doesNotMatch(w.api().copyText(),/Secret B5/);
+  assert.match(w.api().copyText(),/Secret B5/);
   assert.throws(()=>w.api().tutorData({columns:[1],firstRow:5,lastRow:5}),/hidden/);
   w.api().undo();w.render();assert.equal(w.command('inspect').filtered,true);
+});
+
+test('Select All and deliberate block Copy differ only on manually hidden rows, including the macOS status',()=>{
+ const w=worksheet();
+ w.api().editCommand('selectAll');w.render();
+ w.api().editCommand('copy');
+ const a=w.messages.filter(m=>m.action==='copy').at(-1);
+ assert.equal(a.includesHiddenRows,false);
+ assert.doesNotMatch(a.text,/A2|B1/);
+ w.select(0,0,3,3);
+ w.api().editCommand('copy');
+ const b=w.messages.filter(m=>m.action==='copy').at(-1);
+ assert.equal(b.includesHiddenRows,true);
+ assert.equal(b.text,'A1\tC1\nA2\tC2\nA3\tC3');
+});
+test('Cut keeps hidden cells if the worksheet changes or the clipboard refuses the write',()=>{
+ for(const stale of [false,true]) {
+  const w=worksheet();w.select(0,0,1,3);
+  w.api().editCommand('cut');w.render();
+  const d=w.find(({type})=>type?.name==='HiddenPasteDialog');
+  if(stale) w.select(2,2);
+  d.finish(true);w.render();
+  const request=w.messages.find(m=>m.action==='cut');
+  if(stale)assert.equal(request,undefined);
+  else { assert.ok(request); w.api().completeCut(request.token,false);w.render(); }
+  assert.deepEqual(w.text().slice(0,3).map(r=>r[0]),['A1','A2','A3']);
+ }
 });

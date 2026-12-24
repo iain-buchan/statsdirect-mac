@@ -148,3 +148,25 @@ test('Mouse activation selects exactly once',()=>{
   b.props.onMouseDown(e);b.props.onClick?.(e);
   assert.equal(f.selected.length,1);
 });
+test('Sort explains each kind of hiding and rechecks consent after changing the header',()=>{
+  const f=ui('WorksheetDialog',{request:{...request,command:'sort',sortScope:{manual:2,withHeader:1,hiddenColumns:2,filtered:3}}});
+  const note=()=>f.all('p').find(el=>el.props.id==='worksheet-explanation').children.flat().join('');
+  const input=name=>f.all('input').find(el=>el.props.name===name);
+  const set=(name,checked)=>{input(name).props.onChange({currentTarget:{checked}});f.mount();};
+  const blocked=()=>f.all('button').at(-1).props.disabled;
+  const submit=()=>f.all('form')[0].props.onSubmit({preventDefault(){}});
+  assert.match(note(),/includes 1 hidden row\b/);
+  assert.match(note(),/Hidden columns.*move/);
+  assert.match(note(),/Filtered rows stay/);
+  assert.equal(blocked(),true);submit();assert.deepEqual(f.out,[]);
+  set('confirmHidden',true);assert.equal(blocked(),false);
+  set('header',false);assert.equal(blocked(),true);assert.match(note(),/includes 2 hidden rows/);
+  set('confirmHidden',true);submit();
+  assert.deepEqual(f.out,[{header:false,keys:[{key:0,descending:false}],confirmed:true}]);
+});
+test('Cut across a manual gap describes the extra rows and focuses Cancel first',()=>{
+  const f=ui('HiddenPasteDialog',{address:'A1:A3',cut:true});
+  assert.equal(f.focus[1],'button');
+  assert.match(f.all('p')[0].children.join(''),/A1:A3.*hidden/);
+  assert.deepEqual(f.all('button').map(el=>el.children[0]),['Cancel','Cut']);
+});

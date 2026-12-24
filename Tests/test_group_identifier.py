@@ -238,7 +238,9 @@ try:
     cov_refused(cov_input(cov_x, [cov_y], ['a', 'b', ''] * 3 + ['a']), 'Row 3 of the Y data has a value but no group identifier')
     cov_refused(cov_input(cov_x, [[2, 3, '*', 7, 10, '*', 6, 8, '*', 12]], ['a', 'b', ''] * 3 + ['a']), 'Row 3 of the X data has a value but no group identifier')
     cov_refused(cov_input(cov_x, [], cov_g), 'at least one outcome')
-    cov_refused(cov_input(['*'] * 5 + [2, 3, 4, 5, 6], [cov_y], cov_g), "Group 'a' has no predictor (X) observations")
+    cov_refused(cov_input(['*'] * 5 + [2, 3, 4, 5, 6], [cov_y], cov_g), 'group a has no rows with both X and Y observations.')
+    cov_refused(cov_input(cov_x, [cov_y[:5] + ['*'] * 5], cov_g), 'group b has no rows with both X and Y observations.')
+    cov_refused(cov_input(cov_x, [['*', 3, '*', 7, '*'] + cov_y[5:]], cov_g[:0] + ['a', 'c', 'a', 'c', 'a'] + ['b'] * 5), 'group a has no rows with both X and Y observations.')
     # A source that can only send columns (entered or lesson data) is offered the layout choice again.
     id, st = s.start('GroupedCovariance'); s.request(action='answer', id=id, token=st['token'], value='identifiers'); st = s.wait(id)
     s.request(action='answer', id=id, token=st['token'], value={'layout': 'columns'}); st = s.wait(id)

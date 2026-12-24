@@ -9,7 +9,8 @@ FullEngine/HostComplexData.cs and HostParameters.cs do that work on the Mac, wit
 - gives a later repeat the wrong treatments, the wrong rows or both, once and twice, from a worksheet and typed. That repeat
   alone is asked for again, and the run ends as one that was right the first time: the same report, values, history and record.
   Up to Mac 1.2.11 the wrong treatments ended the run ("Internal error: Every repeat must have the same treatments.");
-- does the same for Y outcomes with a missing value, which used to end the run too, and for grouped ranges.
+- pairs the X and Y columns of an analysis of covariance by row, blanks and all, so that they give the figures of the same rows
+  chosen by group identifier (each column was once closed up over its blanks first), and asks again for a Y range that does not fit.
 """
 import html
 import json
@@ -140,6 +141,8 @@ def windows_source():
         got = begin + '4' + rows + tail, begin + '2' + to + '3' + per_column + tail
     else: got = words
     check(got == (row_count(3, 4), row_count(3, 2, 3)), f'GetCellEqual refuses a number of rows as here [got {got}]; {advice}')
+    got = strings(code('string unusableGroup = ', 'MessageBoxButtons.OK'))
+    check(''.join(got) == NO_PAIRS[len('Error: '):] % '' and got[0] == 'group ', f'Gidxyr refuses a group without a complete pair as here [got {got}]; {advice}')
     got = strings(code('if (repeatFrame.MinRows != rows || repeatFrame.VariableCount != cols)', 'MessageBoxButtons.OK'))
     check(got == [TREATMENTS], f'FillFrameParameter2D refuses a repeat as here [got {got}]; {advice}')
     got = re.findall(r'frame\.Name \+?= ([^;]+);', code('case DataAcquisitionMode2D.BlockThenGroup:', 'default:'))
@@ -161,6 +164,7 @@ def repeats(session):
         check(page and report == page[0], f'{how}: the report is the help page\'s\n  page   {page and page[0]}\n  report {report}')
         limits = [(p.get('minColumns'), p.get('maxColumns')) for p in asked if p['kind'] == 'grid']
         check(limits == [(2, 100), (3, 3), (3, 3)], f'{how}: a later repeat asks for the first one\'s number of treatments [got {limits}]')
+        check([bool(p.get('clearSelection')) for p in asked if p['kind'] == 'grid'] == [False, True, True], f'{how}: as on Windows, a later repeat starts with no column chosen')
 
         def again(target, wrong, label): asked_again(session, operation, right, target, wrong, f'{how}, {label}')
         again(REPEATS[1], [(choose([3, 4]), TREATMENTS)], 'a treatment too few in the second repeat')
@@ -177,14 +181,80 @@ def repeats(session):
     again(REPEATS[0], [(uneven, UNEQUAL)], 'columns of different lengths in the first repeat')
 
 
+PREDICTORS = 'Select predictor (X) series — one column per group'
+NO_PAIRS = 'Error: group %s has no rows with both X and Y observations.'
+NO_NUMBERS = 'You must select numerical data for this function'
+
+
+def sheet(first=2, **columns):
+    """Columns of one worksheet from row `first`, as the form sends them: every cell of the range, blank or not."""
+    rows = max(len(values) for values in columns.values())
+    cells = {title: [str(v) for v in values] + [''] * (rows - len(values)) for title, values in columns.items()}
+    return {'source': f'Bone.xlsx / Data · rows {first}–{first + rows - 1}', 'preserveRows': True,
+            'range': {'firstRow': first, 'lastRow': first + rows - 1, 'columns': list(range(len(cells)))},
+            'columns': [{'title': title, 'values': values} for title, values in cells.items()],
+            'worksheet': {'workbook': 'Bone.xlsx', 'workbookPath': '/tmp/Bone.xlsx', 'sheet': 0, 'sheetName': 'Data', 'hasTitle': first == 2,
+                          'titles': list(cells)}}
+
+
 def covariance(session):
-    """Windows drops the missing Y values and counts the rest (GetCellEqual with the number of X values)."""
-    predictors = 'Select predictor (X) series — one column per group'
-    first, second = 'Group 1: Y outcomes for Low', 'Group 2: Y outcomes for High'
-    right = {predictors: series(Low=[1, 2, 3, 4, 5], High=[2, 3, 4, 5, 6]), first: series(Y1=[2, 3, 5, 7, 10]), second: series(Y2=[3, 6, 8, 11, 12])}
+    """X and Y in separate columns are paired by row: they give the figures of the same rows chosen by group identifier."""
+    outcomes = ('Group 1: Y outcomes for Low', 'Group 2: Y outcomes for High')
+    def by_column(x1, y1, x2, y2, make=sheet):
+        return {PREDICTORS: [make(Low=x1, High=x2)], outcomes[0]: [make(Y1=y1)], outcomes[1]: [make(Y2=y2)]}
+    def by_identifier(x1, y1, x2, y2):
+        pairs = [(x, y, group) for group, xs, ys in (('Low', x1, y1), ('High', x2, y2)) for x, y in zip(xs, ys)]
+        frame = series(X=[p[0] for p in pairs]); frame.update(layout='long', groupIdentifiers=series(G=[p[2] for p in pairs])['columns'],
+                                                              outcomeColumns=series(Y=[p[1] for p in pairs])['columns'])
+        return {'layoutCovariance': ['identifiers'], 'gcd': [frame]}
+    def figures(state):
+        if state.get('state') != 'complete': return None
+        return re.findall(r'-?\d+(?:\.\d+)?(?:E[-+]\d+)?', re.sub(r'\b(?:Low|High|G_Low|G_High|Y1|Y2|rows? \d+(?:–\d+)?)\b', ' ', text(state['html']).split('Source of Variation', 1)[-1]))
+    x2, y2 = [2, 3, 4, 5, 6, 7], [3, 6, 8, 11, 12, 15]
+    cases = {'complete columns': ([1, 2, 3, 4, 5, 6], [2, 3, 5, 7, 10, 12]),
+             'a blank X value': ([1, 2, '', 4, 5, 6], [2, 3, 5, 7, 10, 12]),
+             'a blank Y value': ([1, 2, 3, 4, 5, 6], [2, 3, '', 7, 10, 12]),
+             'blanks in different rows of X and Y': ([1, 2, '', 4, 5, 6], [2, 3, 5, 7, '', 12]),
+             'missing values marked *': ([1, 2, '*', 4, 5, 6], [2, 3, 5, 7, '*', 12]),
+             'a blank last Y value': ([1, 2, 3, 4, 5, 6], [2, 3, 5, 7, 10, '']),
+             'a blank first X value': (['', 2, 3, 4, 5, 6], [2, 3, 5, 7, 10, 12])}
+    seen = set()
+    for label, (x1, y1) in cases.items():
+        expected = figures(drive(session, 'GroupedCovariance', by_identifier(x1, y1, x2, y2))[0])
+        check(expected and len(expected) > 10, f'covariance by group identifier, {label}: the run finishes')
+        seen.add(tuple(expected or ()))
+        for name, make in (('worksheet', sheet), ('typed', series)):
+            state, asked = drive(session, 'GroupedCovariance', by_column(x1, y1, x2, y2, make))
+            check(figures(state) == expected, f'covariance, {name} columns, {label}: the figures are those of the same rows by group identifier: {figures(state)} {expected}')
+            check([p.get('error') for p in asked] == [None] * 3, f'covariance, {name} columns, {label}: no selection is asked for again')
+            check([bool(p.get('clearSelection')) for p in asked] == [False, True, True], f'covariance, {name} columns, {label}: each Y selection starts with no column chosen')
+    # A blank X and a blank Y in the same row leave the same rows, and * is a blank.
+    check(len(seen) == 5, f'the cases that leave different rows give different figures: {len(seen)}')
+    # The rows offered for Y are those of its X column to the last value, wherever they stand, and a longer range may end in blank cells.
+    x1, y1 = cases['a blank X value']
+    state, asked = drive(session, 'GroupedCovariance', {PREDICTORS: [sheet(5, Low=x1 + [''] * 4, High=x2 + [8, 9, 10, 11])], outcomes[0]: [sheet(5, Y1=y1 + [''] * 3)], outcomes[1]: [sheet(5, Y2=y2 + [16, 18, 20, 22])]})
+    check(state.get('state') == 'complete' and [(p['length'], p.get('matchedRows')) for p in asked[1:]] == [(6, {'first': 5, 'last': 10}), (10, {'first': 5, 'last': 14})],
+          f'covariance: the rows offered for Y are the rows of X: {[(p["length"], p.get("matchedRows")) for p in asked[1:]]}')
+    right = {key: value[0] for key, value in by_column(x1, y1, x2, y2).items()}
     def again(target, wrong, label): asked_again(session, 'GroupedCovariance', right, target, wrong, 'covariance, ' + label)
-    again(first, [(series(Y1=[2, 3, '*', 7, 10]), row_count(5, 4))], 'a missing Y value')
-    again(second, [(series(Y2=['', 6, 8, 11, 12]), row_count(5, 4)), (series(Y2=[3, 6, 8]), row_count(5, 3))], 'a missing Y value and a short range in the last group')
+    again(outcomes[0], [(sheet(Y1=y1[:5]), row_count(6, 5)), (sheet(Y1=y1 + [13]), row_count(6, 7))], 'a row of Y too few, then one too many')
+    again(outcomes[1], [(sheet(Y2=['', '*', '', '', '', '']), NO_NUMBERS)], 'a Y column without a number')
+    again(outcomes[0], [(sheet(Y1=['', '', 5, '', '', '']), NO_PAIRS % 'Low')], 'Y values only where X is blank')
+    # As many rows, but one row down: every value would stand beside the wrong X value.
+    again(outcomes[0], [(sheet(3, Y1=y1), 'Error: column A provides data from rows 3 to 8. Each selected column must provide data from rows 2 to 7.\r\n\r\n'
+                                          'Select matching row ranges, checking their first and last rows and any blank or hidden rows.')], 'Y values one row down')
+    # Cancel at a Y selection ends the analysis; it does not go on with the groups read so far.
+    for replicates in (False, True):
+        id, state = session.start('GroupedCovariance')
+        given = {'layoutCovariance': 'columns', PREDICTORS: series(A=[1, 2, 3], B=[2, 3, 4], C=[1, 3, 5]), 'Use Y replicates': replicates,
+                 'Group 1: Y outcomes for A': series(Y=[2, 3, 5]), 'Group 1: one column of Y replicates for each X value': series(a=[2, 3], b=[3, 4], c=[5, 6])}
+        for _ in range(6):
+            p = state['prompt']; key = p.get('name') if p.get('name') in given else p.get('prompt')
+            if key not in given: break
+            session.request(action='answer', id=id, token=state['token'], value=given[key]); state = session.wait(id)
+        at = state['prompt']['prompt']; session.request(action='cancel', id=id); state = session.wait(id)
+        check(at.startswith('Group 2:') and state.get('state') == 'cancelled' and not state.get('html'), f'covariance: Cancel at "{at}" ends the analysis: {state.get("state")}')
+    again(PREDICTORS, [(sheet(Low=['', '*', '', '', '', ''], High=x2), NO_NUMBERS)], 'an X column without a number')
 
 
 def grouped_ranges(session):

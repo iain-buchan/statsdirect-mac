@@ -2508,6 +2508,78 @@ extension WorksheetAIHarness {
         pane.showNotice("")
     }
 
+    /// More ▸ Browse methods opens the Analyse list at any time in a conversation about a workbook that holds data, as on Windows.
+    private func browseMethods(_ workbook: Document) async throws {
+        func item() -> NSMenuItem? {
+            optionsMenu.map { $0.delegate?.menuNeedsUpdate?($0) }
+            return optionsMenu?.items.first { $0.title == "Browse methods" }
+        }
+        func browse() throws {
+            guard let menu = optionsMenu, let item = item(), !item.isHidden, item.isEnabled else {
+                throw ChatGPTTutor.Failure(message: "Browse methods is unavailable in More")
+            }
+            menu.performActionForItem(at: menu.index(of: item))
+        }
+        let search = "!!document.getElementById('worksheet-analysis-search')"
+        func listed(_ open: Bool) async throws {
+            try await wait("The Analyse list did not " + (open ? "open" : "close")) {
+                (try? await workbook.web.evaluateJavaScript(search)) as? Bool == open
+            }
+        }
+        let titles = optionsMenu?.items.map(\.title) ?? []
+        try check(item() != nil && titles.firstIndex(of: "Browse methods") == titles.firstIndex(of: "New conversation").map { $0 + 1 },
+                  "Browse methods stands after New conversation in More: \(titles)")
+        let quiet = dataTraffic(), rows = pane.conversationMessages.count, count = viewer.documents.count
+        // A report in front stays the one that receives the results.
+        let report = viewer.makeReport()
+        try check(viewer.active === report && pane.workbookID == workbook.id, "a new report is in front of the conversation's workbook")
+        try browse()
+        try await listed(true)
+        try check(viewer.active === workbook && pane.offer == nil && viewer.currentReportDestination === report,
+                  "Browse methods opens the list in the workbook of the conversation, and \(report.title) still receives the results")
+        // A list that is closed without a choice changes nothing.
+        _ = try await workbook.web.evaluateJavaScript("""
+            document.getElementById('worksheet-analysis-search').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+            """)
+        try await listed(false)
+        try check(pane.offer == nil && pane.conversationMessages.count == rows, "closing the list leaves the conversation as it was")
+        // A question on show stays until a method is chosen, and then gives its place to that method's confirmation.
+        try newConversation()
+        try await wait("New conversation did not restore the opening choices") { shown("worksheet-ai-help-choose") }
+        _ = try await workbook.web.evaluateJavaScript("window.statsDirectGrid.editCommand('selectAll', '')")
+        pane.helpChoose.performClick(nil)
+        try await wait("Help me choose did not show its question") { pane.clarification?.workbookID == workbook.id }
+        try browse()
+        try await listed(true)
+        try check(pane.clarification != nil && pane.offer == nil, "a question on show stays while the list is open")
+        _ = try await workbook.web.evaluateJavaScript("""
+            (() => { const field = document.getElementById('worksheet-analysis-search');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'paired t');
+            field.dispatchEvent(new Event('input', {bubbles:true})); })()
+            """)
+        try await wait("Paired t did not appear in the list") {
+            (try? await workbook.web.evaluateJavaScript("!!document.querySelector('[data-worksheet-command=TPaired]')")) as? Bool == true
+        }
+        _ = try await workbook.web.evaluateJavaScript("document.querySelector('[data-worksheet-command=TPaired]').click()")
+        try await wait("The chosen method was not offered") { pane.offer != nil }
+        try check(pane.clarification == nil && pane.distribution == nil && pane.offer?.reportTitle == report.title
+                  && viewer.documents.count == count + 1 && dataTraffic() == quiet,
+                  "the chosen method's confirmation takes the question's place, names \(report.title) and sends nothing")
+        pane.cancelAnalysis()
+        // Without data there is nothing to analyse, and the item goes.
+        viewer.newWorksheet()
+        guard let empty = viewer.active, empty !== workbook, empty.kind == "grid" else {
+            throw ChatGPTTutor.Failure(message: "File, New Data Workbook opened no workbook")
+        }
+        try await wait("The empty workbook was not followed") { pane.workbookID == empty.id }
+        try check(item()?.isHidden == true, "Browse methods is not offered for an empty workbook")
+        viewer.remove(empty)
+        viewer.remove(report)
+        viewer.tabs.selectTabViewItem(workbook.item)
+        try await wait("AI Assist did not return to the workbook") { pane.workbookID == workbook.id }
+        try check(item()?.isHidden == false, "Browse methods returns with a workbook that holds data")
+    }
+
     func methodPicker(_ first: Document, _ second: Document) async throws {
         let folded = try await pane.transcript.web.evaluateJavaScript("!!document.querySelector('details[data-r-block]:not([open])')") as? Bool
         try check(folded == true, "suggested R code is collapsed in the worksheet reply")
@@ -2527,6 +2599,7 @@ extension WorksheetAIHarness {
         viewer.tabs.selectTabViewItem(second.item)
         try check(!shown("worksheet-ai-help-choose") && !shown("worksheet-ai-choose-method"),
                   "an ordinary reply leaves the worksheet conversation free of the opening method shortcuts")
+        try await browseMethods(second)
         try newConversation()
         try await wait("New conversation did not restore the opening choices") {
             shown("worksheet-ai-help-choose") && shown("worksheet-ai-choose-method")

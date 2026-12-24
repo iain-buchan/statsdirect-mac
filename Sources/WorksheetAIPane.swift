@@ -675,6 +675,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     private let connection = AIFocusNoteButton(title: AIConnectionText.useMyAI, target: nil, action: nil)
     private let workbookLabel = NSTextField(labelWithString: "")
     private let newConversationItem = NSMenuItem(title: "New conversation", action: nil, keyEquivalent: "")
+    private let browseItem = NSMenuItem(title: "Browse methods", action: nil, keyEquivalent: "")
     private let accountItem = NSMenuItem(title: "AI Options…", action: nil, keyEquivalent: "")
     // Microsoft Copilot's routine answers on this computer, and its requests since launch (Windows 5.4.12).
     private let quickItem = NSMenuItem(title: "Quick answers on this computer", action: nil, keyEquivalent: "")
@@ -788,9 +789,13 @@ final class WorksheetAIPlotLabel: NSTextField {
         more.menu?.autoenablesItems = false
         newConversationItem.target = self
         newConversationItem.action = #selector(newConversation)
+        browseItem.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-browse-methods")
+        browseItem.target = self
+        browseItem.action = #selector(browseMethods)
         accountItem.target = self
         accountItem.action = #selector(openAIOptions)
         more.menu?.addItem(newConversationItem)
+        more.menu?.addItem(browseItem)
         more.menu?.addItem(accountItem)
         let quick = NSMenu()
         quick.autoenablesItems = false
@@ -1717,6 +1722,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         connection.isEnabled = !disabled && !waitingForChatGPT
         let connected = tutor.account != nil
         newConversationItem.isEnabled = !isBusy && chat != nil
+        updateBrowseItem()
         updateCopilotMenu()
         accountItem.isHidden = disabled
         accountItem.isEnabled = !disabled
@@ -3449,13 +3455,33 @@ final class WorksheetAIPlotLabel: NSTextField {
     @objc private func chooseLocalMethod() {
         guard visible, !isBusy, !TutorPolicy.disabled, conversation?.showsMethodChoices == true, let workbook else { return }
         cancelAnalysis()
+        showMethodList(workbook)
+    }
+
+    /// The list that Analyse on the worksheet toolbar opens, with the workbook of this conversation in front. A report that was in
+    /// front stays the one that receives the results (worksheetAIReportDestination).
+    private func showMethodList(_ workbook: Document) {
         viewer.tabs.selectTabViewItem(workbook.item)
         viewer.window.makeFirstResponder(workbook.web)
         workbook.web.callAsyncJavaScript("window.statsDirectGrid.showWorksheetCommands(methods)",
             arguments: ["methods": viewer.worksheetAIMethods.map(\.id)], in: nil, in: .page) { _ in }
     }
 
-    func prepareAnalysis(_ method: String) { prepareAnalysis(method, from: nil) }
+    /// More ▸ Browse methods: the same list at any time in a conversation about a workbook that holds data (Windows
+    /// ScriptAIPane.BrowseWorksheetMethods). A card on show stays until a method is chosen, and that method's confirmation then takes
+    /// its place.
+    @objc private func browseMethods() {
+        guard visible, !isBusy, !TutorPolicy.disabled, let workbook, hasData(workbook) else { return }
+        showMethodList(workbook)
+    }
+
+    private func updateBrowseItem() {
+        browseItem.isHidden = workbook.map { !hasData($0) } ?? true
+        browseItem.isEnabled = !isBusy && !TutorPolicy.disabled
+    }
+
+    /// A method chosen from the list.
+    func prepareAnalysis(_ method: String) { prepareAnalysis(method, from: nil, replacesCard: true) }
 
     /// Offers a method for the current selection. `origin` is the distribution card the method was chosen on (Windows
     /// ConfirmWorksheetAnalysis with the decision and branch): the offer then also shows the card's check and Windows'
@@ -3467,7 +3493,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     /// identifiers (Analysis Options), where the columns are not one for each group. The Mac's assistant stages nothing,
     /// so its suggestion is refused here, when the user takes it up, and the user is told. A method the user chose from
     /// the Analyse list is their own choice, as on Windows.
-    private func prepareAnalysis(_ method: String, from origin: OfferOrigin?, namedInReply: Bool = false) {
+    private func prepareAnalysis(_ method: String, from origin: OfferOrigin?, namedInReply: Bool = false, replacesCard: Bool = false) {
         guard visible, !isBusy, let workbook, viewer.active === workbook, !TutorPolicy.disabled else {
             showNotice("Select the worksheet you want to analyse."); return
         }
@@ -3504,6 +3530,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                     offerDetails.stringValue = ((origin.card.check?.diagnostics ?? []) + [origin.card.check?.advice[origin.branch] ?? ""])
                         .filter { !$0.isEmpty }.joined(separator: "\n")
                 }
+                if replacesCard { clarification = nil; distribution = nil }
                 offer = prepared
                 offerOrigin = origin
                 offerDetails.isHidden = origin == nil
@@ -3801,6 +3828,7 @@ extension Viewer {
 }
 
 extension WorksheetAIPane: NSMenuDelegate {
-    /// The More menu's Copilot items follow the provider, the connection and the draft as the menu opens.
-    func menuNeedsUpdate(_ menu: NSMenu) { updateCopilotMenu() }
+    /// The More menu's Copilot items follow the provider, the connection and the draft as the menu opens, and Browse methods follows
+    /// what the workbook holds.
+    func menuNeedsUpdate(_ menu: NSMenu) { updateCopilotMenu(); updateBrowseItem() }
 }

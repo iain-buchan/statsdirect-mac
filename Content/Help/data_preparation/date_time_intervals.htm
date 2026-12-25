@@ -21,18 +21,22 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p>You can use this function to work out the distance of each date or time entry from a point which you specify, this point can be a date, a time or a date with a time after it. You must also specify the interval that you want StatsDirect to calculate, this can be years, months, weeks, days, hours, minutes or seconds. Positive intervals represent dates or times later than the reference point which you entered and negative intervals reflect earlier dates/times.</p>
         <p> </p>
+        <p>Dates are measured from a date, with or without a time. Times without dates are measured from a time alone, such as 10:00 (on Windows from version 5.4.23). If the cells hold dates, a time alone is taken as that time today. A year of two figures is read as one from 1930 to 2029.</p>
+        <p> </p>
+        <p>Intervals are complete ones, and any part left over is dropped. From 15/6/2017 to 14/6/2026 is 8 years, and to 15/6/2026 it is 9 years. If a month is too short to have the day, the month is complete on the first day of the next one: a year from 29/2/2024 is complete on 1/3/2025. Versions before 5.4.24 on Windows, and up to 1.3.0 on Mac, counted years and months by the turns of the calendar, so that 31/12/2025 to 1/1/2026 was 1 year and 1 month. Repeat any intervals that you worked out in years or months with those versions.</p>
+        <p> </p>
         <p><u>Example</u>
         </p>
         <p>Test workbook (Other worksheet: Event).</p>
         <p> </p>
-        <p>To working out the interval in days from a reference point of 1/4/96 to the dates in the following list you can use the "Date and Time Interval" function of the "Data" menu.</p>
+        <p>To work out the interval in days from a reference point of 1/4/96 to the dates in the following list, use the "Date and Time Intervals" function of the "Data" menu.</p>
         <p> </p>
         <table cellspacing="0" style="caption-side: top;">
             <col />
             <col />
             <tr>
                 <td style="text-align: right;text-decoration: underline;">Event -----&gt;</td>
-                <td style="text-align: right;text-decoration: underline;">Event~Days from 01/04/96</td>
+                <td style="text-align: right;text-decoration: underline;">Event~Days from 01/04/1996</td>
             </tr>
             <tr>
                 <td style="text-align: right;">01/03/97</td>

@@ -1625,7 +1625,7 @@ public static partial class WorkbookIO {
     static void WriteCellValue(XmlWriter w, ColumnData col, int i, string existingStyle, bool newWorkbook, bool date1904) {
         byte kind = col.Kinds[i]; string text = col.TextAt(i);
         string style = existingStyle;
-        if (kind == 3 && (style == null || style == "0")) style = DateStyle.ToString(CultureInfo.InvariantCulture);
+        if (newWorkbook && kind == 3 && style == null) style = DateStyle.ToString(CultureInfo.InvariantCulture);
         if (newWorkbook && kind == 4 && style == null) style = DurationStyle.ToString(CultureInfo.InvariantCulture);
         if (newWorkbook && kind == 2 && style == null && LooksNumeric(text)) style = TextStyle.ToString(CultureInfo.InvariantCulture);
         if (style != null) w.WriteAttributeString("s", style);
@@ -1716,17 +1716,7 @@ public static partial class WorkbookIO {
         var bookXml = Read("xl/workbook.xml");
         var relationships = Read("xl/_rels/workbook.xml.rels").Root.Elements(packageRel + "Relationship")
             .ToDictionary(e => (string)e.Attribute("Id"), e => (string)e.Attribute("Target"));
-        int dateStyle = -1, durationStyle = -1;
-        bool dates = patches.Any(p => p.Cells.Any(c => c.Kind == "datetime")), durations = patches.Any(p => p.Cells.Any(c => c.Kind == "timespan"));
-        if (dates || durations) {
-            var stylesEntry = relationships.Values.Select(ResolveTarget).FirstOrDefault(e => Entry(zip, e) != null && e.EndsWith("styles.xml", StringComparison.OrdinalIgnoreCase));
-            if (stylesEntry != null) {
-                var styles = Read(stylesEntry); bool added = false;
-                if (dates) dateStyle = EnsureFormatStyle(styles, 22, ref added);
-                if (durations) durationStyle = EnsureFormatStyle(styles, 46, ref added);
-                if (added) Write(stylesEntry, styles);
-            }
-        }
+        var cellStyles = CellStyles.Open(zip);
         foreach (var sheetInfo in bookXml.Root.Element(s + "sheets").Elements(s + "sheet")) {
             var name = (string)sheetInfo.Attribute("name");
             if (!workbook.Worksheets.TryGetWorksheet(name, out var sheet)) continue;
@@ -1785,8 +1775,9 @@ public static partial class WorkbookIO {
             foreach (var edit in edits) {
                 var xmlCell = Find(edit.Row+1, edit.Col+1);
                 SetValue(xmlCell, edit.Kind == "text" ? (XLCellValue)edit.Text : sheet.Cell(edit.Row+1, edit.Col+1).Value);
-                int formatStyle = edit.Kind == "datetime" ? dateStyle : edit.Kind == "timespan" ? durationStyle : -1;
-                if (formatStyle >= 0 && ((string)xmlCell.Attribute("s") ?? "0") == "0") xmlCell.SetAttributeValue("s", formatStyle);
+                byte kind = edit.Kind switch { "number" => 1, "datetime" => 3, "timespan" => 4, _ => 0 };
+                if (cellStyles != null && kind != 0 && xmlCell.Attribute("t") == null && (string)xmlCell.Element(s + "v") is string stored)
+                    xmlCell.SetAttributeValue("s", cellStyles.For((string)xmlCell.Attribute("s"), kind, double.Parse(stored, CultureInfo.InvariantCulture), workbook.Use1904DateSystem));
             }
             var dimension = xml.Root.Element(s + "dimension");
             if (dimension != null && edits.Count > 0 && cells.Count > 0) {
@@ -1795,24 +1786,11 @@ public static partial class WorkbookIO {
             }
             Write(entry, xml);
         }
+        cellStyles?.Update(Write);
         var calc = bookXml.Root.Element(s + "calcPr");
         if (calc == null) { calc = new XElement(s + "calcPr"); bookXml.Root.Add(calc); }
         calc.SetAttributeValue("calcMode", "auto"); calc.SetAttributeValue("fullCalcOnLoad", "1"); calc.SetAttributeValue("forceFullCalc", "1");
         Write("xl/workbook.xml", bookXml);
-    }
-
-    // Index of a cellXfs entry with a built-in number format (22 a date-time, 46 [h]:mm:ss), added
-    // when none exists, for an edited date or duration in a cell of the General style. `added` is
-    // set when the document changed.
-    static int EnsureFormatStyle(XDocument styles, int numFmtId, ref bool added) {
-        var xfs = styles.Root.Element(S + "cellXfs");
-        if (xfs == null) { xfs = new XElement(S + "cellXfs"); styles.Root.Add(xfs); }
-        var list = xfs.Elements(S + "xf").ToList();
-        int index = list.FindIndex(x => ((int?)x.Attribute("numFmtId") ?? 0) == numFmtId);
-        if (index >= 0) return index;
-        xfs.Add(new XElement(S + "xf", new XAttribute("numFmtId", numFmtId), new XAttribute("fontId", 0), new XAttribute("fillId", 0), new XAttribute("borderId", 0), new XAttribute("xfId", 0), new XAttribute("applyNumberFormat", 1)));
-        xfs.SetAttributeValue("count", list.Count + 1); added = true;
-        return list.Count;
     }
 
     // ---- Patch an opened workbook by streaming (large workbooks) -----------------------
@@ -1927,17 +1905,8 @@ public static partial class WorkbookIO {
         using var source = ZipFile.OpenRead(sourcePath);
         var package = new Package(source, true);
         foreach (var name in edits.Keys) if (!package.Sheets.Any(s => s.Name == name)) throw new Exception("The worksheet no longer exists in this workbook.");
-        var rels = ReadXml(source, "xl/_rels/workbook.xml.rels").Root.Elements(PackageRel + "Relationship").ToDictionary(e => (string)e.Attribute("Id"), e => (string)e.Attribute("Target"));
-        var stylesEntry = rels.Values.Select(ResolveTarget).FirstOrDefault(e => Entry(source, e) != null && e.EndsWith("styles.xml", StringComparison.OrdinalIgnoreCase));
         var replaced = new Dictionary<string, XDocument>(StringComparer.OrdinalIgnoreCase);
-        int dateStyle = -1, durationStyle = -1;
-        bool dates = sheets.Any(s => s.Columns.Values.Any(c => c.Kinds.Contains((byte)3))), durations = sheets.Any(s => s.Columns.Values.Any(c => c.Kinds.Contains((byte)4)));
-        if ((dates || durations) && stylesEntry != null) {
-            var styles = ReadXml(source, stylesEntry); bool added = false;
-            if (dates) dateStyle = EnsureFormatStyle(styles, 22, ref added);
-            if (durations) durationStyle = EnsureFormatStyle(styles, 46, ref added);
-            if (added) replaced[stylesEntry] = styles;
-        }
+        var cellStyles = sheets.Any(s => s.Columns.Count > 0) ? CellStyles.Open(source) : null;
         if (!hold) {
             var book = ReadXml(source, "xl/workbook.xml");
             var calc = book.Root.Element(S + "calcPr");
@@ -1948,7 +1917,7 @@ public static partial class WorkbookIO {
         var sheetParts = package.Sheets.ToDictionary(s => s.Entry, s => s, StringComparer.OrdinalIgnoreCase);
         using var output = new ZipArchive(File.Create(targetPath), ZipArchiveMode.Create, false);
         foreach (var entry in source.Entries) {
-            if (entry.FullName.EndsWith("/")) continue;
+            if (entry.FullName.EndsWith("/") || cellStyles?.Is(entry) == true) continue;
             var target = output.CreateEntry(entry.FullName, CompressionLevel.Optimal);
             using var into = target.Open();
             if (replaced.TryGetValue(entry.FullName, out var doc)) { SavePart(doc, into); continue; }
@@ -1968,16 +1937,17 @@ public static partial class WorkbookIO {
                         }
                     }
                 }
-                StreamSheet(from, into, sheet, info.Name, dateStyle, durationStyle, package.Date1904, formulaResult, ref uncached);
+                StreamSheet(from, into, sheet, info.Name, cellStyles, package.Date1904, formulaResult, ref uncached);
             } else from.CopyTo(into);
         }
+        cellStyles?.CopyTo(output, source);
         return uncached;
     }
     static XDocument ReadXml(ZipArchive zip, string name) { var entry = Entry(zip, name) ?? throw new Exception("The workbook is missing " + name + "."); using var stream = entry.Open(); return XDocument.Load(stream); }
     // Throws when an edit targets a formula cell. The reader advances exactly once per node:
     // XmlWriter.WriteNode leaves it on the node after the one copied, so nothing reads again
     // after it, and whitespace between rows and cells is dropped rather than copied.
-    static void StreamSheet(Stream input, Stream output, SheetData sheet, string sheetName, int dateStyle, int durationStyle, bool date1904,
+    static void StreamSheet(Stream input, Stream output, SheetData sheet, string sheetName, CellStyles cellStyles, bool date1904,
                             Func<int, int, bool> formulaResult, ref int uncached) {
         var pending = sheet == null ? new List<(int row, List<(int col, ColumnData data, int i)> cells)>() : RowsOf(sheet).ToList();
         foreach (var (row, cells) in pending) foreach (var (col, _, _) in cells) {
@@ -1987,10 +1957,7 @@ public static partial class WorkbookIO {
         int pendingAt = 0, uncachedHere = 0;
         using var reader = XmlReader.Create(input, new XmlReaderSettings { IgnoreWhitespace = false });
         using var writer = XmlWriter.Create(output, PartSettings());
-        string styleFor(ColumnData data, int i, string existing) {
-            int formatStyle = data.Kinds[i] == 3 ? dateStyle : data.Kinds[i] == 4 ? durationStyle : -1;
-            return formatStyle >= 0 && (existing == null || existing == "0") ? formatStyle.ToString(CultureInfo.InvariantCulture) : existing;
-        }
+        string styleFor(ColumnData data, int i, string existing) => cellStyles == null ? existing : cellStyles.For(existing, data, i, date1904);
         void WriteNewCell(int row, int col, ColumnData data, int i) {
             if (data.Kinds[i] == 0) return;
             writer.WriteStartElement("c", MainNs); writer.WriteAttributeString("r", ColumnName(col + 1) + (row + 1).ToString(CultureInfo.InvariantCulture));

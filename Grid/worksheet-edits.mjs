@@ -1,6 +1,5 @@
 import {columnName, MAX_ROWS} from './store.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
-import {filteredRowSpans} from './worksheet-view.mjs';
 import {hasMultipleWorksheetAreas, indexRuns, worksheetAreas} from './worksheet-selection-policy.mjs';
 import {visibleActiveCell} from './worksheet-appearance.mjs';
 import {copiedFormat} from './worksheet-clipboard.mjs';
@@ -10,7 +9,7 @@ import {dateSerial, durationDays} from './propensity-sheet.mjs';
 
 // Limit temporary storage while planning an undoable edit. A large, sparse
 // selection need not allocate an entry for every coordinate in the block.
-function editsFor(store, visibilityChange=false) {
+function editsFor(store) {
   const batches=new Map(), moves=[];
   let count=0, bytes=0;
   function check(cost) {
@@ -36,12 +35,9 @@ function editsFor(store, visibilityChange=false) {
       if (m[side]===undefined) store[m.field].delete(m.key);
       else store[m.field].set(m.key,m[side]);
     }
-    // A previously hidden value may now be visible, even though the sheet's
-    // hidden positions did not change. Invalidate sharing on Undo and Redo too.
-    if (visibilityChange) store.visibilityRevision=(store.visibilityRevision??0)+1;
   }
   function apply() {
-    const metadata=moves.length || visibilityChange?{redo:()=>replay('value'),undo:()=>replay('previous'),bytes}:undefined;
+    const metadata=moves.length?{redo:()=>replay('value'),undo:()=>replay('previous'),bytes}:undefined;
     return store.applyBatches([...batches.values()],store.rows,store.columns.length,[],metadata);
   }
   return {write,move,apply};
@@ -86,21 +82,38 @@ function singleRange(store,selection) {
   if (last>=store.rows) refuse();
   return {x:0,y:first,width:store.columns.length,height:count.length};
 }
-// A filter removes rows from the permutation. Manual hiding affects only
-// display, so those rows still take part, at their original physical positions.
+// While a filter is at work, a sort leaves every hidden row where it is and orders the rows in view around them, as Excel does.
+// Without a filter nothing on the screen says that a row would be passed over, so Sort names the row and waits until it is shown.
+// Both as in StatsDirect for Windows.
 function sortPlan(store,selection,header) {
-  const range=singleRange(store,selection), axes=hiddenAxes(store);
-  const rows=hiddenAxes({hiddenSpans:filteredRowSpans(store)}).rows;
+  const range=singleRange(store,selection), {columns,rows}=hiddenAxes(store);
   const first=range.y+(header?1:0), last=range.y+range.height-1;
-  const size=rows.count(first,last);
-  return {range,columns:axes.columns,rows,first,last,size,manual:size-axes.rows.count(first,last)};
+  const blocked=store.autoFilter || store.filterRowsBlocked ? '' : hiddenRowsNote(rows,first,last);
+  return {range,columns,rows,first,last,size:rows.count(first,last),blocked};
 }
-export function sortHiddenRows(store,selection,header=false) {
-  return sortPlan(store,selection,header).manual;
+function hiddenRowsNote(rows,first,last) {
+  const named=[];
+  let more=0, at=first;
+  const gap=(a,b)=>{
+    if (a>b) return;
+    if (named.length<3) named.push(a===b?String(a+1):(a+1)+' to '+(b+1)); else more+=b-a+1;
+  };
+  for (const [a,b] of rows.visible(first,last)) { gap(at,a-1); at=b+1; }
+  gap(at,last);
+  if (!named.length) return '';
+  if (more) named.push(more.toLocaleString()+' more');
+  const one=named.length===1 && !named[0].includes(' ');
+  return (one?'Row ':'Rows ')+(named.length>1?named.slice(0,-1).join(', ')+' and ':'')+named.at(-1)+(one?' is':' are')+
+    ' hidden, so this block cannot be sorted. To show '+(one?'it':'them')+
+    ', cancel, choose Unhide under Row in the Worksheet menu, then sort again.';
+}
+// Why the block cannot be sorted yet, or ''.
+export function sortBlocked(store,selection,header=false) {
+  return sortPlan(store,selection,header).blocked;
 }
 export function sortBlock(store,selection) {
-  const {range,size}=sortPlan(store,selection,false);
-  if (size<2) throw new Error('Select at least two data rows that are not filtered out.');
+  const {range,size,blocked}=sortPlan(store,selection,false);
+  if (size<2 && !blocked) throw new Error('Select at least two data rows that are not filtered out.');
   return range;
 }
 // The hidden columns beside a sort block with something in the block's rows, by letter. Sort moves only the selected cells, as
@@ -150,16 +163,15 @@ export function sortAction(store,selection,options,date1904=false) {
   if (store.locked) throw new Error('This worksheet is locked.');
   if (store.hyperlinkSortBlocked) throw new Error('This worksheet has hyperlinks that cannot be moved one cell at a time. Sort it in Excel.');
   if (store.stylesOmitted) throw new Error('Some cell formats are unavailable. Sort this worksheet in Excel.');
-  const {range,columns,rows,first,last,size,manual}=sortPlan(store,selection,options.header);
+  const {range,columns,rows,first,last,size,blocked}=sortPlan(store,selection,options.header);
   const x=range.x, right=x+range.width-1;
   const keys=options.keys??[{key:options.key,descending:options.descending}];
   if (!Array.isArray(keys) || !keys.length || keys.some(({key,descending})=>!Number.isInteger(key) ||
       key<x || key>right || columns.hidden(key) || (descending!=null && typeof descending!=='boolean')))
     throw new Error('Choose a visible sort column in the selected block.');
   if (new Set(keys.map(({key})=>key)).size!==keys.length) throw new Error('Use each sort column only once.');
+  if (blocked) throw new Error(blocked);
   if (size<2) throw new Error('Select at least two data rows that are not filtered out.');
-  if (manual && options.confirmed!==true)
-    throw new Error('The sort includes '+manual.toLocaleString()+' hidden '+(manual===1?'row':'rows')+'. Confirm before sorting.');
   for (const region of store.mergedRegions??[]) {
     if (region.firstColumn<=right && region.lastColumn>=x &&
         rows.count(Math.max(first,region.firstRow),Math.min(last,region.lastRow)))
@@ -191,7 +203,7 @@ export function sortAction(store,selection,options,date1904=false) {
   const prepared=keys.map(k=>sortKey(store,k,targets,date1904));
   const sources=Uint32Array.from(targets.keys()).sort((a,b)=>compare(prepared,targets,a,b)).map(i=>targets[i]);
   if (sources.every((r,i)=>r===targets[i])) return {changed:false,message:'The selected cells are already in order.'};
-  const plan=editsFor(store,manual>0);
+  const plan=editsFor(store);
   for (const c of participating) {
     const hasStyle=styled.has(c);
     for (let i=0;i<size;i++) {

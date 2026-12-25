@@ -148,25 +148,27 @@ test('Mouse activation selects exactly once',()=>{
   b.props.onMouseDown(e);b.props.onClick?.(e);
   assert.equal(f.selected.length,1);
 });
-test('Sort explains each kind of hiding and rechecks consent after changing the header',()=>{
-  const f=ui('WorksheetDialog',{request:{...request,command:'sort',sortScope:{manual:2,withHeader:1,hiddenColumns:2,hiddenBeside:[],filtered:3}}});
+test('Sort explains each kind of hiding, and waits while a row that would take part is hidden',()=>{
+  const two='Rows 1 and 3 are hidden, so this block cannot be sorted.', one='Row 3 is hidden, so this block cannot be sorted.';
+  const f=ui('WorksheetDialog',{request:{...request,command:'sort',sortScope:{blocked:two,blockedBelow:one,hiddenColumns:2,hiddenBeside:['F'],hiddenRows:true}}});
   const note=()=>f.all('p').find(el=>el.props.id==='worksheet-explanation').children.flat().join('');
-  const input=name=>f.all('input').find(el=>el.props.name===name);
-  const set=(name,checked)=>{input(name).props.onChange({currentTarget:{checked}});f.mount();};
+  const set=(name,checked)=>{f.all('input').find(el=>el.props.name===name).props.onChange({currentTarget:{checked}});f.mount();};
   const blocked=()=>f.all('button').at(-1).props.disabled;
   const submit=()=>f.all('form')[0].props.onSubmit({preventDefault(){}});
-  assert.match(note(),/includes 1 hidden row\b/);
-  assert.match(note(),/Hidden columns.*move/);
-  assert.doesNotMatch(note(),/outside this block, so/);
-  assert.match(note(),/Filtered rows stay/);
+  assert.equal(note(),one);
   assert.equal(blocked(),true);submit();assert.deepEqual(f.out,[]);
-  set('confirmHidden',true);assert.equal(blocked(),false);
-  set('header',false);assert.equal(blocked(),true);assert.match(note(),/includes 2 hidden rows/);
-  set('confirmHidden',true);submit();
-  assert.deepEqual(f.out,[{header:false,keys:[{key:0,descending:false}],confirmed:true}]);
+  set('header',false);assert.equal(note(),two);assert.equal(blocked(),true);submit();assert.deepEqual(f.out,[]);
+  assert.equal(f.all('input').length,1);
+
+  const ready=ui('WorksheetDialog',{request:{...request,command:'sort',sortScope:{blocked:'Row 1 is hidden.',blockedBelow:'',hiddenColumns:2,hiddenBeside:[],hiddenRows:true}}});
+  assert.equal(ready.all('p').find(el=>el.props.id==='worksheet-explanation').children.flat().join(''),'Sort the selected cells in place. '+
+    'Columns outside this block stay in their current order. Hidden columns in this block move with their rows. Hidden rows stay in place.');
+  assert.equal(ready.all('button').at(-1).props.disabled,false);
+  ready.all('form')[0].props.onSubmit({preventDefault(){}});
+  assert.deepEqual(ready.out,[{header:true,keys:[{key:0,descending:false}]}]);
 });
 test('Sort names the hidden columns it leaves behind, the first three when there are many',()=>{
-  const note=hiddenBeside=>ui('WorksheetDialog',{request:{...request,command:'sort',sortScope:{manual:0,withHeader:0,hiddenColumns:0,hiddenBeside,filtered:0}}})
+  const note=hiddenBeside=>ui('WorksheetDialog',{request:{...request,command:'sort',sortScope:{blocked:'',blockedBelow:'',hiddenColumns:0,hiddenBeside,hiddenRows:false}}})
     .all('p').find(el=>el.props.id==='worksheet-explanation').children.flat().join('');
   const stays='Columns outside this block stay in their current order.';
   assert.ok(note([]).trim().endsWith(stays));

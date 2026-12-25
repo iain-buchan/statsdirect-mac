@@ -167,6 +167,8 @@ public static partial class WorkbookIO {
         }
     }
 
+    // As in Excel, a new column takes the look and the width of the column on its left, and is never hidden. Unlike Excel, which
+    // shows at once that 45 typed beside a column of dates has become 14 February 1900, it takes no number format.
     static List<XElement> InsertedCellStyles(XElement row, string sheet, ColumnReferences refs, int rowNumber) {
         if (refs.For(sheet).Count == 0) return new();
         var styles = new Dictionary<int,string>(); var inserted = new HashSet<int>();
@@ -176,7 +178,7 @@ public static partial class WorkbookIO {
             if (cell.Attribute("s") is XAttribute style) styles[column] = style.Value;
         }
         foreach (var ins in refs.For(sheet)) {
-            string style = styles.GetValueOrDefault(ins.Col == 0 ? 1 : ins.Col);
+            string style = refs.Styles?.WithoutNumberFormat(styles.GetValueOrDefault(ins.Col));     // columns count from 1, so none is left of the first
             styles = styles.ToDictionary(p=>p.Key>ins.Col ? p.Key+ins.Count : p.Key,p=>p.Value);
             inserted = inserted.Select(c=>c>ins.Col ? c+ins.Count : c).ToHashSet();
             if (style != null && style != "0") for (int i=1;i<=ins.Count;i++) { styles[ins.Col+i] = style; inserted.Add(ins.Col+i); }
@@ -199,9 +201,10 @@ public static partial class WorkbookIO {
     static void InsertColumnStyles(XElement columns, string sheet, ColumnReferences refs) {
         foreach (var ins in refs.For(sheet)) {
             var definitions = columns.Elements(S+"col").ToList();
-            int inherit = ins.Col == 0 ? 1 : ins.Col;
-            var previous = definitions.FirstOrDefault(c=>(int)c.Attribute("min")<=inherit && (int)c.Attribute("max")>=inherit);
+            var previous = definitions.FirstOrDefault(c=>(int)c.Attribute("min")<=ins.Col && (int)c.Attribute("max")>=ins.Col);
             var added = previous == null ? null : new XElement(previous);
+            added?.SetAttributeValue("hidden",null);
+            if ((double?)added?.Attribute("width") == 0) { added.SetAttributeValue("width",null); added.SetAttributeValue("customWidth",null); }
             foreach (var c in definitions) {
                 int min = (int)c.Attribute("min"), max = (int)c.Attribute("max");
                 if (min>ins.Col) min+=ins.Count;

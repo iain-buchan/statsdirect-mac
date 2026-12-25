@@ -163,7 +163,7 @@ class GridWorkbook(unittest.TestCase):
         b = self.flow('sort')
         s = b['Study']
         self.assertEqual(list(s.values),[('ID','Value','Category','Derived'),(3,18,'edited','=B2+B3'),(2,16,'two',None),(1,12,'one',None)])
-        self.assertTrue(s.row_dimensions[3].hidden)
+        self.assertFalse(s.row_dimensions[3].hidden)
         self.assertFalse(s['B2'].font.bold)
         self.assertTrue(s['B4'].font.bold)
         self.assertIsNone(s['B2'].comment)
@@ -232,14 +232,14 @@ class GridWorkbook(unittest.TestCase):
         seed = self.sort_seed(manual=False)
         self.check_sorted(self.flow('sortIds')['Study'], seed, [8, 5, 6, 7, 2, 3, 4], [])
 
-    def test_sort_hidden_ids_and_manual_rows(self):
+    def test_sort_waits_until_a_row_hidden_by_hand_is_shown(self):
         seed = self.sort_seed()
-        self.check_sorted(self.flow('sortManual')['Study'], seed, [8, 5, 6, 7, 2, 3, 4], [4])
+        self.check_sorted(self.flow('sortManual')['Study'], seed, [8, 5, 6, 7, 2, 3, 4], [])
 
     def test_sort_mixed_hidden_and_filter_rows(self):
         seed = self.sort_seed()
         sheet = self.flow('sortMixed')['Study']
-        order = [8, 3, 6, 5, 7, 2, 4]
+        order = [8, 3, 4, 5, 6, 7, 2]
         self.check_sorted(sheet, seed, order, [3, 4, 5])
         self.assertEqual(sheet.auto_filter.ref, 'A1:C8')
         self.assertEqual(sheet.auto_filter.filterColumn[0].colId, 2)
@@ -256,8 +256,8 @@ class GridWorkbook(unittest.TestCase):
         self.assertEqual(sheet.auto_filter.filterColumn[0].filters.filter, ['keep'])
 
     def test_sort_refuses_formula_in_hidden_cell(self):
-        seed = self.sort_seed(formula=True)
-        self.check_sorted(self.flow('sortFormula')['Study'], seed, [2, 3, 4, 5, 6, 7, 8], [4])
+        seed = self.sort_seed(manual=False, formula=True)
+        self.check_sorted(self.flow('sortFormula')['Study'], seed, [2, 3, 4, 5, 6, 7, 8], [])
 
     def check_clipboard_rows(self, mode):
         foreign = mode == 'copyForeign'

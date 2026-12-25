@@ -273,9 +273,10 @@ try {
       apply('hideRows',rect(1,2));
       const selection=rect(0,0,3,4), options={key:1,descending:true,header:true};
       const before=JSON.stringify([book.export(),book.worksheetEdits(),data().undoStack.length,data().version]);
-      assert.throws(()=>apply('sort',selection,options),/hidden|confirm/i);
+      assert.throws(()=>apply('sort',selection,options),/^Error: Row 3 is hidden/);
       assert.equal(JSON.stringify([book.export(),book.worksheetEdits(),data().undoStack.length,data().version]),before);
-      apply('sort',selection,{...options,confirmed:true});
+      apply('unhideRows',selection);
+      apply('sort',selection,options);
       history();
       apply('replace',rect(2,1,1,3),{query:'three',replacement:'edited',all:true});
       history();
@@ -294,7 +295,7 @@ try {
     case 'sortFormula': {
       // B contains hidden IDs. Except for sortIds, row 4 was manually hidden.
       // In the mixed case the merged run of hidden rows is 3, 4, 5, but
-      // only 3 and 5 were filtered out. Reopen before sorting to recover it.
+      // only 3 and 5 were filtered out. While the filter is on, all three stay in place.
       const range=rect(0,0,3,8), options={key:0,header:true};
       if (mode==='sortMixed') {
         view('autoFilter',range,{column:2,header:true,mode:'equals',query:'keep'});
@@ -305,16 +306,17 @@ try {
         ...[0,1,2,3].map(col=>data().get(col,row)), data().comments.get('1,'+row)?.text,
         !!data().formats.get('1,'+row)?.bold
       ]);
-      const before=records(), spans=structuredClone(data().hiddenSpans);
-      assert.throws(()=>apply('sort',range,{key:1,header:true,confirmed:true}),/visible|hidden/i);
-      if (mode==='sortManual' || mode==='sortMixed') {
-        assert.throws(()=>apply('sort',range,options),/confirm/i);
+      const before=records();
+      assert.throws(()=>apply('sort',range,{key:1,header:true}),/visible/i);
+      if (mode==='sortManual') {
+        assert.throws(()=>apply('sort',range,{...options,confirmed:true}),/^Error: Row 4 is hidden/);
         assert.deepEqual(records(),before);
         assert.equal(data().undoStack.length,0);
-        options.confirmed=true;
+        apply('unhideRows',range);
       }
+      const spans=structuredClone(data().hiddenSpans);
       if (mode==='sortFormula') {
-        assert.throws(()=>apply('sort',range,{...options,confirmed:true}),/formula/i);
+        assert.throws(()=>apply('sort',range,options),/formula/i);
         assert.deepEqual(records(),before);
         assert.equal(data().undoStack.length,0);
       } else {

@@ -143,8 +143,8 @@ extension AnalysisWorkflowTests {
                   "R clipboard uses the visible selection only")
         try await run("sort")
         try await flag("dialogOpen",true)
-        try check(try await yes(grid,"document.querySelector('#worksheet-explanation').textContent.includes('includes 1 hidden row') && document.querySelector('.worksheet-dialog button[type=submit]').disabled"),
-                  "Sort counts hidden observations and needs confirmation")
+        try check(try await yes(grid,"document.querySelector('#worksheet-explanation').textContent.startsWith('Row 3 is hidden, so this block cannot be sorted.') && document.querySelector('.worksheet-dialog button[type=submit]').disabled"),
+                  "Sort names a row hidden by hand and waits until it is shown")
         try check(!viewer.sheetCommandEnabled("sortCopy",grid) && !viewer.sheetCommandEnabled("freezePanes",grid)
                   && !viewer.sheetCommandEnabled("goToCell",grid), "Sort keeps other worksheet commands inactive until dismissed")
         try await dismiss("Sort")
@@ -170,20 +170,24 @@ extension AnalysisWorkflowTests {
         try await flag("locked",false)
         try check(try await yes(grid,"!("+lockNote+")"), "the note goes when the worksheet is unlocked")
         try await select(0,1,2,4)
+        try await run("unhideRows")
+        try await flag("hiddenRows",false)
         let start=grid.gridVersion
         try await run("sort")
         try await flag("dialogOpen",true)
-        _ = try await js(grid,"document.querySelector('input[name=confirmHidden]').click();true")
-        try await wait { try await yes(grid,"!document.querySelector('.worksheet-dialog button[type=submit]').disabled") }
+        try await wait { try await yes(grid,"document.querySelector('.worksheet-dialog button[type=submit]')?.disabled===false") }
         _ = try await js(grid,"document.querySelector('.worksheet-dialog button[type=submit]').click();true")
         try await flag("dialogOpen",false)
         try await wait { grid.gridVersion > start }
-        try await values("10,30,777")
-        try check(try await yes(grid,"statsDirectGrid.columnValues({columns:[1],first:2,last:5}).columns[0].values.join(',')==='b,a,hidden sentinel'"),
-                  "one-block sort keeps each identifier with its visible observation")
+        try await values("10,20,30,777")
+        try check(try await yes(grid,"statsDirectGrid.columnValues({columns:[1],first:2,last:5}).columns[0].values.join(',')==='b,c,a,hidden sentinel'"),
+                  "one-block sort keeps each identifier with its observation")
         _ = try await js(grid,"statsDirectGrid.undo();true")
-        try await values("30,10,20")
+        try await values("30,777,10,20")
         _ = try await js(grid,"statsDirectGrid.redo();true")
+        try await values("10,20,30,777")
+        try await select(0,2)
+        try await run("hideRows")
         try await values("10,30,777")
         try await select(0,0,2,5)
         let filtered = try await yes(grid,"statsDirectGrid.worksheetCommand('autoFilter',{column:0,mode:'equals',query:'30',header:true}).ok")

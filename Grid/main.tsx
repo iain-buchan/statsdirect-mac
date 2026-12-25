@@ -32,7 +32,7 @@ import { freezeLayout } from './worksheet-freeze.mjs';
 import { worksheetRenderers } from './worksheet-markers';
 import { WorksheetClipboard, clipboardCells, pasteBlock } from './worksheet-clipboard.mjs';
 import { WorksheetDialog, needsWorksheetDialog, type DialogRequest } from './WorksheetDialog';
-import { hiddenBeside, sortBlock, sortHiddenRows } from './worksheet-edits.mjs';
+import { hiddenBeside, sortBlock, sortBlocked } from './worksheet-edits.mjs';
 import { applyPageSetup, readPageSetup, cellAppearance, columnLabel, columnPixels, displayText, fittedWidths, fontFamily,
   visibleActiveCell, visibleColumnIndexes, widthInCharacters } from './worksheet-appearance.mjs';
 import { worksheetAction, prepareShift } from './worksheet-actions.mjs';
@@ -525,13 +525,12 @@ function App() {
         else {
           const ticket = token ?? captureContext(selected);
           const firstRow=view.rows.at(view.rows.rank(range().y));
-          const manual=block ? sortHiddenRows(store,selected,false) : 0;
           setDialog({
             sortScope:block?{
-              manual, withHeader:sortHiddenRows(store,selected,true),
+              blocked:sortBlocked(store,selected), blockedBelow:sortBlocked(store,selected,true),
               hiddenColumns:block.width-(view.columns.rank(block.x+block.width)-view.columns.rank(block.x)),
               hiddenBeside:hiddenBeside(store,block),
-              filtered:block.height-(view.rows.rank(block.y+block.height)-view.rows.rank(block.y))-manual
+              hiddenRows:view.rows.rank(block.y+block.height)-view.rows.rank(block.y)<block.height
             }:undefined,
             command:command as DialogRequest['command'], token:ticket, hidden:view.hidden,
             sheet:workbook.sheets[sheetIndex].name,
@@ -1014,6 +1013,7 @@ function App() {
     worksheetCommand('autoFitWidth',{widths});
     refresh(n=>n+1);
   };
+  const formulaCells = workbook.formulaCells;
   return <main onPointerDownCapture={event => { if (!(event.target as HTMLElement).closest('#portal, #cellValue')) finishValueEdit(); }}>
   <Toolbar actions={[
     {id:'save',label:'Save worksheet (⌘S)',icon:'save',priority:0,run:()=>native('saveDocument')},
@@ -1274,7 +1274,7 @@ function App() {
           refresh(n => n + 1);
         }} />First row has column names</label></div>
   <footer><span role="status">{message}</span><span>{store.rows.toLocaleString()} rows × {store.columns.length} columns · {store.count().toLocaleString()} filled cells</span></footer>
-  {workbook.formulaCount > 0 && <p className="formula-note">{workbook.formulaCount} formula cells show results from the last Excel save and are read-only. Formulas are retained on export and recalculate in Excel. {workbook.edited ? "After editing, reopen the recalculated file before analysing formula cells." : ""}</p>}
+  {formulaCells > 0 && <p className="formula-note">{formulaCells===1?'1 formula cell shows its result from the last Excel save and is':formulaCells.toLocaleString()+' formula cells show results from the last Excel save and are'} read-only. Formulas are retained on export and recalculate in Excel. {workbook.edited ? "After editing, reopen the recalculated file before analysing formula cells." : ""}</p>}
   {workbook.importNotice && <p className="formula-note">{workbook.importNotice}</p>}
   {store.locked && <p className="formula-note">This worksheet is locked, so its cells cannot be changed. {store.lockProtected
     ? 'It has a password. To edit it, unlock it in Excel.' : 'To edit it, turn off Lock Sheet in the Worksheet menu.'}</p>}

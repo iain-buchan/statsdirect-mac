@@ -89,6 +89,48 @@ test('rows and columns hidden to the end of the sheet stay hidden, as in Excel',
   action(w,'deleteColumn',{},rect(3,1,3,1));assert.deepEqual(spans()[0],[true,3,last.columns]);w.undo();
   action(w,'deleteColumn',{},rect(4,1,MAX_COLS-4,1));assert.deepEqual(spans(),[[false,9,last.rows]]);
 });
+test('a new column takes the width and look on its left, as the saved file does, but not the number format',()=>{
+  const id={columns:true,first:1,last:1}, look={bold:true,background:'#ffee00'};
+  const w=make({widths:[{col:0,width:24},{col:1,width:31}],hiddenSpans:[id],styles:[
+    {col:0,row:1,bold:true,fillColor:'#ffee00',numberFormat:'dd/mm/yyyy'},{col:0,row:2,numberFormat:'dd/mm/yyyy'},{col:1,row:1,italic:true}]});
+  const s=w.sheets[0].store;
+  const state=()=>structuredClone([s.widths,s.initialWidths,s.formats,s.initialFormats,s.hiddenSpans]), before=state();
+  const same=()=>{const [edit]=w.worksheetEdits();assert.equal(edit.widths,undefined);assert.equal(edit.styles,undefined);};
+  action(w,'insertColumn',{},rect(1,0));
+  assert.deepEqual([0,1,2,3].map(c=>s.widths.get(c)),[24,24,31,undefined]);
+  assert.deepEqual([s.formats.get('1,1'),s.formats.has('1,2'),s.formats.get('2,1')],[look,false,{italic:true}]);
+  same();   // The writer of the file gives the new column the same, so nothing is sent for it.
+  const after=state();
+  w.undo();assert.deepEqual(state(),before);w.redo();assert.deepEqual(state(),after);w.undo();
+  // After a hidden column: its look and width, but in view. Before the first column: nothing.
+  action(w,'insertColumn',{},rect(2,0));
+  assert.deepEqual([s.widths.get(2),s.formats.get('2,1')],[31,{italic:true}]);assert.deepEqual(s.hiddenSpans,[id]);same();
+  w.undo();action(w,'insertColumn',{},rect(0,0));
+  assert.deepEqual([s.widths.get(0),s.formats.has('0,1'),s.widths.get(1)],[undefined,false,24]);same();w.undo();
+  // What this session changed on the left goes with the new column in the file too.
+  s.widths.set(0,40);
+  action(w,'formatCells',{format:{color:'#aa0000',numberFormat:'0%'}},rect(0,1));
+  action(w,'insertColumn',{},rect(1,0,2));
+  const [edit]=w.worksheetEdits();
+  assert.deepEqual(edit.widths,[0,1,2].map(col=>({col,width:40})));
+  assert.deepEqual(edit.styles,[{col:0,row:1,fontColor:'#aa0000',numberFormat:'0%'},{col:1,row:1,fontColor:'#aa0000'},{col:2,row:1,fontColor:'#aa0000'}]);
+  // Columns that an analysis puts beside its data are inserted in the same way.
+  const other=make({widths:[{col:0,width:24}],styles:[{col:0,row:1,bold:true,numberFormat:'0%'}]}),o=other.sheets[0].store;
+  o.apply([[1,1,'0.5']],100,5,[{col:1,count:1}]);
+  assert.deepEqual([o.widths.get(1),o.formats.get('1,1')],[24,{bold:true}]);
+  other.undo();assert.deepEqual([o.widths.get(1),o.formats.has('1,1')],[undefined,false]);
+});
+test('the number of formula cells follows deletions, other worksheets and Undo',()=>{
+  const w=new WorkbookStore(), formulas=[{col:3,row:1,text:'25',kind:'number',formula:'=B2+C2'},{col:3,row:2,text:'45',kind:'number',formula:'=B3+C3'}];
+  w.load({name:'Book',id:'source',formulaCount:3,sheets:[['Study',formulas],['Other',formulas.slice(1)]].map(([name,more])=>
+    ({name,cells:[...cells,...more],rows:100,columns:4,headerRow:true}))});
+  assert.equal(w.formulaCells,3);
+  action(w,'deleteRow',{},rect(0,1));assert.equal(w.formulaCells,2);
+  action(w,'deleteColumn',{},rect(3,0),1);assert.equal(w.formulaCells,1);
+  w.undo();w.undo();assert.equal(w.formulaCells,3);
+  assert.equal(w.formulaCount,3);
+  assert.equal(make().formulaCells>0,false);
+});
 test('refuse entire height and width, off-sheet moves, splitting merged or array cells, unchanged history',()=>{
   const w=make({cells:[...cells,{col:0,row:MAX_ROWS-1,text:'last',kind:'text'},{col:MAX_COLS-1,row:4,text:'end',kind:'text'}]});
   assert.throws(()=>action(w,'insertRow',{},rect(0,0,1,MAX_ROWS)),/height/);

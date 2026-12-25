@@ -139,6 +139,10 @@ export class WorkbookStore {
     this.edited = false;
     return Math.max(0, sheets.findIndex(s => !s.hidden));
   }
+  // How many formula cells the workbook has now; formulaCount is what the file held.
+  get formulaCells() {
+    return this.formulaCount && this.sheets.reduce((total,{store})=>store.cols.reduce((n,col)=>n+col.formula.size,total),0);
+  }
   // Undo and Redo act on the whole workbook, as on Windows: the latest edit first, whichever worksheet holds it. Each returns the place
   // of the worksheet that changed, or -1 when there is nothing to undo or to redo.
   worksheetEdits(target,proposed=[]) {

@@ -1388,6 +1388,69 @@ class WorksheetTests(unittest.TestCase):
             self.assertEqual({(int(c.find(ns+'Row').text), int(c.find(ns+'Column').text))
                 for c in vml.iter(ns+'ClientData')}, {(1,0), (3,2)})
 
+    def test_a_saved_value_keeps_its_kind_in_any_cell_format(self):
+        # Only the number format of a cell says whether its stored number is a number, a date or a duration.
+        from datetime import datetime
+        codes = ['dd/mm/yyyy', 'hh:mm', '[h]:mm:ss', '0%', '#,##0.00;[Red]-#,##0.00', 'General', 'yyyy-mm-dd']
+        fill, ws = PatternFill('solid', fgColor='FFFFEE00'), self.study
+        for col, code in enumerate(codes, 1):
+            for row in range(2, 7):
+                cell = ws.cell(row, col, datetime(2026, 3, row) if col == 1 else row / 100)
+                cell.number_format, cell.fill, cell.font = code, fill, Font(bold=True)
+        ws['I1'] = 'No format'
+        self.book.save(self.source)
+        values = [('45', 'number'), ('-45.5', 'number'), ('2026-05-01 00:00:00', 'datetime'), ('1.07:30:00', 'timespan'), ('Not done', 'text')]
+        cells = [dict(col=col, row=row, text=text, kind=kind) for col in (*range(7), 8) for row, (text, kind) in enumerate(values, 1)]
+        for options in ({}, dict(stream=True), dict(worksheetEdits=[tab()])):
+            with self.subTest(**options):
+                opened = self.open(self.source)
+                self.out.unlink(missing_ok=True)
+                reply = self.request('save', id=opened['id'], path=str(self.out), sheets=[dict(name='Study', cells=cells)], **options)
+                self.assertTrue(reply.get('ok'), reply)
+                self.assertEqual(inconsistencies(self.out), [])
+                reopened = {(c['col'], c['row']): (c['text'], c['kind']) for c in self.open(self.out)['sheets'][0]['cells']}
+                for c in cells:
+                    # The worksheet shows 45 in this one format as its date, as Excel does.
+                    wanted = ('1900-02-14 00:00:00', 'datetime') if (c['col'], c['row']) == (6, 1) else (c['text'], c['kind'])
+                    self.assertEqual(reopened.get((c['col'], c['row'])), wanted, c)
+                saved = openpyxl.load_workbook(self.out).active
+                for row in saved['A2:G6']:
+                    for cell in row: self.assertTrue(cell.font.bold and cell.fill.fgColor.rgb == 'FFFFEE00', cell.coordinate)
+                formats = [[cell.number_format for cell in row] for row in saved['A2:G6']]
+                short, long = 'm/d/yy h:mm', '[h]:mm:ss'
+                self.assertEqual(formats, [['General', 'General', 'General', *codes[3:]], ['General', 'General', 'General', *codes[3:6], 'General'],
+                    [codes[0], codes[1], short, short, short, short, codes[6]], [long, long, codes[2], long, long, long, long], codes])
+                styles = ET.fromstring(parts(self.out)['xl/styles.xml']).find(NS + 'cellXfs')
+                self.assertEqual(int(styles.get('count')), len(styles))
+
+    def test_a_new_column_takes_the_look_and_width_on_its_left(self):
+        from datetime import datetime
+        fill, ws = PatternFill('solid', fgColor='FFFFEE00'), self.study
+        for row in (2, 3):
+            for col, value, code in ((1, datetime(2026, 3, row), 'dd/mm/yyyy'), (2, row / 10, '0%'), (3, row, 'General')):
+                cell = ws.cell(row, col, value)
+                cell.number_format = code
+                if col < 3: cell.fill = fill
+        ws.column_dimensions['A'].width, ws.column_dimensions['B'].width, ws.column_dimensions['B'].hidden = 24, 31, True
+        self.book.save(self.source)
+        def saved(*steps, at):
+            cells = [dict(col=at, row=1, text='45', kind='number'), dict(col=at, row=2, text='-0.5', kind='number')]
+            book = self.save(self.open(self.source), [tab(shifts=list(steps))], {'Study': cells})
+            kinds = {(c['col'], c['row']): (c['text'], c['kind']) for c in book['sheets'][0]['cells']}
+            self.assertEqual([kinds[at, 1], kinds[at, 2]], [('45', 'number'), ('-0.5', 'number')])
+            sheet = ET.fromstring(parts(self.out)['xl/worksheets/sheet1.xml'])
+            columns = {n: (float(c.get('width', 0)), c.get('hidden') in ('1', 'true')) for c in sheet.iter(NS + 'col')
+                       for n in range(int(c.get('min')), int(c.get('max')) + 1)}
+            cell = openpyxl.load_workbook(self.out).active.cell(2, at + 1)
+            return cell.number_format, cell.fill.fgColor.rgb if cell.fill.fill_type else None, columns
+        insert = lambda col: shift('insertColumns', col=col)
+        self.assertEqual(saved(insert(1), at=1), ('General', 'FFFFEE00', {1: (24, False), 2: (24, False), 3: (31, True)}))
+        # A new column is in view, also after a hidden one, and nothing is on the left of the first.
+        self.assertEqual(saved(insert(2), at=2), ('General', 'FFFFEE00', {1: (24, False), 2: (31, True), 3: (31, False)}))
+        self.assertEqual(saved(insert(0), at=0), ('General', None, {2: (24, False), 3: (31, True)}))
+        self.assertEqual(saved(shift('insertColumns', col=1, width=2), insert(3), at=3),
+                         ('General', 'FFFFEE00', {**{n: (24, False) for n in (1, 2, 3, 4)}, 5: (31, True)}))
+
     def test_comments(self):
         self.rich()
         self.book.create_sheet('Other')

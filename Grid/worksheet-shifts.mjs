@@ -152,6 +152,32 @@ export function projectedMerges(regions,inserts) {
   for (const insert of inserts) regions=shiftedRegions(regions,dimensions(legacyShift(insert)),true,true);
   return regions;
 }
+// As in Excel, a new column takes the width and the look of the column on its left. The writer does the same to the file
+// (InsertColumnStyles and InsertedCellStyles in FullEngine/WorkbookStructures.cs), so only what this session changed on the left is
+// saved for the new column. It takes no number format, which would turn 45 typed beside a column of dates into a date.
+const MAX_LOOKS=262144;
+function inheritLeft(store,attrs,d) {
+  const left=d.at-1, first=d.at, end=Math.min(MAX_COLS,d.at+d.n);
+  for(const key of ['widths','initialWidths']) {
+    const width=store[key].get(left);
+    if(width>0)for(let col=first;col<end;col++)attrs[key].set(col,width);
+  }
+  const looks=new Map(), cells={};
+  for(const key of ['formats','initialFormats']) {
+    cells[key]=[];
+    for(const [cell,format] of store[key]) {
+      const [col,row]=cell.split(',').map(Number);
+      if(col!==left)continue;
+      if(!looks.has(format)) {
+        const {numberFormat:_,...look}=format;
+        looks.set(format,Object.keys(look).length?look:null);
+      }
+      if(looks.get(format))cells[key].push([row,looks.get(format)]);
+    }
+    if(cells[key].length*(end-first)>MAX_LOOKS)return; // Many wide insertions beside a long formatted column: left to the file.
+  }
+  for(const key in cells)for(const [row,look] of cells[key])for(let col=first;col<end;col++)attrs[key].set(col+','+row,look);
+}
 function layout(store,d,legacy) {
   // Both worksheet commands and analysis output shift these pending edits.
   // An empty cell may still carry an unsaved clear, comment or format.
@@ -194,6 +220,7 @@ function layout(store,d,legacy) {
           throw new Error('No room to insert. This would remove column widths.');
       }
     }
+    if(d.add && d.at)inheritLeft(store,attrs,d);
   }
   return attrs;
 }

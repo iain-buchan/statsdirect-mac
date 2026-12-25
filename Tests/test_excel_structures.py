@@ -88,9 +88,10 @@ try:
     w.save(source)
     for stream in (False,True):
         out=insert(source,stream=stream,changes=[dict(name='Data',cells=[cell(1,1,.25,'number')])]);x=openpyxl.load_workbook(out)['Data']
-        assert x['B2'].value==.25 and x['B2'].number_format=='0.00%' and x['B2'].font.bold
-        assert x.column_dimensions['B'].width==25
-    print('PASS: inserted cells and columns inherit adjacent number formats, fonts and widths')
+        # The look, not the number format: 45 in a new column beside dates or percentages has to stay 45.
+        assert x['B2'].value==.25 and x['B2'].number_format=='General' and x['B2'].font.bold and x['B2'].font.color.rgb==x['A2'].font.color.rgb
+        assert x['A2'].number_format=='0.00%' and x.column_dimensions['B'].width==25
+    print('PASS: inserted cells and columns take the font, colour and width of the column on their left, and no number format')
 
     # Genuine Microsoft Excel pivot/slicer package. Never rewrite record indices,
     # slicer/cache relationships or connection payloads when moving worksheet cells.

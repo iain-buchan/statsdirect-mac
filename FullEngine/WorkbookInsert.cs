@@ -48,6 +48,7 @@ public static partial class WorkbookIO {
         // Results hold: no cell changes its value or its place. Values on a new worksheet can reach a formula only by INDIRECT or a run of worksheets.
         public bool Hold { get; init; }
         public bool NewValues { get; init; }
+        public CellStyles Styles { get; init; }     // where columns are inserted
         bool AnyDeleted => destinations != null && sheetOrder.Any(Deleted);
         public bool MayFollow(string formula) => (NewValues || AnyDeleted) && formula.Contains("INDIRECT(", StringComparison.OrdinalIgnoreCase);
         public bool Deleted(string sheet) => destinations != null && sheet != null && !destinations.ContainsKey(sheet);
@@ -240,7 +241,8 @@ public static partial class WorkbookIO {
             inserts = inserts.Where(s => origins[s.Name] != null).Select(s => s with { Name = origins[s.Name] }).ToList();
         }
         var refs = new ColumnReferences(inserts, names, tabs, shiftSheet, shift, settings) {
-            Hold = hold, NewValues = patches?.Any(s => s.Columns.Values.Any(c => c.Rows.Count > 0)) == true
+            Hold = hold, NewValues = patches?.Any(s => s.Columns.Values.Any(c => c.Rows.Count > 0)) == true,
+            Styles = inserts.Any(s => s.Inserts?.Count > 0) ? CellStyles.Open(source) : null
         };
         foreach (var info in package.Sheets.Where(s => refs.Deleted(s.Name)))
             foreach (var (type, part) in PartRelations(source, info.Entry).Where(r => r.type.EndsWith("/table")))
@@ -366,12 +368,13 @@ public static partial class WorkbookIO {
             SavePart(content, into);
         }
         foreach (var entry in source.Entries) {
-            if (entry.FullName.EndsWith('/') || entry.FullName == chainPart || removed.Contains(entry.FullName)) continue;
+            if (entry.FullName.EndsWith('/') || entry.FullName == chainPart || removed.Contains(entry.FullName) || refs.Styles?.Is(entry) == true) continue;
             using var into = output.CreateEntry(entry.FullName, CompressionLevel.Optimal).Open();
             if (replaced.TryGetValue(entry.FullName, out var doc)) { SavePart(doc, into); continue; }
             if (sheetParts.TryGetValue(entry.FullName, out var sheet)) InsertSheet(entry, into, sheet.Name, refs, headers.GetValueOrDefault(sheet.Name));
             else { using var from = entry.Open(); from.CopyTo(into); }
         }
+        refs.Styles?.CopyTo(output, source);
         return refs.Lost;
     }
 

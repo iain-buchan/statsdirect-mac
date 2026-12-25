@@ -10,7 +10,8 @@ export type DialogRequest = {
   command:keyof typeof titles; token:string; address:string; sheet:string;
   settings:{fontName:string;fontSize:number;headings:boolean;gridLines:boolean};
   format:Record<string,any>; comment:string; columns:{index:number;label:string}[]; column?:number; headerRow:boolean; hidden:boolean;
-  sortScope?:{manual:number;withHeader:number;hiddenColumns:number;hiddenBeside:string[];filtered:number};
+  // blocked: why the block cannot be sorted, or ''; blockedBelow: the same when its first row has the column names.
+  sortScope?:{blocked:string;blockedBelow:string;hiddenColumns:number;hiddenBeside:string[];hiddenRows:boolean};
 };
 // Hidden columns that hold data in the rows of a sort block but are not part of it.
 function besideNote(letters:string[]) {
@@ -19,6 +20,12 @@ function besideNote(letters:string[]) {
   return names.length===1
     ? ` Column ${names[0]} is hidden and outside this block, so its values will not move with the rows. To include it, cancel, unhide it, and select it with the others.`
     : ` Columns ${names.slice(0,-1).join(', ')} and ${names.at(-1)} are hidden and outside this block, so their values will not move with the rows. To include them, cancel, unhide them, and select them with the others.`;
+}
+function sortNote(scope:DialogRequest['sortScope']) {
+  return 'Sort the selected cells in place. Columns outside this block stay in their current order.'+
+    (scope?.hiddenColumns?' Hidden columns in this block move with their rows.':'')+
+    besideNote(scope?.hiddenBeside ?? [])+
+    (scope?.hiddenRows?' Hidden rows stay in place.':'');
 }
 export function needsWorksheetDialog(command:string, options:object) {
   return Object.hasOwn(titles,command) && !Object.keys(options).length;
@@ -35,8 +42,7 @@ export function WorksheetDialog({request,finish}:{
   const [error,setError] = useState('');
   const [mode,setMode] = useState('equals');
   const [header,setHeader] = useState(request.headerRow);
-  const [confirmed,setConfirmed] = useState(false);
-  const hiddenRows=(header?request.sortScope?.withHeader:request.sortScope?.manual)??0;
+  const blocked=(header?request.sortScope?.blockedBelow:request.sortScope?.blocked)??'';
   const [keys,setKeys] = useState([{key:columns[0]?.index,descending:false}]);
   // The add button disappears after adding the last available key.
   // Move focus to the affected key only after React has rendered it.
@@ -71,8 +77,8 @@ export function WorksheetDialog({request,finish}:{
     if (note) options={text:text('comment')};
     else if (command==='sheetSettings') options={gridLines:data.has('gridLines'),headings:data.has('headings')};
     else if (command==='sort') {
-      if (hiddenRows && !confirmed) return;
-      options=hiddenRows?{keys,header,confirmed:true}:{keys,header};
+      if (blocked) return;
+      options={keys,header};
     }
     else if (command==='autoFilter') options={column:Number(data.get('column')),mode,query:text('query'),header:data.has('header')};
     else {
@@ -103,7 +109,7 @@ export function WorksheetDialog({request,finish}:{
         <label><input type="checkbox" name="headings" defaultChecked={settings.headings}/>Row and column headings</label>
       </fieldset>}
       {command==='sort' && <>
-        <label><input type="checkbox" name="header" checked={header} onChange={e=>{setHeader(e.currentTarget.checked);setConfirmed(false);}}/>First selected row has column names</label>
+        <label><input type="checkbox" name="header" checked={header} onChange={e=>setHeader(e.currentTarget.checked)}/>First selected row has column names</label>
         {keys.map(({key,descending},i)=><div className="sort-key" key={i} role="group" data-sort-key={i+1} aria-label={'Sort key '+(i+1)}>
           <label>{i===0?'Sort by':'Then by'}<select value={key} onChange={e=>{
             const next=Number(e.currentTarget.value);
@@ -120,14 +126,7 @@ export function WorksheetDialog({request,finish}:{
             }}>Remove</button>}
         </div>)}
         {columns.length>keys.length && <button className="add-key" type="button" onClick={addKey}>Add sort key</button>}
-        <p id="worksheet-explanation" aria-live="polite">Sort the selected cells in place. Columns outside this block stay in their current order.
-          {request.sortScope?.hiddenColumns?' Hidden columns in this block move with their rows.':''}
-          {besideNote(request.sortScope?.hiddenBeside ?? [])}
-          {request.sortScope?.filtered?' Filtered rows stay in place.':''}
-          {hiddenRows?` The sort includes ${hiddenRows} hidden row${hiddenRows===1?'':'s'}. The same row positions stay hidden, so previously hidden values may become visible.`:''}
-        </p>
-        {hiddenRows>0 && <label><input type="checkbox" name="confirmHidden" checked={confirmed}
-          onChange={e=>setConfirmed(e.currentTarget.checked)}/>Include rows hidden by hand</label>}
+        <p id="worksheet-explanation" aria-live="polite">{blocked || sortNote(request.sortScope)}</p>
       </>}
       {command==='autoFilter' && <>
         <label>Column<select name="column" defaultValue={request.column}>{columns.map(({index,label})=><option key={index} value={index}>{label}</option>)}</select></label>
@@ -167,7 +166,7 @@ export function WorksheetDialog({request,finish}:{
       {error && <p role="alert">{error}</p>}
       <div className="dialog-actions">
         <button type="button" onClick={()=>finish()}>Cancel</button>
-        <button type="submit" disabled={hiddenRows>0 && !confirmed}>{command==='autoFilter'?'Filter':command==='sort'?'Sort':'OK'}</button>
+        <button type="submit" disabled={!!blocked}>{command==='autoFilter'?'Filter':command==='sort'?'Sort':'OK'}</button>
       </div>
     </form>
   </dialog>;

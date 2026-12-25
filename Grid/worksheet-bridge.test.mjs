@@ -19,7 +19,7 @@ const bundle=await build({
 const run=new Function('require','window','document','ResizeObserver','setTimeout','HTMLElement','requestAnimationFrame',
   bundle.outputFiles[0].text);
 
-function worksheet() {
+function worksheet({hiddenRow=true}={}) {
   const slots=[], messages=[];
   let index, effects, app, tree;
   function state(value) {
@@ -86,7 +86,7 @@ function worksheet() {
   render();
   api().applyWorkbook({name:'Example',sheets:[{name:'Data',rows:100,columns:4,headerRow:true,
     cells:[0,1,2].flatMap(row=>[0,1,2].map(col=>({row,col,kind:'text',text:'ABC'[col]+(row+1)}))),
-    hiddenSpans:[{first:1,last:1},{columns:true,first:1,last:1}]}]});
+    hiddenSpans:[...hiddenRow?[{first:1,last:1}]:[],{columns:true,first:1,last:1}]}]});
   render();
   const text=()=>api().csvData().split(/\r?\n/).map(row=>row.split(','));
   const command=(action,options,token)=>api().worksheetCommand(action,options,token);
@@ -178,33 +178,38 @@ test('hide and undo both notify the host before announcing changed data',()=>{
 });
 
 
-test('Sort keeps hidden IDs with records and requires approval to move manually hidden observations',()=>{
-  const w=worksheet();w.select(0,0,3,3);
-  assert.equal(w.command('sort').dialog,true);w.render();
-  const dialog=w.find(({type})=>type?.name==='WorksheetDialog');
-  assert.equal(dialog.request.address,'A1:C3');
-  assert.equal(dialog.request.sortScope.manual,1);
-  assert.equal(dialog.request.sortScope.hiddenColumns,1);
-  assert.deepEqual(dialog.request.sortScope.hiddenBeside,[]);
-  assert.deepEqual(dialog.request.columns.map(c=>c.index),[0,2]);
-  const options={keys:[{key:0,descending:true}],header:true};
-  const before=w.text();
-  assert.match(dialog.finish(options),/hidden/i);
-  assert.deepEqual(before,w.text());
+test('Sort waits while a row of the block is hidden, then keeps hidden IDs with their records',()=>{
+  const w=worksheet(), before=w.text(), options={keys:[{key:0,descending:true}],header:true};
+  const open=()=>{
+    w.select(0,0,3,3);
+    assert.equal(w.command('sort').dialog,true);w.render();
+    return w.find(({type})=>type?.name==='WorksheetDialog');
+  };
+  const waiting=open(), note='Row 2 is hidden, so this block cannot be sorted. To show it, cancel, choose Unhide under Row in the Worksheet menu, then sort again.';
+  assert.equal(waiting.request.address,'A1:C3');
+  assert.deepEqual(waiting.request.sortScope,{blocked:note,blockedBelow:note,hiddenColumns:1,hiddenBeside:[],hiddenRows:true});
+  assert.deepEqual(waiting.request.columns.map(c=>c.index),[0,2]);
+  assert.equal(waiting.finish({...options,confirmed:true}),note);
+  assert.deepEqual(w.text(),before);
+  waiting.finish();w.render();
+  w.select(0,0,3,3);assert.equal(w.command('unhideRows').ok,true);w.render();
   w.messages.length=0;
-  assert.equal(dialog.finish({...options,confirmed:true}),'');w.render();
-  assert.deepEqual(w.text().slice(0,3).map(row=>row.slice(0,3)),[['A1','B1','C1'],['A3','B3','C3'],['A2','B2','C2']]);
-  assert.equal(retired(w),1);
-  w.api().undo();w.render();assert.deepEqual(w.text(),before);assert.equal(retired(w),2);
-  w.api().redo();w.render();assert.equal(retired(w),3);
+  const dialog=open();
+  assert.deepEqual(dialog.request.sortScope,{blocked:'',blockedBelow:'',hiddenColumns:1,hiddenBeside:[],hiddenRows:false});
+  assert.equal(dialog.finish(options),'');w.render();
+  const sorted=[['A1','B1','C1'],['A3','B3','C3'],['A2','B2','C2']];
+  assert.deepEqual(w.text().slice(0,3).map(row=>row.slice(0,3)),sorted);
+  w.api().undo();w.render();assert.deepEqual(w.text(),before);
+  w.api().redo();w.render();assert.deepEqual(w.text().slice(0,3).map(row=>row.slice(0,3)),sorted);
+  assert.equal(retired(w),0);
 });
 test('Sort names a hidden column beside the block, which it leaves in place',()=>{
-  const w=worksheet();w.select(2,0,1,3);
+  const w=worksheet({hiddenRow:false});w.select(2,0,1,3);
   assert.equal(w.command('sort').dialog,true);w.render();
   const dialog=w.find(({type})=>type?.name==='WorksheetDialog');
   assert.deepEqual(dialog.request.sortScope.hiddenBeside,['B']);
   assert.equal(dialog.request.sortScope.hiddenColumns,0);
-  assert.equal(dialog.finish({keys:[{key:2,descending:true}],header:true,confirmed:true}),'');w.render();
+  assert.equal(dialog.finish({keys:[{key:2,descending:true}],header:true}),'');w.render();
   assert.deepEqual(w.text().slice(0,3).map(row=>row.slice(0,3)),[['A1','B1','C1'],['A2','B2','C3'],['A3','B3','C2']]);
 });
 test('a locked worksheet says so below the grid, and how to unlock it',()=>{
@@ -243,8 +248,8 @@ test('Two cells tiled over four rows wait for the full hidden destination and un
  d.finish(true);w.render();assert.deepEqual(w.text().slice(0,4).map(r=>r[0]),['value 1','value 2','value 1','value 2']);
  w.api().undo();w.render();assert.equal(w.text()[1][0],'A2');assert.equal(w.text()[2][0],'A3');
 });
-const openSort=()=>{
-  const w=worksheet();
+const openSort=(hiddenRow=false)=>{
+  const w=worksheet({hiddenRow});
   w.select(0,0,1,3);
   assert.equal(w.command('sort').dialog,true);w.render();
   const dialog=w.find(({type})=>type?.name==='WorksheetDialog');
@@ -285,7 +290,7 @@ test('A late plain paste cannot land behind Sort',()=>{
 test('Inspection while Sort is open leaves the original submit token intact',()=>{
   const {w,dialog}=openSort();
   const inspected=w.command('inspect');
-  assert.equal(dialog.finish({keys:[{key:0,descending:true}],header:false,confirmed:true}),'');
+  assert.equal(dialog.finish({keys:[{key:0,descending:true}],header:false}),'');
   assert.equal(inspected.ok,false);
 });
 test('Freeze is suspended behind Sort',()=>{
@@ -322,7 +327,7 @@ test('Shift F10 context on a hidden-gap cell uses the physical selection',async(
   assert.deepEqual([context.x,context.y],[204,81]);
 });
 test('After cancelling a modal, Edit Paste anywhere outside the gaps still works',()=>{
-  const {w,dialog}=openSort();dialog.finish();w.render();
+  const {w,dialog}=openSort(true);dialog.finish();w.render();
   w.api().editCommand('paste','new');w.render();
   const pending=w.find(({type})=>type?.name==='HiddenPasteDialog');
   assert.equal(pending.address,'A1:A3');
@@ -331,9 +336,9 @@ test('After cancelling a modal, Edit Paste anywhere outside the gaps still works
   w.api().editCommand('paste','new');
   assert.equal(w.text()[0][0],'new');
 });
-test('After a guarded failed command, confirmed Sort changes only selected columns',()=>{
+test('After a guarded failed command, Sort changes only selected columns',()=>{
   const {w,dialog}=openSort();w.command('inspect');
-  assert.equal(dialog.finish({keys:[{key:0,descending:true}],header:false,confirmed:true}),'');
+  assert.equal(dialog.finish({keys:[{key:0,descending:true}],header:false}),'');
   assert.deepEqual(w.text().slice(0,3).map(row=>row.slice(0,3)),[['A3','B1','C1'],['A2','B2','C2'],['A1','B3','C3']]);
 });
 test('Native menu state disables sheet commands for an open modal and restores them on cancel',()=>{

@@ -39,7 +39,7 @@ extension AnalysisWorkflowTests {
                 }
                 return nil
             }
-            guard let entry = find(NSApp.mainMenu?.item(withTitle:"Worksheet")?.submenu),
+            guard let entry = find(NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Worksheet" })?.submenu),
                   let action = entry.action else { throw NSError(domain:"Missing worksheet menu item " + command,code:1) }
             try await wait { viewer.validateMenuItem(entry) }
             try check(NSApp.sendAction(action,to:entry.target,from:entry), "native Worksheet menu dispatches " + command)
@@ -81,10 +81,30 @@ extension AnalysisWorkflowTests {
         try await wait { try await yes(grid,"document.querySelector('footer [role=status]').textContent.includes('1 hidden column')") }
         let withID = privateBoard.string(forType:.string) ?? ""
         try check(withID.contains("777\thidden sentinel\t"), "Copy keeps the hidden ID with its score and reports the column")
+        // Starting from an active native text field must not strand the keyboard there.
+        let draft = NSTextField(string:"Keep this draft")
+        draft.frame = NSRect(x:8,y:8,width:160,height:24)
+        viewer.window.contentView?.addSubview(draft)
+        defer { draft.removeFromSuperview() }
+        try check(viewer.window.makeFirstResponder(draft) && draft.currentEditor() != nil, "a native draft has the keyboard before Sort")
         try await run("sort")
         try await flag("dialogOpen",true)
         try check(try await yes(grid,"document.querySelector('#worksheet-explanation').textContent.includes('Hidden columns')"),
                   "Sort explains which hidden identifier columns will move")
+        try await wait { try await yes(grid,"!!document.activeElement?.closest('.worksheet-dialog[open]')") }
+        let focused = try await yes(grid,"document.hasFocus()")
+        try check(focused && draft.currentEditor() == nil, "Sort takes the keyboard even when a native field had focus")
+        for type: NSEvent.EventType in [.keyDown, .keyUp] {
+            guard let escape = NSEvent.keyEvent(with:type,location:.zero,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                windowNumber:viewer.window.windowNumber,context:nil,characters:"\u{1B}",charactersIgnoringModifiers:"\u{1B}",
+                isARepeat:false,keyCode:53) else { throw NSError(domain:"Cannot create Escape event",code:1) }
+            viewer.window.sendEvent(escape)
+        }
+        try await flag("dialogOpen",false)
+        try check(draft.stringValue == "Keep this draft", "Escape cancels Sort and preserves the native draft")
+        draft.removeFromSuperview()
+        try await run("sort")
+        try await flag("dialogOpen",true)
         try await dismiss("Sort")
         try await flag("dialogOpen",false)
         try await values("30,777,10,20")

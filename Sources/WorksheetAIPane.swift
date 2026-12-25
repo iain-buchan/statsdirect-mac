@@ -3845,8 +3845,8 @@ final class WorksheetAIPlotLabel: NSTextField {
         guard index >= 0 else { showNotice(ConversationRScript.unmatchedNotice); return false }
         // Code that reads worksheet values takes the fixed values it reads with it, before the code (Windows 5.4.10).
         let copied = ConversationRScript.forClipboard(chat.messages, messageIndex: place, code: blocks[index].text)
-        NSPasteboard.general.clearContents()
-        return NSPasteboard.general.setString(copied, forType: .string)
+        viewer.worksheetPasteboard.clearContents()
+        return viewer.worksheetPasteboard.setString(copied, forType: .string)
     }
 }
 

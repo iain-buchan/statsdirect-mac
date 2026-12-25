@@ -2478,14 +2478,9 @@ extension WorksheetAIHarness {
             try check(viewer.documents.count == tabs,
                       "Open in R on Suggested R code whose `before` is \(before is NSNull ? "not a list" : "not the R code before it") opens nothing and says so")
         }
-        let board = NSPasteboard.general
-        let saved = board.pasteboardItems?.map { item in
-            item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) { $0[$1] = item.data(forType: $1) }
-        } ?? []
-        defer {
-            board.clearContents()
-            board.writeObjects(saved.map { data in let item = NSPasteboardItem(); for (type, value) in data { item.setData(value, forType: type) }; return item })
-        }
+        let board = NSPasteboard.withUniqueName(), originalBoard = viewer.worksheetPasteboard
+        viewer.worksheetPasteboard = board
+        defer { viewer.worksheetPasteboard = originalBoard; board.releaseGlobally() }
         board.clearContents(); board.setString("unchanged", forType: .string)
         pane.showNotice("")
         // The page shows the block with a line that the saved reply does not have.

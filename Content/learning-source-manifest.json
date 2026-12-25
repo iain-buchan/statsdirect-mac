@@ -2,13 +2,13 @@
   "schemaVersion": 1,
   "format": "statsdirect-published-content-v1",
   "publisher": "StatsDirectHelpEditor",
-  "publicationId": "aa8810a5-0f36-4dfd-9f93-00c3f68bf04a",
-  "publishedAtUtc": "2026-12-24T12:52:31.8984381+00:00",
+  "publicationId": "44fc8d77-be7d-4eae-8c0b-201f8ae0591a",
+  "publishedAtUtc": "2026-12-25T11:19:01.4467328+00:00",
   "producer": {
     "version": "1.0.7\u002Bd0c65c553c8194c4733066b0367a54d2a37bb11e",
     "sourceCommit": "d0c65c553c8194c4733066b0367a54d2a37bb11e"
   },
-  "helpSourceSha256": "cdbb00311606e4edd9fec4a2e41f21dfe0bc9a6d45e4bfc073a4fd4f1e81cf13",
+  "helpSourceSha256": "f4dfa4aeece4ba1f9d6880f68603c86e4c2511a1774337109c56abd555385f75",
   "tutorSourceSha256": "dfa4de631808c413ad441d3e292d99f120fd9aa9cced6e4ef8659707d32d4f58",
   "artifacts": {
     "website": {
@@ -28,7 +28,7 @@
         {
           "path": ".statsdirect-help-website.json",
           "bytes": 120917,
-          "sha256": "1b3faf18664490606da9e00231fe41fab7e58fec3559dbee6945c1bc4db32407"
+          "sha256": "59486804dee23ac2cdcd0d0f499356ed2803197462bd7a7c3947cd593f788bb5"
         },
         {
           "path": "Data/Alias.xml",
@@ -277,8 +277,8 @@
         },
         {
           "path": "basics/script_ai.htm",
-          "bytes": 24691,
-          "sha256": "940a27fb4508f554078851eaf7cc671cf910d5507d6b750aefb5a1c1e9227d88"
+          "bytes": 25115,
+          "sha256": "e10446425fbdba1e37498be485d2a656df5a8747c7b3d34e2d44322e594a7d47"
         },
         {
           "path": "basics/statistics.htm",
@@ -297,18 +297,18 @@
         },
         {
           "path": "basics/worksheet.htm",
-          "bytes": 18115,
-          "sha256": "b7e802040326834312a16680f23a4b50266fa0a22e993fde48ec408c27a48574"
+          "bytes": 18465,
+          "sha256": "6924080e04c1c0b9e3a6e2bd3d88e5720c92d6cd7e38ec6ae9b27b15b5ecefd2"
         },
         {
           "path": "basics/worksheet_ai.htm",
-          "bytes": 22869,
-          "sha256": "c975d57e1578bdcad0e4c836c02024804fd22ee5fb19f4837fa3401d271fa60c"
+          "bytes": 23157,
+          "sha256": "81b21706fb8f22d34e70591159668ddda268ecf5911ed41b8eb81b984c8dd843"
         },
         {
           "path": "build-info.json",
           "bytes": 219,
-          "sha256": "39973412998e67a78b47c2e0c23ff0a8b3702ae1a42b26bbcda5dceda53eb4da"
+          "sha256": "8b5ee5ade042abeb39838405434b941d0ffcc28a5cce607fad38453227527b5f"
         },
         {
           "path": "chi_square_tests/22.htm",
@@ -542,8 +542,8 @@
         },
         {
           "path": "data_preparation/sorting_worksheet.htm",
-          "bytes": 12663,
-          "sha256": "f594e43710b4ae3a68316a24b1f3001e1b5e7682cd3e5e1842fbd26984c13351"
+          "bytes": 13362,
+          "sha256": "ca41fa4d3d3b15cf417aade77aeaffa1cee34a00560732caa2859e52d7f7f810"
         },
         {
           "path": "data_preparation/standardization.htm",
@@ -937,8 +937,8 @@
         },
         {
           "path": "menus/open_file.htm",
-          "bytes": 8249,
-          "sha256": "656de1d0f7613626b9f46a70389b7daf0630b449f7ac938c5d50828377dc43a9"
+          "bytes": 8806,
+          "sha256": "3c6d96ecbd37eeb470f81b1342806a01dd74b7222748fc93e36d03184bc29d2a"
         },
         {
           "path": "menus/page_setup.htm",
@@ -977,8 +977,8 @@
         },
         {
           "path": "menus/save.htm",
-          "bytes": 8051,
-          "sha256": "0d60bfdcd10da48ef77258de13ce7b1ca7edd03156e801215acbf87208272e73"
+          "bytes": 8052,
+          "sha256": "62322a764cf4027277982f73894d670b090a81faf49bd838ed6a7c30ad7fb82b"
         },
         {
           "path": "menus/save_as.htm",
@@ -3513,7 +3513,7 @@
         {
           "path": "resources/help-editor-runtime/publication.json",
           "bytes": 132,
-          "sha256": "be0c40199a7c274e9dcc1d6a69e55c5b55ba2d565993e5fd32d9a67754a5c537"
+          "sha256": "6f261ce311a6f5e0cf7e7373465af5e1ad69b415b2393a72d7440f5a3a8f12d5"
         },
         {
           "path": "resources/help-editor-runtime/topic.css",
@@ -4102,8 +4102,8 @@
         },
         {
           "path": "search-index.js",
-          "bytes": 909890,
-          "sha256": "6aa6d048537b1395796e92a27432c2943fb8df6c26bc612fdac447ee96798cdc"
+          "bytes": 911845,
+          "sha256": "c6c4616490e7e5b810c2c97a54f3bd248a15076cfb078b299aef7089d178a3b5"
         },
         {
           "path": "survival_analysis/abridged_life_table.htm",
@@ -4207,13 +4207,13 @@
         },
         {
           "path": "workbook/delete_worksheet.htm",
-          "bytes": 7827,
-          "sha256": "ac56fbb027005cfb31357833e36844ef5528c482044c31f94d5a2c26f3354e5f"
+          "bytes": 7922,
+          "sha256": "4574ee91221649f4cc73e192617aab4dcb48d5a1824cd6aca811ef3e20e73ddc"
         },
         {
           "path": "workbook/exporting_data.htm",
-          "bytes": 8160,
-          "sha256": "7b42f8a5380feb68ea24d86d8f3ee97fd19400dad552591fa0517c4ae145a381"
+          "bytes": 8417,
+          "sha256": "7484cd60558c20b81af039e3950ed48557a55bbedf8a2b5a1a849dc7199e8b25"
         },
         {
           "path": "workbook/fill_down.htm",
@@ -4322,13 +4322,13 @@
         },
         {
           "path": "workbook/hide_column.htm",
-          "bytes": 7745,
-          "sha256": "5e7d76844d8973d9464d4981c94ea7d3af764c8c01a9e75d24ffbda05806077a"
+          "bytes": 7858,
+          "sha256": "0c93a1e621a2f6af1285ffee3830573662df6fb5db284ef26170047fff8dd405"
         },
         {
           "path": "workbook/hide_row.htm",
-          "bytes": 7730,
-          "sha256": "29b186d7d3f5ed86fd31a2065f0842621bcdeac9062fb4bd6ac0598973425499"
+          "bytes": 7840,
+          "sha256": "de7d4de0ce29203734cea98c36e2c21d78f1079d5dd3e6a9b0ae2d06d5de32ec"
         },
         {
           "path": "workbook/importing_data.htm",
@@ -4392,8 +4392,8 @@
         },
         {
           "path": "workbook/selecting_data.htm",
-          "bytes": 10428,
-          "sha256": "202c94d30c4246248ed7a60b70d84735105ef43fc91fe79c0fed3720bd2d4aec"
+          "bytes": 11040,
+          "sha256": "9a346a9fc85aeea51976b15413cfcae540d930811662a12877660130f80d369a"
         },
         {
           "path": "workbook/set_area_to_print.htm",
@@ -4407,8 +4407,8 @@
         },
         {
           "path": "workbook/undo.htm",
-          "bytes": 7955,
-          "sha256": "d80b241213f79c2152483e128bae157b3d944b3e3db1af8ed1a588c20143b4a0"
+          "bytes": 8127,
+          "sha256": "a97492c26d1ee51e46c71cdb04cf4b13c522a63b8f50ac612643d2ab493f832b"
         },
         {
           "path": "workbook/unhide_column.htm",
@@ -4422,8 +4422,8 @@
         },
         {
           "path": "workbook/workbook_basics.htm",
-          "bytes": 18870,
-          "sha256": "835857f970670f30fb1a4155ac988562fa40b024ecab880091c26316a425c8db"
+          "bytes": 19373,
+          "sha256": "7ef228b603510a9929a92201d76324012b29382248b7fe8741a31f4b20dadbea"
         },
         {
           "path": "workbook/workbook_options.htm",
@@ -4450,8 +4450,8 @@
       "files": [
         {
           "path": ".statsdirect-desktop-help.json",
-          "bytes": 223130,
-          "sha256": "56d16855e3f87f63f88dfeee01690590f936af2a9410255ce5e6fa4b259ddb02"
+          "bytes": 223129,
+          "sha256": "afc1fb7671ecc241816b7c38c497c1d4a761487323bb370c548e230c9ba8413d"
         },
         {
           "path": ".statsdirect-help-output.json",
@@ -4705,8 +4705,8 @@
         },
         {
           "path": "basics/script_ai.htm",
-          "bytes": 24714,
-          "sha256": "2a7e3e0187c7b2a1511b1e4b5103ba9a0122db11219cf68b258615af28eb94d1"
+          "bytes": 25138,
+          "sha256": "0013bd5abfb23c424d0128db669e501627c5e9590f1709c163c85d2f1a51b3ec"
         },
         {
           "path": "basics/statistics.htm",
@@ -4725,18 +4725,18 @@
         },
         {
           "path": "basics/worksheet.htm",
-          "bytes": 18138,
-          "sha256": "2f1f39681ed13ed594c986c445905ceb403096e414ca96f5f547cabe8b979e55"
+          "bytes": 18488,
+          "sha256": "364d0957b0606dbc2087883d24079a298fb7b008554977f2fa2b53b1256de633"
         },
         {
           "path": "basics/worksheet_ai.htm",
-          "bytes": 22892,
-          "sha256": "8836d76f67b5a3ad8308bdcde56496b16c5747be3296a51728037f23eabb7989"
+          "bytes": 23180,
+          "sha256": "bb0cff2c3def76fd6fc392e3de3e84db41581797b1fcd571029578e0175fb6bd"
         },
         {
           "path": "build-info.json",
           "bytes": 220,
-          "sha256": "35a5cd471e8454f978034061c11c66590e586ac9030457b5fb8f4a4f9bbb689e"
+          "sha256": "ddf4b88e2dadec0b56c94769f3945dcfb192becdc792e6e6c8b2c2e45ca1c1e6"
         },
         {
           "path": "chi_square_tests/22.htm",
@@ -4970,8 +4970,8 @@
         },
         {
           "path": "data_preparation/sorting_worksheet.htm",
-          "bytes": 12686,
-          "sha256": "8c844892d2a27cdbfab02572a7adaaa3bcd0cfc209588f9b2dc4d62a4878e470"
+          "bytes": 13385,
+          "sha256": "cd817d3b293a54243c6f02e78a8a2662b761694ec9084008aa5067e3c5cf9170"
         },
         {
           "path": "data_preparation/standardization.htm",
@@ -5365,8 +5365,8 @@
         },
         {
           "path": "menus/open_file.htm",
-          "bytes": 8272,
-          "sha256": "64767b5cfbb54b283c69bfe1ecdde98edf0a1b92c39b99a15b0a4542da451436"
+          "bytes": 8829,
+          "sha256": "511af618cb112954827f86517056eb93ec59107d0a3aae6573bc05b076b8a099"
         },
         {
           "path": "menus/page_setup.htm",
@@ -5405,8 +5405,8 @@
         },
         {
           "path": "menus/save.htm",
-          "bytes": 8074,
-          "sha256": "25fd42b03ebc3fa9cee1af1ee5c4aaa0d0685ef88857e03272a9a7fc1f503f1b"
+          "bytes": 8075,
+          "sha256": "a1c414b6e09fd9efe0486fa5adb9fe8e2260954d7b3f36b61ed6d1185d080563"
         },
         {
           "path": "menus/save_as.htm",
@@ -7941,7 +7941,7 @@
         {
           "path": "resources/help-editor-runtime/publication.json",
           "bytes": 133,
-          "sha256": "e145e9d190af888e055548e872ffee35de1e1030847868806e36c954936328f7"
+          "sha256": "f436c7842666d1988372e59c87e5a9eca9b1959df5bd32708f19a7eacc64e991"
         },
         {
           "path": "resources/help-editor-runtime/topic.css",
@@ -8530,8 +8530,8 @@
         },
         {
           "path": "search-index.js",
-          "bytes": 909932,
-          "sha256": "410f8720edd8b4f5ded8cf47f4f71fc434bc398d2ef8bc404cf3ad871e09c1a5"
+          "bytes": 911887,
+          "sha256": "21782d83f07c1eff0e3e0fb67e6eb07b78ba8974677f343aa901a12e3e0361e7"
         },
         {
           "path": "survival_analysis/abridged_life_table.htm",
@@ -8635,13 +8635,13 @@
         },
         {
           "path": "workbook/delete_worksheet.htm",
-          "bytes": 7850,
-          "sha256": "1e9a7a3297b30401f29594e9e9005620d27ab77dfcaef4989ce80b77b168d76f"
+          "bytes": 7945,
+          "sha256": "30d67f238a3b0a65f9c585bb6681c850ef348e0a333df2bca07c8691d217fa96"
         },
         {
           "path": "workbook/exporting_data.htm",
-          "bytes": 8183,
-          "sha256": "6d5188c5a38f51d1ca61de58389cd063054b7e7b2eeb5a4e565cc0526a8a49f5"
+          "bytes": 8440,
+          "sha256": "e751f112edca35047521a270bc1b056b48ce13667745ed1e9056c0326268aa84"
         },
         {
           "path": "workbook/fill_down.htm",
@@ -8750,13 +8750,13 @@
         },
         {
           "path": "workbook/hide_column.htm",
-          "bytes": 7768,
-          "sha256": "64aedcdf1cd4689da9ac41c8e8e5201c97e24f726f63c9102999a14462e40f0a"
+          "bytes": 7881,
+          "sha256": "e6769749bd215f27598f63b63ea6b016e4e776a0b6ae3878a21503d703ae3b15"
         },
         {
           "path": "workbook/hide_row.htm",
-          "bytes": 7753,
-          "sha256": "15e2aa8e34b8c8076e3d789c9173ae4f2ab985d36a5bd19bf689419d37e40c8d"
+          "bytes": 7863,
+          "sha256": "fcba5fb663546d817b9814e43ec3fbbbdef458430085e4905ec3dcab2ceaad7a"
         },
         {
           "path": "workbook/importing_data.htm",
@@ -8820,8 +8820,8 @@
         },
         {
           "path": "workbook/selecting_data.htm",
-          "bytes": 10451,
-          "sha256": "548e469eef13d67b5b1598f69e728dc2650149164dd2f9771d56f531b668471a"
+          "bytes": 11063,
+          "sha256": "40abc84762ab47c86a2c5979e0dba02cba78d4ec0a89d10cc201f5a8f9773cc8"
         },
         {
           "path": "workbook/set_area_to_print.htm",
@@ -8835,8 +8835,8 @@
         },
         {
           "path": "workbook/undo.htm",
-          "bytes": 7978,
-          "sha256": "7210974fede7270bf278d41a67680b3e0cbb39a5edf4fe290403b6ac0a73bbe6"
+          "bytes": 8150,
+          "sha256": "f9fc90ccd2f5584be0be760fa2bbb052f23695b5e5581aa3328cae4d290fc6ca"
         },
         {
           "path": "workbook/unhide_column.htm",
@@ -8850,8 +8850,8 @@
         },
         {
           "path": "workbook/workbook_basics.htm",
-          "bytes": 18893,
-          "sha256": "ce12405a62d0d4b4b26e4c0806950921a7e6d5e85dacd5fd3f8f9d65a4d0a2a6"
+          "bytes": 19396,
+          "sha256": "832686dd9d7a2a7617c0b5a5578f5c32c0385f86368daa67799e3e666e914c2a"
         },
         {
           "path": "workbook/workbook_options.htm",
@@ -8895,7 +8895,7 @@
         {
           "path": "manifest.json",
           "bytes": 45742,
-          "sha256": "4bbe180d0f54bd870c81ae5ef0a06eb55346a81ca33310297c7320ef870e78b2"
+          "sha256": "71aee68c55ee09c0bf6a289fc9f815d1d3b15109d95d968033212fbc44ec8654"
         },
         {
           "path": "questions.json",

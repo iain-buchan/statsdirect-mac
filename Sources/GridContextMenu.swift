@@ -29,6 +29,8 @@ extension Viewer {
             item.isEnabled = command == "selectAll" || editable && (!readOnlyCell || command == "copy") && (command != "paste" || canPaste)
             menu.addItem(item)
         }
+        menu.addItem(.separator())
+        addSheetCommands(to: menu, document: doc, token: token)
         return menu
     }
 

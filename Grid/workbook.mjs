@@ -1,3 +1,4 @@
+import {loadLayout,layoutEdit} from './worksheet-layout.mjs';
 import { loadGraphicalModels } from './graphical-book.mjs';
 import { GridStore, columnName, kindIndex, editHistory } from './store.mjs';
 import { rTableFingerprint, rTableGuarded } from './r-data.mjs';
@@ -23,8 +24,35 @@ function dateAboveAnother(store, c) {
     if (store.kind(c, r) === 'text' && isDateText(store.get(c, r))) return true;
   return false;
 }
-// Whether rows that Excel hides, or filters out, hold anything. This worksheet shows them, and analyses read them.
+// Whether rows that Excel hides, or filters out, hold anything. Analyses omit these rows.
 export const showsHiddenRows = sheet => (sheet.hiddenSpans ?? []).some(span => !span.columns && span.first < sheet.store.usedRows());
+
+// Hidden positions as loaded and now, one axis at a time.
+function hiddenAxisDiffers(now, loaded, columns = false) {
+  if (now === loaded) return false;
+  const axis = spans => (spans ?? []).filter(s => !!s.columns === columns), a = axis(now), b = axis(loaded);
+  return a.length !== b.length || a.some((s, i) => s.first !== b[i].first || s.last !== b[i].last);
+}
+// Whether a formula may take a value from this worksheet: it names the sheet or a run of sheets, or it has INDIRECT or a defined name,
+// whose cells are not known here.
+function mayReadSheet(formula, name) {
+  const wanted = name.toUpperCase(), rest = formula.replace(/"[^"]*"/g, ' ').toUpperCase();
+  let named = false;
+  const outside = rest.replace(/'((?:[^']|'')+)'!|([^\s'"()+\-*\/^&=<>,;{}!%]+)!/g, (_, quoted, plain) => {
+    const sheet = quoted?.replace(/''/g, "'") ?? plain;
+    if (sheet === wanted || sheet.includes(':')) named = true;
+    return ' ';
+  });
+  // A short defined name or table like Amt or Tbl is not a column unless used as a whole-column reference.
+  const tokens = outside.replaceAll('$','').replace(/\b[A-Z]{1,3}\s*:\s*[A-Z]{1,3}\b/g,' ');
+  return named || (tokens.match(/[A-Z_\\\u0080-\uFFFF][\w.\\\u0080-\uFFFF]*(?:\s*\()?/g) ?? []).some(word => word.endsWith('(')
+    ? /^INDIRECT\b/.test(word) : !/^(?:[A-Z]{1,3}\d+|TRUE|FALSE)$/.test(word));
+}
+// Whether a formula could take a value from a worksheet added later: by INDIRECT, or by a run of worksheets it may stand in.
+function mayReadNewSheet(formula) {
+  const rest = formula.replace(/"[^"]*"/g, ' ');
+  return /\bINDIRECT\s*\(/i.test(rest) || /'[^']*:(?:[^']|'')*'!|[^\s'"()+\-*\/^&=<>,;{}!%:]+:[^\s'"()+\-*\/^&=<>,;{}!%:]+!/.test(rest);
+}
 
 export class WorkbookStore {
   constructor(example) {
@@ -44,6 +72,12 @@ export class WorkbookStore {
   // ({col, rows, nums, texts}) with a `kindOf(text)` function, as produced by the CSV loader.
   load(workbook) {
     this.revision++;
+    this.usedSheetRemoved = false;
+    // The engine includes functions inside Excel defined names, which the page never receives.
+    this.readsVisibility = workbook.formulaInputs?.hiddenRows;
+    this.readsTabs = workbook.formulaInputs?.tabs;
+    this.readsFormat = workbook.formulaInputs?.format;
+    this.readsNewSheets = undefined;
     const sheets = workbook.sheets.map(sheet => {
       const store = new GridStore();
       store.columns = Array.from({
@@ -52,7 +86,11 @@ export class WorkbookStore {
       store.rows = Math.max(100, sheet.rows);
       store.excelRows = true;
       store.csvRows = sheet.csvRows ?? 0;
+      store.hiddenSpans = sheet.hiddenSpans ?? [];
+      store.locked = !!sheet.locked;
+      store.lockProtected = !!sheet.lockProtected;
       store.formulaRegions = sheet.formulaRegions ?? [];
+      loadLayout(store,sheet);
       // A sheet carries typed `columnar` records (decoded from a snapshot file), per-column
       // `batches` from the CSV loader, per-cell `cells`, or a combination.
       if (sheet.columnar) store.setLoadedColumns(sheet.columnar);
@@ -77,8 +115,12 @@ export class WorkbookStore {
         rFingerprint: rTableGuarded(sheet) ? rTableFingerprint(store) : undefined,
         name: sheet.name,
         hidden: sheet.hidden,
-        hiddenSpans: sheet.hiddenSpans ?? [],
-        mergedRegions: sheet.mergedRegions ?? [],
+        sourceName: workbook.id && !workbook.dataCopy ? sheet.name : null,
+        initialSpans: store.hiddenSpans,
+        initialLock: store.locked,
+        get hiddenSpans() { return store.hiddenSpans; },
+        set hiddenSpans(value) { store.hiddenSpans = value; },
+        get mergedRegions() { return store.mergedRegions; },
         date1904: !!sheet.date1904,
         lettersOnly: !!workbook.dataCopy,
         store
@@ -86,6 +128,8 @@ export class WorkbookStore {
     });
     if (!sheets.length) throw new Error('The workbook contains no worksheets.');
     this.sheets = sheets;
+    this.sourceSheets = sheets.slice();
+    this.structureProtected = !!workbook.structureProtected;
     this.name = workbook.name;
     this.graphicalModelsWarning = loadGraphicalModels(this, workbook);
     this.imported = true;
@@ -95,12 +139,28 @@ export class WorkbookStore {
     this.edited = false;
     return Math.max(0, sheets.findIndex(s => !s.hidden));
   }
+  // How many formula cells the workbook has now; formulaCount is what the file held.
+  get formulaCells() {
+    return this.formulaCount && this.sheets.reduce((total,{store})=>store.cols.reduce((n,col)=>n+col.formula.size,total),0);
+  }
   // Undo and Redo act on the whole workbook, as on Windows: the latest edit first, whichever worksheet holds it. Each returns the place
   // of the worksheet that changed, or -1 when there is nothing to undo or to redo.
+  worksheetEdits(target,proposed=[]) {
+    let any=this.sheets.length !== this.sourceSheets?.length;
+    const edits=this.sheets.map((sheet,index)=>{
+      const edit=layoutEdit(sheet,sheet===target?proposed:[]);
+      if (this.sourceSheets?.[index] !== sheet || sheet.sourceName && sheet.sourceName!==sheet.name ||
+          Object.keys(edit).length>2 || sheet.renamed) any=true;
+      return edit;
+    });
+    return any?edits:undefined;
+  }
   undoSheet() {
     let sheet = -1, latest = 0;
     this.sheets.forEach(({store}, i) => { const step = store.undoStack.at(-1); if (step && step.order > latest) { latest = step.order; sheet = i; } });
-    return sheet;
+    // The history budget is per sheet. Do not skip an expired change on a
+    // different tab, such as an edit to the sheet this step would remove.
+    return this.sheets.some(({store}) => store.expiredOrder > latest) ? -1 : sheet;
   }
   redoSheet() {
     let sheet = -1, earliest = Infinity;
@@ -110,12 +170,46 @@ export class WorkbookStore {
     });
     return sheet;
   }
-  undo() { const sheet = this.undoSheet(); return sheet >= 0 && this.sheets[sheet].store.undo() ? sheet : -1; }
+  undo() {
+    const current=this.sheets[this.undoSheet()];
+    return current?.store.undo() ? this.sheets.indexOf(current) : -1;
+  }
   redo() { const sheet = this.redoSheet(); return sheet >= 0 && this.sheets[sheet].store.redo() ? sheet : -1; }
   changed() {
     this.revision++;
     this.edited = true;
-    for (const sheet of this.sheets) sheet.store.formulasStale = true;
+    const changed = this.resultsChanged();
+    for (const sheet of this.sheets) sheet.store.formulasStale = changed;
+  }
+  // Excel calculated the formula results in the file, and StatsDirect calculates none. They hold while each cell keeps its value and
+  // its place, except where a formula can itself read the sheet structure, formatting or visibility.
+  // Compare against the loaded state so Undo restores the use of the saved results.
+  // WorkbookIO.cs, Save, keeps the saved results by the same rule.
+  resultsChanged() {
+    if (this.usedSheetRemoved) return true;
+    const changed = this.sheets.filter(({store}) => store.valueSteps > 0);
+    if (changed.some(sheet => !this.sourceSheets || this.sourceSheets.includes(sheet))) return true;
+    this.readsNewSheets ??= this.sheets.some(({store}) => store.someFormula(mayReadNewSheet));
+    if (changed.length && this.readsNewSheets) return true;
+    if (this.sourceSheets && (this.sourceSheets.length !== this.sheets.length ||
+        this.sheets.some((s,i)=>s!==this.sourceSheets[i] || s.sourceName && s.name!==s.sourceName))) {
+      this.readsTabs ??= this.sheets.some(({store}) => store.someFormula(text =>
+        /\b(?:INDIRECT|SHEETS?|CELL|FORMULATEXT)\s*\(/i.test(text)));
+      if (this.readsTabs) return true;
+    }
+    this.readsFormat ??= this.sheets.some(({store}) => store.someFormula(text => /\bCELL\s*\(/i.test(text)));
+    if (this.readsFormat && this.sheets.some(s => {
+      const edit=layoutEdit(s);
+      return edit.styles || edit.widths || edit.settings?.fontName || edit.settings?.fontSize ||
+        edit.hiddenSpans && hiddenAxisDiffers(edit.hiddenSpans,s.initialSpans,true);
+    })) return true;
+    if (!this.sheets.some(({store, initialSpans}) => hiddenAxisDiffers(store.hiddenSpans, initialSpans))) return false;
+    this.readsVisibility ??= this.sheets.some(({store}) => store.someFormula(text => /\b(?:SUBTOTAL|AGGREGATE)\s*\(/i.test(text)));
+    return this.readsVisibility;
+  }
+  // Called as a worksheet is deleted, which Undo cannot bring back.
+  sheetRemoved(name, sheets) {
+    if (sheets.some(({store}) => store.someFormula(text => mayReadSheet(text, name)))) this.usedSheetRemoved = true;
   }
   // Visits the cells a save must write, as (sheetIndex, col, row, text, kind). For a workbook
   // backed by a file: loaded cells edited since loading (including those now blank), then

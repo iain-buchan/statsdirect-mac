@@ -31,7 +31,7 @@ public static partial class WorkbookIO {
     // Above this many cells (original plus edits) a patch streams instead of loading ClosedXML.
     public const int ClosedXmlCells = 1000000;
     const int MaxRows = 1048576, MaxCols = 16384;
-    static readonly ConcurrentDictionary<string, (string path, long cells, bool hasFormulas)> originals = new();
+    static readonly ConcurrentDictionary<string, (string path, long cells, bool hasFormulas, Dictionary<string, bool> locks, List<string> names, Dictionary<string,bool> filters, Dictionary<string, List<HiddenSpan>> hidden, FormulaInputs inputs)> originals = new();
     static WorkbookIO() {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { foreach (var original in originals.Values) { try { File.Delete(original.path); } catch { } } };
@@ -50,12 +50,26 @@ public static partial class WorkbookIO {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<FormulaRegion> MergedRegions = null,
         // Whether the workbook counts its dates from 1904 (true, or absent): the grid holds a date as text, and this is what
         // turns it back into the number that the file holds.
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Date1904 = null);
-    // Zero-based inclusive row/column intervals. These never change calculations or Save As.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Date1904 = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Locked = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? LockProtected = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Freeze Freeze = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<ColumnWidth> Widths = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ViewSettings Settings = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<CellStyle> Styles = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? StylesOmitted = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<CellNote> Comments = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PageSettings PageSetup = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SheetFilter AutoFilter = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FilterBlocked = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FilterRowsBlocked = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<FormulaRegion> HyperlinkCells = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HyperlinkSortBlocked = null);
+    // Zero-based inclusive row/column intervals, in final sheet coordinates when saving.
     public sealed record HiddenSpan(bool Columns, int First, int Last);
     public sealed record Patch(string Name, List<Cell> Cells);
     public sealed record Request(string Action, string Path, string Id, List<Patch> Sheets, string Snapshot, bool Stream = false, List<SheetInserts> Inserts = null, string Password = null, bool? Existing = null, ChosenFile Chosen = null,
-        JsonElement? GraphicalModels = null, Dictionary<string, GraphicalAnchor> GraphicalAnchors = null);
+        JsonElement? GraphicalModels = null, Dictionary<string, GraphicalAnchor> GraphicalAnchors = null, List<WorksheetEdit> WorksheetEdits = null);
     // What the app found at the name as its save panel closed (Sources/FileReplacement.swift, ChosenName.engineRequest).
     public sealed record ChosenFile(long Size, long Seconds, long Nanoseconds, string Sha256);
     // Columns inserted into an opened worksheet by the grid (a write-back placed before existing columns), in the
@@ -131,7 +145,17 @@ public static partial class WorkbookIO {
         public readonly List<FormulaRegion> FormulaRegions = new();
         // The same zero-based rectangle shape, kept separate from formula and value data.
         public readonly List<FormulaRegion> MergedRegions = new();
+        public readonly List<FormulaRegion> HyperlinkCells = new();
+        public bool HyperlinkSortBlocked;
         public readonly List<HiddenSpan> HiddenSpans = new();
+        public bool Locked, LockProtected, StylesOmitted;
+        public bool FilterBlocked, FilterRowsBlocked, FilterMode, TableParts;
+        public SheetFilter AutoFilter;
+        public Freeze Freeze;
+        public ViewSettings Settings;
+        public PageSettings PageSetup = PageSettings.Defaults;
+        public readonly List<ColumnWidth> Widths = new();
+        public readonly List<CellStyle> Styles = new();
         public void Hide(bool columns, int first, int last) {
             if (HiddenSpans.Count > 0 && HiddenSpans[^1] is var span && span.Columns == columns &&
                 first >= span.First && first <= span.Last + 1) {
@@ -238,6 +262,26 @@ public static partial class WorkbookIO {
         return negative ? "-" + body : body;
     }
 
+    // Metadata edits normally leave calculated values intact. Include defined names in the scan, so
+    // e.g. a cell which uses a named SUBTOTAL cannot keep its old result when the filter changes.
+    sealed class FormulaInputs {
+        static readonly Regex functions = new(@"\b(SUBTOTAL|AGGREGATE|INDIRECT|SHEETS?|CELL|FORMULATEXT)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        public bool HiddenRows { get; private set; }
+        public bool Tabs { get; private set; }
+        public bool Format { get; private set; }
+        public void Include(string expression) {
+            if (string.IsNullOrEmpty(expression) || HiddenRows && Tabs && Format) return;
+            if (expression.Contains('"')) expression = Regex.Replace(expression, @"""[^""]*""", " ");
+            foreach (Match call in functions.Matches(expression)) {
+                switch (call.Groups[1].Value.ToUpperInvariant()) {
+                    case "SUBTOTAL": case "AGGREGATE": HiddenRows = true; break;
+                    case "CELL": Format = Tabs = true; break;
+                    default: Tabs = true; break;
+                }
+            }
+        }
+    }
+
     // ---- Open ------------------------------------------------------------------------
     // A data copy (dataCopy) is any other transitional SpreadsheetML package, such as .xlsm, .xltx or .xltm: its values are read
     // exactly as an .xlsx's are, but, as with the compatibility reader (WorkbookImport.cs), only the values are kept (a formula's
@@ -259,14 +303,21 @@ public static partial class WorkbookIO {
             CopyContents(path, copy);
         }
         GraphicalAttachment attachment = null;
+        bool structureProtected;
+        var formulaInputs = new FormulaInputs();
         using (var zip = ZipFile.OpenRead(copy ?? path)) {
-            var package = new Package(zip);
+            var package = new Package(zip, inputs: dataCopy ? null : formulaInputs);
+            structureProtected = package.StructureProtected;
             if (!dataCopy) attachment = ReadGraphicalModels(zip, package);
             int index = 0;
             foreach (var info in package.Sheets) {
                 var data = new SheetData { Name = info.Name };
                 int count = 0, formulas = 0, rows = 0, cols = 0;
                 ReadSheet(zip, package, info, data, ref count, ref formulas, ref rows, ref cols, dataCopy);
+                if (data.TableParts) data.FilterRowsBlocked |= TableFiltersActive(zip,info.Entry);
+                if (data.FilterMode && data.AutoFilter == null) data.FilterBlocked = data.FilterRowsBlocked = true;
+                if (!dataCopy) foreach (var column in data.Columns.Values)
+                    foreach (var cell in column.Formulas) formulaInputs.Include(cell.Value);
                 string snapshot = null; List<Cell> cells;
                 if (snapshotDir != null) {
                     Directory.CreateDirectory(snapshotDir);
@@ -279,7 +330,14 @@ public static partial class WorkbookIO {
                 sheets.Add(new Sheet(info.Name, rows, cols, info.Hidden, cells, count, formulas, snapshot,
                     data.FormulaRegions.Count == 0 ? null : data.FormulaRegions,
                     data.HiddenSpans.Count == 0 ? null : data.HiddenSpans,
-                    data.MergedRegions.Count == 0 ? null : data.MergedRegions, package.Date1904 ? true : null));
+                    data.MergedRegions.Count == 0 ? null : data.MergedRegions, package.Date1904 ? true : null,
+                    data.Locked ? true : null, data.LockProtected ? true : null,
+                    data.Freeze, data.Widths.Count == 0 ? null : data.Widths, data.Settings ?? (dataCopy ? null : package.Defaults),
+                    data.Styles.Count == 0 ? null : data.Styles, data.StylesOmitted ? true : null,
+                    dataCopy ? null : ReadNotes(zip, info.Entry), dataCopy ? null : data.PageSetup,
+                    data.FilterBlocked ? null : data.AutoFilter, data.FilterBlocked ? true : null,
+                    data.FilterBlocked ? data.FilterRowsBlocked : null,
+                    data.HyperlinkCells.Count == 0 ? null : data.HyperlinkCells, data.HyperlinkSortBlocked ? true : null));
                 index++;
             }
         }
@@ -289,12 +347,16 @@ public static partial class WorkbookIO {
             return new { id, name = System.IO.Path.GetFileName(path), sheets, formulaCount = 0,
                 cellCount = sheets.Sum(s => (long)s.Count), dataCopy = true, importNotice = DataCopyNotice };
         }
-        originals[id] = (copy, sheets.Sum(x => (long)x.Count), sheets.Any(x => x.FormulaCount > 0));
-        var result = new { id, name = System.IO.Path.GetFileName(path), sheets, formulaCount = sheets.Sum(s => s.FormulaCount), cellCount = sheets.Sum(s => s.Count) };
+        originals[id] = (copy, sheets.Sum(x => (long)x.Count), sheets.Any(x => x.FormulaCount > 0),
+            sheets.Where(s => s.Locked == true).ToDictionary(s => s.Name, s => s.LockProtected == true, StringComparer.OrdinalIgnoreCase),
+            sheets.Select(s => s.Name).ToList(),
+            sheets.Where(s => s.FilterBlocked == true || s.AutoFilter != null).ToDictionary(s => s.Name, s => s.FilterBlocked == true),
+            sheets.ToDictionary(s => s.Name, s => s.HiddenSpans ?? new(), StringComparer.OrdinalIgnoreCase), formulaInputs);
+        var result = new { id, name = System.IO.Path.GetFileName(path), sheets, structureProtected, formulaInputs, formulaCount = sheets.Sum(s => s.FormulaCount), cellCount = sheets.Sum(s => s.Count) };
         if (attachment == null) return result;
         if (attachment.Warning != null)
-            return new { id, result.name, sheets, result.formulaCount, result.cellCount, graphicalModelsWarning = attachment.Warning };
-        return new { id, result.name, sheets, result.formulaCount, result.cellCount,
+            return new { id, result.name, sheets, structureProtected, formulaInputs, result.formulaCount, result.cellCount, graphicalModelsWarning = attachment.Warning };
+        return new { id, result.name, sheets, structureProtected, formulaInputs, result.formulaCount, result.cellCount,
             graphicalModels = attachment.Models, graphicalAnchors = attachment.Anchors };
         } catch {
             foreach (var file in written) { try { File.Delete(file); } catch { } }
@@ -796,11 +858,16 @@ public static partial class WorkbookIO {
         public readonly List<SheetInfo> Sheets = new();
         public readonly List<string> SharedStrings = new();
         public readonly List<NumberFormat> StyleFormats = new();   // per cellXfs index, its number format's sections and their classes
-        public bool Date1904;
+        public bool Date1904, StructureProtected;
+        public readonly List<CellStyle> DisplayStyles = new();
+        public ViewSettings Defaults = new(GridLines:true, Headings:true);
         public readonly bool HasGraphAnchors;
-        public Package(ZipArchive zip, bool structureOnly = false) {
+        public Package(ZipArchive zip, bool structureOnly = false, FormulaInputs inputs = null) {
             XDocument Read(string name) { var entry = Entry(zip, name) ?? throw new Exception("The workbook is missing " + name + "."); using var s = entry.Open(); return XDocument.Load(s); }
             var book = Read("xl/workbook.xml");
+            StructureProtected = (string)book.Root.Element(S + "workbookProtection")?.Attribute("lockStructure") is "1" or "true" or "on";
+            if (inputs != null) foreach (var name in book.Root.Elements(S+"definedNames").Elements(S+"definedName"))
+                inputs.Include(name.Value);
             HasGraphAnchors = book.Root.Elements(S+"definedNames").Elements(S+"definedName")
                 .Any(n => GraphHidden(n) && GraphAnchorName((string)n.Attribute("name")));
             var rels = Read("xl/_rels/workbook.xml.rels").Root.Elements(PackageRel + "Relationship")
@@ -817,7 +884,7 @@ public static partial class WorkbookIO {
             var shared = Part("/sharedStrings");
             if (shared != null && !structureOnly) ReadSharedStrings(Entry(zip, shared));
             var styles = Part("/styles");
-            if (styles != null) ReadStyles(Read(styles));
+            if (styles != null) ReadStyles(Read(styles), !structureOnly);
         }
         void ReadSharedStrings(ZipArchiveEntry entry) {
             using var stream = entry.Open();
@@ -828,13 +895,18 @@ public static partial class WorkbookIO {
                 SharedStrings.Add(ReadRichText(reader));
             }
         }
-        void ReadStyles(XDocument styles) {
+        void ReadStyles(XDocument styles, bool display) {
+            var fonts = styles.Root.Element(S + "fonts")?.Elements(S + "font").ToList() ?? new();
+            var fills = styles.Root.Element(S + "fills")?.Elements(S + "fill").ToList() ?? new();
+            if (display && fonts.Count > 0) Defaults = new((string)fonts[0].Element(S+"name")?.Attribute("val"),
+                (double?)fonts[0].Element(S+"sz")?.Attribute("val"), true, true);
             var custom = new Dictionary<int, string>();
             foreach (var f in styles.Root.Element(S + "numFmts")?.Elements(S + "numFmt") ?? Enumerable.Empty<XElement>())
                 custom[(int)f.Attribute("numFmtId")] = (string)f.Attribute("formatCode") ?? "";
             foreach (var xf in styles.Root.Element(S + "cellXfs")?.Elements(S + "xf") ?? Enumerable.Empty<XElement>()) {
                 int id = (int?)xf.Attribute("numFmtId") ?? 0;
                 StyleFormats.Add(ParseFormat(id, custom.TryGetValue(id, out var code) ? code : null));
+                if (display) DisplayStyles.Add(DisplayStyle(xf, fonts, fills, code));
             }
         }
     }
@@ -978,6 +1050,19 @@ public static partial class WorkbookIO {
         while (reader.Read()) {
             if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != MainNs) continue;
             if (reader.LocalName == "sheetData") break;
+            if (!valuesOnly && reader.LocalName == "sheetPr" && Set("filterMode")) data.FilterMode = true;
+            if (!valuesOnly && reader.LocalName == "sheetView" && data.Settings == null)
+                data.Settings = package.Defaults with { GridLines = reader.GetAttribute("showGridLines") is not ("0" or "false" or "off"),
+                    Headings = reader.GetAttribute("showRowColHeaders") is not ("0" or "false" or "off") };
+            if (!valuesOnly && reader.LocalName == "pane" && reader.GetAttribute("state") is "frozen" or "frozenSplit" && data.Freeze == null) {
+                int.TryParse(reader.GetAttribute("xSplit"), out int x);
+                int.TryParse(reader.GetAttribute("ySplit"), out int y);
+                if (x >= 0 && x < MaxCols && y >= 0 && y < MaxRows) data.Freeze = new(x, y);
+            }
+            if (!valuesOnly && reader.LocalName == "col" && double.TryParse(reader.GetAttribute("width"), NumberStyles.Float, CultureInfo.InvariantCulture, out double width)
+                && width > 0 && width <= 255 && int.TryParse(reader.GetAttribute("min"), out int start) && int.TryParse(reader.GetAttribute("max"), out int end)
+                && start >= 1 && start <= end && end <= MaxCols && data.Widths.Count + end - start < MaxCols)
+                for (int c = start - 1; c < end; c++) data.Widths.Add(new(c, width));
             if (reader.LocalName == "sheetFormatPr") { noDefaultHeight = Zero("defaultRowHeight"); hiddenByDefault = noDefaultHeight || Set("zeroHeight"); }
             if (reader.LocalName == "col" && (Set("hidden") || Zero("width"))) {
                 if (int.TryParse(reader.GetAttribute("min"), out var first) && int.TryParse(reader.GetAttribute("max"), out var last)
@@ -988,7 +1073,7 @@ public static partial class WorkbookIO {
         if (reader.EOF) return;
         if (reader.IsEmptyElement) {
             HideUnwritten(MaxRows);
-            if (!valuesOnly) ReadMergedRegions(reader, data);
+            if (!valuesOnly) ReadAfterData(reader, data);
             return;
         }
         int depth = reader.Depth;
@@ -1007,6 +1092,11 @@ public static partial class WorkbookIO {
             var address = reader.GetAttribute("r");
             if (address != null) { var (r, c) = ParseAddress(address); if (r > 0) rowNumber = r; colNumber = c; } else colNumber++;
             string type = reader.GetAttribute("t"), style = reader.GetAttribute("s");
+            if (!valuesOnly && style != null && int.TryParse(style, out int id) && id > 0 && id < package.DisplayStyles.Count &&
+                package.DisplayStyles[id] is CellStyle display && rowNumber > 0 && colNumber > 0 && rowNumber <= MaxRows && colNumber <= MaxCols) {
+                if (data.Styles.Count < DisplayStyleLimit) data.Styles.Add(display with { Row = rowNumber - 1, Col = colNumber - 1 });
+                else data.StylesOmitted = true;
+            }
             string value = null, formula = "", inline = null; bool hasFormula = false;
             if (!reader.IsEmptyElement) {
                 int cellDepth = reader.Depth;
@@ -1075,22 +1165,61 @@ public static partial class WorkbookIO {
             rows = Math.Max(rows, row0 + 1); cols = Math.Max(cols, col0 + 1);
         }
         HideUnwritten(MaxRows);
-        if (!valuesOnly) ReadMergedRegions(reader, data);
+        if (!valuesOnly) ReadAfterData(reader, data);
     }
     // Excel stores merges after sheetData. Graphical models must skip the entire merged heading, including its anchor.
     // Keep rectangles in the file's coordinates without materialising cells or changing the sheet's used dimensions.
-    static void ReadMergedRegions(XmlReader reader, SheetData data) {
-        if (!reader.ReadToFollowing("mergeCells", MainNs)) return;
-        using var merges = reader.ReadSubtree();
-        while (merges.ReadToFollowing("mergeCell", MainNs)) {
-            var region = FormulaResultRegion(merges.GetAttribute("ref"));
-            if (region == null) {
-                // An unreadable merge makes heading positions uncertain. Keep ordinary workbook handling intact.
-                data.MergedRegions.Clear();
-                data.MergedRegions.Add(new FormulaRegion(0, MaxRows - 1, 0, MaxCols - 1));
-                return;
+    static void ReadAfterData(XmlReader reader, SheetData data) {
+        while (reader.Read()) {
+            if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != MainNs || reader.Depth != 1) continue;
+            if (reader.LocalName == "sheetProtection" && reader.GetAttribute("sheet") is "1" or "true" or "on") {
+                data.Locked = true;
+                data.LockProtected = reader.GetAttribute("password") != null || reader.GetAttribute("hashValue") != null ||
+                    reader.GetAttribute("algorithmName") != null || reader.GetAttribute("saltValue") != null;
+            } else if (reader.LocalName == "tableParts") {
+                data.TableParts = data.FilterBlocked = true;
+            } else if (reader.LocalName == "autoFilter") {
+                var filter = ReadFilter(reader, data.HiddenSpans, out bool active);
+                data.FilterRowsBlocked |= active;
+                if (filter == null || !data.FilterMode || data.AutoFilter != null) data.FilterBlocked = true;
+                else data.AutoFilter = filter;
+            } else if (reader.LocalName == "pageMargins") {
+                double? Read(string key, double? fallback) =>
+                    double.TryParse(reader.GetAttribute(key), NumberStyles.Float, CultureInfo.InvariantCulture, out double n) &&
+                    n >= 0 && n <= 100 ? n : fallback;
+                var page = data.PageSetup;
+                data.PageSetup = page with { Top = Read("top", page.Top), Bottom = Read("bottom", page.Bottom),
+                    Left = Read("left", page.Left), Right = Read("right", page.Right) };
+            } else if (reader.LocalName == "pageSetup") {
+                data.PageSetup = data.PageSetup with {
+                    Orientation = reader.GetAttribute("orientation") == "landscape" ? "landscape" : "portrait",
+                    BlackAndWhite = reader.GetAttribute("blackAndWhite") is "1" or "true" or "on"
+                };
+            } else if (reader.LocalName == "hyperlinks") {
+                // Only cell positions go to the grid. Never read or send link targets.
+                using var links = reader.ReadSubtree();
+                while (links.ReadToFollowing("hyperlink", MainNs)) {
+                    var region = FormulaResultRegion(links.GetAttribute("ref"));
+                    if (region == null || region.FirstColumn != region.LastColumn || region.FirstRow != region.LastRow ||
+                        data.HyperlinkCells.Count >= 65536) {
+                        data.HyperlinkSortBlocked = true;
+                        break;
+                    }
+                    data.HyperlinkCells.Add(region);
+                }
+            } else if (reader.LocalName == "mergeCells") {
+                using var merges = reader.ReadSubtree();
+                while (merges.ReadToFollowing("mergeCell", MainNs)) {
+                    var region = FormulaResultRegion(merges.GetAttribute("ref"));
+                    if (region == null) {
+                        // An unreadable merge makes heading positions uncertain. Keep ordinary workbook handling intact.
+                        data.MergedRegions.Clear();
+                        data.MergedRegions.Add(new FormulaRegion(0, MaxRows - 1, 0, MaxCols - 1));
+                        break;
+                    }
+                    data.MergedRegions.Add(region);
+                }
             }
-            data.MergedRegions.Add(region);
         }
     }
     static FormulaRegion FormulaResultRegion(string reference) {
@@ -1337,6 +1466,13 @@ public static partial class WorkbookIO {
         var temporary = Path.Combine(staging, "workbook.xlsx");
         int uncached = 0, sheetCount = sheets.Count; bool recalculated = true;
         var inserts = (request.Inserts ?? new()).Where(i => i.Inserts != null && i.Inserts.Count > 0).ToList();
+        var settings = request.WorksheetEdits;
+        if (settings != null && !settings.Select(e => e.Name).SequenceEqual(sheets.Select(s => s.Name)))
+            throw new Exception("The saved worksheets do not match the open workbook.");
+        bool tabs = source != null && TabsChanged(originals[request.Id].names, settings);
+        if (source != null) CheckWorksheetLocks(originals[request.Id].locks, sheets, settings, inserts);
+        var filters = source == null ? null : originals[request.Id].filters;
+        CheckFilters(settings, filters);
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(staging);
         else Directory.CreateDirectory(staging, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var opened = source;
@@ -1345,23 +1481,38 @@ public static partial class WorkbookIO {
             if (source == null) { using var stream = File.Create(temporary); WriteWorkbook(stream, sheets); }   // a new workbook already holds the cells where the grid put them
             else {
                 long edits = sheets.Sum(s => s.Columns.Values.Sum(c => (long)c.Rows.Count));
-                if (edits == 0 && inserts.Count == 0) {
+                bool shifts = inserts.Count > 0 || settings?.Any(e => e.Shifts?.Count > 0) == true;
+                // The results Excel saved hold while every cell keeps its value and its place, by the rule of the page (Grid/workbook.mjs,
+                // resultsChanged). Some functions can also read metadata, including via defined names.
+                var state = originals[request.Id];
+                bool hold = !shifts && !sheets.Where((_, i) => settings == null || settings[i].SourceName != null).Any(s => s.Columns.Values.Any(c => c.Rows.Count > 0)) &&
+                    !(tabs && state.inputs.Tabs) &&
+                    !(state.inputs.Format && settings?.Any(e => e.SourceName != null &&
+                        (e.Styles?.Count > 0 || e.Widths?.Count > 0 || e.Settings?.FontName != null || e.Settings?.FontSize != null ||
+                        (e.HiddenSpans != null && !Intervals(e.HiddenSpans, true).SequenceEqual(Intervals(state.hidden.GetValueOrDefault(e.SourceName) ?? new(), true))))) == true) &&
+                    !(state.inputs.HiddenRows && settings?.Any(e => e.HiddenSpans != null && e.SourceName != null &&
+                        !Intervals(e.HiddenSpans, false).SequenceEqual(Intervals(state.hidden.GetValueOrDefault(e.SourceName) ?? new(), false))) == true);
+                if (tabs || shifts) {
+                    source = TransformWorkbook(source, staging, settings, tabs, inserts, sheets, hold, out bool lost);
+                    hold &= !lost;
+                }
+                if (edits == 0 && hold) {
                     CopyContents(source, temporary);
                     recalculated = false;
                 } else {
-                    if (inserts.Count > 0) {
-                        var insertedSource = Path.Combine(staging, "inserted.xlsx");
-                        InsertWorkbookColumns(source, insertedSource, inserts, sheets);
-                        source = insertedSource;
-                    }
                     bool patched = false;
-                    if (!request.Stream && !originalHasFormulas && edits + originalCells <= ClosedXmlCells && !NeedsExcelCalculation(source)) {
+                    if (settings == null && filters.Count == 0 && !request.Stream && !originalHasFormulas && edits + originalCells <= ClosedXmlCells && !NeedsExcelCalculation(source)) {
                         CopyContents(source, temporary);
                         patched = PatchWithClosedXml(temporary, source, sheets);
                     }
-                    if (!patched) { uncached = PatchStreaming(source, temporary, sheets); recalculated = false; }
+                    if (!patched) { uncached = PatchStreaming(source, temporary, sheets, hold); recalculated = false; }
                 }
                 sheetCount = CountSheets(temporary);
+            }
+            if (settings?.Any(e => e.LayoutChanged) == true) {
+                var layout = Path.Combine(staging, "layout.xlsx");
+                WriteWorksheetLayouts(temporary, layout, settings);
+                File.Move(layout, temporary, true);
             }
             // The normal copy/patch paths preserve custom parts. InsertWorkbookColumns has already
             // shifted defined names. An explicit replacement uses the grid's final coordinates.
@@ -1474,7 +1625,7 @@ public static partial class WorkbookIO {
     static void WriteCellValue(XmlWriter w, ColumnData col, int i, string existingStyle, bool newWorkbook, bool date1904) {
         byte kind = col.Kinds[i]; string text = col.TextAt(i);
         string style = existingStyle;
-        if (kind == 3 && (style == null || style == "0")) style = DateStyle.ToString(CultureInfo.InvariantCulture);
+        if (newWorkbook && kind == 3 && style == null) style = DateStyle.ToString(CultureInfo.InvariantCulture);
         if (newWorkbook && kind == 4 && style == null) style = DurationStyle.ToString(CultureInfo.InvariantCulture);
         if (newWorkbook && kind == 2 && style == null && LooksNumeric(text)) style = TextStyle.ToString(CultureInfo.InvariantCulture);
         if (style != null) w.WriteAttributeString("s", style);
@@ -1565,17 +1716,7 @@ public static partial class WorkbookIO {
         var bookXml = Read("xl/workbook.xml");
         var relationships = Read("xl/_rels/workbook.xml.rels").Root.Elements(packageRel + "Relationship")
             .ToDictionary(e => (string)e.Attribute("Id"), e => (string)e.Attribute("Target"));
-        int dateStyle = -1, durationStyle = -1;
-        bool dates = patches.Any(p => p.Cells.Any(c => c.Kind == "datetime")), durations = patches.Any(p => p.Cells.Any(c => c.Kind == "timespan"));
-        if (dates || durations) {
-            var stylesEntry = relationships.Values.Select(ResolveTarget).FirstOrDefault(e => Entry(zip, e) != null && e.EndsWith("styles.xml", StringComparison.OrdinalIgnoreCase));
-            if (stylesEntry != null) {
-                var styles = Read(stylesEntry); bool added = false;
-                if (dates) dateStyle = EnsureFormatStyle(styles, 22, ref added);
-                if (durations) durationStyle = EnsureFormatStyle(styles, 46, ref added);
-                if (added) Write(stylesEntry, styles);
-            }
-        }
+        var cellStyles = CellStyles.Open(zip);
         foreach (var sheetInfo in bookXml.Root.Element(s + "sheets").Elements(s + "sheet")) {
             var name = (string)sheetInfo.Attribute("name");
             if (!workbook.Worksheets.TryGetWorksheet(name, out var sheet)) continue;
@@ -1634,8 +1775,9 @@ public static partial class WorkbookIO {
             foreach (var edit in edits) {
                 var xmlCell = Find(edit.Row+1, edit.Col+1);
                 SetValue(xmlCell, edit.Kind == "text" ? (XLCellValue)edit.Text : sheet.Cell(edit.Row+1, edit.Col+1).Value);
-                int formatStyle = edit.Kind == "datetime" ? dateStyle : edit.Kind == "timespan" ? durationStyle : -1;
-                if (formatStyle >= 0 && ((string)xmlCell.Attribute("s") ?? "0") == "0") xmlCell.SetAttributeValue("s", formatStyle);
+                byte kind = edit.Kind switch { "number" => 1, "datetime" => 3, "timespan" => 4, _ => 0 };
+                if (cellStyles != null && kind != 0 && xmlCell.Attribute("t") == null && (string)xmlCell.Element(s + "v") is string stored)
+                    xmlCell.SetAttributeValue("s", cellStyles.For((string)xmlCell.Attribute("s"), kind, double.Parse(stored, CultureInfo.InvariantCulture), workbook.Use1904DateSystem));
             }
             var dimension = xml.Root.Element(s + "dimension");
             if (dimension != null && edits.Count > 0 && cells.Count > 0) {
@@ -1644,24 +1786,11 @@ public static partial class WorkbookIO {
             }
             Write(entry, xml);
         }
+        cellStyles?.Update(Write);
         var calc = bookXml.Root.Element(s + "calcPr");
         if (calc == null) { calc = new XElement(s + "calcPr"); bookXml.Root.Add(calc); }
         calc.SetAttributeValue("calcMode", "auto"); calc.SetAttributeValue("fullCalcOnLoad", "1"); calc.SetAttributeValue("forceFullCalc", "1");
         Write("xl/workbook.xml", bookXml);
-    }
-
-    // Index of a cellXfs entry with a built-in number format (22 a date-time, 46 [h]:mm:ss), added
-    // when none exists, for an edited date or duration in a cell of the General style. `added` is
-    // set when the document changed.
-    static int EnsureFormatStyle(XDocument styles, int numFmtId, ref bool added) {
-        var xfs = styles.Root.Element(S + "cellXfs");
-        if (xfs == null) { xfs = new XElement(S + "cellXfs"); styles.Root.Add(xfs); }
-        var list = xfs.Elements(S + "xf").ToList();
-        int index = list.FindIndex(x => ((int?)x.Attribute("numFmtId") ?? 0) == numFmtId);
-        if (index >= 0) return index;
-        xfs.Add(new XElement(S + "xf", new XAttribute("numFmtId", numFmtId), new XAttribute("fontId", 0), new XAttribute("fillId", 0), new XAttribute("borderId", 0), new XAttribute("xfId", 0), new XAttribute("applyNumberFormat", 1)));
-        xfs.SetAttributeValue("count", list.Count + 1); added = true;
-        return list.Count;
     }
 
     // ---- Patch an opened workbook by streaming (large workbooks) -----------------------
@@ -1671,7 +1800,7 @@ public static partial class WorkbookIO {
     // Result regions are read before any cells are patched: an array/spill or data-table child has no <f> of its own,
     // and can be absent from the XML altogether. The lookup keeps rectangles compact, caching merged row spans only
     // for columns actually visited while saving.
-    static List<FormulaRegion> ReadFormulaResultRegions(ZipArchiveEntry entry, out bool requiresExcel) {
+    static List<FormulaRegion> ReadFormulaResultRegions(ZipArchiveEntry entry, out bool requiresExcel, List<FormulaRegion> mergedChildren = null) {
         var regions = new List<FormulaRegion>();
         requiresExcel = false;
         using var stream = entry.Open();
@@ -1684,6 +1813,22 @@ public static partial class WorkbookIO {
             }
             if (reader.NodeType != XmlNodeType.Element) continue;
             if (reader.LocalName == "extLst") requiresExcel = true;
+            if (reader.Depth == 2 && reader.LocalName == "mergeCell" && reader.NamespaceURI == MainNs) {
+                // The upper-left cell owns the value. Excel discards values
+                // written to another cell in that rectangle. Use the guarded
+                // streaming patcher for these sheets even when they are small.
+                requiresExcel = true;
+                if (mergedChildren == null) continue;
+                var area = FormulaResultRegion(reader.GetAttribute("ref"));
+                if (area == null) mergedChildren.Add(new(0, MaxRows - 1, 0, MaxCols - 1));
+                else {
+                    if (area.FirstColumn < area.LastColumn)
+                        mergedChildren.Add(new(area.FirstRow, area.FirstRow, area.FirstColumn + 1, area.LastColumn));
+                    if (area.FirstRow < area.LastRow)
+                        mergedChildren.Add(area with { FirstRow = area.FirstRow + 1 });
+                }
+                continue;
+            }
             if (reader.Depth == 1 && reader.LocalName == "sheetData" && reader.NamespaceURI == MainNs) {
                 sheetDataDepth = reader.IsEmptyElement ? -1 : reader.Depth;
                 continue;
@@ -1706,8 +1851,7 @@ public static partial class WorkbookIO {
         }
         return regions;
     }
-    static Func<int, int, bool> FormulaResultCoverage(ZipArchiveEntry entry) {
-        var regions = ReadFormulaResultRegions(entry, out _);
+    static Func<int, int, bool> RegionCoverage(List<FormulaRegion> regions) {
         if (regions.Count == 0) return (_, _) => false;
         var columns = new Dictionary<int, List<(int first, int last)>>();
         bool Contains(int row, int column) {
@@ -1731,49 +1875,79 @@ public static partial class WorkbookIO {
         }
         return Contains;
     }
-    static int PatchStreaming(string sourcePath, string targetPath, List<SheetData> sheets) {
+    // The worksheet cell, the table column and structured references must agree on a
+    // heading. Patching the cell alone leaves Excel to undo the edit or repair the file.
+    // Check final coordinates after any table expansion has named the new fields.
+    static void CheckTableHeadings(ZipArchive source, SheetInfo info, SheetData sheet) {
+        foreach (var (type, part) in PartRelations(source, info.Entry)) {
+            if (!type.EndsWith("/table", StringComparison.OrdinalIgnoreCase)) continue;
+            var table = ReadXml(source, part).Root;
+            if ((int?)table.Attribute("headerRowCount") == 0) continue;
+            var region = FormulaResultRegion((string)table.Attribute("ref"));
+            var fields = table.Element(S+"tableColumns")?.Elements(S+"tableColumn").ToList();
+            if (region == null || fields == null || fields.Count != region.LastColumn - region.FirstColumn + 1)
+                throw new Exception("An Excel table has inconsistent column definitions. Check it in Excel before saving.");
+            for (int i = 0; i < fields.Count; i++) {
+                int col = region.FirstColumn + i;
+                if (!sheet.Columns.TryGetValue(col, out var changes)) continue;
+                int at = changes.Rows.IndexOf(region.FirstRow);
+                if (at < 0) continue;
+                if (changes.Kinds[at] != 2 || changes.TextAt(at) != Unescape((string)fields[i].Attribute("name") ?? ""))
+                    throw new Exception($"{info.Name}!{ColumnName(col + 1)}{region.FirstRow + 1} is an Excel table heading. Undo the heading change and save, then rename that column in Excel.");
+            }
+        }
+    }
+
+    // With hold, the edits are all on new worksheets and the saved results of the others stay.
+    static int PatchStreaming(string sourcePath, string targetPath, List<SheetData> sheets, bool hold = false) {
         var edits = sheets.ToDictionary(s => s.Name, s => s);
         int uncached = 0;
         using var source = ZipFile.OpenRead(sourcePath);
         var package = new Package(source, true);
         foreach (var name in edits.Keys) if (!package.Sheets.Any(s => s.Name == name)) throw new Exception("The worksheet no longer exists in this workbook.");
-        var rels = ReadXml(source, "xl/_rels/workbook.xml.rels").Root.Elements(PackageRel + "Relationship").ToDictionary(e => (string)e.Attribute("Id"), e => (string)e.Attribute("Target"));
-        var stylesEntry = rels.Values.Select(ResolveTarget).FirstOrDefault(e => Entry(source, e) != null && e.EndsWith("styles.xml", StringComparison.OrdinalIgnoreCase));
         var replaced = new Dictionary<string, XDocument>(StringComparer.OrdinalIgnoreCase);
-        int dateStyle = -1, durationStyle = -1;
-        bool dates = sheets.Any(s => s.Columns.Values.Any(c => c.Kinds.Contains((byte)3))), durations = sheets.Any(s => s.Columns.Values.Any(c => c.Kinds.Contains((byte)4)));
-        if ((dates || durations) && stylesEntry != null) {
-            var styles = ReadXml(source, stylesEntry); bool added = false;
-            if (dates) dateStyle = EnsureFormatStyle(styles, 22, ref added);
-            if (durations) durationStyle = EnsureFormatStyle(styles, 46, ref added);
-            if (added) replaced[stylesEntry] = styles;
+        var cellStyles = sheets.Any(s => s.Columns.Count > 0) ? CellStyles.Open(source) : null;
+        if (!hold) {
+            var book = ReadXml(source, "xl/workbook.xml");
+            var calc = book.Root.Element(S + "calcPr");
+            if (calc == null) { calc = new XElement(S + "calcPr"); book.Root.Add(calc); }
+            calc.SetAttributeValue("calcMode", "auto"); calc.SetAttributeValue("fullCalcOnLoad", "1"); calc.SetAttributeValue("forceFullCalc", "1");
+            replaced["xl/workbook.xml"] = book;
         }
-        var book = ReadXml(source, "xl/workbook.xml");
-        var calc = book.Root.Element(S + "calcPr");
-        if (calc == null) { calc = new XElement(S + "calcPr"); book.Root.Add(calc); }
-        calc.SetAttributeValue("calcMode", "auto"); calc.SetAttributeValue("fullCalcOnLoad", "1"); calc.SetAttributeValue("forceFullCalc", "1");
-        replaced["xl/workbook.xml"] = book;
         var sheetParts = package.Sheets.ToDictionary(s => s.Entry, s => s, StringComparer.OrdinalIgnoreCase);
         using var output = new ZipArchive(File.Create(targetPath), ZipArchiveMode.Create, false);
         foreach (var entry in source.Entries) {
-            if (entry.FullName.EndsWith("/")) continue;
+            if (entry.FullName.EndsWith("/") || cellStyles?.Is(entry) == true) continue;
             var target = output.CreateEntry(entry.FullName, CompressionLevel.Optimal);
             using var into = target.Open();
             if (replaced.TryGetValue(entry.FullName, out var doc)) { SavePart(doc, into); continue; }
             using var from = entry.Open();
             if (sheetParts.TryGetValue(entry.FullName, out var info)) {
                 edits.TryGetValue(info.Name, out var sheet);
-                var formulaResult = FormulaResultCoverage(entry);
-                StreamSheet(from, into, sheet, info.Name, dateStyle, durationStyle, package.Date1904, formulaResult, ref uncached);
+                if (hold && !(sheet?.Columns.Count > 0)) { from.CopyTo(into); continue; }
+                if (sheet?.Columns.Count > 0) CheckTableHeadings(source, info, sheet);
+                var merged = sheet?.Columns.Count > 0 ? new List<FormulaRegion>() : null;
+                var formulaResult = RegionCoverage(ReadFormulaResultRegions(entry, out _, merged));
+                if (merged?.Count > 0) {
+                    var child = RegionCoverage(merged);
+                    foreach (var col in sheet.Columns.Values) {
+                        for (int i = 0; i < col.Rows.Count; i++) {
+                            if (col.Kinds[i] != 0 && child(col.Rows[i], col.Col))
+                                throw new Exception($"{sheet.Name}!{ColumnName(col.Col+1)}{col.Rows[i]+1} is inside a merged range. Use its upper-left cell or unmerge in Excel.");
+                        }
+                    }
+                }
+                StreamSheet(from, into, sheet, info.Name, cellStyles, package.Date1904, formulaResult, ref uncached);
             } else from.CopyTo(into);
         }
+        cellStyles?.CopyTo(output, source);
         return uncached;
     }
     static XDocument ReadXml(ZipArchive zip, string name) { var entry = Entry(zip, name) ?? throw new Exception("The workbook is missing " + name + "."); using var stream = entry.Open(); return XDocument.Load(stream); }
     // Throws when an edit targets a formula cell. The reader advances exactly once per node:
     // XmlWriter.WriteNode leaves it on the node after the one copied, so nothing reads again
     // after it, and whitespace between rows and cells is dropped rather than copied.
-    static void StreamSheet(Stream input, Stream output, SheetData sheet, string sheetName, int dateStyle, int durationStyle, bool date1904,
+    static void StreamSheet(Stream input, Stream output, SheetData sheet, string sheetName, CellStyles cellStyles, bool date1904,
                             Func<int, int, bool> formulaResult, ref int uncached) {
         var pending = sheet == null ? new List<(int row, List<(int col, ColumnData data, int i)> cells)>() : RowsOf(sheet).ToList();
         foreach (var (row, cells) in pending) foreach (var (col, _, _) in cells) {
@@ -1783,10 +1957,7 @@ public static partial class WorkbookIO {
         int pendingAt = 0, uncachedHere = 0;
         using var reader = XmlReader.Create(input, new XmlReaderSettings { IgnoreWhitespace = false });
         using var writer = XmlWriter.Create(output, PartSettings());
-        string styleFor(ColumnData data, int i, string existing) {
-            int formatStyle = data.Kinds[i] == 3 ? dateStyle : data.Kinds[i] == 4 ? durationStyle : -1;
-            return formatStyle >= 0 && (existing == null || existing == "0") ? formatStyle.ToString(CultureInfo.InvariantCulture) : existing;
-        }
+        string styleFor(ColumnData data, int i, string existing) => cellStyles == null ? existing : cellStyles.For(existing, data, i, date1904);
         void WriteNewCell(int row, int col, ColumnData data, int i) {
             if (data.Kinds[i] == 0) return;
             writer.WriteStartElement("c", MainNs); writer.WriteAttributeString("r", ColumnName(col + 1) + (row + 1).ToString(CultureInfo.InvariantCulture));

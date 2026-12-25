@@ -8,7 +8,14 @@ bd <- lapply(bd, function(v) v[!is.na(v)])   # the groups, without the blanks th
 # columns BD 1_Std, BD 2_Std and BD 3_Std hold the replicates at each dose) in R
 x <- rep(dose, lengths(bd))
 y <- unlist(bd)
-level <- factor(rep(seq_along(dose), lengths(bd)))   # each column of y has a mean of its own
+# Equal x values represent one level, even if listed twice. Work from local origins
+# to preserve small differences when all the measurements have a large offset.
+level <- factor(match(x, unique(x)))
+if (nlevels(level) < 2L || length(y) <= nlevels(level))
+  stop("Use at least two different levels of x and replicates at one or more levels.")
+x <- x - x[1L]
+x <- x / max(abs(x))
+y <- y - y[1L]
 
 # The test of linearity compares the straight line with the model of a separate
 # mean for each dose: R's anova of the two fits gives the deviation from linearity
@@ -16,8 +23,14 @@ level <- factor(rep(seq_along(dose), lengths(bd)))   # each column of y has a me
 # the straight line's own analysis of variance
 linear <- lm(y ~ x)
 means <- lm(y ~ level)
-print(anova(linear, means))
-print(anova(linear))
+sswithin <- sum(vapply(split(y, level), function(group) {
+  d <- group - group[1L]
+  sum((d - mean(d))^2)
+}, numeric(1)))
+if (sswithin > 0) {
+  print(anova(linear, means))
+  print(anova(linear))
+}
 
 # The report's table to 6 places
 six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
@@ -25,17 +38,19 @@ pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
-ssreg <- anova(linear)$"Sum Sq"[1]
-ssdev <- anova(linear, means)$"Sum of Sq"[2]
-dfdev <- anova(linear, means)$Df[2]
+ssreg <- sum((fitted(linear) - mean(y))^2)
+dfdev <- nlevels(level) - 2L
+ssdev <- if (dfdev > 0) sum((fitted(linear) - fitted(means))^2) else 0
 msdev <- if (dfdev > 0) ssdev / dfdev else NA   # a straight line always fits two levels of x
-sswithin <- anova(means)$"Sum Sq"[2]
-dfwithin <- anova(means)$Df[2]
+dfwithin <- length(y) - nlevels(level)
 mswithin <- sswithin / dfwithin
-cat("Due to regression", six(ssreg), 1, six(ssreg), six(ssreg / mswithin),
-    pv(pf(ssreg / mswithin, 1, dfwithin, lower.tail = FALSE)), "\n")
-cat("Deviation of x means", six(ssdev), dfdev, six(msdev), six(msdev / mswithin),
-    pv(pf(msdev / mswithin, dfdev, dfwithin, lower.tail = FALSE)), "\n")
+fr <- if (mswithin > 0) ssreg / mswithin else NA_real_
+fd <- if (mswithin > 0) msdev / mswithin else NA_real_
+cat("Due to regression", six(ssreg), 1, six(ssreg), six(fr),
+    pv(pf(fr, 1, dfwithin, lower.tail = FALSE)), "\n")
+cat("Deviation of x means", six(ssdev), dfdev, six(msdev), six(fd),
+    pv(if (dfdev > 0) pf(fd, dfdev, dfwithin, lower.tail = FALSE) else NA_real_), "\n")
 cat("Within x residual", six(sswithin), dfwithin, six(mswithin), "\n")
 cat("Total", six(ssreg + ssdev + sswithin), length(y) - 1, "\n")
-if (dfdev == 0) cat("Linearity cannot be tested, because a straight line always fits two levels of x\n")
+if (mswithin == 0) cat("Neither the regression slope nor linearity can be tested because the replicates do not vary at any level of x.\n")
+if (mswithin > 0 && dfdev == 0) cat("Linearity cannot be tested, because a straight line always fits two levels of x\n")

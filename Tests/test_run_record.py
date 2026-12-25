@@ -675,16 +675,18 @@ def expected_script(record, recipe, detail, after=None):
         for key, value in parameters.items():
             if is_scalar(value) and not key.lower().startswith('statsdirect'): setting(safe_name(key, names), value, plain(key))
     out.append('\n')
+    if binding:
+        entry = manifest[operation]
+        filename = entry.get('parentFiles', {}).get(record.get('rootOperation', entry.get('inherits', operation)), entry['file'])
+        if filename == 'universal-agreement.R':   # the reference that the run chose, by name: R may sort names differently (Windows 5.4.20)
+            reference = (record.get('values') or {}).get('ref')
+            out.append('reference_name <- ' + (quote(reference[len('Observer '):]) if isinstance(reference, str) and reference.startswith('Observer ') else 'NULL') + '\n')
     if binding and any(parameter == 'chartSettings' for _, parameter in binding['settings']):
         out.append((ROOT / 'Content/R/recipes/chart-common.R').read_text().rstrip('\n') + '\n')
     if binding and any(parameter == 'doseResponseModel' for _, parameter in binding['settings']):
         out.append((ROOT / 'Content/R/recipes/dose-response-common.R').read_text().rstrip('\n') + '\n')
-    if binding:
-        entry = manifest[operation]
-        root = record.get('rootOperation', entry.get('inherits', operation))
-        filename = entry.get('parentFiles', {}).get(root, entry['file'])
-        if filename in {'kappa.R', 'kappa-screen.R', 'kappa-raters.R'}:
-            out.append((ROOT / 'Content/R/recipes/kappa-common.R').read_text().rstrip('\n') + '\n')
+    if binding and filename in {'kappa.R', 'kappa-screen.R', 'kappa-raters.R'}:
+        out.append((ROOT / 'Content/R/recipes/kappa-common.R').read_text().rstrip('\n') + '\n')
     if repeat:
         v = repeated[0]
         out.append('for (sample_number in seq_along(samples)) {\n  ' + v + ' <- samples[[sample_number]]\n  ' + v + '_title <- names(samples)[sample_number]\n  cat("\\n", ' + v + '_title, "\\n", sep = "")\n')

@@ -141,3 +141,17 @@ The 500,000-cell and 50 MB caps are gone; the Excel dimensions remain the bound.
 
 1. The values a form sends to the engine for a very large column selection still pass
    through JSON (bounded by the selection, not the sheet).
+
+## Physical rows and reversible edits
+
+A sheet object keeps its identity across a rename or a tab move. Each sheet has a reversible ordered list of shifts in the physical coordinates of each edit. A cell belongs either to the original sheet or to the particular operation that inserted it. Reverse the shifts to find that origin, then replay forward to find its current address. A deleted address is missing, even if the same position is filled again. Undo restores it. A cell shift affects only the appropriate band. No row-sized identity table. The same shifts go to the Excel writer in order, with the final physical coordinates for edited values. The backing file stays immutable. Refuse an unsafe shift before editing. Undo retains displaced data and metadata within the history budget. Deleting a sheet requires confirmation and resets worksheet history.
+
+Hidden spans use current zero-based physical coordinates. Glide maps a compact visible axis to the physical address and displays original Excel numbers and letters. The 1-based list of visible rows belongs to acquisition and write-back only. Keep the Windows version 1 run record unchanged. It holds physical bounds, contiguousSource, a value hash and (within its limit) the acquired values. An unembedded reread checks the ordered values. As on Windows, a changed hash after relocation and padding puts the ordinary changed-data warning in the script with the current visible values. The record cannot identify different rows containing identical values.
+
+## Hidden cells in editing commands
+
+Analysis, R export, AI and printing use visible cells. The editing clipboard uses physical cells, including manually hidden rows and columns. It excludes filter-hidden rows. For a filter created in StatsDirect, subtract the verified manual exclusions stored in `previousSpans` from the current gaps. Imported Excel filters without that information keep all hidden rows out. A whole-column Copy and Select All use the worksheet's last populated row after filter exclusions. An explicit rectangle keeps its selected bounds. Refuse a copy beyond 100,000 cells or 50 MiB of delimited text before writing the clipboard. Cut needs approval over hidden positions and clears the same projected cells only after the pasteboard accepts the copy.
+
+A percentage typed or pasted in a cell that shows percentages is stored as its number (6% as 0.06), and so is 1,234.5 in a cell that groups thousands. The same entry in any other cell stays text.
+
+Paste uses physical positions. Confirm before writing across a hidden gap, including one from a filter. A rectangular source repeats only across exact multiples of its size in a selected rectangle. A sort moves only rows in view, so neither it nor its Undo or Redo changes which observations are visible. Without a filter it refuses a block that holds a hidden row and names the row (`sortBlocked`). While a filter is at work every hidden row stays where it is. Hidden columns inside the block follow each record.

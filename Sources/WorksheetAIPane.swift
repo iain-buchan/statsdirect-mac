@@ -1215,6 +1215,30 @@ final class WorksheetAIPlotLabel: NSTextField {
         updateControls()
     }
 
+    private static let visibilityNotice = "Visible rows or columns changed. Workbook sharing is off. Review the visible data before sharing again."
+
+    /// Keep the transcript, local R inputs and draft. A new approval covers the
+    /// new view alone, including for a workbook whose chat is not in front.
+    func worksheetVisibilityChanged(_ doc: Document) {
+        guard let chat = conversations[doc.id], chat.confirmed else { return }
+        chat.mayAutoShareExample = false
+        chat.exampleShared = false
+        chat.share = false
+        chat.confirmed = false // withdraw report permissions and retire shared history
+        chat.clarificationAnswers = .init()
+        chat.awaitsMethodDetail = false
+        chat.awaitsStudyDescription = false
+        guard doc.id == workbookID else { return }
+        stop()
+        clarification = nil
+        distribution = nil
+        cardFocus = false
+        cancelAnalysis()
+        expanded = false
+        showNotice(Self.visibilityNotice)
+        if visible { render() }
+    }
+
     func worksheetStateChanged(_ doc: Document) {
         reviewExampleSharing()
         conversations[doc.id]?.conversationKey = UUID()
@@ -2260,6 +2284,12 @@ final class WorksheetAIPlotLabel: NSTextField {
                         chat.messages[i]["localOnly"] = "true"
                     }
                 }
+                // A late partial response and its receipt can arrive after the
+                // first history cutoff. They also belong to the retired view.
+                if shared && !chat.confirmed {
+                    chat.binding.keepHistoryLocal(through: chat.messages.count)
+                    chat.forgetReports()
+                }
                 finishRequest(token)
             }
             @MainActor func answerLocally(_ text: String) throws {
@@ -2452,7 +2482,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                 if unanswered, let index = chat.messages.firstIndex(where: { $0["id"] == questionID }) {
                     chat.messages[index][Self.unansweredAttempt] = "true"
                 }
-                if stopped, let report = staged.reportToAsk {
+                if stopped, chat.confirmed, let report = staged.reportToAsk {
                     // StatsDirect stopped the turn itself, to ask whether the report may be read.
                     askToReadReport(report.document, revision: report.revision, questionID: questionID,
                                     in: chat, context: context, replyID: replyID, workbook: workbook)
@@ -2495,7 +2525,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                 if stopped {
                     // An example workbook that changed during the reply stopped it (reviewExampleSharing). The notice that
                     // says why its sharing is off stays: the notice about the stop would replace it a moment later.
-                    let explainsSharing = notice.stringValue == Self.exampleChangedNotice
+                    let explainsSharing = notice.stringValue == Self.exampleChangedNotice || notice.stringValue == Self.visibilityNotice
                     // As on Windows, the question waits in the composer unless something else was typed since.
                     if input.string.isEmpty, workbookID == workbook.id {
                         input.string = question; chat.draft = question
@@ -3815,8 +3845,8 @@ final class WorksheetAIPlotLabel: NSTextField {
         guard index >= 0 else { showNotice(ConversationRScript.unmatchedNotice); return false }
         // Code that reads worksheet values takes the fixed values it reads with it, before the code (Windows 5.4.10).
         let copied = ConversationRScript.forClipboard(chat.messages, messageIndex: place, code: blocks[index].text)
-        NSPasteboard.general.clearContents()
-        return NSPasteboard.general.setString(copied, forType: .string)
+        viewer.worksheetPasteboard.clearContents()
+        return viewer.worksheetPasteboard.setString(copied, forType: .string)
     }
 }
 

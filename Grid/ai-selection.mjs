@@ -2,6 +2,7 @@
 // anything at all and whether row 1 holds the column names. None of this is sent to the provider; the pane uses it for
 // its Selection label, for the choices it offers an empty workbook and to read its distribution card again.
 import {columnName} from './store.mjs';
+import {hiddenAxes} from './analysis-visibility.mjs';
 import {worksheetAreas} from './worksheet-selection-policy.mjs';
 
 const MAX_AREAS = 4;
@@ -100,8 +101,10 @@ export function worksheetAISelection(workbook, sheetIndex, selection) {
 export function headingCells(workbook, sheetIndex, columns) {
   const store = workbook.sheets[sheetIndex]?.store;
   if (!store?.headerRow || !Array.isArray(columns)) return [];
+  const axes=hiddenAxes(store);
+  if (workbook.sheets[sheetIndex].hidden || axes.rows.hidden(0)) return [];
   // A heading that is a formula result which may be out of date travels as the column letter, not as a heading (tutor-data.mjs).
-  return columns.filter(c => Number.isInteger(c) && c >= 0 && c < store.columns.length && store.get(c, 0) !== '' && !store.formulaUnavailable(c, 0));
+  return columns.filter(c => Number.isInteger(c) && c >= 0 && c < store.columns.length && !axes.columns.hidden(c) && store.get(c, 0) !== '' && !store.formulaUnavailable(c, 0));
 }
 
 export function aiWorksheetState(workbook, sheetIndex, selection) {

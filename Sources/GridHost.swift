@@ -81,21 +81,32 @@ extension Viewer: WKScriptMessageHandler {
             guard active === doc, window.attachedSheet == nil, NSApp.modalWindow == nil else { return }
             saveWorksheet(doc)
         case "save": saveGrid(doc)
-        case "gridContextMenu": showGridContextMenu(for: doc, body: body)
+        case "worksheetState": doc.worksheetMenuState = body
+        case "worksheetVisibilityChanged": worksheetVisibilityChanged(doc)
+        case "gridContextMenu":
+            doc.worksheetMenuState = body
+            showGridContextMenu(for: doc, body: body)
         case "cut":
             if let text = body["text"] as? String, let token = body["token"] as? String {
                 worksheetPasteboard.clearContents()
                 let success = worksheetPasteboard.setString(text, forType: .string)
+                if success { web.evaluateJavaScript("window.statsDirectGrid.clipboardWritten(\(jsString(token)),\(worksheetPasteboard.changeCount))") }
                 web.evaluateJavaScript("window.statsDirectGrid.completeCut(\(jsString(token)),\(success))")
             }
         case "copy":
             if let text = body["text"] as? String {
-                worksheetPasteboard.clearContents(); worksheetPasteboard.setString(text, forType: .string)
-                gridStatus(doc, "Selection copied to clipboard")
+                worksheetPasteboard.clearContents()
+                let copied = worksheetPasteboard.setString(text, forType: .string)
+                if copied, let token = body["token"] as? String {
+                    web.evaluateJavaScript("window.statsDirectGrid.clipboardWritten(\(jsString(token)),\(worksheetPasteboard.changeCount))")
+                }
+                gridStatus(doc, copied ? worksheetCopyStatus(body) : "The selection could not be copied.")
             }
         case "paste":
+            guard active === doc, !doc.gridUnavailable, window.attachedSheet == nil, NSApp.modalWindow == nil,
+                  let token = body["token"] as? String, UUID(uuidString: token) != nil else { return }
             if let text = worksheetPasteboard.string(forType: .string) {
-                web.evaluateJavaScript("window.statsDirectGrid.pasteText(\(jsString(text)))")
+                web.evaluateJavaScript("window.statsDirectGrid?.gridContextCommand(\(jsString(token)),'paste',\(jsString(text)))")
             } else { gridStatus(doc, "The clipboard does not contain text to paste.") }
         default: break
         }
@@ -112,9 +123,11 @@ extension Viewer: WKScriptMessageHandler {
     }
     func saveWorksheet(_ doc: Document, onSaved: (() -> Void)? = nil) {
         guard !doc.gridUnavailable, !doc.fileBusy else { return }
-        if let format = doc.rDataFormat { saveRData(doc, format: format, onSaved: onSaved) }
-        else if doc.csvSaveName != nil { saveGrid(doc, onSaved: onSaved) }
-        else { saveExcel(doc, onSaved: onSaved) }
+        switch doc.worksheetSave {
+        case .r(let format): saveRData(doc, format: format, onSaved: onSaved)
+        case .csv: saveGrid(doc, onSaved: onSaved)
+        case .excel: saveExcel(doc, onSaved: onSaved)
+        }
     }
     /// Start beside the user's workbook. The bundled Example and new
     /// worksheets use the system save location.
@@ -139,6 +152,16 @@ extension Viewer: WKScriptMessageHandler {
         let data = try! JSONSerialization.data(withJSONObject: [text], options: [.fragmentsAllowed])
         let array = String(decoding: data, as: UTF8.self)
         return String(array.dropFirst().dropLast())
+    }
+    private func worksheetCopyStatus(_ body: [String:Any]) -> String {
+        let rows = body["hiddenRows"] as? Int ?? 0
+        let columns = body["hiddenColumns"] as? Int ?? 0
+        var parts: [String] = []
+        if rows > 0 { parts.append(rows == 1 ? "1 hidden row" : "\(rows) hidden rows") }
+        if columns > 0 { parts.append(columns == 1 ? "1 hidden column" : "\(columns) hidden columns") }
+        guard !parts.isEmpty else { return "Selection copied to clipboard" }
+        let included = parts.joined(separator: " and ")
+        return "Selection copied. Included data from \(included)."
     }
     func gridStatus(_ doc: Document, _ text: String) {
         doc.web.evaluateJavaScript("window.statsDirectGrid?.setStatus(\(jsString(text)))")
@@ -183,6 +206,7 @@ extension Viewer: WKScriptMessageHandler {
         guard !doc.gridUnavailable, !doc.fileBusy else { return }
         if doc.gridValuePending { finishWorksheetValue(doc) { self.saveGrid(doc, onSaved: onSaved) }; return }
         let panel = worksheetSavePanel(for: doc); panel.allowedContentTypes = [.commaSeparatedText, UTType(filenameExtension: "tsv") ?? .tabSeparatedText]
+        panel.message = "CSV and TSV include every cell on this sheet. Hidden and filtered data will be visible. Save as Excel to keep the worksheet layout."
         panel.nameFieldStringValue = doc.csvSaveName ?? (doc.workbookName as NSString).deletingPathExtension + ".csv"
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url, !doc.gridUnavailable, !doc.fileBusy else { return }
@@ -195,6 +219,11 @@ extension Viewer: WKScriptMessageHandler {
                     doc.fileBusy = false; self.showError("The grid could not be saved as CSV. " + (error.map(self.javaScriptMessage) ?? "The worksheet is still loading."), worksheetReadFor: doc); return
                 }
                 let completeDocument = snapshot["canSaveDocument"] as? Bool == true && doc.workbookID == nil
+                if !completeDocument && WorksheetSave.sameFile(doc.openedFileURL, url) {
+                    doc.fileBusy = false
+                    self.showError("Choose a new filename for this data copy. Save as Excel to keep all worksheets and their layout.")
+                    return
+                }
                 DispatchQueue.global(qos: .userInitiated).async {
                     let result = Result { try CSVFileIO.write(csv, to: url, chosen: chosen) }
                     DispatchQueue.main.async {
@@ -208,7 +237,8 @@ extension Viewer: WKScriptMessageHandler {
                                 doc.csvSaveName = url.lastPathComponent; doc.rDataFormat = nil
                                 if doc.gridVersion == version { doc.gridDirty = false }
                             }
-                            self.gridStatus(doc, "Saved current worksheet to " + url.lastPathComponent)
+                            let note = completeDocument ? "Saved current worksheet" : "Exported a data copy. Save as Excel to keep the workbook layout. Copy saved"
+                            self.gridStatus(doc, "\(note) to \(url.lastPathComponent)")
                             self.status.stringValue = "Saved " + url.lastPathComponent
                             if completeDocument { onSaved?() }
                         }

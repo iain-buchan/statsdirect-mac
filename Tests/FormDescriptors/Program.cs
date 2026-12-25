@@ -140,10 +140,8 @@ void CheckSelectionPastData(string id, FrameParameter frame, ParameterBag contex
     // Windows GridSelectionProcessor.EndAfter: where the rows are fixed, by an earlier selection or by the last value of an input that
     // takes no missing one, empty cells below them are left out. A typed * or a value below them is not: the selection is refused.
     bool noMissing = frame.PreserveRowAlignment && frame.Validators?.Any(validator => validator.ValidatorName == "NoMissingData") == true;
-    if (mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows && resolvedRows is int predictorRows) {
-        Refuses(frame, answer, context, Formatting.PredictorRowCountMessage(columns[0].Column, rows + beyond, predictorRows));
-        pastDataCases.Add((id, mode, "refused: every selected row is kept, and an earlier selection fixes their number"));
-    } else if (KeepsRows(mode) && (resolvedRows != null || noMissing)) {
+    // Predictors that may hold text follow the same rule here (Tests/test_trailing_worksheet_rows.py); Windows 5.4.21 still asks for them again.
+    if (KeepsRows(mode) && (resolvedRows != null || noMissing)) {
         var acquired = Parse(frame, answer, context)[frame.Name].AsDataFrame;
         Equal(new[] { acquired.MinRows, acquired.MaxRows }, new[] { rows, rows }, "rows of a selection whose cells below the data are empty");
         for (int i = 0; i < acquired.VariableCount; i++)
@@ -153,7 +151,8 @@ void CheckSelectionPastData(string id, FrameParameter frame, ParameterBag contex
         foreach (string below in new[] { "*", "7" }) {
             var filled = RunPastData(columns, beyond);
             filled[^1] = filled[^1] with { Values = filled[^1].Values[..^1].Append(below).ToArray() };
-            if (resolvedRows is int required) Refuses(frame, RectangleAnswer(filled), context, RowCounts(required, rows + beyond));
+            if (resolvedRows is int required) Refuses(frame, RectangleAnswer(filled), context, mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows
+                ? Formatting.PredictorRowCountMessage(filled[^1].Column, rows + beyond, required) : RowCounts(required, rows + beyond));
             else Equal(Parse(frame, RectangleAnswer(filled), context)[frame.Name].AsDataFrame.MaxRows, rows + beyond, "rows of a selection with " + below + " below the data");
         }
         pastDataCases.Add((id, mode, resolvedRows != null ? "ends where an earlier selection fixes the rows, unless something stands below them" : "ends at the data, unless something stands below them"));

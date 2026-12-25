@@ -1,6 +1,7 @@
 import React from 'react';
-import { CompactSelection, GridCellKind, isObjectEditorCallbackResult, numberCellRenderer, textCellRenderer,
+import { CompactSelection, GridCellKind, isObjectEditorCallbackResult, textCellRenderer,
   type DataEditorRef, type GridSelection, type Item, type GridCell, type ProvideEditorCallback, type ProvideEditorComponent } from '@glideapps/glide-data-grid';
+import { percentTyped } from './store.mjs';
 
 type Movement = readonly [-1 | 0 | 1, -1 | 0 | 1];
 const directions: Record<string, Movement> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], Enter: [0, 1] };
@@ -26,7 +27,7 @@ export function selectAdjacentCell(cell: Item, movement: Movement, columns: numb
   });
 }
 
-type TrackEdit = (finish?: () => void) => void;
+type TrackEdit = (finish?: () => void, pending?: boolean) => void;
 
 function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<T>, track?: TrackEdit): ProvideEditorCallback<T> {
   return cell => {
@@ -40,26 +41,28 @@ function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<
       const draft = React.useRef<T>();
       const finish = React.useCallback(() => {
         const value = draft.current;
-        if (!value) return;
+        // Even a pristine editor is positioned in window coordinates. Closing
+        // with undefined removes it without writing or changing the cell type.
         draft.current = undefined;
         track?.();
         latest.current.onFinishedEditing(value, [0, 0]);
       }, []);
       React.useLayoutEffect(() => {
-        if (track && props.initialValue !== undefined) {
-          draft.current = props.value;
-          track(finish);
-        }
-        return () => { if (draft.current) track?.(); };
+        if (!track) return;
+        if (props.initialValue !== undefined) draft.current = props.value;
+        track(finish, !!draft.current);
+        return () => track();
       }, []);
-      return <div onKeyDownCapture={event => {
+      const cell = props.value as {data?: unknown; numberFormat?: string};
+      const percent = (props.initialValue !== undefined || draft.current) && percentTyped(String(cell.data ?? ''), cell.numberFormat);
+      return <div className={percent ? 'percent-entry' : undefined} onKeyDownCapture={event => {
         const movement = cellMovement(event, false);
         if (!movement) return;
         event.preventDefault();
         event.stopPropagation();
         props.onFinishedEditing(props.value, movement);
       }}><Editor {...props} onChange={value => {
-        if (track) { draft.current = value; track(finish); }
+        if (track) { draft.current = value; track(finish, true); }
         props.onChange(value);
       }}/></div>;
     };
@@ -70,7 +73,6 @@ function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<
 // Retain Glide's parsing, formatting, validation, Tab and Escape behaviour.
 export function makeArrowKeyEditor(track?: TrackEdit): ProvideEditorCallback<GridCell> {
   const textEditor = withArrowNavigation(textCellRenderer.provideEditor!, track);
-  const numberEditor = withArrowNavigation(numberCellRenderer.provideEditor!, track);
-  return cell => cell.kind === GridCellKind.Text ? textEditor(cell) : cell.kind === GridCellKind.Number ? numberEditor(cell) : undefined;
+  return cell => cell.kind === GridCellKind.Text ? textEditor(cell) : undefined;
 }
 export const arrowKeyEditor = makeArrowKeyEditor();

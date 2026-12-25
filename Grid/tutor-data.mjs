@@ -3,6 +3,8 @@ import {columnName} from './store.mjs';
 import {cellKind} from './workbook.mjs';
 import {worksheetSelection} from './operation-data.mjs';
 import {hasData,populatedBounds} from './worksheet-r.mjs';
+import {hiddenAxes} from './analysis-visibility.mjs';
+import {columnEnd} from './analysis-source.mjs';
 import {indexRuns} from './worksheet-selection-policy.mjs';
 
 // A formula result that may be out of date or was never saved reads as empty text, so the used range alone can end above such
@@ -146,8 +148,17 @@ function localBlock(sheet, index, selection) {
   } else if (cols.length || rows.length) return null;
   return checkedBlock(sheet, index, r);
 }
+// Only a real percentage format gives a fraction percentage units. A format
+// change or full style paste supersedes the import flag. Keep Excel's own
+// per-value decision for untouched custom formats with conditional sections.
+function percentage(store, column, row) {
+  const key = column + ',' + row, style = store.formats?.get(key);
+  if (style?.numberFormat === '0%' || style?.numberFormat === '0.00%') return true;
+  if (style?.reset || (style?.numberFormat && style.numberFormat !== store.initialFormats?.get(key)?.numberFormat)) return false;
+  return store.cols[column]?.extra.get(row)?.percent === true;
+}
+
 // Local Copilot summaries have no need for a whole-sheet fallback, worksheet names, headings, coverage, or R bindings.
-// Keep the original cell types local. Only an actual imported percentage format distinguishes 25% from the number 0.25.
 export function localSummaryData(workbook, index, selection = {}) {
   const sheet = workbook.sheets[index], area = localBlock(sheet, index, selection);
   if (!area) return {empty:true};
@@ -163,7 +174,7 @@ export function localSummaryData(workbook, index, selection = {}) {
       if (kind === 'blank') return null;
       if (kind === 'error') hasErrors = true;
       if (kind !== 'number' && kind !== 'datetime') { text = true; return null; }
-      const current = kind === 'number' && store.cols[c]?.extra.get(row)?.percent === true ? 'percent' : kind;
+      const current = kind === 'number' && percentage(store,c,row) ? 'percent' : kind;
       unit = unit && unit !== current ? 'mixed' : current;
       return store.get(c,row);
     });
@@ -195,10 +206,39 @@ function wholeWorksheet(sheet, index, highlighted) {
   return {columns, firstRow:first+1, lastRow:last+1, sheetIndex:index, whole:true, ...(highlighted ? {highlighted} : {})};
 }
 
+// A summary can omit a hidden column. A data read cannot compact the requested
+// rectangle without changing its meaning and its receipt, so it refuses it below.
+function visibleExtent(store,axes) {
+  if (!axes.rows.any && !axes.columns.any) return extent(store);
+  let lastRow=store.headerRow ? 1 : 0;
+  const columns=[];
+  for(let c=0;c<store.columns.length;c++){
+    const end=columnEnd(store,c,axes);
+    if(end>0){ columns.push(c); lastRow=Math.max(lastRow,end); }
+  }
+  return {columns,lastRow};
+}
+// The rows hidden or filtered out between the first and last data rows of the overview: how many, and the runs of rows that can
+// be read. Without them an assistant counts hidden rows as data, and asks for a range that the read then refuses. Only positions
+// are given, never a hidden value. More runs than an answer can read one by one are left out; the count is always given.
+const MAX_VISIBLE_RUNS=8;
+function hiddenRowsWithin(axes,firstRow,lastRow) {
+  const hiddenRows=lastRow<firstRow ? 0 : lastRow-firstRow+1-axes.rows.count(firstRow-1,lastRow-1);
+  if (!hiddenRows) return {};
+  const visibleRows=[];
+  for (const [first,last] of axes.rows.visible(firstRow-1,lastRow-1)) {
+    if (visibleRows.length===MAX_VISIBLE_RUNS) return {hiddenRows};
+    visibleRows.push([first+1,last+1]);
+  }
+  return {hiddenRows,visibleRows};
+}
 export function tutorInfo(workbook,sheetIndex,selection={}) {
   return {workbook:workbook.name,activeSheet:sheetIndex,sheets:workbook.sheets.map((sheet,index)=>{
-    const bounds=extent(sheet.store),selected=index===sheetIndex?selectionFor(sheet.store,selection):{};
-    return {index,name:sheet.name,hidden:!!sheet.hidden,firstDataRow:sheet.store.headerRow?2:1,lastDataRow:bounds.lastRow,columnCount:bounds.columns.length,columns:bounds.columns.slice(0,128).map(c=>({index:c,letter:columnName(c),title:identifierHeading(sheet.store.columnTitle(c))?'[Withheld: possible identifier]':aiTitle(sheet.store,c),withheld:identifierHeading(sheet.store.columnTitle(c))})),columnsTruncated:bounds.columns.length>128,...selected};
+    const axes=hiddenAxes(sheet), withheld=sheet.hidden || axes.rows.hidden(0);
+    const bounds=withheld ? {columns:[],lastRow:0} : visibleExtent(sheet.store,axes);
+    const selected=!withheld && index===sheetIndex ? selectionFor(sheet.store,selection) : {};
+    if (selected.selection) selected.selection=selected.selection.filter(c=>!axes.columns.hidden(c));
+    return {index,name:sheet.name,hidden:!!sheet.hidden,firstDataRow:sheet.store.headerRow?2:1,lastDataRow:bounds.lastRow,...hiddenRowsWithin(axes,sheet.store.headerRow?2:1,bounds.lastRow),columnCount:bounds.columns.length,columns:bounds.columns.slice(0,128).map(c=>({index:c,letter:columnName(c),title:identifierHeading(sheet.store.columnTitle(c))?'[Withheld: possible identifier]':aiTitle(sheet.store,c),withheld:identifierHeading(sheet.store.columnTitle(c))})),columnsTruncated:bounds.columns.length>128,...selected};
   })};
 }
 // The host supplies the scope from the user's question, separately from the model's
@@ -244,7 +284,7 @@ export function worksheetAIData(workbook, sheetIndex, selection = {}, options = 
   const store = workbook.sheets[data.sheetIndex].store;
   const columns = data.columns.map(column => column.index);
   const start = data.headerRow ? 1 : 0;
-  const bounds = populatedBounds(store, columns, start);
+  const bounds = populatedBounds(store, columns, start, hiddenAxes(store));
   const first = bounds ? bounds.first + 1 : null, last = bounds ? bounds.last + 1 : null;
   const selected = data.sheetIndex === sheetIndex ? current : {};
   // An explicit provider request for five rows is not a five-row user selection. Compare
@@ -270,6 +310,9 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   if(selected.noncontiguousRows&&options.firstRow===undefined)throw Error(separateAreas(selected.areaNames));
   const columns=options.columns??(selected.selection?.length?selected.selection:bounds.columns);
   if(!Array.isArray(columns)||!columns.length||columns.length>32||new Set(columns).size!==columns.length||columns.some(c=>!Number.isInteger(c)||c<0||c>=store.columns.length))throw Error('Choose 1–32 distinct column indexes from the worksheet metadata.');
+  const axes=hiddenAxes(sheet);
+  const hidden='The requested cells or headings include hidden rows or columns. Choose a visible range.';
+  if (axes.rows.hidden(0) || columns.some(c=>axes.columns.hidden(c))) throw Error(hidden);
   if(columns.some(c=>identifierHeading(store.columnTitle(c))))throw Error(identifierWarning);
   const firstDataRow=store.headerRow?2:1;
   const requestedFirst=options.firstRow??selected.range?.first??firstDataRow;
@@ -295,6 +338,7 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     // of a result range it covers, is checked before blank rows at the end are left out, and such a cell is not a blank
     // row. A saved empty text result, like a cell with nothing in it, is a blank. The first such cell is named
     // (unavailableCell) for the refusal every AI read gives (ScriptAIContext.refuseUnavailable).
+    if (axes.rows.intersects(firstRow-1,requestedLast-1)) throw Error(hidden);
     unavailable=store.firstUnavailableIn(columns,firstRow-1,Math.min(requestedLast,store.rows)-1);
     lastRow=Math.max(firstRow,Math.min(lastRow,bounds.lastRow));
     while(lastRow>firstRow&&columns.every(c=>store.get(c,lastRow-1)===''&&!store.formulaUnavailable(c,lastRow-1)))lastRow--;
@@ -314,7 +358,7 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
     characters+=value.length;if(kind==='error')hasErrors=true;
     if(!unavailable&&store.formulaUnavailable(c,r))unavailable=[c,r];
     if(value!==''&&kind!=='number')text=true;
-    if(kind==='number'){numbers++;if(store.cols[c]?.extra.get(r)?.percent===true)percentages++;}
+    if(kind==='number'){numbers++;if(percentage(store,c,r))percentages++;}
     return value===''?null:value;
   });return {index:c,title:aiTitle(store,c),values,...(text?{rText:true}:{}),...(numbers&&percentages===numbers?{unit:'percent'}:{})};});
   if(characters>50000)throw Error('The selected text is too large for the tutor. Choose a smaller range.');

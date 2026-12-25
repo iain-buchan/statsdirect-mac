@@ -51,6 +51,7 @@ test('formula result checks cost O(log n) a cell, not a look at every region of 
   assert.deepEqual([store.formulaResult(2, n - 1), store.formulaResult(4, 0), store.formulaResult(3, 7)], [true, false, true]);
   assert.ok(reads <= budget, `${reads} reads`);
   // Edited, every result is refused, from the first cell read.
+  store.change(() => {}, () => {}, 0, undefined, true);
   w.changed();
   assert.throws(() => worksheetRImport(w, 0, {columns: [2]}, 'selected'), {message: RECALCULATE});
   assert.equal(columnValues(w, 0, {columns: [2], first: 1, last: n}).uncached, n);

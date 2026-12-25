@@ -5,12 +5,12 @@ import {MAX_ROWS, columnName, kindIndex} from './store.mjs';
 import {trimSpace} from './worksheet-r.mjs';
 import {checkColumnData, columnEnd} from './analysis-source.mjs';
 import {selectionFingerprint} from './ai-selection.mjs';
+import {hiddenAxes, unavailableRow} from './analysis-visibility.mjs';
 import {worksheetAreas} from './worksheet-selection-policy.mjs';
 
 // Windows frmSpreadsheetGear.MeasurementDiagnostics.cs: MeasurementDistributionDiagnostics.LargeSampleThreshold and the
 // texts of CheckSelectedPairedDifferences and CheckSelectedIndependentSamples (those of Windows 5.4.12, which reads two
-// columns chosen separately as well). The Mac grid hides no columns, but the texts keep "visible": one text on both
-// platforms.
+// columns chosen separately as well).
 const LARGE_SAMPLE_THRESHOLD = 100;
 const SELECTION = {
   paired: 'Select two visible columns of matched measurements, over the same rows.',
@@ -99,12 +99,12 @@ export function layoutCaution(first, second) {
   return profileCaution(a, 1, b) ?? profileCaution(b, 2, a);
 }
 
-// The selection the card reads (Windows 5.4.12 SelectedColumnPair), the left column first: one rectangle exactly two columns
+// The selection the card reads (Windows 5.4.12 SelectedColumnPair), the left column first: one rectangle exactly two visible columns
 // wide; or two single columns chosen separately over the same rows, in whichever order they were chosen, as two
 // rectangles one column wide or as two whole columns, which need not be next to each other. Null for anything else: whole
 // rows, more areas, areas over different rows, and a whole column with a rectangle. Select All on a two-column sheet is a
 // rectangle two columns wide, which a Windows sheet, 16,384 columns wide, never has.
-function selectedPair(selection, store) {
+function selectedPair(selection, store, axes) {
   const current = selection?.current, columns = selection?.columns, rows = selection?.rows;
   if (rows?.length) return null;
   if (current?.range) {
@@ -113,7 +113,12 @@ function selectedPair(selection, store) {
     if (areas.length > 2 || areas.some(({x, y, width, height}) => ![x, y, width, height].every(Number.isInteger)
       || x < 0 || y < 0 || height < 1 || x + width > store.columns.length || y >= store.rows)) return null;
     const [one, other] = areas;
-    if (!other) return one.width === 2 ? {left: one.x, right: one.x + 1, top: one.y, bottom: one.y + one.height - 1} : null;
+    if (!other) {
+      // A drag spans physical addresses, including any hidden columns between the two on screen.
+      // Never infer a different endpoint or send the widened rectangle to a provider.
+      const right = one.x + one.width - 1;
+      return axes.columns.count(one.x, right) === 2 ? {left: one.x, right, top: one.y, bottom: one.y + one.height - 1} : null;
+    }
     if (one.width !== 1 || other.width !== 1 || one.x === other.x || one.y !== other.y || one.height !== other.height) return null;
     return {left: Math.min(one.x, other.x), right: Math.max(one.x, other.x), top: one.y, bottom: one.y + one.height - 1};
   }
@@ -130,22 +135,13 @@ function chunksIn(column, first, last) {
   }
   return chunks;
 }
-function holdsError(chunks, first, last) {
+function holdsError(chunks, first, last, rows) {
   for (const [index, {kind}] of chunks) {
     const start = index * kind.length;
-    for (let r = Math.max(first, start), end = Math.min(last, start + kind.length - 1); r <= end; r++) if (kind[r - start] === ERROR) return true;
+    for (let r = Math.max(first, start), end = Math.min(last, start + kind.length - 1); r <= end; r++) if (kind[r - start] === ERROR && !rows.hidden(r)) return true;
   }
   return false;
 }
-// As store.formulaUnavailable(c, r) for some row r from first to last, without visiting every row: column c's formula
-// cells, then each array, spill or data-table result span that meets the rows.
-function formulaUnavailableIn(store, c, first, last) {
-  const column = store.cols[c];
-  if (column) for (const r of column.formula.keys()) if (r >= first && r <= last && store.formulaUnavailable(c, r)) return true;
-  return store.formulaResultSpans(c).some(span => span.lastRow >= first && span.firstRow <= last
-    && store.unavailableResultRow(c, Math.max(first, span.firstRow), Math.min(last, span.lastRow)) >= 0);
-}
-
 // ReadFrame's refusal of a cell that is not a number, naming the cell by its worksheet address (ReadFrame counts rows from
 // the first one read) and its trimmed text by at most 40 characters; in row 1 without the header option, a heading may be
 // the cause.
@@ -159,11 +155,12 @@ function notNumeric(store, c, r) {
 
 // Whether column c holds a number in rows first to last, as the card reads a cell (cellValue): text that is no number,
 // a blank and a missing value are none.
-function holdsNumber(store, c, first, last) {
+function holdsNumber(store, c, first, last, rows) {
   const column = store.cols[c];
   for (const [index, chunk] of chunksIn(column, first, last)) {
     const size = chunk.kind.length, start = index * size;
     for (let r = Math.max(first, start), end = Math.min(last, start + size - 1); r <= end; r++) {
+      if (rows.hidden(r)) continue;
       const x = cellValue(column, chunk, r - start, r);
       if (x !== null && !Number.isNaN(x)) return true;
     }
@@ -179,6 +176,7 @@ function holdsNumber(store, c, first, last) {
 // the assistant, which is told the address in any case; null for whole rows, where the address names no columns.
 export function selectedMeasurementColumns(workbook, sheetIndex, selection, limit = 32) {
   const store = workbook.sheets[sheetIndex].store, fingerprint = selectionFingerprint(workbook, sheetIndex, selection);
+  const axes=hiddenAxes(store);
   const width = store.columns.length, top = store.headerRow ? 1 : 0, areas = [];
   for (const {x, y, width: w, height} of selection ? worksheetAreas(selection) : [])
     if ([x, y, w, height].every(Number.isInteger)) areas.push({left: x, right: x + w - 1, first: y, last: y + height - 1});
@@ -191,11 +189,12 @@ export function selectedMeasurementColumns(workbook, sheetIndex, selection, limi
     for (let c = Math.max(0, area.left); c <= Math.min(area.right, width - 1); c++) {
       if (seen.has(c)) continue;
       seen.add(c);
-      const first = Math.max(area.first, top), last = Math.min(area.last, columnEnd(store, c) - 1);
+      if (axes.columns.hidden(c)) continue;
+      const first = Math.max(area.first, top), last = Math.min(area.last, columnEnd(store, c, axes) - 1);
       if (count >= limit || last < first) continue;
       // Whole rows may be scattered: each run of them is read on its own.
       const runs = area.rows ? rowRuns(area.rows, first, last) : [[first, last]];
-      if (runs.some(([from, to]) => holdsNumber(store, c, from, to))) count++;
+      if (runs.some(([from, to]) => holdsNumber(store, c, from, to, axes.rows))) count++;
     }
   }
   return {count, span: wholeRows ? null : seen.size, fingerprint};
@@ -219,8 +218,9 @@ function rowRuns(rows, first, last) {
 export function measurementColumns(workbook, sheetIndex, selection, design) {
   if (design !== 'paired' && design !== 'independent') throw new Error('The measurement design must be paired or independent.');
   const sheet = workbook.sheets[sheetIndex], store = sheet.store, headerRow = !!store.headerRow;
-  const fingerprint = selectionFingerprint(workbook, sheetIndex, selection), pair = selectedPair(selection, store);
-  if (!pair) {
+  const axes = hiddenAxes(store);
+  const fingerprint = selectionFingerprint(workbook, sheetIndex, selection), pair = selectedPair(selection, store, axes);
+  if (!pair || axes.columns.hidden(pair.left) || axes.columns.hidden(pair.right)) {
     const {count} = selectedMeasurementColumns(workbook, sheetIndex, selection);
     return {sheet: sheetIndex, sheetName: sheet.name, design, left: null, right: null, headerRow, firstRow: null, lastRow: null, fingerprint,
       error: SELECTION[design], ...(count >= SEVERAL_MEASUREMENT_COLUMNS ? {several: severalColumnsFeedback(count, design)} : {})};
@@ -229,17 +229,17 @@ export function measurementColumns(workbook, sheetIndex, selection, design) {
   // The rows an analysis reads: from row 2 when row 1 holds the column names, to the last row of either column that holds
   // a value or a formula result it refuses (analysis-source.mjs columnEnd); the rows after it are blank in both columns.
   const first = Math.max(pair.top, headerRow ? 1 : 0);
-  const last = Math.min(pair.bottom, Math.max(columnEnd(store, left), columnEnd(store, right)) - 1);
+  const last = Math.min(pair.bottom, Math.max(columnEnd(store, left, axes), columnEnd(store, right, axes)) - 1);
   const result = {sheet: sheetIndex, sheetName: sheet.name, design, left, right, headerRow,
     firstRow: last >= first ? first + 1 : null, lastRow: last >= first ? last + 1 : null, fingerprint};
   const a = store.cols[left], b = store.cols[right], chunksA = chunksIn(a, first, last), chunksB = chunksIn(b, first, last);
   // Refused in the analysis's order: Excel errors, then formula results it cannot use (checkColumnData), then the first
   // cell that is not a number, the left column first (ReadFrame reads one column after the other).
   try {
-    checkColumnData({errors: Number(holdsError(chunksA, first, last) || holdsError(chunksB, first, last)),
-      uncached: Number(formulaUnavailableIn(store, left, first, last) || formulaUnavailableIn(store, right, first, last))});
+    checkColumnData({errors: Number(holdsError(chunksA, first, last, axes.rows) || holdsError(chunksB, first, last, axes.rows)),
+      uncached: Number(unavailableRow(store, left, axes.rows, first, last)>=0 || unavailableRow(store, right, axes.rows, first, last)>=0)});
   } catch (error) { return {...result, error: error.message}; }
-  const paired = design === 'paired', differences = paired ? new Float64Array(Math.max(0, last - first + 1)) : null;
+  const paired = design === 'paired', differences = paired ? new Float64Array(axes.rows.count(first,last)) : null;
   const samples = [{count: 0, values: []}, {count: 0, values: []}];
   const profiles = [columnProfile(), columnProfile()];
   let pairs = 0, overflow = false, refused = null, leftRefused = false;
@@ -247,6 +247,7 @@ export function measurementColumns(workbook, sheetIndex, selection, design) {
   for (const index of [...new Set([...chunksA.keys(), ...chunksB.keys()])].sort((i, j) => i - j)) {
     const ca = chunksA.get(index), cb = chunksB.get(index), size = (ca ?? cb).kind.length, start = index * size;
     for (let r = Math.max(first, start), end = Math.min(last, start + size - 1); r <= end; r++) {
+      if (axes.rows.hidden(r)) continue;
       const x = ca ? cellValue(a, ca, r - start, r) : NaN, y = cb ? cellValue(b, cb, r - start, r) : NaN;
       // The caution weighs every row of both columns, whatever the analysis refuses.
       profileAdd(profiles[0], x);

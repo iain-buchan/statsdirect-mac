@@ -227,7 +227,7 @@ test('top-aligned results are inserted after the last of the selected areas in e
   }
 });
 
-// Windows 5.4.19, tests/WorksheetOutput/PlacementCases.cs: where results go when several areas are selected. `at` is the column of
+// Windows tests/WorksheetOutput/PlacementCases.cs, with the 5.4.20 contiguous replacement correction: where results go when several areas are selected. `at` is the column of
 // each result and `moved` where a column of the sheet is afterwards, null where a result has taken its place.
 test('results go beside all of the areas selected, or in the place of each column that was selected and never over another', () => {
   const cases = [
@@ -238,7 +238,7 @@ test('results go beside all of the areas selected, or in the place of each colum
     ['in place of D and A, two results in that order', [3, 0], 'ReplaceSelection', [3, 0], c => c === 0 || c === 3 ? null : c],
     ['in place of A and D, one result', [0, 3], 'ReplaceSelection', [0], c => c === 0 ? null : c],
     ['in place of A and D, three results', [0, 3], 'ReplaceSelection', [0, 3, 4], c => c === 0 || c === 3 ? null : c < 4 ? c : c + 1],
-    ['in place of the one block A:B, three results', [0, 1], 'ReplaceSelection', [0, 1, 2], c => c < 3 ? null : c],
+    ['in place of the one block A:B, three results', [0, 1], 'ReplaceSelection', [0, 1, 2], c => c < 2 ? null : c + 1],
     ['after the one block A:B, two results', [0, 1], 'AfterSelection', [2, 3], c => c < 2 ? c : c + 2],
     ['as the first columns, two results', [0, 3], 'FirstColumn', [0, 1], c => c + 2],
     ['after the last used column, two results', [0, 3], 'LastColumn', [6, 7], c => c],
@@ -317,4 +317,83 @@ test('ordinary selected-range output still aligns values to input rows and honou
     assert.deepEqual([0, 1, 5, 6].map(row => s.get(1, row)), [header ? 'Result' : '', '', '33', '63']);
     assert.equal(s.headerRow, header);
   }
+});
+
+const replacement = n => ({columns:n, lengths:Array(n).fill(1),
+  cells:Array.from({length:n}, (_,col)=>[{col,row:0,text:'New '+col},{col,row:1,text:'10'}]).flat()});
+
+for (const kind of ['mergedRegions','formulaRegions']) {
+  test('replacement refuses before changing any selected column, including unsaved ' + kind + ' cells', () => {
+    for (const firstColumn of [1,2]) {
+      const s = sheet(), original=s.csv();
+      // Formula/spill and merged tails have no saved value in C. B:C straddles the selection, C:D starts in it.
+      s[kind] = [{firstRow:50,lastRow:55,firstColumn,lastColumn:firstColumn+1}];
+      s.apply([[0,1,'42']]);
+      const before=s.csv(), version=s.version;
+      assert.throws(()=>planWriteBack(s,[replacement(3)],'ReplaceSelection',{columns:[0,2]}), /merged|formula/i);
+      assert.equal(s.csv(),before);
+      assert.equal(s.version,version);
+      assert.deepEqual(s.inserts,[]);
+      assert.ok(s.undo()); assert.equal(s.csv(),original);
+      assert.ok(s.redo()); assert.equal(s.csv(),before);
+    }
+  });
+
+  test('excess results after a contiguous replacement move a whole adjacent ' + kind + ' region intact', () => {
+    const s=sheet(), original=s.csv();
+    const before={firstRow:5,lastRow:9,firstColumn:2,lastColumn:3};
+    s[kind]=[before];
+    const plan=planWriteBack(s,[replacement(4)],'ReplaceSelection',{columns:[0,1]});
+    assert.deepEqual(plan.inserts,[{col:2,count:2}]);
+    assert.ok(apply(s,plan));
+    assert.equal(s.get(4,0),'note'); assert.equal(s.get(4,3),'c');
+    assert.deepEqual(s[kind],[{...before,firstColumn:4,lastColumn:5}]);
+    assert.ok(s.undo()); assert.equal(s.csv(),original); assert.deepEqual(s[kind],[before]);
+  });
+}
+
+test('rejected excess output and a refused chained replacement do not consume an older undo step', () => {
+  const s = sheet(), original=s.csv();
+  s.apply([[0,1,'42']]);
+  const before=s.csv();
+  s.col(MAX_COLS-1).displayWidth=80;
+  assert.throws(()=>planWriteBack(s,[replacement(3)],'ReplaceSelection',{columns:[0,1]}), /room/);
+  s.col(MAX_COLS-1).displayWidth=0;
+  s.mergedRegions=[{firstRow:0,lastRow:2,firstColumn:1,lastColumn:2}];
+  assert.throws(()=>planWriteBack(s,[replacement(2),replacement(1)],'ReplaceSelection',{columns:[0,1]}), /merged/);
+  assert.equal(s.csv(),before);
+  assert.ok(s.undo()); assert.equal(s.csv(),original);
+});
+
+test('replacement with an extra result rolls back all writes on failure, including during Undo and Redo', () => {
+  const s = sheet(), initial=s.csv();
+  s.apply([[0,1,'42']]);
+  const plan=planWriteBack(s,[replacement(3)],'ReplaceSelection',{columns:[0,1]});
+  const snapshot=()=>[s.csv(),s.version,s.columns.slice(),s.inserts,Array.from(s.originals.entries()).sort(),s.canUndo,s.canRedo];
+  function refuseOnce(action) {
+    const before=snapshot(), target=s.cols[1], write=target.write;
+    target.write=function(...args) {
+      write.apply(this,args);
+      throw new Error('simulated refusal during second column');
+    };
+    try { assert.throws(action,/simulated refusal/); }
+    finally { delete target.write; }
+    assert.deepEqual(snapshot(),before);
+  }
+  refuseOnce(()=>apply(s,plan));
+  assert.ok(apply(s,plan));
+  assert.equal(s.get(3,0),'note');
+  refuseOnce(()=>s.undo());
+  assert.ok(s.undo());
+  refuseOnce(()=>s.redo());
+  assert.ok(s.redo());
+  assert.ok(s.undo()); assert.ok(s.undo());
+  assert.equal(s.csv(),initial);
+});
+
+test('replacement includes an array tail beyond the last populated worksheet column', () => {
+  const s=sheet();
+  s.formulaRegions=[{firstColumn:2,lastColumn:6,firstRow:20,lastRow:21}];
+  assert.throws(()=>planWriteBack(s,[replacement(2)],'ReplaceSelection',{columns:[0,6]}),/formula/i);
+  assert.deepEqual(s.inserts,[]);
 });

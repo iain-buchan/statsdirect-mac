@@ -120,6 +120,7 @@ test('formula edits are atomic and analysis refuses stale or missing cached resu
   const store = book.sheets[0].store;
   assert.throws(() => store.apply([[0, 1, '99'], [2, 2, '0']]), /read-only/);
   assert.equal(store.get(0, 1), '12');
+  assert.equal(store.apply([[1, 1, '99']]), true);
   book.changed();
   assert.throws(() => store.paired(0, 2), /out of date/);
   store.formulasStale = false;

@@ -1,4 +1,6 @@
-import { kindIndex } from './store.mjs';
+import { kindIndex, MAX_ROWS } from './store.mjs';
+import { hiddenAxes, physicalRows, unavailableRow } from './analysis-visibility.mjs';
+import { columnEnd } from './analysis-source.mjs';
 
 // Tables for R data files. For each sheet: a manifest (object name and shape, row names,
 // and each column's name, type, factor levels, ordering and time zone) and typed column
@@ -48,23 +50,34 @@ function refuseEdited(sheet) {
 }
 
 export function rDataTables(workbook, currentSheet) {
-  const sheets = currentSheet === undefined ? workbook.sheets : [workbook.sheets[currentSheet]];
+  // Select by physical tab index before excluding hidden sheets. Hidden data
+  // must not enter the R manifest, integrity checks or snapshot records.
+  const sheets = currentSheet === undefined ? workbook.sheets.filter(sheet => !sheet.hidden)
+    : Number.isInteger(currentSheet) ? [workbook.sheets[currentSheet]] : [];
+  if (!sheets.length || !sheets[0] || sheets[0].hidden) throw new Error('Select a visible worksheet to export as R data.');
   const tables = [], records = [];
   for (const sheet of sheets) refuseEdited(sheet);
   for (const sheet of sheets) {
     const store = sheet.store, start = store.headerRow ? 1 : 0;
-    const end = Math.max(store.csvRows, store.usedRows());
+    const axes = hiddenAxes(store);
+    let end=store.csvRows;
+    const visible = [];
+    for(let c=0;c<store.columns.length;c++) if(!axes.columns.hidden(c)) {
+      visible.push(c);
+      end=Math.max(end,columnEnd(store,c,axes));
+    }
+    if(!visible.length) throw new Error('Show at least one column before exporting this worksheet as R data.');
     // A formula, or an array, spill or data-table result, that holds no usable value is refused wherever it is: one below
     // the last value is no row of the table, which would otherwise be saved without it and without a word.
-    if (store.firstUnavailableResult(start)) throw new Error('Recalculate formula results in Excel before saving this table as R data.');
-    const n = Math.max(0, end - start);
+    if (visible.some(c=>unavailableRow(store,c,axes.rows,start,MAX_ROWS-1)>=0)) throw new Error('Recalculate formula results in Excel before saving this table as R data.');
+    const kept=physicalRows(axes.rows,start+1,end), n=kept?.length ?? Math.max(0, end-start);
     const columns = [], data = [];
-    store.columns.forEach((_, c) => {
+    visible.forEach((c,index) => {
       const col = store.cols[c], markers = (col?.extra.size ?? 0) > 0;
       const rows = new Uint32Array(n), kinds = new Uint8Array(n), nums = new Float64Array(n), texts = new Map(), extras = new Map();
       const seen = new Set(); let hasTime = false;
       for (let i = 0; i < n; i++) {
-        const r = i + start, text = store.get(c, r), kind = store.kind(c, r);
+        const r = kept ? kept[i]-1 : i + start, text = store.get(c, r), kind = store.kind(c, r);
         if (store.formulaUnavailable(c, r)) throw new Error('Recalculate formula results in Excel before saving this table as R data.');
         rows[i] = i;
         const nonexistent = kind === 'datetime' && text.startsWith(NONEXISTENT_DAY);
@@ -89,10 +102,11 @@ export function rDataTables(workbook, currentSheet) {
       const inferred = seen.size === 1 && seen.has('number') ? 'double' : seen.size === 1 && seen.has('boolean') ? 'logical'
         : seen.size === 1 && seen.has('datetime') ? (hasTime ? 'POSIXct' : 'Date') : 'character';
       const metadata = store.headerRow ? col?.rMetadata : undefined;
-      columns.push({name: store.columnTitle(c), type: metadata?.type ?? inferred, levels: metadata?.levels ?? [], naLevel: metadata?.naLevel ?? 0, ordered: metadata?.ordered ?? false, tzone: metadata?.tzone ?? 'UTC'});
-      data.push({col: c, rows, kinds, nums, texts, formulas: new Map(), extras});
+      columns.push({name: store.columnTitle(c,axes), type: metadata?.type ?? inferred, levels: metadata?.levels ?? [], naLevel: metadata?.naLevel ?? 0, ordered: metadata?.ordered ?? false, tzone: metadata?.tzone ?? 'UTC'});
+      data.push({col: index, rows, kinds, nums, texts, formulas: new Map(), extras});
     });
-    tables.push({name: sheet.rObjectName ?? sheet.name, shape: sheet.rObjectType ?? 'data.frame', rowNames: sheet.rRowNames ?? [], rowNamesType: sheet.rRowNamesType ?? 'character', rows: n, columns});
+    const rowNames=kept && sheet.rRowNames?.length ? kept.map(r=>sheet.rRowNames[r-1-start]) : sheet.rRowNames ?? [];
+    tables.push({name: sheet.rObjectName ?? sheet.name, shape: sheet.rObjectType ?? 'data.frame', rowNames, rowNamesType: sheet.rRowNamesType ?? 'character', rows: n, columns});
     records.push({name: sheet.name, columns: data});
   }
   return {tables, sheets: records};

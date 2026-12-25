@@ -18,19 +18,6 @@ export function columnIndex(value) {
   return n - 1;
 }
 
-// Refer to the original column or to the *specific* insertion that created the column.
-// Undo removes that insertion. Redo restores it, but a subsequent insertion at the same
-// position is a distinct column and must never inherit the old link.
-export function columnOrigin(c, inserts) {
-  for (let i = inserts.length - 1; i >= 0; i--) {
-    const insertion = inserts[i];
-    if (c < insertion.col) continue;
-    if (c < insertion.col + insertion.count) return {c, insertion};
-    c -= insertion.count;
-  }
-  return {c, insertion:null};
-}
-
 // Eligibility alone is safe when reopening an embedded link. Never fetch cell text
 // here. Only the explicit heading picker below may read a confirmed heading.
 export function headingGuard(sheet, row) {
@@ -40,12 +27,10 @@ export function headingGuard(sheet, row) {
   const columns = hiddenSpans.filter(s => s.columns);
   const merges = row ? mergedRegions.filter(m => m.firstRow <= r && r <= m.lastRow) : [];
   return c => {
-    const origin = columnOrigin(c, store.inserts);
-    const source = origin.insertion ? -1 : origin.c;
-    if (sheet.hidden || hiddenRow || columns.some(s => s.first <= source && source <= s.last)) return 'Hidden';
+    if (sheet.hidden || hiddenRow || columns.some(s => s.first <= c && c <= s.last)) return 'Hidden';
     if (!row) return '';
     if (sheet.lettersOnly) return 'Values only';
-    if (merges.some(m => m.firstColumn <= source && source <= m.lastColumn)) return 'Merged';
+    if (merges.some(m => m.firstColumn <= c && c <= m.lastColumn)) return 'Merged';
     if (store.readOnly(c, r)) return 'Formula';
     if (store.kind(c, r) === 'error') return 'Error';
     return '';
@@ -107,7 +92,8 @@ const folded = text => text.normalize('NFC').toUpperCase();
 //   names is searched when it is hidden too);
 // - a link by letters only (row 0) has its place while the worksheet is there.
 // Two links never get the same column: the one in its own place keeps it, otherwise neither gets it. The page that asks is told
-// places alone, never what a cell holds instead.
+// places alone, never what a cell holds instead, and `twin` when another column of that row has the heading too (Windows 5.4.20):
+// the heading alone cannot tell the two apart.
 export function graphicalPlaces(workbook, links) {
   const heading = (sheet, c, row) => headingText(sheet.store.get(c, row - 1), sheet.store.kind(c, row - 1)).normalize('NFC');
   const columnsOf = (sheet, row) => row <= sheet.store.rows ? Math.min(sheet.store.columns.length, MAX_COLS) : 0;
@@ -141,9 +127,10 @@ export function graphicalPlaces(workbook, links) {
   for (const p of found) if (p?.mine) own.add(spot(p.sheet, p.c));
   const wanted = new Map();
   for (const p of found) if (p && !p.mine) wanted.set(spot(p.sheet, p.c), (wanted.get(spot(p.sheet, p.c)) ?? 0) + 1);
-  return found.map(p => {
+  return found.map((p, i) => {
     if (!p || (!p.mine && (own.has(spot(p.sheet, p.c)) || wanted.get(spot(p.sheet, p.c)) > 1))) return null;
-    return {sheet: p.sheet.name, column: columnName(p.c)};
+    const {row, heading} = links[i], twin = row > 0 && headings(p.sheet, row).get(heading.normalize('NFC'))?.length > 1;
+    return {sheet: p.sheet.name, column: columnName(p.c), ...(twin ? {twin} : {})};
   });
 }
 

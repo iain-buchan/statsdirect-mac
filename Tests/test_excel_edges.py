@@ -714,11 +714,9 @@ try:
         #     time format from 0 up to one day is a time of day, judged on the value itself and only then rounded, so 0.999999999
         #     reads 1.00:00:00 (24:00:00 in R). A date or date-time beyond the last day, or before the first day of its system, is
         #     a number, judged rounded to the millisecond, as its text is. Every rounding is half away from zero. Every value is
-        #     then saved, as it is and moved into a cell of the General style, through new, copied and edited workbooks and reopened. An
-        #     in-place save of a time of day that rounds to a whole day writes 1, which a time format holds as a date-time (a
-        #     value of one day or more in a format with no date): the two patch paths keep the cell's own format, so it reopens
-        #     as that date-time (the fifth item), while moved into the General style, or into a new workbook, it takes the
-        #     duration style and stays 1.00:00:00.
+        #     then saved, as it is and moved into a cell of the General style, through new, copied and edited workbooks and reopened. A
+        #     time of day that rounds to a whole day is saved as 1, which its time format would hold as a date-time (a value of one
+        #     day or more in a format with no date), so it takes a duration format and stays 1.00:00:00.
         HALF_MS = 5.787037037037037e-09   # half a millisecond exactly: times 86,400,000 it is 0.5 in IEEE doubles
         sys.path.insert(0, str(ROOT / 'Tests'))
         from excel_writers import write_xlsx
@@ -734,8 +732,8 @@ try:
                     (-1, 'yyyy-mm-dd', '-1', 'number'), (-0.0000001, 'h:mm:ss', '-1e-7', 'number'),
                     (0, 'yyyy-mm-dd', '0', 'number'), (0.5, 'yyyy-mm-dd hh:mm', '0.5', 'number'), (0.25, 'h:mm', '06:00:00', 'timespan'),
                     (1, 'yyyy-mm-dd', '1900-01-01 00:00:00', 'datetime'),
-                    (0.9999999999, 'h:mm:ss', '1.00:00:00', 'timespan', ('1900-01-01 00:00:00', 'datetime')),
-                    (0.999999999, 'h:mm:ss', '1.00:00:00', 'timespan', ('1900-01-01 00:00:00', 'datetime')),
+                    (0.9999999999, 'h:mm:ss', '1.00:00:00', 'timespan'),
+                    (0.999999999, 'h:mm:ss', '1.00:00:00', 'timespan'),
                     (0.9999999999, 'yyyy-mm-dd hh:mm:ss', '1900-01-01 00:00:00', 'datetime'),
                     (HALF_MS, '[h]:mm:ss', '00:00:00.0010000', 'timespan'), (-HALF_MS, '[h]:mm:ss', '-00:00:00.0010000', 'timespan'),
                     (HALF_MS, 'h:mm:ss', '00:00:00.0010000', 'timespan'), (5 * HALF_MS, '[h]:mm:ss', '00:00:00.0030000', 'timespan')],
@@ -746,19 +744,19 @@ try:
                    (-2957004, '[h]:mm:ss', '-2957004', 'number'), (2958465, '[h]:mm:ss', '2958465', 'number'),
                    (3000000, '[h]:mm:ss', '3000000', 'number'), (-1, 'yyyy-mm-dd', '-1', 'number'), (-0.25, 'h:mm', '-0.25', 'number'),
                    (0, 'yyyy-mm-dd', '1904-01-01 00:00:00', 'datetime'), (0.6041666666666666, 'h:mm', '14:30:00', 'timespan'),
-                   (0.9999999999, 'h:mm:ss', '1.00:00:00', 'timespan', ('1904-01-02 00:00:00', 'datetime')),
-                   (0.999999999, 'h:mm:ss', '1.00:00:00', 'timespan', ('1904-01-02 00:00:00', 'datetime')),
+                   (0.9999999999, 'h:mm:ss', '1.00:00:00', 'timespan'),
+                   (0.999999999, 'h:mm:ss', '1.00:00:00', 'timespan'),
                    (0.9999999999, 'yyyy-mm-dd hh:mm:ss', '1904-01-02 00:00:00', 'datetime'),
                    (HALF_MS, '[h]:mm:ss', '00:00:00.0010000', 'timespan'), (-HALF_MS, '[h]:mm:ss', '-00:00:00.0010000', 'timespan')]}
         for date1904, edges in EDGES.items():
             system = '1904' if date1904 else '1900'
             book = folder/f'edges-{system}.xlsx'
-            write_xlsx(book, [('Edges', [(r, 0, value, code) for r, (value, code, *_) in enumerate(edges)])], date1904=date1904)
+            write_xlsx(book, [('Edges', [(r, 0, value, code) for r, (value, code, _, _) in enumerate(edges)])], date1904=date1904)
             opened = request(action='open', path=str(book), snapshot=str(folder/'snapshots'))
             assert 'error' not in opened, (system, opened)
             decoded = json.loads(subprocess.check_output([sys.argv[2], str(ROOT/'Tests/decode-snapshot.mjs'), opened['sheets'][0]['snapshot']], text=True))[0]['cells']
             got = {c['row']: (c['text'], c['kind']) for c in decoded}
-            for r, (value, code, text, kind, *_) in enumerate(edges): assert got[r] == (text, kind), (system, value, code, got[r])
+            for r, (value, code, text, kind) in enumerate(edges): assert got[r] == (text, kind), (system, value, code, got[r])
             edits = [{'col': c['col'] + d, 'row': c['row'], 'text': c['text'], 'kind': c['kind']} for c in decoded for d in (0, 2)]
             for label, kwargs in [('new workbook', {}), ('ClosedXML patch', {'id': opened['id']}), ('streaming patch', {'id': opened['id'], 'stream': True})]:
                 out = folder/f'edges-{system}-{label.split()[0]}.xlsx'
@@ -766,9 +764,7 @@ try:
                 assert result.get('ok'), (system, label, result)
                 back = request(action='open', path=str(out)); again = cells(back)
                 for e in edits:
-                    patched = edges[e['row']][4:] if e['col'] == 0 and label != 'new workbook' else ()
-                    want = patched[0] if patched else (e['text'], e['kind'])
-                    assert (again[(e['col'], e['row'])]['text'], again[(e['col'], e['row'])]['kind']) == want, (system, label, e, again[(e['col'], e['row'])])
+                    assert (again[(e['col'], e['row'])]['text'], again[(e['col'], e['row'])]['kind']) == (e['text'], e['kind']), (system, label, e, again[(e['col'], e['row'])])
                 assert request(action='close', id=back['id'])['ok']
             assert request(action='close', id=opened['id'])['ok']
         print('PASS: values beyond 9999-12-31 or before the date system are numbers, durations of either sign by their value, and 9999-12-31 is a date, in both date systems; a time of day is judged on its value, then rounded half away from zero; each survives all three save paths')

@@ -1,0 +1,334 @@
+"""Real XLSX → typed snapshots → production Grid actions → workbook driver → independent XLSX read.
+
+Run python3 Tests/test_excel_grid_actions.py <workbook-driver> <node> with openpyxl 3.1.
+Every workbook is created in a temporary directory. There is no UI or live data.
+"""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import openpyxl
+from openpyxl.comments import Comment
+from openpyxl.styles import Font
+from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.worksheet.formula import ArrayFormula
+
+ROOT = Path(__file__).resolve().parents[1]
+DRIVER, NODE = sys.argv[1:3]
+del sys.argv[1:3]
+
+
+class GridWorkbook(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.directory = Path(self.tmp.name)
+        book = openpyxl.Workbook()
+        s = book.active
+        s.title = 'Study'
+        for row in [['ID','Value','Category','Derived'],[1,12,'one','=B2+B3'],[2,16,'two'],[3,18,'three']]:
+            s.append(row)
+        s['B2'].comment = Comment('existing value','Synthetic')
+        s['B2'].font = Font(name='Arial',bold=True)
+        book.create_sheet('Reference')['A1']="='Study'!$B$3"
+        book.create_sheet('Unused')['B2']='remove this tab'
+        book.defined_names.add(DefinedName('CheckValue', attr_text="'Study'!$B$3"))
+        book.save(self.directory/'seed.xlsx')
+
+    def flow(self, mode):
+        subprocess.run([NODE, ROOT/'Tests/grid-actions.mjs', self.directory, DRIVER, mode,
+                        ROOT/'FullEngine/publish/StatsDirectEngine.dylib'], check=True)
+        return openpyxl.load_workbook(self.directory/'saved.xlsx')
+
+    def test_rule_history(self):
+        from openpyxl.formatting.rule import FormulaRule
+        from openpyxl.worksheet.datavalidation import DataValidation
+        doc = openpyxl.Workbook()
+        sheet = doc.active
+        for row in range(1,13): sheet.append([row, row+20, row+40])
+        for area, formula in [('B3:B8','B3>A2'), ('C2:C11','C2>0')]:
+            sheet.add_data_validation(DataValidation(type='custom',sqref=area,formula1=formula))
+            sheet.conditional_formatting.add(area,FormulaRule(formula=[formula]))
+        doc.save(self.directory/'seed.xlsx')
+        self.flow('ruleHistory')
+        original = [('B3:B8','B3>A2'),('C2:C11','C2>0')]
+        first = [('B3:B5','B3>A2'),('B6:B9','B6>A4'),('C2:C12','C2>0')]
+        second = [('B3:B5','B3>A2'),('B6:B7','B6>A4'),('B8:B10','B8>A5'),('C2:C13','C2>0')]
+        for name, expected in [('first',first), ('undo',original), ('redo',first), ('second',second), ('undo2',first), ('saved',second)]:
+            with self.subTest(checkpoint=name):
+                current = openpyxl.load_workbook(self.directory/(name+'.xlsx')).active
+                self.assertCountEqual([(str(d.sqref),d.formula1) for d in current.data_validations.dataValidation],expected)
+                self.assertCountEqual([(str(c.sqref),r.formula[0]) for c in current.conditional_formatting for r in c.rules],expected)
+                self.assertEqual([c.value for c in current['A'] if c.value is not None],list(range(1,13)))
+
+    def test_tabs(self):
+        b = self.flow('tabs')
+        self.assertEqual(b.sheetnames,["Study's controls",'Sheet 1','Reference'])
+        self.assertEqual(b['Reference']['A1'].value,"='Study''s controls'!$B$3")
+        self.assertEqual(b.defined_names['CheckValue'].attr_text,"'Study''s controls'!$B$3")
+        self.assertEqual(b['Sheet 1']['A2'].comment.text,'new tab')
+        self.assertEqual(b['Sheet 1']['A2'].value,45)
+        b = openpyxl.load_workbook(self.directory/'second.xlsx')
+        self.assertEqual(b['Sheet 1']['A2'].value,46)
+        self.assertTrue(b['Sheet 1'].protection.sheet)
+
+    def test_mixed(self):
+        b = self.flow('mixed')
+        for x in (b,openpyxl.load_workbook(self.directory/'second.xlsx')):
+            s = x['Study']
+            self.assertEqual(list(s.values),[('Output A','ID','Output B','Value','Category','Derived'),
+                (7,1,21,12,'one','=D2+D4'), (None,100,24,28,None,None),
+                (8,2,26,35,'two',None), (9,3,27,18,'three',None)])
+            self.assertIn(x['Reference']['A1'].value,("='Study'!$D$4","=Study!$D$4"))
+            self.assertIn(x.defined_names['CheckValue'].attr_text,("'Study'!$D$4","Study!$D$4"))
+            self.assertEqual(s['D2'].comment.text,'existing value')
+            self.assertTrue(s['D2'].font.bold)
+            self.assertTrue(s['D4'].font.italic)
+            self.assertEqual(s['D4'].number_format,'0.00')
+            self.assertEqual(s['D4'].alignment.horizontal,'right')
+            self.assertEqual(s['D4'].fill.fgColor.rgb,'FFBADA55')
+            self.assertEqual(s.freeze_panes,'B2')
+            self.assertFalse(s.sheet_view.showGridLines)
+            self.assertFalse(s.sheet_view.showRowColHeaders)
+            self.assertEqual(s.column_dimensions['D'].width,24.25)
+            self.assertEqual(s.column_dimensions['E'].hidden,x is b)
+            self.assertEqual(s.row_dimensions[3].hidden,x is b)
+            self.assertEqual(s['D4'].comment.text if s['D4'].comment else None,'changed before shift' if x is b else None)
+
+    def test_shift(self):
+        b = self.flow('shift')
+        self.assertEqual(list(b['Study'].values),[('ID','Value','Category','Derived'),(1,12,None,'=B2+B3'),(2,16,'two',None),(3,None,'three',None)])
+
+    def test_reset_paste_and_page_setup(self):
+        self.flow('reset')
+        for i, title in enumerate(['saved','second']):
+            s = openpyxl.load_workbook(self.directory/(title+'.xlsx'))['Study']
+            self.assertFalse(s['B2'].font.bold)
+            self.assertEqual(s['B2'].value, 12 if not i else 1)
+            self.assertEqual(bool(s['B2'].comment),not i)
+            self.assertTrue(s.page_setup.blackAndWhite)
+            self.assertEqual(s.page_setup.orientation,'landscape')
+            self.assertEqual(s.page_margins.left,1.125)
+
+    def test_sort_replace_preserves_types(self):
+        from datetime import datetime, timedelta
+        book = openpyxl.Workbook()
+        s = book.active
+        s.append(['Key', 'Value', 'Day', 'Duration', 'Flag', 'Subject'])
+        s.append([2, 'Void', 'Void', 'Void', 'Void', 9])
+        s.append([1, 12, datetime(2026, 1, 5), timedelta(hours=30, minutes=15), True, '0012'])
+        book.save(self.directory/'seed.xlsx')
+        saved = self.flow('sortReplace').active
+        self.assertEqual(list(saved.values)[1:],
+                         [(1, 99, datetime(2025, 1, 5), timedelta(hours=30, minutes=34), False, '13'),
+                          (2, 'Void', 'Void', 'Void', 'Void', 9)])
+        self.assertEqual([c.data_type for c in saved[2]], ['n', 'n', 'd', 'd', 'b', 's'])
+
+    def test_go_to_fill_right(self):
+        book = self.flow('navigate')
+        sheet = book['Study']
+        self.assertEqual(sheet['C3'].value, 16)
+        self.assertEqual(sheet['C2'].value, 'one')
+        self.assertEqual(sheet['C4'].value, 'three')
+        self.assertEqual(sheet['D2'].value, '=B2+B3')
+
+    def test_extra_output_preserves_adjacent_column(self):
+        book = self.flow('extra')
+        self.assertEqual(list(book['Study'].values), [
+            ('Out 1', 'Out 2', 'Out 3', 'Category', 'Derived'),
+            (100, 200, 300, 'one', '=B2+B3'),
+            (None, None, None, 'two', None),
+            (None, None, None, 'three', None)])
+
+    def test_protected_outputs(self):
+        source = self.directory / 'seed.xlsx'
+        book = openpyxl.load_workbook(source)
+        s = book['Study']
+        s.merge_cells('B3:C3')
+        s['B7'] = 'Vertical merge'
+        s.merge_cells('B7:B8')
+        s['E12'] = ArrayFormula(ref='E12:F12', text='=A2:B2*2')
+        book.save(source)
+        result = self.flow('guard')['Study']
+        self.assertEqual(result['A2'].value, 91)
+        self.assertEqual(result['B3'].value, 16)
+        self.assertIn('B3:C3', result.merged_cells)
+        self.assertIn('B7:B8', result.merged_cells)
+        self.assertEqual(result['E12'].value.ref, 'E12:F12')
+        self.assertEqual(result['E12'].value.text, '=A2:B2*2')
+
+    def test_sort(self):
+        b = self.flow('sort')
+        s = b['Study']
+        self.assertEqual(list(s.values),[('ID','Value','Category','Derived'),(3,18,'edited','=B2+B3'),(2,16,'two',None),(1,12,'one',None)])
+        self.assertFalse(s.row_dimensions[3].hidden)
+        self.assertFalse(s['B2'].font.bold)
+        self.assertTrue(s['B4'].font.bold)
+        self.assertIsNone(s['B2'].comment)
+        self.assertEqual(s['B4'].comment.text,'existing value')
+
+    def sort_seed(self, *, manual=True, foreign=False, formula=False):
+        b = openpyxl.Workbook()
+        s = b.active
+        s.title = 'Study'
+        s.append(['Score', 'ID', 'Group', 'Outside'])
+        for row, score in enumerate([8, 9, 10, 2, 3, 3, 0, -99], 2):
+            s.append([score, 'ID-'+str(row), 'skip' if row in (3, 5) else 'keep', row])
+        for row in range(1, 10):
+            s.cell(row, 2).hyperlink = f'https://example.invalid/id-{row}'
+            s.cell(row, 2).hyperlink.tooltip = f'Details {row}'
+        s['D2'].hyperlink = 'https://example.invalid/outside'
+        s.column_dimensions['B'].hidden = True
+        if manual:
+            s.row_dimensions[4].hidden = True
+        s['B4'].comment = Comment('Fourth row', 'Synthetic')
+        s['B4'].font = Font(bold=True)
+        s['B3'].comment = Comment('Second record', 'Synthetic')
+        if formula:
+            s['B4'] = '=A4+100'
+        if foreign:
+            s.auto_filter.ref = 'A1:C8'
+            s.auto_filter.add_filter_column(2, ['keep'])
+            s.sheet_properties.filterMode = True
+            s.row_dimensions[3].hidden = s.row_dimensions[5].hidden = True
+        b.save(self.directory/'seed.xlsx')
+        return list(s.values)
+
+    def check_sorted(self, sheet, seed, order, hidden):
+        # Compare every selected field, not just the key. Column D and the
+        # sentinel below the range stay put. The two scores of 3 stay stable.
+        expected = [seed[0]] + [seed[source-1][:3] + (row,) for row, source in enumerate(order, 2)] + [seed[-1]]
+        self.assertEqual(list(sheet.values), expected)
+        self.assertTrue(sheet.column_dimensions['B'].hidden)
+        self.assertEqual([i for i in range(1, 10) if sheet.row_dimensions[i].hidden], hidden)
+        self.assertEqual(sheet['B1'].hyperlink.target,'https://example.invalid/id-1')
+        self.assertEqual(sheet['B9'].hyperlink.target,'https://example.invalid/id-9')
+        self.assertEqual(sheet['D2'].hyperlink.target,'https://example.invalid/outside')
+        for row, source in enumerate(order, 2):
+            cell = sheet.cell(row, 2)
+            self.assertEqual(cell.hyperlink.target, f'https://example.invalid/id-{source}')
+            self.assertEqual(cell.hyperlink.tooltip, f'Details {source}')
+            self.assertEqual(cell.font.bold, source == 4)
+            self.assertEqual(cell.comment.text if cell.comment else None,
+                             {3:'Second record', 4:'Fourth row'}.get(source))
+
+    def test_sort_hyperlinks_then_shift(self):
+        from openpyxl.worksheet.hyperlink import Hyperlink
+        seed = openpyxl.load_workbook(self.directory/'seed.xlsx')
+        s = seed['Study']
+        s['A2'].hyperlink = 'https://example.invalid/first'
+        s['A3'].hyperlink = Hyperlink(ref='A3', location='Reference!B4', tooltip='second')
+        seed.save(self.directory/'seed.xlsx')
+        result = self.flow('linkShift')['Study']
+        self.assertEqual([result[f'B{r}'].value for r in (3,4,5)], [3,2,1])
+        self.assertIsNone(result['B3'].hyperlink)
+        self.assertEqual(result['B4'].hyperlink.location, 'Reference!B4')
+        self.assertEqual(result['B4'].hyperlink.tooltip, 'second')
+        self.assertEqual(result['B5'].hyperlink.target, 'https://example.invalid/first')
+
+    def test_sort_hidden_ids_without_hidden_rows(self):
+        seed = self.sort_seed(manual=False)
+        self.check_sorted(self.flow('sortIds')['Study'], seed, [8, 5, 6, 7, 2, 3, 4], [])
+
+    def test_sort_waits_until_a_row_hidden_by_hand_is_shown(self):
+        seed = self.sort_seed()
+        self.check_sorted(self.flow('sortManual')['Study'], seed, [8, 5, 6, 7, 2, 3, 4], [])
+
+    def test_sort_mixed_hidden_and_filter_rows(self):
+        seed = self.sort_seed()
+        sheet = self.flow('sortMixed')['Study']
+        order = [8, 3, 4, 5, 6, 7, 2]
+        self.check_sorted(sheet, seed, order, [3, 4, 5])
+        self.assertEqual(sheet.auto_filter.ref, 'A1:C8')
+        self.assertEqual(sheet.auto_filter.filterColumn[0].colId, 2)
+        self.assertEqual(sheet.auto_filter.filterColumn[0].customFilters.customFilter[0].val, 'keep')
+        cleared = openpyxl.load_workbook(self.directory/'second.xlsx')['Study']
+        self.check_sorted(cleared, seed, order, [4])
+        self.assertIsNone(cleared.auto_filter.ref)
+
+    def test_sort_preserves_externally_filtered_rows(self):
+        seed = self.sort_seed(foreign=True)
+        sheet = self.flow('sortForeign')['Study']
+        # Excel does not distinguish manual row 4, so all three stay fixed.
+        self.check_sorted(sheet, seed, [8, 3, 4, 5, 6, 7, 2], [3, 4, 5])
+        self.assertEqual(sheet.auto_filter.filterColumn[0].filters.filter, ['keep'])
+
+    def test_sort_refuses_formula_in_hidden_cell(self):
+        seed = self.sort_seed(manual=False, formula=True)
+        self.check_sorted(self.flow('sortFormula')['Study'], seed, [2, 3, 4, 5, 6, 7, 8], [])
+
+    def check_clipboard_rows(self, mode):
+        foreign = mode == 'copyForeign'
+        b = openpyxl.Workbook()
+        s = b.active
+        s.title = 'Study'
+        s.append(['Score', 'ID', None, 'Value', 'Group'])
+        for row in range(2, 9):
+            s.append([] if row == 7 else
+                     [11*row, 'ID-'+str(row), None, row/4, 'skip' if row in (3, 5) else 'keep'])
+        s['B9'] = 'Last hidden ID'
+        s['B4'] = 'ID\t4'
+        s['B4'].comment = Comment('Manual row', 'Synthetic')
+        s['B4'].font = Font(bold=True)
+        for col in 'BCJ':
+            s.column_dimensions[col].hidden = True
+        for row in (4, 7, 9, 14):
+            s.row_dimensions[row].hidden = True
+        if foreign:
+            s.auto_filter.ref = 'A1:E8'
+            s.auto_filter.add_filter_column(4, ['keep'])
+            s.sheet_properties.filterMode = True
+            s.row_dimensions[3].hidden = s.row_dimensions[5].hidden = True
+        b.save(self.directory/'seed.xlsx')
+        source = list(s.values)
+        saved = self.flow(mode)['Study']
+        # An external filter cannot distinguish hidden row 4 from rows 3 and 5.
+        order = [1, 2, 6, 8] if foreign else [1, 2, 4, 6, 7, 8]
+        if mode in ('copyAll','copyColumns'):
+            order.append(9)
+        expected = [(row, 1, values) for row, values in enumerate(source, 1)]
+        expected.extend((row, 7, source[original-1]) for row, original in enumerate(order, 11))
+        values = {(r, c+i):value for r, c, record in expected for i, value in enumerate(record) if value is not None}
+        self.assertEqual({(c.row, c.column):c.value for row in saved for c in row if c.value is not None}, values)
+        self.assertEqual([i for i in range(1, 18) if saved.row_dimensions[i].hidden], [3,4,5,7,9,14])
+        self.assertEqual([c for c in 'ABCDEFGHIJK' if saved.column_dimensions[c].hidden], list('BCJ'))
+        self.assertEqual(saved.auto_filter.ref, 'A1:E8')
+        self.assertEqual(saved.auto_filter.filterColumn[0].colId, 4)
+        self.assertEqual([c.coordinate for row in saved for c in row if c.comment],
+                         ['B4'] if foreign else ['B4','H13'])
+        self.assertEqual(saved['H13'].font.bold, not foreign)
+        if foreign:
+            self.assertEqual(saved.auto_filter.filterColumn[0].filters.filter, ['keep'])
+        else:
+            self.assertEqual(saved.auto_filter.filterColumn[0].customFilters.customFilter[0].val, 'keep')
+            self.assertEqual(saved['H13'].comment.text, 'Manual row')
+
+    def test_clipboard_whole_columns(self):
+        self.check_clipboard_rows('copyColumns')
+
+    def test_clipboard_whole_rows(self):
+        self.check_clipboard_rows('copyRows')
+
+    def test_clipboard_select_all(self):
+        self.check_clipboard_rows('copyAll')
+
+    def test_clipboard_explicit_rectangle(self):
+        self.check_clipboard_rows('copyMixed')
+
+    def test_clipboard_foreign_filter(self):
+        self.check_clipboard_rows('copyForeign')
+
+    def test_clipboard(self):
+        b = self.flow('clipboard')
+        s = b['Study']
+        self.assertEqual(s['B3'].value,12)
+        self.assertEqual(s['C3'].value,'one')
+        self.assertIsNone(s['C4'].value)
+        self.assertTrue(s['B3'].font.bold)
+        self.assertEqual(s['B3'].comment.text,'existing value')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

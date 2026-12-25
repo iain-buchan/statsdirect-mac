@@ -50,7 +50,8 @@ extension Viewer {
         }
         let panel = worksheetSavePanel(for: doc); panel.allowedContentTypes = (format == "rds" ? ["rds"] : ["rdata", "rda"]).compactMap { UTType(filenameExtension: $0) }
         panel.nameFieldStringValue = (doc.workbookName as NSString).deletingPathExtension + "-edited." + format
-        panel.message = format == "rds" ? "Save the current worksheet as one R table." : "Save all worksheets as named R tables."
+        panel.message = format == "rds" ? "Save visible rows and columns on this sheet as one R table." : "Save visible rows and columns on visible worksheets as named R tables."
+        panel.message = (panel.message ?? "") + " Hidden and filtered data and worksheet layout are omitted."
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url, !doc.gridUnavailable, !doc.fileBusy else { return }
             // What the save may replace is settled as its name is accepted (pull request 77's second review; Windows 5.4.8).
@@ -65,6 +66,13 @@ extension Viewer {
                     else { self.showError("The R tables could not be read.", worksheetReadFor: doc) }
                     return
                 }
+                let completeDocument = snapshot["canSaveDocument"] as? Bool == true && doc.workbookID == nil
+                if !completeDocument && WorksheetSave.sameFile(doc.openedFileURL, url) {
+                    SnapshotStore.shared.forget(snapshotID)
+                    doc.fileBusy = false
+                    self.showError("Choose a new filename for this data copy. The original may contain data omitted from this export.")
+                    return
+                }
                 let script = self.root.appendingPathComponent("R/data-files.R")
                 DispatchQueue.global(qos: .userInitiated).async {
                     let result = Result { try RDataFileIO.write(snapshot: file, tables: tables, to: url, format: format.lowercased(), script: script, chosen: chosen) }
@@ -75,14 +83,15 @@ extension Viewer {
                         case .failure(let error): self.showError(error.localizedDescription)
                         case .success:
                             self.noteRecentDocument(url)
-                            if snapshot["canSaveDocument"] as? Bool == true && doc.workbookID == nil {
+                            if completeDocument {
                                 self.noteDocumentSaved(doc, at: url)
                                 doc.rDataFormat = format; doc.csvSaveName = nil
                                 if doc.gridVersion == version { doc.gridDirty = false }
                             }
-                            self.gridStatus(doc, "Saved " + String(tables.count) + " R table(s) to " + url.lastPathComponent)
+                            let note = completeDocument ? "Saved" : "Exported visible data only. Workbook changes remain unsaved. Saved"
+                            self.gridStatus(doc, "\(note) \(tables.count) R table(s) to \(url.lastPathComponent)")
                             self.status.stringValue = "Saved " + url.lastPathComponent
-                            if snapshot["canSaveDocument"] as? Bool == true && doc.workbookID == nil { onSaved?() }
+                            if completeDocument { onSaved?() }
                         }
                     }
                 }

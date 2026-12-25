@@ -56,7 +56,9 @@ extension Viewer {
             if info["validate"] as? Bool == true {
                 guard let id = doc.workbookID else { completion(.failure(CocoaError(.fileReadNoSuchFile))); return }
                 self.status.stringValue = "Checking worksheet column insertion…"
-                self.workbookRequest(["action": "validateInserts", "id": id, "inserts": info["inserts"] ?? []]) { result in
+                var request: [String: Any] = ["action": "validateInserts", "id": id, "inserts": info["inserts"] ?? []]
+                request["worksheetEdits"] = info["worksheetEdits"]
+                self.workbookRequest(request) { result in
                     switch result {
                     case .success: commit()
                     case .failure(let error):
@@ -157,10 +159,7 @@ extension Viewer {
     // Values-only exports must never replace the source, including a selected filesystem alias.
     func isImportedWorkbookSource(_ url: URL, document: Document) -> Bool {
         guard document.workbookDataCopy, let source = document.workbookSourceURL else { return false }
-        if source.resolvingSymlinksInPath().path.caseInsensitiveCompare(url.resolvingSymlinksInPath().path) == .orderedSame { return true }
-        let a = try? source.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
-        let b = try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
-        return a != nil && b != nil && (a as? NSObject)?.isEqual(b) == true
+        return WorksheetSave.sameFile(source, url)
     }
     // Sheets whose cells sit in a snapshot file (written by the engine or by R import) are
     // registered with the snapshot store, which serves them to the grid by id and deletes
@@ -211,6 +210,11 @@ extension Viewer {
         let panel = worksheetSavePanel(for: doc); panel.allowedContentTypes = [UTType(filenameExtension: "xlsx")!]
         let stem = (doc.workbookName as NSString).deletingPathExtension
         panel.nameFieldStringValue = stem + (doc.workbookDataCopy ? "-data.xlsx" : "-edited.xlsx")
+        if doc.rDataFormat != nil {
+            panel.message = "Excel keeps the worksheet layout and all rows. R row names, factor levels and other R attributes may be lost. Your original R file is unchanged."
+        } else if doc.csvSaveName != nil {
+            panel.message = "Save as Excel to keep all worksheets, hidden rows and formatting. The original text file is unchanged."
+        }
         if doc.workbookDataCopy { panel.message = "Save the imported values as a new workbook. The original keeps its formulas, formatting, macros and any password protection." }
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url, !doc.gridUnavailable else { return }
@@ -252,6 +256,7 @@ extension Viewer {
             if let version = chosen.engineRequest { request["chosen"] = version }
             if let id = doc.workbookID { request["id"] = id }
             if let inserts = info["inserts"] as? [[String: Any]], !inserts.isEmpty { request["inserts"] = inserts }
+            request["worksheetEdits"] = info["worksheetEdits"]
             if let models = info["graphicalModels"] as? [String:Any], let anchors = info["graphicalAnchors"] as? [String:Any] {
                 request["graphicalModels"] = models
                 request["graphicalAnchors"] = anchors
@@ -270,6 +275,8 @@ extension Viewer {
                 case .success(let saved):
                     if version == doc.gridVersion { doc.gridDirty = false }
                     guard self.documents.contains(where: { $0 === doc }) else { return }
+                    doc.csvSaveName = nil
+                    doc.rDataFormat = nil
                     doc.workbookName = url.lastPathComponent; doc.workbookSourceURL = url.resolvingSymlinksInPath(); doc.workbookDataCopy = false
                     self.noteRecentDocument(url); self.noteDocumentSaved(doc, at: url)
                     doc.web.evaluateJavaScript("window.statsDirectGrid?.renameWorkbook?.(\(self.jsString(doc.workbookName)))")

@@ -1871,7 +1871,15 @@ extension WorksheetAIHarness {
     func checkUnavailableResults() async throws {
         let book = viewer.newDocument(kind: "grid", title: "STALE_WORKBOOK", url: viewer.root.appendingPathComponent("Grid/index.html"))
         try await wait("the stale-result worksheet") { (try? await book.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool == true }
-        func load(_ a4: String, edit: Bool = false) async throws { _ = try await book.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});" + (edit ? "statsDirectGrid.setCellText({col:1,row:3,text:'50'});" : "") + "true") }
+        func shows(_ line: String) async -> Bool { ((try? await book.web.evaluateJavaScript("statsDirectGrid.csvData()")) as? String)?.contains(line) == true }
+        func load(_ a4: String, edit: Bool = false) async throws {
+            _ = try await book.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});true")
+            guard edit else { return }
+            // The page must show this workbook before the edit, which otherwise goes to the workbook that was open before it.
+            try await wait("the worksheet with A4's saved 30") { await shows("30,15") }
+            _ = try await book.web.evaluateJavaScript("statsDirectGrid.setCellText({col:1,row:3,text:'50'});true")
+            try await wait("the edit of B4") { await shows("30,50") }
+        }
         func make() async throws -> ScriptAIContext {
             let context = ScriptAIContext(viewer: viewer, script: nil, workbook: book, usesSessionConsent: false,
                                           worksheetAssist: true, automaticExample: false) { true }
@@ -2478,14 +2486,9 @@ extension WorksheetAIHarness {
             try check(viewer.documents.count == tabs,
                       "Open in R on Suggested R code whose `before` is \(before is NSNull ? "not a list" : "not the R code before it") opens nothing and says so")
         }
-        let board = NSPasteboard.general
-        let saved = board.pasteboardItems?.map { item in
-            item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) { $0[$1] = item.data(forType: $1) }
-        } ?? []
-        defer {
-            board.clearContents()
-            board.writeObjects(saved.map { data in let item = NSPasteboardItem(); for (type, value) in data { item.setData(value, forType: type) }; return item })
-        }
+        let board = NSPasteboard.withUniqueName(), originalBoard = viewer.worksheetPasteboard
+        viewer.worksheetPasteboard = board
+        defer { viewer.worksheetPasteboard = originalBoard; board.releaseGlobally() }
         board.clearContents(); board.setString("unchanged", forType: .string)
         pane.showNotice("")
         // The page shows the block with a line that the saved reply does not have.
@@ -5014,6 +5017,7 @@ extension WorksheetAIHarness {
         viewer.remove(fresh)
         viewer.remove(copy)
 
+        try await visibilityRevokesSharing(identitiesFile: identitiesFile, privateFile: privateFile)
         let edited = try await openSharedExample()
         try setExampleIdentity(edited, at: identitiesFile)
         pane.input.string = "EXAMPLE_SHARED"
@@ -5096,6 +5100,49 @@ extension WorksheetAIHarness {
                   && !viewer.aiSharing.accepts([doc.id]),
                   "the verified example opened through the Help action starts shared only in its worksheet conversation")
         return doc
+    }
+
+    // A hide followed by Undo leaves the same visible data.
+    // Both transitions must retire the old grant even though the values
+    // and the visible positions are identical again by the next send.
+    func visibilityRevokesSharing(identitiesFile: URL, privateFile: URL) async throws {
+        let old = try? Data(contentsOf:privateFile)
+        let book = try await openSharedExample()
+        defer {
+            viewer.remove(book)
+            if let old { try? old.write(to:privateFile) }
+            else { try? FileManager.default.removeItem(at:privateFile) }
+        }
+        try setExampleIdentity(book, at:identitiesFile)
+        try Data("[]".utf8).write(to:privateFile)
+        pane.input.string = "EXAMPLE_SHARED"
+        pane.send()
+        try await wait("The mock did not inspect the unchanged Example") {
+            guard !pane.isBusy else { return false }
+            return (await text(pane)).contains("Example shared reply.")
+        }
+        let draft = "UNSENT_AFTER_ROW_HIDE"
+        pane.input.string = draft
+        let grant = viewer.aiSharing
+        grant.approve([book.id])
+        let before = grant.historyRevision
+        try await grid(book, """
+            const g=statsDirectGrid;
+            g.selectCells({x:0,y:3,width:1,height:1});
+            if (!g.worksheetCommand('hideRows').changed) throw Error('Hide refused');
+            """)
+        try await wait("Hiding a row did not withdraw both grants") {
+            !grant.accepted && grant.historyRevision > before && self.pane.share.state == .off
+        }
+        try check(pane.input.string == draft, "the draft stays local when a row is hidden")
+        try check(pane.sharingButton.title == "Question only", "the next question omits the previously shared workbook")
+        grant.approve([book.id])
+        try await grid(book, "statsDirectGrid.undo()")
+        try await wait("Undo did not withdraw the narrower sharing grant") {
+            !grant.accepted && book.worksheetMenuState["hiddenRows"] as? Bool == false
+        }
+        try check(pane.confirm.state == .off, "Undo never restores an earlier confirmation")
+        try await exampleQuestion("EXAMPLE_AFTER_CHANGE", privateTexts: [draft, "test.xlsx", "PEFR Before", "Example shared reply."])
     }
 
     func setExampleIdentity(_ doc: Document, at file: URL) throws {

@@ -149,7 +149,11 @@ extension Viewer {
         else if doc.kind == "grid" { doc.web.evaluateJavaScript("window.statsDirectGrid.showFind()") }
         else { showFindBar(doc, replace: false) }
     }
-    @objc func showReportReplace() { if let doc = findableReport { showFindBar(doc, replace: true) } }
+    @objc func showReportReplace() {
+        if let doc = findableDocument, doc.kind == "grid" {
+            if sheetCommandEnabled("replace", doc) { callSheetCommand(doc, "replace") }
+        } else if let doc = findableReport { showFindBar(doc, replace: true) }
+    }
     @objc func findReportNext() { findReportAgain(backwards: false) }
     @objc func findReportPrevious() { findReportAgain(backwards: true) }
     // The report's selected text as the term, and on the find pasteboard as other applications share it.

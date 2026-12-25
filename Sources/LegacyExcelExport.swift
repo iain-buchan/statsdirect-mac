@@ -6,7 +6,7 @@ extension Viewer {
         guard let doc = active, doc.kind == "grid", !doc.gridUnavailable, !doc.fileBusy else { return }
         let panel = worksheetSavePanel(for: doc); panel.allowedContentTypes = [UTType(filenameExtension: "xls")!]
         panel.nameFieldStringValue = (doc.workbookName as NSString).deletingPathExtension + "-data.xls"
-        panel.message = "Export all worksheets as an Excel 97–2003 data copy. Values and data types are kept; formulas, formatting, charts and macros stay in the original workbook. XLS is limited to 65,536 rows and 256 columns."
+        panel.message = "Export all worksheets as an Excel 97–2003 data copy. Hidden and filtered cells will be visible. Values and data types are kept. Formulas, formatting, charts and macros stay in the original workbook. XLS is limited to 65,536 rows and 256 columns."
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url, !doc.gridUnavailable else { return }
             guard !self.isImportedWorkbookSource(url, document: doc) else { self.showError("Choose a new filename to keep the original intact."); return }

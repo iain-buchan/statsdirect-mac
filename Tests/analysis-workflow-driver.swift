@@ -60,7 +60,8 @@ private final class WorksheetMenuProbe: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now()+0.5) {
             Task { @MainActor in
                 do {
-                    if CommandLine.arguments.contains("--worksheet-context-only") { try await worksheetContext(viewer) }
+                    if CommandLine.arguments.contains("--worksheet-commands-only") { try await worksheetCommands(viewer) }
+                    else if CommandLine.arguments.contains("--worksheet-context-only") { try await worksheetContext(viewer) }
                     else if CommandLine.arguments.contains("--worksheet-save-only") { try await worksheetEditSafety(viewer) }
                     else if CommandLine.arguments.contains("--worksheet-picker-only") { try await worksheetRangePicking(viewer) }
                     else if CommandLine.arguments.contains("--worksheet-ux-only") {
@@ -74,6 +75,7 @@ private final class WorksheetMenuProbe: NSObject {
                     else {
                         try await run(viewer)
                         try await chiSquareTrendScores(viewer)
+                        try await worksheetCommands(viewer)
                         try await worksheetContext(viewer)
                         try await worksheetEditSafety(viewer)
                         try await worksheetRangePicking(viewer)
@@ -276,7 +278,7 @@ private final class WorksheetMenuProbe: NSObject {
                                  "stack": [["x": 1, "y": 2, "width": 1, "height": 1]]])
         try await rightClick()
         let compound = try checkWorksheetMenu(probe.menu)
-        try check(compound.items.filter { !$0.isSeparatorItem && $0.title != "Select All" }.allSatisfy { !$0.isEnabled }
+        try check(["Cut","Copy","Paste","Clear Contents","Paste Special…"].allSatisfy { compound.item(withTitle:$0)?.isEnabled == false }
             && compound.item(withTitle: "Select All")?.isEnabled == true,
             "compound selections keep both ranges and disable worksheet clipboard and clear actions")
 
@@ -385,7 +387,13 @@ private final class WorksheetMenuProbe: NSObject {
     }
 
     @MainActor static func checkWorksheetMenu(_ menu: NSMenu?) throws -> NSMenu {
-        try check(menu?.items.filter { !$0.isSeparatorItem }.map { $0.title } == ["Cut", "Copy", "Paste", "Clear Contents", "Select All"],"the actual worksheet context menu offers editing actions and no Reload")
+        try check(menu?.items.filter { !$0.isSeparatorItem }.map { $0.title } == ["Cut", "Copy", "Paste", "Clear Contents", "Select All",
+            "Insert", "Delete", "Fill", "Paste Special…", "Row", "Column", "Freeze Panes", "AutoFilter",
+            "Sort…", "Go To Cell…", "Replace…", "Format Cells…", "Default Font…", "Comment",
+            "Rename Sheet…", "Lock Sheet", "Sheet Settings…", "Summary…", "Export to R (clipboard)", "Page Setup…", "Print Preview"],"the actual worksheet context menu offers editing actions and no Reload")
+        for axis in ["Row", "Column"] {
+            try check(menu?.item(withTitle: axis)?.submenu?.items.map { $0.title } == (axis == "Column" ? ["Hide", "Unhide", "Auto-fit Width"] : ["Hide", "Unhide"]),"worksheet visibility commands for " + axis)
+        }
         return menu!
     }
 

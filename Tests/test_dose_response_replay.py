@@ -190,8 +190,8 @@ for(.side in c(-1,1)) stopifnot(any(vapply(.marks,function(m) {{
                                 elif child == 'ProbitInterpolateX':
                                     assertion += f'.near(.ref$excess[4],{follow["values"]["resp"]})\n.near(predicted_observed_response,.ref$probability[4])\n'
                                     if nrc:
-                                        observed = re.search(r'proportional response = ([-+.\deE]+)', follow['values']['mort'])
-                                        assert observed, follow['values']
+                                        observed = re.search(r'Incorporating natural mortality, proportional response = ([-+.\deE]+)', plain(follow['html']))
+                                        assert observed, follow['html']
                                         assertion += f'.near(.ref$probability[4],{float(observed[1])})\n'
                                 else:
                                     assertion += f'.near(.back((make.link("{model}")$linkfun(.65)-.ref$beta[1])/.ref$beta[2]),{follow["values"]["x"]})\n'

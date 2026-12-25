@@ -19,6 +19,15 @@ d <- do.call(rbind, lapply(names(groups), function(g) {
              y = unlist(groups[[g]]$y))
 }))
 d$group <- factor(d$group, levels = names(groups))
+# Changing the origins leaves all slopes and comparisons unchanged.
+# Keep the original measurements for the plot and the corrected means.
+observations <- d
+x0 <- d$x[1]
+y0 <- d$y[1]
+d$x <- d$x - x0
+d$y <- d$y - y0
+if (any(tapply(d$x, d$group, function(x) length(unique(x)) < 2L)))
+  stop("Each group needs at least two different predictor values.")
 
 # R's standard comparison of the regression lines: separate lines against a
 # common slope (the "group:x" line is the between slopes test) and the common
@@ -104,9 +113,10 @@ cat(pv(pf(vr, k - 1, df_w, lower.tail = FALSE)), "\n")
 
 # Corrected means: each group's line at the mean log dose of all the rats, with
 # the standard error R gives for a prediction from the parallel lines model
-if (!exists("mx0")) mx0 <- mean(d$x)   # the baseline the run asked for, else the mean of all x
-at_mean <- predict(parallel, newdata = data.frame(x = mx0, group = names(groups)),
+if (!exists("mx0")) mx0 <- x0 + mean(d$x)   # the baseline the run asked for, else the mean of all x
+at_mean <- predict(parallel, newdata = data.frame(x = mx0 - x0, group = names(groups)),
                    se.fit = TRUE)
+at_mean$fit <- at_mean$fit + y0
 cat("Corrected Y means +/- SE for baseline mean predictor of", six(mx0), ":\n")
 for (g in seq_len(k)) cat("  Y' =", six(at_mean$fit[g]), "+/-", six(at_mean$se.fit[g]), "\n")
 
@@ -132,8 +142,12 @@ for (pair in combn(k, 2, simplify = FALSE)) {
 
 # The report ends with a plot of the scores against log dose with the three fitted
 # lines
-plot(d$x, d$y, pch = as.numeric(d$group), col = as.numeric(d$group),
+plot(observations$x, observations$y, pch = as.numeric(d$group), col = as.numeric(d$group),
      xlab = paste(names(groups), collapse = " "), ylab = "Y Replicates",
      main = "Grouped linear regression")
-for (g in seq_len(k)) abline(lm(y ~ x, data = d[d$group == names(groups)[g], ]), col = g)
+for (g in seq_len(k)) {
+  dg <- d[d$group == names(groups)[g], ]
+  ends <- par("usr")[1:2]
+  lines(ends, y0 + predict(lm(y ~ x, data=dg), data.frame(x=ends-x0)), col=g)
+}
 legend("bottomright", legend = names(groups), pch = seq_len(k), col = seq_len(k), bty = "n")

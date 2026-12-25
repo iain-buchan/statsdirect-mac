@@ -235,7 +235,8 @@ test('formula results: saved ones are read, a saved empty text is missing, and a
   const trailing = titled([{col: 1, row: 9, text: '', kind: 'blank', formula: 'A10-2'}]);
   assert.equal(read(trailing, columns([0, 2])).error, RECALCULATE);
   assert.deepEqual(differences(read(trailing, rect(0, 0, 2, 5))), [1, 3, 2, 2]);
-  // Once the workbook is edited, every formula result may be out of date.
+  // Once a value is edited, every formula result may be out of date.
+  saved.sheets[0].store.change(() => {}, () => {}, 0, undefined, true);
   saved.changed();
   assert.equal(read(saved, columns([0, 2]), 'independent').error, RECALCULATE);
   // Excel errors are refused first, then formula results, then cells that are not numbers.
@@ -250,6 +251,7 @@ test('formula results: saved ones are read, a saved empty text is missing, and a
   assert.equal(read(gap, columns([0, 2])).error, RECALCULATE);
   assert.deepEqual(differences(read(gap, rect(0, 0, 2, 3))), [1, 3]);
   assert.deepEqual(differences(read(titled([{col: 1, row: 3, text: '', kind: 'blank', savedEmpty: true}], {formulaRegions}), columns([0, 2]))), [1, 3, 2]);
+  region.sheets[0].store.change(() => {}, () => {}, 0, undefined, true);
   region.changed();
   assert.equal(read(region, rect(0, 0, 2, 3)).error, RECALCULATE);
   // An R NA, a blank cell marked rMissing, is missing.
@@ -427,7 +429,7 @@ test('the card reads what the analysis of the same selection reads, on random wo
       formulaRegions.push({firstRow, lastRow: firstRow + Math.floor(random() * 6), firstColumn, lastColumn: firstColumn});
     }
     const w = book(cells, {headerRow, height: offset + 100, formulaRegions});
-    if (random() < 0.15) w.changed();
+    if (random() < 0.15) { w.sheets[0].store.change(() => {}, () => {}, 0, undefined, true); w.changed(); }
     const x = Math.floor(random() * 3), y = (random() < 0.3 ? 0 : offset) + Math.floor(random() * 8);
     const selection = random() < 0.3 ? columns([x, x + 2]) : rect(x, y, 2, 1 + Math.floor(random() * 40)), design = random() < 0.5 ? 'paired' : 'independent';
     const card = read(w, selection, design), expected = analysisRead(w, selection, design), name = `case ${t}: ${JSON.stringify(cells).slice(0, 300)}`;

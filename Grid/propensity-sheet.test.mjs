@@ -93,6 +93,7 @@ test('a formula is read from its saved result, and refused once the result is mi
   assert.equal(read(formula('', {savedEmpty: true})).columns[1].values[1], null);
   assert.equal(refusal(() => read(formula(''))), words);
   const w = formula('7');
+  w.sheets[1].store.paste(0, 1, '2');
   w.changed();
   assert.equal(refusal(() => read(w)), words);
   // One in the row below the last value is not mistaken for the end of the data.

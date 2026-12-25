@@ -165,7 +165,7 @@ struct WorksheetAIRead: Codable, Equatable {
             var tool=row
             switch tool["name"] as? String {
             case "statsdirect_workspace" where worksheetAssist:
-                tool["description"]="List the approved workbook's sheets, their row and column extents, column letters and the current selection. It gives no column headings or cell values: read those with statsdirect_read_data. No unapproved documents are exposed."
+                tool["description"]="List the approved workbook's sheets, their row and column extents, column letters and the current selection. It gives no column headings or cell values: read those with statsdirect_read_data. Rows from firstDataRow to lastDataRow can include hidden or filtered rows: hiddenRows counts them, and visibleRows lists the row ranges that can be read. Do not count hidden rows as data. No unapproved documents are exposed."
             case "statsdirect_workspace": tool["description"]="List only documents approved for this question, with worksheet headings and selections. No unapproved documents are exposed."
             case "statsdirect_read_document": tool["description"]="Read the approved, fixed report or script/output snapshot. Returns explicit bounds and truncation. Does not read other documents, run R or alter content."
             case "statsdirect_read_data" where worksheetAssist:
@@ -260,7 +260,7 @@ struct WorksheetAIRead: Codable, Equatable {
     /// cannot leak headings. Column titles are left out; `withheld` (a heading that looks like a person identifier,
     /// which the bounded read refuses) is kept, as it carries no heading text and stops a read that would fail.
     static func structure(_ info: [String:Any]) -> [String:Any] {
-        let sheetKeys: Set<String> = ["index","name","hidden","firstDataRow","lastDataRow","columnCount","columnsTruncated","selection","range","noncontiguousRows"]
+        let sheetKeys: Set<String> = ["index","name","hidden","firstDataRow","lastDataRow","hiddenRows","visibleRows","columnCount","columnsTruncated","selection","range","noncontiguousRows"]
         let sheets = (info["sheets"] as? [[String:Any]] ?? []).map { sheet -> [String:Any] in
             var kept = sheet.filter { sheetKeys.contains($0.key) }
             kept["columns"] = (sheet["columns"] as? [[String:Any]] ?? []).map { column -> [String:Any] in

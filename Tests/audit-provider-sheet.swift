@@ -2,6 +2,24 @@ import Cocoa
 import WebKit
 
 extension CopilotChecks {
+    /// The person's two ticks, from a worksheet that is not shared; `state` says why it is not. A sheet with hidden rows or columns
+    /// withdraws an earlier agreement, and so does the sheet that replaces it: what is in view has changed.
+    static func agreeToShare(_ pane: WorksheetAIPane, _ state: String) async throws {
+        if pane.share.window == nil || pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
+        try await wait("sharing available") {
+            pane.view.layoutSubtreeIfNeeded()
+            return pane.share.window != nil && !pane.share.isHiddenOrHasHiddenAncestor && pane.share.isEnabled
+        }
+        try check(pane.share.state == .off && pane.confirm.state == .off, state)
+        pane.share.performClick(nil)
+        try await wait("privacy confirmation") {
+            pane.view.layoutSubtreeIfNeeded()
+            return pane.confirm.window != nil && !pane.confirm.isHiddenOrHasHiddenAncestor && pane.confirm.isEnabled && !pane.sendButton.isEnabled
+        }
+        pane.confirm.performClick(nil)
+        try await wait("sharing confirmed") { pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled }
+    }
+
     /// Run from either synthetic app driver before returning to its Learning checks.
     /// Capture the request sent by Worksheet AI itself rather than asking the bridge for a snapshot.
     static func auditProviderSheet(_ v: Viewer, connection: LearningAuditConnection, returningTo learner: Document) async throws {
@@ -38,7 +56,7 @@ extension CopilotChecks {
                 !v.aiService.isCheckingAccount && pane.sendButton.isEnabled
             }
         }
-        func send(_ tag: String, columns indices: [Int], values: [[String?]], warning: String? = nil) async throws {
+        func send(_ tag: String, columns indices: [Int], values: [[String?]], warning: String? = nil, earlier: Bool = true) async throws {
             let before = connection.count
             let prompt = "Discuss these observations QZ_CHECK_" + tag
             let answer = connection.answer("QZ_REPLY_" + tag)
@@ -55,10 +73,11 @@ extension CopilotChecks {
                 let notice = StreamingChecks.label(pane.view, "worksheet-ai-notice")
                 let exact = provider == .gemini ? raw == prompt : json["currentQuestion"] as? String == prompt
                 // No cell of the worksheet left out goes, and no receipt or R binding is kept for it. The conversation so far
-                // still goes with the question, as on Windows (Gemini has the question alone).
+                // still goes with the question, as on Windows (Gemini has the question alone), except what was said before
+                // sharing was withdrawn.
                 let warned: Bool = exact && notice.contains(warning) && pane.noticeWarns
                 let nothingKept: Bool = records.isEmpty && reads.isEmpty && row?["rData"] == nil && !raw.contains("QZ_BLOCKED")
-                let earlierGoes: Bool = provider == .gemini || raw.contains("QZ_REPLY_SPARSE")
+                let earlierGoes: Bool = provider == .gemini || raw.contains("QZ_REPLY_SPARSE") == earlier
                 let omitted: String = provider.name + " " + tag + " warns after the reply with no cells, receipt or binding"
                 try check(warned && nothingKept && earlierGoes, omitted)
                 return
@@ -81,19 +100,7 @@ extension CopilotChecks {
 
         try await load("TwoColumns","{col:1,row:2,text:'5',kind:'number'},{col:2,row:0,text:'QZ_OUTSIDE',kind:'text'},{col:2,row:2000,text:'17',kind:'number'}",
                        "selectColumns([[0,2]])","A:B")
-        if pane.share.window == nil || pane.share.isHiddenOrHasHiddenAncestor { pane.sharingButton.performClick(nil) }
-        try await wait("provider sharing available") {
-            pane.view.layoutSubtreeIfNeeded()
-            return pane.share.window != nil && !pane.share.isHiddenOrHasHiddenAncestor && pane.share.isEnabled
-        }
-        try check(pane.share.state == .off && pane.confirm.state == .off, provider.name + " new worksheet starts private")
-        pane.share.performClick(nil)
-        try await wait("provider privacy confirmation") {
-            pane.view.layoutSubtreeIfNeeded()
-            return pane.confirm.window != nil && !pane.confirm.isHiddenOrHasHiddenAncestor && pane.confirm.isEnabled && !pane.sendButton.isEnabled
-        }
-        pane.confirm.performClick(nil)
-        try await wait("provider sharing confirmed") { pane.share.state == .on && pane.confirm.state == .on && pane.sendButton.isEnabled }
+        try await agreeToShare(pane, provider.name + " new worksheet starts private")
         try await send("COLUMNS",columns:[0,1],values:[["2","4"],[nil,"5"]])
         try await load("SingleRow","{col:32,row:0,text:'QZ_OUTSIDE',kind:'text'},{col:32,row:10,text:'89',kind:'number'}",
                        "selectRows([[1,2]])","2:2")
@@ -104,8 +111,10 @@ extension CopilotChecks {
         try await send("LARGE",columns:[],values:[],warning:ScriptAIContext.snapshotTooLarge)
         try await load("Hidden","{col:16383,row:2,text:'QZ_BLOCKED',kind:'text'}",cursor,"A2",
                        hidden:"[{columns:true,first:16383,last:16383}]")
-        try await send("HIDDEN",columns:[],values:[],warning:ScriptAIContext.snapshotHidden)
+        try await agreeToShare(pane, provider.name + " a hidden column withdraws sharing")
+        try await send("HIDDEN",columns:[],values:[],warning:ScriptAIContext.snapshotHidden,earlier:false)
         try await load("Errors","{col:1,row:2,text:'#N/A',kind:'error'},{col:0,row:3,text:'QZ_BLOCKED',kind:'text'}",cursor,"A2")
-        try await send("ERROR",columns:[],values:[],warning:ScriptAIContext.snapshotErrors)
+        try await agreeToShare(pane, provider.name + " a sheet with no hidden column in its place withdraws sharing")
+        try await send("ERROR",columns:[],values:[],warning:ScriptAIContext.snapshotErrors,earlier:false)
     }
 }

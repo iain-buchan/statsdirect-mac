@@ -189,6 +189,12 @@ jobs:
           swiftc Sources/RInstallation.swift Sources/RConsoleSession.swift Sources/RSessionFolders.swift Sources/RDataFileIO.swift Sources/CSVFileIO.swift Sources/FileReplacement.swift Sources/Snapshot.swift Tests/data-file-driver.swift -o .build/data-file-driver
           python3 Tests/test_xls_export.py .build/workbook-driver
           python3 Tests/test_excel.py .build/workbook-driver "$(command -v node)"
+          bash Scripts/test-visible-worksheet-rows.sh
+          bash Scripts/test-worksheet-page-setup.sh
+          python3 Tests/test_excel_grid_actions.py .build/workbook-driver "$(command -v node)"
+          python3 Tests/test_excel_worksheet.py .build/workbook-driver
+          # A quarter of Excel's height finds what breaks on long columns. The full 1,048,576 rows are for a Mac with more memory.
+          python3 Tests/test_excel_dense_worksheet.py .build/workbook-driver "$(command -v node)" --rows 262144
           python3 Tests/test_excel_edges.py .build/workbook-driver "$(command -v node)"
           python3 Tests/test_excel_inserts.py .build/workbook-driver
           python3 Tests/test_excel_structures.py .build/workbook-driver

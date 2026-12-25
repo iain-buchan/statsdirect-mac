@@ -19,6 +19,8 @@ final class Document {
     var tip: String?
     var rPane: RPane?
     var rConsolePane: RConsolePane?
+    var worksheetPrintInfo: NSPrintInfo?
+    var worksheetMenuState: [String:Any] = [:]
     var gridDirty = false
     var gridValuePending = false
     var gridPageReady = false
@@ -49,6 +51,9 @@ final class Document {
     var pendingCSV: String?
     var csvSaveName: String?
     var rDataFormat: String?
+    var worksheetSave: WorksheetSave {
+        WorksheetSave(csvName: csvSaveName, rFormat: rDataFormat, menu: worksheetMenuState)
+    }
     var fileBusy = false
     weak var scriptOwner: Document?
     var managedScript: String?
@@ -469,6 +474,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         add(edit, "Replace…", #selector(showReportReplace), "f"); edit.items.last?.keyEquivalentModifierMask = [.command, .option]
         add(edit, "Use Selection for Find", #selector(useReportSelectionForFind), "e")
         populateReportFormatMenu(menu("Format"))
+        addSheetCommands(to: menu("Worksheet"))
         worksheetCommands.removeAll()
         for title in ["Data", "Analysis", "Graphics"] {
             let operations = menu(title)
@@ -510,6 +516,11 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         updateWindowMenu()
     }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(runSheetCommand(_:)) {
+            guard let action = (menuItem.representedObject as? [String:String])?["command"], let doc = active else { return false }
+            menuItem.state = sheetCommandState(action, doc)
+            return sheetCommandEnabled(action, doc)
+        }
         if let editor = activeGraphEditor {
             // Save asks for a name the first time, and then saves to the same file (Windows 5.4.17).
             if menuItem.action == #selector(saveDocument) { menuItem.title = editor.hasFile ? "Save Diagram" : "Save Diagram…"; return editor.ready }
@@ -546,6 +557,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if [#selector(findReportNext), #selector(findReportPrevious)].contains(menuItem.action) {
             return findableReport != nil || findableDocument?.rConsolePane != nil || findableDocument?.kind == "grid"
         }
+        if menuItem.action == #selector(showReportReplace), let doc = findableDocument, doc.kind == "grid" {
+            return sheetCommandEnabled("replace", doc)
+        }
         if isReportFindItem(menuItem) { return findableReport != nil }
         if menuItem.action == #selector(editCommand(_:)) { return calculatorPane.isFocused || helpPane.isFocused || scriptAI.isFocused || active != nil }
         if menuItem.action == #selector(closeTab), calculatorPane.isFocused || helpPane.isFocused || scriptAI.isFocused
@@ -563,7 +577,18 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             menuItem.title = "Save"
             return active?.fileBusy == false
         }
-        if menuItem.action == #selector(saveDocument) { menuItem.title = active?.kind == "learn" ? "Export Learning Record…" : active?.kind == "r" ? (active?.rPane?.language == "R" ? "Save R Script…" : "Save Script…") : active?.kind == "grid" ? (active?.rDataFormat != nil ? "Save R Data…" : active?.csvSaveName == nil ? "Save Excel…" : "Save CSV or TSV…") : active?.kind == "analysis" ? "Save Table…" : active?.kind == "report" ? (active?.reportFileURL != nil ? "Save Report" : "Save Report…") : "Save PDF…"; return active != nil && active?.kind != "operation" && active?.fileBusy == false && active?.gridUnavailable == false }
+        if menuItem.action == #selector(saveDocument) {
+            guard let doc = active else { return false }
+            switch doc.kind {
+            case "learn": menuItem.title = "Export Learning Record…"
+            case "r": menuItem.title = doc.rPane?.language == "R" ? "Save R Script…" : "Save Script…"
+            case "grid": menuItem.title = doc.worksheetSave.title
+            case "analysis": menuItem.title = "Save Table…"
+            case "report": menuItem.title = doc.reportFileURL == nil ? "Save Report…" : "Save Report"
+            default: menuItem.title = "Save PDF…"
+            }
+            return doc.kind != "operation" && !doc.fileBusy && !doc.gridUnavailable
+        }
         if menuItem.action == #selector(saveDocumentAs) { menuItem.title = active?.kind == "report" ? "Save Report As…" : "Save As…"; return active != nil && active?.kind != "operation" && active?.fileBusy == false && active?.gridUnavailable == false }
         if [#selector(closeTab), #selector(printPage), #selector(saveDocument)].contains(menuItem.action) { return active != nil }
         return true
@@ -1014,7 +1039,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if let pdf = NSApp.keyWindow?.windowController as? RConsolePDFWindow { pdf.printPDF(); return }
         if helpPane.isFocused { helpPane.printHelp(); return }
         guard let doc = active else { return }
-        if doc.rPane != nil || doc.rConsolePane != nil || doc.kind == "grid" || doc.kind == "analysis" || doc.isDiagram {
+        if doc.kind == "grid" { worksheetPrintPreview(doc); return }
+        if doc.rPane != nil || doc.rConsolePane != nil || doc.kind == "analysis" || doc.isDiagram {
             Task { @MainActor in
                 do {
                     let html = try await self.documentPrintHTML(doc)

@@ -255,7 +255,8 @@ function linkProperties() {
   const l=n.link;
   $('linkInfo').textContent=l
     ?(missing(n)?'Not found · ':'')+linkBook(n)+' / '+l.sheet+' / '+l.column+(l.row||'')+' · '+(l.heading||'Column letter')+
-      (missing(n)?'. The heading is gone, is there more than once, or is linked to another variable. Link this variable to its column.':closed(n)?'. This workbook is not open.':'')
+      (missing(n)?'. The heading is gone, is there more than once, or is linked to another variable. Link this variable to its column.':closed(n)?'. This workbook is not open.'
+        :place(n).state==='same'&&place(n).twin?'. Another column in this row has the same heading. Check that column '+l.column+' is the one you want.':'')
     :n.hidden?'Unmeasured variables cannot be linked.':'Read headings, then choose a column or drop it on the variable.';
   $('linkInfo').className=l&&missing(n)?'note warn':'hint';
   options('column',entries.filter(e=>!e.skipped).map(e=>[e.column,e.column+' · '+(e.heading||'Column letter')]),l?.column);

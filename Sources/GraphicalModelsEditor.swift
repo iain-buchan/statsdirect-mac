@@ -357,7 +357,8 @@ extension Document {
 
     /// Windows 5.4.19: where the columns of the diagram's links are now. The app looks, and the user confirms nothing. The page
     /// sends its links and is told, for each in the same order, a state and a place, never what a cell holds instead:
-    /// - `same`: a workbook of that name is open, whichever is in front, and the column is in it at the place given;
+    /// - `same`: a workbook of that name is open, whichever is in front, and the column is in it at the place given, with `twin`
+    ///   when another column of the row has its heading;
     /// - `changed`: the workbook is open, and the column cannot be told;
     /// - `closed`: no workbook of that name is open; `here`: neither, but the workbook in front has the column at the place given;
     /// - `unknown`: the workbook could not be read just now.
@@ -373,6 +374,7 @@ extension Document {
         // look that comes after every new name does that, unless another open workbook still has the name in the links.
         let names = Dictionary(open.map { ($0.id, Self.fileName($0)) }, uniquingKeysWith: { first, _ in first })
         func called(_ doc: Document) -> String { names[doc.id] ?? Self.fileName(doc) }
+        func spot(_ place: [String: Any]) -> [String] { ["sheet", "column"].map { place[$0] as? String ?? "" } }
         var answers = [[String: Any]](repeating: ["state": "closed"], count: links.count)
         // All the links to one workbook are asked of it together, so that no two of them get the same column.
         let named = Dictionary(grouping: links.indices) { Self.folded(links[$0]["workbook"] as? String ?? "") }
@@ -390,7 +392,7 @@ extension Document {
                 for (index, place) in zip(left, places) {
                     guard let place else { continue }
                     answers[index] = ["state": "same", "workbook": called(doc)].merging(place) { old, _ in old }
-                    if doc === front { taken.insert([place["sheet"] ?? "", place["column"] ?? ""]) }
+                    if doc === front { taken.insert(spot(place)) }
                 }
                 if places.contains(where: { $0 != nil }) { followed[Self.folded(called(doc))] = doc.id }
                 left = zip(left, places).filter { $0.1 == nil }.map { $0.0 }
@@ -399,20 +401,20 @@ extension Document {
         }
         if let front, !closed.isEmpty, let places = await placesOf(closed.map { links[$0] }, in: front) {
             for (at, index) in closed.enumerated() {
-                guard let place = places[at], !taken.contains([place["sheet"] ?? "", place["column"] ?? ""]) else { continue }
+                guard let place = places[at], !taken.contains(spot(place)) else { continue }
                 answers[index] = ["state": "here", "workbook": called(front)].merging(place) { old, _ in old }
             }
         }
         return answers
     }
     /// The places of these links in one open workbook, nil for a column that cannot be told; nil when the workbook cannot be read now.
-    private func placesOf(_ links: [[String: Any]], in doc: Document) async -> [[String: String]?]? {
+    private func placesOf(_ links: [[String: Any]], in doc: Document) async -> [[String: Any]?]? {
         guard Self.available(doc), !doc.gridValuePending else { return nil }
         let wanted = links.map { link in link.filter { $0.key != "workbook" } }
         let found = try? await doc.web.callAsyncJavaScript("return window.statsDirectGrid.graphicalPlaces(links)",
                                                            arguments: ["links": wanted], in: nil, contentWorld: .page)
         guard let places = found as? [Any], places.count == links.count else { return nil }
-        return places.map { $0 as? [String: String] }
+        return places.map { $0 as? [String: Any] }
     }
     private func gridRequest(_ request: [String:Any], action: String, viewer: Viewer) async throws -> Any {
         guard let id = request["id"] as? String,

@@ -672,6 +672,9 @@ class WorksheetTests(unittest.TestCase):
                 ('B8:XFD8','B8>A8',[left,right], [('B8:F8','B8>A8'),('G8:XFD8','G8>#REF!')]),
                 ('A30:XFD30','A30<>XFD30',[shift('insertColumns',col=4)],
                  [('A30','A30<>#REF!'),('B30:E30','B30<>A30'),('F30:XFD30','F30<>D30')]),
+                # A running total read from far below: no work, and no refusal, for the rows between.
+                ('A1000000:A1000010','A1000000>SUM(A$1:A5)',[shift('deleteRows',row=10)],
+                 [('A999999:A1000004','A999999>SUM(A$1:A5)'),('A1000005:A1000009','A1000005>SUM(A$1:A10)')]),
                 # Differs from the row above, on a whole column. Excel loses this rule above the edit. StatsDirect keeps it.
                 ('A1:A1048576','A1<>A1048576',[shift('insertRows',row=4)], [('A1:A5 A7:A1048576','A1<>A1048576'),('A6','A6<>A4')]),
                 ('A1:A1048576','A1<>A1048576',[out], [('A1:A4 A6:A1048576','A1<>A1048576'),('A5','A5<>#REF!')]),

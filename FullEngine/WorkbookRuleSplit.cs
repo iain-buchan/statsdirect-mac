@@ -84,7 +84,7 @@ public static partial class WorkbookIO {
         string applied = (string)rule.Attribute("sqref") ?? (string)rule.Element(Xm+"sqref");
         if (string.IsNullOrWhiteSpace(applied)) throw ComplexRule();
         var areas = RuleAreas(applied);
-        int top = areas.Min(a=>a.FirstRow)+1, left = areas.Min(a=>a.FirstColumn)+1;
+        int top = areas.Min(a=>a.FirstRow)+1, left = areas.Min(a=>a.FirstColumn)+1, bottom = areas.Max(a=>a.LastRow)+1;
         var bands = new RuleBands(refs,sheet);
         string[] texts = fields.Select(f=>f.Value.StartsWith('=') ? f.Value[1..] : f.Value).ToArray();
         foreach (var text in texts) FormulaConverter.ModifyA1(text,sheet,top,left,bands);
@@ -129,12 +129,14 @@ public static partial class WorkbookIO {
                     lowest = Math.Max(lowest,1-near); highest = Math.Min(highest,edge-near);
                 } else if (offset > 0 && !together) cuts.Add(edge+1-offset);
             }
-            // Below deleted rows, a running total such as SUM(B$1:B5) keeps to its own rows in every cell.
-            if (here && step.Vertical && !step.Insert && !leftward && ends[0].RowType == ReferenceAxisType.Absolute && ends[1].RowType == ReferenceAxisType.Relative)
-                for (int row = step.Start+step.Size; row < step.Start+step.Size-(ends[1].RowValue-top); row++) {
+            // Below deleted rows, a running total such as SUM(B$1:B5) whose last row was deleted keeps to its own rows in every cell.
+            if (here && step.Vertical && !step.Insert && !leftward && ends[0].RowType == ReferenceAxisType.Absolute && ends[1].RowType == ReferenceAxisType.Relative) {
+                int before = top-ends[1].RowValue, end = Math.Min(bottom,step.Start+step.Size-1+before);
+                for (int row = Math.Max(step.Start+step.Size,Math.Max(top,step.Start+before)); row <= end; row++) {
                     if (cuts.Count >= MaxRulePieces) throw ComplexRule();
                     cuts.Add(row);
                 }
+            }
         }
         // An insertion before the first row or column moves everything together.
         if (step.Insert && step.Start == 1) cuts.Clear();

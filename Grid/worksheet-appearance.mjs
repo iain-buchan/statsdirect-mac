@@ -1,4 +1,4 @@
-import {requireFilterAccess} from './worksheet-filter.mjs';
+import {requireFilterAccess, dataBlock, oneCell} from './worksheet-filter.mjs';
 import {columnName} from './store.mjs';
 import {columnEnd} from './analysis-source.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
@@ -191,7 +191,7 @@ function filterRows(store,selection,options) {
   const {column,mode,header=false}=options;
   const query=mode==='blank' || mode==='nonblank' ? '' : options.query;
   const axes=hiddenAxes(store);
-  let range=selection.current?.range;
+  let range=oneCell(selection) ? dataBlock(store,selection.current.cell) : selection.current?.range;
   const bounds=selection.columns.length ? selection.columns : selection.rows;
   if (bounds.length) {
     const start=bounds.first?.()??bounds[0], end=bounds.last?.()??bounds.at(-1);

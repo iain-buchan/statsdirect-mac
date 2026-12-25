@@ -1,4 +1,4 @@
-import {filterSaveProblem, requireSavableFilters, requireFilterAccess} from './worksheet-filter.mjs';
+import {filterSaveProblem, requireSavableFilters, requireFilterAccess, dataBlock, oneCell} from './worksheet-filter.mjs';
 import {worksheetPrintHTML} from './printing.mjs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -459,7 +459,7 @@ function App() {
     try {
       commitForRead();
       const context = token ? verifyContext(token) : null;
-      const selected = selectionRef.current;
+      let selected = selectionRef.current;
       if (command === 'inspect') {
         const active = visibleActiveCell(store,selected), key = active?.join(',');
         const bounds = {columns:store.columns.length, rows:store.rows};
@@ -500,13 +500,23 @@ function App() {
         if (store.locked) throw new Error('This worksheet is locked.');
         if (dialog) throw new Error('Finish the open worksheet dialog first.');
         const active = visibleActiveCell(store,selected), key = active?.join(',');
-        const note = command === 'insertComment' || command === 'editComment';
-        if (note && (!active || !view.toGrid(selected).current)) throw new Error('Select a visible cell for the comment.');
+        const forComment = command === 'insertComment' || command === 'editComment';
+        if (forComment && (!active || !view.toGrid(selected).current)) throw new Error('Select a visible cell for the comment.');
         const filter = command === 'autoFilter';
         if (filter) requireFilterAccess(store);
         const needColumn = command==='sort' || (filter && !store.autoFilter);
         const block = command==='sort' ? sortBlock(store,selected) : undefined;
         if (!block && needColumn) requireOneWorksheetArea(selected,'filter rows');
+        // From one cell, a filter takes the block of data around it. Show which cells those are.
+        const around = filter && needColumn && active && oneCell(selected);
+        if (around) {
+          const range = dataBlock(store,active);
+          if (range.height < 2) throw new Error('Select a cell in the data to filter, or the rows to filter.');
+          selected = {...empty,current:{cell:active,range,rangeStack:[]}};
+          selectionRef.current = note(selected);
+          setSelection(selected);
+          if (token) token = captureContext(selected);
+        }
         const indexes = needColumn ? visibleColumnIndexes(selected,view) : [];
         if (needColumn && !indexes.length) throw new Error('Select a rectangular range of cells.');
         if (command === 'formatCells' && !hasSelection(selected)) throw new Error('Select the cells to format.');
@@ -523,7 +533,7 @@ function App() {
             }:undefined,
             command:command as DialogRequest['command'], token:ticket, hidden:view.hidden,
             sheet:workbook.sheets[sheetIndex].name,
-            address:note && active ? columnName(active[0]) + (active[1]+1) :
+            address:forComment && active ? columnName(active[0]) + (active[1]+1) :
               selectionAddress(selected,{columns:store.columns.length,rows:store.rows}).label,
             settings:store.settings, format:key ? store.formats.get(key) ?? {} : {},
             comment:key ? store.comments.get(key)?.text ?? '' : '',
@@ -533,7 +543,8 @@ function App() {
               const value=block && firstRow!==block.y ? '' : store.get(index,firstRow);
               return {index,label:value?letter+' · '+value:letter};
             }),
-            headerRow:!!store.headerRow && firstRow===0
+            column:active && indexes.includes(active[0]) ? active[0] : indexes[0],
+            headerRow:around || !!store.headerRow && firstRow===0
           });
           return {ok:true,dialog:true};
         }
@@ -573,7 +584,7 @@ function App() {
         result = worksheetClipboard.paste(store,view.pasteAt(area.x,area.y,destination),options);
       } else result = worksheetAction(workbook, sheetIndex, target, command, options);
       pendingContext.current = null;
-      if (result.changed) changed();
+      if (result.changed) changed(); else if (result.grown) refresh(n => n + 1);
       const at = result.sheetIndex ?? sheetIndex;
       if (at !== sheetIndex) setSheetIndex(at);
       const nextStore = workbook.sheets[at].store;

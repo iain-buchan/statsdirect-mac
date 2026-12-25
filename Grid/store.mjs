@@ -280,6 +280,8 @@ export class GridStore {
     this.excelRows = false;
     this.csvRows = 0;
     this.formulasStale = false;
+    // The steps in force that changed a value or moved a cell, on which formula results depend (WorkbookStore.resultsChanged).
+    this.valueSteps = 0;
     // The loader's array, spill and What-If Data Table result regions; formulaResultSpans indexes them when first asked.
     this.formulaRegions = [];
     this.formulaIndex = null;
@@ -302,6 +304,11 @@ export class GridStore {
   formula(c, r) {
     const col = this.cols[c];
     return col ? col.formula.get(r) ?? '' : '';
+  }
+  // Whether any formula in the worksheet passes this test.
+  someFormula(test) {
+    for (const col of this.cols) for (const text of col.formula.values()) if (test(text)) return true;
+    return false;
   }
   // Excel can save only the anchor expression for an array or data table. Keep the dependent rows as spans in the
   // original worksheet rather than allocating cells: column c's rows covered by a result region, as {firstRow, lastRow}
@@ -613,8 +620,9 @@ export class GridStore {
     const step = {patches, oldRows: this.rows, newRows: rows, oldCols: this.columns.length, newCols: cols, bytes, inserts: inserts.map(i => ({col: i.col, count: i.count}))};
     return this.commitStep(step, metadata);
   }
-  change(redo, undo, bytes = 0, canUndo) {
-    return this.commitStep({patches:[]}, {redo,undo,bytes,canUndo});
+  // With `movesCells`, a formula result may change as well as the layout.
+  change(redo, undo, bytes = 0, canUndo, movesCells = false) {
+    return this.commitStep({patches:[]}, {redo,undo,bytes,canUndo,movesCells});
   }
   commitStep(step, metadata) {
     if (this.locked) throw new Error('This worksheet is locked.');
@@ -660,6 +668,10 @@ export class GridStore {
     this.originals = moved;
   }
   replay(step, forward) {
+    this.replayStep(step, forward);
+    if (step.patches.length || step.inserts?.length || step.metadata?.movesCells) this.valueSteps += forward ? 1 : -1;
+  }
+  replayStep(step, forward) {
     const changes=step.inserts??[], applied=[], oldExtent=this.cols.length;
     const applyLayout=step.metadata && step.oldRows!==undefined;
     if (step.metadata && !applyLayout) {

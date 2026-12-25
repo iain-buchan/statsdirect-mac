@@ -30,6 +30,29 @@ export function requireFilterAccess(store,rowsOnly=false) {
     throw new Error('This worksheet contains an Excel filter or table. Change the filter in Excel.');
 }
 
+// The block of data around a cell, as Excel takes it when one cell is selected: the smallest rectangle bordered on every side by empty
+// cells or by the edge of the worksheet. Hidden cells count.
+export function dataBlock(store,[c,r]) {
+  const filled=(a,b,first,last)=>{
+    for(let x=Math.max(0,a);x<=Math.min(b,store.columns.length-1);x++)
+      for(let y=Math.max(0,first);y<=Math.min(last,store.rows-1);y++) if(store.kind(x,y)!=='blank')return true;
+    return false;
+  };
+  let left=c,right=c,top=r,bottom=r;
+  for(let grown=true;grown;) {
+    grown=false;
+    while(filled(left-1,right+1,bottom+1,bottom+1)){bottom++;grown=true;}
+    while(filled(left-1,right+1,top-1,top-1)){top--;grown=true;}
+    if(filled(left-1,left-1,top-1,bottom+1)){left--;grown=true;}
+    if(filled(right+1,right+1,top-1,bottom+1)){right++;grown=true;}
+  }
+  return {x:left,y:top,width:right-left+1,height:bottom-top+1};
+}
+export function oneCell(selection) {
+  const s=selection.current;
+  return !!s && !selection.columns.length && !selection.rows.length && !s.rangeStack?.length && s.range.width===1 && s.range.height===1;
+}
+
 // The workbook reader only returns autoFilter for a verified StatsDirect
 // filter. Do not restore it if the span data and its stated scope disagree.
 // In particular, missing manual exclusions never mean "unhide everything".

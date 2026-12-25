@@ -4,7 +4,7 @@ import {WorkbookStore} from './workbook.mjs';
 import {worksheetAction} from './worksheet-actions.mjs';
 import {worksheetView} from './worksheet-view.mjs';
 import {worksheetPrintHTML} from './printing.mjs';
-import {requireSavableFilters} from './worksheet-filter.mjs';
+import {requireSavableFilters, dataBlock, oneCell} from './worksheet-filter.mjs';
 const row=(first,last=first)=>({columns:false,first,last});
 const col={columns:true,first:2,last:2};
 const prior=[row(3),col], merged=[row(2,4),col];
@@ -115,4 +115,21 @@ test('A verified filter beyond the last populated cell retains its range and can
   assert.equal(store.rows,206);
   assert.deepEqual(store.hiddenSpans,excluded);
   clear(); assert.deepEqual(store.hiddenSpans,[]);
+});
+test('one selected cell filters the block of data around it, with its first row as headings',()=>{
+  const at=(rows,x,y)=>rows.flatMap((row,r)=>row.flatMap((text,c)=>text===''?[]:[{col:x+c,row:y+r,text,kind:/^\d/.test(text)?'number':'text'}]));
+  const book=new WorkbookStore();
+  book.load({name:'Book',id:'x',sheets:[{name:'Data',rows:100,columns:9,headerRow:false,hiddenSpans:[{first:6,last:6}],cells:[
+    ...at([['Trial of two diets']],0,0),...at([['ID','Group','','Dose'],['1','A','','5'],['2','B','x','6'],['3','A','','7'],['4','','','8']],1,2),...at([['Note']],7,3)]}]});
+  const store=book.sheets[0].store, one=(x,y)=>({current:{cell:[x,y],range:{x,y,width:1,height:1},rangeStack:[]},rows:[],columns:[]});
+  for (const cell of [[1,2],[2,4],[4,5],[3,3],[4,6]]) assert.deepEqual(dataBlock(store,cell),{x:1,y:2,width:4,height:5});
+  assert.deepEqual(dataBlock(store,[7,3]),{x:7,y:3,width:1,height:1});
+  assert.deepEqual(dataBlock(store,[8,50]),{x:8,y:50,width:1,height:1});
+  const result=worksheetAction(book,0,one(2,4),'autoFilter',{column:2,mode:'equals',query:'a',header:true});
+  assert.equal(result.message,'2 rows match the filter');
+  assert.deepEqual(store.autoFilter.range,{x:1,y:2,width:4,height:5});
+  assert.deepEqual(store.hiddenSpans.map(({first,last})=>[first,last]),[[4,4],[6,6]]);
+  book.undo();
+  assert.throws(()=>worksheetAction(book,0,one(8,50),'autoFilter',{column:8,mode:'nonblank',header:true}),/visible data row/);
+  assert.equal(oneCell({...one(1,1),columns:[2]}),false);
 });

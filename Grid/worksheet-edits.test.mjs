@@ -235,14 +235,41 @@ test('Replace never silently edits the next cell or a hidden selection',()=>{
   assert.throws(()=>replace({query:''}),/find|search/i);
   assert.equal(book.undo(),-1);
 });
-for(const what of ['formula','merged','locked']) test('Replace All refuses '+what+' targets before any change',()=>{
-  const region={firstColumn:2,lastColumn:3,firstRow:6,lastRow:6};
-  const {store,replace,book}=setup({mergedRegions:what==='merged'?[region]:[]});
-  if (what==='formula') store.cols[2].formula.set(7,'3+4');
-  if (what==='locked') store.locked=true;
-  const initial=book.export();
-  assert.throws(()=>replace({all:true}),/formula|merged|locked/i);
-  assert.deepEqual(book.export(),initial);assert.equal(book.undo(),-1);
+test('Replace All leaves each formula result as it is, says how many, and changes the rest',()=>{
+  const {store,replace,book,column}=setup({formulaRegions:[{firstColumn:2,lastColumn:2,firstRow:6,lastRow:6}]});
+  store.cols[2].formula.set(7,'3+4');
+  const one=replace({query:'empty',replacement:'none',all:true});
+  assert.equal(one.message,'Replaced text in one cell.');
+  const result=replace({all:true});
+  assert.deepEqual(column(2),['NXme','XX','secret','bb','zz','none','aa','AA']);
+  assert.equal(result.message,'Replaced text in 3 visible cells. 2 matching formula results were left as they are.');
+  assert.equal(book.undo(),0);assert.equal(book.undo(),0);
+  assert.throws(()=>replace({query:'AA'},rect(2,7,1,1)),/result of a formula/);
+});
+test('Replace changes the text of a merged cell, and nothing in a locked worksheet',()=>{
+  const {store,replace,book,column}=setup({mergedRegions:[{firstColumn:2,lastColumn:3,firstRow:6,lastRow:7}]},base.map((row,r)=>r===7?row.map((v,c)=>c===2||c===3?null:v):r===6?row.map((v,c)=>c===3?null:v):row));
+  assert.ok(replace({all:true}).changed);
+  assert.equal(column(2)[6],'XX');
+  book.undo();store.locked=true;
+  assert.throws(()=>replace({all:true}),/locked/i);
+});
+// Low to high as Excel and StatsDirect for Windows 5.4.21 sort: all that Excel stores as a number by value, text by the language and
+// then by case, FALSE and TRUE, errors, and blank cells last in both directions.
+test('Sort puts numbers, dates and times in one order by value, and keeps ties in place',()=>{
+  const items=[['10','text'],['','blank'],['TRUE','boolean'],['#N/A','error'],['2024-03-01 00:00:00','datetime'],['30:15:00','timespan'],['1.05:00:00','timespan'],
+    ['Abd','text'],['ABC','text'],['abc','text'],['2','number'],['FALSE','boolean'],['#DIV/0!','error'],['0.5','number'],['09:30:00','timespan'],['1899','text'],
+    ['2023-12-31 12:00:00','datetime'],['45000','number'],['-1','number'],['abc','text']];
+  const cells=items.flatMap(([text,kind],row)=>text?[{col:0,row,text,kind},{col:1,row,text:String(row),kind:'number'}]:[{col:1,row,text:String(row),kind:'number'}]);
+  const order=descending=>{
+    const {sort,store}=setup({cells,rows:100,columns:2,hiddenSpans:[]},items);
+    sort({key:0,descending,header:false},rect(0,0,2,items.length));
+    return items.map((_,r)=>[store.get(0,r),Number(store.get(1,r))]);
+  };
+  const texts=['-1','09:30:00','0.5','1.05:00:00','2','45000','2023-12-31 12:00:00','2024-03-01 00:00:00'];
+  const up=order(false), down=order(true);
+  assert.deepEqual(up.filter(([,i])=>i!==5).map(([t])=>t),[...texts,'10','1899','abc','abc','ABC','Abd','FALSE','TRUE','#N/A','#DIV/0!','']);
+  assert.deepEqual(down.filter(([,i])=>i!==5).map(([t])=>t),['#N/A','#DIV/0!','TRUE','FALSE','Abd','ABC','abc','abc','1899','10',...texts.toReversed(),'']);
+  for (const list of [up,down]) assert.ok(list.findIndex(([,i])=>i===9)<list.findIndex(([,i])=>i===19),'equal keys keep their order');
 });
 test('A sparse full-height, 16-column rectangle sorts and undoes without a second sheet of data',()=>{
   const last=1048575, height=last+1;

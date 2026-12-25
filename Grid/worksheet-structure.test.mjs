@@ -98,7 +98,13 @@ test('Go To uses Excel letters, refuses gaps and invalid references and never ed
   const w=make({hiddenSpans:[{first:2,last:2,columns:false}]});
   const go=address=>action(w,'goToCell',{address});
   assert.deepEqual(go(' $c$4 ').cell,[2,3]);
-  for (const invalid of ['A0','A3','1','B5:B9','XFE1','A1048577','C9x','C01','A999999'])assert.throws(()=>go(invalid));
+  for (const invalid of ['A0','A3','1','B5:B9','XFE1','A1048577','C9x','C01','A9999999'])assert.throws(()=>go(invalid));
+  const s=w.sheets[0].store, used=s.usedRows();
+  assert.equal(go('d100').grown,false);
+  const far=go('$H$500');
+  assert.deepEqual([far.cell,far.grown,far.changed,s.rows,s.columns.length,s.usedRows()],[[7,499],true,undefined,500,8,used]);
+  assert.deepEqual(go('XFD1048576').cell,[MAX_COLS-1,MAX_ROWS-1]);
+  assert.equal(w.export().sheets[0].cells.length,0);assert.equal(w.worksheetEdits(),undefined);
   action(w,'lockSheet');assert.deepEqual(go('A1').cell,[0,0]);
   assert.equal(w.sheets[0].store.undoStack.length,0);
 });
@@ -119,12 +125,85 @@ test('inserting a tab and locking it prevents deletion by Undo',()=>{
   assert.equal(w.undo(),-1);assert.equal(w.sheets.length,3);
   action(w,'lockSheet');assert.equal(w.undo(),0);
 });
-test('a merged block and array remain intact on fill and clear rejection',()=>{
+test('a merged block and array remain intact when a fill is refused, and only a merged block can be cleared',()=>{
   for(const key of ['mergedRegions','formulaRegions'])for(const command of ['fillDown','fillRight','clearSelection']){
+    if(key==='mergedRegions' && command==='clearSelection')continue;
     const w=make({[key]:[{firstRow:1,lastRow:2,firstColumn:0,lastColumn:1}]});
-    assert.throws(()=>action(w,command,{},rect(0,1,2,3)));
+    assert.throws(()=>action(w,command,{},rect(0,1,2,3)),/merged|read-only/);
     assert.equal(w.undo(),-1);
   }
+  const title={firstRow:0,lastRow:0,firstColumn:0,lastColumn:2};
+  const w=make({cells:[{col:0,row:0,text:'Title',kind:'text'}],mergedRegions:[title]}),s=w.sheets[0].store;
+  assert.ok(action(w,'clearSelection',{},rect(0,0,3,1)).changed);
+  assert.equal(s.get(0,0),'');assert.deepEqual(s.mergedRegions,[title]);
+  assert.equal(w.undo(),0);assert.equal(s.get(0,0),'Title');
+});
+test('Fill copies each value with its format, not its comment, and undoes both together',()=>{
+  const w=make({styles:[{col:1,row:1,bold:true,numberFormat:'0.00'},{col:2,row:2,italic:true}],comments:[{col:1,row:1,text:'note',visible:false}]}),s=w.sheets[0].store;
+  const before=[matrix(s),new Map(s.formats)];
+  assert.ok(action(w,'fillDown',{},rect(1,1,2,3)).changed);
+  assert.deepEqual([1,2,3].map(r=>[s.get(1,r),s.get(2,r)]),[['12','13'],['12','13'],['12','13']]);
+  for(const r of [2,3])assert.deepEqual([s.formats.get('1,'+r),s.comments.has('1,'+r)],[{bold:true,numberFormat:'0.00'},false]);
+  assert.deepEqual(s.formats.get('2,2'),{reset:true});
+  const edit=w.worksheetEdits()[0];
+  assert.deepEqual(edit.styles.map(e=>[e.col,e.row,e.bold,e.reset]),[[2,2,undefined,true],[1,2,true,undefined],[1,3,true,undefined]]);
+  assert.equal(w.undo(),0);assert.deepEqual([matrix(s),new Map(s.formats)],before);
+  assert.equal(w.redo(),0);assert.equal(s.get(1,3),'12');
+  const omitted=make({stylesOmitted:true,styles:[{col:1,row:1,bold:true}]});
+  const result=action(omitted,'fillDown',{},rect(1,1,1,2));
+  assert.match(result.message,/values only/);assert.equal(omitted.sheets[0].store.formats.has('1,2'),false);
+});
+test('with one row or column selected, Fill copies from the row above or the column to the left',()=>{
+  const w=make(),s=w.sheets[0].store;
+  assert.ok(action(w,'fillDown',{},rect(0,3,3,1)).changed);
+  assert.deepEqual([0,1,2].map(c=>s.get(c,3)),['21','22','23']);
+  assert.ok(action(w,'fillRight',{},rect(2,1,1,2)).changed);
+  assert.deepEqual([s.get(2,1),s.get(2,2)],['12','22']);
+  for(const [name,sel] of [['fillDown',rect(0,0,3,1)],['fillRight',rect(0,1,1,3)]]) {
+    const result=action(w,name,{},sel);
+    assert.equal(result.changed,false);assert.match(result.message,/Nothing|no row above|no column to the left/);
+  }
+  const hidden=make({hiddenSpans:[{first:2,last:2}]});
+  assert.throws(()=>action(hidden,'fillDown',{},rect(0,3,3,1)),/source is hidden/);
+});
+test('formula results hold until a value or the place of a cell changes, and return with Undo',()=>{
+  const formula=(text,extra={})=>({col:2,row:3,text:'33',kind:'number',formula:text,...extra});
+  const book=(text,extra)=>make({cells:[...cells.filter(c=>c.col!==2||c.row!==3),formula(text)],...extra});
+  const run=(w,...args)=>{if(action(w,...args).changed)w.changed();return w.sheets.at(-1).store.formulaUnavailable(2,3);};
+  for(const [name,opts,sel] of [['hideRows',{}],['hideColumns',{}],['freezePanes',{}],['formatCells',{format:{bold:true}}],['insertComment',{text:'Check'}],
+      ['sheetSettings',{gridLines:false,headings:true}],['defaultFont',{fontName:'Arial',fontSize:12}],['autoFitWidth',{widths:[{col:1,width:20}]}],
+      ['renameSheet',{name:'Trial'}],['insertSheet',{}],['lockSheet',{}],['autoFilter',{column:0,mode:'equals',query:'21',header:true},rect(0,0,3,4)]])
+    assert.equal(run(book('A4+B4'),name,opts,sel),false,name);
+  for(const [name,opts,sel] of [['insertRow',{}],['deleteColumn',{}],['insertCells',{direction:'down'}],['clearSelection',{}],['fillDown',{},rect(0,1,2,2)],
+      ['replace',{query:'11',replacement:'7',all:true}],['sort',{key:0,descending:true},rect(0,1,2,3)]]) {
+    const w=book('A4+B4');
+    assert.equal(run(w,name,opts,sel),true,name);
+    assert.equal(w.undo(),0);w.changed();
+    assert.equal(w.sheets[0].store.formulaUnavailable(2,3),false,name+' undone');
+    assert.equal(w.redo(),0);w.changed();
+    assert.equal(w.sheets[1].store.formulaUnavailable(2,3),true,name+' redone');
+  }
+  // Only these functions leave hidden rows out.
+  for(const text of ['SUBTOTAL(109,C2:C3)','1+aggregate (9,5,C2:C3)']) {
+    const w=book(text);
+    assert.equal(run(w,'hideColumns',{}),false);
+    assert.equal(run(w,'hideRows',{}),true);
+    w.undo();w.changed();assert.equal(w.sheets[0].store.formulaUnavailable(2,3),false);
+  }
+  assert.equal(run(book('SUBTOTALS+1'),'hideRows',{}),false);
+});
+test('deleting a worksheet leaves formula results usable unless a formula may read it',()=>{
+  const book=text=>make({cells:[...cells,{col:3,row:1,text:'5',kind:'number',formula:text}]});
+  for(const [text,read] of [['A2+B2',false],['Other!A2',false],['SUM(\'Other\'!$A$2:$B$4)*1E3',false],['"Study!A1"&A2',false],['IF(A2>1,TRUE,NA())',false],['[1]Study!A1',false],
+      ['Study!A2',true],['SUM(study!A2:A4)',true],["'Study'!A2",true],['SUM(Study:Other!A2)',true],['INDIRECT("Study!A2")',true],['Rate*A2',true],['SUM(Table1[Dose])',true]]) {
+    const w=book(text);
+    if(action(w,'deleteSheet',{confirmed:true}).changed)w.changed();
+    assert.equal(w.sheets[0].name,'Other');
+    assert.equal(w.sheets[0].store.formulaUnavailable(3,1),read,text);
+  }
+  const renamed=book('Study!A2');
+  action(renamed,'renameSheet',{name:'Trial'});action(renamed,'deleteSheet',{confirmed:true});renamed.changed();
+  assert.equal(renamed.sheets[0].store.formulaUnavailable(3,1),true);
 });
 test('no partial paste, sparse merge edits or missing Undo when a later cell is protected',()=>{
   const w=make({mergedRegions:[{firstColumn:1,lastColumn:2,firstRow:5,lastRow:9}]}), s=w.sheets[0].store;

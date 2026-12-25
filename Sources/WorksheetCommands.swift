@@ -87,7 +87,7 @@ extension Viewer {
             return !flag("structureProtected") && !flag("filtered") && (action != "deleteSheet" || multiple)
         case "insertRow", "deleteRow", "insertColumn", "deleteColumn", "insertCells", "deleteSpecial":
             return one && !flag("filtered")
-        case "fillDown", "fillRight": return one && flag("multiCell")
+        case "fillDown", "fillRight": return one
         case "clearSelection", "formatCells", "autoFitWidth": return selected
         case "pasteSpecial": return one && worksheetPasteboard.availableType(from: [.string]) != nil
         case "sort": return flag("multiCell")
@@ -145,6 +145,7 @@ extension Viewer {
             let request: [String:Any] = ["action":"validateInserts", "id":id, "inserts":plan["inserts"] ?? [],
                                          "worksheetEdits":plan["worksheetEdits"] ?? []]
             self.workbookRequest(request) { result in
+                self.status.stringValue = ""
                 guard self.active === doc, doc.workbookID == id, !doc.fileBusy else { return }
                 switch result {
                 case .success: self.callSheetCommand(doc, action, token:ticket)
@@ -161,6 +162,8 @@ extension Viewer {
         let popup = NSPopUpButton(frame:field.frame, pullsDown:false)
         var choices: [(String,String)] = []
         var accept = "OK"
+        // Return carries out a command, as in Excel. Only one that changes hidden cells, or cannot be undone, waits for its button.
+        var careful = false
         let clipboardVersion = worksheetPasteboard.changeCount
         switch action {
         case "fillDown", "fillRight", "clearSelection":
@@ -168,11 +171,11 @@ extension Viewer {
             accept = action == "fillDown" ? "Fill Down" : action == "fillRight" ? "Fill Right" : "Clear Selection"
             alert.messageText = accept + " including hidden cells?"
             alert.informativeText = "The selected block contains hidden cells. They will be edited too."
-            alert.alertStyle = .warning
+            careful = true
         case "deleteSheet":
             alert.messageText = "Delete sheet"
             alert.informativeText = "This will delete the current sheet. You cannot undo this operation. Are you sure you want to delete this sheet?\n\nThis also clears worksheet undo history."
-            alert.alertStyle = .warning
+            careful = true
             accept = "Delete Sheet"
         case "renameSheet":
             alert.messageText = "Rename Sheet"
@@ -194,7 +197,7 @@ extension Viewer {
             alert.informativeText = "To include formats, copy cells from this workbook. StatsDirect cannot recalculate Excel formulas."
             if info["hiddenRows"] as? Bool == true || info["hiddenColumns"] as? Bool == true {
                 alert.informativeText += " Pasting across hidden rows or columns will also change the hidden cells."
-                alert.alertStyle = .warning
+                careful = true
             }
         default: return
         }
@@ -209,7 +212,8 @@ extension Viewer {
         let confirm = alert.addButton(withTitle:accept)
         let cancel = alert.addButton(withTitle:"Cancel")
         cancel.keyEquivalent = "\u{1b}"
-        if alert.alertStyle == .warning { confirm.keyEquivalent = ""; alert.window.defaultButtonCell = cancel.cell as? NSButtonCell }
+        alert.alertStyle = careful ? .warning : .informational
+        if careful { confirm.keyEquivalent = ""; alert.window.defaultButtonCell = cancel.cell as? NSButtonCell }
         alert.beginSheetModal(for:window) { response in
             guard response == .alertFirstButtonReturn, self.active === doc, !doc.fileBusy else { return }
             let index = popup.indexOfSelectedItem
@@ -260,6 +264,8 @@ extension Viewer {
                     self.status.stringValue = (result as? [String:Any])?["message"] as? String ?? "The worksheet command could not be completed."
                     return
                 }
+                // The worksheet says itself what was done. An earlier error in the window's status line no longer applies.
+                if !["inspect","prepareShift"].contains(command) { self.status.stringValue = "" }
                 then?(info)
             }
         }

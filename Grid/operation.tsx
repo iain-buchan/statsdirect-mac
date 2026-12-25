@@ -10,6 +10,7 @@ import {ResultPreview} from './ResultPreview';
 import {InstantAnswers} from './instant-answers.mjs';
 import {columnName,MAX_ROWS} from './store.mjs';
 import {EntryTable} from './entry-table.mjs';
+import {rowRangeText} from './analysis-visibility.mjs';
 import {columnsWanted,worksheetInput,worksheetInputFrom,worksheetRows,refusedWorksheetAnswer,worksheetSliceInput,sortSource,sliceHeadingChoices,sliceHeading,sliceData,sliceRequest,HEADINGS_ONLY} from './operation-data.mjs';
 import {selectAdjacentCell, cellMovement, arrowKeyEditor} from './navigation';
 declare global { interface Window { statsDirectOperation:any; webkit?:any; } }
@@ -358,7 +359,7 @@ function PairedPrompt({p,source,initial,initialAgreement,busy,onSubmit}:{p:any,s
   return <form className="paired-inputs" onSubmit={submit}><fieldset disabled={busy||loading}>
     <h2>Paired measurements</h2>
     {reason&&<p className="error" role="alert">{reason}</p>}
-    {compact?<><p className="source">{source.name}</p><p className="selection">{selected.map((c:number)=>source.columns[c]).join(' → ')}<br/>Worksheet rows {rows.first}–{rows.last}</p><button type="button" onClick={()=>setEditing(true)}>Change data…</button></>:
+    {compact?<><p className="source">{source.name}</p><p className="selection">{selected.map((c:number)=>source.columns[c]).join(' → ')}<br/>Worksheet rows {rowRangeText(source,Number(rows.first),Number(rows.last))}</p><button type="button" onClick={()=>setEditing(true)}>Change data…</button></>:
       <DataInput p={p} source={chooserSource} initial={initial??p.initial} onChooseColumns={()=>onSubmit({layout:'columns'},agreement)} onChange={f=>{reader.current=f;seen(f);try{const input=f();setColumnCount(input.layout?0:input.lazy?(input.request.slices??input.request.columns).length:input.columns.length);setRangeCount(input.lazy&&input.request.slices?input.request.slices.length:0);}catch{setColumnCount(0);setRangeCount(0);}}}/>}
     {!compact&&rangeCount===2&&<p className="hint">The paired t test takes each difference as range 1 minus range 2.</p>}
     <p><label><input type="checkbox" name="paired-agreement" disabled={count===1} checked={agreement&&count!==1} onChange={e=>setAgreement(e.target.checked)}/>Agreement analysis</label></p>

@@ -104,3 +104,9 @@ export function unavailableRow(store,c,rows,first,last,backwards=false) {
   }
   return found;
 }
+
+// "2–31", or "2–31, without 1 hidden row": the one-based worksheet rows that an analysis reads.
+export function rowRangeText(source, first, last) {
+  const hidden = last-first+1 - hiddenAxes(source).rows.count(first-1,last-1);
+  return first+'–'+last+(hidden>0 ? ', without '+hidden.toLocaleString()+' hidden '+(hidden===1 ? 'row' : 'rows') : '');
+}

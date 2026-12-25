@@ -27,6 +27,26 @@ function dateAboveAnother(store, c) {
 // Whether rows that Excel hides, or filters out, hold anything. Analyses omit these rows.
 export const showsHiddenRows = sheet => (sheet.hiddenSpans ?? []).some(span => !span.columns && span.first < sheet.store.usedRows());
 
+// Hidden positions as loaded and now, rows only.
+function hiddenRowsDiffer(now, loaded) {
+  if (now === loaded) return false;
+  const rows = spans => (spans ?? []).filter(s => !s.columns), a = rows(now), b = rows(loaded);
+  return a.length !== b.length || a.some((s, i) => s.first !== b[i].first || s.last !== b[i].last);
+}
+// Whether a formula may take a value from this worksheet: it names the sheet or a run of sheets, or it has INDIRECT or a defined name,
+// whose cells are not known here.
+function mayReadSheet(formula, name) {
+  const wanted = name.toUpperCase(), rest = formula.replace(/"[^"]*"/g, ' ').toUpperCase();
+  let named = false;
+  const outside = rest.replace(/'((?:[^']|'')+)'!|([^\s'"()+\-*\/^&=<>,;{}!%]+)!/g, (_, quoted, plain) => {
+    const sheet = quoted?.replace(/''/g, "'") ?? plain;
+    if (sheet === wanted || sheet.includes(':')) named = true;
+    return ' ';
+  });
+  return named || (outside.match(/[A-Z_\\\u0080-\uFFFF][\w.\\\u0080-\uFFFF]*(?:\s*\()?/g) ?? []).some(word => word.endsWith('(')
+    ? /^INDIRECT\b/.test(word) : !/^(?:[A-Z]{1,3}\d*|TRUE|FALSE|E\d*|N|REF|DIV|NAME|VALUE|NUM|NULL|SPILL|CALC)$/.test(word));
+}
+
 export class WorkbookStore {
   constructor(example) {
     this.revision = 0;
@@ -45,6 +65,8 @@ export class WorkbookStore {
   // ({col, rows, nums, texts}) with a `kindOf(text)` function, as produced by the CSV loader.
   load(workbook) {
     this.revision++;
+    this.usedSheetRemoved = false;
+    this.readsVisibility = undefined;
     const sheets = workbook.sheets.map(sheet => {
       const store = new GridStore();
       store.columns = Array.from({
@@ -141,7 +163,22 @@ export class WorkbookStore {
   changed() {
     this.revision++;
     this.edited = true;
-    for (const sheet of this.sheets) sheet.store.formulasStale = true;
+    const changed = this.resultsChanged();
+    for (const sheet of this.sheets) sheet.store.formulasStale = changed;
+  }
+  // Excel calculated the formula results in the file, and StatsDirect calculates none. They hold while each cell keeps its value and
+  // its place: a comment, a format, a column width or a frozen pane changes no result, and neither does a new or renamed worksheet.
+  // Hidden rows change those of SUBTOTAL and AGGREGATE alone. Undoing the last such edit makes the results usable again.
+  // WorkbookIO.cs, Save, keeps the saved results by the same rule.
+  resultsChanged() {
+    if (this.usedSheetRemoved || this.sheets.some(({store}) => store.valueSteps > 0)) return true;
+    if (!this.sheets.some(({store, initialSpans}) => hiddenRowsDiffer(store.hiddenSpans, initialSpans))) return false;
+    this.readsVisibility ??= this.sheets.some(({store}) => store.someFormula(text => /\b(?:SUBTOTAL|AGGREGATE)\s*\(/i.test(text)));
+    return this.readsVisibility;
+  }
+  // Called as a worksheet is deleted, which Undo cannot bring back.
+  sheetRemoved(name, sheets) {
+    if (sheets.some(({store}) => store.someFormula(text => mayReadSheet(text, name)))) this.usedSheetRemoved = true;
   }
   // Visits the cells a save must write, as (sheetIndex, col, row, text, kind). For a workbook
   // backed by a file: loaded cells edited since loading (including those now blank), then

@@ -6,6 +6,7 @@ import {WorkbookStore} from './workbook.mjs';
 import {shiftStep,checkShiftVisibility} from './worksheet-shifts.mjs';
 import {layoutEdit} from './worksheet-layout.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
+import {copiedFormat} from './worksheet-clipboard.mjs';
 import {worksheetAreas} from './worksheet-selection-policy.mjs';
 
 // Physical ranges used by editing commands, including a single cursor. Unlike an
@@ -131,6 +132,7 @@ function editTabs(workbook,index,command,options) {
       item.store.undoStack=[];item.store.redoStack=[];item.store.undoBytes=0;
     }
     workbook.sheets=sheets;
+    workbook.sheetRemoved(sheet.sourceName??sheet.name,sheets);
     editHistory.edited=++editHistory.steps;
     const next=sheets.findIndex((s,i)=>i>=index&&!s.hidden);
     return {changed:true,sheetIndex:next<0?sheets.findLastIndex(s=>!s.hidden):next};
@@ -164,49 +166,69 @@ function physicalGaps(store,selection) {
   return areas(selection).some(({x,y,width,height})=>
     axes.columns.intersects(x,x+width-1)||axes.rows.intersects(y,y+height-1));
 }
-function fillOrClear(store,selection,command,options) {
+function clearCells(store,selection,options) {
+  const blocks=areas(selection), batches=[];
+  if (options.confirmed!==true && physicalGaps(store,selection))
+    throw new Error('The selected block includes hidden cells. Confirm before editing them.');
+  if (!blocks.length)throw new Error('Select one range.');
+  let edits=0;
+  for(const {x,y,width,height} of blocks) for(let c=x;c<Math.min(x+width,store.columns.length);c++) {
+    const batch={col:c,rows:[],nums:[],texts:new Map(),kinds:[]};
+    store.cols[c]?.forEach((r,text)=>{
+      if(r<y || r>=y+height || text==='')return;
+      if(++edits>4_000_000)throw new Error('Edit a smaller range at a time.');
+      batch.texts.set(batch.rows.length,'');
+      batch.rows.push(r);batch.kinds.push('blank');batch.nums.push(NaN);
+    });
+    if(batch.rows.length)batches.push(batch);
+  }
+  // As with the Delete key, a merged cell can be cleared and a formula cell is read-only (GridStore.applyBatches).
+  return {changed:store.applyBatches(batches)};
+}
+// Copies the first selected row down, or the first column to the right: each value with its format, but not its comment. With one row
+// or column selected, the cells above or to the left of it are copied into it, as in Excel and StatsDirect for Windows.
+function fill(store,selection,down,options) {
   const blocks=areas(selection);
   if (options.confirmed!==true && physicalGaps(store,selection))
     throw new Error('The selected block includes hidden cells. Confirm before editing them.');
-  if (!blocks.length || (command!=='clearSelection' && blocks.length>1))throw new Error('Select one range.');
-  const batches=[];
-  let edits=0;
-  for(const {x,y,width,height} of blocks) {
-    const clear=command==='clearSelection', down=command==='fillDown';
-    const right=Math.min(x+width,store.columns.length),bottom=Math.min(y+height,store.rows);
-    const startCol=x,startRow=y;
-    if (!clear) {
-      const axes=hiddenAxes(store);
-      if (down ? axes.rows.hidden(y) : axes.columns.hidden(x))
-        throw new Error('The fill source is hidden. Select a visible starting cell.');
-    }
-    if(!clear && (down?startRow+1>=bottom:startCol+1>=right))
-      throw new Error(down?'Select two or more rows.':'Select two or more columns.');
-    for (const regions of [store.mergedRegions,store.formulaRegions]) {
-      if(regions.some(m=>m.firstRow<bottom && m.lastRow>=y && m.firstColumn<right && m.lastColumn>=x))
-        throw new Error('This would change merged cells or formula results. Make the change in Excel.');
-    }
-    if (!clear && (right-x)*(bottom-y)>4_000_000)throw new Error('Fill a smaller range at a time.');
-    for(let c=startCol;c<right;c++) {
-      if(!clear&&!down&&c===startCol)continue;
-      const batch={col:c,rows:[],nums:[],texts:new Map(),kinds:[]};
-      function write(r,text,kind) {
-        if(store.readOnly(c,r))throw new Error('Formula cells are read-only. Edit their formulas in Excel.');
-        if(++edits>4_000_000)throw new Error('Edit a smaller range at a time.');
-        const i=batch.rows.length;
-        batch.rows.push(r);batch.kinds.push(kind);batch.nums.push(NaN);batch.texts.set(i,text);
-      }
-      if(clear) {
-        store.cols[c]?.forEach((r,text)=>{if(r>=y&&r<bottom&&text!=='')write(r,'','blank');});
-      } else for(let r=startRow+(down?1:0);r<bottom;r++) {
-        const a=down?c:startCol,b=down?startRow:r;
-        if(store.readOnly(a,b))throw new Error('Fill cannot adjust formulas. Use Excel to fill formulas.');
-        write(r,store.get(a,b),store.kind(a,b));
-      }
-      if(batch.rows.length)batches.push(batch);
-    }
+  if (blocks.length!==1)throw new Error('Select one range.');
+  let [{x,y,width,height}]=blocks;
+  const right=Math.min(x+width,store.columns.length),bottom=Math.min(y+height,store.rows), axes=hiddenAxes(store);
+  if (down?bottom-y===1:right-x===1) {
+    if (down?y===0:x===0) return {changed:false,message:down?'There is no row above to fill from.':'There is no column to the left to fill from.'};
+    if (down) y--; else x--;
   }
-  return {changed:store.applyBatches(batches)};
+  if (down?axes.rows.hidden(y):axes.columns.hidden(x))
+    throw new Error('The fill source is hidden. Select a visible starting cell.');
+  for (const regions of [store.mergedRegions,store.formulaRegions])
+    if(regions.some(m=>m.firstRow<bottom && m.lastRow>=y && m.firstColumn<right && m.lastColumn>=x))
+      throw new Error('This would change merged cells or formula results. Make the change in Excel.');
+  if ((right-x)*(bottom-y)>4_000_000)throw new Error('Fill a smaller range at a time.');
+  const batches=[], formats=[];
+  let bytes=0;
+  for(let c=down?x:x+1;c<right;c++) {
+    const batch={col:c,rows:[],nums:[],texts:new Map(),kinds:[]};
+    for(let r=down?y+1:y;r<bottom;r++) {
+      const from=down?[c,y]:[x,r], key=c+','+r;
+      if(store.readOnly(...from))throw new Error('Fill cannot adjust formulas. Use Excel to fill formulas.');
+      if(store.readOnly(c,r))throw new Error('Formula cells are read-only. Edit their formulas in Excel.');
+      batch.texts.set(batch.rows.length,store.get(...from));
+      batch.rows.push(r);batch.kinds.push(store.kind(...from));batch.nums.push(NaN);
+      if (store.stylesOmitted) continue;
+      const previous=store.formats.get(key), value=copiedFormat(store,key,store.formats.get(from.join(',')));
+      if (previous===value) continue;
+      formats.push({key,previous,value});
+      bytes+=128+2*JSON.stringify([previous,value]).length;
+      if (bytes>256*1024*1024)throw new Error('Fill a smaller range at a time.');
+    }
+    batches.push(batch);
+  }
+  const replay=side=>{
+    for (const f of formats) if (f[side]===undefined) store.formats.delete(f.key); else store.formats.set(f.key,f[side]);
+  };
+  return {changed:store.applyBatches(batches,store.rows,store.columns.length,[],
+    formats.length?{redo:()=>replay('value'),undo:()=>replay('previous'),bytes}:undefined),
+    ...(store.stylesOmitted?{message:'Filled values only. Some cell formats of this worksheet are unavailable.'}:{})};
 }
 
 export function worksheetAction(workbook,sheetIndex,selection,command,options={}) {
@@ -219,9 +241,13 @@ export function worksheetAction(workbook,sheetIndex,selection,command,options={}
     let col=-1;
     for(const ch of match[1])col=(col+1)*26+ch.charCodeAt(0)-65;
     const row=Number(match[2])-1, axes=hiddenAxes(store);
-    if (row>=store.rows || col>=store.columns.length)throw new Error('That cell is outside this worksheet.');
+    if (row>=MAX_ROWS || col>=MAX_COLS)throw new Error('That cell is outside this worksheet.');
     if(axes.rows.intersects(row,row)||axes.columns.intersects(col,col))throw new Error('That cell is hidden. Unhide it first.');
-    return {cell:[col,row],message:columnName(col)+(row+1)};
+    // As in Excel, any cell of the worksheet can be reached. Showing more empty cells is not an edit.
+    const grown=row>=store.rows || col>=store.columns.length;
+    store.rows=Math.max(store.rows,row+1);
+    store.growColumns(Math.max(store.columns.length,col+1));
+    return {cell:[col,row],grown,message:columnName(col)+(row+1)};
   }
   if(command==='lockSheet') {
     if(store.lockProtected)throw new Error('Unlock this protected sheet in Excel.');
@@ -234,17 +260,18 @@ export function worksheetAction(workbook,sheetIndex,selection,command,options={}
   if(shifts.includes(command)) {
     if(store.locked)throw new Error('This worksheet is locked.');
     const op=shape(selection,command,options),step=shiftStep(store,op);
-    return {changed:store.change(step.redo,step.undo,step.bytes)};
+    return {changed:store.change(step.redo,step.undo,step.bytes,undefined,true)};
   }
   if (store.locked) throw new Error('This worksheet is locked.');
   switch(command) {
-    case 'sort': return sortAction(store,selection,options);
+    case 'sort': return sortAction(store,selection,options,sheet.date1904);
     case 'replace': return replaceAction(store,selection,options);
     case 'hideRows': case 'unhideRows': case 'hideColumns': case 'unhideColumns':
       if (command.endsWith('Rows')) requireFilterAccess(store,true);
       if (store.autoFilter) throw new Error('Remove AutoFilter before hiding or unhiding.');
       return visibility(store,selection,command.endsWith('Columns'),command.startsWith('hide'));
-    case 'fillDown': case 'fillRight': case 'clearSelection':return fillOrClear(store,selection,command,options);
+    case 'fillDown': case 'fillRight': return fill(store,selection,command==='fillDown',options);
+    case 'clearSelection': return clearCells(store,selection,options);
     default: return appearanceAction(workbook,sheetIndex,selection,command,options);
   }
 }

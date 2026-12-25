@@ -5,6 +5,7 @@ import {hasMultipleWorksheetAreas, indexRuns, worksheetAreas} from './worksheet-
 import {visibleActiveCell} from './worksheet-appearance.mjs';
 import {copiedFormat} from './worksheet-clipboard.mjs';
 import {findCell} from './find.mjs';
+import {dateSerial, durationDays} from './propensity-sheet.mjs';
 
 // Limit temporary storage while planning an undoable edit. A large, sparse
 // selection need not allocate an entry for every coordinate in the block.
@@ -102,27 +103,40 @@ export function sortBlock(store,selection) {
   return range;
 }
 
-const collation=new Intl.Collator(undefined,{sensitivity:'accent',usage:'sort'});
-const order={number:0,datetime:1,timespan:2,text:3,boolean:4,error:5};
-function compare(store,keys,a,b) {
-  for (const {key,descending} of keys) {
-    const first=store.kind(key,a), second=store.kind(key,b);
-    if (first==='blank' || second==='blank') {
-      if (first!==second) return first==='blank'?1:-1;
+// The order of Excel and of StatsDirect for Windows, low to high: every cell that Excel stores as a number by its value (numbers,
+// dates and times, and durations together), text, FALSE and TRUE, errors, which count as equal, and blank cells last in either
+// direction. Text goes by the language of this Mac, and by case only where nothing else differs (abc, ABC, Abd).
+const collation=new Intl.Collator(undefined,{usage:'sort'});
+const NUMBERS=0, TEXT=1, BOOLEANS=2, ERRORS=3, BLANKS=4;
+function sortKey(store,{key,descending},rows,date1904) {
+  const column=store.cols[key], group=new Uint8Array(rows.length), value=new Float64Array(rows.length);
+  for (let i=0;i<rows.length;i++) {
+    const kind=store.kind(key,rows[i]);
+    if (kind==='blank') { group[i]=BLANKS; continue; }
+    if (kind==='error') { group[i]=ERRORS; continue; }
+    const text=column.get(rows[i]);
+    if (kind==='boolean') { group[i]=BOOLEANS; value[i]=text.toUpperCase()==='TRUE'?1:0; continue; }
+    const stored=kind==='number'?column.numAt(rows[i]):NaN;
+    const number=kind==='text'?null:kind==='datetime'?dateSerial(text,date1904):kind==='timespan'?durationDays(text):
+      Number.isNaN(stored)?Number(text):stored;
+    if (number===null || !Number.isFinite(number)) group[i]=TEXT; else value[i]=number;
+  }
+  return {group,value,column,descending};
+}
+function compare(keys,rows,a,b) {
+  for (const {group,value,column,descending} of keys) {
+    if (group[a]===BLANKS || group[b]===BLANKS) {
+      if (group[a]!==group[b]) return group[a]===BLANKS?1:-1;
       continue;
     }
-    let result;
-    if (first!==second) result=order[first]-order[second];
-    else if (first==='number') {
-      const column=store.cols[key], x=column.numAt(a), y=column.numAt(b);
-      result=(Number.isNaN(x)?Number(column.get(a)):x)-(Number.isNaN(y)?Number(column.get(b)):y);
-    } else result=collation.compare(store.get(key,a),store.get(key,b));
+    const result=group[a]-group[b] ||
+      (group[a]===TEXT ? collation.compare(column.get(rows[a]),column.get(rows[b])) : value[a]-value[b]);
     if (result) return descending?-result:result;
   }
-  return 0; // TypedArray.sort is stable. Equal keys stay in worksheet order.
+  return a-b; // Equal keys stay in worksheet order.
 }
 
-export function sortAction(store,selection,options) {
+export function sortAction(store,selection,options,date1904=false) {
   if (store.locked) throw new Error('This worksheet is locked.');
   if (store.stylesOmitted) throw new Error('Some cell formats are unavailable. Sort this worksheet in Excel.');
   const {range,columns,rows,first,last,size,manual}=sortPlan(store,selection,options.header);
@@ -163,7 +177,8 @@ export function sortAction(store,selection,options) {
   const targets=new Uint32Array(size);
   let i=0;
   for (const [a,b] of rows.visible(first,last)) for (let r=a;r<=b;r++) targets[i++]=r;
-  const sources=targets.slice().sort((a,b)=>compare(store,keys,a,b));
+  const prepared=keys.map(k=>sortKey(store,k,targets,date1904));
+  const sources=Uint32Array.from(targets.keys()).sort((a,b)=>compare(prepared,targets,a,b)).map(i=>targets[i]);
   if (sources.every((r,i)=>r===targets[i])) return {changed:false,message:'The selected cells are already in order.'};
   const plan=editsFor(store,manual>0);
   for (const c of participating) {
@@ -192,7 +207,7 @@ export function replaceAction(store,selection,{query,replacement='',all=false}) 
   if (query.length>32767 || replacement.length>32767) throw new Error('Cell text can have up to 32,767 characters.');
   const pattern=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'giu');
   const axes=hiddenAxes(store), plan=editsFor(store);
-  let total=0;
+  let total=0, formulas=0;
   function visit(c,r,text) {
     let length=text.length;
     const next=text.replace(pattern,match=>{
@@ -201,9 +216,12 @@ export function replaceAction(store,selection,{query,replacement='',all=false}) 
       return replacement;
     });
     if (next===text) return;
-    if (store.readOnly(c,r)) throw new Error('A matching cell contains a formula. Edit the formula in Excel.');
-    if (store.mergedRegions?.some(m=>c>=m.firstColumn && c<=m.lastColumn && r>=m.firstRow && r<=m.lastRow))
-      throw new Error('A matching cell is merged. Edit the merged cell in Excel.');
+    // As on Windows, a formula's result is never replaced. One such cell must not stop the others.
+    if (store.readOnly(c,r)) {
+      if (!all) throw new Error('This cell shows the result of a formula. Edit the formula in Excel.');
+      formulas++;
+      return;
+    }
     plan.write(c,r,next,store.kind(c,r)==='text'?'text':undefined);
     total++;
   }
@@ -219,6 +237,8 @@ export function replaceAction(store,selection,{query,replacement='',all=false}) 
       if (next) return {changed:false,cell:next,message:'Check the matching cell, then choose Replace.'};
     }
   }
-  return {changed:total>0 && plan.apply(),message:total===0?'No matching cells changed.':
-    total===1?'Replaced text in one cell.':'Replaced text in '+total.toLocaleString()+' visible cells.'};
+  const kept=formulas===0?'':formulas===1?' One matching formula result was left as it is.':
+    ' '+formulas.toLocaleString()+' matching formula results were left as they are.';
+  return {changed:total>0 && plan.apply(),message:(total===0?'No matching cells changed.':
+    total===1?'Replaced text in one cell.':'Replaced text in '+total.toLocaleString()+' visible cells.')+kept};
 }

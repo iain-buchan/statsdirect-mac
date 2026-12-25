@@ -21,7 +21,7 @@ function book() {
   return w;
 }
 const withoutResult = w => { w.sheets[0].store.setLoaded([{col: 1, row: 4, text: '', kind: 'blank', formula: 'IF(A5>13,"",A5)'}]); w.sheets[0].store.col(1).extra.delete(4); return w; };
-const edited = w => { w.changed(); return w; };
+const edited = w => { w.sheets[0].store.change(() => {}, () => {}, 0, undefined, true); w.changed(); return w; };
 
 test('store.formulaUnavailable: a saved empty result is available; a missing result or an edited workbook is not', () => {
   const s = book().sheets[0].store;

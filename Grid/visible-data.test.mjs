@@ -10,6 +10,7 @@ import {rDataTables} from './r-data.mjs';
 import {measurementColumns, selectedMeasurementColumns, pairedDifferencePlot} from './measurement-columns.mjs';
 import {copilotSelection, tutorInfo, tutorData, worksheetAIData} from './tutor-data.mjs';
 import {headingCells} from './ai-selection.mjs';
+import {rowRangeText} from './analysis-visibility.mjs';
 import {propensitySheet, selectedColumns} from './propensity-sheet.mjs';
 
 const hidden = (first, last = first, columns = false) => ({first, last, columns});
@@ -226,4 +227,10 @@ test('a one-range write covering only hidden rows or missing the physical map ca
   for(const range of [{columns:[0],firstRow:3,lastRow:3},{columns:[0],firstRow:2,lastRow:6}])
     assert.throws(()=>planWriteBack(s,[frame],'AfterSelection',range),/visible|hidden/);
   assert.equal(s.get(0,2),'777');
+});
+test('a form says how many hidden rows its range leaves out',()=>{
+  assert.equal(rowRangeText({},2,31),'2–31');
+  assert.equal(rowRangeText({hiddenSpans:[{first:4,last:4}]},2,31),'2–31, without 1 hidden row');
+  assert.equal(rowRangeText({hiddenSpans:[{first:0,last:2},{first:2,last:5,columns:true},{first:10,last:1100}]},2,1500),'2–1500, without 1,093 hidden rows');
+  assert.equal(rowRangeText({hiddenSpans:[{first:40,last:60}]},2,31),'2–31');
 });

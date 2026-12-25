@@ -9,7 +9,7 @@ const titles = {
 export type DialogRequest = {
   command:keyof typeof titles; token:string; address:string; sheet:string;
   settings:{fontName:string;fontSize:number;headings:boolean;gridLines:boolean};
-  format:Record<string,any>; comment:string; columns:{index:number;label:string}[]; headerRow:boolean; hidden:boolean;
+  format:Record<string,any>; comment:string; columns:{index:number;label:string}[]; column?:number; headerRow:boolean; hidden:boolean;
   sortScope?:{manual:number;withHeader:number;hiddenColumns:number;filtered:number};
 };
 export function needsWorksheetDialog(command:string, options:object) {
@@ -121,7 +121,7 @@ export function WorksheetDialog({request,finish}:{
           onChange={e=>setConfirmed(e.currentTarget.checked)}/>Include rows hidden by hand</label>}
       </>}
       {command==='autoFilter' && <>
-        <label>Column<select name="column">{columns.map(({index,label})=><option key={index} value={index}>{label}</option>)}</select></label>
+        <label>Column<select name="column" defaultValue={request.column}>{columns.map(({index,label})=><option key={index} value={index}>{label}</option>)}</select></label>
         <label>Show rows where the value<select name="mode" value={mode} onChange={event=>setMode(event.target.value)}>
           <option value="equals">Equals</option><option value="contains">Contains</option>
           <option value="blank">Is blank</option><option value="nonblank">Is not blank</option>

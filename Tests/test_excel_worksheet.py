@@ -541,6 +541,86 @@ class WorksheetTests(unittest.TestCase):
         dv, = openpyxl.load_workbook(self.out)['Study'].data_validations.dataValidation
         self.assertEqual((str(dv.sqref), dv.formula1, dv.formula2), ('D3:D7', '$B3', 'Control!B5'))
 
+    def ordered_rules(self, areas, formula):
+        from openpyxl.formatting.rule import FormulaRule
+        book = openpyxl.Workbook()
+        sheet = book.active
+        sheet.title = 'Study'
+        sheet['A1'] = 1
+        if 'Control' in formula: book.create_sheet('Control')['B5'] = 5
+        sheet.add_data_validation(DataValidation(type='custom', formula1=formula, sqref=areas))
+        sheet.conditional_formatting.add(areas, FormulaRule(formula=[formula]))
+        book.save(self.source)
+        # openpyxl sorts the ranges. Excel can keep the original order on a validation.
+        part = 'xl/worksheets/sheet1.xml'
+        xml = ET.fromstring(parts(self.source)[part])
+        for tag in ('conditionalFormatting', 'dataValidation'):
+            next(xml.iter(NS + tag)).set('sqref', areas)
+        repack(self.source, {part: ET.tostring(xml)})
+        return self.open(self.source)
+
+    def test_rule_bounding_corner(self):
+        # Excel evaluates D5>0 from B2, even if B2 is outside both areas.
+        for areas, after in [('D5:D8 B2:B4', 'D4:D7 B2:B3'), ('B2:B4 D5:D8', 'B2:B3 D4:D7'),
+                             ('D2:D4 B5:B8', 'D2:D3 B4:B7'), ('B5:B8 D2:D4', 'B4:B7 D2:D3')]:
+            with self.subTest(areas=areas):
+                self.shifted(self.ordered_rules(areas, 'D5>0'), [shift('deleteRows', row=1)])
+                xml = ET.fromstring(parts(self.out)['xl/worksheets/sheet1.xml'])
+                for tag in ('conditionalFormatting', 'dataValidation'):
+                    node = next(xml.iter(NS + tag))
+                    self.assertEqual((node.get('sqref'), ''.join(node.itertext()).strip()), (after, 'D5>0'))
+
+    def test_rule_requiring_different_formulas(self):
+        # Excel splits B3>B2 after deleting row 3. B3 alone loses its precedent.
+        # An interior cut can also leave both ends matching but a different middle.
+        for areas, formula, cut in [
+                ('B3:B8', 'B3>B2', shift('deleteRows', row=2)),
+                ('B3:B8', 'B3>B2', shift('deleteRows', row=4)),
+                ('B3:B8', 'B3>B2', shift('insertRows', row=4)),
+                ('C3:H3', 'C3>B3', shift('deleteColumns', col=4)),
+                ('C3:H3', 'C3>B3', shift('insertColumns', col=4)),
+                ('E1:H1', 'A8>0', shift('up', row=7, col=1)),
+                ('A5:A90000', 'H1>0', shift('deleteRows', row=60)),
+                ('A5:A90000', 'H1>0', shift('left', row=500, col=7)),
+                ('A5:A90000', 'Study!H1>0', shift('left', row=500, col=7)),
+                ('D5:D8 B2:B4', 'D5>0', shift('deleteRows', row=4))]:
+            with self.subTest(areas=areas, formula=formula, cut=cut):
+                book = self.ordered_rules(areas, formula)
+                original = self.source.read_bytes()
+                self.shifted(book, [cut], fail='in Excel')
+                self.assertEqual(self.source.read_bytes(), original)
+                # The retry must be beyond even the 90,000-row test ranges.
+                self.shifted(book, [shift('deleteRows', row=120000)])
+
+    def test_partial_shift_outside_large_rule(self):
+        book = self.ordered_rules('A5:A90000', 'H1>0')
+        self.shifted(book, [shift('left', row=500, col=11)])
+        xml = ET.fromstring(parts(self.out)['xl/worksheets/sheet1.xml'])
+        for tag in ('conditionalFormatting', 'dataValidation'):
+            node = next(xml.iter(NS + tag))
+            self.assertEqual((node.get('sqref'), ''.join(node.itertext()).strip()), ('A5:A90000', 'H1>0'))
+
+    def test_rule_that_reads_another_sheet(self):
+        # Every cell of the rule reads its own row or column of Control. When those move, one formula must still fit every cell.
+        def saved(areas, formula, step, fail=None):
+            opened = self.ordered_rules(areas, formula)
+            settings = [tab(), tab('Control', shifts=[step])]
+            pre = self.request('validateInserts', id=opened['id'], worksheetEdits=settings)
+            self.assertIn(fail, pre.get('error', '')) if fail else self.assertTrue(pre.get('ok'), pre)
+            self.save(opened, settings, fail=fail)
+            if fail: return None
+            xml = ET.fromstring(parts(self.out)['xl/worksheets/sheet1.xml'])
+            found = {(node.get('sqref'), ''.join(node.itertext()).strip()) for tag in ('conditionalFormatting', 'dataValidation') for node in xml.iter(NS + tag)}
+            self.assertEqual(len(found), 1, found)
+            return found.pop()
+        for step in (shift('insertRows', row=6), shift('deleteRows', row=6), shift('deleteRows', row=4), shift('down', row=6, col=1), shift('left', row=6, col=0)):
+            with self.subTest(step=step): saved('D3:D7', 'Control!B5>0', step, fail='separate validation or conditional formatting rules')
+        saved('D3:F3', 'Control!B5>0', shift('insertColumns', col=2), fail='separate validation')
+        for formula, step, after in [('Control!B5>0', shift('insertRows', row=1), 'Control!B6>0'), ('Control!B5>0', shift('insertRows', row=9), 'Control!B5>0'),
+                                     ('Control!B5>0', shift('insertColumns', col=0), 'Control!C5>0'), ('Control!B5>0', shift('down', row=6, col=4), 'Control!B5>0'),
+                                     ('Control!$B$5>0', shift('insertRows', row=4), 'Control!$B$6>0'), ('Control!$B$5>0', shift('deleteRows', row=4), '#REF!>0')]:
+            with self.subTest(formula=formula, step=step): self.assertEqual(saved('D3:D7', formula, step), ('D3:D7', after))
+
     def test_extended_rule_origin(self):
         xm = '{http://schemas.microsoft.com/office/excel/2006/main}'
         x14 = '{http://schemas.microsoft.com/office/spreadsheetml/2009/9/main}'

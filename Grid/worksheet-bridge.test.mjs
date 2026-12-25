@@ -12,7 +12,7 @@ const bundle=await build({
   absWorkingDir:fileURLToPath(new URL('.',import.meta.url)),entryPoints:['main.tsx'],
   bundle:true,write:false,format:'cjs',platform:'node',target:'es2022',loader:{'.css':'empty'},
   plugins:[{name:'worksheet-tests',setup(builder) {
-    builder.onResolve({filter:/^(react|react-dom\/client|@glideapps\/glide-data-grid|\.\/toolbar)$/},
+    builder.onResolve({filter:/^(react|react-dom|react-dom\/client|@glideapps\/glide-data-grid|\.\/toolbar)$/},
       ({path})=>({path,external:true}));
   }}]
 });
@@ -34,7 +34,7 @@ function worksheet() {
     useMemo:fn=>fn(),useCallback:fn=>fn
   };
   const modules={
-    react, 'react-dom/client':{createRoot:()=>({render:({type})=>{app=type;}})},
+    react, 'react-dom':{flushSync:run=>run()}, 'react-dom/client':{createRoot:()=>({render:({type})=>{app=type;}})},
     '@glideapps/glide-data-grid':Glide,'./toolbar':{Toolbar:'Toolbar'}
   };
   const window={addEventListener(){},webkit:{messageHandlers:{statsDirectGrid:{postMessage:m=>messages.push(m)}}}};

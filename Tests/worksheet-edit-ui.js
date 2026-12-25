@@ -140,4 +140,46 @@ await expect('the read-only cell exposes its saved Excel formula', () => field.d
 grid().setCellText({col:1,row:0,text:'4'});
 await expect('after editing a precedent the full cell hint specifies recalculation in Excel', () =>
   hint()?.title==='Recalculate and save in Excel, then reopen in StatsDirect. Formula: B1+1' && hint().textContent===hint().title);
+// Focus entering a blank selection used to leave the status showing the
+// requested cell but point both the editor and the next write at A1.
+grid().applyWorkbook({name:'Go To',sheets:['First','Visits'].map(name=>({
+  name,rows:100,columns:6,headerRow:false,cells:cells([['Visit'],['keep','target']])
+}))});
+await expect('Go To workbook opens',()=>!!sheet('Visits'));
+const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+for (const name of ['Visits','First']) {
+  const tab=sheet(name);
+  tab.focus(); tab.click();
+  await expect('new tab has no current cell',()=>tab.getAttribute('aria-selected')==='true' && field.disabled);
+  await frame();
+  const {token}=grid().worksheetCommand('inspect');
+  // Exercise both normal timing and the case where WebKit delivers the
+  // focus frame before the selection render can run.
+  const raf=window.requestAnimationFrame, pending=[];
+  if (name==='First') window.requestAnimationFrame=callback=>pending.push(callback);
+  let go;
+  try { go=grid().worksheetCommand('goToCell',{address:'$B$2'},token); }
+  finally { window.requestAnimationFrame=raf; }
+  for (const callback of pending) callback(performance.now());
+  if (!go.ok) throw Error(go.message);
+  await frame(); await frame(); await frame();
+  await expect('first Go To on '+name+' selects B2 in both the grid and the editor',()=>
+    status()==='B2' && label()==='B2' && field.value===cell(1,1) && grid().worksheetCommand('inspect').address==='B2');
+}
+input(field,'edited B2'); key(field,'Enter');
+await expect('the edit following Go To reaches only B2',()=>cell(1,1)==='edited B2' && cell(0,0)==='Visit');
+// Focus outside the grid, as when a worksheet command finishes.
+choose(1,1);
+await expect('ready to freeze the first row',()=>label()==='B2');
+if (!grid().worksheetCommand('freezePanes').ok) throw Error('Could not freeze B2');
+await frame(); await frame();
+grid().clearSelection();
+sheet('First').focus();
+await expect('no selected cell before clicking a frozen row',()=>field.disabled);
+document.querySelector('.dvn-scroller').scrollTop=400;
+const frozen=()=>document.querySelector('.frozen-rows button[aria-label^="C1 "]');
+await expect('C1 is visible on the frozen row',()=>!!frozen());
+frozen().dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,buttons:1}));
+await frame(); await frame();
+await expect('frozen click from an empty selection keeps C1',()=>label()==='C1' && grid().worksheetCommand('inspect').address==='C1');
 return checks.map(message => 'PASS: '+message).join('\n');

@@ -1,6 +1,7 @@
 import {filterSaveProblem, requireSavableFilters, requireFilterAccess, dataBlock, oneCell} from './worksheet-filter.mjs';
 import {worksheetPrintHTML} from './printing.mjs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { DataEditorCore as DataEditor, ImageWindowLoaderImpl, sprites, CompactSelection, GridCellKind, type GridCell, type GridSelection, type Item, type DataEditorRef } from '@glideapps/glide-data-grid';
 import '@glideapps/glide-data-grid/dist/index.css';
@@ -599,7 +600,13 @@ function App() {
           grid.current?.focus();
         });
       }
-      if (next) { selectionRef.current = note(next); setSelection(next); }
+      if (next) {
+        selectionRef.current = note(next);
+        // If focus reaches Glide while its selection is still empty, it picks
+        // the first visible cell. A frame alone does not guarantee a commit.
+        if (result.cell) flushSync(() => setSelection(next));
+        else setSelection(next);
+      }
       setMessage(result.message ?? (result.changed ? 'Worksheet updated' : 'Ready'));
       const {selection:_, ...reply} = result;
       return {ok:true, ...reply};
@@ -1241,7 +1248,11 @@ function App() {
       <FrozenRows rows={freezeRows} cols={freezeColumns} columns={columns} width={containerSize.width}
         markerWidth={markerWidth} headerHeight={headerHeight} rowHeight={rowHeight} viewport={viewport}
         physical={view.physical} content={getCell} store={store} selection={shown}
-        select={next=>{selectFromGrid(next);grid.current?.focus();}}
+        select={next=>{
+          // As for Go To, focus must see the selected cell, not the previous render.
+          flushSync(() => selectFromGrid(next));
+          grid.current?.focus();
+        }}
         menu={(c,r,event)=>showContextMenu(c,r,{bounds:{x:event.clientX,y:event.clientY},
           localEventX:0,localEventY:0,preventDefault:()=>event.preventDefault()})}/>}
   </div>

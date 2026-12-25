@@ -31,7 +31,7 @@ public static partial class WorkbookIO {
     // Above this many cells (original plus edits) a patch streams instead of loading ClosedXML.
     public const int ClosedXmlCells = 1000000;
     const int MaxRows = 1048576, MaxCols = 16384;
-    static readonly ConcurrentDictionary<string, (string path, long cells, bool hasFormulas, Dictionary<string, bool> locks, List<string> names, Dictionary<string,bool> filters, Dictionary<string, List<HiddenSpan>> hidden, bool readsHidden)> originals = new();
+    static readonly ConcurrentDictionary<string, (string path, long cells, bool hasFormulas, Dictionary<string, bool> locks, List<string> names, Dictionary<string,bool> filters, Dictionary<string, List<HiddenSpan>> hidden, FormulaInputs inputs)> originals = new();
     static WorkbookIO() {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { foreach (var original in originals.Values) { try { File.Delete(original.path); } catch { } } };
@@ -62,7 +62,9 @@ public static partial class WorkbookIO {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PageSettings PageSetup = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SheetFilter AutoFilter = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FilterBlocked = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FilterRowsBlocked = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FilterRowsBlocked = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<FormulaRegion> HyperlinkCells = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HyperlinkSortBlocked = null);
     // Zero-based inclusive row/column intervals, in final sheet coordinates when saving.
     public sealed record HiddenSpan(bool Columns, int First, int Last);
     public sealed record Patch(string Name, List<Cell> Cells);
@@ -143,6 +145,8 @@ public static partial class WorkbookIO {
         public readonly List<FormulaRegion> FormulaRegions = new();
         // The same zero-based rectangle shape, kept separate from formula and value data.
         public readonly List<FormulaRegion> MergedRegions = new();
+        public readonly List<FormulaRegion> HyperlinkCells = new();
+        public bool HyperlinkSortBlocked;
         public readonly List<HiddenSpan> HiddenSpans = new();
         public bool Locked, LockProtected, StylesOmitted;
         public bool FilterBlocked, FilterRowsBlocked, FilterMode, TableParts;
@@ -258,6 +262,26 @@ public static partial class WorkbookIO {
         return negative ? "-" + body : body;
     }
 
+    // Metadata edits normally leave calculated values intact. Include defined names in the scan, so
+    // e.g. a cell which uses a named SUBTOTAL cannot keep its old result when the filter changes.
+    sealed class FormulaInputs {
+        static readonly Regex functions = new(@"\b(SUBTOTAL|AGGREGATE|INDIRECT|SHEETS?|CELL|FORMULATEXT)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        public bool HiddenRows { get; private set; }
+        public bool Tabs { get; private set; }
+        public bool Format { get; private set; }
+        public void Include(string expression) {
+            if (string.IsNullOrEmpty(expression) || HiddenRows && Tabs && Format) return;
+            if (expression.Contains('"')) expression = Regex.Replace(expression, @"""[^""]*""", " ");
+            foreach (Match call in functions.Matches(expression)) {
+                switch (call.Groups[1].Value.ToUpperInvariant()) {
+                    case "SUBTOTAL": case "AGGREGATE": HiddenRows = true; break;
+                    case "CELL": Format = Tabs = true; break;
+                    default: Tabs = true; break;
+                }
+            }
+        }
+    }
+
     // ---- Open ------------------------------------------------------------------------
     // A data copy (dataCopy) is any other transitional SpreadsheetML package, such as .xlsm, .xltx or .xltm: its values are read
     // exactly as an .xlsx's are, but, as with the compatibility reader (WorkbookImport.cs), only the values are kept (a formula's
@@ -279,9 +303,10 @@ public static partial class WorkbookIO {
             CopyContents(path, copy);
         }
         GraphicalAttachment attachment = null;
-        bool structureProtected, readsHidden = false;
+        bool structureProtected;
+        var formulaInputs = new FormulaInputs();
         using (var zip = ZipFile.OpenRead(copy ?? path)) {
-            var package = new Package(zip);
+            var package = new Package(zip, inputs: dataCopy ? null : formulaInputs);
             structureProtected = package.StructureProtected;
             if (!dataCopy) attachment = ReadGraphicalModels(zip, package);
             int index = 0;
@@ -291,8 +316,8 @@ public static partial class WorkbookIO {
                 ReadSheet(zip, package, info, data, ref count, ref formulas, ref rows, ref cols, dataCopy);
                 if (data.TableParts) data.FilterRowsBlocked |= TableFiltersActive(zip,info.Entry);
                 if (data.FilterMode && data.AutoFilter == null) data.FilterBlocked = data.FilterRowsBlocked = true;
-                // The only functions whose results depend on which rows are hidden.
-                readsHidden |= !dataCopy && data.Columns.Values.Any(c => c.Formulas.Any(f => Regex.IsMatch(f.Value, @"\b(?:SUBTOTAL|AGGREGATE)\s*\(", RegexOptions.IgnoreCase)));
+                if (!dataCopy) foreach (var column in data.Columns.Values)
+                    foreach (var cell in column.Formulas) formulaInputs.Include(cell.Value);
                 string snapshot = null; List<Cell> cells;
                 if (snapshotDir != null) {
                     Directory.CreateDirectory(snapshotDir);
@@ -311,7 +336,8 @@ public static partial class WorkbookIO {
                     data.Styles.Count == 0 ? null : data.Styles, data.StylesOmitted ? true : null,
                     dataCopy ? null : ReadNotes(zip, info.Entry), dataCopy ? null : data.PageSetup,
                     data.FilterBlocked ? null : data.AutoFilter, data.FilterBlocked ? true : null,
-                    data.FilterBlocked ? data.FilterRowsBlocked : null));
+                    data.FilterBlocked ? data.FilterRowsBlocked : null,
+                    data.HyperlinkCells.Count == 0 ? null : data.HyperlinkCells, data.HyperlinkSortBlocked ? true : null));
                 index++;
             }
         }
@@ -325,12 +351,12 @@ public static partial class WorkbookIO {
             sheets.Where(s => s.Locked == true).ToDictionary(s => s.Name, s => s.LockProtected == true, StringComparer.OrdinalIgnoreCase),
             sheets.Select(s => s.Name).ToList(),
             sheets.Where(s => s.FilterBlocked == true || s.AutoFilter != null).ToDictionary(s => s.Name, s => s.FilterBlocked == true),
-            sheets.ToDictionary(s => s.Name, s => s.HiddenSpans ?? new(), StringComparer.OrdinalIgnoreCase), readsHidden);
-        var result = new { id, name = System.IO.Path.GetFileName(path), sheets, structureProtected, formulaCount = sheets.Sum(s => s.FormulaCount), cellCount = sheets.Sum(s => s.Count) };
+            sheets.ToDictionary(s => s.Name, s => s.HiddenSpans ?? new(), StringComparer.OrdinalIgnoreCase), formulaInputs);
+        var result = new { id, name = System.IO.Path.GetFileName(path), sheets, structureProtected, formulaInputs, formulaCount = sheets.Sum(s => s.FormulaCount), cellCount = sheets.Sum(s => s.Count) };
         if (attachment == null) return result;
         if (attachment.Warning != null)
-            return new { id, result.name, sheets, structureProtected, result.formulaCount, result.cellCount, graphicalModelsWarning = attachment.Warning };
-        return new { id, result.name, sheets, structureProtected, result.formulaCount, result.cellCount,
+            return new { id, result.name, sheets, structureProtected, formulaInputs, result.formulaCount, result.cellCount, graphicalModelsWarning = attachment.Warning };
+        return new { id, result.name, sheets, structureProtected, formulaInputs, result.formulaCount, result.cellCount,
             graphicalModels = attachment.Models, graphicalAnchors = attachment.Anchors };
         } catch {
             foreach (var file in written) { try { File.Delete(file); } catch { } }
@@ -836,10 +862,12 @@ public static partial class WorkbookIO {
         public readonly List<CellStyle> DisplayStyles = new();
         public ViewSettings Defaults = new(GridLines:true, Headings:true);
         public readonly bool HasGraphAnchors;
-        public Package(ZipArchive zip, bool structureOnly = false) {
+        public Package(ZipArchive zip, bool structureOnly = false, FormulaInputs inputs = null) {
             XDocument Read(string name) { var entry = Entry(zip, name) ?? throw new Exception("The workbook is missing " + name + "."); using var s = entry.Open(); return XDocument.Load(s); }
             var book = Read("xl/workbook.xml");
             StructureProtected = (string)book.Root.Element(S + "workbookProtection")?.Attribute("lockStructure") is "1" or "true" or "on";
+            if (inputs != null) foreach (var name in book.Root.Elements(S+"definedNames").Elements(S+"definedName"))
+                inputs.Include(name.Value);
             HasGraphAnchors = book.Root.Elements(S+"definedNames").Elements(S+"definedName")
                 .Any(n => GraphHidden(n) && GraphAnchorName((string)n.Attribute("name")));
             var rels = Read("xl/_rels/workbook.xml.rels").Root.Elements(PackageRel + "Relationship")
@@ -1167,6 +1195,18 @@ public static partial class WorkbookIO {
                     Orientation = reader.GetAttribute("orientation") == "landscape" ? "landscape" : "portrait",
                     BlackAndWhite = reader.GetAttribute("blackAndWhite") is "1" or "true" or "on"
                 };
+            } else if (reader.LocalName == "hyperlinks") {
+                // Only cell positions go to the grid. Never read or send link targets.
+                using var links = reader.ReadSubtree();
+                while (links.ReadToFollowing("hyperlink", MainNs)) {
+                    var region = FormulaResultRegion(links.GetAttribute("ref"));
+                    if (region == null || region.FirstColumn != region.LastColumn || region.FirstRow != region.LastRow ||
+                        data.HyperlinkCells.Count >= 65536) {
+                        data.HyperlinkSortBlocked = true;
+                        break;
+                    }
+                    data.HyperlinkCells.Add(region);
+                }
             } else if (reader.LocalName == "mergeCells") {
                 using var merges = reader.ReadSubtree();
                 while (merges.ReadToFollowing("mergeCell", MainNs)) {
@@ -1443,10 +1483,14 @@ public static partial class WorkbookIO {
                 long edits = sheets.Sum(s => s.Columns.Values.Sum(c => (long)c.Rows.Count));
                 bool shifts = inserts.Count > 0 || settings?.Any(e => e.Shifts?.Count > 0) == true;
                 // The results Excel saved hold while every cell keeps its value and its place, by the rule of the page (Grid/workbook.mjs,
-                // resultsChanged). Values on a new worksheet change none, and hidden rows change only the results that depend on them.
+                // resultsChanged). Some functions can also read metadata, including via defined names.
                 var state = originals[request.Id];
                 bool hold = !shifts && !sheets.Where((_, i) => settings == null || settings[i].SourceName != null).Any(s => s.Columns.Values.Any(c => c.Rows.Count > 0)) &&
-                    !(state.readsHidden && settings?.Any(e => e.HiddenSpans != null && e.SourceName != null &&
+                    !(tabs && state.inputs.Tabs) &&
+                    !(state.inputs.Format && settings?.Any(e => e.SourceName != null &&
+                        (e.Styles?.Count > 0 || e.Widths?.Count > 0 || e.Settings?.FontName != null || e.Settings?.FontSize != null ||
+                        (e.HiddenSpans != null && !Intervals(e.HiddenSpans, true).SequenceEqual(Intervals(state.hidden.GetValueOrDefault(e.SourceName) ?? new(), true))))) == true) &&
+                    !(state.inputs.HiddenRows && settings?.Any(e => e.HiddenSpans != null && e.SourceName != null &&
                         !Intervals(e.HiddenSpans, false).SequenceEqual(Intervals(state.hidden.GetValueOrDefault(e.SourceName) ?? new(), false))) == true);
                 if (tabs || shifts) {
                     source = TransformWorkbook(source, staging, settings, tabs, inserts, sheets, hold, out bool lost);
@@ -1853,6 +1897,29 @@ public static partial class WorkbookIO {
         }
         return Contains;
     }
+    // The worksheet cell, the table column and structured references must agree on a
+    // heading. Patching the cell alone leaves Excel to undo the edit or repair the file.
+    // Check final coordinates after any table expansion has named the new fields.
+    static void CheckTableHeadings(ZipArchive source, SheetInfo info, SheetData sheet) {
+        foreach (var (type, part) in PartRelations(source, info.Entry)) {
+            if (!type.EndsWith("/table", StringComparison.OrdinalIgnoreCase)) continue;
+            var table = ReadXml(source, part).Root;
+            if ((int?)table.Attribute("headerRowCount") == 0) continue;
+            var region = FormulaResultRegion((string)table.Attribute("ref"));
+            var fields = table.Element(S+"tableColumns")?.Elements(S+"tableColumn").ToList();
+            if (region == null || fields == null || fields.Count != region.LastColumn - region.FirstColumn + 1)
+                throw new Exception("An Excel table has inconsistent column definitions. Check it in Excel before saving.");
+            for (int i = 0; i < fields.Count; i++) {
+                int col = region.FirstColumn + i;
+                if (!sheet.Columns.TryGetValue(col, out var changes)) continue;
+                int at = changes.Rows.IndexOf(region.FirstRow);
+                if (at < 0) continue;
+                if (changes.Kinds[at] != 2 || changes.TextAt(at) != Unescape((string)fields[i].Attribute("name") ?? ""))
+                    throw new Exception($"{info.Name}!{ColumnName(col + 1)}{region.FirstRow + 1} is an Excel table heading. Undo the heading change and save, then rename that column in Excel.");
+            }
+        }
+    }
+
     // With hold, the edits are all on new worksheets and the saved results of the others stay.
     static int PatchStreaming(string sourcePath, string targetPath, List<SheetData> sheets, bool hold = false) {
         var edits = sheets.ToDictionary(s => s.Name, s => s);
@@ -1889,6 +1956,7 @@ public static partial class WorkbookIO {
             if (sheetParts.TryGetValue(entry.FullName, out var info)) {
                 edits.TryGetValue(info.Name, out var sheet);
                 if (hold && !(sheet?.Columns.Count > 0)) { from.CopyTo(into); continue; }
+                if (sheet?.Columns.Count > 0) CheckTableHeadings(source, info, sheet);
                 var merged = sheet?.Columns.Count > 0 ? new List<FormulaRegion>() : null;
                 var formulaResult = RegionCoverage(ReadFormulaResultRegions(entry, out _, merged));
                 if (merged?.Count > 0) {

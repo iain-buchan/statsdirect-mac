@@ -28,6 +28,8 @@ export function worksheetPrintHTML(store, selection = {}, title = 'Worksheet', d
   if (xs.count * ys.count > 250000) throw new Error('This print range is too large. Select a smaller range of cells or columns and choose Print again. No cells have been omitted.');
   const columns = xs.indices(), rows = ys.indices();
   const value=(c,r)=>{
+    if (store.formulaUnavailable(c,r))
+      throw new Error(`Cell ${columnName(c)}${r+1} has a missing or out-of-date formula result. Recalculate and save the workbook in Excel, then reopen it before printing these cells.`);
     const text=store.get(c,r), format=store.formats?.get(c+','+r)?.numberFormat;
     return format ? displayText(text,store.kind(c,r),format,date1904) : text;
   };

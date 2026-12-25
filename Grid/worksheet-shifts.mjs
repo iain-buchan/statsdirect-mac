@@ -135,7 +135,7 @@ function moveMap(map,d,originals=false) {
   }
   return out;
 }
-const cellMaps=['formats','comments','initialFormats','initialComments'];
+const cellMaps=['formats','comments','initialFormats','initialComments','hyperlinks','initialHyperlinks'];
 // A step retains a second map of physical positions while sharing the
 // immutable values. Include both the persisted and edited lookup tables.
 export function retainedLayoutBytes(store) {
@@ -170,6 +170,13 @@ function layout(store,d,legacy) {
     }
   }
   for(const k of cellMaps) attrs[k]=moveMap(store[k],d);
+  if (!d.add && (attrs.hyperlinks.size!==store.hyperlinks.size || attrs.initialHyperlinks.size!==store.initialHyperlinks.size)) {
+    // The writer applies shifts before sort moves. If deletion removes a hyperlink at only one
+    // of those two positions, applying it now would discard a different record's target.
+    const kept=new Set(attrs.initialHyperlinks.values());
+    if (kept.size!==attrs.hyperlinks.size || [...attrs.hyperlinks.values()].some(id=>!kept.has(id)))
+      throw new Error('This deletion would separate a sorted hyperlink from its cell. Save and reopen the workbook first.');
+  }
   if(d.whole&&!d.vertical) {
     for(const key of ['widths','initialWidths']) {
       attrs[key]=new Map();

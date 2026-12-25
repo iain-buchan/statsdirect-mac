@@ -204,3 +204,20 @@ test('Copy refuses over 50 MiB before materialising a large manually hidden bloc
   for(last of ['x'+last,'x'.repeat(32765)+'"','x'.repeat(32765)+'😀'])
     assert.throws(()=>clipboardCells(store,selected(1,1600)),/50 MiB/);
 });
+
+test('printing rechecks visible formula results after an edit, respects the print area and recovers on Undo',()=>{
+  const w=new WorkbookStore();
+  w.load({name:'Study',id:'saved',sheets:[{name:'Scores',rows:3,columns:2,headerRow:false,cells:[
+    {col:0,row:0,kind:'number',text:'2'},{col:0,row:1,kind:'number',text:'3'},
+    {col:1,row:1,kind:'number',text:'5',formula:'A1+A2'}]}]});
+  const store=w.sheets[0].store;
+  assert.match(worksheetPrintHTML(store),/<td>5<\/td>/);
+  store.apply([[0,0,'20']]);w.changed();
+  assert.throws(()=>worksheetPrintHTML(store),/B2.*[Rr]ecalculate/);
+  assert.throws(()=>worksheetPrintHTML(store,{range:rect(1,1,1,1)}),/B2.*[Rr]ecalculate/);
+  assert.match(worksheetPrintHTML(store,{columns:[0]}),/<td>20<\/td>/);
+  store.hiddenSpans=[{first:1,last:1}];
+  assert.doesNotMatch(worksheetPrintHTML(store),/<td>5<\/td>/);
+  store.hiddenSpans=[];w.undo();w.changed();
+  assert.match(worksheetPrintHTML(store),/<td>5<\/td>/);
+});

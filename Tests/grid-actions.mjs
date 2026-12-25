@@ -94,6 +94,17 @@ const frame=count=>({
 try {
   await open('seed');
   switch(mode) {
+    case 'sortReplace': {
+      apply('sort',rect(0,0,6,3),{key:0,header:true});
+      for (const [col,query,replacement] of [[1,'12','99'],[2,'2026','2025'],[3,'15','34'],[4,'TRUE','FALSE']])
+        apply('replace',rect(col,1),{query,replacement});
+      data().apply([[5,1,'13']]);
+      book.changed();
+      history();
+      await save('saved');
+      assert.deepEqual([1,2,3,4,5].map(col=>data().kind(col,1)),['number','datetime','timespan','boolean','text']);
+      break;
+    }
     case 'navigate': {
       const go=address=>worksheetAction(book,0,rect(),'goToCell',{address});
       const before=data().undoStack.length;
@@ -217,6 +228,16 @@ try {
       assert.equal(data().get(2,2),'two');
       assert.equal(data().get(1,3),'');
       assert.equal(data().get(2,3),'three');
+      break;
+    }
+    case 'linkShift': {
+      apply('sort',rect(0,0,3,4),{key:1,descending:true,header:true});
+      history();
+      await structural('insertColumn',rect(0,0));
+      await structural('insertRow',rect(0,1));
+      history();
+      await save('saved');
+      assert.deepEqual([...data().hyperlinks.keys()].sort(),['1,3','1,4']);
       break;
     }
     case 'sort': {

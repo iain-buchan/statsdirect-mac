@@ -99,12 +99,12 @@ export function layoutCaution(first, second) {
   return profileCaution(a, 1, b) ?? profileCaution(b, 2, a);
 }
 
-// The selection the card reads (Windows 5.4.12 SelectedColumnPair), the left column first: one rectangle exactly two columns
+// The selection the card reads (Windows 5.4.12 SelectedColumnPair), the left column first: one rectangle exactly two visible columns
 // wide; or two single columns chosen separately over the same rows, in whichever order they were chosen, as two
 // rectangles one column wide or as two whole columns, which need not be next to each other. Null for anything else: whole
 // rows, more areas, areas over different rows, and a whole column with a rectangle. Select All on a two-column sheet is a
 // rectangle two columns wide, which a Windows sheet, 16,384 columns wide, never has.
-function selectedPair(selection, store) {
+function selectedPair(selection, store, axes) {
   const current = selection?.current, columns = selection?.columns, rows = selection?.rows;
   if (rows?.length) return null;
   if (current?.range) {
@@ -113,7 +113,12 @@ function selectedPair(selection, store) {
     if (areas.length > 2 || areas.some(({x, y, width, height}) => ![x, y, width, height].every(Number.isInteger)
       || x < 0 || y < 0 || height < 1 || x + width > store.columns.length || y >= store.rows)) return null;
     const [one, other] = areas;
-    if (!other) return one.width === 2 ? {left: one.x, right: one.x + 1, top: one.y, bottom: one.y + one.height - 1} : null;
+    if (!other) {
+      // A drag spans physical addresses, including any hidden columns between the two on screen.
+      // Never infer a different endpoint or send the widened rectangle to a provider.
+      const right = one.x + one.width - 1;
+      return axes.columns.count(one.x, right) === 2 ? {left: one.x, right, top: one.y, bottom: one.y + one.height - 1} : null;
+    }
     if (one.width !== 1 || other.width !== 1 || one.x === other.x || one.y !== other.y || one.height !== other.height) return null;
     return {left: Math.min(one.x, other.x), right: Math.max(one.x, other.x), top: one.y, bottom: one.y + one.height - 1};
   }
@@ -213,8 +218,8 @@ function rowRuns(rows, first, last) {
 export function measurementColumns(workbook, sheetIndex, selection, design) {
   if (design !== 'paired' && design !== 'independent') throw new Error('The measurement design must be paired or independent.');
   const sheet = workbook.sheets[sheetIndex], store = sheet.store, headerRow = !!store.headerRow;
-  const fingerprint = selectionFingerprint(workbook, sheetIndex, selection), pair = selectedPair(selection, store);
-  const axes=hiddenAxes(store);
+  const axes = hiddenAxes(store);
+  const fingerprint = selectionFingerprint(workbook, sheetIndex, selection), pair = selectedPair(selection, store, axes);
   if (!pair || axes.columns.hidden(pair.left) || axes.columns.hidden(pair.right)) {
     const {count} = selectedMeasurementColumns(workbook, sheetIndex, selection);
     return {sheet: sheetIndex, sheetName: sheet.name, design, left: null, right: null, headerRow, firstRow: null, lastRow: null, fingerprint,

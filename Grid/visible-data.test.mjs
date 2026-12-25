@@ -234,3 +234,17 @@ test('a form says how many hidden rows its range leaves out',()=>{
   assert.equal(rowRangeText({hiddenSpans:[{first:0,last:2},{first:2,last:5,columns:true},{first:10,last:1100}]},2,1500),'2–1500, without 1,093 hidden rows');
   assert.equal(rowRangeText({hiddenSpans:[{first:40,last:60}]},2,31),'2–31');
 });
+test('a drag across two visible columns around hidden identifiers works locally without relaxing provider rules',()=>{
+  const w=book(), s=w.sheets[0].store, picked=rect(0,1,3,5);
+  const get=s.get.bind(s);
+  s.get=(c,r)=>{assert.notEqual(c,1,'hidden identifier');assert.notEqual(r,2,'hidden observation');return get(c,r);};
+  assert.equal(selectedMeasurementColumns(w,0,picked).count,2);
+  const paired=measurementColumns(w,0,picked,'paired');
+  assert.deepEqual([paired.left,paired.right,paired.pairs],[0,2,3]);
+  assert.deepEqual(pairedDifferencePlot(w,0,picked).plot.values,[7,16,24]);
+  assert.deepEqual(measurementColumns(w,0,picked,'independent').samples.map(sample=>sample.count),[3,4]);
+  assert.deepEqual(copilotSelection(w,0,{range:picked.current.range}),{blocked:'hidden'});
+  assert.throws(()=>tutorData(w,0,{},{columns:[0,1,2],firstRow:2,lastRow:6}),/hidden/);
+  // A third visible column, or an endpoint which itself is hidden, is still not a two-column selection.
+  for (const width of [2,4]) assert.match(measurementColumns(w,0,rect(0,1,width,5),'paired').error,/two visible/);
+});

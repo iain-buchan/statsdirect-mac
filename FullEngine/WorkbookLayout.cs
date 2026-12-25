@@ -10,11 +10,12 @@ using System.Xml.Linq;
 public static partial class WorkbookIO {
     // An omitted field leaves the original setting alone. An empty interval list
     // explicitly reveals all rows and columns. No worksheet values travel here.
+    public sealed record HyperlinkMove(int FromCol, int FromRow, int ToCol, int ToRow);
     public sealed record WorksheetEdit(string Name, string SourceName, List<HiddenSpan> HiddenSpans = null, bool? Locked = null, List<Shift> Shifts = null,
         Freeze Freeze = null, List<ColumnWidth> Widths = null, ViewSettings Settings = null, List<CellStyle> Styles = null, List<CellNote> Comments = null, PageSettings PageSetup = null,
-        bool FilterChanged = false, SheetFilter AutoFilter = null) {
+        bool FilterChanged = false, SheetFilter AutoFilter = null, List<HyperlinkMove> HyperlinkMoves = null) {
         internal bool LayoutChanged => Locked != null || Formatting;
-        internal bool Formatting => FilterChanged || PageSetup != null || HiddenSpans != null || Freeze != null || Widths?.Count > 0 || Settings != null || Styles?.Count > 0 || Comments?.Count > 0;
+        internal bool Formatting => HyperlinkMoves?.Count > 0 || FilterChanged || PageSetup != null || HiddenSpans != null || Freeze != null || Widths?.Count > 0 || Settings != null || Styles?.Count > 0 || Comments?.Count > 0;
     }
 
     static void CheckWorksheetLocks(Dictionary<string, bool> locks, List<SheetData> sheets,
@@ -190,6 +191,27 @@ public static partial class WorkbookIO {
         }
     }
 
+    // Rearrange existing anchors only, after the normal row/column shifts. Swaps are simultaneous.
+    // Keep every relationship, internal location and tooltip exactly as the worksheet supplied them.
+    static void MoveHyperlinks(XElement links, List<HyperlinkMove> moves) {
+        const string error = "The worksheet hyperlinks have changed. Undo the sort and sort these cells in Excel.";
+        var pending = new Dictionary<(int, int), (int, int)>();
+        foreach (var m in moves) {
+            if (m == null || m.ToCol < 0 || m.ToCol >= MaxCols || m.ToRow < 0 || m.ToRow >= MaxRows ||
+                !pending.TryAdd((m.FromCol, m.FromRow), (m.ToCol, m.ToRow))) throw new Exception(error);
+        }
+        var occupied = new HashSet<(int, int)>();
+        foreach (var link in links.Elements(S + "hyperlink")) {
+            var cell = FormulaResultRegion((string)link.Attribute("ref"));
+            if (cell == null || cell.FirstColumn != cell.LastColumn || cell.FirstRow != cell.LastRow) throw new Exception(error);
+            var old = (cell.FirstColumn, cell.FirstRow);
+            if (pending.Remove(old, out var next)) link.SetAttributeValue("ref", ColumnName(next.Item1 + 1) + (next.Item2 + 1).ToString(CultureInfo.InvariantCulture));
+            else next = old;
+            if (!occupied.Add(next)) throw new Exception(error);
+        }
+        if (pending.Count != 0) throw new Exception(error);
+    }
+
     static void WriteLayout(Stream from, Stream into, WorksheetEdit edit, StyleWriter styles, string drawing) {
         using var reader = XmlReader.Create(from);
         using var writer = XmlWriter.Create(into, PartSettings());
@@ -226,7 +248,7 @@ public static partial class WorkbookIO {
         writer.WriteStartElement(reader.Prefix, reader.LocalName, MainNs);
         writer.WriteAttributes(reader, false);
         reader.Read();
-        bool dataWritten = false;
+        bool dataWritten = false, linksWritten = false;
         var filter = edit.FilterChanged && edit.AutoFilter != null ? FilterElement(edit.AutoFilter,edit.HiddenSpans) : null;
         bool filterMode = edit.FilterChanged;
         void WriteFilter() {
@@ -277,6 +299,14 @@ public static partial class WorkbookIO {
             } else {
                 if (pendingLock && dataWritten && reader.LocalName != "sheetCalcPr") Protect();
                 if (filter != null && dataWritten && reader.LocalName is not ("sheetCalcPr" or "sheetProtection" or "protectedRanges" or "scenarios")) WriteFilter();
+                if (edit.HyperlinkMoves?.Count > 0 && reader.LocalName == "hyperlinks") {
+                    if (linksWritten) throw new Exception("Duplicate worksheet hyperlinks. Sort these cells in Excel.");
+                    var links = (XElement)XNode.ReadFrom(reader);
+                    MoveHyperlinks(links, edit.HyperlinkMoves);
+                    links.WriteTo(writer);
+                    linksWritten = true;
+                    continue;
+                }
                 if (setup && reader.LocalName is "pageMargins" or "pageSetup") {
                     WritePage((XElement)XNode.ReadFrom(reader));
                     continue;
@@ -290,6 +320,7 @@ public static partial class WorkbookIO {
             }
         }
         if (!dataWritten) throw new Exception("The worksheet has no sheet data.");
+        if (!linksWritten && edit.HyperlinkMoves?.Count > 0) throw new Exception("The worksheet hyperlinks are missing. Undo the sort and sort these cells in Excel.");
         if (pendingLock) Protect();
         WriteFilter();
         if (setup) WritePage();

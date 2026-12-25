@@ -21,6 +21,10 @@ const KIND_INDEX = new Map(KINDS.map((k, i) => [k, i]));
 const BLANK = 0, NUMBER = 1, TEXT = 2;
 export function kindIndex(name) { return KIND_INDEX.get(name) ?? TEXT; }
 const LOADED = 1, MODIFIED = 2;
+// Sort, Fill and a typed paste can move e.g. a date onto the address of a text cell.
+// The original is still needed for Excel's change list. Keep the moved kind separately
+// in the high bits of the cell flags, which already travel with row and column shifts.
+const INPUT_SHIFT = 2;
 // The snapshot extra the loader writes for a formula whose saved result is empty text, exactly as WorkbookIO.cs writes it.
 const SAVED_EMPTY_TEXT = '{"savedEmpty":true}', SAVED_EMPTY = Object.freeze({savedEmpty: true});
 // The largest CSV or TSV file StatsDirect opens (Sources/CSVFileIO.swift maximumBytes), counted with its byte-order mark.
@@ -270,6 +274,8 @@ export class GridStore {
     this.mergedRegions = [];
     this.initialFormats = new Map();
     this.initialComments = new Map();
+    this.initialHyperlinks = new Map();
+    this.hyperlinks = new Map();
     this.initialWidths = new Map();
     this.widths = new Map();
     this.formats = new Map();
@@ -587,11 +593,14 @@ export class GridStore {
       }
       const rowsOut = new Uint32Array(index.size), beforeNum = new Float64Array(index.size), beforeKind = new Uint8Array(index.size), beforeText = new Map(),
         afterNum = new Float64Array(index.size), afterKind = new Uint8Array(index.size), afterText = new Map();
+      const moved = b.kinds?.some(Boolean);
+      const beforeInput = moved ? new Uint8Array(index.size) : null, afterInput = moved ? new Uint8Array(index.size) : null;
       let k = 0, changed = 0;
       for (const [r, i] of index) {
         const num = b.nums[i], text = Number.isNaN(num) ? b.texts.get(i) ?? '' : String(num);
         const current = col.get(r);
-        const original = col.flagsAt(r) & LOADED ? this.loaded(origins.get(col), r) : undefined;
+        const flags = col.flagsAt(r), input = flags >>> INPUT_SHIFT;
+        const original = input ? {kind: KINDS[input - 1]} : flags & LOADED ? this.loaded(origins.get(col), r) : undefined;
         const explicit = b.kinds?.[i];
         const kind = text === '' ? BLANK : explicit ? KIND_INDEX.get(explicit) : deriveKind(text, original);
         const oldKind = col.kindAt(r);
@@ -600,6 +609,11 @@ export class GridStore {
         if (text && merged?.some(m=>r>=m.firstRow && r<=m.lastRow && (c!==m.firstColumn || r!==m.firstRow)))
           throw new Error('Only the top left cell of a merged range can hold a value. Unmerge the cells in Excel first.');
         rowsOut[k] = r;
+        if (moved) {
+          beforeInput[k] = input;
+          // Zero means no override. A moved blank (kind 0) must override a former text cell too.
+          afterInput[k] = explicit ? kind + 1 : input;
+        }
         beforeKind[k] = oldKind; beforeNum[k] = col.numAt(r);
         if (oldKind !== BLANK && Number.isNaN(beforeNum[k])) beforeText.set(k, current);
         afterKind[k] = kind; afterNum[k] = kind === NUMBER ? (Number.isNaN(num) ? canonical(text) : num) : NaN;
@@ -609,8 +623,9 @@ export class GridStore {
       }
       cols = Math.max(cols, c + 1);
       if (changed) {
-        patches.push({col: c, rows: rowsOut.subarray(0, k), before: {num: beforeNum.subarray(0, k), kind: beforeKind.subarray(0, k), text: beforeText}, after: {num: afterNum.subarray(0, k), kind: afterKind.subarray(0, k), text: afterText}});
+        patches.push({col: c, rows: rowsOut.subarray(0, k), before: {input: beforeInput, num: beforeNum.subarray(0, k), kind: beforeKind.subarray(0, k), text: beforeText}, after: {input: afterInput, num: afterNum.subarray(0, k), kind: afterKind.subarray(0, k), text: afterText}});
         // subarray retains its full backing buffer until this step expires.
+        if (moved) bytes += beforeInput.byteLength + afterInput.byteLength;
         bytes += rowsOut.byteLength + beforeNum.byteLength + beforeKind.byteLength + afterNum.byteLength + afterKind.byteLength;
         for (const t of beforeText.values()) bytes += t.length * 2;
         for (const t of afterText.values()) bytes += t.length * 2;
@@ -697,6 +712,7 @@ export class GridStore {
             this.originals.set(`${p.col},${r}`, this.loaded(p.col, r));
             col.setFlags(r, LOADED | MODIFIED);
           }
+          if (side.input) col.setFlags(r, (col.flagsAt(r) & (LOADED | MODIFIED)) | (side.input[i] << INPUT_SHIFT));
           col.write(r, side.kind[i], side.num[i], side.text.get(i) ?? '');
         }
       }

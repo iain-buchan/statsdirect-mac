@@ -27,10 +27,10 @@ function dateAboveAnother(store, c) {
 // Whether rows that Excel hides, or filters out, hold anything. Analyses omit these rows.
 export const showsHiddenRows = sheet => (sheet.hiddenSpans ?? []).some(span => !span.columns && span.first < sheet.store.usedRows());
 
-// Hidden positions as loaded and now, rows only.
-function hiddenRowsDiffer(now, loaded) {
+// Hidden positions as loaded and now, one axis at a time.
+function hiddenAxisDiffers(now, loaded, columns = false) {
   if (now === loaded) return false;
-  const rows = spans => (spans ?? []).filter(s => !s.columns), a = rows(now), b = rows(loaded);
+  const axis = spans => (spans ?? []).filter(s => !!s.columns === columns), a = axis(now), b = axis(loaded);
   return a.length !== b.length || a.some((s, i) => s.first !== b[i].first || s.last !== b[i].last);
 }
 // Whether a formula may take a value from this worksheet: it names the sheet or a run of sheets, or it has INDIRECT or a defined name,
@@ -43,8 +43,10 @@ function mayReadSheet(formula, name) {
     if (sheet === wanted || sheet.includes(':')) named = true;
     return ' ';
   });
-  return named || (outside.match(/[A-Z_\\\u0080-\uFFFF][\w.\\\u0080-\uFFFF]*(?:\s*\()?/g) ?? []).some(word => word.endsWith('(')
-    ? /^INDIRECT\b/.test(word) : !/^(?:[A-Z]{1,3}\d*|TRUE|FALSE|E\d*|N|REF|DIV|NAME|VALUE|NUM|NULL|SPILL|CALC)$/.test(word));
+  // A short defined name or table like Amt or Tbl is not a column unless used as a whole-column reference.
+  const tokens = outside.replaceAll('$','').replace(/\b[A-Z]{1,3}\s*:\s*[A-Z]{1,3}\b/g,' ');
+  return named || (tokens.match(/[A-Z_\\\u0080-\uFFFF][\w.\\\u0080-\uFFFF]*(?:\s*\()?/g) ?? []).some(word => word.endsWith('(')
+    ? /^INDIRECT\b/.test(word) : !/^(?:[A-Z]{1,3}\d+|TRUE|FALSE)$/.test(word));
 }
 // Whether a formula could take a value from a worksheet added later: by INDIRECT, or by a run of worksheets it may stand in.
 function mayReadNewSheet(formula) {
@@ -71,7 +73,11 @@ export class WorkbookStore {
   load(workbook) {
     this.revision++;
     this.usedSheetRemoved = false;
-    this.readsVisibility = this.readsNewSheets = undefined;
+    // The engine includes functions inside Excel defined names, which the page never receives.
+    this.readsVisibility = workbook.formulaInputs?.hiddenRows;
+    this.readsTabs = workbook.formulaInputs?.tabs;
+    this.readsFormat = workbook.formulaInputs?.format;
+    this.readsNewSheets = undefined;
     const sheets = workbook.sheets.map(sheet => {
       const store = new GridStore();
       store.columns = Array.from({
@@ -172,9 +178,8 @@ export class WorkbookStore {
     for (const sheet of this.sheets) sheet.store.formulasStale = changed;
   }
   // Excel calculated the formula results in the file, and StatsDirect calculates none. They hold while each cell keeps its value and
-  // its place: a comment, a format, a column width or a frozen pane changes no result, and neither does a renamed worksheet, or
-  // a new one and what is written on it.
-  // Hidden rows change those of SUBTOTAL and AGGREGATE alone. Undoing the last such edit makes the results usable again.
+  // its place, except where a formula can itself read the sheet structure, formatting or visibility.
+  // Compare against the loaded state so Undo restores the use of the saved results.
   // WorkbookIO.cs, Save, keeps the saved results by the same rule.
   resultsChanged() {
     if (this.usedSheetRemoved) return true;
@@ -182,7 +187,19 @@ export class WorkbookStore {
     if (changed.some(sheet => !this.sourceSheets || this.sourceSheets.includes(sheet))) return true;
     this.readsNewSheets ??= this.sheets.some(({store}) => store.someFormula(mayReadNewSheet));
     if (changed.length && this.readsNewSheets) return true;
-    if (!this.sheets.some(({store, initialSpans}) => hiddenRowsDiffer(store.hiddenSpans, initialSpans))) return false;
+    if (this.sourceSheets && (this.sourceSheets.length !== this.sheets.length ||
+        this.sheets.some((s,i)=>s!==this.sourceSheets[i] || s.sourceName && s.name!==s.sourceName))) {
+      this.readsTabs ??= this.sheets.some(({store}) => store.someFormula(text =>
+        /\b(?:INDIRECT|SHEETS?|CELL|FORMULATEXT)\s*\(/i.test(text)));
+      if (this.readsTabs) return true;
+    }
+    this.readsFormat ??= this.sheets.some(({store}) => store.someFormula(text => /\bCELL\s*\(/i.test(text)));
+    if (this.readsFormat && this.sheets.some(s => {
+      const edit=layoutEdit(s);
+      return edit.styles || edit.widths || edit.settings?.fontName || edit.settings?.fontSize ||
+        edit.hiddenSpans && hiddenAxisDiffers(edit.hiddenSpans,s.initialSpans,true);
+    })) return true;
+    if (!this.sheets.some(({store, initialSpans}) => hiddenAxisDiffers(store.hiddenSpans, initialSpans))) return false;
     this.readsVisibility ??= this.sheets.some(({store}) => store.someFormula(text => /\b(?:SUBTOTAL|AGGREGATE)\s*\(/i.test(text)));
     return this.readsVisibility;
   }

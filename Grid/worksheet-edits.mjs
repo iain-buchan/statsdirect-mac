@@ -138,6 +138,7 @@ function compare(keys,rows,a,b) {
 
 export function sortAction(store,selection,options,date1904=false) {
   if (store.locked) throw new Error('This worksheet is locked.');
+  if (store.hyperlinkSortBlocked) throw new Error('This worksheet has hyperlinks that cannot be moved one cell at a time. Sort it in Excel.');
   if (store.stylesOmitted) throw new Error('Some cell formats are unavailable. Sort this worksheet in Excel.');
   const {range,columns,rows,first,last,size,manual}=sortPlan(store,selection,options.header);
   const x=range.x, right=x+range.width-1;
@@ -167,7 +168,7 @@ export function sortAction(store,selection,options,date1904=false) {
         throw new Error('The selected block contains formula results. Sort these cells in Excel.');
   }
   const styled=new Set();
-  for (const items of [store.formats,store.comments]) for (const key of items.keys()) {
+  for (const items of [store.formats,store.comments,store.hyperlinks]) for (const key of items.keys()) {
     const [c,r]=key.split(',').map(Number);
     if (c>=x && c<=right && r>=first && r<=last && !rows.hidden(r)) {
       styled.add(c); participating.add(c);
@@ -192,6 +193,7 @@ export function sortAction(store,selection,options,date1904=false) {
         const key=c+','+r, source=c+','+from;
         plan.move('formats',key,copiedFormat(store,key,store.formats.get(source)));
         plan.move('comments',key,store.comments.get(source));
+        if (store.hyperlinks.size) plan.move('hyperlinks',key,store.hyperlinks.get(source));
       }
     }
   }

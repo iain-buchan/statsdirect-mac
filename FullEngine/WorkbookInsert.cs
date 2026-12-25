@@ -317,6 +317,41 @@ public static partial class WorkbookIO {
         return false;
     }
 
+    // Validation and conditional-format formulas are relative to the first cell of the
+    // applied range. If it goes, take the formula of the first surviving cell *before*
+    // adjusting references. For instance $A2>0 on D2:D9 still reads $A2 after row 2
+    // goes. An absolute $A$2 really did lose its target and must become #REF!.
+    static void RebaseRule(XElement rule, Shift step) {
+        string applied = (string)rule.Attribute("sqref") ?? (string)rule.Element(Xm + "sqref");
+        if (string.IsNullOrWhiteSpace(applied)) return;
+        var areas = applied.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+        var first = FormulaResultRegion(areas[0]);
+        if (first == null || !step.Deletes(first.FirstRow + 1, first.FirstColumn + 1)) return;
+        foreach (string area in areas) {
+            var region = FormulaResultRegion(area);
+            if (region == null) throw new Exception("Make this change to the validation or formatting rule in Excel.");
+            int row = region.FirstRow + 1, col = region.FirstColumn + 1;
+            if (step.Deletes(row, col)) {
+                if (step.Vertical) row = step.Start + step.Size;
+                else col = step.Start + step.Size;
+                if (row > region.LastRow + 1 || col > region.LastColumn + 1) continue;
+            }
+            foreach (var f in rule.Descendants().Where(e => !e.HasElements &&
+                (e.Name == S+"formula" || e.Name == S+"formula1" || e.Name == S+"formula2" || e.Name == Xm+"f"))) {
+                if (string.IsNullOrWhiteSpace(f.Value)) continue;
+                bool equals = f.Value.StartsWith('=');
+                try {
+                    string relative = FormulaConverter.ToR1C1(equals ? f.Value.Substring(1) : f.Value,
+                        first.FirstRow + 1, first.FirstColumn + 1);
+                    f.Value = (equals ? "=" : "") + FormulaConverter.ToA1(relative, row, col);
+                } catch (ParsingException) {
+                    throw new Exception("Make this change to the validation or formatting rule in Excel.");
+                }
+            }
+            return;
+        }
+    }
+
     // False when the element describes deleted cells only, and is to be left out.
     static bool AdjustFeatures(XElement element, string sheet, ColumnReferences refs) {
         bool moving = refs.For(sheet).Count > 0;
@@ -332,6 +367,7 @@ public static partial class WorkbookIO {
             if (node.Name.Namespace != S && !IsExcelExtension(node.Name.Namespace)) continue;
             string kind = node.Name.LocalName;
             if (refs.Step(sheet) is Shift step) {
+                if (!step.Insert && kind is "dataValidation" or "conditionalFormatting") RebaseRule(node, step);
                 // Whole rows and columns stretch and shrink a merged range, as in Excel.
                 if (kind == "mergeCell" && !step.Whole && !step.Intact((string)node.Attribute("ref"), "merged cells") ||
                     kind == "autoFilter" && !step.Intact((string)node.Attribute("ref"), "an AutoFilter")) { gone.Add(node); continue; }

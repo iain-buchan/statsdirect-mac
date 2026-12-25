@@ -173,12 +173,13 @@ function clearCells(store,selection,options) {
   if (!blocks.length)throw new Error('Select one range.');
   let edits=0;
   for(const {x,y,width,height} of blocks) for(let c=x;c<Math.min(x+width,store.columns.length);c++) {
-    const batch={col:c,rows:[],nums:[],texts:new Map(),kinds:[]};
+    // Clear has no source cell. Keep the current typing rule, just as for Delete.
+    const batch={col:c,rows:[],nums:[],texts:new Map()};
     store.cols[c]?.forEach((r,text)=>{
       if(r<y || r>=y+height || text==='')return;
       if(++edits>4_000_000)throw new Error('Edit a smaller range at a time.');
       batch.texts.set(batch.rows.length,'');
-      batch.rows.push(r);batch.kinds.push('blank');batch.nums.push(NaN);
+      batch.rows.push(r);batch.nums.push(NaN);
     });
     if(batch.rows.length)batches.push(batch);
   }

@@ -91,6 +91,20 @@ class GridWorkbook(unittest.TestCase):
             self.assertEqual(s.page_setup.orientation,'landscape')
             self.assertEqual(s.page_margins.left,1.125)
 
+    def test_sort_replace_preserves_types(self):
+        from datetime import datetime, timedelta
+        book = openpyxl.Workbook()
+        s = book.active
+        s.append(['Key', 'Value', 'Day', 'Duration', 'Flag', 'Subject'])
+        s.append([2, 'Void', 'Void', 'Void', 'Void', 9])
+        s.append([1, 12, datetime(2026, 1, 5), timedelta(hours=30, minutes=15), True, '0012'])
+        book.save(self.directory/'seed.xlsx')
+        saved = self.flow('sortReplace').active
+        self.assertEqual(list(saved.values)[1:],
+                         [(1, 99, datetime(2025, 1, 5), timedelta(hours=30, minutes=34), False, '13'),
+                          (2, 'Void', 'Void', 'Void', 'Void', 9)])
+        self.assertEqual([c.data_type for c in saved[2]], ['n', 'n', 'd', 'd', 'b', 's'])
+
     def test_go_to_fill_right(self):
         book = self.flow('navigate')
         sheet = book['Study']
@@ -141,6 +155,10 @@ class GridWorkbook(unittest.TestCase):
         s.append(['Score', 'ID', 'Group', 'Outside'])
         for row, score in enumerate([8, 9, 10, 2, 3, 3, 0, -99], 2):
             s.append([score, 'ID-'+str(row), 'skip' if row in (3, 5) else 'keep', row])
+        for row in range(1, 10):
+            s.cell(row, 2).hyperlink = f'https://example.invalid/id-{row}'
+            s.cell(row, 2).hyperlink.tooltip = f'Details {row}'
+        s['D2'].hyperlink = 'https://example.invalid/outside'
         s.column_dimensions['B'].hidden = True
         if manual:
             s.row_dimensions[4].hidden = True
@@ -164,11 +182,30 @@ class GridWorkbook(unittest.TestCase):
         self.assertEqual(list(sheet.values), expected)
         self.assertTrue(sheet.column_dimensions['B'].hidden)
         self.assertEqual([i for i in range(1, 10) if sheet.row_dimensions[i].hidden], hidden)
+        self.assertEqual(sheet['B1'].hyperlink.target,'https://example.invalid/id-1')
+        self.assertEqual(sheet['B9'].hyperlink.target,'https://example.invalid/id-9')
+        self.assertEqual(sheet['D2'].hyperlink.target,'https://example.invalid/outside')
         for row, source in enumerate(order, 2):
             cell = sheet.cell(row, 2)
+            self.assertEqual(cell.hyperlink.target, f'https://example.invalid/id-{source}')
+            self.assertEqual(cell.hyperlink.tooltip, f'Details {source}')
             self.assertEqual(cell.font.bold, source == 4)
             self.assertEqual(cell.comment.text if cell.comment else None,
                              {3:'Second record', 4:'Fourth row'}.get(source))
+
+    def test_sort_hyperlinks_then_shift(self):
+        from openpyxl.worksheet.hyperlink import Hyperlink
+        seed = openpyxl.load_workbook(self.directory/'seed.xlsx')
+        s = seed['Study']
+        s['A2'].hyperlink = 'https://example.invalid/first'
+        s['A3'].hyperlink = Hyperlink(ref='A3', location='Reference!B4', tooltip='second')
+        seed.save(self.directory/'seed.xlsx')
+        result = self.flow('linkShift')['Study']
+        self.assertEqual([result[f'B{r}'].value for r in (3,4,5)], [3,2,1])
+        self.assertIsNone(result['B3'].hyperlink)
+        self.assertEqual(result['B4'].hyperlink.location, 'Reference!B4')
+        self.assertEqual(result['B4'].hyperlink.tooltip, 'second')
+        self.assertEqual(result['B5'].hyperlink.target, 'https://example.invalid/first')
 
     def test_sort_hidden_ids_without_hidden_rows(self):
         seed = self.sort_seed(manual=False)

@@ -16,6 +16,11 @@ export function loadLayout(store,sheet) {
   store.formats=new Map(store.initialFormats);
   store.initialComments=loadMap(sheet.comments);
   store.comments=new Map(store.initialComments);
+  // Hyperlinks stay in the original workbook. Track only their positions and opaque identities.
+  const links=sheet.hyperlinkCells??[];
+  store.initialHyperlinks=new Map(links.map(({firstColumn,firstRow},i)=>[firstColumn+','+firstRow,i]));
+  store.hyperlinks=new Map(store.initialHyperlinks);
+  store.hyperlinkSortBlocked=!!sheet.hyperlinkSortBlocked || links.length!==store.hyperlinks.size;
   store.initialWidths=new Map((sheet.widths??[]).map(({col,width})=>[col,width]));
   store.widths=new Map(store.initialWidths);
   if(sheet.freeze)store.freeze={col:sheet.freeze.col??0,row:sheet.freeze.row??0};
@@ -66,5 +71,17 @@ export function layoutEdit(sheet,proposed=[]) {
   const comments=changedCells(store.comments,store.initialComments,true);
   if(styles.length)edit.styles=styles;
   if(comments.length)edit.comments=comments;
+  if(store.hyperlinks.size) {
+    const origins=new Map();
+    for(const [key,id] of store.initialHyperlinks) origins.set(id,key);
+    const moves=[];
+    for(const [key,id] of store.hyperlinks) {
+      const origin=origins.get(id);
+      if(origin===key)continue;
+      const [fromCol,fromRow]=origin.split(',').map(Number), [toCol,toRow]=key.split(',').map(Number);
+      moves.push({fromCol,fromRow,toCol,toRow});
+    }
+    if(moves.length)edit.hyperlinkMoves=moves;
+  }
   return edit;
 }

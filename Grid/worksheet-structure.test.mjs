@@ -347,3 +347,40 @@ for(const [cmd,columns] of [['fillDown',false],['fillRight',true]]) {
     assert.equal(w.undo(),-1);
   });
 }
+
+import {columnValues, checkColumnData} from './analysis-source.mjs';
+import {worksheetRImport} from './worksheet-r.mjs';
+import {tutorData} from './tutor-data.mjs';
+for (const [text,command,opts] of [
+  ['_xlfn.SHEET()','insertSheet',{}],
+  ['_xlfn.SHEETS()','deleteSheet',{confirmed:true}],
+  ['INDIRECT("Study!A2")','renameSheet',{name:'Later'}],
+  ['SUM(Amt)','deleteSheet',{confirmed:true}],
+  ['SUM(Tbl[ID])','deleteSheet',{confirmed:true}],
+  ['CELL("width",Study!A2)','autoFitWidth',{widths:[{col:0,width:35}]}],
+  ['CELL("format",Study!B2)','formatCells',{format:{numberFormat:'0.00'}}],
+  ['CELL("filename",Study!B2)','renameSheet',{name:'Later'}]
+]) test('recheck '+text+' after '+command+' before analysis, Export to R and AI',()=>{
+  const w=make({cells:[...cells,{col:3,row:1,text:'5',kind:'number',formula:text}]});
+  const other=w.sheets[1];
+  const read=()=>checkColumnData(columnValues(w,w.sheets.indexOf(other),{columns:[3],first:2,last:2}));
+  read();
+  assert.ok(action(w,command,opts).changed);w.changed();
+  assert.throws(read,/Recalculate/);
+  const i=w.sheets.indexOf(other);
+  assert.throws(()=>worksheetRImport(w,i,{},'entire'),/recalculate/i);
+  assert.equal(tutorData(w,i,{}, {columns:[3],firstRow:2,lastRow:2}).hasStaleFormulas,true);
+  if (command!=='deleteSheet') {
+    assert.notEqual(w.undo(),-1);w.changed();read();
+    assert.notEqual(w.redo(),-1);w.changed();assert.throws(read,/Recalculate/);
+  }
+});
+test('a subtotal in a defined name follows row visibility and Undo, even when the formula contains only the name',()=>{
+  const w = new WorkbookStore();
+  w.load({name:'Study',id:'source',formulaInputs:{hiddenRows:true,tabs:false,format:false},
+    sheets:[{name:'Data',rows:100,columns:4,headerRow:true,cells:[...cells,{col:3,row:2,text:'42',kind:'number',formula:'SUM(Amt)'}]}]});
+  assert.ok(action(w,'hideRows').changed); w.changed();
+  assert.equal(w.sheets[0].store.formulaUnavailable(3,2),true);
+  assert.equal(w.undo(),0); w.changed();
+  assert.equal(w.sheets[0].store.formulaUnavailable(3,2),false);
+});

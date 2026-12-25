@@ -501,6 +501,62 @@ class WorksheetTests(unittest.TestCase):
         self.assertEqual([ws['A2'].value, ws['A3'].value, ws['D2'].value], [3, 'end', None])
         self.shifted(opened, [shift('deleteColumns', col=3)])
 
+    def test_rule_uses_first_surviving_cell(self):
+        from openpyxl.formatting.rule import FormulaRule
+        self.book.create_sheet('Control')['A2'] = 17
+        for region, formula, cut, expected, applied in (
+                ('D2:D9', '$A2>0', shift('deleteRows', row=1), '$A2>0', 'D2:D8'),
+                ('D2:D9', 'A3>0', shift('deleteRows', row=1, height=2), 'A3>0', 'D2:D7'),
+                ('B3:E3', 'B$2>0', shift('deleteColumns', col=1), 'B$2>0', 'B3:D3'),
+                ('D2:D9', 'D2>C2', shift('up', col=3, row=1), 'D2>C3', 'D2:D8'),
+                ('B3:E3', 'B3>B2', shift('left', col=1, row=2), 'B3>C2', 'B3:D3'),
+                ('D2:D9', 'Control!A2>$A$1', shift('deleteRows', row=1), 'Control!A3>$A$1', 'D2:D8'),
+                ('D2:D9', 'A$2>0', shift('deleteRows', row=1), '#REF!>0', 'D2:D8'),
+                ('D2:D9', '$A$2>0', shift('deleteRows', row=1), '#REF!>0', 'D2:D8'),
+                ('D2:D9', '$A2>0', shift('deleteRows', row=2), '$A2>0', 'D2:D8'),
+                ('D2:D9', '$A2>0', shift('insertRows', row=0), '$A3>0', 'D3:D10')):
+            with self.subTest(formula=formula, cut=cut):
+                rule = DataValidation(type='custom', formula1=formula)
+                rule.add(region)
+                self.study.add_data_validation(rule)
+                self.study.conditional_formatting.add(region, FormulaRule(formula=[formula]))
+                self.book.save(self.source)
+                self.study.data_validations.dataValidation.clear()
+                del self.study.conditional_formatting[region]
+                self.shifted(self.open(self.source), [cut])
+                ws = openpyxl.load_workbook(self.out)['Study']
+                dv, = ws.data_validations.dataValidation
+                cf, = ws.conditional_formatting
+                self.assertEqual((str(dv.sqref), dv.formula1, str(cf.sqref), cf.rules[0].formula),
+                                 (applied, expected, applied, [expected]))
+
+    def test_rule_first_range_removed(self):
+        rule = DataValidation(type='whole', operator='between', formula1='$B2', formula2='Control!B2')
+        rule.add('D2:D3')
+        rule.add('D5:D9')
+        self.study.add_data_validation(rule)
+        self.book.create_sheet('Control')['B5'] = 17
+        self.book.save(self.source)
+        self.shifted(self.open(self.source), [shift('deleteRows', row=1, height=2)])
+        dv, = openpyxl.load_workbook(self.out)['Study'].data_validations.dataValidation
+        self.assertEqual((str(dv.sqref), dv.formula1, dv.formula2), ('D3:D7', '$B3', 'Control!B5'))
+
+    def test_extended_rule_origin(self):
+        xm = '{http://schemas.microsoft.com/office/excel/2006/main}'
+        x14 = '{http://schemas.microsoft.com/office/spreadsheetml/2009/9/main}'
+        part = 'xl/worksheets/sheet1.xml'
+        self.book.save(self.source)
+        sheet = ET.fromstring(parts(self.source)[part])
+        ext = ET.SubElement(ET.SubElement(sheet, NS+'extLst'), NS+'ext', uri='{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}')
+        rules = ET.SubElement(ext, x14+'dataValidations', count='1')
+        dv = ET.SubElement(rules, x14+'dataValidation', type='custom')
+        ET.SubElement(ET.SubElement(dv, x14+'formula1'), xm+'f').text = '$B2>0'
+        ET.SubElement(dv, xm+'sqref').text = 'D2:D9'
+        repack(self.source, {part: ET.tostring(sheet)})
+        self.shifted(self.open(self.source), [shift('deleteRows', row=1)])
+        rule = ET.fromstring(parts(self.out)[part]).find('.//'+x14+'dataValidation')
+        self.assertEqual((rule.find(xm+'sqref').text, rule.find('.//'+xm+'f').text), ('D2:D8', '$B2>0'))
+
     def test_features_go_with_their_cells(self):
         from openpyxl.formatting.rule import CellIsRule
         ws = self.study
@@ -626,6 +682,32 @@ class WorksheetTests(unittest.TestCase):
             with self.subTest(edits=edits):
                 self.save(opened, edits, values)
                 self.assertIsNone(self.saved_result('Other', 'A1'))
+
+    def test_formula_dependencies_on_tabs_and_layout(self):
+        # Separate workbooks so a different volatile function cannot mask a missing check.
+        from openpyxl.workbook.defined_name import DefinedName
+        self.book.create_sheet('Other')
+        rename = [dict(name='Revised', sourceName='Study'), tab('Other')]
+        width = [tab(widths=[dict(col=0, width=25)]), tab('Other')]
+        hidden = [tab(hiddenSpans=[span(1, 1)]), tab('Other')]
+        for formula, value, dependency, edits in [
+                ('_xlfn.SHEET()', 2, 'tabs', [dict(name='New', sourceName=None), tab(), tab('Other')]),
+                ('_xlfn.SHEETS()', 2, 'tabs', [tab('Other')]),
+                ('INDIRECT("Study!B2")', 12, 'tabs', rename),
+                ('INDEX(CELL("width",Study!A1),1)', 8, 'format', width),
+                ('SUM(Amt)', 28, 'hiddenRows', hidden)]:
+            with self.subTest(formula=formula):
+                if formula == 'SUM(Amt)':
+                    self.book.defined_names.add(DefinedName('Amt', attr_text='SUBTOTAL(109,Study!$B$2:$B$3)'))
+                self.book['Other']['B2'] = '=' + formula
+                self.book.save(self.source)
+                self.results({'xl/worksheets/sheet2.xml': {'B2': value}})
+                opened = self.open(self.source)
+                self.save(opened, edits)
+                self.assertIsNone(self.saved_result('Other', 'B2'))
+                self.assertTrue(opened['formulaInputs'][dependency])
+                self.save(opened, [tab(freeze=dict(col=1, row=1)), tab('Other')])
+                self.assertEqual(self.saved_result('Other', 'B2'), value)
 
     def test_hidden_rows_change_only_subtotals(self):
         self.study['C2'], self.study['C3'] = '=B2-A2', '=SUBTOTAL(109,B2:B3)'
@@ -795,6 +877,56 @@ class WorksheetTests(unittest.TestCase):
             self.assertFalse(cell.protection.locked)
             self.assertIsNone(cell.fill.patternType)
             self.assertEqual(cell.value, self.study[addr].value)
+
+    def test_changed_table_heading_fails_atomically(self):
+        self.study.add_table(Table(displayName='Visits', ref='A1:B3'))
+        self.book.create_sheet('Control')['B2'] = '=SUM(Visits[Value])'
+        self.book.save(self.source)
+        original = self.source.read_bytes()
+        opened = self.open(self.source)
+        for cuts, c, r, value, kind, cell in (([], 1, 0, 'Updated', 'text', 'B1'),
+                                              ([], 1, 0, '', 'blank', 'B1'),
+                                              ([], 1, 0, '42', 'number', 'B1'),
+                                              ([shift('insertRows')], 1, 1, 'ID', 'text', 'B2'),
+                                              ([shift('insertColumns', col=1)], 2, 0, 'New', 'text', 'C1')):
+            with self.subTest(cuts=cuts, value=value):
+                edits = [tab(shifts=cuts), tab('Control')]
+                self.save(opened, edits, {'Study': [dict(col=c, row=r, text=value, kind=kind)]},
+                          fail='Study!' + cell + ' is an Excel table heading')
+                self.assertEqual(self.source.read_bytes(), original)
+        self.save(opened, [tab(), tab('Control')], {'Study': [
+            dict(col=1, row=0, kind='text', text='Value'), number(1, 1, 42), number(2, 0, 7)]})
+        result = openpyxl.load_workbook(self.out)
+        self.assertEqual(result['Study'].tables['Visits'].column_names, ['ID', 'Value'])
+        self.assertEqual((result['Study']['B2'].value, result['Study']['C1'].value), (42, 7))
+        self.assertEqual(result['Control']['B2'].value, '=SUM(Visits[Value])')
+
+    def test_changed_table_heading_fails_in_a_plain_save(self):
+        # The page sends no worksheetEdits when only values changed. A small workbook without formulas could then be patched through
+        # ClosedXML, which does not look at its tables: a sheet with a table must not go that way.
+        self.study.add_table(Table(displayName='Visits', ref='A1:B3'))
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        def plain(*cells):
+            self.out.write_bytes(b'untouched')
+            return self.request('save', id=opened['id'], path=str(self.out), sheets=[dict(name='Study', cells=list(cells))])
+        for value, kind in (('Updated', 'text'), ('', 'blank'), ('42', 'number')):
+            with self.subTest(value=value):
+                reply = plain(dict(col=1, row=0, text=value, kind=kind))
+                self.assertIn('Study!B1 is an Excel table heading', reply.get('error', ''))
+                self.assertEqual(self.out.read_bytes(), b'untouched')
+        reply = plain(dict(col=1, row=0, text='Value', kind='text'), number(1, 1, 42))
+        self.assertTrue(reply.get('ok'), reply)
+        self.assertEqual(inconsistencies(self.out), [])
+        self.assertEqual(openpyxl.load_workbook(self.out)['Study']['B2'].value, 42)
+
+    def test_table_without_heading_allows_first_row(self):
+        from openpyxl.worksheet.table import TableColumn
+        self.study.add_table(Table(displayName='Visits', ref='A2:B3', headerRowCount=0,
+                                   tableColumns=[TableColumn(id=1, name='ID'), TableColumn(id=2, name='Value')]))
+        self.book.save(self.source)
+        self.save(self.open(self.source), [tab()], {'Study': [number(1, 1, 55)]})
+        self.assertEqual(openpyxl.load_workbook(self.out)['Study']['B2'].value, 55)
 
     def test_mixed_table_header_follows_shift(self):
         self.study.add_table(Table(displayName='Visits', ref='A1:B3'))

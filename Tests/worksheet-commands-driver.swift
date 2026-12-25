@@ -289,6 +289,8 @@ extension AnalysisWorkflowTests {
         // Keys pressed over a number reach the cell as they are: letters and dates once ended as 0 or as another number.
         func press(_ text: String, sign: Bool = false) async throws {
             _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});true")
+            // After that Undo no cell is selected, and a worksheet that gets the keyboard then selects A1 itself: A2 must be drawn first.
+            try await wait { try await yes(reopened,"document.querySelector('label[for=cellValue]')?.textContent==='A2'") }
             // Go To gives the grid the focus in the next frame, and only while its cell is still the selected one: do not rely on it.
             let focused = try await yes(reopened,"(()=>{const canvas=document.querySelector('[data-testid=data-grid-canvas]');canvas.focus();return document.activeElement===canvas;})()")
             try check(focused && viewer.window.makeFirstResponder(reopened.web), "the worksheet has the keyboard for " + text)

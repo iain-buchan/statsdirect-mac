@@ -7,7 +7,20 @@ const out = new URL('../Content/Grid/', import.meta.url);
 await mkdir(out, {
   recursive: true
 });
+// Glide opens a cell for a typed character only where it is one of ASCII's: the £ of £5 and the É of Émile were lost as the first key. Here any
+// visible character opens it. A Glide that decides in other words stops the build, so that this is looked at again.
+const firstKey = {name: 'first-key', setup(bundle) {
+  let changed = 0;
+  bundle.onLoad({filter: /[\\/]glide-data-grid[\\/]dist[\\/]esm[\\/]data-editor[\\/]data-editor\.js$/}, async file => {
+    const source = await readFile(file.path, 'utf8'), ascii = '/[ -~]/g.test(event.key)';
+    if (source.split(ascii).length !== 2) throw new Error('Glide has changed how a key opens a cell: see firstKey in Grid/build.mjs.');
+    changed++;
+    return {contents: source.replace(ascii, String.raw`/^(?: |[^\p{C}\p{Z}])$/u.test(event.key)`), loader: 'js'};
+  });
+  bundle.onEnd(() => { if (!changed) throw new Error('Glide has moved the file that firstKey in Grid/build.mjs changes.'); });
+}};
 const result = await build({
+  plugins: [firstKey],
   absWorkingDir: fileURLToPath(new URL('.', import.meta.url)),
   metafile: true,
   entryPoints: {grid: 'main.tsx', 'chi-square': 'chi-square.tsx', operation: 'operation.tsx'},

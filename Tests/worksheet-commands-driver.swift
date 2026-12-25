@@ -321,7 +321,8 @@ extension AnalysisWorkflowTests {
             (WorksheetRegion.settings(region:Locale(identifier:name))["currency"] as? String)?.range(of:"\\p{Cf}",options:.regularExpression) == nil
         }, "a currency sign is read without the marks of right-to-left writing")
         let regional = order == "mdy" ? "2020-05-06" : order == "dmy" ? "2020-06-05" : "5/6/2020"
-        for (text, value, shown) in [("NA","NA","NA"),("2026-03-09","2026-03-09","2026-03-09"),("1,234.5","1234.5","1234.5"),("5/6/2020",regional,regional),
+        // The first key opens the cell also where it is not one of ASCII's: the sign of €5.50 and the É of Émile were lost. Euros are read in every region.
+        for (text, value, shown) in [("€5.50","5.5","5.5"),("Émile","Émile","Émile"),("NA","NA","NA"),("2026-03-09","2026-03-09","2026-03-09"),("1,234.5","1234.5","1234.5"),("5/6/2020",regional,regional),
                                      ("6%","0.06","6%"),("(5)","-5","-5"),("25:30","25:30:00","25:30:00")] {
             try await press(text)
             try await column(value + ",20,30,777")

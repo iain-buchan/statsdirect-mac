@@ -1871,7 +1871,15 @@ extension WorksheetAIHarness {
     func checkUnavailableResults() async throws {
         let book = viewer.newDocument(kind: "grid", title: "STALE_WORKBOOK", url: viewer.root.appendingPathComponent("Grid/index.html"))
         try await wait("the stale-result worksheet") { (try? await book.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool == true }
-        func load(_ a4: String, edit: Bool = false) async throws { _ = try await book.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});" + (edit ? "statsDirectGrid.setCellText({col:1,row:3,text:'50'});" : "") + "true") }
+        func shows(_ line: String) async -> Bool { ((try? await book.web.evaluateJavaScript("statsDirectGrid.csvData()")) as? String)?.contains(line) == true }
+        func load(_ a4: String, edit: Bool = false) async throws {
+            _ = try await book.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});true")
+            guard edit else { return }
+            // The page must show this workbook before the edit, which otherwise goes to the workbook that was open before it.
+            try await wait("the worksheet with A4's saved 30") { await shows("30,15") }
+            _ = try await book.web.evaluateJavaScript("statsDirectGrid.setCellText({col:1,row:3,text:'50'});true")
+            try await wait("the edit of B4") { await shows("30,50") }
+        }
         func make() async throws -> ScriptAIContext {
             let context = ScriptAIContext(viewer: viewer, script: nil, workbook: book, usesSessionConsent: false,
                                           worksheetAssist: true, automaticExample: false) { true }

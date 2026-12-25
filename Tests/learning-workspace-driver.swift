@@ -145,8 +145,15 @@ import Cocoa
         // saved 30 stale; a deliberately shorter range and a valid saved result are read.
         let staleBook=v.newDocument(kind:"grid",title:"STALE_WORKBOOK",url:v.root.appendingPathComponent("Grid/index.html"))
         try await wait {(try? await staleBook.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool==true}
+        func shows(_ line: String) async -> Bool {((try? await staleBook.web.evaluateJavaScript("statsDirectGrid.csvData()")) as? String)?.contains(line)==true}
         func staleWorkspace(_ a4: String, edit: Bool = false) async throws -> LearningWorkspace {
-            _=try await staleBook.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});" + (edit ? "statsDirectGrid.setCellText({col:1,row:3,text:'50'});" : "") + "true")
+            _=try await staleBook.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});true")
+            if edit {
+                // The page must show this workbook before the edit, which otherwise goes to the workbook that was open before it.
+                try await wait {await shows("30,15")}
+                _=try await staleBook.web.evaluateJavaScript("statsDirectGrid.setCellText({col:1,row:3,text:'50'});true")
+                try await wait {await shows("30,50")}
+            }
             var settled=staleBook.gridVersion
             for _ in 0..<20 { try await Task.sleep(nanoseconds:100_000_000); if staleBook.gridVersion==settled { break }; settled=staleBook.gridVersion }
             learn.learningSourceID=staleBook.id

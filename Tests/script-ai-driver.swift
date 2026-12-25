@@ -341,7 +341,7 @@ import WebKit
         try check(ai.conversations[first.id]?.messages.isEmpty==true && ai.shareScript.state == .off && ai.shareWorkbook.state == .off,"New conversation removes prior context from subsequent prompts")
         let nativeMenus=NSApp.mainMenu!.items.compactMap(\.submenu)
         let menuTitles=nativeMenus.map(\.title)
-        try check(menuTitles==["StatsDirect","File","Edit","Format","Data","Analysis","Graphics","Window","Help"],
+        try check(menuTitles==["StatsDirect","File","Edit","Format","Worksheet","Data","Analysis","Graphics","Window","Help"],
                   "the macOS menu bar retains every application menu, with Window before Help")
         let file=nativeMenus.first{$0.title=="File"}!
         let close=file.items.first{$0.action==#selector(Viewer.closeTab)}!
@@ -456,7 +456,15 @@ import WebKit
     @MainActor static func checkUnavailableResults(_ v: Viewer) async throws {
         let book=v.newDocument(kind:"grid",title:"STALE_WORKBOOK",url:v.root.appendingPathComponent("Grid/index.html"))
         try await wait { (try? await book.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool==true }
-        func load(_ a4: String, edit: Bool = false) async throws { _=try await book.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});" + (edit ? "statsDirectGrid.setCellText({col:1,row:3,text:'50'});" : "") + "true") }
+        func shows(_ line: String) async -> Bool { ((try? await book.web.evaluateJavaScript("statsDirectGrid.csvData()")) as? String)?.contains(line)==true }
+        func load(_ a4: String, edit: Bool = false) async throws {
+            _=try await book.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'STALE_WORKBOOK',formulaCount:1,sheets:[{name:'S',rows:6,columns:2,headerRow:true,cells:[{col:0,row:0,text:'Response',kind:'text'},{col:0,row:1,text:'10',kind:'number'},{col:0,row:2,text:'20',kind:'number'},\(a4),{col:1,row:3,text:'15',kind:'number'}]}]});true")
+            guard edit else { return }
+            // The page must show this workbook before the edit, which otherwise goes to the workbook that was open before it.
+            try await wait { await shows("30,15") }
+            _=try await book.web.evaluateJavaScript("statsDirectGrid.setCellText({col:1,row:3,text:'50'});true")
+            try await wait { await shows("30,50") }
+        }
         func values(_ read: [String:Any]) -> [String] { ((read["columns"] as? [[String:Any]])?.first?["values"] as? [Any] ?? []).compactMap { $0 as? String } }
         let missing="{col:0,row:3,text:'',kind:'blank',formula:'B4*2'}", cached="{col:0,row:3,text:'30',kind:'number',formula:'B4*2'}"
         let explicit:[String:Any]=["documentId":book.id,"columns":[0],"firstRow":2,"lastRow":4], implicit:[String:Any]=["documentId":book.id,"columns":[0],"firstRow":2]

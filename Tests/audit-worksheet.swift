@@ -85,10 +85,12 @@ extension CopilotChecks {
                 mock.latest.contains("QZ_RETIRED_WORKSHEET") && !mock.latest.contains("94001") && pane.conversationMessages.last?["reads"] == "[]",
                 "a worksheet left out warns, sends no cells and keeps no receipt, and the conversation so far still goes (Windows)")
         try await put("Hidden",b3,cursor,"A2",hidden:"[{first:2,last:2}]")
+        try await agreeToShare(pane,"a hidden row withdraws sharing")
         let hidden = try await ask("Check what was provided.")
         observe(hidden == 1 && mock.snapshots.isEmpty && StreamingChecks.label(pane.view,"worksheet-ai-notice").contains(ScriptAIContext.snapshotHidden),
                 "hidden rows omit the whole worksheet with a visible warning")
         try await put("Errors","{col:1,row:2,text:'#N/A',kind:'error'}",cursor,"A2")
+        try await agreeToShare(pane,"a sheet with no hidden row in its place withdraws sharing")
         let errors = try await ask("Do you have usable values?")
         observe(errors == 1 && mock.snapshots.isEmpty && StreamingChecks.label(pane.view,"worksheet-ai-notice").contains(ScriptAIContext.snapshotErrors),
                 "worksheet errors cannot silently remove part of a snapshot")

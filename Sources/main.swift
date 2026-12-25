@@ -523,18 +523,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
         if let editor = activeGraphEditor {
             // Save asks for a name the first time, and then saves to the same file (Windows 5.4.17).
-            if menuItem.action == #selector(saveDocument) {
-            guard let doc = active else { return false }
-            switch doc.kind {
-            case "learn": menuItem.title = "Export Learning Record…"
-            case "r": menuItem.title = doc.rPane?.language == "R" ? "Save R Script…" : "Save Script…"
-            case "grid": menuItem.title = doc.worksheetSave.title
-            case "analysis": menuItem.title = "Save Table…"
-            case "report": menuItem.title = doc.reportFileURL == nil ? "Save Report…" : "Save Report"
-            default: menuItem.title = "Save PDF…"
-            }
-            return doc.kind != "operation" && !doc.fileBusy && !doc.gridUnavailable
-        }
+            if menuItem.action == #selector(saveDocument) { menuItem.title = editor.hasFile ? "Save Diagram" : "Save Diagram…"; return editor.ready }
             if menuItem.action == #selector(saveDocumentAs) { menuItem.title = "Save Diagram As…"; return editor.ready }
             if menuItem.action == #selector(editCommand(_:)), editor.hasKeyboard { return editor.ready }
             if menuItem.action == #selector(printPage), !helpPane.isFocused { return editor.ready && editor.drawn }
@@ -588,7 +577,18 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             menuItem.title = "Save"
             return active?.fileBusy == false
         }
-        if menuItem.action == #selector(saveDocument) { menuItem.title = active?.kind == "learn" ? "Export Learning Record…" : active?.kind == "r" ? (active?.rPane?.language == "R" ? "Save R Script…" : "Save Script…") : active?.kind == "grid" ? (active?.rDataFormat != nil ? "Save R Data…" : active?.csvSaveName == nil ? "Save Excel…" : "Save CSV or TSV…") : active?.kind == "analysis" ? "Save Table…" : active?.kind == "report" ? (active?.reportFileURL != nil ? "Save Report" : "Save Report…") : "Save PDF…"; return active != nil && active?.kind != "operation" && active?.fileBusy == false && active?.gridUnavailable == false }
+        if menuItem.action == #selector(saveDocument) {
+            guard let doc = active else { return false }
+            switch doc.kind {
+            case "learn": menuItem.title = "Export Learning Record…"
+            case "r": menuItem.title = doc.rPane?.language == "R" ? "Save R Script…" : "Save Script…"
+            case "grid": menuItem.title = doc.worksheetSave.title
+            case "analysis": menuItem.title = "Save Table…"
+            case "report": menuItem.title = doc.reportFileURL == nil ? "Save Report…" : "Save Report"
+            default: menuItem.title = "Save PDF…"
+            }
+            return doc.kind != "operation" && !doc.fileBusy && !doc.gridUnavailable
+        }
         if menuItem.action == #selector(saveDocumentAs) { menuItem.title = active?.kind == "report" ? "Save Report As…" : "Save As…"; return active != nil && active?.kind != "operation" && active?.fileBusy == false && active?.gridUnavailable == false }
         if [#selector(closeTab), #selector(printPage), #selector(saveDocument)].contains(menuItem.action) { return active != nil }
         return true

@@ -74,8 +74,13 @@ extension AnalysisWorkflowTests {
         try await values("30,777,10,20")
         try check(true,"fresh Paste and Undo work on the requested cell")
         try await select(1,1)
+        let save = NSMenuItem(title:"Save",action:#selector(Viewer.saveDocument),keyEquivalent:"s")
+        grid.csvSaveName = "Study.csv"
+        try check(viewer.validateMenuItem(save) && save.title == "Save CSV or TSV…", "ordinary CSV save names the data format")
         try await run("hideColumns")
         try await flag("hiddenColumns",true)
+        try check(viewer.validateMenuItem(save) && save.title == "Save Excel…", "a layout edit offers Excel so a CSV save cannot lose the hidden column")
+        grid.csvSaveName = nil
         try await select(0,1,3,4)
         _ = try await js(grid,"statsDirectGrid.editCommand('copy');true")
         try await wait { try await yes(grid,"document.querySelector('footer [role=status]').textContent.includes('1 hidden column')") }

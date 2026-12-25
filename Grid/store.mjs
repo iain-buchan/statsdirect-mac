@@ -168,17 +168,21 @@ function longWholeNumber(text) {
   return /^[+-]?\d+$/.test(text) && !Number.isSafeInteger(Number(text));
 }
 
-// A number typed or pasted in the way its cell shows numbers is that number, as in Excel: 6% where the worksheet shows percentages
-// (worksheet-appearance.mjs, displayText), 1,234.5 where it groups thousands. As text it would look like the numbers around it and
-// be missing from every analysis.
-function shownNumber(text, format) {
-  const entry = text.trim();
-  if (format === '0%' || format === '0.00%') {
-    if (/^[+-]?(?:\d+\.?\d*|\.\d+)\s*%$/.test(entry)) return Number((parseFloat(entry) / 100).toPrecision(15));
-  } else if (format === '#,##0.00' && /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?$/.test(entry)) {
-    const plain = entry.replaceAll(',', '');
-    if (!longWholeNumber(plain)) return Number(plain);
+const DECIMAL_COMMA = Intl.NumberFormat().formatToParts(1.1).find(part => part.type === 'decimal')?.value === ',';
+// A number typed with separators is that number, as Help says: 1,234.5, or 3,5 and 1.234,5 where the region writes a decimal comma.
+// So is one typed or pasted in the way its cell shows numbers, as in Excel: 6% where the worksheet shows percentages
+// (worksheet-appearance.mjs, displayText), 1,234.5 where it groups thousands. As text it would look like the numbers around it, and
+// an analysis would refuse the column.
+export function enteredNumber(text, format, typed, decimalComma = DECIMAL_COMMA) {
+  const written = text.trim(), percent = (format === '0%' || format === '0.00%') && written.endsWith('%');
+  let entry = percent ? written.slice(0, -1).trimEnd() : written;
+  if (typed || format === '#,##0.00') {
+    if (decimalComma && /^[+-]?(?:\d+|[1-9]\d{0,2}(?:\.\d{3})+),\d+$/.test(entry)) entry = entry.replaceAll('.', '').replace(',', '.');
+    else if (/^[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d*)?$/.test(entry)) entry = entry.replaceAll(',', '');
   }
+  if (entry === written || !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(entry)) return;
+  if (percent) return Number((Number(entry) / 100).toPrecision(15));
+  if (!longWholeNumber(entry)) return Number(entry);
 }
 
 export class Column {
@@ -556,7 +560,9 @@ export class GridStore {
   // edits: [[col, row, text, kind?]]. An explicit kind (as the grid names them: number, text,
   // datetime, timespan, boolean, error) is kept, as when cells move; otherwise the kind is derived
   // from the text. Returns true if anything changed.
-  apply(edits, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null) {
+  // What is typed in the worksheet, or in the line above it.
+  type(edits) { return this.apply(edits, this.rows, this.columns.length, [], null, true); }
+  apply(edits, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null, typed = false) {
     const byColumn = new Map();
     for (const [c, r, value, kind] of edits) {
       let b = byColumn.get(c);
@@ -565,9 +571,9 @@ export class GridStore {
       b.rows.push(r); b.nums.push(n); b.kinds.push(typeof kind === 'string' && KIND_INDEX.has(kind) ? kind : undefined);
       if (Number.isNaN(n)) b.texts.set(b.rows.length - 1, text);
     }
-    return this.applyBatches([...byColumn.values()], rows, cols, inserts, metadata);
+    return this.applyBatches([...byColumn.values()], rows, cols, inserts, metadata, typed);
   }
-  applyBatches(batches, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null) {
+  applyBatches(batches, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null, typed = false) {
     if (this.locked) throw new Error('This worksheet is locked.');
     if (rows > MAX_ROWS || cols > MAX_COLS) throw new Error('This exceeds the Excel worksheet dimensions.');
     if (inserts.length && this.autoFilter) throw new Error('Remove AutoFilter before inserting results.');
@@ -613,9 +619,9 @@ export class GridStore {
         const flags = col.flagsAt(r), input = flags >>> INPUT_SHIFT;
         const original = input ? {kind: KINDS[input - 1]} : flags & LOADED ? this.loaded(origins.get(col), r) : undefined;
         const explicit = b.kinds?.[i];
-        if (this.formats.size && Number.isNaN(num) && !explicit && !inserts.length && text !== current && original?.kind !== 'text') {
-          const shown = shownNumber(text, this.formats.get(c + ',' + r)?.numberFormat);
-          if (shown !== undefined) text = String(num = shown);
+        if ((typed || this.formats.size) && Number.isNaN(num) && !explicit && !inserts.length && text !== current && original?.kind !== 'text') {
+          const entered = enteredNumber(text, this.formats.get(c + ',' + r)?.numberFormat, typed);
+          if (entered !== undefined) text = String(num = entered);
         }
         const kind = text === '' ? BLANK : explicit ? KIND_INDEX.get(explicit) : deriveKind(text, original);
         const oldKind = col.kindAt(r);

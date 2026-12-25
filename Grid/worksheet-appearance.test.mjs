@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
-import {MAX_ROWS} from './store.mjs';
+import {MAX_ROWS, enteredNumber} from './store.mjs';
 import {worksheetView} from './worksheet-view.mjs';
 import {appearanceAction, displayText, fittedWidths, columnPixels} from './worksheet-appearance.mjs';
 
@@ -51,6 +51,27 @@ test('A number typed or pasted in the way its cell shows numbers is that number,
   book.changed();
   assert.deepEqual(book.export().sheets[0].cells.filter(c=>c.row===4).map(c=>c.kind),['number','number','number','number']);
   store.undo();assert.equal(store.get(0,4),'');store.redo();assert.equal(store.get(0,4),'0.05');
+});
+test('What is typed is stored as typed, over a number as in an empty cell, and a number typed with separators is that number',()=>{
+  const {store}=make({hiddenSpans:[],cells:[{row:0,col:0,text:'9',kind:'number'},{row:9,col:0,text:'none',kind:'text'}]});
+  const typed=(text,r)=>{assert.equal(store.type([[0,r,text]]),true);const now=[store.get(0,r),store.kind(0,r)];store.undo();return now;};
+  for(const r of [0,1]) {
+    for(const text of ['NA','x','6%','2026-03-09','(5)','£5','5 mg','1,23','0,123','3,5','1.234,5','9,007,199,254,740,993'])
+      assert.deepEqual(typed(text,r),[text,'text']);
+    for(const [text,number] of [['1,234.5','1234.5'],['-12,345,678','-12345678'],[' 1,300 ','1300'],['+1,234.','1234'],['7','7'],['12.50','12.50'],['-','-']])
+      assert.deepEqual(typed(text,r),[number,number==='-'?'text':'number']);
+  }
+  assert.deepEqual(typed('1,234',9),['1,234','text']);                      // the file has text in this cell
+  assert.equal(store.get(0,0),'9');assert.equal(store.get(0,1),'');
+  store.paste(0,1,'1,234');assert.deepEqual([store.get(0,1),store.kind(0,1)],['1,234','text']);
+});
+test('Where the region writes a decimal comma, a typed comma is the decimal sign',()=>{
+  const typed=(text,format,given=true)=>enteredNumber(text,format,given,true);
+  for(const [text,number] of [['3,5',3.5],['-0,25',-0.25],['1,234',1.234],['1.234,5',1234.5],['12.345.678,9',12345678.9],['1,234.5',1234.5],['1,234,567',1234567]])
+    assert.equal(typed(text),number);
+  assert.equal(typed('6,5 %','0%'),0.065);assert.equal(typed('1,234','#,##0.00',false),1.234);
+  for(const text of ['3,','a,b','1,2,3','1.23,5','NA','6,5%'])assert.equal(typed(text),undefined);
+  assert.equal(typed('3,5','General',false),undefined);
 });
 test('Auto-fit Width measures only selected visible values and commits all widths together',async()=>{
   const {book,store}=make(), measured=[];

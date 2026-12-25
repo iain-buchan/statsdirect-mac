@@ -285,6 +285,28 @@ extension AnalysisWorkflowTests {
         _ = try await js(reopened,"statsDirectGrid.undo();true")
         try await column("10,20,30,777")
         try check(true,"Return leaves hidden cells unfilled")
+        // Keys pressed over a number reach the cell as they are: letters and dates once ended as 0 or as another number.
+        for (text, value) in [("NA","NA"),("2026-03-09","2026-03-09"),("1,234.5","1234.5")] {
+            _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});true")
+            try check(viewer.window.makeFirstResponder(reopened.web), "the worksheet has the keyboard for " + text)
+            var typed = ""
+            for character in text.map(String.init) + ["\r"] {
+                for type: NSEvent.EventType in [.keyDown, .keyUp] {
+                    guard let key = NSEvent.keyEvent(with:type,location:.zero,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                        windowNumber:viewer.window.windowNumber,context:nil,characters:character,charactersIgnoringModifiers:character,
+                        isARepeat:false,keyCode:character == "\r" ? 36 : 0) else { throw NSError(domain:"Cannot create a key event",code:1) }
+                    viewer.window.sendEvent(key)
+                }
+                if character == "\r" { break }
+                typed += character
+                try await wait { try await yes(reopened,"document.querySelector('#portal textarea')?.value==='\(typed)'") }
+            }
+            try await wait { try await yes(reopened,"!document.querySelector('#portal textarea')") }
+            try await column(value + ",20,30,777")
+            _ = try await js(reopened,"statsDirectGrid.undo();true")
+            try await column("10,20,30,777")
+        }
+        try check(true,"typing over a number stores what was typed, as one Undo step")
         _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:2,width:1,height:1});true")
         try await run("deleteRow")
         try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:4}).columns[0].values.join(',')==='10,30,777'") }

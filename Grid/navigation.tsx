@@ -1,5 +1,5 @@
 import React from 'react';
-import { CompactSelection, GridCellKind, isObjectEditorCallbackResult, numberCellRenderer, textCellRenderer,
+import { CompactSelection, GridCellKind, isObjectEditorCallbackResult, textCellRenderer,
   type DataEditorRef, type GridSelection, type Item, type GridCell, type ProvideEditorCallback, type ProvideEditorComponent } from '@glideapps/glide-data-grid';
 
 type Movement = readonly [-1 | 0 | 1, -1 | 0 | 1];
@@ -70,7 +70,6 @@ function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<
 // Retain Glide's parsing, formatting, validation, Tab and Escape behaviour.
 export function makeArrowKeyEditor(track?: TrackEdit): ProvideEditorCallback<GridCell> {
   const textEditor = withArrowNavigation(textCellRenderer.provideEditor!, track);
-  const numberEditor = withArrowNavigation(numberCellRenderer.provideEditor!, track);
-  return cell => cell.kind === GridCellKind.Text ? textEditor(cell) : cell.kind === GridCellKind.Number ? numberEditor(cell) : undefined;
+  return cell => cell.kind === GridCellKind.Text ? textEditor(cell) : undefined;
 }
 export const arrowKeyEditor = makeArrowKeyEditor();

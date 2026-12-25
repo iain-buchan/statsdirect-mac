@@ -291,7 +291,7 @@ function App() {
     try {
       if (commit && (edit.store.version !== edit.version || !workbook.sheets.some(sheet => sheet.store === edit.store)))
         throw new Error('The worksheet changed while you were typing. Check the cell and enter the value again.');
-      if (commit && edit.text !== edit.original && edit.store.apply([[...edit.cell, edit.text]])) changed();
+      if (commit && edit.text !== edit.original && edit.store.type([[...edit.cell, edit.text]])) changed();
       if (!commit) setValue(edit.original);
       return true;
     } catch (error) {
@@ -322,19 +322,13 @@ function App() {
     const c = view.columns.at(x), r = view.rows.at(y);
     const raw = store.get(c, r);
     const kind = cellKind(store, c, r);
-    const n = kind === 'number' ? Number(raw) : NaN;
     const format = store.formats.get(c + ',' + r);
     const displayData = displayText(raw,kind,format?.numberFormat,workbook.sheets[sheetIndex].date1904);
     const appearance = cellAppearance(format,store.settings);
     // A formula cell, or a cell of an array, spill or data-table result: Excel calculates it, and the store refuses edits to it.
     const locked = store.locked || store.readOnly(c, r);
-    return Number.isFinite(n) ? {
-      kind: GridCellKind.Number,
-      data: n,
-      displayData, ...appearance,
-      allowOverlay: !locked,
-      readonly: locked
-    } : {
+    // Numbers are edited as text too: Glide's number editor drops what cannot be part of a number, so NA typed over 9 was saved as 0.
+    return {
       kind: GridCellKind.Text,
       data: raw,
       displayData, ...appearance,
@@ -1210,7 +1204,7 @@ function App() {
     onCellsEdited={items => {
         attempt(() => {
           requireOneWorksheetArea(selectionRef.current, 'edit selected cells');
-          const applied = store.apply(items.map(({
+          const applied = store.type(items.map(({
             location: [c, r],
             value
           }) => [view.columns.at(c), view.rows.at(r), 'data' in value ? String(value.data ?? '') : '']));

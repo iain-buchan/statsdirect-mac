@@ -118,6 +118,23 @@ test('a typed editor commits once to the physical coordinate before range pickin
   w.api().undo();
   assert.equal(w.text()[2][2],'C3');
 });
+test('A number cell takes what is typed, in the grid and in the line above it, as one Undo step',()=>{
+  const w=worksheet();
+  w.api().applyWorkbook({name:'Numbers',sheets:[{name:'Data',rows:3,columns:2,headerRow:false,cells:[{row:0,col:0,text:'9',kind:'number'},{row:1,col:0,text:'0.11',kind:'number'}],
+    styles:[{row:1,col:0,numberFormat:'0%'}]}]});
+  w.render();
+  const cell=(x,y)=>w.grid().getCellContent([x,y]);
+  assert.deepEqual([[0,0],[0,1],[1,0]].map(([x,y])=>[cell(x,y).kind,cell(x,y).data,cell(x,y).displayData]),
+    [[Glide.GridCellKind.Text,'9','9'],[Glide.GridCellKind.Text,'0.11','11%'],[Glide.GridCellKind.Text,'','']]);
+  const inGrid=(y,text)=>{const editor=w.edit(0,y);editor.type(text);w.api().finishValueEdit();};
+  const above=(y,text)=>{w.select(0,y);w.find(n=>n.props.id==='cellValue').onChange({currentTarget:{value:text}});w.api().finishValueEdit();};
+  for (const type of [inGrid,above]) for (const [y,text,value,before] of [[0,'NA','NA','9'],[0,'2026-03-09','2026-03-09','9'],[0,'6%','6%','9'],[0,'1,234.5','1234.5','9'],[1,'6%','0.06','0.11']]) {
+    type(y,text);w.render();
+    assert.equal(cell(0,y).data,value);
+    w.api().undo();w.render();
+    assert.equal(cell(0,y).data,before);
+  }
+});
 test('Copy preserves manually hidden rows and columns and asks before replacing hidden cells',()=>{
   const w=worksheet();
   w.select(0,0,3,3);

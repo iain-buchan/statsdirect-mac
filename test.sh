@@ -19,6 +19,8 @@ python3 Tests/test_combined_forms.py
 # A selection that does not fit an earlier one (a two-way repeat, covariance outcomes, grouped ranges) is asked for again in Windows's words.
 python3 Tests/test_two_way_repeats.py
 python3 Tests/test_covariance_pairs.py
+# Random worksheets and selections: the numbers of an analysis are those of the cells that were selected, whatever they hold and whatever is hidden.
+python3 Tests/test_random_selections.py
 # The engine's record of a run and the R scripts its writer makes from it (the statsdirect_r_script entry), run in R against the engine's results.
 python3 Tests/test_run_record.py Tests/operation-driver Tests/engine-driver
 # R session files (.sdrsession): the engine's writer and reader, and the reader's refusals.

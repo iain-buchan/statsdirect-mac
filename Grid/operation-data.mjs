@@ -23,8 +23,10 @@ export function worksheetRows(source, selected, requiredLength, matched) {
   if (requiredLength) {
     const ownLast=source?.range && Math.min(source.rows??source.range.last,source.range.last);
     if (ownLast && axes.rows.count(first-1,ownLast-1)===requiredLength) return {first,last:ownLast};
+    // The first selection may reach below the last row in use, where every column is empty. This one stops there, and the engine ends the two together.
+    const end=Math.min(matched?.last,source?.rows??Infinity);
     if (Number.isInteger(matched?.first) && Number.isInteger(matched?.last) && axes.rows.count(matched.first-1,matched.last-1)===requiredLength
-        && matched.first>=(source?.firstRow??1) && matched.last<=(source?.rows??matched.last)) return {first:matched.first,last:matched.last,matched:true};
+        && matched.first>=(source?.firstRow??1) && matched.first<=end) return {first:matched.first,last:end,matched:true};
     return {first,last:axes.rows.end(first-1,requiredLength)+1};
   }
   if (source?.range) return {first,last:Math.max(first,Math.min(source.rows,source.range.last))};

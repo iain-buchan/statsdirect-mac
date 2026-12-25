@@ -796,7 +796,8 @@ internal static class HostParameters {
                     if (skipMissing && x == Constant.MISSING) continue;
                     values.Add(x);
                 }
-                if (values.Count == 0) throw new ArgumentException($"Group '{groups[i]}' has no numeric observations.");
+                // Whether or not the method leaves missing values out, as Windows' BuildGroupsByIdentifier.
+                if (values.All(x => x == Constant.MISSING)) throw new ArgumentException(HostComplexData.NoNumbers(groups[i]));
                 output.Variables.Add(new DoubleVariable(values.ToArray(), groups.Count > 1 ? dataVariable.Title + "_" + groupTitle + "_" + groups[i] : dataVariable.Title));
             }
             return output;
@@ -818,7 +819,7 @@ internal static class HostParameters {
             var occupied = new bool[perTreatment];
             for (int j = 0; j < rows; j++) {
                 if (groupIds[j] != i) continue;
-                if (blockIds[j] < 0) throw new ArgumentException($"Row {j + 1} has no block identifier.");
+                if (blockIds[j] < 0) throw new ArgumentException($"Row {j + 1} of the data selected has no block identifier.");
                 // Equal marginal counts do not establish one observation per treatment/block.
                 // Reject duplicates (including explicit missing values) before any value is overwritten.
                 if (occupied[blockIds[j]]) throw new ArgumentException($"Treatment '{groups[i]}' has more than one observation in block '{blockLabels[blockIds[j]]}'. Use a repeated/replicate measures method for repeated observations.");
@@ -843,7 +844,7 @@ internal static class HostParameters {
             bool blank = parts.Any(t => t == "" || t == "*");
             bool hasData = r < data.Length && data.Data[r] != Constant.MISSING;
             if (blank) {
-                if (hasData) throw new ArgumentException($"Row {r + 1}{(dataName == null ? "" : " of the " + dataName + " data")} has a value but no {what} identifier. Give every data row an identifier or leave the cell blank.");
+                if (hasData) throw new ArgumentException($"Row {r + 1} of the {(dataName == null ? "" : dataName + " ")}data selected has a value but no {what} identifier. Give every data row an identifier or leave the cell blank.");
                 ids[r] = -1; continue;
             }
             string label = string.Join(", ", parts);

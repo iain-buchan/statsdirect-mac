@@ -88,7 +88,8 @@ function toolbar() {
   const widthLabel=document.createElement('label');widthLabel.append('Width ');
   const width=document.createElement('input');width.type='number';width.min='80';width.step='1';width.dataset.format='pictureWidth';width.setAttribute('aria-label','Chart width in pixels');width.title='Width of the selected chart or picture, in pixels';
   width.onchange=()=>{if(width.value)command('pictureWidth',width.value);};
-  width.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();width.onchange();}};
+  // Return gives the keyboard back to the report, as in the size box: the next keys, such as Undo, act on the chart, which is still selected.
+  width.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();width.onchange();if(savedRange&&document.contains(savedRange.commonAncestorContainer))selectRange(savedRange);}};
   widthLabel.append(width,' px');picture.append(widthLabel);
   button(picture,'pictureFit','Fit','Fit the selected chart to the report width');
   const add=bar.querySelector('[data-command="addText"]');if(add){add.textContent='+ Text';add.title='Add a text section';add.setAttribute('aria-label','Add text');}
@@ -129,6 +130,7 @@ function edgePicture(node,last,tables=false) {
 }
 // The picture and the surrounding text must remain in their original result.
 // Standalone pictures, including those wrapped in a paragraph, have their own path.
+// `picture` is the outermost element with nothing but the picture in it, such as a span around it.
 function selectedInlinePicture() {
   const media=selectedPicture()?.closest('.report-media');
   const line=media?.closest('p,h1,h2,h3,h4,h5,h6,pre');
@@ -136,16 +138,30 @@ function selectedInlinePicture() {
   const picture=media.parentElement.closest('[contenteditable="false"]')||media;
   if(!line.contains(picture))return;
   for(let node=picture;node!==line;node=node.parentNode)
-    if([...node.parentNode.childNodes].some(n=>n!==node&&!sourceSpace(n)))return {picture,line};
+    if([...node.parentNode.childNodes].some(n=>n!==node&&!sourceSpace(n)))return {picture:node,line};
+}
+// What is typed with such a picture selected goes before the text that follows it, also where bold text ends with the picture and the
+// next word is outside it. If the picture ends its line, it goes before the picture.
+function placeForText({picture,line}) {
+  const place=document.createRange();place.setStartBefore(picture);
+  for(let node=picture;node!==line;node=node.parentNode) {
+    let next=node.nextSibling;while(sourceSpace(next))next=next.nextSibling;
+    if(!next)continue;
+    if(next.nodeName!=='BR')place.setStartAfter(node);
+    break;
+  }
+  place.collapse(true);return place;
 }
 // Native Return replaces a selected inline picture. Start the next line at the
 // far side of the picture, taking any following text and its formatting along.
+// A paragraph goes on as it was (aligned, coloured), as does a heading with text to take along.
 function breakAfterInlinePicture(soft) {
   const target=selectedInlinePicture();if(!target)return false;
   const {picture,line}=target;
   const tail=document.createRange();tail.selectNodeContents(line);tail.setStartAfter(picture);
-  const rest=tail.extractContents(),next=soft?line:document.createElement('p');
-  if(soft)line.append(document.createElement('br'));else line.after(next);
+  const rest=tail.extractContents(),next=soft?line:line.matches('p')||rest.textContent.trim()?line.cloneNode(false):document.createElement('p');
+  if(soft)line.append(document.createElement('br'));
+  else {next.removeAttribute('id');next.removeAttribute('data-report-caret');line.after(next);}
   const offset=next.childNodes.length;
   if(!rest.textContent&&!rest.querySelector('br,img,svg'))rest.append(document.createElement('br'));
   next.append(rest);
@@ -155,7 +171,7 @@ function breakAfterInlinePicture(soft) {
 // With no keydown, the text service calculates the next offset as if it had
 // replaced the selected chart. Commit from the actual insertion point instead.
 function commitAtSelectedPicture(event) {
-  if(!event.cancelable||!event.data||/[\r\n]/.test(event.data))return false;
+  if(!event.cancelable||!event.data||/[\r\n]/.test(event.data)||document.activeElement?.closest('.report-controls'))return false;
   const target=selectedInlinePicture();
   if(!target) {
     const media=selectedPicture()?.closest('.report-media');
@@ -167,11 +183,8 @@ function commitAtSelectedPicture(event) {
     window.getSelection().collapse(text,text.length);
     remember();changed('insertText');updateControls();return true;
   }
-  const {picture}=target;
-  let next=picture.nextSibling;while(sourceSpace(next))next=next.nextSibling;
   event.preventDefault();
-  const text=document.createTextNode(event.data);
-  if(next&&next.nodeName!=='BR')picture.after(text);else picture.before(text);
+  const text=document.createTextNode(event.data);placeForText(target).insertNode(text);
   const caret=document.createRange();caret.setStart(text,text.length);caret.collapse(true);selectRange(caret);
   remember();changed('insertText');updateControls();return true;
 }
@@ -225,8 +238,8 @@ function finishEdgeLine(commit=false) {
   else return;
   edgeLine=null;
 }
-// Down at the last chart, or on the last text line immediately above it, has
-// no editable row to move to. Leave other lines and extended selections alone.
+// Down at the last chart, or on the last line of text above it, has no editable row to move to. The chart may be in a paragraph or a result
+// of its own, and several may follow each other. Leave other lines and extended selections alone.
 function downToLastPicture() {
   const entry=region()?.lastElementChild;
   if(!entry?.matches(entrySelector))return false;
@@ -235,11 +248,23 @@ function downToLastPicture() {
   const selected=selectedPicture()?.closest('.report-media');
   if(selected)return selected===picture&&insertTextAfterPicture(picture,'end');
   const sel=window.getSelection();
-  if(!sel.rangeCount||!sel.isCollapsed||!entry.contains(sel.anchorNode))return false;
+  if(!sel.rangeCount||!sel.isCollapsed||!inRegion(sel.anchorNode))return false;
   const line=elementOf(sel.anchorNode)?.closest('p,h1,h2,h3,h4,h5,h6,pre');
-  if(line?.nextElementSibling!==picture)return false;
+  if(!line)return false;
+  for(let at=entry,block=pictureBlock(picture,at);;) {
+    let above=block.previousSibling;while(sourceSpace(above))above=above.previousSibling;
+    if(!above) {
+      if(block.parentElement!==at||!at.previousElementSibling?.matches(entrySelector))return false;
+      at=at.previousElementSibling;above=at.lastChild;while(sourceSpace(above))above=above.previousSibling;
+    }
+    if(above===line)break;
+    const other=edgePicture(above,true);
+    if(!other||pictureBlock(other,at)!==above)return false;
+    block=above;
+  }
+  // An empty line has no box for its caret.
   const caret=sel.getRangeAt(0).getBoundingClientRect();
-  if(!caret.height||caret.bottom+caret.height/2<line.getBoundingClientRect().bottom)return false;
+  if(caret.height?caret.bottom+caret.height/2<line.getBoundingClientRect().bottom:line.textContent.trim()||line.querySelectorAll('br').length>1)return false;
   return insertTextAfterPicture(picture,'end');
 }
 function placeBeside(entry,end) {
@@ -248,13 +273,13 @@ function placeBeside(entry,end) {
 }
 // Letters typed with a picture selected go below it too, as after Return: the browser put them into the text beside it, or dropped them,
 // or took the picture out. Backspace, Delete and a paste (`letters` is false) still act on the picture itself.
+// A chart's own button takes no letters.
 function lineBesidePicture(letters=true) {
+  if(letters&&document.activeElement?.closest('.report-controls'))return;
   const picture=letters&&selectedPicture()?.closest('.report-media');
   if(picture) {
-    if(insertTextAfterPicture(picture,'end'))return;
-    // One within a line of text: before the text that follows it. If it ends the line, the browser types before it.
-    let next=picture.nextSibling;while(sourceSpace(next))next=next.nextSibling;
-    if(next&&next.nodeName!=='BR'){const caret=document.createRange();caret.setStartAfter(picture);caret.collapse(true);selectRange(caret);}
+    const target=selectedInlinePicture();
+    if(target)selectRange(placeForText(target));else insertTextAfterPicture(picture,'end');
     return;
   }
   const selection=window.getSelection(),range=selection?.rangeCount?selection.getRangeAt(0):null,node=range?.startContainer;
@@ -266,16 +291,20 @@ function lineBesidePicture(letters=true) {
     if(after&&after===edgePicture(entry.firstChild,false,tables)){insertTextAfterPicture(after,'start');return;}
   }
 }
+// The picture with its protected container and the wrappers, such as a paragraph, that hold nothing else.
+function pictureBlock(media,entry) {
+  let block=media;
+  const protectedParent=media.parentElement.closest('[contenteditable="false"]');
+  if(protectedParent&&entry.contains(protectedParent))block=protectedParent;
+  while(block.parentElement!==entry&&!block.parentElement.matches('td,th,li')&&
+        [...block.parentNode.childNodes].every(n=>n===block||sourceSpace(n)))block=block.parentElement;
+  return block;
+}
 export function insertTextAfterPicture(media,edge='') {
   const entry=entryOf(media);
   if(!editing||!media?.matches('.report-media,table')||media.hidden||!entry||!inRegion(entry))return false;
-  let after=media;
-  // Exit a protected chart container, and picture-only paragraph wrappers.
-  const protectedParent=media.parentElement.closest('[contenteditable="false"]');
-  if(protectedParent&&entry.contains(protectedParent))after=protectedParent;
-  while(after.parentElement!==entry&&!after.parentElement.matches('td,th,li')&&
-        [...after.parentNode.childNodes].every(n=>n===after||sourceSpace(n)))after=after.parentElement;
-  if(after.parentElement.matches('p,h1,h2,h3,h4,h5,h6,pre'))return false;
+  const after=pictureBlock(media,entry);
+  if(after.parentElement.closest('p,h1,h2,h3,h4,h5,h6,pre'))return false;
   const paragraph=document.createElement('p');paragraph.append(document.createElement('br'));
   if(edge==='start')after.before(paragraph);else after.after(paragraph);
   const caret=document.createRange();caret.selectNodeContents(paragraph);caret.collapse(true);selectRange(caret);
@@ -593,6 +622,12 @@ export function reveal(id) {
   window.scrollTo({top:Math.max(0,top-gap),behavior:'auto'});
   return true;
 }
+// A new result that takes the keyboard. A key can come before the page hears of the new selection: until then the earlier one, perhaps a
+// chart, would be put back for it.
+export function focusResult(id) {
+  const entry=entryById(id);if(!entry)return;
+  const range=document.createRange();range.selectNodeContents(entry);range.collapse(true);selectRange(range);
+}
 export function selectAll(){return selectAllResults();}
 // What a right-click is on, for the host's context menu: the result, its help
 // and R, whether text is selected, whether a chart is there and the place is editable.
@@ -752,7 +787,7 @@ export function start({editing:initial=false,undo=false,redo=false,post:bridge=n
     if(range&&inRegion(range.startContainer))selectRange(range);
   });
   document.addEventListener('compositionstart',event=>{
-    if(!editing||!inRegion(event.target)||field(event.target))return;
+    if(!editing||!inRegion(event.target)||field(event.target)||event.target.closest('.report-controls'))return;
     composing=true;lineBesidePicture();replacing=!window.getSelection().isCollapsed;
   });
   document.addEventListener('compositionend',event=>{

@@ -275,3 +275,11 @@ test('a heading is not found in a hidden column or under a merged cell', () => {
   assert.deepEqual(places(w, ['A', 'Dose'], ['A', 'Sex']), ['Study!C', 'Study!E']);
   assert.deepEqual(places(w, ['B', 'Dose']), ['Study!B'], 'a link to a column that was hidden keeps its place');
 });
+test('a column that is found says when another one of the row has its heading', () => {
+  const twins = (w, ...links) => graphicalPlaces(w, links.map(([column, heading, row = 1]) => ({sheet: 'Study', row, column, heading}))).map(p => p && p.column + (p.twin ? ' twin' : ''));
+  const w = book(titled('Age', 'Dose', 'Dose', 'Sex', ''));
+  assert.deepEqual(twins(w, ['A', 'Age'], ['B', 'Dose'], ['D', 'Sex']), ['A', 'B twin', 'D']);
+  assert.deepEqual(twins(w, ['E', ''], ['B', '', 0]), ['E', 'B'], 'a blank heading and letters alone have no twin');
+  const hidden = book({...titled('Age', 'Dose', 'Dose', 'Sex', ''), hiddenSpans: [{columns: true, first: 1, last: 1}]});
+  assert.deepEqual(twins(hidden, ['C', 'Dose']), ['C'], 'a hidden column is not read');
+});

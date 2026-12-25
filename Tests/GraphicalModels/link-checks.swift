@@ -60,6 +60,17 @@ extension GraphicalChecks {
         try await set(study, 3, "Exam score"); try await set(study, 5, "Spare")
         try await wanted("the column moved back", "ABCDE")
 
+        // Another column gets the heading of a linked one: the link stays, and the variable's details say that there are two (Windows 5.4.20).
+        let twin = ". Another column in this row has the same heading. Check that column C is the one you want."
+        _ = try await js(web, "document.getElementById('variable').click();const s=document.getElementById('selected');s.value='practice';s.dispatchEvent(new Event('change'));return true")
+        let one = try await words("linkInfo")
+        try await set(study, 5, "Practice")
+        try await wait("the sentence about a second column with the heading") { try await words("linkInfo") == one + twin }
+        try await wanted("a link beside a second column with its heading", "ABCDE")
+        try await set(study, 5, "Spare")
+        try await wait("the sentence gone with the second column") { try await words("linkInfo") == one }
+        try check(!editor.changed && !one.contains("Another column"), "A second column with the heading of a linked one is pointed out in the variable's details, and only while it is there")
+
         // Undo after a move goes back to the user's last edit, with the link where the column is now.
         _ = try await js(web, "document.getElementById('variable').click();const s=document.getElementById('selected');s.value='survey';s.dispatchEvent(new Event('change'));const l=document.getElementById('label');l.value='Reply';l.dispatchEvent(new Event('change'));return true")
         try await set(study, 4, "Spare"); try await set(study, 6, "Survey reply")

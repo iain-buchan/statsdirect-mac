@@ -92,7 +92,8 @@ const folded = text => text.normalize('NFC').toUpperCase();
 //   names is searched when it is hidden too);
 // - a link by letters only (row 0) has its place while the worksheet is there.
 // Two links never get the same column: the one in its own place keeps it, otherwise neither gets it. The page that asks is told
-// places alone, never what a cell holds instead.
+// places alone, never what a cell holds instead, and `twin` when another column of that row has the heading too (Windows 5.4.20):
+// the heading alone cannot tell the two apart.
 export function graphicalPlaces(workbook, links) {
   const heading = (sheet, c, row) => headingText(sheet.store.get(c, row - 1), sheet.store.kind(c, row - 1)).normalize('NFC');
   const columnsOf = (sheet, row) => row <= sheet.store.rows ? Math.min(sheet.store.columns.length, MAX_COLS) : 0;
@@ -126,9 +127,10 @@ export function graphicalPlaces(workbook, links) {
   for (const p of found) if (p?.mine) own.add(spot(p.sheet, p.c));
   const wanted = new Map();
   for (const p of found) if (p && !p.mine) wanted.set(spot(p.sheet, p.c), (wanted.get(spot(p.sheet, p.c)) ?? 0) + 1);
-  return found.map(p => {
+  return found.map((p, i) => {
     if (!p || (!p.mine && (own.has(spot(p.sheet, p.c)) || wanted.get(spot(p.sheet, p.c)) > 1))) return null;
-    return {sheet: p.sheet.name, column: columnName(p.c)};
+    const {row, heading} = links[i], twin = row > 0 && headings(p.sheet, row).get(heading.normalize('NFC'))?.length > 1;
+    return {sheet: p.sheet.name, column: columnName(p.c), ...(twin ? {twin} : {})};
   });
 }
 

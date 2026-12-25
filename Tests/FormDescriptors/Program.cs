@@ -425,7 +425,9 @@ foreach(var operation in TemplateFactory.Operations.Values.OrderBy(o=>o.Name)) {
                 Equal(fresh.GetProperty("min"),n.MinimumValue(processor,context),"minimum");Equal(fresh.GetProperty("max"),n.MaximumValue(processor,context),"maximum");break;
             case IntegerParameter n: defaultValue=n.DefaultValue(processor,context);retained=7;break;
             case StringParameter s: defaultValue=s.DefaultValue(processor,context);retained="Retained text";Equal(fresh.GetProperty("maxLength"),s.MaxLength,"maximum text length");break;
-            case DateParameter date: defaultValue=(date.HasDefaultValue?date.DefaultValue(processor,context):DateTime.Today).ToString("yyyy-MM-dd HH:mm:ss");retained=new DateTime(2024,5,6,13,14,15);break;
+            case DateParameter date:   // a day alone is shown without a midnight
+                var start=date.HasDefaultValue?date.DefaultValue(processor,context):DateTime.Today;
+                defaultValue=start.ToString(start.TimeOfDay==TimeSpan.Zero?"yyyy-MM-dd":"yyyy-MM-dd HH:mm:ss");retained=new DateTime(2024,5,6,13,14,15);break;
             case OptionParameter o:
                 defaultValue=o.DefaultValue(processor,context);var available=o.Options.Where(x=>x.AvailableIf(processor,context)).ToArray();
                 Equal(fresh.GetProperty("options").EnumerateArray().Select(x=>x.GetProperty("value").GetString()).ToArray(),available.Select(x=>x.Value).ToArray(),"available choices");

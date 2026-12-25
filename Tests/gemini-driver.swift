@@ -513,9 +513,10 @@ final class FileKeeper: GeminiSignInKeeper {
                 app.chooseEffort(id)
                 try await answersOnce(app,"at " + name + " with " + shape)
                 let reply = try await ask(app)
-                expect(reply.text == "Synthetic Gemini reply." && reply.model == "Gemini Helium" && levelsAsked() == (refuses ? [id] : [id,id])
-                       && levelShown(app) == (refuses ? usual[0] : name),
-                       shape + (refuses ? ": the choice is asked for once, and AI Options says what is in use" : ": the choice is asked for in each chat"))
+                let answered = reply.text == "Synthetic Gemini reply." && reply.model == "Gemini Helium"
+                let asked: [String] = refuses ? [id] : [id,id], shown: String = refuses ? usual[0] : name
+                let what = refuses ? "the choice is asked for once, and AI Options says what is in use" : "the choice is asked for in each chat"
+                expect(answered && levelsAsked() == asked && levelShown(app) == shown,"\(shape): \(what)")
             }
             // Six chats, each with the model confirmed, and once more after each level that brought another model.
             expect(lines("models.jsonl").count - changes == (shape == "other-model" ? 8 : 6) && app.snapshot().state == .connected,shape + ": the model stays Gemini Helium")
@@ -540,8 +541,10 @@ final class FileKeeper: GeminiSignInKeeper {
             try mode("stall")
             let before = prompts().count
             let said = await refused("no sign of an answer") { _ = try await ask(app) }
-            expect(said == GeminiText.notBegun + (shape.isEmpty ? "" : GeminiText.otherLevel) && app.snapshot().state == .connected && prompts().count == before + 1,
-                   "a question that brings no thought and no word is not sent again, and the message says what to do" + (shape.isEmpty ? "" : ", another level included"))
+            let advice: String = shape.isEmpty ? "" : GeminiText.otherLevel, naming: String = shape.isEmpty ? "" : ", another level included"
+            let connected = app.snapshot().state == .connected, sent = prompts().count - before
+            expect(said == GeminiText.notBegun + advice && connected && sent == 1,
+                   "a question that brings no thought and no word is not sent again, and the message says what to do\(naming)")
             try mode("")
             try await answersOnce(app,"the next Send after the silence")
             app.reset()

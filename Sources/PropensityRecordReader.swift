@@ -80,7 +80,9 @@ enum PropensityRecordReader {
         var digits = m[6] ?? ""
         while digits.hasSuffix("0") { digits.removeLast() }
         let total = String(days * 24 + hours)
-        return (m[1] ?? "") + (total.count < 2 ? "0" + total : total) + ":" + (m[4] ?? "") + ":" + (m[5] ?? "") + (digits.isEmpty ? "" : "." + digits)
+        let sign: String = m[1] ?? "", minutes: String = m[4] ?? "", seconds: String = m[5] ?? "", padding: String = total.count < 2 ? "0" : ""
+        let clock = "\(sign)\(padding)\(total):\(minutes):\(seconds)"
+        return digits.isEmpty ? clock : "\(clock).\(digits)"
     }
     /// Days from 30 December 1899 to a date of the Gregorian calendar, or nil when there is no such date.
     private static func dayNumber(_ year: Int, _ month: Int, _ day: Int) -> Int? {

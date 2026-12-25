@@ -260,8 +260,9 @@ import WebKit
             // The same cells as an analysis form reads them, in which a date or a time also has its number.
             var dataset = saved.value
             if var columns = dataset["columns"] as? [[String:Any]] {
-                let request: [String:Any] = ["sheet":dataset["sheetIndex"] ?? 0,"sheetName":dataset["sheet"] ?? "","columns":columns.map { $0["index"] ?? 0 },
-                                             "first":dataset["firstRow"] ?? 0,"last":dataset["lastRow"] ?? 0]
+                let indexes: [Any] = columns.map { $0["index"] ?? 0 }
+                let sheet: Any = dataset["sheetIndex"] ?? 0, name: Any = dataset["sheet"] ?? "", first: Any = dataset["firstRow"] ?? 0, last: Any = dataset["lastRow"] ?? 0
+                let request: [String:Any] = ["sheet":sheet,"sheetName":name,"columns":indexes,"first":first,"last":last]
                 let json = String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
                 let current = try await viewer.learningJavaScript(doc,"window.statsDirectGrid.columnValues(\(json))"), read = current["columns"] as? [[String:Any]] ?? []
                 try check()

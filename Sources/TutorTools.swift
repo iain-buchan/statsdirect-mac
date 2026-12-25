@@ -30,13 +30,19 @@ enum TutorTools {
         let workbook = workbookName ?? (dataset["workbook"] as? String) ?? "Worksheet"
         var worksheet: [String:Any] = ["workbook":workbook,"sheet":dataset["sheetIndex"] ?? 0,"sheetName":dataset["sheet"] ?? "","hasTitle":dataset["headerRow"] as? Bool ?? false,"titles":columns.map{$0["title"] ?? "Variable"}]
         if let workbookPath { worksheet["workbookPath"] = workbookPath }
-        var range: [String:Any] = ["firstRow":dataset["firstRow"] ?? 1,"lastRow":dataset["lastRow"] ?? count,"columns":columns.map{$0["index"] ?? 0}]
+        let indexes: [Any] = columns.map { $0["index"] ?? 0 }
+        let firstRow: Any = dataset["firstRow"] ?? 1, lastRow: Any = dataset["lastRow"] ?? count
+        var range: [String:Any] = ["firstRow":firstRow,"lastRow":lastRow,"columns":indexes]
         range["visibleRows"] = dataset["visibleRows"]   // when hidden rows between them were left out
-        return ["preserveRows":true,"range":range,"columns":columns.map { column in
-            var given: [String:Any] = ["title":column["title"] ?? "Variable","values":column["values"] ?? []]
-            given["serials"] = column["serials"]; given["date1904"] = column["date1904"]
-            return given
-        },"source":"\(workbook) / \(dataset["sheet"] ?? "") · \(dataset["range"] ?? "")","firstRow":dataset["firstRow"] ?? 1,"lastRow":dataset["lastRow"] ?? count,"worksheet":worksheet]
+        var given: [[String:Any]] = []
+        for column in columns {
+            let title: Any = column["title"] ?? "Variable", values: Any = column["values"] ?? [Any]()
+            var one: [String:Any] = ["title":title,"values":values]
+            one["serials"] = column["serials"]; one["date1904"] = column["date1904"]
+            given.append(one)
+        }
+        let source = "\(workbook) / \(dataset["sheet"] ?? "") · \(dataset["range"] ?? "")"
+        return ["preserveRows":true,"range":range,"columns":given,"source":source,"firstRow":firstRow,"lastRow":lastRow,"worksheet":worksheet]
     }
     static func answer(_ prompt: [String:Any], frame: [String:Any], agreement: Bool, studyType: String? = nil) throws -> Any {
         if let error = prompt["error"] as? String, !error.isEmpty { throw ChatGPTTutor.Failure(message:error) }

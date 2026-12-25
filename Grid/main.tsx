@@ -199,12 +199,16 @@ function App() {
   const valueEdit = useRef<{store: typeof store; cell: Item; version: number; original: string; text: string}>();
   const inlineEdit = useRef<() => void>();
   const inlinePending = useRef(false);
+  const inlineOrigin = useRef<{store:typeof store, version:number, cell?:Item}>();
   const worksheetEditor = useMemo(() => makeArrowKeyEditor((finish,pending=false) => {
+    if (inlineEdit.current !== finish) {
+      inlineOrigin.current = finish ? {store, version:store.version, cell:selectionRef.current.current?.cell} : undefined;
+    }
     inlineEdit.current = finish;
     if (inlinePending.current === pending) return;
     inlinePending.current = pending;
     native('cellValueEditing', {pending: pending || !!valueEdit.current});
-  }), []);
+  }), [store]);
   const [findOpen,setFindOpen]=useState(false), [findText,setFindText]=useState('');
   const [replaceOpen,setReplaceOpen]=useState(false), [replacement,setReplacement]=useState('');
   const [commandCatalogue, setCommandCatalogue] = useState<WorksheetCommand[]>([]);
@@ -910,7 +914,11 @@ function App() {
   useEffect(() => {
     const edit = valueEdit.current;
     if (edit && edit.store === store && edit.cell[0] === current?.[0] && edit.cell[1] === current?.[1]) return;
-    finishValueEdit();
+    // Enter can open a fresh in-cell editor before the render for Undo.
+    // Keep that editor even if the old edit and the new one both use A1.
+    const origin=inlineOrigin.current;
+    if (!origin || origin.store!==store || origin.version!==store.version ||
+        origin.cell?.[0]!==current?.[0] || origin.cell?.[1]!==current?.[1]) finishValueEdit();
     setValue(current ? store.get(current[0], current[1]) : '');
   }, [current?.[0], current?.[1], revision, store, finishValueEdit]);
   const clearEdits = () => {
@@ -1099,7 +1107,16 @@ function App() {
     event.preventDefault();event.stopPropagation();
     showContextMenu(column,row,{bounds:{x,y}, localEventX:0,localEventY:0,preventDefault:()=>{}});
   }} onMouseDownCapture={event => {
-    if ((event.target as HTMLElement).closest('.frozen-rows')) return;
+    const target=event.target as HTMLElement;
+    if (target.closest('.frozen-rows')) return;
+    // The last cell and its header can extend behind the scrollbars. Leave
+    // both tracks to WebKit even when other ranges are already selected.
+    const scroller=target.closest<HTMLElement>('.dvn-scroller');
+    if (scroller) {
+      const rect=scroller.getBoundingClientRect();
+      const x=event.clientX-rect.left-scroller.clientLeft, y=event.clientY-rect.top-scroller.clientTop;
+      if (x<0 || x>=scroller.clientWidth || y<0 || y>=scroller.clientHeight) return;
+    }
     columnDrag.onMouseDownCapture(event);
     if (stopControlClick(event)) return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey) return;

@@ -21,7 +21,19 @@ type Props = {
 // so clicking cannot activate a scrolled cell underneath the frozen row.
 export function FrozenRows({rows,cols,columns,width,markerWidth,headerHeight,rowHeight,
   viewport,physical,content,store,selection,select,menu}:Props) {
-  const positions=frozenPositions(columns,cols,viewport,width,markerWidth);
+  const overlay=React.useRef<HTMLDivElement>(null);
+  const [available,setAvailable]=React.useState(width);
+  React.useLayoutEffect(()=>{
+    const scroller=overlay.current?.parentElement?.querySelector('.dvn-scroller');
+    if (!scroller) return;
+    const measure=()=>setAvailable(scroller.clientWidth);
+    measure();
+    const observer=new ResizeObserver(measure);
+    observer.observe(scroller);
+    return ()=>observer.disconnect();
+  },[]);
+  const visibleWidth=Math.min(width,available);
+  const positions=frozenPositions(columns,cols,viewport,visibleWidth,markerWidth);
   if (markerWidth) positions.unshift([-1,0,markerWidth]);
   const {settings}=store, active=selection.current;
   function choose(x:number,y:number,event:React.MouseEvent) {
@@ -41,7 +53,7 @@ export function FrozenRows({rows,cols,columns,width,markerWidth,headerHeight,row
     }
   }
   const selectedAreas=active ? [...active.rangeStack,active.range] : [];
-  return <div className="frozen-rows" role="group" aria-label="Frozen rows" style={{top:headerHeight,height:rows*rowHeight}}
+  return <div ref={overlay} className="frozen-rows" role="group" aria-label="Frozen rows" style={{top:headerHeight,height:rows*rowHeight,width:visibleWidth}}
     onWheel={event=>{
       const scroller=event.currentTarget.parentElement?.querySelector('.dvn-scroller');
       const unit=event.deltaMode===1?rowHeight:event.deltaMode===2?scroller?.clientHeight||rowHeight:1;

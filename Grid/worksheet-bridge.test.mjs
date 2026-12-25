@@ -41,7 +41,7 @@ function worksheet() {
   const listeners={};
   const document={getElementById(){},addEventListener(name,fn){listeners[name]=fn;}};
   const dispatchPaste=()=>listeners.paste({target:{matches:()=>false},clipboardData:{types:['text/plain'],getData:()=> 'unexpected'}, preventDefault(){},stopImmediatePropagation(){}});
-  run(name=>modules[name],window,document,class {},()=>0,class {},fn=>fn());
+  run(name=>modules[name],window,document,class {observe(){} disconnect(){}},()=>0,class {},fn=>fn());
   function render() {
     index=0;effects=[];tree=app();
     for(const effect of effects) effect();
@@ -718,4 +718,39 @@ test('Cut keeps hidden cells if the worksheet changes or the clipboard refuses t
   else { assert.ok(request); w.api().completeCut(request.token,false);w.render(); }
   assert.deepEqual(w.text().slice(0,3).map(r=>r[0]),['A1','A2','A3']);
  }
+});
+
+for (const header of [false,true]) {
+  test('a permanent scrollbar press cannot start a '+(header?'column drag':'new selection'),()=>{
+    const w=worksheet();
+    w.api().applyWorkbook({name:'Test',sheets:[{name:'Grid',rows:100,columns:20,cells:[]}]});w.render();
+    const earlier=[{x:0,y:0,width:1,height:2}];
+    w.api().selectCells({x:4,y:2,width:1,height:1,stack:earlier});w.render();
+    const canvas=w.find(n=>n.props.className==='canvas');
+    const rect={left:0,top:0,right:800,bottom:400,width:800,height:400};
+    const scroller={clientLeft:0,clientTop:0,clientWidth:785,clientHeight:385,getBoundingClientRect:()=>rect,closest:s=>s==='.dvn-scroller'?scroller:null};
+    canvas.ref.current={getBoundingClientRect:()=>rect,querySelector:()=>scroller};
+    w.grid().ref.current={getBounds:(x,y)=>({x:48+178*x,y:y<0?0:36+29*y,width:178,height:y<0?36:29})};
+    w.grid().onVisibleRegionChanged({x:0,y:0,width:5,height:10},0,0);w.render();
+    w.find(n=>n.props.className==='canvas').onMouseDownCapture({target:scroller,clientX:792,clientY:header?18:100,button:0});
+    if (header) w.grid().onItemHovered({buttons:1,location:[3,0]});
+    w.render();
+    assert.deepEqual(w.grid().gridSelection.columns.toArray(),[]);
+    assert.deepEqual(w.grid().gridSelection.current?.rangeStack,earlier);
+  });
+}
+
+
+test('Undo followed immediately by Enter retains the new editor until it is finished',()=>{
+  const w=fresh();
+  w.api().setCellText({col:0,row:1,text:'Changed'});w.render();
+  w.api().undo();
+  const editor=w.edit(0,1);
+  w.render();
+  assert.deepEqual(editor.finish,[]);
+  editor.type('New value');
+  w.api().finishValueEdit();w.render();
+  assert.equal(w.text()[1][0],'New value');
+  w.api().undo();w.render();
+  assert.equal(w.text()[1][0],'One');
 });

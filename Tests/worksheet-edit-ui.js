@@ -109,9 +109,11 @@ await expect('one Undo clears all four pasted cells', () => !cell(0,0) && !cell(
 choose(0,0);
 await expect('the editing target is A1', () => label()==='A1');
 const canvas=document.querySelector('.canvas canvas');
+let opened=0;
 async function inlineEditor() {
+  opened++;
   canvas.focus(); key(canvas,'Enter',{code:'Enter',keyCode:13,which:13});
-  await expect('the worksheet opens the in-cell editor', () => !!document.querySelector('#portal textarea'));
+  await expect(opened===1 ? 'the worksheet opens the in-cell editor' : 'Enter immediately after Undo leaves the new editor open', () => !!document.querySelector('#portal textarea'));
   return document.querySelector('#portal textarea');
 }
 function inlineText(editor, text) {

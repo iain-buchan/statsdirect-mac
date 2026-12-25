@@ -262,8 +262,6 @@ export class GridStore {
     this.expiredOrder = 0;
     this.originals = new Map();
     this.version = 0;
-    // A sort across manually hidden rows can change what is visible even if the spans stay equal.
-    this.visibilityRevision = 0;
     // Columns inserted before existing ones since the file was loaded ({col, count}, in order, in the
     // coordinates of the moment), for the Excel save path to move the file's cells, styles and formulas.
     this.shifts = [];

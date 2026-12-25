@@ -2,7 +2,7 @@ import {columnName, scanDelimited, CSV_FILE_LIMIT, utf8Length} from './store.mjs
 import {columnEnd} from './analysis-source.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
 
-// Copy and sort include manually hidden rows. For a local filter the
+// Copy includes manually hidden rows. For a local filter the
 // previous exclusions are still manual, even where adjacent gaps merged.
 // An Excel filter without that provenance must keep every hidden row out.
 export function filteredRowSpans(store) {

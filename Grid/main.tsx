@@ -251,11 +251,7 @@ function App() {
   // to see, even if an Undo restores the old spans before the next render.
   type Span = {columns?:boolean, first:number, last:number};
   const knownSpans = useRef(new WeakMap<object,Span[]>());
-  const knownVisibility = useRef(new WeakMap<object,number>());
-  for (const {store:s} of workbook.sheets) if (!knownSpans.current.has(s)) {
-    knownSpans.current.set(s,s.hiddenSpans);
-    knownVisibility.current.set(s,s.visibilityRevision??0);
-  }
+  for (const {store:s} of workbook.sheets) if (!knownSpans.current.has(s)) knownSpans.current.set(s,s.hiddenSpans);
   const changed = useCallback(() => {
     let visibilityChanged = false;
     for (const {store:s} of workbook.sheets) {
@@ -263,9 +259,6 @@ function App() {
       if (old && old!==now && (old.length!==now.length || old.some((span,i)=>
           span.first!==now[i].first || span.last!==now[i].last || !!span.columns!==!!now[i].columns)))
         visibilityChanged=true;
-      // Sorting a manually hidden observation can change which records are visible without moving a hidden slot.
-      if (old && knownVisibility.current.get(s)!==(s.visibilityRevision??0)) visibilityChanged=true;
-      knownVisibility.current.set(s,s.visibilityRevision??0);
       knownSpans.current.set(s,s.hiddenSpans);
     }
     if (visibilityChanged) native('worksheetVisibilityChanged');

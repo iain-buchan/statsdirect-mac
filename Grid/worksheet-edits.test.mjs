@@ -50,7 +50,6 @@ for (const [label,selection] of [['cells',block()],['column headers',{columns:[0
         'To show it, cancel, choose Unhide under Row in the Worksheet menu, then sort again.'});
       assert.deepEqual(book.export(),initial);
       assert.equal(store.version,revision);
-      assert.equal(store.visibilityRevision??0,0);
     }
     worksheetAction(book,0,selection,'unhideRows');
     assert.equal(sort({},selection).changed,true);
@@ -83,7 +82,6 @@ for (const [label,selection] of [['cells',block()],['column headers',{columns:[0
     assert.equal(book.redo(),0);
     assert.deepEqual(book.export(),sorted);
     // The rows in view are the same ones, so an answer that was allowed to read them may go on reading them.
-    assert.equal(store.visibilityRevision??0,0);
     if (filtered) {
       worksheetAction(book,0,block(),'autoFilter',{clear:true});
       assert.deepEqual(store.hiddenSpans,[idColumn]);
@@ -98,7 +96,6 @@ test('With a filter at work a row hidden by hand stays in place too, as on Windo
   assert.equal(edits.sortBlocked(store,block(),true),'');
   assert.equal(sort({},block()).changed,true);
   assert.deepEqual(column(1),['Subject','N10','N50','N15','N20','N30']);
-  assert.equal(store.visibilityRevision??0,0);
 });
 test('Only hidden columns beside the block with something in its rows are named before a sort',()=>{
   const at=(x,y,width,height)=>({x,y,width,height});
@@ -114,10 +111,8 @@ test('A hidden ID column moves with its row and cannot be the sort key',()=>{
   assert.throws(()=>sort({key:1},block()),/visible/i);
   assert.equal(sort({},block()).changed,true);
   assert.deepEqual(column(1),['Subject','N10','N15','N20','N30','N50']);
-  assert.equal(store.visibilityRevision??0,0);
   assert.equal(book.undo(),0);
   assert.deepEqual(column(1),data.map(r=>r[1]));
-  assert.equal(store.visibilityRevision??0,0);
 });
 test('Sort names the first three runs of hidden rows, leaves out a hidden heading row, and reads no cell for it',()=>{
   const {store,sort}=setup({hiddenSpans:[{first:0,last:2},idColumn]},data);
@@ -143,7 +138,6 @@ for (const restored of [false,true]) test('A filtered row stays where it is, res
   assert.equal(edits.sortBlocked(store,block(),true),'');
   assert.equal(sort({},block()).changed,true);
   assert.deepEqual(column(1),['Subject','N10','N20','N15','N30','N50']);
-  assert.equal(store.visibilityRevision??0,0);
 });
 test('Rows that a filter made in Excel hides all stay where they are',()=>{
   const {store,column,sort}=setup({hiddenSpans:[{first:2,last:3},idColumn],filterBlocked:true},data);
@@ -151,7 +145,6 @@ test('Rows that a filter made in Excel hides all stay where they are',()=>{
   assert.equal(sort({},block()).changed,true);
   assert.equal(edits.sortBlocked(store,block(),true),'');
   assert.deepEqual(column(1),['Subject','N10','N50','N15','N20','N30']);
-  assert.equal(store.visibilityRevision??0,0);
 });
 for(const what of ['formula','merged','array']) test('Sort refuses '+what+' cells in a hidden ID column atomically',()=>{
   const region={firstColumn:1,lastColumn:1,firstRow:2,lastRow:3};
@@ -160,7 +153,6 @@ for(const what of ['formula','merged','array']) test('Sort refuses '+what+' cell
   const initial=book.export();
   assert.throws(()=>sort({},block()),/formula|merged/i);
   assert.deepEqual(book.export(),initial);
-  assert.equal(store.visibilityRevision??0,0);
   assert.equal(book.undo(),-1);
 });
 // Existing stability and value-semantics tests use an externally filtered row.
@@ -317,7 +309,6 @@ test('A sort that would exceed Undo limits through hidden data leaves every cell
   const version=store.version;
   assert.throws(()=>sort({header:false},{columns:[0,1],rows:[]}),/too large to undo/i);
   assert.equal(store.version,version);
-  assert.equal(store.visibilityRevision??0,0);
   assert.equal(book.undo(),-1);
   for(let r=0;r<rows;r++) {
     assert.equal(store.get(0,r),String(rows-r));

@@ -1,5 +1,5 @@
 import React from 'react';
-import {CompactSelection, GridCellKind, type GridCell, type GridSelection, type Item} from '@glideapps/glide-data-grid';
+import {CompactSelection, type GridCell, type GridSelection, type Item} from '@glideapps/glide-data-grid';
 import {frozenPositions} from './worksheet-freeze.mjs';
 import {columnName} from './store.mjs';
 import {fontFamily} from './worksheet-appearance.mjs';
@@ -77,7 +77,7 @@ export function FrozenRows({rows,cols,columns,width,markerWidth,headerHeight,row
         onDoubleClick={e=>{if (!marker && !e.ctrlKey) document.getElementById('cellValue')?.focus();}}
         onContextMenu={e=>menu(marker?-1:c,r,e)}
         style={{top:y*rowHeight,left,width,height:rowHeight,zIndex:x<cols?1:0,
-          textAlign:marker?'center':cell?.contentAlign || (cell?.kind===GridCellKind.Number?'right':'left'),
+          textAlign:marker?'center':cell?.contentAlign || 'left',
           ...(marker ? {} : {
             color:format?.color, backgroundColor:selected?'#dbeae5':format?.background,
             fontFamily:fontFamily(format?.fontName || settings.fontName),fontSize:format?.fontSize || settings.fontSize,

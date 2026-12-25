@@ -120,10 +120,10 @@ test('384 viewport/font/header cases preserve the physical split and scrolling r
   }
   assert.equal(count,384);
 });
-function frozen() {
+function frozen(content=()=>({displayData:'Example'})) {
   const selected=[];
   const props={rows:3,cols:1,columns,width:320,markerWidth:48,headerHeight:36,rowHeight:29,
-    viewport:{x:1,tx:-15},physical:view.physical,content:xy=>({displayData:'Example'}),
+    viewport:{x:1,tx:-15},physical:view.physical,content,
     store:{settings:{fontName:'Arial',fontSize:13},comments:new Map(),formats:new Map()},
     selection:{rows:glide.CompactSelection.empty(),columns:glide.CompactSelection.empty()},
     select:next=>selected.push(next),menu:()=>{}};
@@ -135,6 +135,12 @@ test('Visible freeze targets carry the correct physical row and heading despite 
   assert.ok(b);b.props.onMouseDown({button:0,preventDefault(){}});
   assert.deepEqual(f.selected[0].current.cell,[1,1]);
   assert.deepEqual(view.toWorksheet(f.selected[0]).current.cell,[2,3]);
+});
+test('A frozen cell keeps the side on which the worksheet draws it',()=>{
+  const align=cell=>frozen(()=>cell).all('button').find(n=>n.props['aria-label']==='C4 45').props.style.textAlign;
+  assert.equal(align({kind:glide.GridCellKind.Number,displayData:'45'}),'left');
+  assert.equal(align({kind:glide.GridCellKind.Text,displayData:'45'}),'left');
+  assert.equal(align({kind:glide.GridCellKind.Number,displayData:'45',contentAlign:'right'}),'right');
 });
 test('An assistive click without mousedown can choose a frozen cell',()=>{
   const f=frozen(), b=f.all('button').find(n=>n.props['aria-label']==='C4 Example');

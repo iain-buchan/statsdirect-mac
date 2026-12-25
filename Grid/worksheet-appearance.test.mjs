@@ -31,7 +31,7 @@ test('Freeze uses the active physical coordinate, toggles off, and has undo and 
   book.redo(); assert.deepEqual(store.freeze,{col:0,row:0});
 });
 test('A number typed or pasted in the way its cell shows numbers is that number, and the same entry elsewhere stays text',()=>{
-  const {book,store}=make({hiddenSpans:[],cells:[{row:9,col:0,text:'none',kind:'text'}]});
+  const {book,store}=make({hiddenSpans:[],headerRow:false,cells:[{row:9,col:0,text:'none',kind:'text'}]});
   const codes=['0%','0.00%','#,##0.00'];
   codes.forEach((numberFormat,c)=>{for(let r=0;r<12;r++)store.formats.set(c+','+r,{numberFormat});});
   const typed=(c,text,r=0)=>{store.apply([[c,r,text]]);return [store.get(c,r),store.kind(c,r)];};
@@ -53,7 +53,7 @@ test('A number typed or pasted in the way its cell shows numbers is that number,
   store.undo();assert.equal(store.get(0,4),'');store.redo();assert.equal(store.get(0,4),'0.05');
 });
 test('What is typed is stored as typed, over a number as in an empty cell, and a number typed with separators is that number',()=>{
-  const {store}=make({hiddenSpans:[],cells:[{row:0,col:0,text:'9',kind:'number'},{row:9,col:0,text:'none',kind:'text'}]});
+  const {store}=make({hiddenSpans:[],headerRow:false,cells:[{row:0,col:0,text:'9',kind:'number'},{row:9,col:0,text:'none',kind:'text'}]});
   const typed=(text,r)=>{assert.equal(store.type([[0,r,text]]),true);const now=[store.get(0,r),store.kind(0,r)];store.undo();return now;};
   for(const r of [0,1]) {
     for(const text of ['NA','x','6%','2026-03-09','(5)','£5','5 mg','1,23','0,123','3,5','1.234,5','9,007,199,254,740,993'])
@@ -61,9 +61,40 @@ test('What is typed is stored as typed, over a number as in an empty cell, and a
     for(const [text,number] of [['1,234.5','1234.5'],['-12,345,678','-12345678'],[' 1,300 ','1300'],['+1,234.','1234'],['7','7'],['12.50','12.50'],['-','-']])
       assert.deepEqual(typed(text,r),[number,number==='-'?'text':'number']);
   }
-  assert.deepEqual(typed('1,234',9),['1,234','text']);                      // the file has text in this cell
+  assert.deepEqual(typed('1,234',9),['1234','number']);assert.deepEqual(typed('5',9),['5','number']);   // over text from the file
+  store.formats.set('0,9',{numberFormat:'@'});
+  assert.deepEqual(typed('1,234',9),['1,234','text']);assert.deepEqual(typed('5',9),['5','text']);      // where Excel keeps text
+  assert.deepEqual([typed('5',0),typed('5',1)],[['5','number'],['5','number']]);
+  for(const r of [0,1])store.formats.set('0,'+r,{numberFormat:'@'});
+  assert.deepEqual([typed('5',0),typed('5',1)],[['5','text'],['5','text']]);
+  store.formats.clear();
+  const named=make({hiddenSpans:[],headerRow:true,cells:[{row:0,col:0,text:'Share',kind:'text'},{row:1,col:0,text:'none',kind:'text'}]}).store;
+  for(const r of [0,1])named.formats.set('0,'+r,{numberFormat:'0%'});
+  named.type([[0,0,'2026'],[0,1,'6']]);
+  assert.deepEqual([0,1].map(r=>[named.get(0,r),named.kind(0,r),named.entry(0,r)]),[['2026','text','2026'],['0.06','number','6%']]);
   assert.equal(store.get(0,0),'9');assert.equal(store.get(0,1),'');
   store.paste(0,1,'1,234');assert.deepEqual([store.get(0,1),store.kind(0,1)],['1,234','text']);
+});
+test('A plain number typed where the worksheet shows percentages is that percentage, and an entry left as it is changes nothing',()=>{
+  const {store}=make({hiddenSpans:[],headerRow:false,cells:[{row:9,col:0,text:'none',kind:'text'}]});
+  for(const c of [0,1])for(let r=0;r<12;r++)store.formats.set(c+','+r,{numberFormat:c?'0.00%':'0%'});
+  const typed=(c,text,r=0)=>{store.type([[c,r,text]]);return [store.get(c,r),store.kind(c,r)];};
+  for(const [text,number] of [['6','0.06'],['6.5','0.065'],['-6','-0.06'],['1,200','12'],['1e2','1'],[' 12 ','0.12'],['6%','0.06'],['1e3%','10'],['0','0'],['150%','1.5'],['0.4','0.004'],['.4','0.004'],['0.99','0.0099'],['-0.4','-0.004'],['1','0.01'],['100','1'],['0.5%','0.005']]) {
+    assert.deepEqual(typed(0,text),[number,'number'],text);assert.deepEqual(typed(1,text),[number,'number'],text);
+  }
+  for(const text of ['007','9007199254740993','1e400','NA'])assert.equal(typed(0,text)[1],'text',text);
+  assert.deepEqual(typed(3,'6'),['6','number']);assert.deepEqual(typed(0,'6',9),['0.06','number']);
+  store.paste(0,8,'6\t0.4');assert.deepEqual([store.get(0,8),store.get(1,8)],['6','0.4']);
+  for(const [value,shown] of [['0.06','6%'],['0.07','7%'],['1.5','150%'],['0.0654321','6.54321%'],['0.3333333333333333','33.3333333333333%'],['0','0%'],['-0.25','-25%'],['1e+307','1e+307']]) {
+    store.apply([[1,5,value]]);
+    assert.equal(store.entry(1,5),shown);
+    assert.equal(store.type([[1,5,store.entry(1,5)]]),false);assert.equal(store.get(1,5),value);
+  }
+  store.apply([[1,5,'6']]);assert.equal(store.entry(1,5),'600%');
+  assert.equal(store.type([[1,5,'6']]),true);assert.equal(store.get(1,5),'0.06');
+  store.undo();assert.equal(store.get(1,5),'6');
+  store.apply([[3,5,'0.06']]);assert.equal(store.entry(3,5),'0.06');
+  store.apply([[1,6,'some']]);assert.equal(store.entry(1,6),'some');assert.equal(store.entry(1,7),'');
 });
 test('Where the region writes a decimal comma, a typed comma is the decimal sign',()=>{
   const typed=(text,format,given=true)=>enteredNumber(text,format,given,true);

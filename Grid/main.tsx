@@ -15,7 +15,7 @@ import {graphicalSheets, graphicalHeadings, graphicalPlaces, graphicalSelected} 
 import {answered, propensityColumns, propensitySheet, selectedColumns} from './propensity-sheet.mjs';
 import type {WorksheetCommand} from './WorksheetAnalysis';
 import {findCell} from './find.mjs';
-import { columnName, delimitedText, MAX_ROWS, MAX_COLS } from './store.mjs';
+import { columnName, delimitedText, percentTyped, MAX_ROWS, MAX_COLS } from './store.mjs';
 import { rDataTables } from './r-data.mjs';
 import { csvWorkbook } from './csv.mjs';
 import { tutorInfo, tutorData, worksheetAIData, copilotSelection, localSummaryData } from './tutor-data.mjs';
@@ -297,7 +297,7 @@ function App() {
       return true;
     } catch (error) {
       setMessage((error as Error).message);
-      setValue(edit.store.get(...edit.cell));
+      setValue(edit.store.entry(...edit.cell));
       return false;
     } finally {
       native('cellValueEditing', {pending: inlinePending.current});
@@ -331,7 +331,8 @@ function App() {
     // Numbers are edited as text too: Glide's number editor drops what cannot be part of a number, so NA typed over 9 was saved as 0.
     return {
       kind: GridCellKind.Text,
-      data: raw,
+      data: format ? store.entry(c, r) : raw,
+      numberFormat: format && store.entryFormat(c, r),   // the cell's editor shows the % of a percentage (navigation.tsx)
       displayData, ...appearance,
       allowOverlay: !locked,
       readonly: locked
@@ -925,7 +926,7 @@ function App() {
     const origin=inlineOrigin.current;
     if (!origin || origin.store!==store || origin.version!==store.version ||
         origin.cell?.[0]!==current?.[0] || origin.cell?.[1]!==current?.[1]) finishValueEdit();
-    setValue(current ? store.get(current[0], current[1]) : '');
+    setValue(current ? store.entry(current[0], current[1]) : '');
   }, [current?.[0], current?.[1], revision, store, finishValueEdit]);
   const clearEdits = () => {
     const {rows,cols}=visibleCells(view,editSelection('clear'),store.usedRows(),'clear');
@@ -958,7 +959,8 @@ function App() {
     ? 'Result of an Excel array, spill or data table formula' : '';
   const cellHint = formulaDescription
     ? (store.formulasStale ? 'Recalculate and save in Excel, then reopen in StatsDirect. ' : '') + formulaDescription
-    : current ? 'Return moves down' : '';
+    : !current ? '' : valueEdit.current && percentTyped(value, store.entryFormat(...current))
+    ? 'Stored as ' + value.trim() + '%' : 'Return moves down';
   // The paste event already carries its data. Glide's fallback reads the
   // system clipboard again, which can open a second macOS permission prompt.
   const clipboardKeys = {copy:false, cut:false, paste:false};
@@ -1074,7 +1076,7 @@ function App() {
         const text = e.currentTarget.value;
         setValue(text);
         if (!valueEdit.current) {
-          const original = store.get(...current);
+          const original = store.entry(...current);
           if (text === original) return;
           valueEdit.current = {store, cell: current, version: store.version, original, text};
           native('cellValueEditing', {pending: true});

@@ -1,6 +1,7 @@
 import React from 'react';
 import { CompactSelection, GridCellKind, isObjectEditorCallbackResult, textCellRenderer,
   type DataEditorRef, type GridSelection, type Item, type GridCell, type ProvideEditorCallback, type ProvideEditorComponent } from '@glideapps/glide-data-grid';
+import { percentTyped } from './store.mjs';
 
 type Movement = readonly [-1 | 0 | 1, -1 | 0 | 1];
 const directions: Record<string, Movement> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], Enter: [0, 1] };
@@ -52,7 +53,9 @@ function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<
         track(finish, !!draft.current);
         return () => track();
       }, []);
-      return <div onKeyDownCapture={event => {
+      const cell = props.value as {data?: unknown; numberFormat?: string};
+      const percent = (props.initialValue !== undefined || draft.current) && percentTyped(String(cell.data ?? ''), cell.numberFormat);
+      return <div className={percent ? 'percent-entry' : undefined} onKeyDownCapture={event => {
         const movement = cellMovement(event, false);
         if (!movement) return;
         event.preventDefault();

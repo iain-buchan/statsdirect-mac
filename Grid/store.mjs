@@ -21,6 +21,8 @@ const KIND_INDEX = new Map(KINDS.map((k, i) => [k, i]));
 const BLANK = 0, NUMBER = 1, TEXT = 2;
 export function kindIndex(name) { return KIND_INDEX.get(name) ?? TEXT; }
 const LOADED = 1, MODIFIED = 2;
+// The engine sends the formats of this many cells at most (WorkbookAppearance.cs, DisplayStyleLimit), so with as many some may be unknown.
+const FORMATS_SHOWN = 32768;
 // Sort, Fill and a typed paste can move e.g. a date onto the address of a text cell.
 // The original is still needed for Excel's change list. Keep the moved kind separately
 // in the high bits of the cell flags, which already travel with row and column shifts.
@@ -172,18 +174,25 @@ const DECIMAL_COMMA = Intl.NumberFormat().formatToParts(1.1).find(part => part.t
 // A number typed with separators is that number, as Help says: 1,234.5, or 3,5 and 1.234,5 where the region writes a decimal comma.
 // So is one typed or pasted in the way its cell shows numbers, as in Excel: 6% where the worksheet shows percentages
 // (worksheet-appearance.mjs, displayText), 1,234.5 where it groups thousands. As text it would look like the numbers around it, and
-// an analysis would refuse the column.
+// an analysis would refuse the column. A number typed without the sign in a percentage cell is that percentage too: 6 is 6% and
+// 0.4 is 0.4%, as on Windows; the editors show the sign (percentTyped). One pasted without it is the number itself.
+const percentage = format => format === '0%' || format === '0.00%';
+const hundredth = number => Number((number / 100).toPrecision(15));
 export function enteredNumber(text, format, typed, decimalComma = DECIMAL_COMMA) {
-  const written = text.trim(), percent = (format === '0%' || format === '0.00%') && written.endsWith('%');
+  const written = text.trim(), percent = percentage(format) && written.endsWith('%');
   let entry = percent ? written.slice(0, -1).trimEnd() : written;
   if (typed || format === '#,##0.00') {
     if (decimalComma && /^[+-]?(?:\d+|[1-9]\d{0,2}(?:\.\d{3})+),\d+$/.test(entry)) entry = entry.replaceAll('.', '').replace(',', '.');
     else if (/^[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d*)?$/.test(entry)) entry = entry.replaceAll(',', '');
   }
-  if (entry === written || !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(entry)) return;
-  if (percent) return Number((Number(entry) / 100).toPrecision(15));
-  if (!longWholeNumber(entry)) return Number(entry);
+  const number = Number(entry);
+  if (!(typed ? NUMERIC : /^[+-]?(?:\d+\.?\d*|\.\d+)$/).test(entry) || !Number.isFinite(number)) return;
+  if (percent) return hundredth(number);
+  if (LEADING_ZERO.test(entry) || longWholeNumber(entry)) return;
+  if (typed && percentage(format)) return hundredth(number);
+  if (entry !== written) return number;
 }
+export const percentTyped = (text, format) => percentage(format) && !text.trimEnd().endsWith('%') && enteredNumber(text, format, true) !== undefined;
 
 export class Column {
   constructor() {
@@ -561,7 +570,17 @@ export class GridStore {
   // datetime, timespan, boolean, error) is kept, as when cells move; otherwise the kind is derived
   // from the text. Returns true if anything changed.
   // What is typed in the worksheet, or in the line above it.
-  type(edits) { return this.apply(edits, this.rows, this.columns.length, [], null, true); }
+  type(edits) {
+    return this.apply(edits.filter(([c, r, text]) => text !== this.entry(c, r)), this.rows, this.columns.length, [], null, true);
+  }
+  // What they show of a cell for editing: a number where the worksheet shows percentages as that percentage, with all its digits.
+  entry(c, r) {
+    const text = this.get(c, r), hundredfold = Number(text) * 100;
+    return percentage(this.entryFormat(c, r)) && this.kind(c, r) === 'number' && Number.isFinite(hundredfold)
+      ? Number(hundredfold.toPrecision(15)) + '%' : text;
+  }
+  // The number format by which an entry is read. A column's name, such as a year, is not a value of the column.
+  entryFormat(c, r) { return this.headerRow && r === 0 ? undefined : this.formats.get(c + ',' + r)?.numberFormat; }
   apply(edits, rows = this.rows, cols = this.columns.length, inserts = [], metadata = null, typed = false) {
     const byColumn = new Map();
     for (const [c, r, value, kind] of edits) {
@@ -617,10 +636,13 @@ export class GridStore {
         let num = b.nums[i], text = Number.isNaN(num) ? b.texts.get(i) ?? '' : String(num);
         const current = col.get(r);
         const flags = col.flagsAt(r), input = flags >>> INPUT_SHIFT;
-        const original = input ? {kind: KINDS[input - 1]} : flags & LOADED ? this.loaded(origins.get(col), r) : undefined;
-        const explicit = b.kinds?.[i];
-        if ((typed || this.formats.size) && Number.isNaN(num) && !explicit && !inserts.length && text !== current && original?.kind !== 'text') {
-          const entered = enteredNumber(text, this.formats.get(c + ',' + r)?.numberFormat, typed);
+        const explicit = b.kinds?.[i], format = typed || this.formats.size ? this.entryFormat(c, r) : undefined;
+        let original = input ? {kind: KINDS[input - 1]} : flags & LOADED ? this.loaded(origins.get(col), r) : undefined;
+        // As in Excel, a number typed over text is a number, and one typed in a cell with Excel's Text format is text. A column's name stays text.
+        if (typed && format === '@') original = {kind: 'text'};
+        else if (typed && original?.kind === 'text' && !(this.headerRow && r === 0) && this.formats.size < FORMATS_SHOWN) original = undefined;
+        if ((typed || this.formats.size && Number.isNaN(num) && text !== current) && !explicit && !inserts.length && original?.kind !== 'text') {
+          const entered = enteredNumber(text, format, typed);
           if (entered !== undefined) text = String(num = entered);
         }
         const kind = text === '' ? BLANK : explicit ? KIND_INDEX.get(explicit) : deriveKind(text, original);

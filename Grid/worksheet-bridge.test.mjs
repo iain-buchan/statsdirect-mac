@@ -125,15 +125,32 @@ test('A number cell takes what is typed, in the grid and in the line above it, a
   w.render();
   const cell=(x,y)=>w.grid().getCellContent([x,y]);
   assert.deepEqual([[0,0],[0,1],[1,0]].map(([x,y])=>[cell(x,y).kind,cell(x,y).data,cell(x,y).displayData]),
-    [[Glide.GridCellKind.Text,'9','9'],[Glide.GridCellKind.Text,'0.11','11%'],[Glide.GridCellKind.Text,'','']]);
+    [[Glide.GridCellKind.Text,'9','9'],[Glide.GridCellKind.Text,'11%','11%'],[Glide.GridCellKind.Text,'','']]);
   const inGrid=(y,text)=>{const editor=w.edit(0,y);editor.type(text);w.api().finishValueEdit();};
   const above=(y,text)=>{w.select(0,y);w.find(n=>n.props.id==='cellValue').onChange({currentTarget:{value:text}});w.api().finishValueEdit();};
-  for (const type of [inGrid,above]) for (const [y,text,value,before] of [[0,'NA','NA','9'],[0,'2026-03-09','2026-03-09','9'],[0,'6%','6%','9'],[0,'1,234.5','1234.5','9'],[1,'6%','0.06','0.11']]) {
+  for (const type of [inGrid,above]) for (const [y,text,value,before] of [[0,'NA','NA','9'],[0,'2026-03-09','2026-03-09','9'],[0,'6%','6%','9'],[0,'1,234.5','1234.5','9'],[1,'6%','6%','11%'],[1,'6','6%','11%'],[1,'NA','NA','11%']]) {
     type(y,text);w.render();
     assert.equal(cell(0,y).data,value);
     w.api().undo();w.render();
     assert.equal(cell(0,y).data,before);
   }
+});
+test('The cell editor and the line above say how a number typed in a percentage cell is read',()=>{
+  const w=worksheet();
+  w.api().applyWorkbook({name:'Shares',sheets:[{name:'Data',rows:3,columns:2,headerRow:false,cells:[{row:0,col:0,text:'0.11',kind:'number'}],
+    styles:[{row:0,col:0,numberFormat:'0%'}]}]});
+  w.render();
+  const cell=y=>w.grid().getCellContent([0,y]);
+  const shows=(text,typed,y=0)=>w.grid().provideEditor(cell(y)).editor({value:{...cell(y),data:text},initialValue:typed,onChange(){},onFinishedEditing(){}}).props.className;
+  assert.equal(shows('0.4','0'),'percent-entry');
+  for (const text of ['','-','6%','NA']) assert.equal(shows(text,text),undefined);
+  assert.equal(shows('11%'),undefined);assert.equal(shows('0.4','0',1),undefined);
+  const hint=()=>w.textOf(n=>n.props.id==='cell-hint');
+  w.select(0,0);assert.equal(hint(),'Return moves down');
+  w.find(n=>n.props.id==='cellValue').onChange({currentTarget:{value:'0.4'}});w.render();
+  assert.equal(hint(),'Stored as 0.4%');
+  w.api().finishValueEdit();w.render();
+  assert.equal(hint(),'Return moves down');assert.equal(cell(0).data,'0.4%');
 });
 test('Copy preserves manually hidden rows and columns and asks before replacing hidden cells',()=>{
   const w=worksheet();

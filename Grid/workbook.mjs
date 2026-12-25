@@ -46,6 +46,11 @@ function mayReadSheet(formula, name) {
   return named || (outside.match(/[A-Z_\\\u0080-\uFFFF][\w.\\\u0080-\uFFFF]*(?:\s*\()?/g) ?? []).some(word => word.endsWith('(')
     ? /^INDIRECT\b/.test(word) : !/^(?:[A-Z]{1,3}\d*|TRUE|FALSE|E\d*|N|REF|DIV|NAME|VALUE|NUM|NULL|SPILL|CALC)$/.test(word));
 }
+// Whether a formula could take a value from a worksheet added later: by INDIRECT, or by a run of worksheets it may stand in.
+function mayReadNewSheet(formula) {
+  const rest = formula.replace(/"[^"]*"/g, ' ');
+  return /\bINDIRECT\s*\(/i.test(rest) || /'[^']*:(?:[^']|'')*'!|[^\s'"()+\-*\/^&=<>,;{}!%:]+:[^\s'"()+\-*\/^&=<>,;{}!%:]+!/.test(rest);
+}
 
 export class WorkbookStore {
   constructor(example) {
@@ -66,7 +71,7 @@ export class WorkbookStore {
   load(workbook) {
     this.revision++;
     this.usedSheetRemoved = false;
-    this.readsVisibility = undefined;
+    this.readsVisibility = this.readsNewSheets = undefined;
     const sheets = workbook.sheets.map(sheet => {
       const store = new GridStore();
       store.columns = Array.from({
@@ -167,11 +172,16 @@ export class WorkbookStore {
     for (const sheet of this.sheets) sheet.store.formulasStale = changed;
   }
   // Excel calculated the formula results in the file, and StatsDirect calculates none. They hold while each cell keeps its value and
-  // its place: a comment, a format, a column width or a frozen pane changes no result, and neither does a new or renamed worksheet.
+  // its place: a comment, a format, a column width or a frozen pane changes no result, and neither does a renamed worksheet, or
+  // a new one and what is written on it.
   // Hidden rows change those of SUBTOTAL and AGGREGATE alone. Undoing the last such edit makes the results usable again.
   // WorkbookIO.cs, Save, keeps the saved results by the same rule.
   resultsChanged() {
-    if (this.usedSheetRemoved || this.sheets.some(({store}) => store.valueSteps > 0)) return true;
+    if (this.usedSheetRemoved) return true;
+    const changed = this.sheets.filter(({store}) => store.valueSteps > 0);
+    if (changed.some(sheet => !this.sourceSheets || this.sourceSheets.includes(sheet))) return true;
+    this.readsNewSheets ??= this.sheets.some(({store}) => store.someFormula(mayReadNewSheet));
+    if (changed.length && this.readsNewSheets) return true;
     if (!this.sheets.some(({store, initialSpans}) => hiddenRowsDiffer(store.hiddenSpans, initialSpans))) return false;
     this.readsVisibility ??= this.sheets.some(({store}) => store.someFormula(text => /\b(?:SUBTOTAL|AGGREGATE)\s*\(/i.test(text)));
     return this.readsVisibility;

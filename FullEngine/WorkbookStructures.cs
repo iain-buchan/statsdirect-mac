@@ -14,14 +14,29 @@ public static partial class WorkbookIO {
     static readonly XNamespace VmlExcel = "urn:schemas-microsoft-com:office:excel";
     static bool IsExcelExtension(XNamespace ns) => ns.NamespaceName.StartsWith("http://schemas.microsoft.com/office/spreadsheetml/", StringComparison.Ordinal);
     static bool XmlFlag(XElement element, string name) => (string)element.Attribute(name) is "1" or "true";
-    static IEnumerable<(string type, string part)> PartRelations(ZipArchive zip, string owner) {
+    static string RelationsPart(string owner) {
         int slash = owner.LastIndexOf('/');
-        string path = owner.Substring(0,slash+1)+"_rels/"+owner.Substring(slash+1)+".rels";
+        return owner.Substring(0,slash+1)+"_rels/"+owner.Substring(slash+1)+".rels";
+    }
+    static IEnumerable<(string type, string part)> PartRelations(ZipArchive zip, string owner) => PartLinks(zip,owner).Select(l=>(l.type,l.part));
+    static IEnumerable<(string id, string type, string part)> PartLinks(ZipArchive zip, string owner) {
+        string path = RelationsPart(owner);
         if (Entry(zip,path) == null) yield break;
         foreach (var rel in ReadXml(zip,path).Root.Elements(PackageRel+"Relationship")) {
             if ((string)rel.Attribute("TargetMode") == "External") continue;
-            yield return ((string)rel.Attribute("Type") ?? "", Uri.UnescapeDataString(new Uri(new Uri("http://package/"+owner),(string)rel.Attribute("Target")).AbsolutePath.TrimStart('/')));
+            yield return ((string)rel.Attribute("Id"), (string)rel.Attribute("Type") ?? "", Uri.UnescapeDataString(new Uri(new Uri("http://package/"+owner),(string)rel.Attribute("Target")).AbsolutePath.TrimStart('/')));
         }
+    }
+
+    // Every part that can be reached from this one, itself included.
+    static HashSet<string> PartsUsedBy(ZipArchive zip, string owner, ICollection<string> without = null) {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var next = new Stack<string>(new[] { owner });
+        while (next.TryPop(out var part)) {
+            if (without?.Contains(part) == true || !found.Add(part)) continue;
+            foreach (var (_, target) in PartRelations(zip,part)) next.Push(target);
+        }
+        return found;
     }
 
     static void AdjustPivotSources(ZipArchive zip, Dictionary<string,XDocument> changed, ColumnReferences refs) {
@@ -33,7 +48,10 @@ public static partial class WorkbookIO {
                 if (source.Attribute(Rel+"id") != null) continue; // an external workbook
                 string sheet = (string)source.Attribute("sheet");
                 if (sheet != null) source.SetAttributeValue("sheet", refs.Destination(sheet));
-                if (sheet != null && source.Attribute("ref") is XAttribute range) range.Value = refs.Range(range.Value,sheet);
+                if (sheet != null && source.Attribute("ref") is XAttribute range) {
+                    range.Value = refs.Range(range.Value,sheet);
+                    if (range.Value == "") throw new Exception("A PivotTable takes its data from these cells. Change its source in Excel first.");
+                }
             }
             changed[part] = cache;
         }
@@ -98,8 +116,9 @@ public static partial class WorkbookIO {
             int patchRow = row, patchCol = col;
             for (int j = applied; j < (pending?.Shifts?.Count ?? 0); j++) {
                 var step = pending.Shifts[j];
-                if (step.Vertical && step.InBand(patchCol)) patchRow = step.Required(patchRow);
-                if (!step.Vertical && step.InBand(patchRow)) patchCol = step.Required(patchCol);
+                if (step.Vertical && step.InBand(patchCol)) patchRow = step.Move(patchRow);
+                if (!step.Vertical && step.InBand(patchRow)) patchCol = step.Move(patchCol);
+                if (patchRow == 0 || patchCol == 0) { patchCol = 0; break; }     // a later step deletes this column again
             }
             ColumnData edit = data?.Columns.GetValueOrDefault(patchCol-1);
             int at = edit?.Rows.IndexOf(patchRow-1) ?? -1;
@@ -211,29 +230,32 @@ public static partial class WorkbookIO {
     static void AdjustFeaturesInRow(XElement row, string sheet, ColumnReferences refs) {
         // Row and cell extension payloads can contain xm references too. The cell r
         // and f have already been moved; never adjust them twice.
-        foreach (var extension in row.Descendants(S+"extLst").Where(e=>!e.Ancestors(S+"extLst").Any()).ToList()) AdjustFeatures(extension,sheet,refs);
+        foreach (var extension in row.Descendants(S+"extLst").Where(e=>!e.Ancestors(S+"extLst").Any()).ToList()) if (!AdjustFeatures(extension,sheet,refs)) extension.Remove();
     }
 
     static void AdjustVml(XDocument drawing, string sheet, ColumnReferences refs) {
-        foreach (var data in drawing.Descendants(VmlExcel+"ClientData")) {
+        foreach (var data in drawing.Descendants(VmlExcel+"ClientData").ToList()) {
             var step = refs.Step(sheet);
             int offset = 0;
+            bool note = (string)data.Attribute("ObjectType") == "Note" && data.Element(VmlExcel+"Row") != null && data.Element(VmlExcel+"Column") != null;
+            // A comment goes with its cell.
+            if (note && step?.Deletes((int)data.Element(VmlExcel+"Row") + 1, (int)data.Element(VmlExcel+"Column") + 1) == true) { data.Parent.Remove(); continue; }
             if (step is { Whole:false }) {
                 // The VML callout may span other cells. Its owner is exactly
                 // the row and column also identified in the comments part.
                 var r = data.Element(VmlExcel+"Row");
                 var c = data.Element(VmlExcel+"Column");
-                if ((string)data.Attribute("ObjectType") != "Note" || r == null || c == null)
+                if (!note)
                     throw new Exception("A partial shift on a sheet with drawings must be made in Excel.");
                 if (step.InBand((int)(step.Vertical ? c : r) + 1)) {
                     var axis = step.Vertical ? r : c;
                     int before = (int)axis + 1;
-                    offset = step.Required(before) - before;
+                    offset = step.Near(before) - before;
                     axis.Value = (before + offset - 1).ToString(CultureInfo.InvariantCulture);
                 }
             } else {
-                if (step is { Vertical:true } && data.Element(VmlExcel+"Row") is XElement row) row.Value = (step.Required((int)row+1)-1).ToString(CultureInfo.InvariantCulture);
-                if (data.Element(VmlExcel+"Column") is XElement column) column.Value = (refs.Column(sheet,(int)column+1)-1).ToString(CultureInfo.InvariantCulture);
+                if (step is { Vertical:true } && data.Element(VmlExcel+"Row") is XElement row) row.Value = (step.Near((int)row+1)-1).ToString(CultureInfo.InvariantCulture);
+                if (data.Element(VmlExcel+"Column") is XElement column) column.Value = (refs.Near(sheet,(int)column+1)-1).ToString(CultureInfo.InvariantCulture);
             }
             foreach (var formula in data.Elements().Where(e=>e.Name.LocalName is "FmlaLink" or "FmlaRange" or "FmlaTxbx" or "FmlaPict" or "FmlaGroup")) formula.Value = refs.Formula(formula.Value,sheet);
             if (data.Element(VmlExcel+"Anchor") is not XElement anchor) continue;
@@ -254,12 +276,16 @@ public static partial class WorkbookIO {
                 }
                 if (step is { Vertical:true }) {
                     int firstRow = coordinates[2];
-                    coordinates[2] = step.Required(firstRow + 1) - 1;
-                    coordinates[6] = Flag("SizeWithCells") ? step.Required(coordinates[6] + 1) - 1 : coordinates[6] + coordinates[2] - firstRow;
+                    if (!note && Flag("SizeWithCells") && step.Covers(firstRow + 1, coordinates[6] + 1)) throw new Exception(ObjectInTheWay);
+                    coordinates[2] = step.Near(firstRow + 1) - 1;
+                    // The box of a comment keeps its size when rows are deleted.
+                    coordinates[6] = Flag("SizeWithCells") && (step.Insert || !note) ? step.Near(coordinates[6] + 1) - 1 : coordinates[6] + coordinates[2] - firstRow;
                     if (coordinates[6] >= MaxRows) throw new Exception("An Excel object would move beyond Excel's last row.");
                 }
-                coordinates[0] = refs.Column(sheet,start+1)-1;
-                coordinates[4] = Flag("SizeWithCells") ? refs.Column(sheet,end+1)-1 : end+coordinates[0]-start;
+                bool across = step is { Vertical:false };
+                if (across && !note && Flag("SizeWithCells") && step.Covers(start + 1, end + 1)) throw new Exception(ObjectInTheWay);
+                coordinates[0] = refs.Near(sheet,start+1)-1;
+                coordinates[4] = Flag("SizeWithCells") && !(across && !step.Insert && note) ? refs.Near(sheet,end+1)-1 : end+coordinates[0]-start;
             }
             if (coordinates[4]>=MaxCols) throw new Exception("An Excel object would move beyond Excel's last column (XFD).");
             anchor.Value = string.Join(", ",coordinates);
@@ -268,6 +294,8 @@ public static partial class WorkbookIO {
         // anchor carries the nested shapes without rewriting their local geometry.
     }
 
+    // The Mac's worksheet does not show these, so nobody would see one go.
+    const string ObjectInTheWay = "A chart, picture or control lies in these cells. Move or delete it in Excel first.";
     static void AdjustDrawing(XElement root, string sheet, ColumnReferences refs) {
         foreach (var anchor in root.DescendantsAndSelf().Where(e=>e.Name == Xdr+"oneCellAnchor" || e.Name == Xdr+"twoCellAnchor" || e.Name.LocalName == "anchor" && (e.Name.Namespace == S || IsExcelExtension(e.Name.Namespace))).ToList()) {
             string behavior = (string)anchor.Attribute("editAs");
@@ -280,23 +308,32 @@ public static partial class WorkbookIO {
                 if (!step.Whole) throw new Exception("A partial shift on a sheet with drawings must be made in Excel.");
                 if (step.Vertical) {
                     var rows = anchor.Descendants().Where(e => e.Name.LocalName == "row" && (e.Name.Namespace == Xdr || e.Name.Namespace == S || IsExcelExtension(e.Name.Namespace))).ToList();
-                    int offset = rows.Count == 0 ? 0 : step.Required((int)rows[0]+1)-1-(int)rows[0];
+                    int offset = rows.Count == 0 ? 0 : step.Near((int)rows[0]+1)-1-(int)rows[0];
+                    if (!preserveWidth && rows.Count > 1 && step.Covers((int)rows[0]+1, (int)rows[1]+1)) throw new Exception(ObjectInTheWay);
                     foreach (var row in rows) {
-                        int moved = preserveWidth ? (int)row+offset : step.Required((int)row+1)-1;
+                        int moved = preserveWidth ? (int)row+offset : step.Near((int)row+1)-1;
+                        if (!preserveWidth && step.Covers((int)row+1, (int)row+1)) StartOfCell(row, "rowOff");
                         if (moved >= MaxRows) throw new Exception("An Excel drawing would move beyond Excel's last row.");
                         row.Value = moved.ToString(CultureInfo.InvariantCulture);
                     }
                 }
             }
-            int delta = columns.Count == 0 ? 0 : refs.Column(sheet,(int)columns[0]+1)-1-(int)columns[0];
+            int delta = columns.Count == 0 ? 0 : refs.Near(sheet,(int)columns[0]+1)-1-(int)columns[0];
+            var across = refs.Step(sheet) is { Vertical:false } cut ? cut : null;
+            if (across != null && !preserveWidth && columns.Count > 1 && across.Covers((int)columns[0]+1, (int)columns[1]+1)) throw new Exception(ObjectInTheWay);
             foreach (var col in columns) {
-                int moved = preserveWidth ? (int)col+delta : refs.Column(sheet,(int)col+1)-1;
+                int moved = preserveWidth ? (int)col+delta : refs.Near(sheet,(int)col+1)-1;
+                if (across != null && !preserveWidth && across.Covers((int)col+1, (int)col+1)) StartOfCell(col, "colOff");
                 if (moved>=MaxCols) throw new Exception("An Excel drawing would move beyond Excel's last column (XFD).");
                 col.Value = moved.ToString(CultureInfo.InvariantCulture);
             }
         }
 
     }
+
+    // An edge in a deleted row or column moves to the start of the one that takes its place.
+    static void StartOfCell(XElement marker, string offset) =>
+        marker.ElementsAfterSelf().FirstOrDefault(e=>e.Name.LocalName == offset)?.SetValue("0");
 
     static bool NeedsExcelCalculation(string path) {
         // ClosedXML cannot interpret every Excel extension or control. These packages

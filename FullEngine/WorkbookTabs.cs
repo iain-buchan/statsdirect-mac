@@ -59,15 +59,24 @@ public static partial class WorkbookIO {
         }
         int firstVisible = next.FindIndex(s => (string)s.Attribute("state") is not ("hidden" or "veryHidden"));
         if (firstVisible < 0) throw new Exception("Keep at least one visible worksheet.");
+        var gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var tab in old.Except(next)) {
             var info = package.Sheets[old.IndexOf(tab)];
-            if (info.Hidden || PartRelations(source, info.Entry).Any())
-                throw new Exception($"Worksheet '{info.Name}' is hidden or contains linked objects. Delete it in Excel.");
-            removed.Add(info.Entry);
-            int slash = info.Entry.LastIndexOf('/');
-            removed.Add(info.Entry.Substring(0, slash + 1) + "_rels/" + info.Entry.Substring(slash + 1) + ".rels");
-            types.Root.Elements().Where(e => string.Equals(((string)e.Attribute("PartName"))?.TrimStart('/'), info.Entry, StringComparison.OrdinalIgnoreCase)).Remove();
+            if (info.Hidden) throw new Exception($"Worksheet '{info.Name}' is hidden. Delete it in Excel.");
+            // Slicers and other worksheets can share the cache of a PivotTable.
+            if (PartRelations(source, info.Entry).Any(r => r.type.EndsWith("/pivotTable") || r.type.EndsWith("/slicer") || r.type.EndsWith("/timeline")))
+                throw new Exception($"Worksheet '{info.Name}' contains a PivotTable or slicer. Delete it in Excel.");
+            gone.Add(info.Entry);
             relationships.Root.Elements().Where(e => (string)e.Attribute("Id") == (string)tab.Attribute(Rel + "id")).Remove();
+        }
+        // Its comments, tables, drawings and printer settings go with a worksheet, unless something that stays uses them too.
+        if (gone.Count > 0) {
+            var used = PartsUsedBy(source, "", gone);
+            foreach (string part in gone.SelectMany(sheet => PartsUsedBy(source, sheet)).Where(part => !used.Contains(part))) {
+                removed.Add(part);
+                removed.Add(RelationsPart(part));
+            }
+            types.Root.Elements().Where(e => (string)e.Attribute("PartName") is string part && removed.Contains(part.TrimStart('/'))).Remove();
         }
         // A defined name with local scope refers to the zero-based tab index, not
         // sheetId. Preserve both its scope and the identity of the active tab.

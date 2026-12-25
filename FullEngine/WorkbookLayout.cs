@@ -65,6 +65,7 @@ public static partial class WorkbookIO {
         }
         foreach (var (part, edit) in parts) if (edit.Comments?.Count > 0)
             legacy[part] = EditNotes(source, changes, part, edit.Comments);
+        if (edits.Any(e => e.FilterChanged)) changes["xl/workbook.xml"] = NameFilters(ReadXml(source, "xl/workbook.xml"), edits);
         using var output = new ZipArchive(File.Create(target), ZipArchiveMode.Create);
         foreach (var item in source.Entries) {
             if (changes.ContainsKey(item.FullName)) continue;
@@ -78,6 +79,27 @@ public static partial class WorkbookIO {
             using var xml = XmlWriter.Create(stream, PartSettings());
             doc.Save(xml);
         }
+    }
+
+    // Excel keeps the range of a worksheet's filter in a hidden name as well, which belongs to that worksheet.
+    static XDocument NameFilters(XDocument book, List<WorksheetEdit> edits) {
+        const string FilterName = "_xlnm._FilterDatabase";
+        var tabs = book.Root.Element(S + "sheets").Elements(S + "sheet").Select(e => (string)e.Attribute("name")).ToList();
+        var names = book.Root.Element(S + "definedNames");
+        foreach (var edit in edits.Where(e => e.FilterChanged)) {
+            int index = tabs.IndexOf(edit.Name);
+            names?.Elements(S + "definedName").Where(n => (string)n.Attribute("name") == FilterName && (int?)n.Attribute("localSheetId") == index).Remove();
+            if (edit.AutoFilter?.Range is not FilterRange r) continue;
+            if (names == null) {
+                names = new XElement(S + "definedNames");
+                // The schema puts them after the worksheets, function groups and links to other workbooks.
+                book.Root.Elements().Last(e => e.Name.LocalName is "sheets" or "functionGroups" or "externalReferences").AddAfterSelf(names);
+            }
+            names.Add(new XElement(S + "definedName", new XAttribute("name", FilterName), new XAttribute("localSheetId", index), new XAttribute("hidden", 1),
+                $"'{edit.Name.Replace("'", "''")}'!${ColumnName(r.X + 1)}${r.Y + 1}:${ColumnName(r.X + r.Width)}${r.Y + r.Height}"));
+        }
+        if (names?.HasElements == false) names.Remove();
+        return book;
     }
 
     // A sparse, ordered list of non-overlapping intervals. Excel writes only visible

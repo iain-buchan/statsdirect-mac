@@ -25,7 +25,7 @@ public static partial class WorkbookIO {
         if (!tabs && inserts.Count == 0 && edits?.Any(e => e.Shifts?.Count > 0) != true) return new { ok = true };
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(path);
         else Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        try { TransformWorkbook(original.path, path, edits, tabs, inserts, null); return new { ok = true }; }
+        try { TransformWorkbook(original.path, path, edits, tabs, inserts, null, false, out _); return new { ok = true }; }
         finally { Directory.Delete(path, recursive: true); }
     }
 
@@ -37,9 +37,19 @@ public static partial class WorkbookIO {
             if (destinations == null || sheet == null) return sheet;
             if (destinations.TryGetValue(sheet, out var next)) return next;
             if (sheetOrder.Contains(sheet, StringComparer.OrdinalIgnoreCase))
-                throw new Exception($"The workbook refers to worksheet '{sheet}'. Remove its references in Excel before deleting it.");
+                throw new Exception($"A PivotTable takes its data from worksheet '{sheet}'. Change its source in Excel before deleting the worksheet.");
             return sheet;
         }
+        // As in Excel, a reference to deleted cells, or to a deleted worksheet or table, becomes #REF!.
+        const string Missing = "#REF!";
+        public bool Lost { get; set; }
+        TransformedSymbol Gone(ModContext ctx, SymbolRange range) { Lost = true; return TransformedSymbol.ToText(ctx.Formula, range, Missing); }
+        public HashSet<string> DeletedTables { get; } = new(StringComparer.OrdinalIgnoreCase);
+        // Results hold: no cell changes its value or its place. Values on a new worksheet can reach a formula only by INDIRECT or a run of worksheets.
+        public bool Hold { get; init; }
+        public bool NewValues { get; init; }
+        bool AnyDeleted => destinations != null && sheetOrder.Any(Deleted);
+        public bool MayFollow(string formula) => (NewValues || AnyDeleted) && formula.Contains("INDIRECT(", StringComparison.OrdinalIgnoreCase);
         public bool Deleted(string sheet) => destinations != null && sheet != null && !destinations.ContainsKey(sheet);
         readonly string shiftSheet;
         readonly Shift shift;
@@ -61,12 +71,20 @@ public static partial class WorkbookIO {
         }
         public List<Insert> For(string sheet) => shifts.TryGetValue(sheet ?? "", out var result) ? result : new();
         public int Column(string sheet, int col, bool clip = false) {
-            if (Step(sheet) is { Whole: true, Vertical: false } step) return step.Required(col);
             foreach (var ins in For(sheet)) if (col > ins.Col) col = checked(col + ins.Count);
             if (col > MaxCols && !clip) throw new Exception($"Inserting columns in '{sheet}' would move cells or references beyond Excel's last column (XFD).");
             return Math.Min(col, MaxCols);
         }
-        ReferenceArea Area(string sheet, ReferenceArea area) {
+        public int Near(string sheet, int col) => Step(sheet) is Shift step ? step is { Whole: true, Vertical: false } ? step.Near(col) : col : Column(sheet, col);
+        // The cell itself, or the one that takes the place of a deleted cell.
+        public string NearCell(string address, string sheet) {
+            var (row, col) = ParseAddress(address.Split(' ', ':')[0].Replace("$", ""));
+            if (Step(sheet) is Shift step && step.InBand(step.Vertical ? col : row)) {
+                if (step.Vertical) row = step.Near(row); else col = step.Near(col);
+            }
+            return ColumnName(col) + row.ToString(CultureInfo.InvariantCulture);
+        }
+        ReferenceArea? Area(string sheet, ReferenceArea area) {
             if (shift != null && string.IsNullOrEmpty(sheet)) throw new Exception("A workbook name uses an unqualified reference. Give the name an explicit worksheet in Excel first.");
             if (Step(sheet) is Shift step) return step.Transform(area);
             if (area.First.IsRow) return area;
@@ -74,7 +92,7 @@ public static partial class WorkbookIO {
             RowCol Move(RowCol c) => new(c.RowType, c.RowType == ReferenceAxisType.None ? 0 : c.RowValue, c.ColumnType,
                 Column(sheet, c.ColumnValue, area.First != area.Second && c.ColumnValue == MaxCols), c.Style);
             if (string.IsNullOrEmpty(sheet) && shifts.Values.Any(v => v.Count > 0)) throw new Exception("A workbook name uses an unqualified cell reference. Give that name an explicit worksheet in Excel before inserting columns.");
-            return new(Move(area.First), Move(area.Second));
+            return new ReferenceArea(Move(area.First), Move(area.Second));
         }
         public string Formula(string text, string sheet, int row = 1, int col = 1) {
             if (string.IsNullOrWhiteSpace(text)) return text;
@@ -82,36 +100,65 @@ public static partial class WorkbookIO {
             try { return (equals ? "=" : "") + FormulaConverter.ModifyA1(equals ? text.Substring(1) : text, sheet ?? "", row, col, this); }
             catch (ParsingException) { throw new Exception($"A formula or named range in '{sheet ?? "workbook names"}' cannot be safely adjusted. Write the results in a new worksheet, or update that formula in Excel first."); }
         }
-        public string Range(string text, string sheet) => string.Join(" ", text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(r => Formula(r, sheet)));
-        public void Intact(string text, string sheet, string feature) {
-            if (Step(sheet) is Shift step) { step.Intact(text, feature); return; }
+        // Leaves out the ranges whose cells are deleted: empty when none is left.
+        public string Range(string text, string sheet) => string.Join(" ", text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(r => Formula(r, sheet)).Where(r => r != Missing));
+        public bool Intact(string text, string sheet, string feature) {
+            if (Step(sheet) is Shift step) return step.Intact(text, feature);
             var pieces = text.Replace("$", "").Split(':');
             var (_, first) = ParseAddress(pieces[0]); var (_, last) = ParseAddress(pieces[^1]);
             foreach (var ins in For(sheet)) {
                 if (first <= ins.Col && last > ins.Col) throw new Exception($"Inserting here would split {feature} ({sheet}!{text}). Choose a position outside it or write the results in a new worksheet.");
                 if (first > ins.Col) { first += ins.Count; last += ins.Count; }
             }
+            return true;
         }
-        public override TransformedSymbol Reference(ModContext ctx, SymbolRange range, ReferenceArea reference) => base.Reference(ctx, range, Area(ctx.Sheet, reference));
-        public override TransformedSymbol BangReference(ModContext ctx, SymbolRange range, ReferenceArea reference) => base.BangReference(ctx, range, Area(ctx.Sheet, reference));
-        public override TransformedSymbol SheetReference(ModContext ctx, SymbolRange range, string sheet, ReferenceArea reference) => base.SheetReference(ctx, range, Destination(sheet), Area(sheet, reference));
-        public override TransformedSymbol SheetName(ModContext ctx, SymbolRange range, string sheet, string name) => base.SheetName(ctx, range, Destination(sheet), name);
+        // Excel's own names (print area, print titles, filter) list the ranges that are left.
+        public static string WithoutLost(string text) {
+            var parts = new List<string>(); int from = 0; bool quoted = false;
+            for (int i = 0; i <= text.Length; i++) {
+                if (i < text.Length && text[i] == '\'') quoted = !quoted;
+                if (i < text.Length && (quoted || text[i] != ',')) continue;
+                parts.Add(text[from..i]); from = i + 1;
+            }
+            return string.Join(",", parts.Where(p => p.Trim() != Missing));
+        }
+        public override TransformedSymbol Reference(ModContext ctx, SymbolRange range, ReferenceArea reference)
+            => Area(ctx.Sheet, reference) is ReferenceArea area ? base.Reference(ctx, range, area) : Gone(ctx, range);
+        public override TransformedSymbol BangReference(ModContext ctx, SymbolRange range, ReferenceArea reference)
+            => Area(ctx.Sheet, reference) is ReferenceArea area ? base.BangReference(ctx, range, area) : Gone(ctx, range);
+        public override TransformedSymbol SheetReference(ModContext ctx, SymbolRange range, string sheet, ReferenceArea reference)
+            => !Deleted(sheet) && Area(sheet, reference) is ReferenceArea area ? base.SheetReference(ctx, range, Destination(sheet), area) : Gone(ctx, range);
+        public override TransformedSymbol SheetName(ModContext ctx, SymbolRange range, string sheet, string name)
+            => Deleted(sheet) ? Gone(ctx, range) : base.SheetName(ctx, range, Destination(sheet), name);
+        public override TransformedSymbol Name(ModContext ctx, SymbolRange range, string name)
+            => DeletedTables.Contains(name) ? Gone(ctx, range) : base.Name(ctx, range, name);
+        public override TransformedSymbol StructureReference(ModContext ctx, SymbolRange range, string table, StructuredReferenceArea area, string firstColumn, string lastColumn)
+            => DeletedTables.Contains(table) ? Gone(ctx, range) : base.StructureReference(ctx, range, table, area, firstColumn, lastColumn);
         public override TransformedSymbol Function(ModContext ctx, SymbolRange range, string sheet, ReadOnlySpan<char> function, IReadOnlyList<TransformedSymbol> arguments)
-            => base.Function(ctx, range, Destination(sheet), function, arguments);
-        public override TransformedSymbol CellFunction(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> arguments) => base.CellFunction(ctx, range, Area(ctx.Sheet, new(cell)).First, arguments);
+            => Deleted(sheet) ? Gone(ctx, range) : base.Function(ctx, range, Destination(sheet), function, arguments);
+        public override TransformedSymbol CellFunction(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> arguments)
+            => Area(ctx.Sheet, new(cell)) is ReferenceArea area ? base.CellFunction(ctx, range, area.First, arguments) : Gone(ctx, range);
         public override TransformedSymbol Reference3D(ModContext ctx, SymbolRange range, string firstSheet, string lastSheet, ReferenceArea reference) {
             int a = sheetOrder.FindIndex(s => s.Equals(firstSheet, StringComparison.OrdinalIgnoreCase)), b = sheetOrder.FindIndex(s => s.Equals(lastSheet, StringComparison.OrdinalIgnoreCase));
             if (a < 0 || b < 0) throw new Exception("A three-dimensional formula refers to an unknown worksheet.");
-            var areas = sheetOrder.Skip(Math.Min(a,b)).Take(Math.Abs(b-a)+1).Select(s => Area(s,reference)).Distinct().ToList();
+            var run = sheetOrder.Skip(Math.Min(a,b)).Take(Math.Abs(b-a)+1).Where(s => !Deleted(s)).ToList();
+            if (run.Count == 0) return Gone(ctx, range);
+            if (NewValues || run.Count <= Math.Abs(b-a)) Lost = true;
+            if (a > b) run.Reverse();
+            var areas = run.Select(s => Area(s,reference)).Distinct().ToList();
             // Excel keeps a 3-D coordinate when only some constituent sheets move.
             // A grouped edit with the same shift on every sheet moves it as one range.
-            if (areas.Count != 1) return base.Reference3D(ctx, range, Destination(firstSheet), Destination(lastSheet), reference);
-            return base.Reference3D(ctx, range, Destination(firstSheet), Destination(lastSheet), areas[0]);
+            var moved = areas.Count == 1 ? areas[0] : reference;
+            if (moved is not ReferenceArea area) return Gone(ctx, range);
+            // Without its first or last worksheet, the run ends at the next one inside it.
+            return run.Count == 1 && a != b ? base.SheetReference(ctx, range, Destination(run[0]), area)
+                : base.Reference3D(ctx, range, Destination(run[0]), Destination(run[^1]), area);
         }
     }
 
-    static void InsertWorkbookColumns(string sourcePath, string targetPath, List<SheetInserts> inserts, List<SheetData> patches = null, List<WorksheetEdit> tabs = null,
-                                      string shiftSheet = null, Shift shift = null, List<WorksheetEdit> settings = null, int applied = 0) {
+    // True when a formula refers to a deleted worksheet or its table.
+    static bool InsertWorkbookColumns(string sourcePath, string targetPath, List<SheetInserts> inserts, List<SheetData> patches = null, List<WorksheetEdit> tabs = null,
+                                      string shiftSheet = null, Shift shift = null, List<WorksheetEdit> settings = null, int applied = 0, bool hold = false) {
         using var source = ZipFile.OpenRead(sourcePath);
         var package = new Package(source, true);
         var book = ReadXml(source, "xl/workbook.xml");
@@ -120,7 +167,12 @@ public static partial class WorkbookIO {
             var origins = tabs.ToDictionary(t => t.Name, t => t.SourceName);
             inserts = inserts.Where(s => origins[s.Name] != null).Select(s => s with { Name = origins[s.Name] }).ToList();
         }
-        var refs = new ColumnReferences(inserts, names, tabs, shiftSheet, shift, settings);
+        var refs = new ColumnReferences(inserts, names, tabs, shiftSheet, shift, settings) {
+            Hold = hold, NewValues = patches?.Any(s => s.Columns.Values.Any(c => c.Rows.Count > 0)) == true
+        };
+        foreach (var info in package.Sheets.Where(s => refs.Deleted(s.Name)))
+            foreach (var (type, part) in PartRelations(source, info.Entry).Where(r => r.type.EndsWith("/table")))
+                if ((string)ReadXml(source, part).Root.Attribute("displayName") is string table) refs.DeletedTables.Add(table);
         var replaced = new Dictionary<string, XDocument>(StringComparer.OrdinalIgnoreCase);
         var sheetParts = package.Sheets.ToDictionary(s => s.Entry, s => s, StringComparer.OrdinalIgnoreCase);
         var headers = new Dictionary<string, SortedDictionary<int, List<XElement>>>(StringComparer.OrdinalIgnoreCase);
@@ -138,7 +190,12 @@ public static partial class WorkbookIO {
                 name.Remove();
                 continue;
             }
-            name.Value = refs.Formula(name.Value, context);
+            string value = refs.Formula(name.Value, context);
+            if (value != name.Value && ((string)name.Attribute("name")).StartsWith("_xlnm.", StringComparison.OrdinalIgnoreCase)) {
+                value = ColumnReferences.WithoutLost(value);
+                if (value == "") { name.Remove(); continue; }
+            }
+            name.Value = value;
         }
         replaced["xl/workbook.xml"] = book;
         // Relations tie tables, drawings and comments to their owning worksheet.
@@ -157,7 +214,8 @@ public static partial class WorkbookIO {
                     replaced[part] = drawing;
                 } else if (type.EndsWith("/table")) {
                     var table = ReadXml(source, part);
-                    refs.Step(info.Name)?.Intact((string)table.Root.Attribute("ref"), "an Excel table");
+                    if (refs.Step(info.Name)?.Intact((string)table.Root.Attribute("ref"), "an Excel table") == false)
+                        throw new Exception($"This would delete an Excel table ({(string)table.Root.Attribute("ref")}). Delete it in Excel first.");
                     ExpandTable(source, part, table, info.Name, refs, headers, patches, replaced,
                         applied > 0 ? settings.FirstOrDefault(e => e.SourceName == info.Name) : null, applied);
                     AdjustFeatures(table.Root, info.Name, refs);
@@ -168,7 +226,10 @@ public static partial class WorkbookIO {
                     }
                 } else if ((type.EndsWith("/comments") || type.EndsWith("/threadedComment"))) {
                     var comments = ReadXml(source, part);
-                    foreach (var cell in comments.Descendants().Where(e => e.Name.LocalName is "comment" or "threadedComment")) cell.SetAttributeValue("ref", refs.Range((string)cell.Attribute("ref"), info.Name));
+                    foreach (var cell in comments.Descendants().Where(e => e.Name.LocalName is "comment" or "threadedComment").ToList()) {
+                        string at = refs.Range((string)cell.Attribute("ref"), info.Name);
+                        if (at == "") cell.Remove(); else cell.SetAttributeValue("ref", at);
+                    }
                     replaced[part] = comments;
                 } else if (type.EndsWith("/drawing")) {
                     var drawing = ReadXml(source, part);
@@ -185,7 +246,8 @@ public static partial class WorkbookIO {
                     // Excel itself prohibits splitting a pivot report. Moving the
                     // complete report leaves pivot-field indices and cache IDs intact.
                     foreach (var location in pivot.Descendants(S+"location")) {
-                        refs.Intact((string)location.Attribute("ref"), info.Name, "a PivotTable report");
+                        if (!refs.Intact((string)location.Attribute("ref"), info.Name, "a PivotTable report"))
+                            throw new Exception("This would delete a PivotTable report. Delete it in Excel first.");
                         location.SetAttributeValue("ref", refs.Range((string)location.Attribute("ref"), info.Name));
                     }
                     // Pivot-area references are offsets within the report, not A1
@@ -196,13 +258,15 @@ public static partial class WorkbookIO {
             }
         }
         // Chart series on any sheet may refer to the moved data. Drop their obsolete caches.
+        bool results = refs.Lost;
         foreach (var entry in source.Entries.Where(e => e.FullName.StartsWith("xl/charts/") && e.FullName.EndsWith(".xml"))) {
             var chart = ReadXml(source, entry.FullName);
             XNamespace c = "http://schemas.openxmlformats.org/drawingml/2006/chart";
             foreach (var formula in chart.Descendants().Where(e=>e.Name == c+"f" || e.Name.LocalName == "f" && e.Name.NamespaceName == "http://schemas.microsoft.com/office/drawing/2014/chartex")) formula.Value = refs.Formula(formula.Value, null);
-            chart.Descendants().Where(e => e.Name == c+"numCache" || e.Name == c+"strCache").Remove();
+            if (!hold) chart.Descendants().Where(e => e.Name == c+"numCache" || e.Name == c+"strCache").Remove();
             replaced[entry.FullName] = chart;
         }
+        refs.Lost = results;    // a chart changes no result
         // Cached calculation order is obsolete after insertion. Remove both its relationship
         // and its content-type declaration, as well as the part itself.
         string chainPart = null;
@@ -236,33 +300,55 @@ public static partial class WorkbookIO {
             if (sheetParts.TryGetValue(entry.FullName, out var sheet)) InsertSheet(entry, into, sheet.Name, refs, headers.GetValueOrDefault(sheet.Name));
             else { using var from = entry.Open(); from.CopyTo(into); }
         }
+        return refs.Lost;
     }
 
-    static void AdjustFeatures(XElement element, string sheet, ColumnReferences refs) {
+    // Takes out an element whose cells are deleted, and each container that this leaves empty, which Excel would not accept.
+    // False when nothing of root is left.
+    static bool WithoutFeature(XElement node, XElement root) {
+        while (node != root) {
+            var parent = node.Parent;
+            if (parent == null) return true;    // went with an earlier one
+            node.Remove();
+            if (parent.Attribute("count") != null) parent.SetAttributeValue("count", parent.Elements().Count());
+            if (parent.HasElements && node.Name.LocalName != "sparklines") return true;
+            node = parent;
+        }
+        return false;
+    }
+
+    // False when the element describes deleted cells only, and is to be left out.
+    static bool AdjustFeatures(XElement element, string sheet, ColumnReferences refs) {
         bool moving = refs.For(sheet).Count > 0;
+        var gone = new List<XElement>();
         foreach (var node in element.DescendantsAndSelf().ToList()) {
             // MS-XLSX xm:f and xm:sqref explicitly expose coordinates even for
             // otherwise unknown extension payloads. Do not rewrite unrelated IDs.
             if (node.Name.Namespace == Xm && node.Name.LocalName is "f" or "sqref") {
                 node.Value = node.Name.LocalName == "f" ? refs.Formula(node.Value,sheet) : refs.Range(node.Value,sheet);
+                if (node.Value == "" && node.Name.LocalName == "sqref") gone.Add(node.Parent ?? node);
                 continue;
             }
             if (node.Name.Namespace != S && !IsExcelExtension(node.Name.Namespace)) continue;
             string kind = node.Name.LocalName;
             if (refs.Step(sheet) is Shift step) {
-                if (kind == "mergeCell") step.Intact((string)node.Attribute("ref"), "a merged range");
-                if (kind == "autoFilter") step.Intact((string)node.Attribute("ref"), "an AutoFilter");
+                // Whole rows and columns stretch and shrink a merged range, as in Excel.
+                if (kind == "mergeCell" && !step.Whole && !step.Intact((string)node.Attribute("ref"), "merged cells") ||
+                    kind == "autoFilter" && !step.Intact((string)node.Attribute("ref"), "an AutoFilter")) { gone.Add(node); continue; }
                 if (kind == "brk") throw new Exception("A worksheet with manual page breaks cannot safely shift cells. Make this change in Excel.");
                 if (kind is "selection" or "sheetView" or "pane") {
                     foreach (string key in new[] { "activeCell", "topLeftCell", "sqref" })
                         if (node.Attribute(key) is XAttribute a) {
-                            try { a.Value = refs.Range(a.Value, sheet); }
-                            catch (Exception) { a.Value = "A1"; }
+                            string at;
+                            try { at = refs.Range(a.Value, sheet); }
+                            catch (Exception) { at = "A1"; }
+                            a.Value = at != "" ? at : refs.NearCell(a.Value, sheet);
                         }
                     if (kind == "pane" && step.Whole && (string)node.Attribute("state") is "frozen" or "frozenSplit" &&
                         node.Attribute(step.Vertical ? "ySplit" : "xSplit") is XAttribute boundary) {
                         int position = (int)boundary;
                         if (position >= step.Start) boundary.Value = (step.Insert ? position + step.Size : Math.Max(position - step.Size, step.Start - 1)).ToString(CultureInfo.InvariantCulture);
+                        if (boundary.Value == "0") Unfreeze(node, boundary);
                     }
                     continue;
                 }
@@ -272,14 +358,23 @@ public static partial class WorkbookIO {
             if (!node.HasElements && kind is "formula" or "formula1" or "formula2" or "calculatedColumnFormula" or "totalsRowFormula") node.Value = refs.Formula(node.Value, sheet);
             string context = kind == "dataRef" && node.Attribute("sheet") != null ? (string)node.Attribute("sheet") : sheet;
             bool external = kind == "dataRef" && node.Attribute(Rel+"id") != null;
+            if (kind == "dataRef" && !external && refs.Deleted(context)) { gone.Add(node); continue; }
             if (kind == "dataRef" && !external && node.Attribute("sheet") != null) node.SetAttributeValue("sheet", refs.Destination(context));
             foreach (var attr in node.Attributes().ToList()) {
                 if (attr.Name.Namespace != XNamespace.None) continue;
-                if (attr.Name.LocalName is "ref" or "sqref" or "activeCell" or "topLeftCell" or "syncRef" || kind is "inputCells" or "cellWatch" or "singleXmlCell" && attr.Name.LocalName == "r") if (!external) attr.Value = refs.Range(attr.Value, context);
+                if (attr.Name.LocalName is "ref" or "sqref" or "activeCell" or "topLeftCell" or "syncRef" || kind is "inputCells" or "cellWatch" or "singleXmlCell" && attr.Name.LocalName == "r") if (!external) {
+                    string at = refs.Range(attr.Value,context);
+                    if (at != "") attr.Value = at;
+                    else if (attr.Name.LocalName is "activeCell" or "topLeftCell" or "syncRef") attr.Value = refs.NearCell(attr.Value,context);
+                    else gone.Add(node);
+                }
                 if (attr.Name.LocalName is "fmlaLink" or "fmlaRange" or "fmlaTxbx" or "linkedCell" or "listFillRange") attr.Value = refs.Formula(attr.Value, sheet);
-                if (kind == "webPublishItem" && attr.Name.LocalName == "sourceRef") attr.Value = refs.Range(attr.Value,sheet);
-                if (kind == "hyperlink" && attr.Name.LocalName == "location") attr.Value = refs.Formula(attr.Value, sheet);
+                if (kind == "webPublishItem" && attr.Name.LocalName == "sourceRef") { attr.Value = refs.Range(attr.Value,sheet); if (attr.Value == "") gone.Add(node); }
+                // A link to deleted cells keeps its address, as in Excel.
+                if (kind == "hyperlink" && attr.Name.LocalName == "location" && refs.Formula(attr.Value, sheet) is string place && place != "#REF!") attr.Value = place;
             }
+            if (kind == "mergeCell" && refs.Step(sheet) != null && FormulaResultRegion((string)node.Attribute("ref")) is { } merged &&
+                merged.FirstRow == merged.LastRow && merged.FirstColumn == merged.LastColumn) gone.Add(node);
             if (kind == "cfvo" && (string)node.Attribute("type") == "formula" && node.Attribute("val") is XAttribute threshold) threshold.Value = refs.Formula(threshold.Value,sheet);
             if (moving && kind == "brk" && node.Parent?.Name == S+"rowBreaks") {
                 bool fullWidth = ((int?)node.Attribute("min") ?? 0) == 0 && (int?)node.Attribute("max") == MaxCols-1;
@@ -305,6 +400,22 @@ public static partial class WorkbookIO {
             if (moving && kind == "brk" && node.Parent?.Name == S+"colBreaks") node.SetAttributeValue("id", refs.Column(sheet,(int)node.Attribute("id")));
         }
         AdjustDrawing(element, sheet, refs);
+        bool left = true;
+        foreach (var node in gone.Distinct()) left &= WithoutFeature(node, element);
+        return left;
+    }
+
+    // Deleting the last frozen row or column leaves the other axis frozen, or none.
+    static void Unfreeze(XElement pane, XAttribute split) {
+        var view = pane.Parent;
+        string other = split.Name.LocalName == "ySplit" ? "xSplit" : "ySplit", keep = other == "xSplit" ? "topRight" : "bottomLeft";
+        split.Remove();
+        bool frozen = ((double?)pane.Attribute(other) ?? 0) > 0;
+        var selections = view?.Elements(S + "selection").ToList() ?? new();
+        var chosen = selections.FirstOrDefault(s => (string)s.Attribute("pane") == (string)pane.Attribute("activePane")) ?? selections.FirstOrDefault();
+        selections.Where(s => s != chosen).Remove();
+        chosen?.SetAttributeValue("pane", frozen ? keep : null);
+        if (frozen) pane.SetAttributeValue("activePane", keep); else if (view != null) pane.Remove();
     }
 
     static void MoveCellFormula(XElement cell, int rowNumber, int col, string sheet, ColumnReferences refs, Dictionary<string,string> shared) {
@@ -317,7 +428,10 @@ public static partial class WorkbookIO {
                 table.Value = refs.Range(table.Value, sheet);
             }
             foreach (string input in new[] { "r1", "r2" })
-                if (f.Attribute(input) is XAttribute reference) reference.Value = refs.Range(reference.Value,sheet);
+                if (f.Attribute(input) is XAttribute reference) {
+                    string at = refs.Range(reference.Value,sheet);
+                    if (at != "") reference.Value = at; else f.SetAttributeValue(input == "r1" ? "del1" : "del2", 1);
+                }
         }
         if (type == "shared") {
             string id = (string)f.Attribute("si");
@@ -329,6 +443,8 @@ public static partial class WorkbookIO {
             refs.Intact(range.Value,sheet,"an array formula"); range.Value = refs.Range(range.Value,sheet);
         }
         f.Value = refs.Formula(f.Value,sheet,rowNumber,col);
+        if (refs.MayFollow(f.Value)) refs.Lost = true;
+        if (refs.Hold) return;
         cell.Elements(S+"v").Remove(); cell.Elements(S+"is").Remove(); cell.Attribute("t")?.Remove();
     }
 
@@ -386,7 +502,7 @@ public static partial class WorkbookIO {
                     AdjustFeaturesInRow(node, sheet, refs);
                 } else if (node.Name == S+"cols") {
                     if (step != null) ShiftColumnStyles(node, step); else InsertColumnStyles(node,sheet,refs);
-                } else AdjustFeatures(node,sheet,refs);
+                } else if (!AdjustFeatures(node,sheet,refs)) { more = !reader.EOF; continue; }
                 node.WriteTo(writer); more = !reader.EOF; continue;
             }
             switch (reader.NodeType) {

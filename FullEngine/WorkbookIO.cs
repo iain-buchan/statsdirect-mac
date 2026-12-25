@@ -31,7 +31,7 @@ public static partial class WorkbookIO {
     // Above this many cells (original plus edits) a patch streams instead of loading ClosedXML.
     public const int ClosedXmlCells = 1000000;
     const int MaxRows = 1048576, MaxCols = 16384;
-    static readonly ConcurrentDictionary<string, (string path, long cells, bool hasFormulas, Dictionary<string, bool> locks, List<string> names, Dictionary<string,bool> filters)> originals = new();
+    static readonly ConcurrentDictionary<string, (string path, long cells, bool hasFormulas, Dictionary<string, bool> locks, List<string> names, Dictionary<string,bool> filters, Dictionary<string, List<HiddenSpan>> hidden, bool readsHidden)> originals = new();
     static WorkbookIO() {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { foreach (var original in originals.Values) { try { File.Delete(original.path); } catch { } } };
@@ -279,7 +279,7 @@ public static partial class WorkbookIO {
             CopyContents(path, copy);
         }
         GraphicalAttachment attachment = null;
-        bool structureProtected;
+        bool structureProtected, readsHidden = false;
         using (var zip = ZipFile.OpenRead(copy ?? path)) {
             var package = new Package(zip);
             structureProtected = package.StructureProtected;
@@ -291,6 +291,8 @@ public static partial class WorkbookIO {
                 ReadSheet(zip, package, info, data, ref count, ref formulas, ref rows, ref cols, dataCopy);
                 if (data.TableParts) data.FilterRowsBlocked |= TableFiltersActive(zip,info.Entry);
                 if (data.FilterMode && data.AutoFilter == null) data.FilterBlocked = data.FilterRowsBlocked = true;
+                // The only functions whose results depend on which rows are hidden.
+                readsHidden |= !dataCopy && data.Columns.Values.Any(c => c.Formulas.Any(f => Regex.IsMatch(f.Value, @"\b(?:SUBTOTAL|AGGREGATE)\s*\(", RegexOptions.IgnoreCase)));
                 string snapshot = null; List<Cell> cells;
                 if (snapshotDir != null) {
                     Directory.CreateDirectory(snapshotDir);
@@ -322,7 +324,8 @@ public static partial class WorkbookIO {
         originals[id] = (copy, sheets.Sum(x => (long)x.Count), sheets.Any(x => x.FormulaCount > 0),
             sheets.Where(s => s.Locked == true).ToDictionary(s => s.Name, s => s.LockProtected == true, StringComparer.OrdinalIgnoreCase),
             sheets.Select(s => s.Name).ToList(),
-            sheets.Where(s => s.FilterBlocked == true || s.AutoFilter != null).ToDictionary(s => s.Name, s => s.FilterBlocked == true));
+            sheets.Where(s => s.FilterBlocked == true || s.AutoFilter != null).ToDictionary(s => s.Name, s => s.FilterBlocked == true),
+            sheets.ToDictionary(s => s.Name, s => s.HiddenSpans ?? new(), StringComparer.OrdinalIgnoreCase), readsHidden);
         var result = new { id, name = System.IO.Path.GetFileName(path), sheets, structureProtected, formulaCount = sheets.Sum(s => s.FormulaCount), cellCount = sheets.Sum(s => s.Count) };
         if (attachment == null) return result;
         if (attachment.Warning != null)
@@ -1430,7 +1433,6 @@ public static partial class WorkbookIO {
         if (source != null) CheckWorksheetLocks(originals[request.Id].locks, sheets, settings, inserts);
         var filters = source == null ? null : originals[request.Id].filters;
         CheckFilters(settings, filters);
-        bool visibility = settings?.Any(e => e.HiddenSpans != null) == true;
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(staging);
         else Directory.CreateDirectory(staging, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var opened = source;
@@ -1439,18 +1441,27 @@ public static partial class WorkbookIO {
             if (source == null) { using var stream = File.Create(temporary); WriteWorkbook(stream, sheets); }   // a new workbook already holds the cells where the grid put them
             else {
                 long edits = sheets.Sum(s => s.Columns.Values.Sum(c => (long)c.Rows.Count));
-                bool shape = tabs || inserts.Count > 0 || settings?.Any(e => e.Shifts?.Count > 0) == true;
-                if (edits == 0 && !shape && !(visibility && originalHasFormulas)) {
+                bool shifts = inserts.Count > 0 || settings?.Any(e => e.Shifts?.Count > 0) == true;
+                // The results Excel saved hold while every cell keeps its value and its place, by the rule of the page (Grid/workbook.mjs,
+                // resultsChanged). Values on a new worksheet change none, and hidden rows change only the results that depend on them.
+                var state = originals[request.Id];
+                bool hold = !shifts && !sheets.Where((_, i) => settings == null || settings[i].SourceName != null).Any(s => s.Columns.Values.Any(c => c.Rows.Count > 0)) &&
+                    !(state.readsHidden && settings?.Any(e => e.HiddenSpans != null && e.SourceName != null &&
+                        !Intervals(e.HiddenSpans, false).SequenceEqual(Intervals(state.hidden.GetValueOrDefault(e.SourceName) ?? new(), false))) == true);
+                if (tabs || shifts) {
+                    source = TransformWorkbook(source, staging, settings, tabs, inserts, sheets, hold, out bool lost);
+                    hold &= !lost;
+                }
+                if (edits == 0 && hold) {
                     CopyContents(source, temporary);
                     recalculated = false;
                 } else {
-                    if (shape) source = TransformWorkbook(source, staging, settings, tabs, inserts, sheets);
                     bool patched = false;
                     if (settings == null && filters.Count == 0 && !request.Stream && !originalHasFormulas && edits + originalCells <= ClosedXmlCells && !NeedsExcelCalculation(source)) {
                         CopyContents(source, temporary);
                         patched = PatchWithClosedXml(temporary, source, sheets);
                     }
-                    if (!patched) { uncached = PatchStreaming(source, temporary, sheets); recalculated = false; }
+                    if (!patched) { uncached = PatchStreaming(source, temporary, sheets, hold); recalculated = false; }
                 }
                 sheetCount = CountSheets(temporary);
             }
@@ -1842,7 +1853,8 @@ public static partial class WorkbookIO {
         }
         return Contains;
     }
-    static int PatchStreaming(string sourcePath, string targetPath, List<SheetData> sheets) {
+    // With hold, the edits are all on new worksheets and the saved results of the others stay.
+    static int PatchStreaming(string sourcePath, string targetPath, List<SheetData> sheets, bool hold = false) {
         var edits = sheets.ToDictionary(s => s.Name, s => s);
         int uncached = 0;
         using var source = ZipFile.OpenRead(sourcePath);
@@ -1859,11 +1871,13 @@ public static partial class WorkbookIO {
             if (durations) durationStyle = EnsureFormatStyle(styles, 46, ref added);
             if (added) replaced[stylesEntry] = styles;
         }
-        var book = ReadXml(source, "xl/workbook.xml");
-        var calc = book.Root.Element(S + "calcPr");
-        if (calc == null) { calc = new XElement(S + "calcPr"); book.Root.Add(calc); }
-        calc.SetAttributeValue("calcMode", "auto"); calc.SetAttributeValue("fullCalcOnLoad", "1"); calc.SetAttributeValue("forceFullCalc", "1");
-        replaced["xl/workbook.xml"] = book;
+        if (!hold) {
+            var book = ReadXml(source, "xl/workbook.xml");
+            var calc = book.Root.Element(S + "calcPr");
+            if (calc == null) { calc = new XElement(S + "calcPr"); book.Root.Add(calc); }
+            calc.SetAttributeValue("calcMode", "auto"); calc.SetAttributeValue("fullCalcOnLoad", "1"); calc.SetAttributeValue("forceFullCalc", "1");
+            replaced["xl/workbook.xml"] = book;
+        }
         var sheetParts = package.Sheets.ToDictionary(s => s.Entry, s => s, StringComparer.OrdinalIgnoreCase);
         using var output = new ZipArchive(File.Create(targetPath), ZipArchiveMode.Create, false);
         foreach (var entry in source.Entries) {
@@ -1874,6 +1888,7 @@ public static partial class WorkbookIO {
             using var from = entry.Open();
             if (sheetParts.TryGetValue(entry.FullName, out var info)) {
                 edits.TryGetValue(info.Name, out var sheet);
+                if (hold && !(sheet?.Columns.Count > 0)) { from.CopyTo(into); continue; }
                 var merged = sheet?.Columns.Count > 0 ? new List<FormulaRegion>() : null;
                 var formulaResult = RegionCoverage(ReadFormulaResultRegions(entry, out _, merged));
                 if (merged?.Count > 0) {

@@ -67,8 +67,19 @@ function shiftedRegions(regions,d,legacy=false,merge=false) {
       return [{...region,[end]:region[end]+d.n}];
     }
     if (legacy && region[start]<d.at) return [{...region,[end]:d.at-1},{...region,[start]:d.at+d.n,[end]:region[end]+d.n}];
-    if(low<d.cross || high>=d.end || region[start]<d.at || move(region[start],d)<0 || move(region[end],d)<0)
-      throw new Error('This change would split or remove merged cells or formula results. Make this change in Excel.');
+    const inside=low>=d.cross && high<d.end;
+    // Cells that are deleted all together take their merge, or their array formula, with them.
+    if(!d.add && inside && region[start]>=d.at && region[end]<d.at+d.n) return [];
+    // Whole rows and columns stretch and shrink merged cells, as in Excel (WorkbookInsert.cs, AdjustFeatures).
+    if(merge && d.whole) {
+      const first=region[start]<d.at?region[start]:d.add?region[start]+d.n:Math.max(d.at,region[start]-d.n);
+      const last=d.add?region[end]+d.n:region[end]<d.at+d.n?d.at-1:region[end]-d.n;
+      if(last>=(d.vertical?MAX_ROWS:MAX_COLS)) throw new Error('No room to insert through merged cells.');
+      return first===last && low===high?[]:[{...region,[start]:first,[end]:last}];
+    }
+    if(!inside || region[start]<d.at || move(region[start],d)<0 || move(region[end],d)<0)
+      throw new Error(merge?'This would split merged cells. Unmerge them in Excel first.'
+        :'This would split the results of an array formula or data table. Make this change in Excel.');
     return [{...region,[start]:move(region[start],d),[end]:move(region[end],d)}];
   });
 }
@@ -203,13 +214,8 @@ function check(store,d) {
   if (store.cols.some(col=>col.rMetadata)) throw new Error('Save a copy in Excel format and reopen it before shifting an R table.');
   for(let c=vertical?cross:at;c<Math.min(store.cols.length,vertical?end:MAX_COLS);c++) {
     const col=store.cols[c];
-    if(add) {
-      const overflow=vertical?hasContent(col,MAX_ROWS-n,MAX_ROWS):c>=MAX_COLS-n&&hasContent(col,cross,end);
-      if(overflow) throw new Error('No room to insert. This would move data past the last row or column.');
-    } else {
-      for(const row of col.formula.keys()) if(!address(c,row,d))
-        throw new Error('Formula cells are read-only. Delete their formulas in Excel.');
-    }
+    const overflow=add && (vertical?hasContent(col,MAX_ROWS-n,MAX_ROWS):c>=MAX_COLS-n&&hasContent(col,cross,end));
+    if(overflow) throw new Error('No room to insert. This would move data past the last row or column.');
   }
 }
 function moveColumns(store,d,removed) {

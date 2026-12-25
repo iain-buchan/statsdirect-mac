@@ -36,26 +36,29 @@ public static partial class WorkbookIO {
                     : "Inserting here would move cells or references beyond Excel's last column (XFD).");
             return Math.Min(index + Size, Edge);
         }
-        internal int Required(int index) {
-            int moved = Move(index);
-            return moved != 0 ? moved : throw new Exception("The selection would delete a reference. Update it in Excel first.");
-        }
+        // Where a position ends up. What stood in a deleted row or column moves to the one that takes its place.
+        internal int Near(int index) => Move(index) is var moved && moved != 0 ? moved : Start;
+        internal bool Covers(int first, int last) => !Insert && first >= Start && last < Start + Size;
         internal bool Deletes(int row, int col) => !Insert && InBand(Vertical ? col : row) && Move(Vertical ? row : col) == 0;
-        internal void Intact(string address, string feature) {
+        // False when the whole feature goes with the deleted cells.
+        internal bool Intact(string address, string feature) {
             var region = FormulaResultRegion(address);
             if (region == null) throw new Exception($"Cannot safely move {feature}. Make this change in Excel.");
             int first = (Vertical ? region.FirstRow : region.FirstColumn) + 1;
             int last = (Vertical ? region.LastRow : region.LastColumn) + 1;
             int a = (Vertical ? region.FirstColumn : region.FirstRow) + 1;
             int b = (Vertical ? region.LastColumn : region.LastRow) + 1;
-            if (last < Start || b < BandStart || a > BandEnd) return;
-            if (first < Start || !Insert && first < Start + Size || a < BandStart || b > BandEnd)
-                throw new Exception($"This shift would split or delete {feature} ({address}). Choose a position outside it.");
+            if (last < Start || b < BandStart || a > BandEnd) return true;
+            bool inside = a >= BandStart && b <= BandEnd;
+            if (inside && Covers(first, last)) return false;
+            if (first < Start || !Insert && first < Start + Size || !inside)
+                throw new Exception($"This would split {feature} ({address}). Choose a position outside it.");
+            return true;
         }
 
         // A range which straddles a partially shifted band would cease to be a
-        // rectangle. Never silently widen it, or retarget a removed reference.
-        internal ReferenceArea Transform(ReferenceArea area) {
+        // rectangle. Never silently widen it. Null when all its cells are deleted.
+        internal ReferenceArea? Transform(ReferenceArea area) {
             var p = area.First; var q = area.Second;
             if (Vertical ? p.IsColumn : p.IsRow) return area;
             int u = Vertical ? p.RowValue : p.ColumnValue, v = Vertical ? q.RowValue : q.ColumnValue;
@@ -68,26 +71,29 @@ public static partial class WorkbookIO {
                 if (!InBand(a) || !InBand(b)) throw new Exception("This shift would split a rectangular reference. Update it in Excel first.");
             }
             int low = Move(first), high = Move(last, first != last && last == Edge);
-            if (low == 0 && high == 0) throw new Exception("This would delete a referenced range. Update its reference in Excel first.");
+            if (low == 0 && high == 0) return null;
             if (low == 0) low = Start;
             if (high == 0) high = Start - 1;
             RowCol At(RowCol c, int value) => new(c.RowType, c.IsColumn ? 0 : Vertical ? value : c.RowValue,
                 c.ColumnType, c.IsRow ? 0 : Vertical ? c.ColumnValue : value, c.Style);
-            return new(At(p, u <= v ? low : high), At(q, u <= v ? high : low));
+            return new ReferenceArea(At(p, u <= v ? low : high), At(q, u <= v ? high : low));
         }
     }
 
     // Keep the established batched writer for column insertion. Mixed edits are
     // replayed on private intermediate packages, in order, with only two stages
     // live. Values travel in their final coordinates and are applied just once.
+    // With hold, the results that Excel saved stay in the file: no cell changes its value or its place. Lost says that a formula
+    // refers to a deleted worksheet, so that they no longer hold.
     static string TransformWorkbook(string source, string staging, List<WorksheetEdit> settings, bool tabs,
-                                    List<SheetInserts> legacy, List<SheetData> patches) {
+                                    List<SheetInserts> legacy, List<SheetData> patches, bool hold, out bool lost) {
+        bool anyLost = false;
         var groups = new List<SheetInserts>(legacy);
         string path = source;
         int pass = 0;
         void Write(List<SheetInserts> inserts, List<WorksheetEdit> changes = null, string sheet = null, Shift step = null, int applied = 0) {
             string next = Path.Combine(staging, $"structure-{++pass}.xlsx");
-            InsertWorkbookColumns(path, next, inserts, patches, changes, sheet, step, settings, applied);
+            anyLost |= InsertWorkbookColumns(path, next, inserts, patches, changes, sheet, step, settings, applied, hold);
             if (path != source) File.Delete(path);
             path = next;
         }
@@ -105,6 +111,7 @@ public static partial class WorkbookIO {
             }
         }
         if (tabs || groups.Count != 0) Write(groups, tabs ? settings : null);
+        lost = anyLost;
         return path;
     }
 
@@ -143,7 +150,9 @@ public static partial class WorkbookIO {
                     if (moving) next = step.Move(index);
                     int dest = !step.Vertical && step.InBand(index) ? step.Move(col) : col;
                     if (next == 0 || dest == 0) {
-                        if (cell.Element(S + "f") != null) throw new Exception("The selection would delete a formula. Change it in Excel first.");
+                        // The results of an array formula or data table can go only all together.
+                        if ((string)cell.Element(S + "f")?.Attribute("ref") is string results && (string)cell.Element(S + "f").Attribute("t") != "shared")
+                            step.Intact(results, "an array formula or data table");
                         cell.Remove(); continue;
                     }
                     cell.SetAttributeValue("r", ColumnName(dest) + next.ToString(CultureInfo.InvariantCulture));

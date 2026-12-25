@@ -81,8 +81,46 @@ test('refuse entire height and width, off-sheet moves, splitting merged or array
   assert.throws(()=>action(w,'insertRow',{},rect(0,0,1,MAX_ROWS)),/height/);
   assert.throws(()=>action(w,'insertColumn',{},rect(0,0,MAX_COLS,1)),/width/);
   assert.throws(()=>action(w,'insertRow'),/room|last/); assert.throws(()=>action(w,'insertColumn'),/room|last/);
-  for(const key of ['mergedRegions','formulaRegions'])assert.throws(()=>action(make({[key]:[{firstRow:0,lastRow:1,firstColumn:1,lastColumn:2}]}),'insertRow'));
+  const block=[{firstRow:0,lastRow:1,firstColumn:1,lastColumn:2}];
+  assert.throws(()=>action(make({formulaRegions:block}),'insertRow'),/array formula/);
+  assert.throws(()=>action(make({formulaRegions:block}),'deleteRow'),/array formula/);
+  for(const direction of ['down','right'])assert.throws(()=>action(make({mergedRegions:block}),'insertCells',{direction}),/merged/);
+  for(const direction of ['up','left'])assert.throws(()=>action(make({mergedRegions:block}),'deleteSpecial',{direction}),/merged/);
   assert.equal(w.undo(),-1);
+});
+test('whole rows and columns stretch and shrink merged cells, and Undo restores them',()=>{
+  const block={firstRow:1,lastRow:2,firstColumn:1,lastColumn:3};
+  for(const [command,selection,expected] of [
+    ['insertRow',rect(0,2),[{...block,lastRow:3}]], ['insertRow',rect(0,1),[{...block,firstRow:2,lastRow:3}]],
+    ['insertRow',rect(0,3),[block]], ['insertColumn',rect(2,0,2,1),[{...block,lastColumn:5}]],
+    ['deleteRow',rect(0,1),[{...block,lastRow:1}]], ['deleteRow',rect(0,0,1,2),[{...block,firstRow:0,lastRow:0}]],
+    ['deleteRow',rect(0,1,1,2),[]], ['deleteColumn',rect(0,0,2,1),[{...block,firstColumn:0,lastColumn:1}]],
+    ['deleteColumn',rect(1,0,3,1),[]]]) {
+    const w=make({mergedRegions:[block]}),s=w.sheets[0].store;
+    action(w,command,{},selection);
+    assert.deepEqual(s.mergedRegions,expected,command);
+    w.undo();assert.deepEqual(s.mergedRegions,[block]);
+  }
+  const single=make({mergedRegions:[{firstRow:1,lastRow:2,firstColumn:1,lastColumn:1}]});
+  action(single,'deleteRow',{},rect(0,1));
+  assert.deepEqual(single.sheets[0].store.mergedRegions,[],'one cell is no longer merged');
+});
+test('rows, columns and cells with formulas can be deleted, and Undo brings the formulas back',()=>{
+  const with_=()=>make({cells:[...cells,{col:3,row:1,text:'25',kind:'number',formula:'=B2+C2'},{col:3,row:2,text:'45',kind:'number',formula:'=B3+C3'}]});
+  for(const [command,options,selection] of [['deleteRow',{},rect(0,1)],['deleteColumn',{},rect(3,0)],
+    ['deleteSpecial',{direction:'up'},rect(3,1)],['deleteSpecial',{direction:'left'},rect(3,1)]]) {
+    const w=with_(),s=w.sheets[0].store;
+    action(w,command,options,selection);
+    assert.notEqual(s.formula(3,1),'=B2+C2',command);
+    w.undo();
+    assert.equal(s.formula(3,1),'=B2+C2');assert.equal(s.get(3,1),'25');assert.equal(s.formula(3,2),'=B3+C3');
+  }
+  const array={firstRow:1,lastRow:2,firstColumn:3,lastColumn:3};
+  const w=make({formulaRegions:[array]}),s=w.sheets[0].store;
+  assert.throws(()=>action(w,'deleteRow',{},rect(0,2)),/array formula/);
+  action(w,'deleteRow',{},rect(0,1,1,2));
+  assert.deepEqual(s.formulaRegions,[],'an array formula goes with all its cells');
+  w.undo();assert.deepEqual(s.formulaRegions,[array]);
 });
 for(const [cmd,expected] of [['fillDown','11'],['fillRight','21'],['clearSelection','']])test(cmd+' one step across a physical block including a hidden row',()=>{
   const w=make({hiddenSpans:[{first:3,last:3}]}),s=w.sheets[0].store;

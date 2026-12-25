@@ -22,12 +22,28 @@ public static partial class WorkbookIO {
         }
     }
 
+    // A worksheet can have a second drawing of this kind, with the pictures of its page header and footer. The one for comments and
+    // controls is named by the worksheet itself.
+    static string NoteDrawing(ZipArchive source, string part, bool search) {
+        var drawings = PartLinks(source, part).Where(l => l.type.EndsWith("/vmlDrawing")).ToList();
+        foreach (var link in drawings) if (NoteShapes(ReadXml(source, link.part)).Any()) return link.part;
+        if (!search || drawings.Count == 0) return null;
+        using var stream = Entry(source, part).Open();
+        using var reader = XmlReader.Create(stream);
+        while (reader.Read()) {
+            if (reader.NodeType != XmlNodeType.Element || reader.NamespaceURI != MainNs || reader.LocalName != "legacyDrawing") continue;
+            string id = reader.GetAttribute("id", Rel.NamespaceName);
+            return drawings.FirstOrDefault(l => l.id == id).part;
+        }
+        return null;
+    }
+
     static List<CellNote> ReadNotes(ZipArchive source, string part) {
         var links = PartRelations(source, part).ToList();
         if (links.Any(r => r.type.EndsWith("/threadedComment"))) return null;
         string path = links.FirstOrDefault(r => r.type.EndsWith("/comments")).part;
         if (path == null) return null;
-        string vml = links.FirstOrDefault(r => r.type.EndsWith("/vmlDrawing")).part;
+        string vml = NoteDrawing(source, part, false);
         var shown = NoteShapes(vml == null ? null : ReadXml(source, vml)).Where(p =>
             p.shape.Element(VmlExcel + "ClientData")?.Element(VmlExcel + "Visible") is XElement visible
                 ? visible.Value.Trim() is "" or "1" or "True" or "true" or "t"
@@ -47,9 +63,8 @@ public static partial class WorkbookIO {
         if (links.Any(r => r.type.EndsWith("/threadedComment")))
             throw new Exception("This sheet has threaded comments. Edit its notes in Excel.");
         string comments = links.SingleOrDefault(r => r.type.EndsWith("/comments")).part;
-        string vml = links.SingleOrDefault(r => r.type.EndsWith("/vmlDrawing")).part;
-        int slash = part.LastIndexOf('/');
-        string relPath = part[..(slash + 1)] + "_rels/" + part[(slash + 1)..] + ".rels";
+        string vml = NoteDrawing(source, part, true);
+        string relPath = RelationsPart(part);
         var rels = Entry(source, relPath) != null ? ReadXml(source, relPath) : new XDocument(new XElement(PackageRel + "Relationships"));
         var types = changes.GetValueOrDefault("[Content_Types].xml") ?? ReadXml(source, "[Content_Types].xml");
         string AddPart(string stem, string extension, string type, string content, out string entry) {

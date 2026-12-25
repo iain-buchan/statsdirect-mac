@@ -38,6 +38,64 @@ def shift(kind, col=0, row=0, width=1, height=1):
     return dict(kind=kind, col=col, row=row, width=width, height=height)
 
 
+REL = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
+PACKAGE = '{http://schemas.openxmlformats.org/package/2006/relationships}'
+
+
+def parts(path):
+    with ZipFile(path) as z:
+        return {name: z.read(name) for name in z.namelist()}
+
+
+def repack(path, changed):
+    contents = parts(path)
+    contents.update(changed)
+    with ZipFile(path, 'w', ZIP_DEFLATED) as z:
+        for name, data in contents.items():
+            z.writestr(name, data)
+
+
+def owner_folder(rels):
+    folder, name = rels.rsplit('_rels/', 1)
+    return folder + name[:-len('.rels')]
+
+
+def inconsistencies(path):
+    """What Excel would offer to repair: lost parts, untyped parts, unknown ids and empty lists."""
+    from posixpath import normpath
+    contents, found = parts(path), []
+    types = ET.fromstring(contents['[Content_Types].xml'])
+    ending = '{http://schemas.openxmlformats.org/package/2006/content-types}'
+    named = [e.get('PartName').lstrip('/') for e in types.iter(ending + 'Override')]
+    known = {e.get('Extension').lower() for e in types.iter(ending + 'Default')}
+    found += ['type of missing part ' + n for n in named if n not in contents]
+    found += ['untyped ' + n for n in contents if n not in named and n.rsplit('.', 1)[-1].lower() not in known and n != '[Content_Types].xml']
+    for name in contents:
+        if not name.endswith('.rels'):
+            continue
+        owner, ids = owner_folder(name), set()
+        for link in ET.fromstring(contents[name]).iter(PACKAGE + 'Relationship'):
+            ids.add(link.get('Id'))
+            target = link.get('Target')
+            if link.get('TargetMode') != 'External':
+                place = target.lstrip('/') if target.startswith('/') else normpath(owner.rsplit('/', 1)[0] + '/' + target if '/' in owner else target)
+                if place not in contents:
+                    found.append(f'{owner} links to missing {place}')
+        if owner in contents and owner.endswith('.xml'):
+            used = {e.get(REL + 'id') for e in ET.fromstring(contents[owner]).iter()} - {None}
+            found += [f'{owner} uses unknown {i}' for i in used - ids]
+    for name, data in contents.items():
+        if not name.startswith('xl/worksheets/sheet'):
+            continue
+        for e in ET.fromstring(data).iter():
+            kind = e.tag.split('}')[1]
+            if kind in ('mergeCells', 'dataValidations', 'hyperlinks', 'conditionalFormatting', 'ignoredErrors', 'protectedRanges', 'tableParts', 'extLst') and len(e) == 0:
+                found.append(f'{name} has an empty {kind}')
+            if e.get('count') and kind != 'pageSetup' and int(e.get('count')) != len(e):
+                found.append(f"{name}: {kind} counts {e.get('count')} of {len(e)}")
+    return found
+
+
 class WorksheetTests(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
@@ -77,7 +135,25 @@ class WorksheetTests(unittest.TestCase):
             self.assertEqual(self.out.read_bytes(), b'untouched')
         else:
             self.assertTrue(reply.get('ok'), reply)
+            self.assertEqual(inconsistencies(self.out), [])
             return self.open(self.out)
+
+    def results(self, saved):
+        """Gives formula cells the results that Excel would have saved: {part: {cell: value}}."""
+        changed = {}
+        for part, values in saved.items():
+            sheet = ET.fromstring(parts(self.source)[part])
+            for cell in sheet.iter(NS + 'c'):
+                if cell.get('r') in values:
+                    for old in cell.findall(NS + 'v'):
+                        cell.remove(old)
+                    ET.SubElement(cell, NS + 'v').text = str(values[cell.get('r')])
+            changed[part] = ET.tostring(sheet)
+        repack(self.source, changed)
+
+    def saved_result(self, name, address):
+        found = openpyxl.load_workbook(self.out, data_only=True)[name][address].value
+        return found
 
     def rich(self):
         ws = self.study
@@ -224,8 +300,7 @@ class WorksheetTests(unittest.TestCase):
         self.book.create_sheet('Other')['A1'] = '=Study!A1'
         self.book.save(self.source)
         opened = self.open(self.source)
-        for edits, failure in (([tab('Other')], 'refers to'),
-                               ([tab(), dict(name='study', sourceName='Other')], 'name'),
+        for edits, failure in (([tab(), dict(name='study', sourceName='Other')], 'name'),
                                ([tab(), dict(name='bad/name', sourceName='Other')], 'name'),
                                ([tab(), dict(name='Other', sourceName='Missing')], 'source'),
                                ([tab(), dict(name='Other', sourceName='Study')], 'source')):
@@ -363,12 +438,237 @@ class WorksheetTests(unittest.TestCase):
                 self.shifted(opened, [operation], fail=refusal)
 
     def test_deleted_formula_target(self):
-        self.book.create_sheet('Summary')['A1'] = '=Study!B3'
+        from openpyxl.workbook.defined_name import DefinedName
+        summary = self.book.create_sheet('Summary')
+        summary['A1'] = '=Study!B3+1'
+        summary['A2'] = '=SUM(Study!B2:B3)'
+        summary['A3'] = '=SUM(Study!$B$2:$B$3,Study!A1)'
+        self.study['D2'] = '=B2+B3'
+        self.book.defined_names.add(DefinedName('Last', attr_text='Study!$B$3'))
         self.book.save(self.source)
         opened = self.open(self.source)
-        self.shifted(opened, [shift('deleteRows', row=2)], fail='reference')
-        self.shifted(opened, [shift('deleteColumns', col=1)], fail='reference')
-        self.shifted(opened, [shift('up', 1, 2)], fail='reference')
+        for step in (shift('deleteRows', row=2), shift('up', 1, 2), shift('deleteColumns', col=1)):
+            with self.subTest(kind=step['kind']):
+                self.shifted(opened, [step])
+                result = openpyxl.load_workbook(self.out)
+                whole = step['kind'] == 'deleteColumns'
+                self.assertEqual(result['Summary']['A1'].value, '=#REF!+1')
+                self.assertIn(result['Summary']['A2'].value, ('=SUM(#REF!)',) if whole else ('=SUM(Study!B2:B2)', '=SUM(Study!B2)'))
+                self.assertIn(result['Summary']['A3'].value, ('=SUM(#REF!,Study!A1)',) if whole else ('=SUM(Study!$B$2:$B$2,Study!A1)', '=SUM(Study!$B$2,Study!A1)'))
+                self.assertEqual(result['Study']['C2' if whole else 'D2'].value, '=#REF!+#REF!' if whole else '=B2+#REF!')
+                self.assertEqual(result.defined_names['Last'].attr_text, '#REF!')
+
+    def test_delete_cells_with_formulas(self):
+        for row in (2, 3):
+            self.study[f'C{row}'] = f'=B{row}*2'
+        self.study['A4'] = 3
+        self.study['B4'] = 20
+        self.study['C4'] = '=B4*2'
+        self.book.save(self.source)
+        # Excel shares one expression between the cells of a column. Its first cell holds the text.
+        sheet = ET.fromstring(parts(self.source)['xl/worksheets/sheet1.xml'])
+        for cell in sheet.iter(NS + 'c'):
+            f = cell.find(NS + 'f')
+            if f is not None:
+                f.set('t', 'shared')
+                f.set('si', '0')
+                if cell.get('r') == 'C2':
+                    f.set('ref', 'C2:C4')
+                else:
+                    f.text = None
+        repack(self.source, {'xl/worksheets/sheet1.xml': ET.tostring(sheet)})
+        opened = self.open(self.source)
+        for step, expected in ((shift('deleteRows', row=1), {'C2': '=B2*2', 'C3': '=B3*2'}),
+                               (shift('up', 2, 1), {'C2': '=B3*2', 'C3': '=B4*2', 'C4': None}),
+                               (shift('left', 1, 2), {'B3': '=#REF!*2', 'C2': '=B2*2', 'C3': None}),
+                               (shift('deleteColumns', col=2), {'C2': None, 'B3': 16})):
+            with self.subTest(kind=step['kind']):
+                self.shifted(opened, [step])
+                ws = openpyxl.load_workbook(self.out)['Study']
+                self.assertEqual({k: ws[k].value for k in expected}, expected)
+
+    def test_array_formula_goes_only_whole(self):
+        from openpyxl.worksheet.formula import ArrayFormula
+        self.study['A4'], self.study['B4'], self.study['A5'] = 3, 20, 'end'
+        self.study['D2'] = ArrayFormula('D2:D3', '=B2:B3*2')
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        for step in (shift('deleteRows', row=1), shift('deleteRows', row=2), shift('up', 3, 1), shift('insertRows', row=2)):
+            with self.subTest(step=step):
+                self.shifted(opened, [step], fail='array formula')
+        self.shifted(opened, [shift('deleteRows', row=1, height=2)])
+        ws = openpyxl.load_workbook(self.out).active
+        self.assertEqual([ws['A2'].value, ws['A3'].value, ws['D2'].value], [3, 'end', None])
+        self.shifted(opened, [shift('deleteColumns', col=3)])
+
+    def test_features_go_with_their_cells(self):
+        from openpyxl.formatting.rule import CellIsRule
+        ws = self.study
+        for row in range(4, 9):
+            ws.append([row, row * 3])
+        ws.merge_cells('D2:E4')
+        ws.merge_cells('D6:E6')
+        ws['A3'].comment = Comment('Goes', 'Synthetic')
+        ws['A6'].comment = Comment('Stays', 'Synthetic')
+        for ranges in ('B3:B3', 'B3:B6'):
+            rule = DataValidation(type='whole', operator='greaterThan', formula1='0')
+            rule.add(ranges)
+            ws.add_data_validation(rule)
+            ws.conditional_formatting.add(ranges, CellIsRule(operator='greaterThan', formula=['5'], fill=PatternFill('solid', bgColor='FFFF00')))
+        ws['A3'].hyperlink = 'https://www.example.org/'
+        ws['A7'].hyperlink = 'https://www.example.org/seven'
+        ws.print_area = 'A1:B8'
+        ws.print_title_rows = '3:3'
+        ws.freeze_panes = 'A2'
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        reply = self.shifted(opened, [shift('deleteRows', row=2)])
+        self.assertEqual([(c['row'], c['text']) for c in reply['sheets'][0]['comments']], [(4, 'Stays')])
+        result = openpyxl.load_workbook(self.out).active
+        self.assertEqual(sorted(str(r) for r in result.merged_cells.ranges), ['D2:E3', 'D5:E5'])
+        self.assertEqual([str(d.sqref) for d in result.data_validations.dataValidation], ['B3:B5'])
+        self.assertEqual([str(c.sqref) for c in result.conditional_formatting], ['B3:B5'])
+        self.assertEqual({c.coordinate: c.hyperlink.target for row in result.iter_rows() for c in row if c.hyperlink}, {'A6': 'https://www.example.org/seven'})
+        self.assertIn('$A$1:$B$7', result.print_area)
+        self.assertFalse(result.print_title_rows)
+        # Everything of the kind goes, and with it each list that would be left empty.
+        self.shifted(opened, [shift('deleteRows', row=1, height=6)])
+        self.assertEqual(list(openpyxl.load_workbook(self.out).active.merged_cells.ranges), [])
+        # Deleting the frozen heading leaves nothing frozen.
+        reply = self.shifted(opened, [shift('deleteRows')])
+        self.assertIsNone(openpyxl.load_workbook(self.out).active.freeze_panes)
+        self.assertIsNone(reply['sheets'][0].get('freeze'))
+
+    def test_deleting_one_frozen_axis_keeps_the_other(self):
+        self.study.freeze_panes = 'B2'
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        self.shifted(opened, [shift('deleteRows')])
+        self.assertEqual(openpyxl.load_workbook(self.out).active.freeze_panes, 'B1')
+        self.shifted(opened, [shift('deleteColumns')])
+        self.assertEqual(openpyxl.load_workbook(self.out).active.freeze_panes, 'A2')
+
+    def test_delete_sheet_with_everything_on_it(self):
+        from openpyxl.chart import BarChart, Reference
+        from openpyxl.workbook.defined_name import DefinedName
+        self.rich()
+        other = self.book.create_sheet('Other')
+        other['A1'] = '=SUM(Study!B2:B3)'
+        other['A2'] = '=SUM(Visits[Value])+ROWS(Visits)'
+        other['A3'] = '=B1*2'
+        other['A4'].comment = Comment('Of the other sheet', 'Synthetic')
+        other['B1'] = 4
+        for ws in (self.study, other):
+            chart = BarChart()
+            chart.add_data(Reference(self.study, min_col=2, min_row=1, max_row=3), titles_from_data=True)
+            ws.add_chart(chart, 'G2')
+        self.book.defined_names.add(DefinedName('Values', attr_text='Study!$B$2:$B$3'))
+        self.study.print_area = 'A1:B3'
+        self.book.save(self.source)
+        # Excel leaves the state of the printer with a sheet that has been printed.
+        contents = parts(self.source)
+        rels = ET.fromstring(contents['xl/worksheets/_rels/sheet1.xml.rels'])
+        ET.SubElement(rels, PACKAGE + 'Relationship', Id='rIdPrinter', Target='../printerSettings/printerSettings1.bin',
+                      Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/printerSettings')
+        types = contents['[Content_Types].xml'].replace(b'</Types>', b'<Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings"/></Types>')
+        repack(self.source, {'xl/worksheets/_rels/sheet1.xml.rels': ET.tostring(rels), '[Content_Types].xml': types,
+                             'xl/printerSettings/printerSettings1.bin': b'printer'})
+        self.save(self.open(self.source), [tab('Other')])
+        left = parts(self.out)
+        self.assertNotIn('xl/printerSettings/printerSettings1.bin', left)
+        self.assertFalse([n for n in left if 'table' in n.lower()])
+        self.assertEqual(len([n for n in left if n.startswith('xl/charts/chart')]), 1)
+        result = openpyxl.load_workbook(self.out)
+        self.assertEqual(result.sheetnames, ['Other'])
+        self.assertEqual([result['Other'][a].value for a in ('A1', 'A2', 'A3')], ['=SUM(#REF!)', '=SUM(#REF!)+ROWS(#REF!)', '=B1*2'])
+        self.assertEqual(result['Other']['A4'].comment.text, 'Of the other sheet')
+        self.assertEqual(result.defined_names['Values'].attr_text, '#REF!')
+
+    def test_delete_end_of_a_run_of_sheets(self):
+        for name in ('Second', 'Third'):
+            self.book.create_sheet(name)['A1'] = 5
+        self.book.create_sheet('Total')['A1'] = '=SUM(Study:Third!B2)'
+        self.book['Total']['A2'] = '=SUM(Study:Second!B2)'
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        self.save(opened, [tab('Second'), tab('Third'), tab('Total')])
+        total = openpyxl.load_workbook(self.out)['Total']
+        self.assertEqual([total['A1'].value, total['A2'].value], ['=SUM(Second:Third!B2)', '=SUM(Second!B2)'])
+        self.save(opened, [tab('Third'), tab('Total')])
+        total = openpyxl.load_workbook(self.out)['Total']
+        self.assertEqual([total['A1'].value, total['A2'].value], ['=SUM(Third!B2)', '=SUM(#REF!)'])
+
+    def test_saved_results_hold_until_a_value_or_place_changes(self):
+        self.study['C2'], self.study['C3'] = '=B2-A2', '=B3-A3'
+        other = self.book.create_sheet('Other')
+        other['A1'] = '=SUM(Study!B2:B3)'
+        self.book.create_sheet('Unused')['A1'] = 1
+        self.book.save(self.source)
+        self.results({'xl/worksheets/sheet1.xml': {'C2': 11, 'C3': 14}, 'xl/worksheets/sheet2.xml': {'A1': 28}})
+        opened = self.open(self.source)
+        new = dict(name='New', sourceName=None)
+        kept = ([tab(hiddenSpans=[span(1, 1), span(1, 1, True)]), tab('Other'), tab('Unused')],
+                [dict(name="Baseline's", sourceName='Study'), tab('Other'), tab('Unused')],
+                [new, tab(), tab('Other'), tab('Unused')], [tab(), tab('Other')])
+        for edits in kept:
+            for values in ({}, {'New': [number(0, 0, 77)]}) if new in edits else ({},):
+                with self.subTest(edits=edits, values=values):
+                    self.save(opened, edits, values)
+                    self.assertEqual(self.saved_result(edits[-1]['name'] if edits[-1]['name'] == 'Other' else 'Other', 'A1'), 28)
+                    self.assertEqual(self.saved_result(next(e['name'] for e in edits if e['sourceName'] == 'Study'), 'C3'), 14)
+        edits = [dict(name="Baseline's", sourceName='Study'), tab('Other'), tab('Unused')]
+        self.save(opened, edits)
+        self.assertEqual(openpyxl.load_workbook(self.out)['Other']['A1'].value, "=SUM('Baseline''s'!B2:B3)")
+        # An edited value, moved cells and a used sheet that goes leave no result that may be out of date.
+        sheets = [tab(), tab('Other'), tab('Unused')]
+        for edits, values in ((sheets, {'Study': [number(1, 1, 13)]}), ([tab(shifts=[shift('insertRows', row=5)]), *sheets[1:]], {}),
+                              ([tab('Other'), tab('Unused')], {})):
+            with self.subTest(edits=edits):
+                self.save(opened, edits, values)
+                self.assertIsNone(self.saved_result('Other', 'A1'))
+
+    def test_hidden_rows_change_only_subtotals(self):
+        self.study['C2'], self.study['C3'] = '=B2-A2', '=SUBTOTAL(109,B2:B3)'
+        self.book.save(self.source)
+        self.results({'xl/worksheets/sheet1.xml': {'C2': 11, 'C3': 28}})
+        opened = self.open(self.source)
+        self.save(opened, [tab(hiddenSpans=[span(0, 0, True)])])
+        self.assertEqual(self.saved_result('Study', 'C3'), 28)
+        self.save(opened, [tab(hiddenSpans=[span(2, 2)])])
+        self.assertIsNone(self.saved_result('Study', 'C3'))
+
+    def header_picture(self):
+        """The drawing Excel keeps for a picture in the page header, beside that of the comments."""
+        contents = parts(self.source)
+        sheet, rels = 'xl/worksheets/sheet1.xml', 'xl/worksheets/_rels/sheet1.xml.rels'
+        links = ET.fromstring(contents.get(rels) or b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>')
+        links.insert(0, ET.Element(PACKAGE + 'Relationship', Id='rIdHeader', Target='/xl/drawings/vmlDrawingHF.vml',
+                                   Type='http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing'))
+        picture = (b'<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">'
+                   b'<v:shape id="CH" type="#_x0000_t75" style="position:absolute;width:20pt;height:20pt"/></xml>')
+        text = contents[sheet].decode()
+        element = f'<legacyDrawingHF xmlns:r="{REL[1:-1]}" r:id="rIdHeader"/>'
+        text = text.replace('<tableParts', element + '<tableParts') if '<tableParts' in text else text.replace('</worksheet>', element + '</worksheet>')
+        types = contents['[Content_Types].xml']
+        if b'Extension="vml"' not in types:
+            types = types.replace(b'</Types>', b'<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/></Types>')
+        repack(self.source, {sheet: text.encode(), rels: ET.tostring(links), 'xl/drawings/vmlDrawingHF.vml': picture, '[Content_Types].xml': types})
+        return picture
+
+    def test_comment_beside_a_header_picture(self):
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                if existing:
+                    self.study['A2'].comment = Comment('Already here', 'Synthetic')
+                self.book.save(self.source)
+                picture = self.header_picture()
+                opened = self.open(self.source)
+                self.assertEqual([c['text'] for c in opened['sheets'][0].get('comments') or []], ['Already here'] if existing else [])
+                reply = self.save(opened, [tab(comments=[dict(col=1, row=2, text='Check this', visible=True)])])
+                self.assertEqual([(c['text'], c['visible']) for c in reply['sheets'][0]['comments']], [('Already here', False)] * existing + [('Check this', True)])
+                self.assertEqual(parts(self.out)['xl/drawings/vmlDrawingHF.vml'], picture)
+                kinds = [e.tag.split('}')[1] for e in ET.fromstring(parts(self.out)['xl/worksheets/sheet1.xml'])]
+                self.assertEqual(kinds[-2:], ['legacyDrawing', 'legacyDrawingHF'])
 
     def test_sparse_shift_limit(self):
         self.study['B1048576'] = 88
@@ -617,7 +917,12 @@ class WorksheetTests(unittest.TestCase):
             self.study.cell(i, 2, value)
         self.study.row_dimensions[4].hidden = self.study.row_dimensions[12].hidden = True
         self.study.column_dimensions['F'].hidden = True
+        self.study.print_area = 'A1:B6'
         self.book.save(self.source)
+        def filter_names():
+            """Excel keeps the range of a filter in a hidden name of its worksheet."""
+            names = ET.fromstring(parts(self.out)['xl/workbook.xml']).iter(NS + 'definedName')
+            return [(n.get('localSheetId'), n.get('hidden'), n.text) for n in names if n.get('name') == '_xlnm._FilterDatabase']
         book = self.open(self.source, snapshot=str(self.path/'snapshots'))
         previous = [span(5, 5, True), span(3, 3), span(11, 11)]
         current = [span(5, 5, True), span(2, 4), span(11, 11)]
@@ -628,6 +933,7 @@ class WorksheetTests(unittest.TestCase):
         sheet = saved['sheets'][0]
         self.assertEqual(sheet['hiddenSpans'], current)
         self.assertEqual(sheet['autoFilter'], criterion)
+        self.assertEqual(filter_names(), [('0', '1', "'Study'!$B$1:$B$6")])
         parsed = openpyxl.load_workbook(self.out).active
         self.assertTrue(parsed.sheet_properties.filterMode)
         self.assertEqual(parsed.auto_filter.ref, 'B1:B6')
@@ -636,11 +942,17 @@ class WorksheetTests(unittest.TestCase):
         # A normal cell edit must retain both the Excel filter and the manual row provenance.
         again = self.save(saved, [tab()], {'Study':[number(0, 2, 51)]})
         self.assertEqual(again['sheets'][0]['autoFilter'], criterion)
+        self.assertEqual(len(filter_names()), 1)
         clear = tab(filterChanged=True, autoFilter=None, hiddenSpans=previous)
         shown = self.save(again, [clear])
         self.assertEqual(shown['sheets'][0]['hiddenSpans'], previous)
         self.assertNotIn('autoFilter', shown['sheets'][0])
         self.assertIsNone(openpyxl.load_workbook(self.out).active.auto_filter.ref)
+        self.assertEqual(filter_names(), [])
+        self.assertIn('$A$1:$B$6', openpyxl.load_workbook(self.out).active.print_area)
+        # The name follows a renamed worksheet that a new one precedes.
+        self.save(book, [dict(name='New', sourceName=None), dict(edit, name="Baseline's")])
+        self.assertEqual(filter_names(), [('1', '1', "'Baseline''s'!$B$1:$B$6")])
         # The backing file still carries the original filter when the user clears
         # the filter and inserts a row inside that former range before saving.
         clear.update(shifts=[shift('insertRows', row=1)],

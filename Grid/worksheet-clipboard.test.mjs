@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {WorkbookStore} from './workbook.mjs';
 import {worksheetView,visibleCells} from './worksheet-view.mjs';
 import {delimitedText,MAX_ROWS} from './store.mjs';
-import {WorksheetClipboard,clipboardCells,pasteBlock} from './worksheet-clipboard.mjs';
+import {WorksheetClipboard,clipboardCells,copiedTextCells,pasteBlock,pastedNote} from './worksheet-clipboard.mjs';
 
 function example(hiddenSpans=[]) {
   const w = new WorkbookStore();
@@ -263,6 +263,34 @@ test('A protected formula in the last repetition rejects all edits, including co
   assert.deepEqual(store.formats.get('3,1'),{italic:true});
   assert.equal(store.get(3,4),'7');
   assert.equal(w.undo(),-1);
+});
+test('A label that was text where it was copied stays text in any workbook, and a paste says when it made dates of labels',()=>{
+  const region=globalThis.statsDirectRegion;globalThis.statsDirectRegion={order:'dmy',separator:'/',decimalComma:false,currency:'£'};
+  try {
+    const sheet=(cells=[],rows=20)=>{const w=new WorkbookStore();w.load({name:'Study',sheets:[{name:'Data',rows,columns:8,headerRow:false,cells}]});return w.sheets[0].store;};
+    const from=sheet([['1-2','text'],['2020-06-05 00:00:00','datetime'],['5','text'],['5','number'],['1.01:30:00','timespan'],['0012','text']].map(([text,kind],col)=>({col,row:0,text,kind})));
+    from.formats.set('1,0',{numberFormat:'dd/mm/yyyy'});
+    const kinds=(store,r=0)=>[0,1,2,3,4,5].map(c=>[store.get(c,r),store.kind(c,r)]);
+    const kept=[['1-2','text'],['2020-06-05','datetime'],['5','text'],['5','number'],['1.01:30:00','timespan'],['0012','text']];
+    const clipboard=new WorksheetClipboard(), columns=[0,1,2,3,4,5], text=clipboard.capture(from,[0],columns,'copy'), textCells=clipboard.textCells(text);
+    assert.equal(text,'1-2\t2020-06-05\t5\t5\t25:30:00\t0012');assert.deepEqual(textCells,{columns:6,cells:'101001'});assert.equal(clipboard.textCells(text+' '),undefined);
+    const other=sheet();assert.ok(pasteBlock(other,0,0,text,undefined,textCells));assert.deepEqual(kinds(other),kept);assert.equal(pastedNote(other,0,0,text),'');
+    // Repeated over a selection of whole multiples, and through Paste Special in another workbook.
+    assert.ok(pasteBlock(other,0,4,text,{x:0,y:4,width:6,height:3},textCells));assert.deepEqual(kinds(other,6),kept);other.undo();assert.equal(other.get(0,6),'');
+    const special=new WorksheetClipboard().paste(other,worksheetView(other).pasteAt(0,8),{mode:'values',text,changeCount:3,textCells});
+    assert.deepEqual(kinds(other,8),kept);assert.equal(special.message,'Pasted values');
+    // Text from another program is read. With nothing that could be read otherwise, the copy says nothing of its cells.
+    assert.ok(pasteBlock(other,0,10,text));assert.deepEqual(kinds(other,10).map(x=>x[1]),['datetime','datetime','number','number','timespan','text']);
+    assert.match(pastedNote(other,0,10,text),/^1-2 became the date \d{4}-02-01\. To keep labels as text, choose Undo, give the cells the Text format in Format Cells…, and paste again\.$/);
+    assert.equal(copiedTextCells(sheet([{col:0,row:0,text:'Group A',kind:'text'},{col:1,row:0,text:'3',kind:'number'}]),[0,1],[0,1]),undefined);
+    const bands='0-1\n1-4\n5-9\n10-14\n15-19\n1:40\n', year=new Date().getFullYear();
+    assert.ok(pasteBlock(other,6,0,bands));assert.deepEqual([0,1,2,3,4,5].map(r=>other.entry(6,r)),['0-1',`${year}-04-01`,`${year}-09-05`,'2014-10-01','15-19','01:40:00']);
+    assert.match(pastedNote(other,6,0,bands),/^4 short entries became dates or times, for example 1-4 the date \d{4}-04-01\. To keep/);
+    const again=new WorksheetClipboard().paste(other,worksheetView(other).pasteAt(7,0),{mode:'values',text:bands,changeCount:3});
+    assert.match(again.message,/^Pasted values\. 4 short entries became dates or times, for example 1-4 the date/);
+    other.undo();for(let r=0;r<6;r++)other.formats.set('7,'+r,{numberFormat:'@'});assert.ok(pasteBlock(other,7,0,bands));
+    assert.deepEqual([0,1,2,3,4,5].map(r=>[other.get(7,r),other.kind(7,r)]),bands.trim().split('\n').map(text=>[text,'text']));assert.equal(pastedNote(other,7,0,bands),'');
+  } finally { globalThis.statsDirectRegion=region; }
 });
 test('Copy preserves an explicit trailing blank and repeated paste clears only the intended cells',()=>{
   const {store,clipboard}=example();

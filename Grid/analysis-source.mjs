@@ -242,8 +242,8 @@ function readSlices(workbook, sheetIndex, request) {
     errors += data.errors;
     uncached += data.uncached;
     const title = heading === 'first' ? choices.first : heading === 'nearby' ? choices.nearby.label : analysisTitle(store, column, axes);
-    const {values, serials} = data.columns[0];
-    return {title, values, ...(serials ? {serials} : {}), origin: {column, firstRow, lastRow, hasTitle, ...(data.visibleRows ? {visibleRows:data.visibleRows} : {})}};
+    const {values, serials, date1904} = data.columns[0];
+    return {title, values, ...(serials ? {serials} : {}), ...(date1904 ? {date1904} : {}), origin: {column, firstRow, lastRow, hasTitle, ...(data.visibleRows ? {visibleRows:data.visibleRows} : {})}};
   });
   if (request.alignPeerTitles && !request.headingsOnly) {
     const span = c => c.origin.firstRow+':'+c.origin.lastRow;
@@ -267,6 +267,7 @@ export function checkColumnData(data) {
 // Excel error cells and of formula cells whose saved result is missing or out of date.
 // A column with dates or times also has `serials`: the number each of them holds, as Excel stores it, and null for the other
 // cells. An analysis of numbers reads that number, as on Windows, and an analysis of groups the text (store.mjs label).
+// `date1904` is there where the workbook counts its days from 1904: Date and Time Intervals needs it for the numbers.
 // A request made from metadata names its sheet; the values come from that sheet, whichever
 // sheet the grid is showing now, and a sheet that is gone or renamed is refused.
 export function requestedSheet(workbook, sheetIndex, request) {
@@ -308,7 +309,7 @@ export function columnValues(workbook, sheetIndex, request, axes) {
       if (kind === 'error') errors++;
       if (store.formulaUnavailable(c, r)) uncached++;
     }
-    return {title: analysisTitle(store, c, axes), values, kinds, ...(serials ? {serials} : {})};
+    return {title: analysisTitle(store, c, axes), values, kinds, ...(serials ? {serials} : {}), ...(store.date1904 ? {date1904: true} : {})};
   });
   // The revision and sheet the cells were read at go with them: write-back and the copy of the original columns check them,
   // so an edit made while the form was open is neither overwritten nor paired with results computed from the old value.

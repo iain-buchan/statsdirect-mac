@@ -4,6 +4,7 @@ python3 Tests/test_excel_worksheet.py <workbook-driver>
 """
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -1227,6 +1228,49 @@ class WorksheetTests(unittest.TestCase):
         self.assertEqual(ws['C2'].value, '=SUM(B2:B3)')
         self.save(saved, [tab(freeze=dict(col=0, row=0))])
         self.assertIsNone(openpyxl.load_workbook(self.out).active.freeze_panes)
+
+    def test_workbook_without_styles(self):
+        # The format allows a workbook without a part for its formats, and simple programs write one. All of its cells are in the General format,
+        # whatever format they name. Windows 5.4.22 opens it with plain formats; a save with changes needs the part here.
+        self.study['A3'].number_format = self.study['B3'].number_format = '0.000'
+        self.book.save(self.source)
+        contents = parts(self.source)
+        edit = lambda name, pattern: re.subn(pattern, b'', contents[name])
+        types, a = edit('[Content_Types].xml', rb'<Override [^>]*styles\.xml[^>]*/>')
+        links, b = edit('xl/_rels/workbook.xml.rels', rb'<Relationship [^>]*/relationships/styles"[^>]*/>')
+        self.assertEqual((a, b), (1, 1))
+        with ZipFile(self.source, 'w', ZIP_DEFLATED) as z:
+            for name, data in contents.items():
+                if name != 'xl/styles.xml':
+                    z.writestr(name, {'[Content_Types].xml': types, 'xl/_rels/workbook.xml.rels': links}.get(name, data))
+        self.assertIn(b' s="1"', contents['xl/worksheets/sheet1.xml'])
+        before = self.source.read_bytes()
+        opened = self.open(self.source)
+        values = [('Value', 'text'), ('12', 'number'), ('16', 'number')]
+        self.assertEqual([(c['text'], c['kind']) for c in opened['sheets'][0]['cells'] if c['col'] == 1], values)
+
+        def check(book, styles):
+            cells = {(c['col'], c['row']): (c['text'], c['kind']) for c in book['sheets'][0]['cells']}
+            self.assertEqual([cells[1, r] for r in range(3)], values)
+            self.assertEqual([cells.get((c, 1)) for c in (2, 3, 4)], [('2026-12-25 00:00:00', 'datetime'), ('1.01:30:00', 'timespan'), ('0.06', 'number')])
+            ws = openpyxl.load_workbook(self.out).active
+            self.assertTrue(ws['C2'].is_date and not ws['B3'].is_date)
+            self.assertEqual((ws['B3'].number_format, ws['A1'].font.name, ws['A1'].font.sz), ('General', 'Calibri', 11))
+            self.assertEqual((ws['E2'].number_format, ws['A1'].font.b), ('0%', True) if styles else ('General', False))
+        typed = [dict(col=2, row=1, text='2026-12-25', kind='datetime'), dict(col=3, row=1, text='1.01:30:00', kind='timespan'), dict(col=4, row=1, text='0.06', kind='number')]
+        for stream in (False, True):
+            reply = self.request('save', id=opened['id'], path=str(self.out), sheets=[dict(name='Study', cells=typed)], stream=stream)
+            self.assertTrue(reply.get('ok'), reply)
+            self.assertEqual(inconsistencies(self.out), [])
+            check(self.open(self.out), False)
+        saved = self.save(opened, [tab(styles=[dict(col=4, row=1, numberFormat='0%'), dict(col=0, row=0, bold=True)])], {'Study': typed})
+        check(saved, True)
+        self.assertEqual({(v['col'], v['row']): v.get('numberFormat') for v in saved['sheets'][0]['styles']}[4, 1], '0%')
+        # Nothing is added to a workbook that is saved as it is, and the file that was opened stays as it was.
+        reply = self.request('save', id=opened['id'], path=str(self.out), sheets=[dict(name='Study', cells=[])])
+        self.assertTrue(reply.get('ok'), reply)
+        self.assertNotIn('xl/styles.xml', parts(self.out))
+        self.assertEqual(self.source.read_bytes(), before)
 
     def test_styles(self):
         self.rich()

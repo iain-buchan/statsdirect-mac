@@ -9,6 +9,7 @@ import {groupRangeRoles, groupedRangeInput} from './grouped-ranges.mjs';
 import {ResultPreview} from './ResultPreview';
 import {InstantAnswers} from './instant-answers.mjs';
 import {columnName,MAX_ROWS} from './store.mjs';
+import {dateEntry} from './typed-entry.mjs';
 import {EntryTable} from './entry-table.mjs';
 import {rowRangeText} from './analysis-visibility.mjs';
 import {columnsWanted,worksheetInput,worksheetInputFrom,worksheetRows,refusedWorksheetAnswer,worksheetSliceInput,sortSource,sliceHeadingChoices,sliceHeading,sliceData,sliceRequest,HEADINGS_ONLY} from './operation-data.mjs';
@@ -307,9 +308,10 @@ function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register
   const initialValue=()=>initial??(p.kind==='options'?Object.fromEntries(p.options.map((o:any)=>[o.value,o.selected])):['fields','settings'].includes(p.kind)?p.initial??Object.fromEntries(p.fields.map((o:any)=>[o.name,o.defaultValue??''])):p.kind==='selectList'?(p.defaultValue??[]):p.defaultValue??(p.kind==='option'?p.options[0]?.value:'')??'');
   const [value,setValue]=useState<any>(initialValue),[error,setError]=useState(''); const gridValue=useRef<()=>any>(()=>{throw new Error('Enter or select data.');}); const resolving=useRef(false);const {reason,seen}=useDataReason(p);
   const optionsPage=p.kind==='settings'||p.name==='graphicsOptions';
-  useLayoutEffect(()=>{register?.(()=>p.kind==='grid'?gridValue.current():value);},[value,p.kind,register]);
+  const entered=()=>p.kind==='grid'?gridValue.current():p.date?dateEntry(value):value;
+  useLayoutEffect(()=>{register?.(()=>entered());},[value,p.kind,register]);
   const tutorKey=useRef(Symbol());
-  useEffect(()=>{tutorInputs.set(tutorKey.current,()=>({prompt:p.prompt,name:p.name,kind:p.kind,value:p.kind==='grid'?gridValue.current():value}));return()=>{tutorInputs.delete(tutorKey.current);};},[p,value]);
+  useEffect(()=>{tutorInputs.set(tutorKey.current,()=>({prompt:p.prompt,name:p.name,kind:p.kind,value:entered()}));return()=>{tutorInputs.delete(tutorKey.current);};},[p,value]);
   const Container=embedded?'div':'form';
   if(p.confirmPadding)return <section role="alertdialog" aria-labelledby="padding-title" aria-describedby="padding-warning"
     onKeyDown={e=>{if(e.key==='Escape'&&!busy){e.preventDefault();onSubmit(false);}}}>
@@ -320,7 +322,7 @@ function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register
       <button type="button" autoFocus className="primary" disabled={busy} onClick={()=>onSubmit(true)}>OK</button>
     </div>
   </section>;
-  function submit(e:React.FormEvent){e.preventDefault();if(resolving.current)return;try{const v=p.kind==='grid'?gridValue.current():value;setError('');resolving.current=true;resolveInput(v).then(resolved=>{resolving.current=false;onSubmit(resolved);}).catch((err:Error)=>{resolving.current=false;setError(err.message);});}catch(e){setError(submitError(e));}}
+  function submit(e:React.FormEvent){e.preventDefault();if(resolving.current)return;try{const v=entered();setError('');resolving.current=true;resolveInput(v).then(resolved=>{resolving.current=false;onSubmit(resolved);}).catch((err:Error)=>{resolving.current=false;setError(err.message);});}catch(e){setError(submitError(e));}}
   return <Container className={embedded?'embedded-prompt':optionsPage?'settings-form':undefined} onSubmit={embedded?undefined:submit}><fieldset disabled={busy}><div className="prompt-body">{!(embedded&&p.kind==='boolean')&&<h2>{p.kind==='settings'?'Current defaults':p.prompt==='Enter a value'&&p.kind==='confidence'?'Confidence level':p.prompt==='Enter a value'&&p.kind==='grid'?'Enter the data table':p.prompt||p.title}</h2>}{p.rubric&&<p className="rubric">{p.rubric}</p>}{reason&&<p className="error" role="alert">{reason}</p>}
     {p.kind==='settings'?<><p>These defaults are saved for new analyses. Analyses already open keep their current settings.</p><div className="settings">{p.fields.map((f:any)=><div key={f.name} className="field">{f.kind==='boolean'?<label><input type="checkbox" disabled={f.disabled} checked={!!value[f.name]} onChange={e=>setValue({...value,[f.name]:e.target.checked})}/>{f.prompt}</label>:<label>{f.prompt}<select aria-label={f.prompt} value={value[f.name]} onChange={e=>setValue({...value,[f.name]:e.target.value})}>{f.options.map((o:any)=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>}{f.note&&<span className="hint">{f.note}</span>}</div>)}</div><p className="hint" hidden={!p.fields.some((f:any)=>f.name==='use-default-ci')}>Turn off “Use a default confidence interval” to choose confidence separately for each analysis. Methods that require an explicit confidence or probability still ask for it.</p></>:
     p.kind==='boolean'&&embedded?<label className="field"><input type="checkbox" checked={value===true} onChange={e=>setValue(e.target.checked)}/>{p.prompt}</label>:p.kind==='boolean'?<div className="yesno"><label><input type="radio" name={`boolean-${p.name}`} checked={value===true} onChange={()=>setValue(true)}/>Yes</label><label><input type="radio" name={`boolean-${p.name}`} checked={value!==true} onChange={()=>setValue(false)}/>No</label></div>:

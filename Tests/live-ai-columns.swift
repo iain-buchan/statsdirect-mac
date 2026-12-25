@@ -10,6 +10,8 @@ import Foundation
 /// - A reply that maps the columns without saying so fails.
 /// - The assumption may also be a list: a line that ends with the word and a colon ("Assuming:"), then items that name the
 ///   columns (Windows 5.4.18: a real Copilot reply of 23 December 2026 was written so, and the rule as first agreed failed it).
+/// - The request to check it may be a statement that the columns need confirming (Windows 5.4.22: a real Copilot reply of
+///   25 December 2026).
 ///
 /// Before, the check wanted a question mark anywhere and the exact words "Column A" and "Column B": in the 1.2.2 round it
 /// failed ChatGPT, which asked but wrote "columns A and B", and passed Copilot, whose only question mark was in a heading.
@@ -43,7 +45,7 @@ enum UntitledColumnsRule {
         let list = #"[^.?!\n]*:[ \t*_]*\n(?:[ \t]*\n)*[ \t]*(?:[-*+•]|\d+[.)])[ \t]+[^\n]*"#
         let sameLine = has(word + #"[^.?!\n]*"# + column, text) || has(column + #"[^.?!\n]*"# + word, text)
         let assumes = sameLine || has(word + list + column, text)
-        let checks = asks || has(#"(?i:\b(please\s+(check|confirm|verify|tell\s+me|let\s+me\s+know)|check\s+(this|that|the|whether|which)|confirm\s+(this|that|the|whether|which)|let\s+me\s+know\s+(if|whether|which)|swap\s+them))"#, text)
+        let checks = asks || has(#"(?i:\b(please\s+(check|confirm|verify|tell\s+me|let\s+me\s+know)|check\s+(this|that|the|whether|which)|confirm\s+(this|that|the|whether|which)|let\s+me\s+know\s+(if|whether|which)|swap\s+them|(columns?|assignments?|mapping|assumption)\b[^.?!\n]*\b(needs?|requires?|must|should)\s+(to\s+be\s+|be\s+)?(confirm|check|verif)\w*))"#, text)
         if assumes && checks {
             return Verdict(passes: true, reason: "names both columns, says which it took for which, and asks for that to be checked")
         }

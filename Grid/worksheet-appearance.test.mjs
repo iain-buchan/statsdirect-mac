@@ -49,7 +49,7 @@ test('A number pasted in the way its cell shows numbers is that number, and the 
   assert.deepEqual(typed(0,'0.4'),['0.4','number']);
   assert.deepEqual(typed(0,'6%',9),['6%','text']);                          // the file has text in this cell
   store.paste(0,3,'1%\t2%\t3,000\t4%\n5%\t6%\t7,000.25\t8');
-  assert.deepEqual([3,4].map(r=>[0,1,2,3].map(c=>store.get(c,r))),[['0.01','0.02','3000','4%'],['0.05','0.06','7000.25','8']]);
+  assert.deepEqual([3,4].map(r=>[0,1,2,3].map(c=>store.get(c,r))),[['0.01','0.02','3000','0.04'],['0.05','0.06','7000.25','8']]);
   book.changed();
   assert.deepEqual(book.export().sheets[0].cells.filter(c=>c.row===4).map(c=>c.kind),['number','number','number','number']);
   store.undo();assert.equal(store.get(0,4),'');store.redo();assert.equal(store.get(0,4),'0.05');
@@ -58,7 +58,7 @@ test('Words and names are stored as typed, over a number as in an empty cell, an
   const {store}=make({hiddenSpans:[],headerRow:false,cells:[{row:0,col:0,text:'9',kind:'number'},{row:9,col:0,text:'none',kind:'text'}]});
   const typed=(text,r)=>{assert.equal(store.type([[0,r,text]]),true);const now=[store.get(0,r),store.kind(0,r)];store.undo();return now;};
   for(const r of [0,1]) {
-    for(const text of ['NA','x','5 mg','1,23','0,123','3,5','1.234,5','9,007,199,254,740,993','6%%','£','5/6/','1e3x'])
+    for(const text of ['NA','x','5 mg','1,23','0,123','3,5','1.234,5','9,007,199,254,740,993','6%%','£','5/6/7/','1e3x'])
       assert.deepEqual(typed(text,r),[text,'text']);
     for(const [text,value,kind] of [['6%','0.06','number'],['2026-03-09','2026-03-09','datetime'],['(5)','-5','number'],['10:30','10:30:00','timespan'],['yes','yes','text'],['true','TRUE','boolean']])
       assert.deepEqual(typed(text,r),[value,kind]);
@@ -77,7 +77,7 @@ test('Words and names are stored as typed, over a number as in an empty cell, an
   named.type([[0,0,'2026'],[0,1,'6']]);
   assert.deepEqual([0,1].map(r=>[named.get(0,r),named.kind(0,r),named.entry(0,r)]),[['2026','text','2026'],['0.06','number','6%']]);
   assert.equal(store.get(0,0),'9');assert.equal(store.get(0,1),'');
-  store.paste(0,1,'1,234');assert.deepEqual([store.get(0,1),store.kind(0,1)],['1,234','text']);
+  store.paste(0,1,'1,234');assert.deepEqual([store.get(0,1),store.kind(0,1)],['1234','number']);   // pasted text is read in the same way
 });
 test('A plain number typed where the worksheet shows percentages is that percentage, and an entry left as it is changes nothing',()=>{
   const {store}=make({hiddenSpans:[],headerRow:false,cells:[{row:9,col:0,text:'none',kind:'text'}]});

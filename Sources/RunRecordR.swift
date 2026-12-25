@@ -179,7 +179,7 @@ enum RunRecordR {
                 }
             }
         }
-        let info = try await call("return window.statsDirectGrid.tutorInfo()", [:])
+        let info = try await call("return {sheets: window.statsDirectGrid.worksheets()}", [:])
         let sheets = info["sheets"] as? [[String: Any]] ?? []
         for name in Set(frame.columns.map { $0.sheet ?? frame.sheet }) {
             guard sheets.contains(where: { ($0["name"] as? String) == name && $0["index"] is Int }) else {

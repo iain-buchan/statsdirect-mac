@@ -36,6 +36,12 @@ function hiddenAxis(spans) {
     }
     if (start <= last) yield [start,last];
   }
+  // The hidden runs between two positions, cut to them.
+  function gaps(first,last) {
+    const found = [];
+    for (let i = lower(first); i < ranges.length && ranges[i].first <= last; i++) found.push([Math.max(first,ranges[i].first),Math.min(last,ranges[i].last)]);
+    return found;
+  }
   let skipped=0;
   for (const gap of ranges) {
     gap.offset=gap.first-skipped;
@@ -58,7 +64,7 @@ function hiddenAxis(spans) {
   function end(first,n) { return n>0 ? at(rank(first)+n-1) : first-1; }
   function next(i) { const span=containing(i); return span ? span.last+1 : i; }
   function previous(i) { const span=containing(i); return span ? span.first-1 : i; }
-  return {any:!!ranges.length, hidden:i=>!!containing(i), intersects, next, previous, visible, count, end, rank, at};
+  return {any:!!ranges.length, hidden:i=>!!containing(i), intersects, next, previous, visible, gaps, count, end, rank, at};
 }
 const clear = hiddenAxis([]);
 export function hiddenAxes(source) {

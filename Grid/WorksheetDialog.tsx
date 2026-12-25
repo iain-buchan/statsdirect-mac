@@ -7,7 +7,7 @@ const titles = {
   insertComment:'Insert Comment', editComment:'Edit Comment', autoFilter:'AutoFilter', sort:'Sort'
 };
 // Excel writes these two in the order of the region in which the workbook is opened, whatever their codes say.
-const dates:Record<string,string> = {'mm-dd-yy':'Short date','m/d/yy h:mm':'Short date and time'};
+const named:Record<string,string> = {'mm-dd-yy':'Short date','m/d/yy h:mm':'Short date and time','@':'Text'};
 export type DialogRequest = {
   command:keyof typeof titles; token:string; address:string; sheet:string;
   settings:{fontName:string;fontSize:number;headings:boolean;gridLines:boolean};
@@ -142,7 +142,7 @@ export function WorksheetDialog({request,finish}:{
       </>}
       {command==='defaultFont' && <p id="worksheet-explanation">Applies to every worksheet in this workbook.</p>}
       {style && <label>Number format<select name="numberFormat" defaultValue={format.numberFormat||'General'}>
-        {[...new Set([...formats,format.numberFormat||'General'])].map(code=><option key={code} value={code}>{dates[code] ?? code}</option>)}
+        {[...new Set([...formats,format.numberFormat||'General'])].map(code=><option key={code} value={code}>{named[code] ?? code}</option>)}
       </select></label>}
       {(style || command==='defaultFont') && <div className="worksheet-font">
         <label>Font<input name="fontName" list="worksheet-fonts" maxLength={63} placeholder="System font"

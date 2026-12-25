@@ -34,8 +34,9 @@ for(const [kind,text,to] of [['number','12','99'],['datetime','2026-01-05','2025
     if(how==='edit')store.apply([[1,0,to]]);
     else if(how==='paste')store.paste(1,0,to);
     else run(rect(1,0),'replace',{query:text,replacement:to,all:how==='replaceAll'});
-    assert.deepEqual(exported(1,0),{col:1,row:0,text:to,kind});
-    assert.equal(store.kind(1,0),kind);
+    const now=how==='paste' && kind==='text' ? 'number' : kind;   // 13 pasted over text is a number, as on Windows
+    assert.deepEqual(exported(1,0),{col:1,row:0,text:to,kind:now});
+    assert.equal(store.kind(1,0),now);
     assert.deepEqual(store.loaded(1,0),original);
     assert.equal(book.undo(),0);
     assert.equal(store.get(1,0),text);
@@ -43,7 +44,7 @@ for(const [kind,text,to] of [['number','12','99'],['datetime','2026-01-05','2025
     assert.deepEqual(book.export().sheets[0].cells,[]);
     assert.equal(book.redo(),0);
     assert.equal(book.redo(),0);
-    assert.deepEqual(exported(1,0),{col:1,row:0,text:to,kind});
+    assert.deepEqual(exported(1,0),{col:1,row:0,text:to,kind:now});
     assert.equal(book.undo(),0);
     assert.equal(book.undo(),0);
     store.apply([[1,0,'17']]);

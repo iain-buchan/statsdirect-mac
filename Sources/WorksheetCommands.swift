@@ -230,7 +230,9 @@ extension Viewer {
                     self.gridStatus(doc, "The clipboard changed. Copy the cells again.")
                     return
                 }
-                self.callSheetCommand(doc, action, options:["mode":choices[index].1,"text":text,"changeCount":clipboardVersion,"confirmed":true], token:token)
+                var options: [String: Any] = ["mode":choices[index].1,"text":text,"changeCount":clipboardVersion,"confirmed":true]
+                options["textCells"] = self.textCellsOnClipboard
+                self.callSheetCommand(doc, action, options:options, token:token)
             default: self.applySheetStructure(doc, action, options:["direction":choices[index].1], token:token)
             }
         }

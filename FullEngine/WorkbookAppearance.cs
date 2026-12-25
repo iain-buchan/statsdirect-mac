@@ -83,10 +83,9 @@ public static partial class WorkbookIO {
         readonly XElement fonts, fills, formats, styles;
         readonly Dictionary<(int original, CellStyle style), int> cache = new();
         readonly Dictionary<string, int> fontIds = new(), fillIds = new();
-        static XElement Part(XDocument doc, string name) => doc.Root.Element(S + name) ??
-            throw new Exception("This workbook's styles are incomplete. Edit its formats in Excel first.");
         public StyleWriter(XDocument doc, List<WorksheetEdit> edits) {
-            fonts = Part(doc, "fonts"); fills = Part(doc, "fills"); styles = Part(doc, "cellXfs");
+            CompleteStyles(doc.Root);
+            fonts = doc.Root.Element(S + "fonts"); fills = doc.Root.Element(S + "fills"); styles = doc.Root.Element(S + "cellXfs");
             formats = doc.Root.Element(S + "numFmts");
             if (formats == null) {
                 formats = new XElement(S + "numFmts", new XAttribute("count", 0));

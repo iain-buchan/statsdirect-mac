@@ -115,7 +115,7 @@ test('AI checks both ends against populated rows, preserves holes and never wide
   s.headerRow=true;
   s.apply([[0,0,'Patient ID']]);
   assert.throws(()=>worksheetAIData(w,0,{}, {columns:[0],lastRow:6}), /cannot be shared/);
-  assert.throws(()=>worksheetAIData(w,0,{}, {sheetIndex:1,columns:[0]}), /Show this worksheet/);
+  assert.throws(()=>worksheetAIData(w,0,{}, {sheetIndex:1,columns:[0]}), /That worksheet is hidden/);
 });
 test('worksheet reads spanning configured headings return titles and only the nine paired values', () => {
   const w = book();
@@ -157,16 +157,15 @@ test('the dataset says whether row 1 holds the titles, for the run record of a t
 test('multiple areas never become an implicit tutor read; bounded requests and metadata remain available', () => {
   const w = book(), selected = {multipleAreas: true};
   const info = tutorInfo(w, 0, selected);
-  assert.deepEqual(info.sheets.map(sheet => sheet.name), ['PEFR', 'Hidden']);
+  assert.deepEqual(info.sheets.map(sheet => sheet.name), ['PEFR']);
   assert.equal(info.sheets[0].multipleAreas, true);
   assert.equal(info.sheets[0].range, undefined);
   assert.equal(info.sheets[0].selection, undefined);
-  assert.equal(info.sheets[1].multipleAreas, undefined);
   for (const options of [{}, {columns:[1]}, {firstRow:2,lastRow:3}, {columns:[1],firstRow:2}, {columns:null,firstRow:2,lastRow:3}])
     assert.throws(() => tutorData(w, 0, selected, options), {message:'The selection has separate areas on different rows. Read each area in its own read, with its columns, firstRow and lastRow.'});
   const explicit = {sheetIndex:0,columns:[1],firstRow:2,lastRow:3};
   assert.deepEqual(tutorData(w, 0, selected, explicit).columns[0].values, ['300','201']);
-  assert.throws(() => tutorData(w, 0, selected, {...explicit,sheetIndex:1}), /Show this worksheet/);
+  assert.throws(() => tutorData(w, 0, selected, {...explicit,sheetIndex:1}), /That worksheet is hidden/);
   w.sheets[0].store.apply([[1,0,'Patient ID']]);
   assert.throws(() => tutorData(w, 0, selected, explicit), /cannot be shared/);
 });

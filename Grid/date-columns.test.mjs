@@ -4,6 +4,7 @@ import {WorkbookStore} from './workbook.mjs';
 import {analysisMetadata, columnValues, readRevision} from './analysis-source.mjs';
 import {worksheetInput, worksheetInputFrom, worksheetRows, screenInput, sliceRequest} from './operation-data.mjs';
 import {tutorData} from './tutor-data.mjs';
+import {EntryTable} from './entry-table.mjs';
 
 // A worksheet read from Excel, whose dates have their midnight, with two more dates typed below them.
 const make = (options = {}) => {
@@ -54,4 +55,22 @@ test('an AI read has the same labels as the analysis', () => {
   const {w} = make(), read = tutorData(w, 0, {}, {columns: [0, 1], firstRow: 2, lastRow: 5});
   assert.deepEqual(read.columns.map(c => c.values), [['2020-06-05', '2020-06-08', '2020-06-05 10:30:00', '2020-06-05'], ['10:30:00', '25:30:00', 'not known', '25:30:00']]);
   assert.ok(read.columns.every(c => !('serials' in c)));
+});
+test('Date and Time Intervals gets what the worksheet shows in its table, and knows a workbook that counts from 1904', () => {
+  const input = options => {
+    const {w} = make(options), source = analysisMetadata(w, 0, {columns: [0], range: null, revision: readRevision(w, w.sheets[0])});
+    const pending = worksheetInput(source, [0], ...(({first, last}) => [first, last])(worksheetRows(source, [0])));
+    return worksheetInputFrom(pending, columnValues(w, 0, pending.request));
+  };
+  const table = (mode, data) => { const entry = new EntryTable({kind: 'grid', mode, maxColumns: 1}, null); entry.load(data); return entry.input().columns[0].values; };
+  const usual = input(), old = input({date1904: true});
+  assert.equal('date1904' in usual.columns[0], false);
+  assert.equal(old.columns[0].date1904, true);
+  assert.deepEqual(table('DateReplaceMissing', usual), ['2020-06-05', '2020-06-08', '2020-06-05 10:30:00', '2020-06-05', '43990']);
+  assert.deepEqual(table('DateReplaceMissing', old).slice(3), ['2020-06-05', String(43990 + 1462)]);
+  assert.deepEqual(table('NumericReplaceMissing', usual).slice(0, 2), ['43987', '43990']);
+  assert.deepEqual(table('NumericReplaceMissing', old).slice(0, 2), [String(43987 - 1462), String(43990 - 1462)]);
+  const {w} = make({date1904: true}), revision = readRevision(w, w.sheets[0]);
+  const request = sliceRequest({...analysisMetadata(w, 0, {columns: [0], range: null, revision}), revision}, [{column: 0, firstRow: 2, lastRow: 6, heading: 'sheet'}]);
+  assert.equal(worksheetInputFrom({request, source: 'Study.xlsx', workbook: 'Study.xlsx'}, columnValues(w, 0, request)).columns[0].date1904, true);
 });

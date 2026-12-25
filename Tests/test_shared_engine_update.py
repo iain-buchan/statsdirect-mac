@@ -723,8 +723,10 @@ def selection_end_rules(session, reference):
     print("PASS: a matched selection is refused in Windows's words by its rows of data, and unequal columns of one selection are padded to the longest only on agreement", flush=True)
 
     # Correlations, sample sizes and other numbers aligned row by row keep every row selected (NumericPreserveRows). Labels that end at their
-    # data match numbers selected to theirs and, since Windows 5.4.19, numbers selected past them: they fit when they reach the last number
-    # and start with the first. The rows after them have an empty label, and the results are those of the data alone.
+    # data match numbers selected to theirs. Numbers selected past the end of the selected labels end there too, since Windows 5.4.22, where their
+    # cells below are empty (Tests/test_selections_end_together.py). Where the labels are selected as far as the numbers, or * stands below, the labels
+    # fit when they reach the last number and start with the first (Windows 5.4.19): the rows after them have an empty label, and the results are
+    # those of the data alone.
     r, n, studies = [.51, .42, .4, .36], [60, 90, 130, 45], ['A', 'B', 'C', 'D']
     correlations = lambda numbers, labels: {'r': to_row(numbers, ['r'], [r]), 'n': to_row(numbers, ['n'], [n]),
                                             **({'studies': to_row(labels, ['Study'], [studies])} if labels else {})}
@@ -733,15 +735,25 @@ def selection_end_rules(session, reference):
     assert lengths == {'r': None, 'n': 4, 'studies': 4} and past['values'] == exact['values'], (lengths, past['values'])
     for labels in (5, LAST_USED):
         beyond, lengths = completed(session, 'MetaCorrelation', correlations(LAST_USED, labels))
-        kept = next(item for item in json.loads(beyond['record'])['inputs'] if item['name'] == 'studies')
+        kept = {item['name']: item for item in json.loads(beyond['record'])['inputs'] if item['name'] in lengths}
         assert beyond['values'] == exact['values'] and lengths == {'r': None, 'n': 298, 'studies': 298}, (labels, lengths, beyond['values'])
-        assert kept['kind'] == 'entered' and kept['columns'][0]['values'][:5] == [*studies, ''] and len(kept['columns'][0]['values']) == 298, kept
+        assert [kept[name]['columns'][0]['rows'] for name in ('r', 'n')] == [[1, labels]] * 2, kept
+        if labels == 5: assert kept['studies']['kind'] == 'frame' and kept['studies']['columns'][0]['rows'] == [1, 5], kept
+        else: assert kept['studies']['kind'] == 'entered' and kept['studies']['columns'][0]['values'] == studies + [''] * 294, kept
+    marked = {name: to_row(7, [name], [[*values, '', '*']]) for name, values in (('r', r), ('n', n))}
+    for labels in (5, 7):
+        beyond, lengths = completed(session, 'MetaCorrelation', marked | {'studies': to_row(labels, ['Study'], [studies])})
+        kept = next(item for item in json.loads(beyond['record'])['inputs'] if item['name'] == 'studies')
+        assert beyond['values'] == exact['values'] and lengths == {'r': None, 'n': 6, 'studies': 6}, (labels, lengths, beyond['values'])
+        assert kept['kind'] == 'entered' and kept['columns'][0]['values'] == [*studies, '', ''], kept
     # Labels that stop short of the last number, or start one row below the first, do not fit.
     short = correlations(LAST_USED, None) | {'studies': to_row(4, ['Study'], [studies[:3]])}
     refused(session, 'MetaCorrelation', short, 'studies', row_count(298, 3))
     lower = to_row(6, ['Study'], [['Heading', *studies]])
     lower['range']['firstRow'] = 3; lower['columns'][0]['values'] = lower['columns'][0]['values'][1:]; lower['worksheet']['hasTitle'] = False
-    refused(session, 'MetaCorrelation', correlations(LAST_USED, None) | {'studies': lower}, 'studies', row_count(298, 4))
+    refused(session, 'MetaCorrelation', correlations(LAST_USED, None) | {'studies': lower}, 'studies',
+            'Error: column A provides data from rows 3 to 6. Each selected column must provide data from rows 2 to 5.\r\n\r\n'
+            'Select matching row ranges, checking their first and last rows and any blank or hidden rows.')
     unnamed, lengths = completed(session, 'MetaCorrelation', correlations(LAST_USED, None))
     pointer, held = acquired(unnamed, 'r')
     assert lengths['n'] == 298 and pointer['mode'] == 'NumericPreserveRows' and pointer['columns'][0]['rows'] == [1, 5] and held == [r], (lengths, pointer)

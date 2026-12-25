@@ -10,6 +10,7 @@ import {WorksheetRangePicker, type RangePickRequest} from './WorksheetRangePicke
 import {Toolbar} from './toolbar';
 import {worksheetCommands} from './worksheet-commands.mjs';
 import {worksheetRImport} from './worksheet-r.mjs';
+import {hiddenAxes} from './analysis-visibility.mjs';
 import {graphicalBook, graphicalSnapshot, canSaveTabularDocument} from './graphical-book.mjs';
 import {graphicalSheets, graphicalHeadings, graphicalPlaces, graphicalSelected} from './graphical-headings.mjs';
 import {answered, propensityColumns, propensitySheet, selectedColumns} from './propensity-sheet.mjs';
@@ -32,7 +33,7 @@ import { worksheetView, visibleCells, hiddenPasteAddress } from './worksheet-vie
 import { FrozenRows } from './FrozenRows';
 import { freezeLayout } from './worksheet-freeze.mjs';
 import { worksheetRenderers } from './worksheet-markers';
-import { WorksheetClipboard, clipboardCells, pasteBlock } from './worksheet-clipboard.mjs';
+import { WorksheetClipboard, clipboardCells, pasteBlock, pastedNote } from './worksheet-clipboard.mjs';
 import { WorksheetDialog, needsWorksheetDialog, type DialogRequest } from './WorksheetDialog';
 import { hiddenBeside, sortBlock, sortBlocked } from './worksheet-edits.mjs';
 import { applyPageSetup, readPageSetup, cellAppearance, columnLabel, columnPixels, fittedWidths, fontFamily,
@@ -117,7 +118,7 @@ function App() {
   const renderers = useMemo(() => worksheetRenderers(view.rows), [view]);
   const imageWindowLoader = useMemo(() => new ImageWindowLoaderImpl(), []);
   const [dialog,setDialog] = useState<DialogRequest | null>(null);
-  const [pendingPaste,setPendingPaste] = useState<{address:string;token:string;text:string;cut?:boolean} | null>(null);
+  const [pendingPaste,setPendingPaste] = useState<{address:string;token:string;text:string;textCells?:any;cut?:boolean} | null>(null);
   // A modal makes the page behind it inert, but native Edit commands and
   // delayed paste callbacks enter through the bridge, outside DOM dispatch.
   const modalOpen=!!(dialog || pendingPaste);
@@ -368,7 +369,8 @@ function App() {
     const {rows,cols} = copiedCells();
     return delimitedText(store, rows, cols);
   };
-  const paste = (text: string, confirmedToken?:string) => {
+  // The app gives the cells that were text with a copy of its own, from this workbook or another (copiedTextCells).
+  const paste = (text: string, confirmedToken?:string, textCells:any=worksheetClipboard.textCells(text)) => {
     if (modalOpen && (!confirmedToken || pendingPaste?.token!==confirmedToken)) return;
     attempt(() => {
       if (store.locked) throw new Error('This worksheet is locked.');
@@ -385,23 +387,25 @@ function App() {
       const destination = s===selectedAll.current ? undefined : s.current?.range;
       const address=!confirmedToken && hiddenPasteAddress(view,area.x,area.y,text,destination);
       if (address) {
-        setPendingPaste({address,token:captureContext(s),text});
+        setPendingPaste({address,token:captureContext(s),text,textCells});
         return;
       }
-      if (pasteBlock(store,area.x,area.y,text,destination)) {
+      if (pasteBlock(store,area.x,area.y,text,destination,textCells)) {
         changed();
-        setMessage('Pasted data · Undo restores the previous cells');
+        const note=pastedNote(store,area.x,area.y,text);
+        setMessage(note ? 'Pasted data. '+note : 'Pasted data · Undo restores the previous cells');
       }
     });
   };
-  const worksheetEdit = (command: WorksheetEditCommand, clipboard?: string) => attempt(() => {
+  const worksheetEdit = (command: WorksheetEditCommand, clipboard?: string, textCells?: any) => attempt(() => {
     if (store.locked && command !== 'copy' && command !== 'selectAll') throw new Error('This worksheet is locked.');
     switch (command) {
       case 'cut': cut(); break;
       case 'copy': {
         const token = crypto.randomUUID();
         const {rows,cols,hiddenRows,hiddenColumns}=copiedCells();
-        native('copy', {text:worksheetClipboard.capture(store,rows,cols,token),token,hiddenRows,hiddenColumns});
+        const text = worksheetClipboard.capture(store,rows,cols,token);
+        native('copy', {text,token,hiddenRows,hiddenColumns,textCells:worksheetClipboard.textCells(text)});
         break;
       }
       case 'clear': clear(); break;
@@ -416,7 +420,7 @@ function App() {
       case 'paste':
         requireOneWorksheetArea(selectionRef.current, 'paste');
         if (clipboard === undefined) native('paste', {token:captureContext(selectionRef.current)});
-        else paste(clipboard);
+        else paste(clipboard, undefined, textCells);
         break;
     }
   });
@@ -483,7 +487,8 @@ function App() {
         const s = {columns:selected.columns.toArray(), rows:selected.rows.toArray(),
           range:selected.current?.range, ranges:selected.current?.rangeStack ?? [], all:selected === selectedAll.current};
         const plan = worksheetRImport(workbook, sheetIndex, s);
-        if (!plan.selected) throw new Error(plan.selectedReason || 'Select the cells to export to R.');
+        if (!plan.selected) throw new Error({empty:'The selected cells hold no data.',hidden:'The data in the selection are hidden.',
+          shape:'Select one rectangle, or whole columns or rows.'}[plan.selectedReason as string] ?? 'Select the cells to export to R.');
         const data = worksheetRImport(workbook,sheetIndex,s,'selected',{headings:plan.selected.suggestHeadings,list:false});
         pendingContext.current = null;
         return {ok:true,data};
@@ -646,19 +651,19 @@ function App() {
           range:selection.current?.range, ranges:selection.current?.rangeStack ?? [], all:selectionRef.current === selectedAll.current}, scope, options);
       },
       finishValueEdit, worksheetCommand,
-      editCommand: (command: string, clipboard?: string) => {
+      editCommand: (command: string, clipboard?: string, textCells?: any) => {
         if (editingText(document.activeElement)) return false;
         if (modalOpen) return true;
         attempt(() => {
           switch (command) {
             case 'undo': stepThroughEdits(false); break;
             case 'redo': stepThroughEdits(true); break;
-            case 'copy': case 'cut': case 'paste': case 'clear': case 'selectAll': worksheetEdit(command, clipboard); break;
+            case 'copy': case 'cut': case 'paste': case 'clear': case 'selectAll': worksheetEdit(command, clipboard, textCells); break;
           }
         });
         return true;
       },
-      gridContextCommand: (token: string, command: WorksheetEditCommand, clipboard?: string) => {
+      gridContextCommand: (token: string, command: WorksheetEditCommand, clipboard?: string, textCells?: any) => {
         if (modalOpen) return;
         // A draft may have started while AppKit was reading the clipboard.
         // Keep that edit and let the resulting revision retire the old request.
@@ -666,7 +671,7 @@ function App() {
         catch (error) {setMessage((error as Error).message); return;}
         pendingContext.current = null;
         if (command === 'paste' && clipboard === undefined) return;
-        worksheetEdit(command, clipboard);
+        worksheetEdit(command, clipboard, textCells);
       },
       showFind,
       findAgain: (backwards: boolean) => { if (findText) findNext(backwards); else showFind(); },
@@ -708,6 +713,13 @@ function App() {
         return copilotSelection(workbook, sheetIndex, singleWorksheetSelection(readSelection()), shown.singleCell ? '' : shown.label);
       },
       localSummaryData: () => localSummaryData(workbook, sheetIndex, singleWorksheetSelection(readSelection())),
+      // Every worksheet by its place and name, hidden ones too, for the app itself. tutorInfo is what an assistant is told.
+      worksheets: () => workbook.sheets.map((sheet, index) => ({index, name: sheet.name})),
+      // Whether a worksheet, or a row of these ranges of it (one-based), is hidden, by hand or by a filter.
+      hidesRows: (name: string, ranges: [number, number][]) => {
+        const sheet = workbook.sheets.find(sheet => sheet.name === name), rows = hiddenAxes(sheet).rows;
+        return !sheet || !!sheet.hidden || ranges.some(([first, last]) => rows.intersects(first - 1, last - 1));
+      },
       tutorInfo: () => tutorInfo(workbook, sheetIndex, singleWorksheetSelection(readSelection())),
       tutorData: (options: any = {}) => tutorData(workbook, sheetIndex, singleWorksheetSelection(readSelection()), options),
       worksheetAIData: (options: any = {}, scope = {}) => worksheetAIData(workbook, sheetIndex, singleWorksheetSelection(readSelection()), options, scope),
@@ -956,7 +968,7 @@ function App() {
     const token=crypto.randomUUID(),text=worksheetClipboard.capture(store,rows,cols,token);
     const edits=rows.flatMap(r=>cols.map(c=>[c,r,'']));
     pendingCut.current={token,edits,store,version:store.version,revision:workbook.revision};
-    native('cut',{text,token});
+    native('cut',{text,token,textCells:worksheetClipboard.textCells(text)});
   };
   const selected=hasSelection(shown);
   const cellAddress = current ? columnName(current[0]) + (current[1] + 1) : 'Cell';
@@ -1042,7 +1054,7 @@ function App() {
   }}/>}
   {pendingPaste && <HiddenPasteDialog address={pendingPaste.address} cut={pendingPaste.cut} finish={approved=>{
     if (approved && pendingPaste.cut) attempt(()=>cut(pendingPaste.token));
-    else if (approved) paste(pendingPaste.text,pendingPaste.token);
+    else if (approved) paste(pendingPaste.text,pendingPaste.token,pendingPaste.textCells);
     if (pendingContext.current?.token===pendingPaste.token) pendingContext.current=null;
     setPendingPaste(null);
   }}/>}

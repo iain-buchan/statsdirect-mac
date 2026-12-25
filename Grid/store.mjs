@@ -24,8 +24,6 @@ const KIND_INDEX = new Map(KINDS.map((k, i) => [k, i]));
 const BLANK = 0, NUMBER = 1, TEXT = 2;
 export function kindIndex(name) { return KIND_INDEX.get(name) ?? TEXT; }
 const LOADED = 1, MODIFIED = 2;
-// The engine sends the formats of this many cells at most (WorkbookAppearance.cs, DisplayStyleLimit), so with as many some may be unknown.
-const FORMATS_SHOWN = 32768;
 // Sort, Fill and a typed paste can move e.g. a date onto the address of a text cell.
 // The original is still needed for Excel's change list. Keep the moved kind separately
 // in the high bits of the cell flags, which already travel with row and column shifts.
@@ -555,11 +553,11 @@ export class GridStore {
     const metadata = this.changeEntries('formats', formats, valueFormats);
     return this.apply(values, this.rows, this.columns.length, [], metadata, true);
   }
-  read(c, r, text) {
+  read(c, r, text, pasted = false) {
     const kind = this.kind(c, r), known = this.formats.get(c + ',' + r)?.numberFormat;
     // Text in a cell whose format the loader left out may be in Excel's Text format, which keeps every entry as text.
-    if (this.headerRow && r === 0 || !known && kind === 'text' && this.formats.size >= FORMATS_SHOWN) return;
-    return readEntry(text, known ?? VALUE_FORMAT[kind], {date1904: this.date1904});
+    if (this.headerRow && r === 0 || !known && kind === 'text' && this.stylesOmitted) return;
+    return readEntry(text, known ?? VALUE_FORMAT[kind], {date1904: this.date1904, pasted});
   }
   // Changes to the cells' formats or comments, as [key, value] with undefined for none, and how to undo them. Null where nothing changes.
   // Formats that only follow from what was typed are noted, as they are no reason to refuse a CSV file (worksheet-layout.mjs).
@@ -652,11 +650,11 @@ export class GridStore {
         let num = b.nums[i], text = Number.isNaN(num) ? b.texts.get(i) ?? '' : String(num);
         const current = col.get(r);
         const flags = col.flagsAt(r), input = flags >>> INPUT_SHIFT;
-        const explicit = b.kinds?.[i], format = typed || this.formats.size ? this.entryFormat(c, r) : undefined;
+        const explicit = b.kinds?.[i], format = this.formats.size ? this.entryFormat(c, r) : undefined;
         let original = input ? {kind: KINDS[input - 1]} : flags & LOADED ? this.loaded(origins.get(col), r) : undefined;
         // As in Excel, a number typed over text is a number, and one typed in a cell with Excel's Text format is text. A column's name stays text.
         if (typed && numberFormat(format).kind === 'text') original = {kind: 'text'};
-        else if (typed && original?.kind === 'text' && !(this.headerRow && r === 0) && this.formats.size < FORMATS_SHOWN) original = undefined;
+        else if (typed && original?.kind === 'text' && !(this.headerRow && r === 0) && !this.stylesOmitted) original = undefined;
         if (!typed && format && Number.isNaN(num) && text !== current && !explicit && !inserts.length && original?.kind !== 'text') {
           const pasted = pastedNumber(text, format);
           if (pasted !== undefined) text = String(num = pasted);
@@ -820,19 +818,37 @@ export class GridStore {
     return true;
   }
   // Paste delimited text at (c, r) without materialising it as rows of strings.
-  paste(c, r, text, delimiter = '\t', destination) {
-    const batches = new Map();
-    const shape = scanDelimited(text, delimiter, (x, y, field) => {
-      const col = destination ? destination.col(x) : c + x, row = destination ? destination.row(y) : r + y;
-      if (!Number.isInteger(col) || !Number.isInteger(row) || col < 0 || row < 0 || col >= MAX_COLS || row >= MAX_ROWS) throw new Error('This exceeds the Excel worksheet dimensions.');
-      let b = batches.get(col);
-      if (!b) batches.set(col, b = {col, rows: [], nums: [], texts: new Map()});
-      const n = canonical(field);
-      b.rows.push(row); b.nums.push(n);
-      if (Number.isNaN(n)) b.texts.set(b.rows.length - 1, field);
-    });
+  paste(c, r, text, delimiter = '\t', destination, options) {
+    const cells = this.pasting(options);
+    const shape = scanDelimited(text, delimiter, (x, y, field) => cells.put(destination ? destination.col(x) : c + x, destination ? destination.row(y) : r + y, field, x, y));
     if (r + shape.rows > MAX_ROWS || c + shape.cols > MAX_COLS) throw new Error('This exceeds the Excel worksheet dimensions.');
-    return this.applyBatches([...batches.values()]);
+    return cells.done();
+  }
+  // Collects the fields of a paste, field (x, y) of the text for one cell or several, and applies them as one Undo step. As on Windows,
+  // pasted text is read as if it had been typed, so that a date is a date. A cell that was text where StatsDirect copied it stays text
+  // (`wasText`), and the table of a form keeps every field as it is (`literal`).
+  pasting({wasText, literal = false} = {}) {
+    const batches = new Map(), formats = [], plain = new Map();
+    const put = (col, row, field, x, y) => {
+      if (!Number.isInteger(col) || !Number.isInteger(row) || col < 0 || row < 0 || col >= MAX_COLS || row >= MAX_ROWS) throw new Error('This exceeds the Excel worksheet dimensions.');
+      let b = batches.get(col), n = canonical(field), text = field, kind;
+      if (!b) batches.set(col, b = {col, rows: [], nums: [], texts: new Map(), kinds: []});
+      if (field && wasText?.(x, y)) kind = 'text';
+      else if (field && !literal && (Number.isNaN(n) || this.formats.size)) {
+        const read = this.read(col, row, field, true);
+        if (read) ({text, kind} = read);
+        if (read?.format) {
+          const key = col + ',' + row, before = this.formats.get(key);
+          if (!before && !plain.has(read.format)) plain.set(read.format, {numberFormat: read.format});
+          formats.push([key, before ? {...before, numberFormat: read.format} : plain.get(read.format)]);
+        }
+      }
+      if (kind) n = kind === 'number' ? canonical(text) : NaN;
+      b.rows.push(row); b.nums.push(n); b.kinds.push(kind);
+      if (Number.isNaN(n)) b.texts.set(b.rows.length - 1, text);
+    };
+    const done = () => this.applyBatches([...batches.values()], this.rows, this.columns.length, [], this.changeEntries('formats', formats, valueFormats), !literal);
+    return {put, done};
   }
   paired(c1, c2, start = this.headerRow ? 1 : 0, end = this.usedRows()) {
     if (this.headerRow) start = Math.max(1, start);

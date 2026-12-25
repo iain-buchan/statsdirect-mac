@@ -1,6 +1,7 @@
 import {columnName, firstIndex, kindIndex} from './store.mjs';
 
 import {hiddenAxes} from './analysis-visibility.mjs';
+import {hiddenSubject} from './hidden-names.mjs';
 
 // Worksheet data for R, by the rules shared with StatsDirect for Windows ("Worksheet data sent to
 // R" in the statisticalhelp repository; rule numbers below refer to it). The prompt's preview reads
@@ -318,14 +319,19 @@ function clipped(store, selection) {
 
 // A plan is the columns sent, their rows (first to last, or a sorted list for whole rows) and the
 // areas the range text names. A selection that cannot be sent is a reason instead: "none" (no
-// selection), "empty" (no non-blank cell) or "shape" (a multiple selection other than several whole
-// columns or several whole rows).
+// selection), "empty" (no non-blank cell), "hidden" (no cell that shows holds anything) or "shape"
+// (a multiple selection other than several whole columns or several whole rows).
+//
+// The cells sent are those that show (rule 2.1 as changed on 25 December 2026, Windows 5.4.22): StatsDirect's analyses leave out the rows
+// and columns that are hidden, by hand or by a filter, so R would otherwise check them with other data. `chosen` holds the cells as they
+// were selected, which the prompt and the script's comment name. Where the data set the bounds, blank rows and columns that only a hidden
+// cell had brought in are not sent.
 const rowCount = plan => plan.rows ? plan.rows.length : plan.last - plan.first + 1;
 const rowAt = (plan, i) => plan.rows ? plan.rows[i] : plan.first + i;
 // Physical row positions are needed only where the range has gaps. Keep the two
 // axes independent: a sparse selection can have millions of intersections.
-function visiblePlan(axes, columns, first, last) {
-  const plan={columns:columns.filter(c=>!axes.columns.hidden(c)),first,last};
+function visiblePlan(axes, columns, first, last, chosen={columns,first,last}) {
+  const plan={columns:columns.filter(c=>!axes.columns.hidden(c)),first,last,chosen};
   if (axes.rows.intersects(first,last)) {
     const rows=new Uint32Array(axes.rows.count(first,last));
     let i=0;
@@ -334,14 +340,22 @@ function visiblePlan(axes, columns, first, last) {
   }
   return plan;
 }
+// The hidden rows and columns among the cells chosen, as runs.
+function hiddenRuns(plan, axes) {
+  const {columns, first, last, rows} = plan.chosen;
+  return {rows: rows ? runs(rows.filter(r => axes.rows.hidden(r))) : axes.rows.gaps(first, last), columns: runs(columns.filter(c => axes.columns.hidden(c)))};
+}
+const runLength = list => list.reduce((n, [first, last]) => n + last - first + 1, 0);
 function entirePlan(store, axes) {
   const bounds = populatedBounds(store,null,0,axes);
-  return bounds && visiblePlan(axes,span(bounds.left,bounds.right),bounds.first,bounds.last);
+  if (!bounds) return null;
+  const all = axes.rows.any || axes.columns.any ? populatedBounds(store) : bounds;
+  return visiblePlan(axes,span(bounds.left,bounds.right),bounds.first,bounds.last,{columns:span(all.left,all.right),first:all.first,last:all.last});
 }
 function selectedPlan(store, selection, axes) {
   const chosen = clipped(store, selection);
   if (typeof chosen === 'string') return chosen;
-  if (selection.all === true || selectsAll(store, chosen)) return entirePlan(store, axes) ?? 'empty';
+  if (selection.all === true || selectsAll(store, chosen)) return entirePlan(store, axes) ?? (populatedBounds(store) ? 'hidden' : 'empty');
   if (chosen.columns) return columnsPlan(store, chosen.columns, axes);
   if (chosen.rows) return rowsPlan(store, chosen.rows, axes);
   return rectanglePlan(store, chosen.range, axes);
@@ -358,15 +372,17 @@ function selectsAll(store, {columns, rows, range}) {
 // Rule 2.2: a rectangle keeps its explicit bounds, if it holds any data.
 function rectanglePlan(store, {x, y, width, height}, axes) {
   const columns = span(x, x + width - 1), last = y + height - 1;
-  if (!columns.some(c => !axes.columns.hidden(c) &&
-    (axes.rows.any ? columnBounds(store,c,y,axes)?.first<=last : hasData(store,c,y,last)))) return 'empty';
+  if (!columns.some(c => !axes.columns.hidden(c) && (axes.rows.any ? columnBounds(store,c,y,axes)?.first<=last : hasData(store,c,y,last))))
+    return columns.some(c => hasData(store,c,y,last)) ? 'hidden' : 'empty';
   return visiblePlan(axes,columns,y,last);
 }
 // Rules 2.3 and C7: whole columns, in sheet order, from the first to the last non-blank row of those
 // columns. A selected column with no data stays, as a column of NA.
 function columnsPlan(store, selected, axes) {
   const columns = [...selected].sort((a, b) => a - b), bounds = populatedBounds(store, columns,0,axes);
-  return bounds ? visiblePlan(axes,columns,bounds.first,bounds.last) : 'empty';
+  const all = bounds && !axes.rows.any && !axes.columns.any ? bounds : populatedBounds(store, columns);
+  if (!bounds) return all ? 'hidden' : 'empty';
+  return visiblePlan(axes,columns,bounds.first,bounds.last,{columns,first:all.first,last:all.last});
 }
 // The first and last of the selected rows (in order, at least one) that column c's formula result spans cover, or null.
 // The spans that meet the rows' range are searched for rows, or the rows for spans, whichever are fewer, each by binary
@@ -396,28 +412,36 @@ function coveredRows(store, c, rows) {
 // rows between them stay), across from the first to the last non-blank column of those rows.
 function rowsPlan(store, selected, axes) {
   const marked = new Uint8Array(store.rows);
-  let low = Infinity, high = -1;
-  for (const r of selected) if (!axes.rows.hidden(r)) { marked[r] = 1; low = Math.min(low, r); high = Math.max(high, r); }
-  let first = Infinity, last = -1, left = Infinity, right = -1;
-  const visit = (c, r) => {
-    first = Math.min(first, r); last = Math.max(last, r);
-    left = Math.min(left, c); right = Math.max(right, c);
-  };
-  if (high<0) return 'empty';
-  store.cols.forEach((column, c) => !axes.columns.hidden(c) && forEachFilledRow(column, low, high, r => { if (marked[r]) visit(c, r); }));
-  if (store.formulaRegions.length) {
-    const chosen = [];   // the selected rows, in order
-    for (let r = low; r <= high; r++) if (marked[r]) chosen.push(r);
-    for (let c = 0; c < store.columns.length; c++) {
-      if (axes.columns.hidden(c)) continue;
-      const covered = coveredRows(store, c, chosen);
-      if (covered) { visit(c, covered[0]); visit(c, covered[1]); }
+  // The rows of the selection that `takes` accepts, from the first to the last that hold data, with those data's columns; or null.
+  const holding = (takes, column) => {
+    marked.fill(0);
+    let low = Infinity, high = -1;
+    for (const r of selected) if (takes(r)) { marked[r] = 1; low = Math.min(low, r); high = Math.max(high, r); }
+    let first = Infinity, last = -1, left = Infinity, right = -1;
+    const visit = (c, r) => {
+      first = Math.min(first, r); last = Math.max(last, r);
+      left = Math.min(left, c); right = Math.max(right, c);
+    };
+    if (high < 0) return null;
+    store.cols.forEach((cells, c) => column(c) && forEachFilledRow(cells, low, high, r => { if (marked[r]) visit(c, r); }));
+    if (store.formulaRegions.length) {
+      const chosen = [];   // the selected rows, in order
+      for (let r = low; r <= high; r++) if (marked[r]) chosen.push(r);
+      for (let c = 0; c < store.columns.length; c++) {
+        if (!column(c)) continue;
+        const covered = coveredRows(store, c, chosen);
+        if (covered) { visit(c, covered[0]); visit(c, covered[1]); }
+      }
     }
-  }
-  if (last < 0) return 'empty';
-  const rows = [];
-  for (let r = first; r <= last; r++) if (marked[r]) rows.push(r);
-  return {columns: span(left, right).filter(c=>!axes.columns.hidden(c)), rows};
+    if (last < 0) return null;
+    const rows = [];
+    for (let r = first; r <= last; r++) if (marked[r]) rows.push(r);
+    return {columns: span(left, right), rows};
+  };
+  const every = () => true, all = holding(every, every);
+  if (!all) return 'empty';
+  const shown = axes.rows.any || axes.columns.any ? holding(r => !axes.rows.hidden(r), c => !axes.columns.hidden(c)) : all;
+  return shown ? {columns: shown.columns.filter(c => !axes.columns.hidden(c)), rows: shown.rows, chosen: all} : 'hidden';
 }
 
 // Rule 1.4: A1 notation, areas in sheet order. The prompt lists at most three, then ",…".
@@ -439,8 +463,12 @@ function rangeText(plan, limit = Infinity, maximumBytes = Infinity) {
   }
   return text;
 }
-const summary = (store, plan) => ({range: rangeText(plan, 3), rowCount: rowCount(plan), columnCount: plan.columns.length,
-  suggestHeadings: suggestHeadings(store, plan)});
+// The cells chosen, how many rows and columns of them are sent, and how many hidden ones are left out.
+function summary(store, plan, axes) {
+  const hidden = hiddenRuns(plan, axes), rows = runLength(hidden.rows), columns = runLength(hidden.columns);
+  return {range: rangeText(plan.chosen, 3), rowCount: rowCount(plan), columnCount: plan.columns.length, suggestHeadings: suggestHeadings(store, plan),
+    ...(rows ? {hiddenRows: rows} : {}), ...(columns ? {hiddenColumns: columns} : {})};
+}
 
 // For whole rows, a mark for each row from the plan's first to its last that is selected; null for the other plans,
 // whose rows run from first to last.
@@ -534,14 +562,14 @@ export function worksheetRImport(workbook, sheetIndex, selection = {}, scope, op
   const axes=hiddenAxes(store);
   if (scope === undefined) {
     const entire = entirePlan(store, axes), selected = selectedPlan(store, selection, axes), reason = typeof selected === 'string' ? selected : null;
-    return {sheet: sheet.name, entire: entire && summary(store, entire), selected: reason ? null : summary(store, selected), selectedReason: reason};
+    return {sheet: sheet.name, entire: entire && summary(store, entire, axes), selected: reason ? null : summary(store, selected, axes), selectedReason: reason};
   }
   if (!['entire', 'selected'].includes(scope)) throw new Error('Choose the entire worksheet or selected cells.');
   const plan = scope === 'entire' ? entirePlan(store, axes) : selectedPlan(store, selection, axes);
   if (!plan || typeof plan === 'string') throw new Error(scope === 'entire' ? 'The worksheet contains no data.' : 'Select worksheet cells, columns or rows to import.');
   const rows = rowCount(plan), headings = options?.headings === true && rows > 1, list = options?.list === true;
   if (tooLarge(store, plan, headings ? 1 : 0, list, maximumBytes)) throw new Error(TOO_LARGE);
-  const rangeAll=rangeText(plan,Infinity,maximumBytes);
+  const rangeAll=rangeText(plan.chosen,Infinity,maximumBytes), hidden=hiddenRuns(plan,axes), left=hiddenSubject(hidden.rows,hidden.columns);
   const top = rowAt(plan, 0), selected = list ? selectedRows(plan) : null, names = [], columns = [];
   let bytes = 0, dates = false;
   for (const c of plan.columns) {
@@ -573,6 +601,6 @@ export function worksheetRImport(workbook, sheetIndex, selection = {}, scope, op
     names.push(name);
     columns.push({type, values});
   }
-  return {sheet: sheet.name, range: rangeText(plan, 3), rangeAll, rowCount: rows,
-    columnCount: plan.columns.length, names, columns, dates};
+  return {sheet: sheet.name, range: rangeText(plan.chosen, 3), rangeAll, rowCount: rows, columnCount: plan.columns.length, names, columns, dates,
+    ...(left ? {hiddenLeftOut: `${left} hidden in the worksheet and left out, as in StatsDirect's analyses.`} : {})};
 }

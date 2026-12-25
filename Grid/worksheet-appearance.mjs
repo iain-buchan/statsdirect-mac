@@ -7,7 +7,7 @@ import {displayText} from './number-format.mjs';
 import {requireOneWorksheetArea, worksheetAreas} from './worksheet-selection-policy.mjs';
 
 export const systemFont = '-apple-system, BlinkMacSystemFont, sans-serif';
-export const formats = ['General','0','0.00','0%','0.00%','#,##0.00','0.00E+00','yyyy-mm-dd'];
+export const formats = ['General','0','0.00','0%','0.00%','#,##0.00','0.00E+00','yyyy-mm-dd','@'];
 export function fontFamily(name) {
   return name ? '"' + name.replace(/[\\"\r\n]/g,'') + '", ' + systemFont : systemFont;
 }

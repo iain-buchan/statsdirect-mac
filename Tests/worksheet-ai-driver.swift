@@ -1812,6 +1812,7 @@ extension WorksheetAIHarness {
         }
         try await checkSelectionScope(workbook)
         try await checkUnavailableResults()
+        try await checkHiddenCells()
         viewer.tabs.selectTabViewItem(workbook.item)
         try await wait("AI Assist did not return to the original worksheet") { viewer.active === workbook && pane.workbookID == workbook.id }
         try await grid(workbook, "statsDirectGrid.clearSelection()")
@@ -1915,11 +1916,55 @@ extension WorksheetAIHarness {
         viewer.remove(book)
     }
 
+    /// Hidden rows and columns are left out of a read and named (Windows 5.4.22; the example is its tests/Learning/HiddenCellChecks.cs): a real
+    /// ChatGPT had counted a row that the user could not see.
+    func checkHiddenCells() async throws {
+        let book = viewer.newDocument(kind: "grid", title: "HIDDEN_WORKBOOK", url: viewer.root.appendingPathComponent("Grid/index.html"))
+        try await wait("the worksheet with hidden cells") { (try? await book.web.evaluateJavaScript("!!window.statsDirectGrid")) as? Bool == true }
+        let before = [10, 12, 9, 777, 14, 11, 13, 8, 15, 12, 888], after = [12, 13, 12, 1, 15, 14, 15, 9, 18, 15, 2]
+        var cells = ["Before", "After", "SECRET HEADING", "Site"].enumerated().map { "{col:\($0.offset),row:0,text:'\($0.element)',kind:'text'}" }
+        for i in before.indices {
+            cells += [(0, "\(before[i])", "number"), (1, "\(after[i])", "number"), (2, "SECRET \(i)", "text"), (3, "\(i % 2)", "number")]
+                .map { "{col:\($0.0),row:\(i + 1),text:'\($0.1)',kind:'\($0.2)'}" }
+        }
+        _ = try await book.web.evaluateJavaScript("statsDirectGrid.applyWorkbook({name:'HIDDEN_WORKBOOK',sheets:[{name:'Trial',rows:20,columns:6,headerRow:true,hiddenSpans:[{first:4,last:4},{first:11,last:11},{columns:true,first:2,last:2}],cells:[\(cells.joined(separator: ","))]},{name:'SECRET SHEET',rows:5,columns:2,hidden:true,cells:[{col:0,row:0,text:'5',kind:'number'}]}]});true")
+        try await wait("the example with hidden cells") { ((try? await book.web.evaluateJavaScript("JSON.stringify(statsDirectGrid.tutorInfo())")) as? String)?.contains("Rows 5 and 12") == true }
+        let context = ScriptAIContext(viewer: viewer, script: nil, workbook: book, usesSessionConsent: false, worksheetAssist: true, automaticExample: false) { true }
+        try await context.prepareWorksheetRead(for: "Please use all rows.")
+        func text(_ value: [String:Any]) throws -> String { String(decoding: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self) }
+        let overview = try text(try await context.call("statsdirect_workspace", [:]))
+        try check(overview.contains("\"hidden\":\"Rows 5 and 12 and column C are hidden. Reads leave out hidden rows and columns, as StatsDirect's analyses do.\"")
+                  && overview.contains("\"Trial\"") && !overview.contains("SECRET"), "the workbook's summary names the hidden rows and columns, and no hidden worksheet or heading")
+        let read = try await context.call("statsdirect_read_data", ["documentId": book.id, "sheetIndex": 0, "columns": [0, 1, 2], "firstRow": 2, "lastRow": 12])
+        let sent = try text(read), columns = (read["columns"] as? [[String:Any]] ?? []).map { ($0["values"] as? [Any] ?? []).compactMap { $0 as? String }.joined(separator: " ") }
+        try check(columns == ["10 12 9 14 11 13 8 15 12", "12 13 12 15 14 15 9 18 15"] && !["SECRET", "777", "888", "hiddenRowNames"].contains(where: sent.contains),
+                  "hidden rows and a hidden column are not read, not even when they are asked for: \(columns)")
+        let left = "Rows 5 and 12 and column C are hidden in the worksheet and left out, as in StatsDirect's analyses."
+        try check(read["hiddenLeftOut"] as? String == left && read["worksheetRows"] as? String == "2-4, 6-11" && read["firstRow"] as? Int == 2 && read["lastRow"] as? Int == 11
+                  && read["blankRowsOmitted"] as? String == "Rows 12 to 12 are blank or hidden in every requested column and were left out.",
+                  "what was left out is named, and the rows of the values are given")
+        let code = read["rCode"] as? String ?? ""
+        try check(code.hasPrefix("# " + left + "\n") && code.contains("c(10, 12, 9, 14, 11, 13, 8, 15, 12)"), "the R data hold the same rows and say what is not among them")
+        context.delivered("statsdirect_read_data", read)
+        try check(context.reads.first?.ranges == ["A1:B1 (headings)", "A2:B11 (without hidden row 5)"] && context.reads.first?.partial == true,
+                  "Data used says so too: \(context.reads.first?.line ?? "nothing")")
+        for (arguments, message) in [(["columns": [2]], "Column C is hidden, and hidden columns are not read."), (["columns": [0], "firstRow": 5, "lastRow": 5], "Row 5 is hidden, and hidden rows are not read."),
+                                     (["sheetIndex": 1, "columns": [0]], "That worksheet is hidden.")] as [([String:Any], String)] {
+            var refusal = ""
+            do { _ = try await context.call("statsdirect_read_data", arguments.merging(["documentId": book.id]) { $1 }) } catch { refusal = viewer.javaScriptMessage(error) }
+            try check(refusal.contains(message) && !refusal.contains("SECRET"), "a read of hidden cells alone is refused with their place and the next step: \(refusal)")
+        }
+        viewer.remove(book)
+    }
+
     /// A user-approved report can legitimately analyse fewer than all rows. Exercise
     /// the range validation with the real open workbook and a synthetic run record.
     func reportSubsetCoverage(_ workbook: Document, report: Document) async throws {
-        let context = ScriptAIContext(viewer: viewer, script: nil, workbook: workbook, usesSessionConsent: false,
-                                      worksheetAssist: true, worksheetReport: report, worksheetReportAllowed: { _ in true }) { true }
+        func question() -> ScriptAIContext {
+            ScriptAIContext(viewer: viewer, script: nil, workbook: workbook, usesSessionConsent: false,
+                            worksheetAssist: true, worksheetReport: report, worksheetReportAllowed: { _ in true }) { true }
+        }
+        var context = question()
         let pointers: [[String:Any]] = [1, 2].map { ["column": $0, "rows": [1, 6], "hasTitle": true] }
         let frame: [String:Any] = ["kind": "frame", "path": workbook.workbookSourceURL?.path ?? "",
                                     "sheet": "Parametric", "columns": pointers]
@@ -1938,7 +1983,7 @@ extension WorksheetAIHarness {
         let prior = try await read(6)
         try check(reply(".statsdirect_data[['\(prior)']]")["checkSubset"] == "true",
                   "a report in front without a verified range cannot exempt a partial read")
-        let note = AIQuestionNotes.dataSource(record: record, in: workbook) { context.reportRange = $0 }
+        let note = await AIQuestionNotes.dataSource(record: record, in: workbook) { context.reportRange = $0 }
         let selected = try await read(6)
         let matched = reply("d <- .statsdirect_data [[ '\(selected)' ]]")
         try check(note?.contains("columns A and B, rows 2 to 6") == true && viewer.active === report &&
@@ -1975,6 +2020,17 @@ extension WorksheetAIHarness {
                   "the exact approved report rows still work over an unrelated worksheet selection")
         let beyond = try? await read(10)
         try check(beyond == nil, "an approved five-row report cannot authorise a nine-row read")
+        // A row of the report's range that is hidden now was used by the analysis and would be left out of a read: as on Windows,
+        // a new question does not name that range, and a read of it is not the report's data.
+        try await grid(workbook, "statsDirectGrid.selectRows([[3,4]]), statsDirectGrid.worksheetCommand('hideRows')")
+        context = question()
+        let whileHidden = await AIQuestionNotes.dataSource(record: record, in: workbook) { context.reportRange = $0 }
+        let without = try await read(6)
+        try check(whileHidden == nil && reply(".statsdirect_data[['\(without)']]")["checkSubset"] == "true",
+                  "a report's range with a row hidden since is not named, and a read of it is a subset")
+        try await grid(workbook, "statsDirectGrid.undo()")
+        let shownAgain = await AIQuestionNotes.dataSource(record: record, in: workbook)
+        try check(shownAgain == note, "the range is named again once the row is shown")
         try await grid(workbook, "statsDirectGrid.clearSelection()")
     }
 

@@ -24,7 +24,7 @@ test('the worksheet addresses every Excel cell and nothing beyond', () => {
 test('numbers are stored as doubles, text exactly as typed, kinds follow the grid rules', () => {
   const s = new GridStore();
   s.paste(0, 0, '12\t1.50\t0012\t1e21\t-0.5\thello\t\t3.');
-  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(c => s.get(c, 0)), ['12', '1.50', '0012', '1e21', '-0.5', 'hello', '', '3.']);
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(c => s.get(c, 0)), ['12', '1.50', '0012', '1e+21', '-0.5', 'hello', '', '3.']);
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(c => s.kind(c, 0)), ['number', 'number', 'text', 'number', 'number', 'text', 'blank', 'number']);
   assert.equal(s.count(), 7);
   assert.deepEqual(s.usedColumns(), [0, 1, 2, 3, 4, 5, 7]);

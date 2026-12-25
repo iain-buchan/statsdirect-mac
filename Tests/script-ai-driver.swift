@@ -114,10 +114,12 @@ import WebKit
         let source = pair + padding + limits
         editor.string = source + " / sqrt(length(d))"
         let cut = ScriptAIContext(viewer:v,script:first,workbook:nil,active:{ true })
-        try check(cut.questionNotes.isEmpty,"the approved Script AI snapshot cannot turn a clipped mean interval into agreement evidence")
+        let cutNotes = await cut.questionNotes
+        try check(cutNotes.isEmpty,"the approved Script AI snapshot cannot turn a clipped mean interval into agreement evidence")
         editor.string = source + "\n# A later statement is outside the approved snapshot"
         let atBoundary = ScriptAIContext(viewer:v,script:first,workbook:nil,active:{ true })
-        try check(atBoundary.questionNotes == [AIQuestionNotes.scriptAgreementIncluded],
+        let boundaryNotes = await atBoundary.questionNotes
+        try check(boundaryNotes == [AIQuestionNotes.scriptAgreementIncluded],
                   "the approved Script AI snapshot keeps complete agreement evidence before the cutoff")
         editor.string = original
         try check(editor.string == original,"the snapshot tests restore the script used by the mock conversation")

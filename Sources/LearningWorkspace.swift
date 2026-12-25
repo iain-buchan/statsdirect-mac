@@ -263,11 +263,11 @@ import WebKit
                 let request: [String:Any] = ["sheet":dataset["sheetIndex"] ?? 0,"sheetName":dataset["sheet"] ?? "","columns":columns.map { $0["index"] ?? 0 },
                                              "first":dataset["firstRow"] ?? 0,"last":dataset["lastRow"] ?? 0]
                 let json = String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
-                let read = try await viewer.learningJavaScript(doc,"window.statsDirectGrid.columnValues(\(json))")["columns"] as? [[String:Any]] ?? []
+                let current = try await viewer.learningJavaScript(doc,"window.statsDirectGrid.columnValues(\(json))"), read = current["columns"] as? [[String:Any]] ?? []
                 try check()
                 guard doc.gridVersion == saved.version, read.count == columns.count else { throw ChatGPTTutor.Failure(message:"The worksheet has changed. Read the data again before calculating.") }
-                for i in columns.indices { columns[i]["values"] = read[i]["values"]; columns[i]["serials"] = read[i]["serials"] }
-                dataset["columns"] = columns
+                for i in columns.indices { columns[i]["values"] = read[i]["values"]; columns[i]["serials"] = read[i]["serials"]; columns[i]["date1904"] = read[i]["date1904"] }
+                dataset["columns"] = columns; dataset["visibleRows"] = current["visibleRows"]
             }
             // The workbook's name and path as the Document holds them go with the dataset, so the record of the run points at the
             // file as a form run's does.
@@ -332,8 +332,8 @@ extension Viewer {
                 do {
                     // A local preview needs only metadata, not an unconfirmed cell read.
                     let info = try await learningJavaScript(source,"window.statsDirectGrid.tutorInfo()")
-                    if let sheets = info["sheets"] as? [[String:Any]], let index = info["activeSheet"] as? Int, sheets.indices.contains(index) {
-                        label += " · " + (sheets[index]["name"] as? String ?? "Worksheet")
+                    if let index = info["activeSheet"] as? Int, let sheet = (info["sheets"] as? [[String:Any]])?.first(where: { $0["index"] as? Int == index }) {
+                        label += " · " + (sheet["name"] as? String ?? "Worksheet")
                     }
                 } catch { label += " · worksheet is loading" }
             }

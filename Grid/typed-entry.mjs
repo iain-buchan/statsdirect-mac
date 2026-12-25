@@ -65,19 +65,26 @@ function monthOf(name, region) {
 }
 // Two-figure years as Help says: 00 to 29 are 2000 to 2029 and the others are 19XX.
 const fullYear = digits => Number(digits) + (digits.length > 2 ? 0 : Number(digits) < 30 ? 2000 : 1900);
-const NUMBERS = /^(\d{1,4})([/.-])(\d{1,2})(?:\2(\d{1,4}))?$/;
+const NUMBERS = /^(\d{1,4})\s*([/.-])\s*(\d{1,2})\s*\2\s*(\d{1,4})$/, NO_YEAR = /^(\d{1,2})\s*([/.-])\s*(\d{1,2})\2?$/, NO_DAY = /^(\d{1,2})\s*[/-]\s*((?:19|20)\d\d)$/;
 const DAY_FIRST = /^(\d{1,2})\.?[ /-]+(\p{L}{3,}\.?)(?:[ ,/-]+(\d{4}|\d{2}))?$/u, MONTH_FIRST = /^(\p{L}{3,}\.?)[ ,/-]+(\d{4}|\d{1,2})(?:[ ,/-]+(\d{4}|\d{2}))?$/u;
 // The day that an entry names, as [year, month, day, format], and the same entry read in another way where the first reading is no day.
-// Without a year the parts are in the region's order, as in Excel: 5/6 is 5 June where the day is written first, and there Jun-20 is
-// June 2020. Letters that touch digits are no date: SEPT2 and MARCH1 are genes.
+// Without a year the parts are in the region's order, as in Excel and on Windows from 5.4.24: 5/6 is 5 June where the day is written first.
+// There 5/13, which is no such day, is May 2013, and Jun-20 is June 2020. Letters that touch digits are no date: SEPT2 and MARCH1 are genes.
 function readDays(text, region, today) {
   const thisYear = String(today.getFullYear());
-  let m = NUMBERS.exec(text);
+  let m = NO_YEAR.exec(text);
   if (m) {
+    const [, a, sign, b] = m;
+    // 5.6 is a number everywhere, so where dates are written with points a day and a month end with one: 5.6.
+    if (sign === '.' && (region.separator !== '.' || !text.endsWith('.'))) return [];
+    if (region.order !== 'dmy') return [[thisYear, a, b, 'd-mmm']];
+    return [[thisYear, b, a, 'd-mmm'], ...(Number(b) > 12 ? [[b, a, 1, 'mmm-yy']] : [])];
+  }
+  if ((m = NO_DAY.exec(text))) return [[m[2], m[1], 1, 'mmm-yy']];
+  if ((m = NUMBERS.exec(text))) {
     const [, a, sign, b, c] = m;
-    if (sign === '.' && (region.separator !== '.' || !c)) return [];
-    if (a.length > 2) return a.length === 4 && c?.length < 3 ? [[a, b, c, 'mm-dd-yy']] : [];
-    if (!c) return [region.order === 'dmy' ? [thisYear, b, a, 'd-mmm'] : [thisYear, a, b, 'd-mmm']];
+    if (sign === '.' && region.separator !== '.') return [];
+    if (a.length > 2) return a.length === 4 && c.length < 3 ? [[a, b, c, 'mm-dd-yy']] : [];
     if (c.length === 3 || region.order === 'ymd' && c.length === 4) return [];
     return [region.order === 'dmy' ? [c, b, a, 'mm-dd-yy'] : region.order === 'mdy' ? [c, a, b, 'mm-dd-yy'] : [a, b, c, 'mm-dd-yy']];
   }
@@ -102,12 +109,22 @@ function readClock(text, region) {
 function readMoment(text, region, date1904, today) {
   const clock = readClock(text, region);
   if (clock) return {text: durationText(clock.ms), kind: 'timespan', format: clock.format};
-  const parts = /^(.*\S) +(\d{1,2}:.*)$/.exec(text), time = parts && readClock(parts[2], region);
-  if (parts && !(time?.ms < 86_400_000)) return;
-  for (const [year, month, day, format] of readDays(parts ? parts[1] : text, region, today)) {
+  // The time of day is after the date or before it.
+  const after = /^(.*\S) +(\d{1,2}:.*)$/.exec(text), before = !after && /^(\d{1,2}:\S*(?: ?[ap]\.?m\.?)?) +(\S.*)$/i.exec(text);
+  const [date, hour] = after ? [after[1], after[2]] : before ? [before[2], before[1]] : [text];
+  const time = hour && readClock(hour, region);
+  if (hour && !(time?.ms < 86_400_000)) return;
+  for (const [year, month, day, format] of readDays(date, region, today)) {
     const moment = dateText(fullYear(String(year)), month, day, time?.ms);
     if (dateSerial(moment, date1904) !== null) return {text: moment, kind: 'datetime', format: time ? 'm/d/yy h:mm' : format};
   }
+}
+
+// A date, a time or both typed in a form, in the way the engine reads them in every region: 2026-03-01, 10:00:00 or the two. It is read as in
+// the worksheet. What is not recognised here goes as it was typed, and the engine reads it or refuses it.
+export function dateEntry(text, {region = currentRegion(), today = new Date()} = {}) {
+  const moment = readMoment(String(text).trim(), region, false, today);
+  return moment && (moment.kind === 'datetime' || durationDays(moment.text) < 1) ? moment.text : text;
 }
 
 // As in Excel, a cell in a plain number format keeps it whatever is typed, and so does a cell that shows the same kind of value. A
@@ -119,10 +136,11 @@ function takes(cell, format) {
   return cell === 'general' || cell !== 'number' && cell !== kind && (FIRM.has(kind) || cell === 'date' || cell === 'time');
 }
 // {text, kind, format} of an entry typed in a cell with this number format, `format` only where the cell changes to it. Undefined for a plain
-// number and for text, which the store reads as before.
-export function readEntry(text, cellFormat, {region = currentRegion(), date1904 = false, today = new Date()} = {}) {
+// number and for text, which the store reads as before. Text that is pasted is read as if it had been typed, as on Windows, except that a
+// number among percentages is the number itself: only the editor adds the sign.
+export function readEntry(text, cellFormat, {region = currentRegion(), date1904 = false, today = new Date(), pasted = false} = {}) {
   if (text[0] === "'" && text.length > 1) return {text: text.slice(1), kind: 'text'};
-  const written = text.trim(), cell = numberFormat(cellFormat).kind, percent = percentage(cellFormat);
+  const written = text.trim(), cell = numberFormat(cellFormat).kind, percent = !pasted && percentage(cellFormat);
   if (!written || cell === 'text') return;
   if (/^(?:true|false)$/i.test(written)) return {text: written.toUpperCase(), kind: 'boolean'};
   const number = (value, format) => ({text: String(value), kind: 'number', ...(format && takes(cell, format) ? {format} : {})});
@@ -138,9 +156,9 @@ export function readEntry(text, cellFormat, {region = currentRegion(), date1904 
     if ((cell === 'date' || cell === 'time') && cellFormat !== 'yyyy-mm-dd') return {text: read.brackets || read.separated ? String(value) : written, kind: 'number', format: 'General'};
     return read.brackets || read.separated ? number(value) : undefined;
   }
-  // 1/2 alone is a date, except in a cell that shows numbers.
+  // 1/2 alone is a date, except in a cell that shows numbers or percentages.
   const m = /^([+-]?)(?:(\d+) +)?(\d{1,3})\/(\d{1,3})$/.exec(written);
-  if (m && Number(m[4]) && (m[2] ? Number.isSafeInteger(Number(m[2])) : cell === 'number' || cell === 'fraction')) {
+  if (m && Number(m[4]) && (m[2] ? Number.isSafeInteger(Number(m[2])) : cell === 'number' || cell === 'fraction' || cell === 'percent')) {
     const value = (Number(m[2] ?? 0) + Number(m[3]) / Number(m[4])) * (m[1] === '-' ? -1 : 1), figures = '?'.repeat(Math.max(m[3].length, m[4].length));
     return percent ? number(hundredth(value)) : number(value, '# ' + figures + '/' + figures);
   }

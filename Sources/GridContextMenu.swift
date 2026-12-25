@@ -41,8 +41,8 @@ extension Viewer {
               let token = context["token"], let command = context["command"], ["cut", "copy", "paste", "clear", "selectAll"].contains(command) else { return }
         var clipboardArgument = ""
         if command == "paste" {
-            guard let text = worksheetPasteboard.string(forType: .string) else { return }
-            clipboardArgument = ",\(jsString(text))"
+            guard let clipboard = worksheetClipboardArguments() else { return }
+            clipboardArgument = ",\(clipboard)"
         }
         doc.web.evaluateJavaScript("window.statsDirectGrid?.gridContextCommand(\(jsString(token)),\(jsString(command))\(clipboardArgument))")
     }

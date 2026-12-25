@@ -1,8 +1,8 @@
 import Foundation
 import WebKit
 
-/// How this Mac writes dates, decimals and money, by which the worksheet reads what is typed in it (Grid/typed-entry.mjs): 5/6/2020 is
-/// 5 June in the United Kingdom and 6 May in the United States.
+/// How this Mac writes dates, decimals and money, by which the worksheet and the forms read what is typed in them (Grid/typed-entry.mjs):
+/// 5/6/2020 is 5 June in the United Kingdom and 6 May in the United States.
 enum WorksheetRegion {
     static var script: WKUserScript {
         let json = (try? JSONSerialization.data(withJSONObject: settings())).map { String(decoding: $0, as: UTF8.self) }

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readEntry, percentTyped, readingNote} from './typed-entry.mjs';
+import {dateEntry, readEntry, percentTyped, readingNote} from './typed-entry.mjs';
 import {displayText, numberFormat} from './number-format.mjs';
 import {dateSerial, durationDays} from './serial.mjs';
 import {WorkbookStore} from './workbook.mjs';
 import {canSaveTabularDocument} from './graphical-book.mjs';
+import {EntryTable} from './entry-table.mjs';
 
 const uk={order:'dmy',separator:'/',decimalComma:false,currency:'£'}, us={order:'mdy',separator:'/',decimalComma:false,currency:'$'},
   german={order:'dmy',separator:'.',decimalComma:true,currency:'€',months:['januar','februar','märz','april','mai','juni','juli','august','september','oktober','november','dezember']};
@@ -45,6 +46,26 @@ test('What is typed in an empty cell in the UK is the value that Excel stores, w
   ['5/6/2020 10:30',43987.4375,'m/d/yy h:mm','2020-06-05 10:30:00'],['2020-06-05 10:30:00',43987.4375,'m/d/yy h:mm'],['2020-06-05T10:30','2020-06-05T10:30'],
   ['TRUE',true],['true',true],['FALSE',false],['T','T'],['3-4 years','3-4 years'],["'5",'5'],
 ]));
+// The entries of tests/WorksheetOutput/YearlessDateChecks.cs, whose expected values for the UK are those of Excel. Only 5.6 differs, which is
+// a number on the Mac also where dates are written with points.
+test('A day and a month without a year are read as the region writes them, as on Windows 5.4.24',()=>{
+  const day=(year,month,date,time=0)=>Date.UTC(year,month-1,date)/864e5+25569+time;
+  check(uk,[
+    ['5/6',day(2026,6,5),'d-mmm'],['05/06',day(2026,6,5),'d-mmm'],['5-6',day(2026,6,5),'d-mmm'],['5 / 6',day(2026,6,5),'d-mmm'],['5/6/',day(2026,6,5),'d-mmm'],['13/5',day(2026,5,13),'d-mmm'],
+    ['31-12',day(2026,12,31),'d-mmm'],['12/12',day(2026,12,12),'d-mmm'],['29/2','29/2'],['5/6 10:30',day(2026,6,5,0.4375),'m/d/yy h:mm'],['10:30 5/6',day(2026,6,5,0.4375),'m/d/yy h:mm'],
+    ['9:05 PM 13/5',day(2026,5,13,21.0833333333/24),'m/d/yy h:mm'],['13/5 9:05 PM',day(2026,5,13,21.0833333333/24),'m/d/yy h:mm'],['10:30 5/6/2020',43987.4375,'m/d/yy h:mm'],
+    // No such day: a month and a year.
+    ['5/13',day(2013,5,1),'mmm-yy','2013-05-01'],['5-29',day(2029,5,1),'mmm-yy'],['5/30',day(1930,5,1),'mmm-yy'],['2/29',day(2029,2,1),'mmm-yy'],['5/13 10:30',day(2013,5,1,0.4375),'m/d/yy h:mm'],
+    ['5/2020',day(2020,5,1),'mmm-yy'],['12-1999',day(1999,12,1),'mmm-yy'],
+    ...['31/2','13/13','32/1','0/5','5/0','5/00','-5/6','10:30 5/6 11:30','10:30 5','25:00 5/6','12-3456','13/2020','5/6-','5.6.','5//6'].map(text=>[text,text]),['5.6',5.6],['1 1/2',1.5,'# ?/?'],["'5/6",'5/6'],
+  ]);
+  // The format of the cell decides what an entry is: text, a fraction, or a date in the cell's own format.
+  check(uk,[['5/6','5/6'],['13/5','13/5']],'@');check(uk,[['5/6',5/6],['13/5',2.6]],'0.00');check(uk,[['5/6',5/6]],'# ?/?');check(uk,[['5/6',5/600]],'0%');
+  check(uk,[['5/6',day(2026,6,5)],['5/13',day(2013,5,1)]],'dd/mm/yyyy');check(uk,[['13/5',day(2026,5,13)]],'yyyy-mm-dd');check(uk,[['5/6',day(2026,6,5),'d-mmm']],'h:mm');
+  check(german,[['5.6.',day(2026,6,5),'d-mmm'],['5. 6.',day(2026,6,5),'d-mmm'],['13.5.',day(2026,5,13),'d-mmm'],['5.13.',day(2013,5,1),'mmm-yy'],['5.6. 10:30',day(2026,6,5,0.4375),'m/d/yy h:mm'],['5/6',day(2026,6,5),'d-mmm'],['5.6',5.6],['5.2020',5.202]]);
+  check(us,[['5/6',day(2026,5,6),'d-mmm'],['13/5','13/5'],['5/13',day(2026,5,13),'d-mmm'],['5/6 10:30',day(2026,5,6,0.4375),'m/d/yy h:mm'],['5/2020',day(2020,5,1),'mmm-yy'],['5/32','5/32']]);
+  check({order:'ymd',separator:'-',decimalComma:true,currency:'kr'},[['5/6',day(2026,5,6),'d-mmm'],['13/5','13/5']]);
+});
 test('Where Excel would change a name or lose digits, or knows no calendar date, the Mac keeps to its own rules',()=>{
   check(uk,[
     // Names and identifiers stay as they are typed. Excel makes dates of the first three, 12 of 0012 and 5 of --5, a slip for -5.
@@ -132,10 +153,47 @@ test('A column name is never read, nor an entry over text whose format the loade
   store.type([[0,0,'1-2'],[1,0,'2020-06-05'],[2,0,'6%'],[0,1,'1-2']]);
   assert.deepEqual([0,1,2].map(c=>cell(store,c,0)),[['1-2','text',undefined],['2020-06-05','text',undefined],['6%','text',undefined]]);
   assert.deepEqual(cell(store,0,1).slice(1),['datetime','d-mmm']);
-  const many=book({cells:[{col:0,row:1,text:'some',kind:'text'}]}).store;
-  for(let r=2;r<32770;r++)many.formats.set('3,'+r,{numberFormat:'0'});
+  const many=book({cells:[{col:0,row:1,text:'some',kind:'text'}],stylesOmitted:true}).store;
   many.type([[0,1,'6%'],[1,1,'6%']]);
   assert.deepEqual(cell(many,0,1),['6%','text',undefined]);assert.deepEqual(cell(many,1,1),['0.06','number','0%']);
+}));
+test('Text that is pasted is read as if it had been typed, in one step to undo',inUK(()=>{
+  const year=String(new Date().getFullYear()), june=[year+'-06-05','datetime','d-mmm'], may=[year+'-05-13','datetime','d-mmm'];
+  const start={cells:[{col:1,row:1,text:'old',kind:'text'},{col:1,row:5,text:'7',kind:'number'}],styles:[{col:2,row:2,numberFormat:'@'},{col:2,row:3,numberFormat:'0.00'},{col:1,row:5,numberFormat:'dd/mm/yyyy',bold:true}]};
+  const {book:w,store}=book(start), at=(c,rows)=>rows.map(r=>cell(store,c,r));
+  assert.equal(store.paste(1,1,'When\tKind\r\n5/6\t5/6\r\n13/5\t5/6\r\n5/13\t1,234\r\n5/6/2020\t31/2\r\n5-6 10:30\tx 5/6\r\n'),true);
+  assert.deepEqual(at(1,[1,2,3,4,5,6]),[['When','text',undefined],june,may,['2013-05-01','datetime','mmm-yy'],['2020-06-05','datetime','dd/mm/yyyy'],[year+'-06-05 10:30:00','datetime','m/d/yy h:mm']]);
+  assert.deepEqual(at(2,[1,2,3,4,5,6]).map(x=>[Number(x[0]) ? Number(x[0]).toFixed(6) : x[0],...x.slice(1)]),
+    [['Kind','text',undefined],['5/6','text','@'],['0.833333','number','0.00'],['1234.000000','number','#,##0'],['31/2','text',undefined],['x 5/6','text',undefined]]);
+  assert.deepEqual(store.formats.get('1,5'),{numberFormat:'dd/mm/yyyy',bold:true});
+  assert.equal(w.undo(),0);
+  assert.deepEqual(at(1,[1,2,5,6]),[['old','text',undefined],['','blank',undefined],['7','number','dd/mm/yyyy'],['','blank',undefined]]);
+  assert.deepEqual(at(2,[1,2,3,4]),[['','blank',undefined],['','blank','@'],['','blank','0.00'],['','blank',undefined]]);assert.equal(store.formats.size,3);
+  assert.equal(w.redo(),0);assert.deepEqual(cell(store,1,2),june);
+  assert.equal(store.csvFile().split('\r\n')[2],','+year+'-06-05,5/6,');assert.equal(canSaveTabularDocument(w,'csv'),true);
+  // Percentages: only the editor adds a sign. A number over text or over a date is that number, and a name in row 1 stays a name.
+  const other=book({cells:[{col:0,row:0,text:'0012',kind:'text'},{col:1,row:0,text:'2020-06-05 00:00:00',kind:'datetime'}],styles:[{col:1,row:0,numberFormat:'dd/mm/yyyy'},{col:2,row:0,numberFormat:'0%'},{col:2,row:1,numberFormat:'0%'},{col:2,row:2,numberFormat:'0%'}]}).store;
+  other.paste(0,0,'13\t13\t6\n0012\t5/6/2020 10:30\t6%\n(5)\tTRUE\t1/2');
+  assert.deepEqual([0,1,2].map(c=>cell(other,c,0)),[['13','number',undefined],['13','number','General'],['6','number','0%']]);
+  assert.deepEqual([0,1,2].map(c=>cell(other,c,1)),[['0012','text',undefined],['2020-06-05 10:30:00','datetime','m/d/yy h:mm'],['0.06','number','0%']]);
+  assert.deepEqual([0,1,2].map(c=>cell(other,c,2)),[['-5','number',undefined],['TRUE','boolean',undefined],['0.5','number','0%']]);
+  const named=book({headerRow:true}).store;named.paste(0,0,'1-2\t5/6/2020\n1-2\t5/6/2020');
+  assert.deepEqual([[0,0],[1,0],[0,1],[1,1]].map(([c,r])=>named.kind(c,r)),['text','text','datetime','datetime']);
+  // In the United States, and in a workbook that counts its days from 1904, whose calendar begins later.
+  globalThis.statsDirectRegion=us;
+  const american=book().store;american.paste(0,0,'5/6\n13/5');assert.deepEqual([0,1].map(r=>cell(american,0,r)),[[year+'-05-06','datetime','d-mmm'],['13/5','text',undefined]]);
+  const old=new WorkbookStore();old.load({name:'Old',date1904:true,sheets:[{name:'Data',columns:2,rows:5,headerRow:false,date1904:true,cells:[]}]});
+  old.sheets[0].store.paste(0,0,'5/6/2020\n5/6/1903');assert.deepEqual([0,1].map(r=>old.sheets[0].store.kind(0,r)),['datetime','text']);
+}));
+test('A long paste of dates is quick, and the table of a form keeps every text as it is',inUK(()=>{
+  const {store}=book({rows:100000}), lines=[], before=performance.now();
+  for(let i=0;i<100000;i++)lines.push(`${i%28+1}/${i%12+1}\t${i%28+1}/${i%12+1}/2020 ${i%24}:${String(i%60).padStart(2,'0')}\tgroup ${i%7}`);
+  store.paste(0,0,lines.join('\n'));
+  assert.ok(performance.now()-before<6000,'100,000 rows took '+Math.round(performance.now()-before)+' ms');
+  assert.deepEqual([cell(store,0,99999).slice(1),cell(store,1,99999),cell(store,2,99999)],[['datetime','d-mmm'],['2020-04-12 15:39:00','datetime','m/d/yy h:mm'],['group 4','text',undefined]]);
+  store.undo();assert.equal(store.count(),0);assert.equal(store.formats.size,0);
+  const table=new EntryTable({minColumns:3});table.paste('5/6/2020\t6%\t1,234');
+  assert.deepEqual([0,1,2].map(c=>[table.store.get(c,0),table.store.kind(c,0)]),[['5/6/2020','text'],['6%','text'],['1,234','text']]);
 }));
 test('A typed date or percentage is saved in a CSV file as its value, and is no reason to refuse one',inUK(()=>{
   const {book:w,store}=book({cells:[{col:0,row:0,text:'2020-06-05 00:00:00',kind:'datetime'},{col:0,row:1,text:'2020-06-05 10:30:00',kind:'datetime'},{col:1,row:0,text:'1.01:30:00',kind:'timespan'}],
@@ -150,4 +208,13 @@ test('The worksheet says when a label became a date or a time',()=>{
   assert.equal(readingNote('1-2','datetime','2026-02-01'),"1-2 became the date 2026-02-01. To keep it as text, type an apostrophe first: '1-2");
   assert.equal(readingNote(' 1:40 ','timespan','01:40:00'),"1:40 became the time 01:40:00. To keep it as text, type an apostrophe first: '1:40");
   for(const [text,kind] of [['5/6/2020','datetime'],['5 Jun','datetime'],['1-2','text'],['10:30:15','timespan'],['12','number']])assert.equal(readingNote(text,kind,'x'),undefined);
+});
+test('The date, time or both of a form is read as in the worksheet, and anything else goes on as it was typed',()=>{
+  const read=(text,region=uk)=>dateEntry(text,{region,today});
+  for (const [entry,expected] of [['1/4/96','1996-04-01'],['1/3/70 10:00:00','1970-03-01 10:00:00'],['31/12/2025 10:00','2025-12-31 10:00:00'],['10:00','10:00:00'],['9:30 PM','21:30:00'],
+    [' 1 March 2024 ','2024-03-01'],['3/3/29','2029-03-03'],['3/3/30','1930-03-03'],['3/3/49','1949-03-03'],['5/6','2026-06-05'],['2024-03-01','2024-03-01'],['2024-03-01 10:00','2024-03-01 10:00:00'],['10:00:00','10:00:00'],
+    ['31/2/2024','31/2/2024'],['soon','soon'],['25:00','25:00'],['2024','2024'],['6%','6%'],['1/3/1850','1/3/1850'],['','']]) assert.equal(read(entry),expected,entry);
+  assert.equal(read('5/6/2020',us),'2020-05-06');
+  assert.equal(read('5.6.2020',german),'2020-06-05');
+  assert.equal(read('1. März 2024',german),'2024-03-01');
 });

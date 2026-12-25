@@ -140,7 +140,7 @@ void CheckSelectionPastData(string id, FrameParameter frame, ParameterBag contex
     // Windows GridSelectionProcessor.EndAfter: where the rows are fixed, by an earlier selection or by the last value of an input that
     // takes no missing one, empty cells below them are left out. A typed * or a value below them is not: the selection is refused.
     bool noMissing = frame.PreserveRowAlignment && frame.Validators?.Any(validator => validator.ValidatorName == "NoMissingData") == true;
-    // Predictors that may hold text follow the same rule here (Tests/test_trailing_worksheet_rows.py); Windows 5.4.21 still asks for them again.
+    // Predictors that may hold text follow the same rule (Tests/test_trailing_worksheet_rows.py), as on Windows from version 5.4.22.
     if (KeepsRows(mode) && (resolvedRows != null || noMissing)) {
         var acquired = Parse(frame, answer, context)[frame.Name].AsDataFrame;
         Equal(new[] { acquired.MinRows, acquired.MaxRows }, new[] { rows, rows }, "rows of a selection whose cells below the data are empty");

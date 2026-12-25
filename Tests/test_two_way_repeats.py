@@ -55,11 +55,11 @@ def text(markup):
     return ' '.join(html.unescape(re.sub(r'<[^>]+>', ' ', markup)).split())
 
 
-def worksheet(columns, rows=3):
+def worksheet(columns, rows=3, below=''):
     """Columns (0-based) of the example's worksheet from row 2, as the form sends them (Grid/operation-data.mjs,
-    worksheetInputFrom): every cell of the range, blank below the data, under the titles in row 1."""
+    worksheetInputFrom): every cell of the range, blank or `below` under the data, and the titles in row 1."""
     titles = [TITLES[c] for c in columns]
-    cells = [[SUBJECTS[r][c] if r < len(SUBJECTS) else '' for r in range(rows)] for c in columns]
+    cells = [[SUBJECTS[r][c] if r < len(SUBJECTS) else below for r in range(rows)] for c in columns]
     return {'source': f'Test workbook / ANOVA · rows 2–{rows + 1}', 'preserveRows': True,
             'range': {'firstRow': 2, 'lastRow': rows + 1, 'columns': list(columns)},
             'columns': [{'title': title, 'values': values} for title, values in zip(titles, cells)],
@@ -144,13 +144,14 @@ def windows_source():
     got = strings(code('string unusableGroup = ', 'MessageBoxButtons.OK'))
     check(''.join(got) == NO_PAIRS[len('Error: '):] % '' and got[0] == 'group ', f'Gidxyr refuses a group without a complete pair as here [got {got}]; {advice}')
     got = strings(code('if (repeatFrame.MinRows != rows || repeatFrame.VariableCount != cols)', 'MessageBoxButtons.OK'))
-    check(got == [TREATMENTS], f'FillFrameParameter2D refuses a repeat as here [got {got}]; {advice}')
-    got = re.findall(r'frame\.Name \+?= ([^;]+);', code('case DataAcquisitionMode2D.BlockThenGroup:', 'default:'))
-    check(got == ['string.Empty', '" ("', 'repeatFrame.Variables[c].Title', '", " + repeatFrame.Variables[c].Title', '")"'],
-          f'FillFrameParameter2D names the repeats by their column titles, in parentheses [got {got}]; {advice}')
+    check(got == [TREATMENTS], f'ReadRepeats refuses a repeat as here [got {got}]; {advice}')
+    whole = code('private DataFrame2D ReadRepeats(', 'private DataFrame ReadRepeatedObservations(')
+    got = re.findall(r'frame\.Name \+?= ([^;]+);', whole)
+    check(got == ['" (" + string.Join(", ", repeatFrame.Variables.Select(variable => variable.Title)) + ")"'] and 'Name = string.Empty' in whole,
+          f'ReadRepeats names the repeats by their column titles, in parentheses [got {got}]; {advice}')
     nested = code('case DataAcquisitionMode2D.GroupThenBlock:', 'case DataAcquisitionMode2D.BlockThenGroup:')
     check(nested and '.Name' not in nested, f'FillFrameParameter2D gives nested groups no name; {advice}')
-    check('GetCellArray(0, DataAcquisitionMode.NumericReplaceMissing, 1, 90,' in nested, f'FillFrameParameter2D reads 1 to 90 sub-groups, whose blank ends it cuts; {advice}')
+    check('AskForCells(0, DataAcquisitionMode.NumericReplaceMissing, 1, 90,' in nested, f'FillFrameParameter2D reads 1 to 90 sub-groups, whose blank ends it cuts; {advice}')
     read = code('private DataFrame ReadRepeatedObservations(', '}')
     check('DataAcquisitionMode.NumericPreserveRows, GroupIdentifierMode.GroupIdentifier, 2, 200,' in read, f'ReadRepeatedObservations reads 2 to 200 treatments and keeps their rows; {advice}')
 
@@ -173,10 +174,26 @@ def repeats(session):
         again(REPEATS[1], [(choose([3, 4]), TREATMENTS)], 'a treatment too few in the second repeat')
         again(REPEATS[1], [(choose([3, 4, 5, 6]), TREATMENTS)], 'a treatment too many in the second repeat')
         again(REPEATS[2], [(choose([6, 7]), TREATMENTS), (choose([5, 6, 7, 8]), TREATMENTS)], 'the wrong treatments twice in the last repeat')
-        again(REPEATS[1], [(choose([3, 4, 5], rows=4), row_count(3, 4))], 'a row too many')
+        longer = (lambda columns, rows: worksheet(columns, rows, below='*')) if choose is worksheet else choose
+        again(REPEATS[1], [(longer([3, 4, 5], rows=4), row_count(3, 4))], 'a row too many')
         again(REPEATS[1], [(choose([3, 4, 5], rows=2), row_count(3, 2))], 'a row too few')
         # Windows counts the rows first, so a repeat with both wrong is told of its rows, then of its treatments.
-        again(REPEATS[1], [(choose([3, 4], rows=4), row_count(3, 4)), (choose([3, 4]), TREATMENTS)], 'rows and treatments both wrong')
+        again(REPEATS[1], [(longer([3, 4], rows=4), row_count(3, 4)), (choose([3, 4]), TREATMENTS)], 'rows and treatments both wrong')
+        # A repeat without a number is asked for again (Windows 5.4.22). The analysis went on without it, and the report named it.
+        nothing = choose([3, 4, 5])
+        for column in nothing['columns']: column['values'] = ['*'] * 3
+        for target in REPEATS[:2]: again(target, [(nothing, 'You must select numerical data for this function')], f'no data in {target[:8]}')
+        if choose is worksheet:
+            for column in nothing['columns']: column['values'] = [''] * 3
+            again(REPEATS[2], [(nothing, 'You must select numerical data for this function')], 'empty cells for the last repeat')
+    # The repeats need not end at the same row where the cells below are empty, whichever goes further (Windows 5.4.22, EndTogetherChecks).
+    def chosen(*rows): return {'Number of repeats': [{'n': 3}], **{REPEATS[i]: [worksheet([3 * i, 3 * i + 1, 3 * i + 2], n)] for i, n in enumerate(rows)}}
+    exact = result(drive(session, operation, chosen(3, 3, 3))[0])
+    for rows in ((3, 5, 3), (5, 3, 3), (3, 3, 6), (6, 5, 3), (4, 6, 3), (6, 4, 3)):
+        state, asked = drive(session, operation, chosen(*rows))
+        got = result(state)
+        check(got and exact and not any(p.get('error') for p in asked) and (got[0], got[1], got[3]) == (exact[0], exact[1], exact[3]),
+              f'repeats of {rows} rows, empty after the third, give the results, report and record of three rows [got {state.get("state")}: {state.get("error")}, {[p.get("error") for p in asked]}]')
     # Columns of different lengths, which the form's own answers never have (each is a full rectangle). The first repeat fixes the
     # rows of the later ones, so only its own refusal is about equal columns.
     uneven = {'source': 'Entered data', 'columns': [{'title': t, 'values': v} for t, v in (('a', ['1', '2', '3']), ('b', ['4', '5']), ('c', ['6', '7', '8']))]}

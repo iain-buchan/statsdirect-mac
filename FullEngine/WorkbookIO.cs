@@ -1481,6 +1481,7 @@ public static partial class WorkbookIO {
             if (source == null) { using var stream = File.Create(temporary); WriteWorkbook(stream, sheets); }   // a new workbook already holds the cells where the grid put them
             else {
                 long edits = sheets.Sum(s => s.Columns.Values.Sum(c => (long)c.Rows.Count));
+                if (edits > 0 || settings?.Any(e => e.LayoutChanged) == true) source = WithStyles(source, staging);
                 bool shifts = inserts.Count > 0 || settings?.Any(e => e.Shifts?.Count > 0) == true;
                 // The results Excel saved hold while every cell keeps its value and its place, by the rule of the page (Grid/workbook.mjs,
                 // resultsChanged). Some functions can also read metadata, including via defined names.

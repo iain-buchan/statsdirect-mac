@@ -229,7 +229,8 @@ function validRows({firstRow,lastRow,hasTitle,visibleRows}, count) {
     visibleRows.every((r,i)=>Number.isInteger(r) && r>=start && r<=lastRow && (!i || r>visibleRows[i-1]));
 }
 // A column as the engine reads it: its text, and the numbers of its dates and times where it has any (analysis-source.mjs columnValues).
-const readColumn = ({title, values, serials}) => ({title, values: values.map(v => v ?? ''), ...(serials ? {serials} : {})});
+const readColumn = ({title, values, serials, date1904}) =>
+  ({title, values: values.map(v => v ?? ''), ...(serials ? {serials} : {}), ...(date1904 ? {date1904} : {})});
 // Builds the input from the values a lazy request returned ({columns:[{title,values}], errors, uncached}).
 export function worksheetInputFrom(pending, data) {
   if (!data || !Array.isArray(data.columns)) throw new Error('The worksheet did not return the selected columns. Refresh the worksheet.');

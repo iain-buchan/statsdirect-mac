@@ -4,6 +4,10 @@ import Cocoa
 /// changing Reduce Motion during a reply leaves the text and buttons in place.
 @MainActor final class AIReplyActivity: NSView {
     private static let replyingText = "Reply in progress…"
+    /// What is known of the question in hand while Gemini has not begun its answer.
+    var gemini: GeminiActivity? {
+        didSet { if gemini != oldValue, replying { update(busy: true) } }
+    }
     let label = NSTextField(labelWithString: AIReplyActivity.replyingText)
     let spinner = NSProgressIndicator()
     private let reduceMotion: () -> Bool
@@ -21,6 +25,7 @@ import Cocoa
         label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         label.textColor = .secondaryLabelColor
         label.lineBreakMode = .byTruncatingTail
+        label.allowsExpansionToolTips = true   // the narrowest dock cuts the end of the words about a busy Google
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         spinner.style = .spinning
         spinner.controlSize = .mini
@@ -50,7 +55,8 @@ import Cocoa
 
     func update(busy: Bool, stopping: Bool = false) {
         replying = busy && !stopping
-        let text = stopping ? "Stopping…" : Self.replyingText
+        if !busy { gemini = nil }
+        let text = stopping ? "Stopping…" : gemini?.words ?? Self.replyingText
         if label.stringValue != text { label.stringValue = text }
         isHidden = !busy
         refreshAnimation()

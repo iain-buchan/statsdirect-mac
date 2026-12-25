@@ -3200,6 +3200,16 @@ extension WorksheetAIHarness {
                   && status.bounds.width >= status.intrinsicContentSize.width - 0.5 && indicator.maxX <= pane.view.bounds.maxX
                   && stop.maxX <= indicator.minX && pane.stopButton.isEnabled,
                   "the narrowest worksheet dock shows Stop, the full status and the motion-aware indicator on one row")
+        // The longest words of the line, for a busy Google, may be cut there, but not their first sentence. Stop stays in view.
+        activity.gemini = .quiet
+        pane.view.layoutSubtreeIfNeeded()
+        let sentence = NSTextField(labelWithString: "Google may be busy.")
+        sentence.font = status.font
+        let stopNow = pane.view.convert(pane.stopButton.bounds, from: pane.stopButton)
+        try check(status.stringValue == GeminiActivity.quiet.words && status.bounds.width >= sentence.intrinsicContentSize.width + 12
+                  && stopNow.width >= stop.width - 0.5 && stopNow.minX >= 0 && pane.view.convert(activity.bounds, from: activity).maxX <= pane.view.bounds.maxX,
+                  "the narrowest worksheet dock says that Google may be busy beside Stop")
+        activity.gemini = nil
         _ = snapshot("pending-reply")
         applySize("normal", dock: dock)
         pane.stop()

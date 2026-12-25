@@ -2270,6 +2270,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         let progress: ChatGPTTutor.ProgressHandler = { [weak self] text in
             guard let self, self.acceptsRequest(token) else { return }
             self.partial = text
+            self.replyActivity.gemini = nil
             self.render()
         }
         var sent = false
@@ -2412,6 +2413,8 @@ final class WorksheetAIPlotLabel: NSTextField {
                         if let self, self.requestID == token, self.workbookID == workbook.id, let omitted = context.snapshotNotice {
                             self.warn(omitted)
                         }
+                    }, geminiActivity: { [weak self] now in
+                        if let self, self.acceptsRequest(token) { self.replyActivity.gemini = now }
                     })
                 try context.check()
                 if usesSnapshots, shared, let reportInFront { chat.reportForNotes = reportInFront.id }

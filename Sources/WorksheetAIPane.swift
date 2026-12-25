@@ -130,12 +130,14 @@ struct WorksheetAIClarification: Equatable {
     var comparisonHint: String? = nil
     struct ReportRead: Equatable {
         let id: String
-        let revision: Int
+        /// Nil for an offer that stands for the report as it is when Yes is chosen.
+        let revision: Int?
         let questionID: String?
         /// A grant independent of workbook sharing lasts for exactly this question and recipient.
         var latestRecipient: String? = nil
     }
-    /// A permission card is for an exact report revision and, except for an interpretation offer, an existing question.
+    /// A permission card is for an existing question and an exact report revision. An interpretation offer has no question
+    /// yet, and only for Microsoft Copilot and Google Gemini is it for an exact revision.
     var reportRead: ReportRead? = nil
     var reportID: String? { reportRead?.id }
 
@@ -185,12 +187,14 @@ struct WorksheetAIClarification: Equatable {
 
     /// StatsDirect's offer to interpret an analysis that has just run (Windows InterpretationOfferCard): its question about
     /// the report with the purpose added. Yes and No work as for that question, and Yes also asks the assistant for the
-    /// interpretation. The report's name is on the card only, never in the conversation.
-    @MainActor static func interpretationOffer(for report: Document, method: String, gemini: Bool = false) -> WorksheetAIClarification {
+    /// interpretation. The report's name is on the card only, never in the conversation. As on Windows, a report that has
+    /// changed since the offer is read as it stands, except for Microsoft Copilot and Google Gemini, which are sent a copy of
+    /// the result: their Yes can only refer to the version shown.
+    @MainActor static func interpretationOffer(for report: Document, method: String, provider: AIProvider) -> WorksheetAIClarification {
         .init(dimension: "report", question: "May I read the report “\(report.title)” and interpret the results?", options: [
-            .init(id: "yes", label: "Yes", answer: gemini ? geminiInterpretation : "Yes, read the report and interpret the results of the \(method) analysis."),
+            .init(id: "yes", label: "Yes", answer: provider == .gemini ? geminiInterpretation : "Yes, read the report and interpret the results of the \(method) analysis."),
             .init(id: "no", label: "No", answer: "No, do not read the report.")
-        ], reportRead: .init(id: report.id, revision: report.reportRevision, questionID: nil))
+        ], reportRead: .init(id: report.id, revision: provider == .gemini || provider == .copilot ? report.reportRevision : nil, questionID: nil))
     }
 
     static let tool = "statsdirect_clarify_worksheet_analysis"
@@ -274,23 +278,13 @@ struct WorksheetAIDistribution {
             self.sizeKnown = sizeKnown; self.canCheck = canCheck; self.methods = methods; self.advice = advice
             let large = reply["largeSample"] as? Bool
             largeSample = large
-            var lines = reply["diagnostics"] as? [String] ?? []
             let values = reply["values"] as? [String: Any]
+            // The card's words are the engine's, which holds Windows' own text (FullEngine/MeasurementChecks.cs).
+            diagnostics = reply["diagnostics"] as? [String] ?? []
             suggestedBranch = reply["suggestedBranch"] as? String
-            if kind == .paired, let values, let count = values["count"] as? Int {
-                pairCount = count
-                recommendation = Self.pairedVerdict(values, count: count, large: large == true)
-                if count >= 3, values["hasVariation"] as? Bool == true, large == false, values["w"] as? Double == nil,
-                   let summary = lines.first {
-                    lines[0] = summary.replacingOccurrences(
-                        of: "Shapiro–Wilk needs at least three finite differences with some variation.",
-                        with: "Shapiro–Wilk could not be calculated for these differences.")
-                }
-            } else {
-                pairCount = nil
-                recommendation = nil
-            }
-            diagnostics = lines
+            recommendation = reply["recommendation"] as? String
+            normality = reply["normality"] as? String
+            pairCount = kind == .paired ? values?["count"] as? Int : nil
             let first = values?["first"] as? [String: Any], second = values?["second"] as? [String: Any]
             if kind == .independent, let a = first?["count"] as? Int, let b = second?["count"] as? Int { groupSizes = (a, b) }
             else { groupSizes = nil }
@@ -299,40 +293,7 @@ struct WorksheetAIDistribution {
             } else {
                 equalSampleCount = nil
             }
-            normality = Self.independentVerdict(first?["p"] as? Double, second?["p"] as? Double)
             conflict = reply["conflict"] as? String
-        }
-
-        private static func independentVerdict(_ firstP: Double?, _ secondP: Double?) -> String? {
-            switch (firstP.map { $0 < 0.05 }, secondP.map { $0 < 0.05 }) {
-            case (nil, nil): return nil
-            case (true?, true?): return "Evidence against a normal distribution in both columns."
-            case (true?, false?): return "Evidence against a normal distribution in column 1 only."
-            case (false?, true?): return "Evidence against a normal distribution in column 2 only."
-            case (false?, false?): return "No evidence against a normal distribution in either column."
-            case (let first?, nil): return (first ? "Evidence" : "No evidence") + " against a normal distribution in column 1. No result for column 2."
-            case (nil, let second?): return (second ? "Evidence" : "No evidence") + " against a normal distribution in column 2. No result for column 1."
-            }
-        }
-
-        private static func pairedVerdict(_ values: [String: Any], count: Int, large: Bool) -> String {
-            if count < 3 { return "Too few complete pairs to assess the distribution." }
-            if values["hasVariation"] as? Bool != true { return "All the differences are the same, so there is no variation to test." }
-            let outlier = values["hasPotentialOutlier"] as? Bool == true
-            let skew = values["hasSkewSignal"] as? Bool == true
-            let symmetry = "Wilcoxon signed ranks assumes roughly symmetric differences."
-            if large {
-                let shape = values["shape"] as? [String: Any]
-                let heavy = shape?["hasHeavyTails"] as? Bool == true
-                let signals = [(outlier, "far-out differences"), (skew, "pronounced skew"), (heavy, "heavy tails")]
-                    .compactMap { present, label in present ? label : nil }
-                if signals.isEmpty { return "The shape checks found no substantial departure from a normal distribution." }
-                return "The shape checks flagged " + signals.joined(separator: ", ") + "." + (skew ? " " + symmetry : "")
-            }
-            if outlier { return "The box-plot check flagged an unusually distant difference." }
-            if skew { return "The skewness check flagged an uneven shape. " + symmetry }
-            guard let p = values["p"] as? Double else { return "The normality check could not assess these differences." }
-            return (p < 0.05 ? "Evidence" : "No evidence") + " against a normal distribution of the differences."
         }
     }
 
@@ -714,6 +675,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     private let connection = AIFocusNoteButton(title: AIConnectionText.useMyAI, target: nil, action: nil)
     private let workbookLabel = NSTextField(labelWithString: "")
     private let newConversationItem = NSMenuItem(title: "New conversation", action: nil, keyEquivalent: "")
+    private let browseItem = NSMenuItem(title: "Browse methods", action: nil, keyEquivalent: "")
     private let accountItem = NSMenuItem(title: "AI Options…", action: nil, keyEquivalent: "")
     // Microsoft Copilot's routine answers on this computer, and its requests since launch (Windows 5.4.12).
     private let quickItem = NSMenuItem(title: "Quick answers on this computer", action: nil, keyEquivalent: "")
@@ -827,9 +789,13 @@ final class WorksheetAIPlotLabel: NSTextField {
         more.menu?.autoenablesItems = false
         newConversationItem.target = self
         newConversationItem.action = #selector(newConversation)
+        browseItem.identifier = NSUserInterfaceItemIdentifier("worksheet-ai-browse-methods")
+        browseItem.target = self
+        browseItem.action = #selector(browseMethods)
         accountItem.target = self
         accountItem.action = #selector(openAIOptions)
         more.menu?.addItem(newConversationItem)
+        more.menu?.addItem(browseItem)
         more.menu?.addItem(accountItem)
         let quick = NSMenu()
         quick.autoenablesItems = false
@@ -1253,6 +1219,13 @@ final class WorksheetAIPlotLabel: NSTextField {
         reviewExampleSharing()
         conversations[doc.id]?.conversationKey = UUID()
         guard visible, doc.id == workbookID else { return }
+        // As on Windows (RefreshWorksheetContents), a workbook left without data ends the card or offer that waited for an answer.
+        if !hasData(doc), !renderedEmpty, offer != nil || distribution != nil || clarification != nil {
+            clarification = nil
+            distribution = nil
+            cancelAnalysis()
+            showNotice("")
+        }
         // A card belongs to the selection and contents it was drawn for: a late click on its previous buttons is
         // refused, and the card is drawn again with a new token (an interval card once it has been read again, unless
         // the live selection is still the one it was read for).
@@ -1473,7 +1446,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     private func hasData(_ doc: Document) -> Bool {
         if let pending = doc.pendingCSV { return !pending.isEmpty }
         if let pending = doc.pendingWorkbook {
-            // A file read by the engine brings cells or a snapshot; File ▸ New Worksheet brings an empty sheet.
+            // A file read by the engine brings cells or a snapshot; File ▸ New Data Workbook brings an empty sheet.
             return (pending["sheets"] as? [[String: Any]] ?? []).contains { sheet in
                 sheet["snapshot"] is String || !((sheet["cells"] as? [Any]) ?? []).isEmpty
             }
@@ -1482,21 +1455,32 @@ final class WorksheetAIPlotLabel: NSTextField {
         return doc.openedFileURL != nil || doc.gridVersion > 0 || doc.gridDirty
     }
 
+    /// AI Assist is closed, or gives its place to the AI pane of a script or report. As Windows' Hide, this ends the card,
+    /// question or offer that waited for an answer, with the notice line: a refusal shown for it does not outlive it.
     @objc func hide() {
         guard visible else { return }
-        conversation?.draft = input.string
-        cardFocus = false
-        // As Windows' Hide clears the notice line with the worksheet action it ends (ScriptAIPane.cs:625,
-        // ScriptAIPane.WorksheetAnalysis.cs:441-445): a refusal shown for a card, question or offer does not outlive it.
         if offer != nil || distribution != nil || clarification != nil { showNotice("") }
         cancelAnalysis()
         distribution = nil
+        clarification = nil
+        putAway()
+    }
+
+    /// Help opens in AI Assist's place here and beside it on Windows, where the card stays. The card, question or offer is
+    /// therefore kept, and shown again with AI Assist for the selection as it then stands (open).
+    func makeRoomForHelp() { putAway() }
+
+    private func putAway() {
+        guard visible else { return }
+        conversation?.draft = input.string
+        cardFocus = false
         width = view.frame.width
         visible = false
         pendingWorkbookID = nil
         stop()
         view.removeFromSuperview()
         viewer.workspaceSplit.adjustSubviews()
+        viewer.giveKeyboardToDocument()
     }
 
     /// The narrowest the divider can make the pane: the split's delegate (HelpPane) stops it 340 points from the right edge.
@@ -1739,6 +1723,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         connection.isEnabled = !disabled && !waitingForChatGPT
         let connected = tutor.account != nil
         newConversationItem.isEnabled = !isBusy && chat != nil
+        updateBrowseItem()
         updateCopilotMenu()
         accountItem.isHidden = disabled
         accountItem.isEnabled = !disabled
@@ -1764,6 +1749,8 @@ final class WorksheetAIPlotLabel: NSTextField {
     }
 
     @objc func send() {
+        // Windows gives the reason on Send too (ScriptAIPane.SendQuestionAsync).
+        if visible, !isBusy, TutorPolicy.disabled { showNotice(TutorPolicy.message); return }
         let draft = input.string
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         // A Quick answers draft that was edited, or that would now go to another provider, is not sent on the first press
@@ -2556,6 +2543,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     }
 
     /// Yes on a read request resumes the original question. Yes on an interpretation offer starts that interpretation.
+    /// Without an account the card stays for after the sign-in, which Yes opens (Windows ScriptAIPane.SendQuestionAsync).
     /// No reads nothing and sends nothing.
     private func answerReportPermission(_ choice: String, token: String, typed: Bool = false) -> Bool {
         guard visible, !isBusy, !TutorPolicy.disabled, token == guidanceToken, let workbook, workbookID == workbook.id,
@@ -2566,8 +2554,8 @@ final class WorksheetAIPlotLabel: NSTextField {
             chat.draft = ""
         }
         cardFocus = false
-        clarification = nil
         guard choice == "yes" else {
+            clarification = nil
             appendLocalExchange(option.answer, reply: Self.reportNotReadReply, in: chat, localOnly: true)
             render()
             return false
@@ -2575,11 +2563,17 @@ final class WorksheetAIPlotLabel: NSTextField {
         let permitted = read.latestRecipient.map { mayOfferLatestResult(chat) && viewer.aiService.recipient == $0 }
             ?? (chat.scope == .workbook)
         guard permitted, let report = viewer.active, report.reportEntries != nil,
-              report.id == read.id, report.reportRevision == read.revision else {
+              report.id == read.id, read.revision == nil || report.reportRevision == read.revision else {
+            clarification = nil
             render()
             showNotice("The report or its sharing changed. Bring the report to the front and send your question again.")
             return false
         }
+        guard viewer.aiService.account != nil else {
+            if waitingForChatGPT { showNotice(startingMessage) } else { connect() }
+            return false
+        }
+        clarification = nil
         let resume: (questionID: String, acknowledgement: String)?
         let question: String
         if let questionID = read.questionID {
@@ -3462,13 +3456,33 @@ final class WorksheetAIPlotLabel: NSTextField {
     @objc private func chooseLocalMethod() {
         guard visible, !isBusy, !TutorPolicy.disabled, conversation?.showsMethodChoices == true, let workbook else { return }
         cancelAnalysis()
+        showMethodList(workbook)
+    }
+
+    /// The list that Analyse on the worksheet toolbar opens, with the workbook of this conversation in front. A report that was in
+    /// front stays the one that receives the results (worksheetAIReportDestination).
+    private func showMethodList(_ workbook: Document) {
         viewer.tabs.selectTabViewItem(workbook.item)
         viewer.window.makeFirstResponder(workbook.web)
         workbook.web.callAsyncJavaScript("window.statsDirectGrid.showWorksheetCommands(methods)",
             arguments: ["methods": viewer.worksheetAIMethods.map(\.id)], in: nil, in: .page) { _ in }
     }
 
-    func prepareAnalysis(_ method: String) { prepareAnalysis(method, from: nil) }
+    /// More ▸ Browse methods: the same list at any time in a conversation about a workbook that holds data (Windows
+    /// ScriptAIPane.BrowseWorksheetMethods). A card on show stays until a method is chosen, and that method's confirmation then takes
+    /// its place.
+    @objc private func browseMethods() {
+        guard visible, !isBusy, !TutorPolicy.disabled, let workbook, hasData(workbook) else { return }
+        showMethodList(workbook)
+    }
+
+    private func updateBrowseItem() {
+        browseItem.isHidden = workbook.map { !hasData($0) } ?? true
+        browseItem.isEnabled = !isBusy && !TutorPolicy.disabled
+    }
+
+    /// A method chosen from the list.
+    func prepareAnalysis(_ method: String) { prepareAnalysis(method, from: nil, replacesCard: true) }
 
     /// Offers a method for the current selection. `origin` is the distribution card the method was chosen on (Windows
     /// ConfirmWorksheetAnalysis with the decision and branch): the offer then also shows the card's check and Windows'
@@ -3480,12 +3494,12 @@ final class WorksheetAIPlotLabel: NSTextField {
     /// identifiers (Analysis Options), where the columns are not one for each group. The Mac's assistant stages nothing,
     /// so its suggestion is refused here, when the user takes it up, and the user is told. A method the user chose from
     /// the Analyse list is their own choice, as on Windows.
-    private func prepareAnalysis(_ method: String, from origin: OfferOrigin?, namedInReply: Bool = false) {
+    private func prepareAnalysis(_ method: String, from origin: OfferOrigin?, namedInReply: Bool = false, replacesCard: Bool = false) {
         guard visible, !isBusy, let workbook, viewer.active === workbook, !TutorPolicy.disabled else {
             showNotice("Select the worksheet you want to analyse."); return
         }
         cancelAnalysis()
-        let byIdentifier = UserDefaults.standard.dictionary(forKey: "analysisDefaults")?["selectGroupsByIdentifier"] as? Bool ?? false
+        let byIdentifier = SavedOptions.read(SavedOptions.analysis)["selectGroupsByIdentifier"] as? Bool ?? false
         let checksColumns = namedInReply && !byIdentifier && WorksheetAIDistribution.twoColumnMethods.contains(method)
         offerTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -3517,6 +3531,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                     offerDetails.stringValue = ((origin.card.check?.diagnostics ?? []) + [origin.card.check?.advice[origin.branch] ?? ""])
                         .filter { !$0.isEmpty }.joined(separator: "\n")
                 }
+                if replacesCard { clarification = nil; distribution = nil }
                 offer = prepared
                 offerOrigin = origin
                 offerDetails.isHidden = origin == nil
@@ -3638,7 +3653,7 @@ final class WorksheetAIPlotLabel: NSTextField {
                                                              provider:self.viewer.aiService.provider, recipient:recipient), opened.workbookID)
                 } else {
                     self.clarification = (.interpretationOffer(for: report, method: opened.method,
-                                                               gemini: self.viewer.aiService.provider == .gemini), opened.workbookID)
+                                                               provider: self.viewer.aiService.provider), opened.workbookID)
                 }
                 self.issueGuidanceToken()
             }
@@ -3814,6 +3829,7 @@ extension Viewer {
 }
 
 extension WorksheetAIPane: NSMenuDelegate {
-    /// The More menu's Copilot items follow the provider, the connection and the draft as the menu opens.
-    func menuNeedsUpdate(_ menu: NSMenu) { updateCopilotMenu() }
+    /// The More menu's Copilot items follow the provider, the connection and the draft as the menu opens, and Browse methods follows
+    /// what the workbook holds.
+    func menuNeedsUpdate(_ menu: NSMenu) { updateCopilotMenu(); updateBrowseItem() }
 }

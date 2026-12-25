@@ -86,27 +86,27 @@ note <- ifelse(!included, "* (excluded)", ifelse(cced, paste0(if (isTRUE(delay_c
 # The exact methods condition on every table's margins: given them, the total of
 # the a cells has a distribution proportional to a product of hypergeometric terms
 # times psi^a, where psi is the common odds ratio. The function returns the log of
-# each term at psi = 1 over the support of the total (the terms are convolved on the
-# natural scale, each table's rescaled to a maximum of 1 to keep within range)
+# each term at psi = 1 over the support of the total. The terms are convolved as
+# logarithms, each sum taken from its largest term: the far tails, which decide the
+# limits of a large effect, are smaller than the smallest number R can hold
 conditional <- function(a, b, c, d) {
   exposed <- a + c
   unexposed <- b + d
   cases <- a + b
-  coef <- 1
+  logc <- 0
   start <- 0
   for (i in seq_along(a)) {
     x <- max(0, cases[i] - unexposed[i]):min(exposed[i], cases[i])
-    p <- dhyper(x, exposed[i], unexposed[i], cases[i])
-    p <- p / max(p)
-    new <- numeric(length(coef) + length(p) - 1)
-    for (j in seq_along(p)) {
-      at <- j:(j + length(coef) - 1)
-      new[at] <- new[at] + coef * p[j]
-    }
-    coef <- new / max(new)
+    p <- dhyper(x, exposed[i], unexposed[i], cases[i], log = TRUE)
+    at <- function(j) j:(j + length(logc) - 1)
+    largest <- rep(-Inf, length(logc) + length(p) - 1)
+    for (j in seq_along(p)) largest[at(j)] <- pmax(largest[at(j)], logc + p[j])
+    total <- numeric(length(largest))
+    for (j in seq_along(p)) total[at(j)] <- total[at(j)] + exp(logc + p[j] - largest[at(j)])
+    logc <- largest + log(total)
     start <- start + x[1]
   }
-  list(support = start + seq_along(coef) - 1, logc = log(coef))
+  list(support = start + seq_along(logc) - 1, logc = logc - max(logc))
 }
 # The probability of the part of the support that 'which' selects, at odds ratio psi
 cond_p <- function(dist, psi, which) {
@@ -259,7 +259,7 @@ cat("Chi2 (test odds ratio differs from 1) =", six(x2), " ", pv(pchisq(x2, 1, lo
 # relative 1e-7 as the report and fisher.test have it, so that a total exactly as
 # probable is counted whatever its rounding); an observed total at an end of its
 # support gives an estimate of 0 or infinity
-if (isTRUE(exact_meta)) {
+if (isTRUE(exact_meta) || exists("pooled_exact", inherits = FALSE)) {
   all <- conditional(a, b, c, d)
   s <- sum(a)
   cml <- if (s == max(all$support)) Inf else if (s == min(all$support)) 0 else cond_solve(all, 0, s)

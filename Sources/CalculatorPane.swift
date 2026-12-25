@@ -46,6 +46,7 @@ final class CalculatorPane: NSObject, NSSplitViewDelegate, NSWindowDelegate, NST
     private var timer: Timer?
     var evaluate: ((String, @escaping (Result<String,Error>) -> Void) -> Void)?
     var showHelp: (() -> Void)?
+    var didHide: (() -> Void)?
 
     override init() {
         super.init()
@@ -245,6 +246,7 @@ final class CalculatorPane: NSObject, NSSplitViewDelegate, NSWindowDelegate, NST
         visible = false; temporarilyFloating = false
         view.removeFromSuperview(); floatingWindow?.orderOut(nil); split?.adjustSubviews()
         if focused && owner?.isVisible == true { (owner?.attachedSheet ?? owner)?.makeKeyAndOrderFront(nil) }
+        didHide?()
     }
     func windowShouldClose(_ sender:NSWindow) -> Bool { hide(); return false }
     func splitView(_ splitView:NSSplitView,constrainMinCoordinate proposedMinimumPosition:CGFloat,ofSubviewAt dividerIndex:Int) -> CGFloat { 150 }

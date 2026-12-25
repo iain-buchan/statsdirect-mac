@@ -117,9 +117,9 @@ extension Viewer {
         case "followOn": openFollowOn(from: doc, body)
         case "groupsByIdentifier":
             // As on Windows, the layout chosen during a prompt becomes the default for later analyses.
-            var defaults = UserDefaults.standard.dictionary(forKey: "analysisDefaults") ?? [:]
+            var defaults = SavedOptions.read(SavedOptions.analysis)
             defaults["selectGroupsByIdentifier"] = body["value"] as? Bool ?? false
-            UserDefaults.standard.set(defaults, forKey: "analysisDefaults")
+            UserDefaults.standard.set(defaults, forKey: SavedOptions.analysis)
         case "paste":
             if let text = NSPasteboard.general.string(forType: .string) { web.evaluateJavaScript("window.statsDirectOperation?.pasteText?.(\(jsString(text)))") }
         case "start":
@@ -129,15 +129,14 @@ extension Viewer {
             if var input=value as? [String:Any], input["columns"] != nil {
                 if input["worksheetRevision"] != nil { takeWorksheetRevision(&input, doc); value = input }
                 let slices = input["slices"] is [[String: Any]]
-                if doc.operationName == "ApplyFunction" {
-                    // Keep the geometry from the submitted worksheet read, independent of subsequent selection changes.
-                    let target = input.removeValue(forKey: "worksheetWriteTarget") as? [String: Any]
-                    if slices, let target, target["sheet"] is Int, target["sheetName"] is String,
-                       let sourceID = doc.operationSnapshotSourceID {
-                        doc.operationSliceOutput = (sourceID, target)
-                    } else { doc.operationSliceOutput = nil }
-                    value = input
-                }
+                // Separate areas: where the results go keeps the geometry of the submitted read, whatever is selected later. As on
+                // Windows, whose current selection is that of the last question, the last data given decide the place.
+                let target = input.removeValue(forKey: "worksheetWriteTarget") as? [String: Any]
+                if slices, let target, target["sheet"] is Int, target["sheetName"] is String,
+                   let sourceID = doc.operationSnapshotSourceID {
+                    doc.operationSliceOutput = (sourceID, target)
+                } else { doc.operationSliceOutput = nil }
+                value = input
                 doc.operationInputRange = input["range"] as? [String: Any]
                 doc.operationInputEntered = input["range"] == nil && !slices
                 // The workbook a worksheet frame came from, as the Document names it (the grid's own name differs for a new
@@ -155,8 +154,9 @@ extension Viewer {
                     if var input = candidate as? [String: Any], input["worksheetRevision"] != nil {
                         takeWorksheetRevision(&input, doc); fields[name] = input
                     }
-                    guard var input = fields[name] as? [String: Any], input["slices"] is [[String: Any]],
-                          var worksheet = input["worksheet"] as? [String: Any],
+                    guard var input = fields[name] as? [String: Any], input["slices"] is [[String: Any]] else { continue }
+                    input["worksheetWriteTarget"] = nil; fields[name] = input
+                    guard var worksheet = input["worksheet"] as? [String: Any],
                           let source = documents.first(where: { $0.id == doc.operationSnapshotSourceID }), source.kind == "grid" else { continue }
                     worksheet["workbook"] = source.workbookName
                     worksheet["workbookPath"] = source.workbookSourceURL?.path
@@ -201,6 +201,7 @@ extension Viewer {
                 doc.operationInputRange = parent.operationInputRange
                 doc.operationInputRevision = parent.operationInputRevision
                 doc.operationHasSliceInput = parent.operationHasSliceInput
+                doc.operationSliceOutput = parent.operationSliceOutput
                 doc.operationInputEntered = parent.operationInputEntered
                 doc.operationSourceSnapshot = parent.operationSourceSnapshot
                 doc.operationSnapshotSourceID = parent.operationSnapshotSourceID
@@ -214,7 +215,8 @@ extension Viewer {
                 return
             }
         }
-        if let defaults = UserDefaults.standard.dictionary(forKey: "analysisDefaults") { request["preferences"] = defaults }
+        let options = SavedOptions.forRun
+        if !options.isEmpty { request["preferences"] = options }
         operationRequest(request, doc: doc, id: id)
     }
     func methodHelpPath(_ doc: Document) -> String? {
@@ -230,14 +232,22 @@ extension Viewer {
     }
     // Help topics are numbered as in the Windows help file; the bundled help's alias table maps them to pages.
     static var helpAliases: [String: String] = [:]
-    func helpPath(forTopic id: String) -> String? {
+    private var helpTopics: [String: String] {
         if Viewer.helpAliases.isEmpty, let text = try? String(contentsOf: root.appendingPathComponent("Help/Data/Alias.xml"), encoding: .utf8) {
             let pattern = try! NSRegularExpression(pattern: #"Link="([^"]+)"\s+ResolvedId="(\d+)""#)
             for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 if let link = Range(match.range(at: 1), in: text), let topic = Range(match.range(at: 2), in: text) { Viewer.helpAliases[String(text[topic])] = "Help/" + text[link] }
             }
         }
-        return Viewer.helpAliases[id]
+        return Viewer.helpAliases
+    }
+    func helpPath(forTopic id: String) -> String? { helpTopics[id] }
+    /// The number of its help topic that a section of a report or notebook is saved with (`helpContextId`), by which alone Windows opens
+    /// the help of a section; 0 is none, as for text.
+    func savedHelpTopic(_ entry: ReportEntry) -> Int {
+        guard let path = entry.helpPath ?? methodHelp(ofOperation: entry.operation) else { return 0 }
+        let numbers = helpTopics.compactMap { $0.value == path ? Int($0.key) : nil }
+        return numbers.min() ?? 0
     }
     // A suggested operation runs on the parent analysis' inputs and results, as on Windows.
     func openFollowOn(from parent: Document, _ body: [String: Any]) {
@@ -253,7 +263,7 @@ extension Viewer {
         doc.parentJobID = parentJob; doc.parentDocumentID = parent.id; doc.followOnDefinition = definition
     }
     func operationScript(_ doc: Document, _ method: String, _ object: Any) {
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.fragmentsAllowed]) else { return }
+        guard let data = try? JSONSerialization.checkedData(withJSONObject: object, options: [.fragmentsAllowed]) else { return }
         let bridge = doc.kind == "analysis" ? "statsDirectChiSquare" : "statsDirectOperation"
         doc.web.evaluateJavaScript("window.\(bridge)?.\(method)(\(String(decoding: data, as: UTF8.self)))")
     }
@@ -380,7 +390,9 @@ extension Viewer {
         let stopped = Self.stoppedWorksheetMessage
         guard !source.gridUnavailable else { operationScript(doc, "columnData", ["token": token, "error": stopped]); return }
         var request = body; request["action"] = nil; request["token"] = nil
-        guard let data = try? JSONSerialization.data(withJSONObject: request) else { return }
+        let data: Data
+        do { data = try JSONSerialization.checkedData(withJSONObject: request) }
+        catch { operationScript(doc, "columnData", ["token": token, "error": error.localizedDescription]); return }
         source.web.evaluateJavaScript("window.statsDirectGrid.columnValues(\(String(decoding: data, as: UTF8.self)))") { value, error in
             guard self.documents.contains(where: { $0 === doc }) else { return }
             if source.gridUnavailable { self.operationScript(doc, "columnData", ["token": token, "error": stopped]) }
@@ -449,8 +461,11 @@ extension Viewer {
                     if doc.operationClosing { self.remove(doc); return }
                     if output["state"] as? String == "complete", !doc.analysisCancelled {
                         if ["AnalysisOptions","MetaCalculationOptions","MetaPlotOptions"].contains(doc.operationName ?? ""), let defaults = output["analysisOptions"] as? [String: Any] {
-                            UserDefaults.standard.set(defaults, forKey: "analysisDefaults")
+                            UserDefaults.standard.set(defaults, forKey: SavedOptions.analysis)
                             self.status.stringValue = "Analysis defaults saved · Applied to new analyses"
+                        } else if doc.operationName == "GraphicsOptions", let options = output["graphicsOptions"] as? [String: Any] {
+                            UserDefaults.standard.set(options, forKey: SavedOptions.graphics)
+                            self.status.stringValue = "Graphics options saved · Applied to new charts"
                         } else { self.showOperationReport(doc, output) }
                     }
                     else { self.status.stringValue = doc.title + (doc.analysisCancelled ? " cancelled" : " did not complete") }
@@ -474,12 +489,11 @@ extension Viewer {
         // user chose otherwise; an instant form, which recalculates on every edit, never writes back.
         let live = doc.operationSourceSnapshot?["lazy"] as? Bool == true && !doc.operationInputEntered
         let instant = doc.operationName.flatMap({ analysisCatalog[$0]?["instant"] as? Bool }) == true
-        let sliceOutput = doc.operationHasSliceInput ? doc.operationSliceOutput : nil
+        let sliceOutput = doc.operationSliceOutput
         // One range: the results belong to the document and sheet the analysis read, whichever the form shows now.
         let read = sliceOutput == nil ? doc.operationInputRevision : nil
         let placement: String
         if instant || doc.operationReportDestination != nil { placement = "new" }
-        else if doc.operationHasSliceInput { placement = sliceOutput != nil && doc.outputPlacement != "new" ? "AfterSelection" : "new" }
         else { placement = doc.outputPlacement ?? (live ? (output["placement"] as? String ?? "new") : "new") }
         let sourceID = sliceOutput?.documentID ?? (read?["document"] as? String) ?? doc.operationSourceID ?? doc.operationSnapshotSourceID
         if placement != "new", !frames.isEmpty, let source = documents.first(where: { $0.id == sourceID }), source.kind == "grid" {
@@ -498,9 +512,20 @@ extension Viewer {
             self.writeAnalysisFrames(request, to: source) { result in
                 switch result {
                 case .success(let value):
-                    let message = (value as? [String: Any])?["message"] as? String ?? "The results were written into the worksheet."
-                    if sliceOutput == nil, var revision = (value as? [String: Any])?["revision"] as? [String: Any] {
-                        revision["document"] = source.id; doc.operationInputRevision = revision
+                    let written = value as? [String: Any]
+                    let message = written?["message"] as? String ?? "The results were written into the worksheet."
+                    // A follow-on of this run writes beside the same columns, wherever this write has moved them.
+                    let moved = written?["input"] as? [Int] ?? []
+                    if var revision = written?["revision"] as? [String: Any] {
+                        if let sliceOutput {
+                            var target = sliceOutput.target
+                            target["revision"] = revision
+                            if !moved.isEmpty { target["columns"] = moved }
+                            doc.operationSliceOutput = (sliceOutput.documentID, target)
+                        } else {
+                            revision["document"] = source.id; doc.operationInputRevision = revision
+                            if !moved.isEmpty { doc.operationInputRange?["columns"] = moved }
+                        }
                     }
                     // The worksheet's columns may have moved: the form's snapshot is refreshed so a rerun sees them. The record of
                     // the run was written at the report step, before this write-back, so when the output was inserted before the

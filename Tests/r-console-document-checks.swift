@@ -18,12 +18,20 @@ extension RConsoleIntegrationTests {
             try? FileManager.default.removeItem(at: folder)
         }
         viewer.newRTab()
-        guard let doc = viewer.active, let pane = doc.rConsolePane else { throw LegacyReportError("File New Script did not create an interactive console") }
+        guard let doc = viewer.active, let pane = doc.rConsolePane else { throw LegacyReportError("File New R Session did not create an interactive console") }
         try await makeConsoleVisible(viewer, doc); try await ready(doc)
         if let directory = pane.session.sessionFolder { directories.append(directory) }
         let initial = try await snapshot(doc)
         try check(initial["mode"] as? String == "script" && (initial["history"] as? [String] ?? []).isEmpty && pane.sourceText.isEmpty,
-                  "File New Script opens Script view without executing source or adding history")
+                  "File New R Session opens Script view without executing source or adding history")
+        // The page's own Help button, in the window as it opens: empty, so Help is for the window itself.
+        let help = viewer.helpPane
+        _ = try await evaluate(doc, "document.getElementById('help').click(); true")
+        try await wait("the R script window topic") {
+            (try? await help.web.evaluateJavaScript("document.readyState === 'complete' ? location.pathname : ''")) as? String == "/basics/r_script_window.htm"
+        }
+        try check(help.visible && viewer.active === doc, "Help in an empty script window opens the R script window topic beside it")
+        help.hide()
         let source = (0..<100).map { "# retained line \($0)" }.joined(separator: "\n")
             + "\nneverExecuted <- stop('DO_NOT_RUN_SOURCE')\n# literal Needle[1] <tag> & value\n# second Needle[1]\n"
         _ = try await doc.web.callAsyncJavaScript("""

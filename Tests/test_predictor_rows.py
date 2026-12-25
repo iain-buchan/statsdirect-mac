@@ -11,8 +11,8 @@ others) the count alone decides. Otherwise the prompt is asked again with Window
 - the predictors that may be coded, in multiple linear, logistic, Poisson, Cox and conditional logistic regression
   (HostParameters.CheckPredictorRows, ahead of ReadFrame): for each column in the order chosen, the count
   (Formatting.PredictorRowCountMessage), then the rows (Formatting.PredictorRowsMessage), before any reference-category question;
-- every other matched selection (HostParameters.CheckSelectedRows, after reading): the Mac's own count check, then the rows
-  (Formatting.SelectedRowsMessage). In 5.3.35 these were the other row-matched columns of those five regressions; since 5.3.36
+- every other matched selection (in HostParameters.Parse, after reading): the count (HostParameters.RowCountMessage, the words of
+  Windows's GridSelectionProcessor.GetCellEqual), then the rows (Formatting.SelectedRowsMessage). In 5.3.35 these were the other row-matched columns of those five regressions; since 5.3.36
   they are every selection that a template matches to an earlier one: 145 selections of 68 analyses, with no list of analyses.
 
 The Mac differs from Windows where its worksheet does:
@@ -24,7 +24,8 @@ The Mac differs from Windows where its worksheet does:
   is, on the Mac, a range a row lower.
 - No row is hidden, so the matched sets and strata are the rows of their range, and Windows's cases with hidden rows have no Mac
   form.
-- Typed predictors have no worksheet column to name, so their count keeps the Mac's own words, now also before any coding question.
+- Typed predictors have no worksheet column to name, so their count is refused as any other selection's (HostParameters.RowCountMessage),
+  also before any coding question.
 The fixture is Windows's (A = Group, text; B = Dose; C = Outcome), under titles in row 1, with D = totals and E = a 0/1 indicator.
 """
 import hashlib
@@ -72,6 +73,11 @@ def selected_message(column, first, last, required_first=2, required_last=7, hea
 def count_message(column, actual, required):
     rows = lambda n: f'{n} data row' if n == 1 else f'{n} data rows'
     return f'Error: column {column} provides {rows(actual)}. Each predictor column must provide {rows(required)}.' + TAIL
+
+
+def selected_count_message(fewest, most=None, required=6):
+    provided = f'{fewest} rows' if most is None else f'{fewest} to {most} rows per column'
+    return f'Error: each selected column must provide {required} data rows. This selection provides {provided}.' + TAIL
 
 
 def worksheet(columns, first, last, has_title=True, sheet='Data', workbook='Fixture.xlsx'):
@@ -197,7 +203,7 @@ def predictors():
     accept(OUTCOME, typed(('Group', FIXTURE[0][1:7]), ('Dose', FIXTURE[1][1:7])), 'typed predictors matched to a worksheet outcome',
            coded='Group')
     refuse(OUTCOME, typed(('Group', FIXTURE[0][1:6]), ('Dose', FIXTURE[1][1:6])),
-           'The data must have 6 rows, matching the earlier selection.', 'typed predictors a row short')
+           'Error: each selected column must provide 6 data rows. This selection provides 5 rows.' + TAIL, 'typed predictors a row short')
     # An answer without columns keeps its words.
     after = answer_until(session, op, {'outcome': OUTCOME, 'predictors': {**DOSE, 'columns': []}}, 'predictors', 'no columns')
     check((after.get('prompt') or {}).get('error') == 'Choose worksheet columns or enter data in the table.',
@@ -240,9 +246,11 @@ def paired_columns():
         refused(session, op, {**earlier, name: lower(column)}, name, selected_message(letters[column], 3, 8), f'{op} {name}: a row lower')
         accepted(session, op, {**earlier, name: worksheet([column], 2, 7)}, name, f'{op} {name}: the rows it is matched to')
     mlr = {'useWeights': True, 'outcome': OUTCOME}
-    # The count comes first, in the Mac's own words for these columns.
+    # The count comes first, in Windows's words for these columns. Weights keep the rows selected, blank ones too.
     refused(session, 'MultipleLinearRegression', {**mlr, 'weights': worksheet([1], 2, 8)}, 'weights',
-            'The data must have 6 rows, matching the earlier selection.', 'weights a row long')
+            selected_count_message(7), 'weights a row long')
+    refused(session, 'MultipleLinearRegression', {**mlr, 'weights': worksheet([1], 2, 12)}, 'weights',
+            selected_count_message(11), 'weights selected past their data')
     # A heading counted in, and rows compared by number in another workbook.
     refused(session, 'MultipleLinearRegression', {'useWeights': True, 'outcome': other_workbook(2), 'weights': DOSE}, 'weights',
             selected_message('B', 2, 7, 11, 16, heading=1), 'weights in other rows than an outcome in another workbook')
@@ -303,12 +311,13 @@ def matched_selections():
     cases = [
         # operation, answers before the selection, the selection, its column
         ('SimpleLinearRegression', {'y': OUTCOME}, 'x', 1),                                  # row-aligned numeric
-        ('KaplanMeier', {'times': OUTCOME}, 'deaths', 4),                                    # numeric, not row-aligned
+        # Numeric, not row-aligned. Such a column ends at its last value, so one with a blank cell in the lower range (Case, to
+        # row 7) fails the count first; Dose has a value in row 8.
+        ('KaplanMeier', {'times': OUTCOME}, 'deaths', 1),
         ('KaplanMeier', {'times': OUTCOME, 'deaths': INDICATOR}, 'groups', 0),               # categories
         ('ScatterPlot', {'Ynew': OUTCOME}, 'Xnew', 1),                                       # numeric, not row-aligned
         ('BarPlot', {'values': OUTCOME}, 'labels', 0),                                       # text
-        # Categories matched to categories. A category column ends at its last value, so a column with a blank cell in the
-        # lower range (Case, to row 7) fails the count first; Dose has a value in row 8.
+        # Categories matched to categories, which end at their last value too.
         ('Crosstabs', {'c1': worksheet([0], 2, 7)}, 'c2', 1),
     ]
     letters = 'ABCDE'
@@ -316,14 +325,19 @@ def matched_selections():
         refused(session, op, {**earlier, name: lower(column)}, name, selected_message(letters[column], 3, 8), f'{op} {name}: a row lower')
         accepted(session, op, {**earlier, name: worksheet([column], 2, 7)}, name, f'{op} {name}: the rows it is matched to')
     # The count still comes first, and rows are compared by number in another workbook, the header row named as the heading.
-    refused(session, 'KaplanMeier', {'times': OUTCOME, 'deaths': worksheet([1], 2, 8)}, 'deaths',
-            'The data must have 6 rows, matching the earlier selection.', 'deaths a row long')
+    refused(session, 'KaplanMeier', {'times': OUTCOME, 'deaths': worksheet([1], 2, 8)}, 'deaths', selected_count_message(7), 'deaths a row long')
+    refused(session, 'KaplanMeier', {'times': OUTCOME, 'deaths': lower(4)}, 'deaths', selected_count_message(5),
+            'deaths a row lower that end a row early')
+    accepted(session, 'KaplanMeier', {'times': OUTCOME, 'deaths': worksheet([4], 2, 40)}, 'deaths', 'deaths selected past their data')
+    accepted(session, 'KaplanMeier', {'times': worksheet([2], 2, 40), 'deaths': INDICATOR}, 'deaths', 'deaths matched to times selected past their data')
+    refused(session, 'KaplanMeier', {'times': worksheet([2], 2, 40), 'deaths': worksheet([1], 3, 8)}, 'deaths', selected_message('B', 3, 8),
+            'deaths a row lower than times selected past their data')
     refused(session, 'KaplanMeier', {'times': other_workbook(2), 'deaths': INDICATOR}, 'deaths',
             selected_message('E', 2, 7, 11, 16, heading=1), 'deaths in other rows than times in another workbook')
     accepted(session, 'KaplanMeier', {'times': worksheet([2], 2, 7, sheet='OtherSheet'), 'deaths': INDICATOR}, 'deaths',
              'deaths in the rows of times on another sheet')
     # Where either is unknown, the count alone decides.
-    accepted(session, 'KaplanMeier', {'times': typed(('Outcome', FIXTURE[2][1:])), 'deaths': lower(4)}, 'deaths', 'deaths matched to typed times')
+    accepted(session, 'KaplanMeier', {'times': typed(('Outcome', FIXTURE[2][1:])), 'deaths': lower(1)}, 'deaths', 'deaths matched to typed times')
     accepted(session, 'KaplanMeier', {'times': OUTCOME, 'deaths': typed(('Case', FIXTURE[4][1:]))}, 'deaths', 'typed deaths matched to worksheet times')
     accepted(session, 'SimpleLinearRegression', {'y': typed(('Outcome', FIXTURE[2][1:])), 'x': lower(1)}, 'x', 'x matched to a typed y')
     session.finish()
@@ -363,6 +377,16 @@ def shared_words():
         check(member(host, name) is None, f'HostParameters.cs keeps no copy of {name}')
     for name in ('PredictorRowCountMessage', 'PredictorRowsMessage', 'SelectedRowsMessage'):
         check(f'Formatting.{name}(' in host, f'HostParameters.cs calls Formatting.{name}')
+    # The count of any other matched selection is refused in GridSelectionProcessor.GetCellEqual, which is not compiled here, so
+    # HostParameters.RowCountMessage does copy its words.
+    windows = (ROOT / 'FullEngine/Upstream/StatsDirectUI/UI/GridSelectionProcessor.cs').read_text(encoding='utf-8-sig')
+    start = windows.index('string providedRows = allEqualLength')
+    words = [json.loads(s) for s in re.findall(r'"(?:[^"\\]|\\.)*"', windows[start:windows.index('MessageBoxButtons.OK', start)])]
+    check(len(words) == 6, f'GetCellEqual builds its refusal from six pieces of text [got {words}]')
+    rows, to, per_column, must, provides, tail = (words + [''] * 6)[:6]
+    check('Error: ' + must + '6' + provides + '5' + rows + tail == selected_count_message(5)
+          and 'Error: ' + must + '6' + provides + '4' + to + '5' + per_column + tail == selected_count_message(4, 5),
+          'the row count of a matched selection is refused in the pinned words of GetCellEqual')
 
 
 def asked(session, operation, answers, target, label):
@@ -407,6 +431,7 @@ def proposed_rows():
     lower = worksheet([1], 3, 8)
     offer('KaplanMeier', {'times': lower}, 'deaths', (3, 8), 'times a row lower than the first data row')
     offer('KaplanMeier', {'times': OUTCOME}, 'deaths', (2, 7), 'times under the header row')
+    offer('KaplanMeier', {'times': worksheet([2], 2, 40)}, 'deaths', (2, 7), 'times selected past their data')
     offer('KaplanMeier', {'times': OUTCOME, 'deaths': INDICATOR}, 'groups', (2, 7), 'groups after times and deaths')
     offer('SimpleLinearRegression', {'y': lower}, 'x', (3, 8), 'y a row lower (row-aligned numbers)')
     offer('MultipleLinearRegression', {'outcome': lower}, 'predictors', (3, 8), 'the predictors that may be coded')

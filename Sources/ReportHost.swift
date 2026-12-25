@@ -57,7 +57,8 @@ extension Viewer {
         return page(title, body, bodyClass: "engine-report", additionalCSS: css)
     }
 
-    @objc func newReport() { _ = makeReport() }
+    // With the keyboard: its page puts the caret in the first line, so that typing can start at once.
+    @objc func newReport() { window.makeFirstResponder(makeReport().web) }
 
     func makeReport() -> Document {
         reportNumber += 1
@@ -105,12 +106,16 @@ extension Viewer {
         if action == "find" { showFindBar(doc, replace: false); return }
         if action == "ai" { scriptAI.open(doc,reportResultID:body["resultID"] as? String); return }
         if action == "editing" { doc.reportEditing = body["value"] as? Bool ?? false; return }
+        if action == "repeatAccent" { (doc.web as? ReportWebView)?.repeatAccent(); return }
         // What the pointer was on at a right-click, for the context menu the shell shows.
         if action == "context" {
             doc.reportContext = body
             doc.reportContext["nativeContextToken"] = UUID().uuidString
             return
         }
+        // A diagram from the Graphical Model Designer, double-clicked: its picture carries it (Report/diagram.mjs), and it opens there
+        // once this message has returned.
+        if action == "editDiagram" { DispatchQueue.main.async { [weak self] in self?.editDiagram(body["diagram"], in: doc) }; return }
         if action == "addText" {
             // Reliability audit D2, as Windows 5.4.7: a full report adds no text section and is not marked changed; the status line says why.
             guard !ReportFull.holdsMost(doc) else { status.stringValue = ReportFull.message; return }
@@ -193,8 +198,10 @@ extension Viewer {
         } else { pushReportChange(doc, change) }
         for change in changes { updateReportText(doc, id: change.id, html: change.after, refresh: false) }
         if !removed.isEmpty {
+            // The page has taken these results out itself. Sending it the results that remain would also take out what has been
+            // typed there since, in a report left empty.
             doc.reportEntries?.removeAll { removing.contains($0.id) }; doc.reportRevision += 1
-            syncReportEntries(doc, changed: [])
+            doc.operationName = doc.reportEntries?.last?.operation
         }
         doc.hasSVG = doc.reportEntries?.contains(where: { ($0.editedBody ?? $0.body).contains("<svg") }) ?? false
         reportEditHistory(doc)
@@ -346,6 +353,8 @@ extension Viewer {
         }
         // A chart as a file, as the Windows report's menu offers: its own markup, or a PNG at twice its size on the page.
         if context["picture"] as? Bool == true {
+            // A picture from the Graphical Model Designer carries its diagram, which opens there again; a double-click does the same.
+            if context["diagram"] as? Bool == true { add("Edit Diagram", "editDiagram") }
             add("Copy Chart", "copyChart", context["chartKind"] as? String == "svg" ? "svg" : "png")
             if context["chartKind"] as? String == "svg" { add("Save Chart as SVG…", "saveChart", "svg") }
             add("Save Chart as PNG…", "saveChart", "png")
@@ -427,6 +436,17 @@ extension Viewer {
                   doc.reportContext["nativeContextToken"] as? String == token else { return }
             doc.web.evaluateJavaScript("StatsDirectMacReportChart.insertTextAfter()")
         case "pictureFit": doc.web.evaluateJavaScript("StatsDirectReportEditor.command('pictureFit')")
+        case "editDiagram":
+            guard !doc.web.isLoading, info["revision"] == String(doc.reportRevision), let token = info["context"], !token.isEmpty,
+                  doc.reportContext["nativeContextToken"] as? String == token else { return }
+            doc.web.callAsyncJavaScript("return StatsDirectReportEditor.contextDiagram()", arguments: [:], in: nil, in: .page) { [weak self] result in
+                switch result {
+                case .success(let value): self?.editDiagram(value, in: doc)
+                case .failure(let error):
+                    self?.showError("The diagram could not be opened: "
+                        + (((error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String) ?? error.localizedDescription))
+                }
+            }
         case "saveChart": saveReportChart(doc, format: value)
         case "pictureWidth": doc.web.evaluateJavaScript("(()=>{const more=document.getElementById('report-more-tools'),toggle=document.getElementById('report-more-toggle');if(more&&toggle){more.hidden=false;toggle.setAttribute('aria-expanded','true');}document.querySelector('[data-format=pictureWidth]')?.focus();})()")
         default: break

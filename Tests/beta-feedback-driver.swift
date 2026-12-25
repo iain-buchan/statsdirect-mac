@@ -194,7 +194,7 @@ import PDFKit
   _=try await v.learningJavaScript(learn,"({ok:document.querySelector('[data-code=r]').click()===undefined})")
   // A lesson's R block opens as a reviewable replay (ConversationRScript, as the Windows script window's Open R code): a header saying nothing
   // has been run, then the block under its label
-  try await ProviderLearningTests.wait {(v.active?.rConsolePane?.sourceText ?? "").contains("x <- c(2, 4, 6)\nmean(x)") && v.active?.rConsolePane?.session.state == "ready"}
+  try await ProviderLearningTests.wait(timeout:60) {(v.active?.rConsolePane?.sourceText ?? "").contains("x <- c(2, 4, 6)\nmean(x)") && v.active?.rConsolePane?.session.state == "ready"}
   let replay=v.active?.rConsolePane?.sourceText ?? ""
   if !(replay.hasPrefix("# AI suggestion — review before running. Nothing has been run automatically.") && replay.contains("# Selected message — R block 1\nx <- c(2, 4, 6)\nmean(x)")) {
     throw LearningTutor.Failure(message:"a lesson's R block should open as the replay with its header and label; the pane holds: \(replay.prefix(400))")

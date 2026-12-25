@@ -24,25 +24,25 @@ print(lr, digits = 7)
 # proportions, so the limits are found as Koopman (1984) defines them: the ratios at
 # which the score chi-square, with the two proportions estimated under the constraint
 # that they have that ratio, reaches the critical value for the selected confidence
-# level. Every count in the example is greater than zero, which this function assumes.
+# level. With a count of zero a limit is 0 or infinite.
 koopman <- function(x1, n1, x0, n0, level) {
-  chi2 <- function(theta) {
-    A <- (n0 + n1) * theta
-    B <- -((x0 + n1) * theta + x1 + n0)
-    p0 <- (-B - sqrt(B^2 - 4 * A * (x0 + x1))) / (2 * A)  # constrained estimate
-    p1 <- theta * p0
-    (x1 - n1 * p1)^2 / (n1 * p1 * (1 - p1)) *
-      (1 + n1 * (theta - p1) / (n0 * (1 - p1)))
-  }
   est <- (x1 / n1) / (x0 / n0)
-  f <- function(lt) chi2(exp(lt)) - qchisq(level, 1)
-  lower <- exp(uniroot(f, c(log(est) - 20, log(est)), tol = 1e-12)$root)
-  upper <- exp(uniroot(f, c(log(est), log(est) + 20), tol = 1e-12)$root)
-  c(est, lower, upper)
+  z <- qnorm((1 + level) / 2)
+  if (x1 == n1 && x0 == n0) return(c(est, n1 / (n1 + z^2), (n0 + z^2) / n0))   # everybody in both groups
+  score <- function(theta) {
+    A <- (n0 + n1) * theta
+    B <- (x0 + n1) * theta + x1 + n0
+    # the constrained estimate of the second proportion; neither proportion can be above 1
+    p0 <- min(2 * (x0 + x1) / (B + sqrt(max(0, B^2 - 4 * A * (x0 + x1)))), 1, 1 / theta)
+    p1 <- theta * p0
+    (x1 / n1 - theta * x0 / n0) / sqrt(p1 * (1 - p1) / n1 + theta^2 * p0 * (1 - p0) / n0)
+  }
+  limit <- function(target) exp(uniroot(function(l) score(exp(l)) - target, c(-60, 60), tol = 1e-12)$root)
+  c(est, if (x1 == 0) 0 else limit(z), if (x0 == 0) Inf else limit(-z))
 }
 
 # The report's table: one row per level, numbered in the order given
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
 cat("Result  + Feature  - Feature  Likelihood Ratio", pct, "CI (Koopman)\n")
 for (i in seq_along(mi)) {
   k <- koopman(mi[i], sum(mi), no_mi[i], sum(no_mi), level = confidence)

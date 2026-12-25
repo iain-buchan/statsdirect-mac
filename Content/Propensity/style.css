@@ -72,6 +72,12 @@ label small{font-weight:400;margin-top:3px}
 .value{display:block;color:var(--ink);font-size:21px;font-weight:600;margin-top:2px;overflow-wrap:anywhere}
 .value.lg{font-size:34px;line-height:1.2;color:var(--teal)}
 .summary{margin-top:8px;overflow:auto}
+@media screen{
+  .tableScroll{min-width:0;overflow-x:auto}
+  .tableScroll td:first-child,.summary:not(#pairItems) td:first-child{min-width:6em}
+  #pairItems td:nth-child(3),#pairItems td:nth-child(n+5){white-space:nowrap}
+  #pairItems td:nth-child(2),#pairItems td:nth-child(4){min-width:7em}
+}
 table{border-collapse:collapse;width:100%;font-size:13px;text-align:right}
 td,th{padding:6px 8px;border-bottom:1px solid #dfe8ee}
 th{font-weight:600;color:#38566a;background:#f0f5f8}
@@ -167,4 +173,4 @@ main[inert]{opacity:.6}
 @media(max-width:740px){nav span{display:none}nav button{font-size:12px}.pickgrid{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}.wrap{padding:10px 1px}.panel{padding:10px}.slot{display:none}}
 @media(max-width:565px){.pickgrid{grid-template-columns:1fr}.sheetbuttons button{flex-basis:auto}.assignment>button{padding:6px 9px}#pool{flex-basis:145px}nav{display:grid;grid-template-columns:repeat(3,1fr)}nav button{padding:5px}#action{gap:6px}}
 /* File > Print: the step in view, whole, under the names of the workbook and sheet; the step bar and the buttons stay on screen. */
-@media print{nav,footer,#notice,.local{display:none!important}:root{background:#fff}body{height:auto;display:block}header{background:none;color:var(--ink);padding:0 0 8px}#source{white-space:normal}main{overflow:visible}.panel,.chartWrap{break-inside:avoid}}
+@media print{main[inert],body:has(main[inert]) header{display:none!important}main[inert]+#notice{display:block!important;max-height:none;overflow:visible}nav,footer,#notice,.local{display:none!important}:root{background:#fff}body{height:auto;display:block}header{background:none;color:var(--ink);padding:0 0 8px}#source{white-space:normal}main{overflow:visible}.panel,.chartWrap{break-inside:avoid}}

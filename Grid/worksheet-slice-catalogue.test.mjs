@@ -102,3 +102,15 @@ test('fixed and special entry tables require one rectangle before copying data',
     {title: 'Failures', values: ['12', '15']}
   ]);
 });
+
+test('a column without a title goes by its letter in an analysis, as on Windows, and a heading that reads like one is kept', () => {
+  const cells = [[0, 0, 'Column B'], [0, 1, '1'], [0, 2, '2'], [1, 1, '3'], [1, 2, '4']].map(([col, row, text]) => ({col, row, text, kind: row ? 'number' : 'text'}));
+  const read = headerRow => {
+    const w = new WorkbookStore();
+    w.load({name: 'untitled.xlsx', sheets: [{name: 'Data', rows: 3, columns: 2, headerRow, cells}]});
+    const source = analysisMetadata(w, 0, {columns: [0, 1]});
+    return [source.columns.slice(0, 2), columnValues(w, 0, {columns: [0, 1], first: 2, last: 3}).columns.map(c => c.title)];
+  };
+  assert.deepEqual(read(true), [['Column B', 'B'], ['Column B', 'B']]);
+  assert.deepEqual(read(false), [['A', 'B'], ['A', 'B']]);
+});

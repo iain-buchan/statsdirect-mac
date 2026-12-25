@@ -43,7 +43,8 @@ import Darwin
         server.arguments=[repo.appendingPathComponent("Tests/tutor-runtime-http.py").path,archive.path,portFile.path]
         server.standardOutput=FileHandle.nullDevice;server.standardError=FileHandle.nullDevice
         try server.run();defer {server.terminate();server.waitUntilExit()}
-        for _ in 0..<100 where !manager.fileExists(atPath:portFile.path) {try await Task.sleep(nanoseconds:20_000_000)}
+        // macOS can take some seconds over a program's first start.
+        for _ in 0..<1500 where !manager.fileExists(atPath:portFile.path) {try await Task.sleep(nanoseconds:20_000_000)}
         let port=try String(contentsOf:portFile,encoding:.utf8)
         func endpoint(_ path:String) -> URL {URL(string:"http://127.0.0.1:"+port+path)!}
         let testPackage=package(endpoint("/archive")), root=work.appendingPathComponent("installed")

@@ -53,4 +53,6 @@ body.engine-report .report-body svg, body.engine-report .report-media > img {
   max-width: 100%;
   margin: 16px auto 16px 0;
 }
+/* WebKit draws a caret at the nearest text while a chart is selected. */
+#report-results:has(.report-media-selected) { caret-color:transparent; }
 @media print { body.engine-report { padding: 0; } }

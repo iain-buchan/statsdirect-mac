@@ -197,7 +197,7 @@ extension Viewer {
         let exported = Dictionary(blocks.map { ($0.id, $0.html) }, uniquingKeysWith: { first, _ in first })
         var records: [String: String] = [:]
         let entries = results.map { entry -> [String: Any] in
-            var item: [String: Any] = ["id": entry.id, "title": entry.title, "operation": entry.operation, "helpContextId": 0, "html": exported["result-" + entry.id] ?? entry.editedBody ?? entry.body]
+            var item: [String: Any] = ["id": entry.id, "title": entry.title, "operation": entry.operation, "helpContextId": savedHelpTopic(entry), "html": exported["result-" + entry.id] ?? entry.editedBody ?? entry.body]
             if let helpPath = entry.helpPath { item["helpPath"] = helpPath }
             if let record = entry.record, (try? JSONSerialization.jsonObject(with: Data(record.utf8))) is [String: Any] {
                 let token = "statsdirect-record-" + UUID().uuidString; records[token] = record; item["record"] = token
@@ -261,7 +261,7 @@ func recordsInserted(_ block: String, _ records: [String: String]) -> String {
         let printer=ReportPDFPrinter()
         return try await withCheckedThrowingContinuation { printer.start(html,$0) }
     }
-    private func start(_ html: String, _ continuation: CheckedContinuation<Data,Error>) {
+    func start(_ html: String, _ continuation: CheckedContinuation<Data,Error>) {
         self.continuation=continuation; keepAlive=self
         do { try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700]) }
         catch { finish(.failure(error)); return }
@@ -285,7 +285,11 @@ func recordsInserted(_ block: String, _ records: [String: String]) -> String {
         // The asynchronous callback retains this renderer until all pages have been written.
         operation.runModal(for:NSApp.mainWindow ?? NSWindow(),delegate:self,didRun:#selector(printed(_:success:contextInfo:)),contextInfo:nil)
     }
-    @objc private func printed(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
+    /// WebKit prints from a thread of its own, and AppKit can report the end of the operation there.
+    @objc nonisolated func printed(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        Task { @MainActor in self.completed(success) }
+    }
+    private func completed(_ success: Bool) {
         guard continuation != nil else { return }
         do {
             guard success else { throw ReportExportError("PDF printing did not complete.") }

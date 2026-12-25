@@ -176,6 +176,28 @@ final class Document {
 // to the context menu, from what the editor reported at the right-click.
 final class ReportWebView: WKWebView {
     weak var document: Document?
+    /// The key pressed last. WebKit refuses an accent (Option-E) where a report has no place for text, before the page hears of the
+    /// key. The page then opens a line there and asks for the key once more (Report/editor.mjs). It is sent as soon as WebKit takes
+    /// text again, which it does a moment later, unless another key has been pressed since.
+    private var lastKey: NSEvent?
+    override func keyDown(with event: NSEvent) { lastKey = event; super.keyDown(with: event) }
+    /// The page of a report hears that the keyboard goes before WebKit lets go of the selection, and that it is back after WebKit has
+    /// put the caret at the start of the report: typing goes on where the caret was (keyboard, Content/Mac/report-host.js).
+    override func resignFirstResponder() -> Bool { tellKeyboard(false); return super.resignFirstResponder() }
+    override func becomeFirstResponder() -> Bool { let taken = super.becomeFirstResponder(); if taken { tellKeyboard(true) }; return taken }
+    private func tellKeyboard(_ here: Bool) {
+        if document?.kind == "report" { evaluateJavaScript("window.StatsDirectMacReport?.keyboard(\(here))") }
+    }
+    func repeatAccent(tries: Int = 30) {
+        guard let key = lastKey, key.characters?.isEmpty == true, tries > 0 else { return }
+        guard inputContext != nil else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in self?.repeatAccent(tries: tries - 1) }
+            return
+        }
+        guard let copy = key.cgEvent?.copy(), let again = NSEvent(cgEvent: copy) else { return }
+        lastKey = nil
+        NSApp.postEvent(again, atStart: true)
+    }
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         if let document, document.kind != "help" {
@@ -219,6 +241,10 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     var status: NSTextField!
     var documents: [Document] = []
     var finishedLaunching = false
+    /// The window opens where it was closed, at the same size, as on Windows. The app turns this on as it starts; a test copy opens the
+    /// same way each time. macOS brings a place that is off the screens now connected back onto them.
+    var keepsWindowPlace = false
+    static let windowPlace = "StatsDirect main window"
     var pendingOpenURLs: [URL] = []
     var startupWorksheetID: String?
     var recentDocumentsMenu: NSMenu?
@@ -296,9 +322,11 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         helpPane.attach(to: workspaceSplit, owner: window)
         helpPane.willShow = { [weak self] in
             self?.scriptAI.hide()
-            self?.worksheetAI?.hide()
+            self?.worksheetAI?.makeRoomForHelp()
         }
+        helpPane.didHide = { [weak self] in self?.giveKeyboardToDocument() }
         calculatorPane.attach(to: documentSplit, owner: window)
+        calculatorPane.didHide = { [weak self] in self?.giveKeyboardToDocument() }
         calculatorPane.showHelp = { [weak self] in self?.calculatorHelp() }
         calculatorPane.evaluate = { [weak self] expression, completion in
             let culture = Locale.current.identifier.components(separatedBy:"@")[0].replacingOccurrences(of:"_",with:"-")
@@ -338,7 +366,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         setupMenu()
         newWorksheet()
         startupWorksheetID = active?.id
-        window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        if !keepsWindowPlace || !window.setFrameUsingName(Self.windowPlace) { window.center() }
+        if keepsWindowPlace { window.setFrameAutosaveName(Self.windowPlace) }
+        window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         finishedLaunching = true
         let requested = pendingOpenURLs; pendingOpenURLs = []
         openDocumentURLs(requested)
@@ -394,9 +424,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         app.addItem(.separator())
         add(app, "Quit StatsDirect", #selector(NSApplication.terminate(_:)), "q", target: NSApp)
         let file = menu("File")
-        add(file, "New Worksheet", #selector(newWorksheet), "n")
+        add(file, "New Data Workbook", #selector(newWorksheet), "n")
         add(file, "New Report", #selector(newReport))
-        add(file, "New Script", #selector(newRTab), "r")
+        add(file, "New R Session", #selector(newRTab), "r")
         if InteractiveRConsole.enabled {
             add(file, "New C# Script", #selector(newCSharpScript))
             add(file, "New VB Script", #selector(newVBScript))
@@ -485,7 +515,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             if menuItem.action == #selector(saveDocument) { menuItem.title = editor.hasFile ? "Save Diagram" : "Save Diagram…"; return editor.ready }
             if menuItem.action == #selector(saveDocumentAs) { menuItem.title = "Save Diagram As…"; return editor.ready }
             if menuItem.action == #selector(editCommand(_:)), editor.hasKeyboard { return editor.ready }
-            if menuItem.action == #selector(printPage), !helpPane.isFocused { return false }
+            if menuItem.action == #selector(printPage), !helpPane.isFocused { return editor.ready && editor.drawn }
         }
         if let guide = activePropensity {
             // Its results are kept in a report: Save and Save As are shown and not offered (Windows 5.4.18).
@@ -648,8 +678,17 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if let doc = active, doc.kind == "grid" { analysisSourceID = doc.id }
         if let doc = active, doc.reportEntries != nil { activeReportID = doc.id }
         window.title = active.map { "\($0.title) · StatsDirect" } ?? "StatsDirect"
-        status.stringValue = running ? "Running analysis…" : "\(documents.count) open documents · \(active?.kind.capitalized ?? "Ready")"
+        status.stringValue = running ? "Running analysis…" : "\(openDocuments) · \(active?.kind.capitalized ?? "Ready")"
         if windowsMenu != nil { updateWindowMenu() }
+        giveKeyboardToDocument()
+    }
+    /// The document in front has the keyboard, so that one can go on typing after a change of tabs and when a pane has been closed. AppKit
+    /// left it with the window, and what was typed then was lost. Someone typing in a pane beside the documents keeps it.
+    func giveKeyboardToDocument() {
+        guard let doc = active, let shown = doc.item.view else { return }
+        if let held = window.firstResponder as? NSView, held.window === window,
+           !held.isDescendant(of: tabs) || held.isDescendant(of: shown) { return }
+        window.makeFirstResponder(doc.rPane?.editor ?? doc.web)
     }
     @discardableResult
     func newDocument(kind: String, title: String, url: URL? = nil, html: String? = nil, access: URL? = nil) -> Document {
@@ -675,13 +714,37 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     }
     @objc func helpLibrary() { helpPane.contents() }
     @objc func methodSelectionHelp() { helpPane.showTopic("1213") }
+    /// F1: help for what is in front, as the ShowHelp of each window on Windows.
     @objc func currentMethodHelp() {
         if calculatorPane.isFocused { calculatorHelp(); return }
         if let guide = activePropensity { guide.showHelp(); return }
-        if let doc = active, let path = methodHelpPath(doc) {
-            openHelp(root.appendingPathComponent(path), title: doc.title)
-        } else if active?.kind == "analysis" { chiSquareHelp() }
-        else { helpLibrary() }
+        guard let doc = active else { helpLibrary(); return }
+        switch doc.kind {
+        case "grid": showWorksheetHelp(doc)
+        case "report": showReportHelp(doc)
+        case "r": showScriptHelp(doc)
+        case "learn": helpPane.showTopic("1403")
+        case Document.diagramKind: graphicalModels?.showGuide()
+        default:
+            if let path = methodHelpPath(doc) { openHelp(root.appendingPathComponent(path), title: doc.title) }
+            else if doc.kind == "analysis" { chiSquareHelp() }
+            else { helpLibrary() }
+        }
+    }
+    /// Help and F1 in a workbook: the worksheet's topic. While its columns are being picked, the topic of the analysis that waits for
+    /// them, as on Windows (SDApplication.ShowHelp: the operation that is running, else 1040 for a grid).
+    func showWorksheetHelp(_ doc: Document) {
+        let form = documents.first { $0.id == doc.worksheetRangePick?.formID }
+        if let guide = form.flatMap(propensityGuide) { guide.showHelp() }
+        else if let form, let path = methodHelpPath(form) { openHelp(root.appendingPathComponent(path), title: form.title) }
+        else { helpPane.showTopic("1040") }
+    }
+    /// Help and F1 in a script window, as Windows's frmScript.HelpTopic: the topic of the result whose script it holds; the
+    /// R script window's own topic when the window is empty or its script belongs to no result.
+    func showScriptHelp(_ doc: Document) {
+        let script = doc.rConsolePane?.sourceText ?? doc.rPane?.editor.string ?? ""
+        if !script.isEmpty, let path = methodHelpPath(doc) { openHelp(root.appendingPathComponent(path), title: doc.title) }
+        else { helpPane.showTopic("1401") }
     }
     @objc func showAbout() {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0"
@@ -752,11 +815,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
                 }
             }
         }
-        pane.showHelp = { [weak self, weak doc] in
-            guard let self, let doc else { return }
-            if let path = self.methodHelpPath(doc) { self.openHelp(self.root.appendingPathComponent(path), title: doc.title) }
-            else { self.helpLibrary() }
-        }
+        pane.showHelp = { [weak self, weak doc] in if let self, let doc { self.showScriptHelp(doc) } }
         pane.languageChanged = { [weak self, weak doc] language in
             guard let self, let doc else { return }
             let label = language == "CSharp" ? "C#" : language
@@ -806,7 +865,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         closeDocument(doc)
     }
     func closeDocument(_ doc: Document, sourceRead: Bool = false, tableConfirmed: Bool = false) {
-        // The Graphical models tab asks about its own unsaved diagram.
+        // The Graphical Model Designer tab asks about its own unsaved diagram.
         if doc.isDiagram { graphicalModels?.requestClose(); return }
         if let guide = propensityGuide(doc) { guide.requestClose(); return }
         if doc.fileBusy { showError("Please wait for the file save to finish."); return }
@@ -895,6 +954,8 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if let pick = doc.worksheetRangePick, let form = documents.first(where: { $0.id == pick.formID }) {
             operationScript(form, "worksheetRangesPicked", ["token": pick.token, "error": "The worksheet was closed."])
         }
+        // A page still opening its range picker can answer after this, and would then ask for the closed tab, which ends the app.
+        doc.worksheetRangePick = nil
         if doc.kind == "operation" { dismissWorksheetRangePicker(for: doc) }
         if doc.kind == "learn" { retainLearningReplyOnClose(doc) }
         if let id = doc.workbookID { workbookRequest(["action": "close", "id": id]) { _ in } }
@@ -921,8 +982,9 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
         tabs.removeTabViewItem(doc.item)
         graphicalModels?.workbooksChanged()
-        updateWindowMenu(); status.stringValue = "\(documents.count) open documents"
+        updateWindowMenu(); status.stringValue = openDocuments
     }
+    private var openDocuments: String { documents.count == 1 ? "1 open document" : "\(documents.count) open documents" }
     @objc func back() { helpPane.back() }
     @objc func forward() { helpPane.forward() }
     /// File ▸ Open… opens documents whatever tab is in front, as on Windows. A diagram file is opened with the Graphical
@@ -952,11 +1014,11 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if let pdf = NSApp.keyWindow?.windowController as? RConsolePDFWindow { pdf.printPDF(); return }
         if helpPane.isFocused { helpPane.printHelp(); return }
         guard let doc = active else { return }
-        if doc.rPane != nil || doc.rConsolePane != nil || doc.kind == "grid" || doc.kind == "analysis" {
+        if doc.rPane != nil || doc.rConsolePane != nil || doc.kind == "grid" || doc.kind == "analysis" || doc.isDiagram {
             Task { @MainActor in
                 do {
                     let html = try await self.documentPrintHTML(doc)
-                    let printable = try await DocumentPrintView.load(html: html, title: doc.title)
+                    let printable = try await DocumentPrintView.load(html: html, title: self.printTitle(doc))
                     printable.print(in: self.window)
                 } catch { self.showError("The document could not be printed: " + self.javaScriptMessage(error)) }
             }
@@ -964,10 +1026,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         }
         // The step in view: the page's own print layout leaves its step bar and buttons out.
         if let guide = propensityGuide(doc), !guide.canPrint { return }
-        let web = doc.web
-        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
-        info.topMargin = 36; info.bottomMargin = 36; info.leftMargin = 36; info.rightMargin = 36
-        web.printOperation(with: info).runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        doc.web.pagePrintOperation(title: doc.title).runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
     }
     /// Save As always asks where: for a report with the format choice (HTML, or a Word or PDF copy), for anything else as Save does.
     @objc func saveDocumentAs() {
@@ -1144,5 +1203,5 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
 MainActor.assumeIsolated {
     guard !UpdateInstaller.runIfRequested() else { return }
     let app = NSApplication.shared; app.setActivationPolicy(.regular)
-    let delegate = Viewer(); app.delegate = delegate; app.run()
+    let delegate = Viewer(); delegate.keepsWindowPlace = true; app.delegate = delegate; app.run()
 }

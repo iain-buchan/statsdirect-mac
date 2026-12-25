@@ -1536,7 +1536,7 @@ public static partial class WorkbookIO {
             var cells = Cells(data).ToList();
             foreach (var edit in cells) {
                 var cell = sheet.Cell(edit.Row + 1, edit.Col + 1);
-                if (cell.HasFormula) throw new Exception($"{sheet.Name}!{cell.Address}: formula cells are read-only in this prototype.");
+                if (cell.HasFormula) throw new Exception($"{sheet.Name}!{cell.Address}: formula cells are read-only in StatsDirect for Mac.");
                 // A date goes in as its serial number, as WriteCellValue writes it, so 1900-02-29 (Excel's day 60) needs no DateTime.
                 cell.Value = edit.Kind switch {
                     "blank" => Blank.Value,
@@ -1778,7 +1778,7 @@ public static partial class WorkbookIO {
         var pending = sheet == null ? new List<(int row, List<(int col, ColumnData data, int i)> cells)>() : RowsOf(sheet).ToList();
         foreach (var (row, cells) in pending) foreach (var (col, _, _) in cells) {
             if (formulaResult(row, col))
-                throw new Exception($"{sheetName}!{ColumnName(col + 1)}{row + 1}: formula cells are read-only in this prototype.");
+                throw new Exception($"{sheetName}!{ColumnName(col + 1)}{row + 1}: formula cells are read-only in StatsDirect for Mac.");
         }
         int pendingAt = 0, uncachedHere = 0;
         using var reader = XmlReader.Create(input, new XmlReaderSettings { IgnoreWhitespace = false });
@@ -1915,7 +1915,7 @@ public static partial class WorkbookIO {
         bool hasFormula = children.Any(c => c.name == "f");
         bool invalidate = hasFormula || formulaResult;
         var address = ColumnName(colNumber) + rowNumber.ToString(CultureInfo.InvariantCulture);
-        if (edit != null && invalidate) throw new Exception($"{sheetName}!{address}: formula cells are read-only in this prototype.");
+        if (edit != null && invalidate) throw new Exception($"{sheetName}!{address}: formula cells are read-only in StatsDirect for Mac.");
         writer.WriteStartElement("c", MainNs);
         string style = attributes.FirstOrDefault(a => a.name == "s" && a.ns.Length == 0).value;
         if (edit != null) {

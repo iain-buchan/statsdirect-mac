@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { WorkbookStore } from './workbook.mjs';
+import { WorkbookStore, showsHiddenRows } from './workbook.mjs';
 const fixture = () => ({
   id: 'workbook-fixture',
   name: 'sample.xlsx',
@@ -83,6 +83,25 @@ test('all sheets are retained and Excel row-one headers are not observations', (
   assert.equal(store.csv().split('\r\n')[0], 'Before,After,');
   assert.deepEqual(book.export().sheets.map(s => s.cells), [[], []]);
 });
+test('undo and redo go through the edits of the whole workbook, the latest first, whichever worksheet holds them', () => {
+  const book = new WorkbookStore();
+  book.load(fixture());
+  const [first, second] = book.sheets.map(sheet => sheet.store), before = [first.get(0, 1), second.get(0, 1)];
+  assert.deepEqual([book.undoSheet(), book.undo(), book.redo()], [-1, -1, -1]);
+  first.apply([[0, 1, '101']]); second.apply([[0, 1, '201']]); first.apply([[0, 1, '102']]);
+  assert.deepEqual([book.undoSheet(), book.undo(), first.get(0, 1)], [0, 0, '101']);
+  assert.deepEqual([book.undo(), second.get(0, 1), first.get(0, 1)], [1, before[1], '101']);
+  assert.deepEqual([book.undo(), first.get(0, 1), book.undo()], [0, before[0], -1]);
+  assert.deepEqual([book.redo(), first.get(0, 1)], [0, '101']);
+  assert.deepEqual([book.redo(), second.get(0, 1)], [1, '201']);
+  assert.deepEqual([book.redo(), first.get(0, 1), book.redo()], [0, '102', -1]);
+  // An edit on any worksheet ends what could be done again, also after that edit is itself undone.
+  assert.equal(book.undo(), 0);
+  second.apply([[1, 1, '7']]);
+  assert.equal(book.redo(), -1);
+  assert.equal(book.undo(), 1);
+  assert.deepEqual([book.redo(), second.get(1, 1), first.get(0, 1), book.redo()], [1, '7', '101', -1]);
+});
 test('export contains only edits, preserves text identifiers, and undo removes the patch', () => {
   const book = new WorkbookStore();
   book.load(fixture());
@@ -163,4 +182,14 @@ test('insertions export only new/edited values at their final coordinates, inclu
   assert.deepEqual(w.exportColumns().sheets[0].inserts,[{col:1,count:1}]);
   s.undo(); assert.deepEqual(w.export().sheets[0].cells,[{col:1,row:1,text:'12',kind:'text'}]);
   s.undo(); assert.deepEqual(w.export().sheets[0].cells,[]);
+});
+
+test('Rows hidden or filtered out in Excel are announced when they hold data', () => {
+  const load = hiddenSpans => { const w = new WorkbookStore(); w.load({name: 'filtered.xlsx', sheets: [{name: 'Data', rows: 9, columns: 2, headerRow: true, hiddenSpans,
+    cells: [{col: 0, row: 0, text: 'Weight', kind: 'text'}, {col: 0, row: 1, text: '61', kind: 'number'}, {col: 0, row: 4, text: '70', kind: 'number'}]}]}); return showsHiddenRows(w.sheets[0]); };
+  assert.equal(load(undefined), false);
+  assert.equal(load([{columns: true, first: 0, last: 0}]), false);   // a hidden column
+  assert.equal(load([{columns: false, first: 5, last: 8}]), false);  // rows below the data
+  assert.equal(load([{columns: false, first: 2, last: 3}]), true);   // an analysis of the column reads these
+  assert.equal(load([{columns: true, first: 1, last: 1}, {columns: false, first: 4, last: 8}]), true);
 });

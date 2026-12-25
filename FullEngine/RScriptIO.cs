@@ -132,7 +132,7 @@ public static partial class RScriptIO {
             title = RScriptWriter.Text(c, "title") ?? pointer.Columns[i].Title ?? "",
             values = c.TryGetProperty("values", out var values) && values.ValueKind == JsonValueKind.Array ? values.EnumerateArray().Select(Cell).ToArray() : Array.Empty<string>() }).ToArray() };
         DataFrame read;
-        try { read = HostParameters.ReadFrame(JsonSerializer.SerializeToElement(input), mode, null, true, true); }
+        try { read = HostParameters.ReadFrame(JsonSerializer.SerializeToElement(input), mode, null, true, true, endAtData: true); }
         catch (Exception ex) { return new FrameValues { Unavailable = ex.Message }; }
         if (read == null || read.VariableCount != pointer.Columns.Count) return new FrameValues { Unavailable = mismatch };
         // A worksheet column can hold two inputs at different row spans. Looking it up by column alone
@@ -166,7 +166,7 @@ public static partial class RScriptIO {
                     title = RScriptWriter.Text(candidate, "title") ?? "",
                     values = candidate.TryGetProperty("values", out var values) && values.ValueKind == JsonValueKind.Array ? values.EnumerateArray().Select(Cell).ToArray() : Array.Empty<string>() } } };
                 rows = one.columns[0].values.Length;
-                try { var frameAt = HostParameters.ReadFrame(JsonSerializer.SerializeToElement(one), mode, null, true, true); variable = frameAt != null && frameAt.VariableCount > 0 ? frameAt.Variables[0] : null; }
+                try { var frameAt = HostParameters.ReadFrame(JsonSerializer.SerializeToElement(one), mode, null, true, true, endAtData: true); variable = frameAt != null && frameAt.VariableCount > 0 ? frameAt.Variables[0] : null; }
                 catch (Exception) { variable = null; }
             }
             return readAt[(span, index)] = (variable, rows);
@@ -178,15 +178,16 @@ public static partial class RScriptIO {
             // Legacy acquisitions can extend to the frame's last data row. A narrower pointer ends at its supplied cells.
             if (mode == DataAcquisitionMode.CategoryReplaceMissing && values.Length > count) values = values.Take(count).ToArray();
             string hash = RunRecord.Hash(values);
-            // An explicit slice can keep a trailing missing row. Only a matching hash proves the full span was acquired.
+            // The columns end where their data do, as they are acquired (HostParameters.EndsAtData). StatsDirect for Mac up to 1.2.11 kept
+            // every row selected below the data, except of a rectangle of categories, and its records hash those missing rows too. Only a
+            // matching hash proves that the full span was acquired, and then those are the values the analysis used.
             // The record hashes an empty vector and a single missing cell identically. Its one-cell span resolves that case.
-            if (mode == DataAcquisitionMode.CategoryReplaceMissing && values.Length < count && expectedHash != null &&
+            if (HostParameters.EndsAtData(mode) && values.Length < count && expectedHash != null &&
                 (hash != expectedHash || count == 1)) {
-                string fullHash = RunRecord.Hash(values.Concat(Enumerable.Repeat<object>(null, count - values.Length)));
-                if (fullHash == expectedHash) {
-                    Array.Resize(ref values, count);
-                    return (values, fullHash);
-                }
+                // Those analyses had a blank row of a text column as empty text, and of any other column as a missing value. Both hash alike.
+                var full = values.Concat(Enumerable.Repeat<object>(variable is StringVariable ? "" : null, count - values.Length)).ToArray();
+                string fullHash = RunRecord.Hash(full);
+                if (fullHash == expectedHash) return (full, fullHash);
             }
             return (values, hash);
         }
@@ -238,7 +239,7 @@ public static partial class RScriptIO {
             pending.RemoveAll(p => shorter.Contains(p.Column));
         }
         relocate.AddRange(pending.Select(p => p.Request));
-        if (mode == DataAcquisitionMode.CategoryReplaceMissing && result.Columns.All(column => column.Values.Length == 0))
+        if (result.Columns.All(column => column.Values.Length == 0))
             return new FrameValues { Unavailable = "Enter at least one observation." };
         return result;
     }

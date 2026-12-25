@@ -3,7 +3,7 @@
 // A form used to receive every cell of the sheet as JSON. It now receives metadata (column
 // titles, the extent of each column, the selection) and asks for the chosen columns when the
 // user submits a step, so a sheet of Excel's full size costs the form nothing until then.
-import { MAX_COLS, MAX_ROWS } from './store.mjs';
+import { MAX_COLS, MAX_ROWS, columnName } from './store.mjs';
 import { worksheetSelection } from './operation-data.mjs';
 
 // Inline small tables for instant forms. Larger selections are read by the entry form
@@ -27,13 +27,24 @@ export function columnEnd(store, c) {
   return end;
 }
 
+// A column without a title goes by its letter in an analysis and in its report, as on Windows (IGetCells.GetColumnTitle).
+function analysisTitle(store, c) {
+  return store.excelRows && !(store.headerRow && store.get(c, 0)) ? columnName(c) : store.columnTitle(c);
+}
+
+// One cell by itself is where the cursor stands, not data: Windows asks for the data then (IGrid.HasSelection, GetSelection), also
+// after it has asked once.
+const oneCell = range => range?.width === 1 && range.height === 1;
+
 export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker = false) {
   const sheet = workbook.sheets[sheetIndex], store = sheet.store;
   const firstRow = store.headerRow ? 2 : 1;
   const {areas, rowCount, selectionConflict, revision} = selection;
   const incompatible = selectionConflict || (rowCount && !selection.range && !selection.columns?.length);
   const slices = !incompatible && areas?.length > 1 ? worksheetSlices(areas, store.columns.length) : undefined;
-  const chosen = incompatible || slices ? {selection: []} : worksheetSelection(selection.columns ?? [], selection.range);
+  // Nothing is taken from one cell by itself, neither its column nor its one row.
+  const cursorOnly = !incompatible && !slices && !rowCount && !selection.columns?.length && oneCell(selection.range);
+  const chosen = incompatible || slices || cursorOnly ? {selection: []} : worksheetSelection(selection.columns ?? [], selection.range);
   const columnEnds = store.columns.map((_, c) => columnEnd(store, c));
   const used = store.usedColumns();
   // The workbook and sheet names, the sheet index and whether row 1 holds the titles travel with
@@ -45,18 +56,18 @@ export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker
     sheet: sheetIndex,
     sheetName: sheet.name,
     hasTitle: !!store.headerRow,
-    columns: store.columns.map((_, c) => store.columnTitle(c)),
+    columns: store.columns.map((_, c) => analysisTitle(store, c)),
     firstRow,
     // A whole column may end with a formula cell that holds no value, which the analysis then refuses by name.
     rows: Math.max(firstRow, store.usedRows(), columnEnds.reduce((a, b) => Math.max(a, b), 0), chosen.range?.last ?? 0),
     formulasStale: store.formulasStale,
     columnEnds,
     ...(forRangePicker ? {pickedRevision: revision} : {}),
+    ...(cursorOnly ? {cursorOnly} : {}),
     width: used.length ? used[used.length - 1] + 1 : 0,
     ...(incompatible ? {selectionError: 'Select worksheet cells or columns for this analysis. Use one kind of selection.'} : {}),
     ...(slices ? {
-      slices: slices.map(slice => describeSlice(store, slice)), revision,
-      firstArea: {x: areas[0].x, width: areas[0].width}
+      slices: slices.map(slice => describeSlice(store, slice)), revision, areas: areas.map(areaName)
     } : {}),
     lazy: true,
     ...chosen
@@ -78,6 +89,11 @@ export function analysisMetadata(workbook, sheetIndex, selection, forRangePicker
 
 // One rectangle can contribute several variables. Repeat columns and overlaps have
 // independent identities by position in this ordered list.
+// An area of cells as a worksheet address: A1, or A1:B12.
+export function areaName({x, y, width, height}) {
+  const first = columnName(x) + (y + 1);
+  return width === 1 && height === 1 ? first : `${first}:${columnName(x + width - 1)}${y + height}`;
+}
 export function worksheetSlices(areas, width) {
   const slices = [];
   for (const {x, y, width: columns, height: rows} of areas) {
@@ -119,6 +135,7 @@ export function pickedGroupRanges(workbook, sheetIndex, selection) {
   const sheet = workbook.sheets[sheetIndex], store = sheet.store;
   if (selection.selectionConflict || selection.rowCount) throw new Error('Select cells or column headings for this input.');
   const areas = selection.areas ?? (selection.range ? [selection.range] : []);
+  if (areas.length === 1 && !selection.columns?.length && oneCell(areas[0])) throw new Error('This selection is a single cell. Select the data rows.');
   const ranges = areas.length ? worksheetSlices(areas, store.columns.length) :
     selection.columns.map(column=>({column, firstRow:1, lastRow:columnEnd(store,column)}));
   if (!ranges.length || ranges.some(r=>r.lastRow < r.firstRow)) throw new Error('Select a range containing data.');
@@ -189,7 +206,7 @@ function readSlices(workbook, sheetIndex, request) {
     const data = columnValues(workbook, sheetIndex, {...request, slices: undefined, columns: [column], first: firstRow + (hasTitle ? 1 : 0), last: lastRow});
     errors += data.errors;
     uncached += data.uncached;
-    const title = heading === 'first' ? choices.first : heading === 'nearby' ? choices.nearby.label : store.columnTitle(column);
+    const title = heading === 'first' ? choices.first : heading === 'nearby' ? choices.nearby.label : analysisTitle(store, column);
     return {title, values: data.columns[0].values, origin: {column, firstRow, lastRow, hasTitle}};
   });
   if (request.alignPeerTitles && !request.headingsOnly) {
@@ -242,7 +259,7 @@ export function columnValues(workbook, sheetIndex, request) {
       if (kind === 'error') errors++;
       if (store.formulaUnavailable(c, r)) uncached++;
     }
-    return {title: store.columnTitle(c), values, kinds};
+    return {title: analysisTitle(store, c), values, kinds};
   });
   // The revision and sheet the cells were read at go with them: write-back and the copy of the original columns check them,
   // so an edit made while the form was open is neither overwritten nor paired with results computed from the old value.

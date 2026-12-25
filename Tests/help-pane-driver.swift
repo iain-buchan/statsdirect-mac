@@ -972,10 +972,13 @@ import WebKit
         try check(remote as? Bool == true,"external resource fetching is blocked")
         try check((try await js(web,"window.cspBlocked.length>0")) as? Bool == true,"CSP blocks remote resources before network access")
         try check(h.resources.missing.isEmpty,"all requested local help assets exist: \(h.resources.missing)")
-        // F1 from an operation updates help while the worksheet/tab and range stay intact.
-        worksheet.operationName="TPaired"
+        // F1 from an operation, while its columns are being picked, updates help while the worksheet/tab and range stay intact.
+        let form=v.newDocument(kind:"operation",title:"Form fixture",html:"<!doctype html><p>Form</p>")
+        form.operationName="TPaired";worksheet.worksheetRangePick=(form.id,"","help-fixture",false)
+        v.tabs.selectTabViewItem(worksheet.item)
         v.currentMethodHelp();try await until(web,"location.pathname.endsWith('/paired_t.htm') && document.readyState==='complete'")
-        try check(v.active === worksheet && v.documents.count==startingDocuments,"context help retains the active data document")
+        try check(v.active === worksheet && v.documents.count==startingDocuments+1,"context help retains the active data document")
+        worksheet.worksheetRangePick=nil;v.remove(form);v.tabs.selectTabViewItem(worksheet.item)
         // As in the Windows help window (5.3.4), the web reader's banner, search box and Contents button are hidden inside
         // the native pane, where Home, Contents and the native search replace them; the banner stays in the page.
         let topicChrome = try await js(web,chrome) as? String ?? ""
@@ -1022,7 +1025,6 @@ import WebKit
             try check(resolved.allSatisfy { $0 },"the help catalogue finds topics from every form of a /private path, as App Translocation runs a downloaded app: \(zip(forms,resolved).map { "\($0.0)=\($0.1)" })")
         }
         try check((try await js(worksheet.web,"JSON.stringify(statsDirectGrid.analysisSource())")) as? String == selectionBefore,"selected worksheet cells and values survive docking and context help")
-        worksheet.operationName=nil
         try await until(web,"document.querySelector('a[href*=\"ref-armitage-1994\"]')!==null")
         _ = try await js(web,"(()=>{document.querySelector('a[href*=\"ref-armitage-1994\"]').click();return true})()")
         try await until(web,"location.hash==='#ref-armitage-1994' && document.getElementById('ref-armitage-1994')!==null")
@@ -1031,6 +1033,10 @@ import WebKit
         try await checkTopicAliases(h)
         try await checkMissingPageHelp(v)
         try await checkTopicCallers(v)
+        try await checkReportHelp(v)
+        try await checkScriptHelp(v)
+        try await checkWorksheetHelp(v)
+        try await checkLocalTabHelp(v)
 
         let pdf=try await web.pdf(configuration:WKPDFConfiguration())
         try check(pdf.count>1000,"help can be printed to PDF")
@@ -1047,13 +1053,14 @@ import WebKit
     /// F1 on an analysis whose catalogue page is missing: Viewer.openHelp passes the page to ShowTopic, as Windows's HelpService.Show does.
     @MainActor static func checkMissingPageHelp(_ v: Viewer) async throws {
         guard let doc=v.active else { throw NSError(domain:"HelpPaneTests",code:7,userInfo:[NSLocalizedDescriptionKey:"No active document for context help"]) }
-        let h=v.helpPane, operation=doc.operationName, entry=v.analysisCatalog["TPaired"]
+        let h=v.helpPane, entry=v.analysisCatalog["TPaired"]
         try check(entry?["help"] as? String == "Help/parametric_methods/paired_t.htm","The paired t entry gives its catalogue page")
-        defer { v.analysisCatalog["TPaired"]=entry; doc.operationName=operation }
+        let form=v.newDocument(kind:"operation",title:"Form fixture",html:"<!doctype html><p>Form</p>")
+        form.operationName="TPaired"
+        defer { v.analysisCatalog["TPaired"]=entry; v.remove(form); v.tabs.selectTabViewItem(doc.item) }
         h.showTopic("1213")
         try await until(h.web,"location.pathname==='/methods/method_selection.htm' && document.readyState==='complete'")
         v.analysisCatalog["TPaired"]?["help"]="Help/parametric_methods/no_such_page.htm"
-        doc.operationName="TPaired"
         v.currentMethodHelp()
         try await until(h.web,"location.pathname==='/contents.htm' && document.readyState==='complete'")
         try await settle()
@@ -1080,6 +1087,160 @@ import WebKit
             try check(pane.notice.stringValue == topicUnavailable,"\(name), with a help ID the help does not map, shows the help contents and Windows's status line")
         }
         v.calculatorPane.hide()
+    }
+    @MainActor static func pressF1(_ v: Viewer) async throws { try await press(v.window,String(UnicodeScalar(0xF704)!),122) }
+    /// Asks for help in one of the app's ways, with another topic in the pane first, and waits for the page that should answer.
+    @MainActor static func checkHelpPage(_ v: Viewer,_ page: String,_ message: String,_ request: () async throws -> Void) async throws {
+        let web=v.helpPane.web
+        v.helpPane.showTopic("1213")
+        try await until(web,"location.pathname==='/methods/method_selection.htm' && document.readyState==='complete'")
+        try await request()
+        try await until(web,"location.pathname===\(literal(page)) && document.readyState==='complete'")
+        try check(true,message)
+    }
+    static let pairedPage = "/parametric_methods/paired_t.htm", ranksPage = "/nonparametric_methods/mann_whitney.htm"
+    /// F1 in a report is for the result the cursor is in, the one the toolbar's Method Help explains, and not for the report's
+    /// last result. Text belongs to no analysis, so F1 there opens the Report window topic, as on Windows.
+    @MainActor static func checkReportHelp(_ v: Viewer) async throws {
+        guard let worksheet=v.active else { throw NSError(domain:"HelpPaneTests",code:8,userInfo:[NSLocalizedDescriptionKey:"No active document beside the report"]) }
+        let report=v.makeReport(), reportPage="/basics/report_window.htm"
+        defer { v.remove(report); v.tabs.selectTabViewItem(worksheet.item) }
+        let toolbarHelp="document.querySelector('[data-command=methodHelp]')"
+        func add(_ entry: ReportEntry) async throws {
+            v.appendReport(entry,to:report)
+            try await until(report.web,"!!document.querySelector('[data-result-id=\(entry.id)]') && !!\(toolbarHelp)")
+        }
+        /// Puts the cursor in an item of the report and waits until the page's toolbar follows it there.
+        func cursor(_ id: String) async throws {
+            _ = try await js(report.web,"(()=>{getSelection().selectAllChildren(document.querySelector('[data-result-id=\(id)] p'));return true})()")
+            try await until(report.web,"document.querySelector('[data-command=continueInR]').dataset.target===\(literal(id))")
+        }
+        func pressToolbarHelp() async throws { _ = try await js(report.web,"(()=>{\(toolbarHelp).click();return true})()") }
+        try await until(report.web,"!!\(toolbarHelp)")
+        try await checkHelpPage(v,reportPage,"F1 in an empty report opens the Report window topic") { try await pressF1(v) }
+        try await add(ReportEntry(id:"help-paired",title:"Paired",operation:"TPaired",body:"<p>Paired result</p>",record:nil,helpPath:"Help"+pairedPage))
+        try await add(ReportEntry(id:"help-ranks",title:"Ranks",operation:"MannWhitney",body:"<p>Ranks result</p>",record:nil,helpPath:"Help"+ranksPage))
+        try await checkHelpPage(v,ranksPage,"F1 in a report whose cursor is in no result opens the latest result's topic") { try await pressF1(v) }
+        try await cursor("help-paired")
+        try await checkHelpPage(v,pairedPage,"F1 opens the topic of the result the cursor is in, not of the report's last result") { try await pressF1(v) }
+        try await checkHelpPage(v,pairedPage,"the toolbar's Method Help opens the same topic as F1") { try await pressToolbarHelp() }
+        try await cursor("help-ranks")
+        try await checkHelpPage(v,ranksPage,"F1 follows the cursor to another result") { try await pressF1(v) }
+        try await add(ReportEntry(id:"help-note",title:"Text",operation:"",body:"<p>A note</p>",record:nil))
+        try await cursor("help-paired")
+        try await checkHelpPage(v,pairedPage,"F1 opens the topic of the result the cursor is in when the report ends with text") { try await pressF1(v) }
+        try await cursor("help-note")
+        try check((try await js(report.web,"\(toolbarHelp).disabled")) as? Bool == true,"the toolbar's Method Help is dimmed while the cursor is in text")
+        try await checkHelpPage(v,reportPage,"F1 with the cursor in text opens the Report window topic") { try await pressF1(v) }
+        try check(v.active === report,"F1 leaves the report in front")
+    }
+    /// Help in a script window is for the result its script came from. An empty window, and a script of no result, have the
+    /// R script window's own topic (Windows's frmScript.HelpTopic).
+    @MainActor static func checkScriptHelp(_ v: Viewer) async throws {
+        guard let worksheet=v.active else { throw NSError(domain:"HelpPaneTests",code:9,userInfo:[NSLocalizedDescriptionKey:"No active document beside the script"]) }
+        let windowPage="/basics/r_script_window.htm"
+        defer { v.tabs.selectTabViewItem(worksheet.item) }
+        /// The window empty, with a script of the user's own, with a result's script, and with that script cleared.
+        func checkWindow(_ name: String,_ doc: Document,_ write: (String) async throws -> Void,_ pressHelp: () async throws -> Void) async throws {
+            func both(_ page: String,_ what: String) async throws {
+                try await checkHelpPage(v,page,"Help in \(name) \(what)",pressHelp)
+                try await checkHelpPage(v,page,"F1 in \(name) \(what)") { try await pressF1(v) }
+            }
+            try await both(windowPage,"that is empty opens the R script window topic")
+            try await write("x <- 1")
+            try await both(windowPage,"that holds the user's own script opens the R script window topic")
+            doc.operationName="TPaired"
+            try await both(pairedPage,"that holds a result's script opens the result's topic")
+            try await write("")
+            try await both(windowPage,"whose result's script has been cleared opens the R script window topic")
+        }
+        // The console's own page would start R, so a plain page stands in for it and posts what its Help button posts;
+        // Tests/r-console-document-checks.swift presses the button itself.
+        let console=v.newDocument(kind:"r",title:"Console help fixture")
+        defer { v.remove(console) }
+        let pane=RConsolePane(viewer:v,document:console,script:"",saved:true,autoRun:false)
+        console.rConsolePane=pane
+        console.web.loadHTMLString("<!doctype html><title>Console help fixture</title><p>Fixture</p>",baseURL:v.root)
+        try await until(console.web,"!!window.webkit?.messageHandlers?.statsDirectRConsole")
+        func post(_ action: String,_ source: String = "") async throws {
+            let message="{protocolVersion:1,sessionId:\(literal(pane.session.sessionId)),generation:\(pane.session.generation),action:\(literal(action)),source:\(literal(source))}"
+            _ = try await js(console.web,"(()=>{window.webkit.messageHandlers.statsDirectRConsole.postMessage(\(message));return true})()")
+        }
+        try await checkWindow("an R console",console,{ source in
+            try await post("scriptChanged",source)
+            try await nativeUntil { pane.sourceText == source }
+        },{ try await post("help") })
+        let script=v.makeRScript(language:"CSharp")
+        defer { v.remove(script) }
+        guard let editor=script.rPane?.editor, let view=script.rPane?.view else { throw NSError(domain:"HelpPaneTests",code:10,userInfo:[NSLocalizedDescriptionKey:"The script window has no editor"]) }
+        func buttons(_ view: NSView) -> [NSButton] { (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons) }
+        guard let button=buttons(view).first(where: { $0.title == "Method Help" }) else { throw NSError(domain:"HelpPaneTests",code:11,userInfo:[NSLocalizedDescriptionKey:"The script window has no Method Help button"]) }
+        try await checkWindow("a C# script window",script,{ editor.string=$0 },{ button.performClick(nil) })
+        try check(v.active === script,"F1 and Method Help leave the script window in front")
+    }
+    /// F1 in a workbook is for the worksheet. While its columns are being picked, it is for the analysis that waits for them, as on
+    /// Windows (SDApplication.ShowHelp). Tests/worksheet-ux-driver.swift does the same in a real pick.
+    @MainActor static func checkWorksheetHelp(_ v: Viewer) async throws {
+        guard let worksheet=v.active, worksheet.kind == "grid" else { throw NSError(domain:"HelpPaneTests",code:12,userInfo:[NSLocalizedDescriptionKey:"No worksheet in front"]) }
+        let sheetPage="/basics/worksheet.htm"
+        func both(_ page: String,_ what: String) async throws {
+            try await checkHelpPage(v,page,"F1 in a worksheet \(what)") { try await pressF1(v) }
+            try await checkHelpPage(v,page,"Help on the toolbar of a worksheet \(what)") {
+                _ = try await js(worksheet.web,"(()=>{document.querySelector('[data-command=worksheetHelp]').click();return true})()")
+            }
+        }
+        try await both(sheetPage,"opens the worksheet topic")
+        let form=v.newDocument(kind:"operation",title:"Form fixture",html:"<!doctype html><p>Form</p>")
+        defer { worksheet.worksheetRangePick=nil; v.remove(form); v.tabs.selectTabViewItem(worksheet.item) }
+        form.operationName="TPaired"
+        v.tabs.selectTabViewItem(worksheet.item)
+        worksheet.worksheetRangePick=(form.id,"","help-fixture",false)
+        try await both(pairedPage,"whose columns are being picked opens the topic of the analysis")
+        worksheet.worksheetRangePick=nil
+        try await both(sheetPage,"opens the worksheet topic again once the columns are picked")
+        try check(v.active === worksheet,"F1 and Help leave the worksheet in front")
+    }
+    /// Learning has its own topic. Graphical models answers F1 with the short guide its Help page promises, wherever the keyboard is
+    /// in the window but in the Help pane, where F1 asks for the Help page itself.
+    @MainActor static func checkLocalTabHelp(_ v: Viewer) async throws {
+        guard let worksheet=v.active else { throw NSError(domain:"HelpPaneTests",code:13,userInfo:[NSLocalizedDescriptionKey:"No active document beside the tabs"]) }
+        let policy=UserDefaults.standard.object(forKey:"DisableOnlineTutor")
+        UserDefaults.standard.set(true,forKey:"DisableOnlineTutor")
+        defer {
+            v.tabs.selectTabViewItem(worksheet.item)
+            if let policy { UserDefaults.standard.set(policy,forKey:"DisableOnlineTutor") } else { UserDefaults.standard.removeObject(forKey:"DisableOnlineTutor") }
+        }
+        v.openLearning()
+        guard let learning=v.active, learning.kind == "learn" else { throw NSError(domain:"HelpPaneTests",code:14,userInfo:[NSLocalizedDescriptionKey:"Learning did not open"]) }
+        defer { v.remove(learning) }
+        try await until(learning.web,"document.readyState==='complete'")
+        try await checkHelpPage(v,"/basics/learning.htm","F1 in Learning opens the Learning topic") { try await pressF1(v) }
+        try check(v.active === learning,"F1 leaves Learning in front")
+
+        v.showGraphicalModels()
+        guard let editor=v.graphicalModels, let diagram=editor.document else { throw NSError(domain:"HelpPaneTests",code:15,userInfo:[NSLocalizedDescriptionKey:"Graphical models did not open"]) }
+        defer { v.remove(diagram); editor.shutdown() }
+        try await nativeUntil { editor.ready }
+        let guide="document.getElementById('dialog').open", modelsPage="/graphics/graphical_models.htm"
+        v.helpPane.showTopic("1213")
+        try await until(v.helpPane.web,"location.pathname==='/methods/method_selection.htm' && document.readyState==='complete'")
+        // A click on a tab leaves the keyboard with the window, not with the page.
+        v.window.makeFirstResponder(nil)
+        try await pressF1(v)
+        try await until(editor.web,guide)
+        let paneKept=v.helpPane.web.url?.path == "/methods/method_selection.htm"
+        try check(paneKept && editor.hasKeyboard,"F1 in Graphical models opens its short guide, which takes the keyboard, and leaves the Help pane as it is")
+        try await pressF1(v)
+        let guideKept=(try await js(editor.web,guide)) as? Bool == true
+        try check(guideKept,"F1 with the short guide open leaves it open")
+        try await press(v.window,"\u{1b}",53)
+        try await until(editor.web,"!"+guide)
+        try await checkHelpPage(v,modelsPage,"F1 with the keyboard in the Help pane opens the Help page of Graphical models") {
+            v.window.makeFirstResponder(v.helpPane.web)
+            try await pressF1(v)
+        }
+        let guideShut=(try await js(editor.web,guide)) as? Bool == false
+        try check(guideShut && v.active === diagram,"which opens no guide behind it and leaves the diagram in front")
     }
     #endif
 }

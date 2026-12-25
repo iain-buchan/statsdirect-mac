@@ -26,7 +26,7 @@ cat("Proportion difference =", six((s - t) / n), "\n")
 # symmetric, so the outcomes at least as far from 7 as s = 12 are 0 to 2 and 12 to 14,
 # and binom.test's two sided P (0.0129) is twice the one sided P. mcnemar.test() on the
 # 2 by 2 table gives the continuity corrected chi-square approximation instead.
-print(binom.test(s, s + t, p = 0.5, conf.level = confidence))
+if (s + t > 0) print(binom.test(s, s + t, p = 0.5, conf.level = confidence))   # with no such pairs P is 1
 
 # One sided and mid P values. The one sided P is the lower tail of the smaller of
 # s and t; mid P counts the observed value with half weight. Two sided P is twice

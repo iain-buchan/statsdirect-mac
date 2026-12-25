@@ -162,7 +162,7 @@ import CoreFoundation
         let id = state == "continuation" ? (commandId ?? UUID().uuidString) : UUID().uuidString
         let payload = id + "\n" + source
         guard payload.utf8.count <= RConsoleFIFOChannel.maximumPayload else {
-            emit(["type": "notice", "text": "This console submission exceeds the prototype's 8 MiB input limit."]); publishCurrentState(); return false
+            emit(["type": "notice", "text": "This is more than the 8 MiB that can be sent to the R console at once."]); publishCurrentState(); return false
         }
         commandId = id; inputRequestId = nil; state = "busy"
         emit(["type": "inputEcho", "text": source, "prompt": prompt, "origin": origin, "commandId": id])
@@ -329,7 +329,7 @@ import CoreFoundation
                 consumeWorker(event)
                 if closing || eventReader == nil { return false }
             }
-            if eventBuffer.count > maximumEventBytes { fail("An R console event exceeds the prototype's size limit.") }
+            if eventBuffer.count > maximumEventBytes { fail("R sent more at once than the console can take.") }
             return !bytes.isEmpty
         } catch { fail("The private R event channel could not be read: " + error.localizedDescription); return false }
     }

@@ -57,6 +57,9 @@ extension PropensityChecks {
         try await press(guide, "#weight")
         try await press(guide, "[name='target'][value='ATT']")
         try await choose(guide, "#plan", eligibility)
+        _ = try await page(guide, "q('#plan').dispatchEvent(new FocusEvent('focusin',{bubbles:true}))")
+        try check(try await holds(guide, "q('#plan').spellcheck && q('#plan').getAttribute('autocorrect')==='off' && [...document.querySelectorAll('input')].every(field=>!field.spellcheck)"),
+                  "typed values are not changed, and a misspelt word in the note is marked only")
         try await press(guide, "#confirmStudy")
         try await press(guide, "#next")
         try await press(guide, "#allLinear")
@@ -107,11 +110,11 @@ extension PropensityChecks {
     /// Every value of the training columns against the file that Windows' tests hold, and the columns before them.
     static func teachingData(_ book: Document) async throws {
         let held = try await read(book, "Regression"), people = try people()
-        let letters = ["CJ", "CK", "CL", "CM", "CN", "CO", "CP", "CQ", "CR", "CS"]
+        let letters = ["CI", "CJ", "CK", "CL", "CM", "CN", "CO", "CP", "CQ", "CR"]
         let headings = ["Training ID", "Training", "Age (training)", "Education", "Race (training)", "Married", "No diploma", "Earnings 1974", "Earnings 1975", "Earnings 1978"]
         let block = held.names.suffix(10)
-        try check(held.names.count > 20 && !held.names.contains { $0.0 == "CI" } && block.map(\.0) == letters && block.map(\.1) == headings,
-                  "the training variables are columns CJ to CS, and the empty column before them is not offered")
+        try check(held.names.count > 20 && block.map(\.0) == letters && block.map(\.1) == headings,
+                  "the training variables are columns CI to CR, the last ten")
         var differences = 0
         for (j, letter) in letters.enumerated() {
             let values = held.columns[letter] ?? []
@@ -146,37 +149,45 @@ extension PropensityChecks {
         try await pick("exposure")
         let asked = try await js(book.web, "return document.querySelector('.range-picker').innerText") as? String ?? ""
         try check(asked.contains("Select treatment or exposure (1 column)"), "the worksheet's own selection bar asks for the treatment column")
+        // F1 is then for the analysis that waits for the columns, as on Windows, and not for the worksheet they are picked on.
+        v.currentMethodHelp()
+        try await wait("the chapter, during a pick") {
+            v.helpPane.visible && v.helpPane.web.url?.path == "/regression_and_correlation/propensity_scores.htm"
+        }
+        try check(v.active === book && guide.picking, "F1 while columns are being picked opens the chapter of this analysis, and the pick goes on")
+        v.helpPane.hide()
+        try await wait("Help closed") { !v.helpPane.visible }
         try await bar("Cancel")
         try await back("Cancel returns to the guide")
         try check(try await holds(guide, emptyRoles), "Cancel in the selection bar chooses nothing and returns to the guide")
 
-        // CK and CL are columns 89 and 90 of the worksheet: 88 and 89 from nought.
+        // CJ and CK are columns 89 and 90 of the worksheet: 88 and 89 from nought.
         try await pick("exposure")
-        try await grid(book, "selectCells({x:88,y:1,width:2,height:2})")
-        try await wait("the selection shown") { try await js(book.web, "return document.querySelector('.range-picker span').textContent.includes('CK')") as? Bool == true }
+        try await grid(book, "selectCells({x:87,y:1,width:2,height:2})")
+        try await wait("the selection shown") { try await js(book.web, "return document.querySelector('.range-picker span').textContent.includes('CJ')") as? Bool == true }
         try await bar("Use selection")
         try await wait("the refusal in the bar") {
             try await js(book.web, "return document.querySelector('.range-picker [role=alert]')?.textContent.includes('just one visible column')===true") as? Bool == true
         }
         try check(v.active === book && guide.picking, "two columns are refused for the treatment, in the bar, where the selection can be corrected")
-        try await grid(book, "selectCells({x:88,y:2,width:1,height:2})")
+        try await grid(book, "selectCells({x:87,y:2,width:1,height:2})")
         try await wait("the corrected selection") { try await js(book.web, "return !document.querySelector('.range-picker [role=alert]')") as? Bool == true }
         try await bar("Use selection")
         try await back("Use selection returns to the guide")
-        try await until(guide, "role('exposure')==='CK' && !role('outcome') && !role('baseline') && !role('id')", "the treatment")
+        try await until(guide, "role('exposure')==='CJ' && !role('outcome') && !role('baseline') && !role('id')", "the treatment")
         try check(true, "the column chosen on the worksheet becomes the treatment, and nothing else is chosen")
 
         // Coming back to the guide's tab ends a choice that is still open.
         try await pick("outcome")
         try await front(v, guide.document)
         try await back("coming back ends the choice")
-        let kept = try await holds(guide, "role('exposure')==='CK' && !role('outcome')")
+        let kept = try await holds(guide, "role('exposure')==='CJ' && !role('outcome')")
         let closed = try await js(book.web, "return !document.querySelector('.range-picker')") as? Bool
         try check(kept && closed == true,
                   "coming back to the guide ends the choice of columns and keeps the roles")
 
         // A selection on another worksheet assigns nothing, and says where to select.
-        try await column(guide, "CS")
+        try await column(guide, "CR")
         try await front(v, book)
         try await sheet(book, "Nonparametric")
         try await front(v, guide.document)
@@ -189,19 +200,19 @@ extension PropensityChecks {
         try check(v.active === guide.document, "columns are chosen only on the guide's own worksheet, and the guide says which that is")
         try await front(v, book)
         try await sheet(book, "Regression")
-        try await grid(book, "selectCells({x:86,y:1,width:2,height:1})")
+        try await grid(book, "selectCells({x:95,y:1,width:2,height:1})")
         try await front(v, guide.document)
         try await press(guide, "#useSelection")
-        try await until(guide, "q('#notice').innerText.includes('Column CI is hidden or has no heading') && role('baseline')===''", "a selection with a column that has no heading assigns nothing")
+        try await until(guide, "q('#notice').innerText.includes('Column CS is hidden or has no heading') && role('baseline')===''", "a selection with a column that has no heading assigns nothing")
         try await front(v, book)
-        try await grid(book, "selectCells({x:89,y:2,width:7,height:2})")
+        try await grid(book, "selectCells({x:88,y:2,width:7,height:2})")
         try await front(v, guide.document)
         try check(try await holds(guide, "role('baseline')===''"), "a new selection on the worksheet never assigns columns on its own")
         try await press(guide, "#useSelection")
-        try await until(guide, "role('baseline')==='CL,CM,CN,CO,CP,CQ,CR' && role('outcome')==='CS' && !role('id')", "seven baseline variables from the worksheet's selection")
+        try await until(guide, "role('baseline')==='CK,CL,CM,CN,CO,CP,CQ' && role('outcome')==='CR' && !role('id')", "seven baseline variables from the worksheet's selection")
         try await press(guide, "[data-role='id']")
-        try await column(guide, "CJ")
-        try await until(guide, "role('id')==='CJ'", "the record ID")
+        try await column(guide, "CI")
+        try await until(guide, "role('id')==='CI'", "the record ID")
         try check(true, "baseline variables come from the worksheet's selection, and the outcome and the record ID from the list")
     }
 
@@ -214,11 +225,68 @@ extension PropensityChecks {
         try check(rules == true, "the page has its own print layout")
     }
 
+    /// The optional editor uses the reviewed rows, but neither submits the R script nor creates a result.
+    static func editScript(_ v: Viewer, _ guide: PropensityGuide, pairs: Int) async throws -> String {
+        let tabs = v.documents.count
+        func results() -> [String] { v.documents.flatMap { ($0.reportEntries ?? []).map(\.id) } }
+        let before = results(), sharing = v.aiSharing
+        let revision = sharing.revision, history = sharing.historyRevision, approved = sharing.accepted
+        let document = sharing.shareDocument, workbook = sharing.shareWorkbook
+        try await until(guide, "q('#run') && !q('#run').disabled && q('#editScript') && !q('#editScript').disabled", "Run and Edit R script are both available")
+        try await press(guide, "#editScript")
+        try await wait("the standalone R editor") { !guide.writing && v.active?.kind == "r" }
+        guard let tab = v.active, let pane = tab.rConsolePane else { throw failure("No editable R tab") }
+        try check(v.documents.count == tabs + 1 && results() == before && v.propensityGuides.contains(where: { $0 === guide }),
+                  "Edit R script opens one new tab, leaves the guide open and creates no report or result")
+        try check(tab.operationName == PropensityGuide.operation && v.methodHelpPath(tab) == PropensityGuide.helpPath,
+                  "the editor keeps the method's own Help")
+        try await wait("a ready R editor without running the script") {
+            guard pane.session.state == "ready", !tab.web.isLoading else { return false }
+            return try await js(tab.web, "return window.StatsDirectRConsole?.snapshot()?.state === 'ready'") as? Bool == true
+        }
+        let code = pane.sourceText
+        let idle = try await js(tab.web, """
+            const s=StatsDirectRConsole.snapshot(), editor=document.getElementById('script-source');
+            return s.mode==='script' && !s.history.length && !s.transcript.some(e=>e.kind==='input') &&
+                !!editor && !editor.readOnly && !editor.disabled && editor.value===s.script && s.script.includes('d <- data.frame(');
+            """) as? Bool
+        try check(idle == true && !pane.isBusy && !pane.hasWorkspace && !pane.aiWrittenScript,
+                  "Script is editable and ready with no command, execution or prior workspace")
+        let top = try await js(tab.web, """
+            const editor=document.getElementById('script-source');
+            return document.activeElement===editor && editor.selectionStart===0 && editor.selectionEnd===0 && editor.scrollTop===0 && editor.scrollHeight>editor.clientHeight;
+            """) as? Bool
+        try check(top == true, "a long script opens at its first line, where its settings are")
+        let method = pairs == 0 ? "lm(outcome ~ treated" : "matching <- list("
+        try check(code.contains(method) && code.contains("includeEffect <- TRUE") && code.contains("d <- data.frame(") &&
+                  !code.contains("NSW1") && !code.contains("PSID") && !code.contains(eligibility),
+                  "the reviewed analysis has data and its own method without person IDs or the eligibility note")
+        try check(sharing.revision == revision && sharing.historyRevision == history && sharing.accepted == approved &&
+                  sharing.shareDocument == document && sharing.shareWorkbook == workbook,
+                  "opening the editor does not change sharing or consent")
+        _ = try await js(tab.web, """
+            const editor=document.getElementById('script-source');
+            editor.value+='# local edit'; editor.dispatchEvent(new Event('input',{bubbles:true})); return true;
+            """)
+        try await wait("local edits in the R tab") { pane.sourceText.hasSuffix("# local edit") }
+        try check(pane.hasUnsavedChanges && !pane.hasWorkspace && results() == before, "editing the script stays local and never runs it")
+        v.remove(tab)
+        try await front(v, guide.document)
+        try await until(guide, "q('#run') && !q('#run').disabled && q('#editScript') && !q('#editScript').disabled", "return to the unchanged reviewed design")
+        return code
+    }
+
     /// Presses Design report or Run and checks the item that reaches the report.
     static func report(_ v: Viewer, _ guide: PropensityGuide, effect: Bool, pairs: Int) async throws -> ReportEntry {
         let earlier = v.documents.first { $0.kind == "report" }?.reportEntries?.count ?? 0
         let tabs = v.documents.count, opens = earlier == 0 ? 1 : 0
-        if effect { try await press(guide, "#accept"); try await press(guide, "#next") }
+        try check(try await holds(guide, "!q('#editScript')"), "Edit R script stays unavailable before final review")
+        var draft: String?
+        if effect {
+            try await press(guide, "#accept")
+            try await press(guide, "#next")
+            draft = try await editScript(v, guide, pairs: pairs)
+        }
         try await press(guide, effect ? "#run" : "#design")
         try await wait("the result in the report") { v.active?.kind == "report" && v.active?.reportEntries?.count == earlier + 1 && !guide.writing }
         guard let output = v.active, let entry = output.reportEntries?.last, let record = entry.record else { throw failure("No result with a record") }
@@ -226,9 +294,15 @@ extension PropensityChecks {
         try check(entry.title == caption && entry.operation == "PropensityMatchedAnalysis" && entry.recipe && entry.helpPath == PropensityGuide.helpPath,
                   "the result has the analysis name, its Help page and a recipe for Continue in R")
 
+        if let draft {
+            // Only the first comment, the time of the run, may differ.
+            let replay = try await script(v, entry)["text"] as? String ?? ""
+            try check(draft.drop(while: { $0 != "\n" }) == replay.drop(while: { $0 != "\n" }),
+                      "Edit R script and Continue in R use identical data, settings and code")
+        }
         let run = object(record), settings = run["parameters"] as? [String: Any] ?? [:]
         let input = (run["inputs"] as? [[String: Any]])?.first ?? [:], columns = input["columns"] as? [[String: Any]] ?? []
-        let plan = settings["target"] as? String == "ATT" && settings["includeEffect"] as? Bool == effect && settings["exposure"] as? String == "CK"
+        let plan = settings["target"] as? String == "ATT" && settings["includeEffect"] as? Bool == effect && settings["exposure"] as? String == "CJ"
         let sizes = (settings["vars"] as? [Any])?.count == 7 && (settings["rows"] as? [Any])?.count == 614 && columns.count == (effect ? 9 : 8)
         try check(run["title"] as? String == caption && input["sheet"] as? String == "Regression" && input["mode"] as? String == "PropensityRows" && plan && sizes,
                   effect ? "the record keeps the design, its rows and the released outcome" : "the record of a design keeps no pointer to the outcome")
@@ -303,18 +377,23 @@ extension PropensityChecks {
         try await front(v, book)
         let before = book.gridVersion
         // Row 2 of the worksheet is the first person: Age (training) is 37.
-        try await edit(book, column: 89, row: 1, "38")
+        try await edit(book, column: 88, row: 1, "38")
         try await wait("the edit") { book.gridVersion > before && !book.gridValuePending }
         try await front(v, guide.document)
         try await until(guide, "q('#reload') && document.body.innerText.includes('The worksheet has changed. Reload the data and review your design again.')", "an edit to the worksheet is noticed")
         try check(try await holds(guide, "!q('#run') || q('#run').disabled || q('#run').closest('[inert]')!=null"), "an analysis of a worksheet that has changed cannot be run")
+        try check(try await holds(guide, "!q('#editScript') || q('#editScript').disabled || q('#editScript').closest('[inert]')!=null"), "a stale guide cannot open an R script")
+        let printOffered = offered(v, #selector(Viewer.printPage)).enabled
+        try check(!guide.canPrint && !printOffered, "the pre-edit design cannot be printed from the stale guide")
         let changed = try await script(v, matched), text = changed["text"] as? String ?? ""
         try check(changed["dataUnavailable"] as? Bool == true && text.contains("A worksheet column has changed since this analysis.") && !text.contains("d <- data.frame("),
                   "Continue in R refuses a column that has changed since the analysis")
-        try await edit(book, column: 89, row: 1, "37")
-        try check(try await script(v, matched)["dataUnavailable"] as? Bool != true, "with the value as it was, Continue in R writes the script again")
+        try await edit(book, column: 88, row: 1, "37")
+        let restored = try await script(v, matched), refusal = restored["dataUnavailable"] as? Bool == true ? restored["text"] as? String ?? "" : ""
+        try check(refusal.isEmpty, "with the value as it was, Continue in R writes the script again\(refusal.isEmpty ? "" : ": " + refusal.prefix(300))")
         try await press(guide, "#reload")
-        try await until(guide, "role('exposure')==='CK' && !q('#run') && !q('#reload')", "Reload worksheet restarts the review with the same variables")
+        try await until(guide, "role('exposure')==='CJ' && !q('#run') && !q('#reload')", "Reload worksheet restarts the review with the same variables")
+        try check(guide.canPrint && offered(v, #selector(Viewer.printPage)).enabled, "printing returns after a successful reload")
         v.closeDocument(guide.document)
 
         // The same workbook from its file, once it is closed: every result is read again without the grid.

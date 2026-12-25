@@ -109,10 +109,12 @@ jobs:
           python3 Tests/test_content_build.py
           python3 Scripts/check-content-imports.py
           mkdir -p .build/swift-cache
-          swiftc -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache Sources/LearningLibrary.swift Tests/learning-library-test.swift -o .build/learning-library-test
+          swiftc -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache Sources/CheckedJSON.swift Sources/LearningLibrary.swift Tests/learning-library-test.swift -o .build/learning-library-test
           .build/learning-library-test Content/Learn/lessons.json Content/analysis-menu.json
           python3 Tests/test_app_bundle_check.py
+      # A suite that fails does not hide the ones after it: they all run, and the group fails all the same.
       - name: Build the application
+        id: build
         run: |
           mkdir -p .build/swift-cache
           DOTNET="$(command -v dotnet)" ./build.sh
@@ -121,16 +123,16 @@ jobs:
         # chart and R pane suites after it found it there; now every group has it before its own steps.
         run: R_SCRIPT="$(command -v Rscript)" bash Scripts/prepare-r-console-svg.sh
       - name: Committed bundles match their sources
-        if: matrix.group == 'engine'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'engine' }}
         run: |
           node Grid/build.mjs && node Report/build.mjs && node Learn/build.mjs
           git diff --exit-code --stat -- Content/Grid Content/Report Content/Learn Content/AI
           python3 Tests/test_packaged_content.py "$PWD/StatsDirect.app"
       - name: AppKit R quit lifecycle
-        if: matrix.group == 'r'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'r' }}
         run: bash Scripts/test-r-console-termination.sh "$PWD/StatsDirect.app/Contents/MacOS/RConsoleWorker"
       - name: Update discovery and installation
-        if: matrix.group == 'engine'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'engine' }}
         run: |
           swiftc -g -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache Sources/UpdateService.swift Sources/UpdateDownload.swift Tests/update-service-test.swift -o .build/update-service-test
           .build/update-service-test --app "$PWD/StatsDirect.app"
@@ -138,30 +140,30 @@ jobs:
           .build/update-installer-test
           bash Scripts/test-update-host.sh
       - name: Use my AI, the model choice and the allowance
-        if: matrix.group == 'ai'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'ai' }}
         run: Scripts/test-use-my-ai.sh "$PWD/StatsDirect.app"
       - name: Conversation R replay and Learning recovery
-        if: matrix.group == 'engine'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'engine' }}
         run: |
           RSCRIPT="$(command -v Rscript)" bash Scripts/test-conversation-r.sh
           bash Scripts/test-learning-recovery.sh
       - name: Engine and R comparison tests
-        if: matrix.group == 'engine'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'engine' }}
         run: ./test.sh
       - name: Worksheet column selection gestures
-        if: matrix.group == 'forms'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'forms' }}
         run: Scripts/test-grid-selection.sh
       - name: Mac parity workflows
-        if: matrix.group == 'forms'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'forms' }}
         run: bash Scripts/test-mac-parity.sh
       - name: Paired t-test workflow
-        if: matrix.group == 'forms'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'forms' }}
         run: Scripts/test-paired-workflow.sh
       - name: Analysis follow-on workflows
-        if: matrix.group == 'forms'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'forms' }}
         run: bash Scripts/test-follow-on-workflow.sh
       - name: Graphical models
-        if: matrix.group == 'forms'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'forms' }}
         run: |
           tests=Tests/GraphicalModels
           node --test "$tests/model.test.mjs"
@@ -178,10 +180,10 @@ jobs:
           python3 "$tests/workbook-check.py" --exchange "$work/windows-return.xlsx" --origin "$work/mac-origin.xlsx"
           python3 "$tests/workbook-check.py" --exchange "$work"/result-*/saved-windows-origin.xlsx --kept "$work/windows-origin.xlsx"
       - name: Propensity Scores and Regression
-        if: matrix.group == 'forms'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'forms' }}
         run: R_SCRIPT="$(command -v Rscript)" bash Scripts/test-propensity.sh "$PWD/StatsDirect.app"
       - name: Excel and data file tests
-        if: matrix.group == 'engine'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'engine' }}
         run: |
           clang++ -std=c++17 -arch arm64 Tests/workbook-driver.cpp -o .build/workbook-driver
           swiftc Sources/RInstallation.swift Sources/RConsoleSession.swift Sources/RSessionFolders.swift Sources/RDataFileIO.swift Sources/CSVFileIO.swift Sources/FileReplacement.swift Sources/Snapshot.swift Tests/data-file-driver.swift -o .build/data-file-driver
@@ -193,14 +195,14 @@ jobs:
           python3 Tests/test_excel_compatibility.py .build/workbook-driver "$(command -v node)"
           python3 Tests/test_data_files.py .build/data-file-driver "$(command -v node)"
       - name: Worksheet R import rules and examples
-        if: matrix.group == 'engine'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'engine' }}
         # The shared rules' values in R, then every shared and Mac example from an Excel file through the loader, the grid,
         # the prompt and the script to R. The workbook driver is the one the step above built.
         run: |
           node Tests/worksheet-r-rules.mjs "$(command -v Rscript)"
           python3 Tests/test_worksheet_r_examples.py .build/workbook-driver "$(command -v node)" "$(command -v Rscript)"
       - name: Propensity calculations, records and scripts
-        if: matrix.group == 'engine'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'engine' }}
         # Windows' own tests of the page's calculations and of the script behind Continue in R, from the pinned engine, then
         # the record and its script through the Mac's engine. ./test.sh above built the engine driver.
         run: |
@@ -208,42 +210,42 @@ jobs:
           (cd FullEngine/Upstream/tests/Propensity && STATSDIRECT_RSCRIPT="$(command -v Rscript)" node --test weighting.test.cjs matching.test.cjs recipe.test.cjs)
           python3 Tests/Propensity/test_record.py Tests/engine-driver
       - name: Offline HTML5 help
-        if: matrix.group == 'engine'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'engine' }}
         run: |
           python3 Tests/test_desktop_help.py
           dotnet run --project Tests/HelpKeywordIndexDotNet -c Release -- Tests/help-keyword-index-dotnet10.json
           Scripts/test-help-pane.sh
       - name: Calculator
-        if: matrix.group == 'engine'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'engine' }}
         run: |
           clang++ -std=c++17 -arch arm64 Tests/calculator-driver.cpp -o .build/calculator-driver
           python3 Tests/test_calculator.py
           Scripts/test-calculator-pane.sh
       - name: Analysis selection and forms
-        if: matrix.group == 'forms'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'forms' }}
         run: Scripts/test-analysis-workflow.sh
       - name: Report export
-        if: matrix.group == 'forms'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'forms' }}
         run: Scripts/test-report-export.sh
       - name: Office SVG clipboard fonts
-        if: matrix.group == 'forms'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'forms' }}
         run: bash Scripts/test-office-svg.sh
       - name: Chart PNG export cancellation and cleanup
-        if: matrix.group == 'r'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'r' }}
         run: bash Scripts/test-r-chart-export-lifetime.sh
       - name: Chart PNG export rendering
-        if: matrix.group == 'r'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'r' }}
         run: bash Scripts/test-r-chart-export-render.sh
       - name: Unified document toolbars
-        if: matrix.group == 'forms'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'forms' }}
         run: Scripts/test-unified-toolbar.sh
       - name: Legacy R pane integration and output
-        if: matrix.group == 'r'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'r' }}
         run: |
           Scripts/test-r-integration.sh
           Scripts/test-r-pane.sh
       - name: Native R architecture and first-use setup
-        if: matrix.group == 'r'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'r' }}
         run: |
           R_SCRIPT="$(command -v Rscript)" bash Scripts/prepare-r-console-svg.sh
           python3 Tests/test_r_console_setup.py
@@ -251,13 +253,13 @@ jobs:
           swiftc -target arm64-apple-macosx14.0 Sources/RInstallation.swift Tests/r-runtime-architecture-checks.swift -o .build/r-runtime-architecture-checks -framework CryptoKit
           .build/r-runtime-architecture-checks
       - name: R+ delivery
-        if: matrix.group == 'r'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'r' }}
         # Worksheet R rules 6.1 and 6.2 without launching R.app or RStudio: the start-up file under Rscript, R+ file names
         # and leftover clean-up on fake folders, and the app's own console worker after its host is killed. R_SCRIPT also
         # reaches Scripts/prepare-r-console-svg.sh, which the script runs, as in the step above.
         run: R_SCRIPT="$(command -v Rscript)" bash Scripts/test-r-delivery.sh "$PWD/StatsDirect.app/Contents/MacOS/RConsoleWorker"
       - name: Interactive R console and vector charts
-        if: matrix.group == 'r'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'r' }}
         # The failing check and the runner's environment become annotations, which the public API shows without the job log.
         run: |
           echo "::notice title=Environment::image ${ImageOS:-unknown} ${ImageVersion:-unknown}; macOS $(sw_vers -productVersion); $(xcodebuild -version | tr '\n' ' '); $(R --version | head -1)"
@@ -268,10 +270,10 @@ jobs:
             exit 1
           fi
       - name: Startup, recent documents and guided R setup
-        if: matrix.group == 'r'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'r' }}
         run: bash Scripts/test-startup-r-setup.sh
       - name: Worksheet, Script and Report AI and sharing
-        if: matrix.group == 'ai'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'ai' }}
         run: |
           swiftc -parse-as-library -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache Tests/live-ai-columns.swift Tests/live-ai-columns-checks.swift -o .build/live-ai-columns-checks
           .build/live-ai-columns-checks
@@ -280,16 +282,16 @@ jobs:
           Scripts/test-report-ai.sh
           Scripts/test-worksheet-ai.sh
       - name: Learning reads of approved documents
-        if: matrix.group == 'engine'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'engine' }}
         run: bash Scripts/test-learning-workspace.sh "$PWD/StatsDirect.app"
       - name: First-use AI installation and protocol
-        if: matrix.group == 'engine'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'engine' }}
         run: |
           Scripts/test-tutor-runtime.sh
           Scripts/test-tutor-protocol.sh
           Scripts/test-tutor-setup.sh
       - name: WebKit integration driver
-        if: matrix.group == 'r'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.group == 'r' }}
         run: |
           set -o pipefail
           for attempt in 1 2; do

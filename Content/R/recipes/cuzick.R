@@ -4,6 +4,9 @@
 
 # Cuzick's trend test: the StatsDirect help example (Cuzick 1985) in R
 mets <- lapply(mets, function(v) v[!is.na(v)])    # missing values are left out
+# A group without a score has its number, and scores beyond the last group are not used
+given <- seq_len(min(length(score), length(mets)))
+score <- replace(seq_along(mets), given, score[given])
 
 # R has no standard function for this test. It is a Wilcoxon-type test for trend
 # across ordered groups: T is the sum over all observations of group score

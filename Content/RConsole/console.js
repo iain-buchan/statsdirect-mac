@@ -242,7 +242,7 @@
 
   const doc = global.document, model = new ConsoleModel();
   const byId = id => doc.getElementById(id), input = byId('console-input'), script = byId('script-source'), transcript = byId('transcript');
-  let scheduled = false, renderingScript = false, focusAfterRender = false, transcriptDirty = true;
+  let scheduled = false, renderingScript = false, focusAfterRender = false, transcriptDirty = true, opened = false;
   const transcriptPointers = new Set();
   const chartRows = new WeakMap();
   let followEnd = true, lastTranscriptTop = 0, transcriptVersion = 0, followScheduled = false, followVersion = 0;
@@ -357,7 +357,12 @@
       transcriptDirty = false;
       lastTranscriptTop = transcript.scrollTop;
     }
-    if (script.value !== model.script && doc.activeElement !== script) { renderingScript = true; script.value = model.script; renderingScript = false; }
+    if (script.value !== model.script && doc.activeElement !== script) {
+      renderingScript = true; script.value = model.script; renderingScript = false;
+      // A script that is opened is shown from its first line. Setting the text leaves the cursor at its end, and the view follows the focus there.
+      if (opened) { script.setSelectionRange(0, 0); script.scrollTop = 0; }
+    }
+    opened = false;
     input.disabled = !model.acceptsInput();
     const question = model.state === 'input' ? model.entries.find(entry => entry.kind === 'question' && entry.requestId === model.requestId) : null;
     // The current prompt remains visible beside the answer even while the
@@ -511,6 +516,7 @@
       const previousSource = model.script;
       if (!model.receive(event)) return false;
       if (event.type === 'session' || event.type === 'clearOutput') resetTranscriptFollow();
+      if (event.type === 'session') opened = !script.value;
       if (['session', 'inputRequested', 'inputEcho', 'output', 'plot', 'notice', 'exited', 'capabilities', 'clearOutput'].includes(event.type)) transcriptDirty = true;
       if (previousSource !== model.script && event.type === 'inputEcho') send('scriptChanged', {source: model.script});
       if (event.type === 'inputRequested' || event.type === 'state' && ['ready', 'continuation', 'input'].includes(event.state)) focusAfterRender = true;

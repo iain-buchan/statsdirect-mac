@@ -42,9 +42,11 @@ df_res <- a["Residuals", "Df"]
 ms_res <- ss_res / df_res
 cat("Common slope", six(ss_common), 1, six(ss_common), six(ss_common / ms_res),
     pv(pf(ss_common / ms_res, 1, df_res, lower.tail = FALSE)), "\n")
-vr_between <- ss_between / 2 / ms_res
-cat("Between slopes", six(ss_between), 2, six(ss_between / 2), six(vr_between),
-    pv(pf(vr_between, 2, df_res, lower.tail = FALSE)), "\n")
+df_between <- a["group:x", "Df"]
+ms_between <- ss_between / df_between
+vr_between <- ms_between / ms_res
+cat("Between slopes", six(ss_between), df_between, six(ms_between), six(vr_between),
+    pv(pf(vr_between, df_between, df_res, lower.tail = FALSE)), "\n")
 cat("Separate residuals", six(ss_res), df_res, six(ms_res), "\n")
 within <- sum(tapply(d$y, d$group, function(v) sum((v - mean(v))^2)))
 cat("Within groups", six(within), nrow(d) - k, "\n")

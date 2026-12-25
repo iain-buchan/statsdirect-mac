@@ -13,7 +13,7 @@ chosen <- names(Filter(isTRUE, list(
   do.wdeming.nestedbootstrap = do.wdeming.nestedbootstrap, do.paba = do.paba,
   do.paba.nestedbootstrap = do.paba.nestedbootstrap, do.pabalarge = do.pabalarge,
   do.pabalarge.nestedbootstrap = do.pabalarge.nestedbootstrap)))
-if (!length(chosen)) stop("Select at least one regression method.")
+if (!length(chosen)) cat("No regression method was selected.\n")
 regressions <- list(
   do.deming.jackknife = c("Deming", "jackknife"), do.deming.bootstrap = c("Deming", "bootstrap"),
   do.deming.analytical = c("Deming", "analytical"), do.wdeming.jackknife = c("WDeming", "jackknife"),

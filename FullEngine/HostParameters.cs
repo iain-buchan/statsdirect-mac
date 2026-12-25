@@ -10,6 +10,14 @@ using StatsDirect.Utilities;
 
 internal static class HostParameters {
     static object Choice(string value, string label, bool selected = false) => new { value, label, selected };
+    // A report as the shared renderer writes it. Two templates give some of their figures no format (the fits of single records after logistic
+    // regression, the standardised Pearson residual after Poisson regression), and one that is missing came out as the number that stands for
+    // it, -1.7976931348623157E+308. It is * here, as in every other table.
+    internal static string Report(IRenderable renderable, ITemplateHost host) =>
+        new StatsDirect.TemplateProcessing.HtmlRenderer(host).Render(renderable).Replace(">" + Constant.MISSING + "<", ">" + Formatting.ASTERISK + "<");
+    // What a number may be. A limit that the operation does not set is not a figure to show.
+    static string Limits(string number, double least, double most, bool atLeast, bool atMost) =>
+        atLeast && atMost ? $"Enter {number} from {least} to {most}." : atLeast ? $"Enter {number} of {least} or more." : atMost ? $"Enter {number} of {most} or less." : $"Enter {number}.";
     static FilledParameter Previous(string name, ParameterBag context) => name != null && context.TryGetValue(name, out var value) && value?.IsInputParameter == true ? value : null;
     internal static Dictionary<string, object> Describe(Parameter p, ITemplateProcessor processor, ParameterBag context, SDPreferences preferences, bool? groupsByIdentifier = null) {
         // Windows reopens follow-on controls with their existing inputs. Generated
@@ -130,8 +138,8 @@ internal static class HostParameters {
         switch (p) {
             case BooleanParameter: if (input.ValueKind != JsonValueKind.True && input.ValueKind != JsonValueKind.False) throw new ArgumentException("Select yes or no."); value = input.GetBoolean(); break;
             case ConfidenceIntervalParameter: var confidence = Number(input) / 100; if (confidence <= 0 || confidence >= 1) throw new ArgumentException("Confidence must be greater than 0 and less than 100 percent."); value = confidence; break;
-            case DoubleParameter n: var x = Number(input); if (x < n.MinimumValue(processor, context) || x > n.MaximumValue(processor, context)) throw new ArgumentException($"Enter a value from {n.MinimumValue(processor, context)} to {n.MaximumValue(processor, context)}."); value = x; break;
-            case IntegerParameter n: x = Number(input); if (x != Math.Truncate(x) || x < n.MinimumValue || x > n.MaximumValue) throw new ArgumentException($"Enter a whole number from {n.MinimumValue} to {n.MaximumValue}."); value = (int)x; break;
+            case DoubleParameter n: var x = Number(input); double least = n.MinimumValue(processor, context), most = n.MaximumValue(processor, context); if (x < least || x > most) throw new ArgumentException(Limits("a value", least, most, least > double.MinValue, most < double.MaxValue)); value = x; break;
+            case IntegerParameter n: x = Number(input); if (x != Math.Truncate(x) || x < n.MinimumValue || x > n.MaximumValue) throw new ArgumentException(Limits("a whole number", n.MinimumValue, n.MaximumValue, n.MinimumValue > int.MinValue, n.MaximumValue < int.MaxValue)); value = (int)x; break;
             case StringParameter s: var text = input.GetString() ?? ""; if (s.MaxLength > 0 && text.Length > s.MaxLength) throw new ArgumentException("The text is too long."); value = text; break;
             case DateParameter: value=ParseDate(input.GetString());break;
             case OptionParameter o: text = input.GetString(); if (!o.Options.Any(x => x.Value == text && x.AvailableIf(processor, context))) throw new ArgumentException("Choose one of the available options."); value = text; break;
@@ -150,14 +158,29 @@ internal static class HostParameters {
                     if (hasSlices) sliceOrigins = SelectedSliceOrigins(input, f.SelectionMode, chosen.EnumerateArray().ToArray(), slices);
                     if (f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) CheckPredictorRows(f, input, context, sliceOrigins);
                 }
+                // A selection made in the worksheet can run past the data. Values typed into a table end together, as its last filled row does.
+                bool fromWorksheet = !longLayout && f.CanSelect && IsWorksheetSelection(input);
                 var frame = longLayout ? PivotLongFrame(input, f, processor, context, host) : ReadFrame(input, f.SelectionMode, host,
-                    f.Operation?.Name == "ControlPlot" && f.Name == "X", codingRows: CoxCodingRows(f, context), sliceOrigins: sliceOrigins);
+                    f.Operation?.Name == "ControlPlot" && f.Name == "X", codingRows: CoxCodingRows(f, context), sliceOrigins: sliceOrigins, endAtData: fromWorksheet);
                 var count = longLayout ? frame.VariableCount : input.GetProperty("columns").GetArrayLength();
                 if (count < f.MinimumColumns(processor, context) || count > f.MaximumColumns(processor, context)) throw new ArgumentException($"Choose {f.MinimumColumns(processor, context)} to {f.MaximumColumns(processor, context)} columns.");
-                if (f.ColumnsAreSameLength && frame.MinRows != frame.MaxRows) {
-                    // Windows GetCellEqual offers padding only when no earlier input fixes the required length.
-                    if (!(hasSlices || longLayout) || f.HasLength || MatchedFrame(f, context) != null)
-                        throw new ArgumentException("Columns must have the same number of rows. Use * for missing observations.");
+                // Windows ProcessCellArrayNumericSkipMissing: where missing values are left out, a column without a number is refused.
+                if (!longLayout && f.SelectionMode == DataAcquisitionMode.NumericSkipMissing && frame.MinRows == 0) throw new ArgumentException("You must select numerical data for this function");
+                if (fromWorksheet && EndsAtData(f.SelectionMode)) LeaveOutBlankColumns(frame, f.MinimumColumns(processor, context), f.MaximumColumns(processor, context));
+                // Windows GridSelectionProcessor.GetCellEqual: when an earlier input fixes the number of rows, every column must have it;
+                // when nothing does, columns that must be equally long and are not can be padded with missing data, if the user agrees.
+                var reference = f.HasLength ? null : MatchedFrame(f, context);
+                int? requiredRows = f.HasLength ? f.Length(processor, context) : reference?.MaxRows;
+                // Where a blank cell is refused, the empty cells below the last value are not part of the data.
+                if (fromWorksheet && requiredRows == null && f.PreserveRowAlignment && f.Validators?.Any(v => v.ValidatorName == "NoMissingData") == true)
+                    EndAfter(frame, ParameterBag.RowsWithData(frame.Variables.ToArray()), input);
+                if (requiredRows is int needed) {
+                    if (fromWorksheet && frame.MinRows > needed) EndAfter(frame, needed, input);
+                    if (f.SelectionMode == DataAcquisitionMode.Text && reference != null && LabelsEveryNumber(frame, needed, reference)) PadLabels(frame, needed);
+                    if (frame.MinRows != needed || frame.MaxRows != needed) throw new ArgumentException(RowCountMessage(needed, frame.MinRows, frame.MaxRows));
+                    if (reference != null) CheckSelectedRows(f, frame, reference);
+                } else if (f.ColumnsAreSameLength && frame.MinRows != frame.MaxRows) {
+                    if (!fromWorksheet && !longLayout) throw new ArgumentException("Columns must have the same number of rows. Use * for missing observations.");
                     if (host?.ConfirmWorksheetPadding() != true)
                         throw new ArgumentException("The groups have different numbers of observations. Choose groups of equal size, or accept padding with missing data.");
                     int longest = frame.MaxRows;
@@ -165,15 +188,6 @@ internal static class HostParameters {
                         if (variable.Origin is WorksheetOrigin origin) origin.WasPadded = true;
                         variable.EnsureLengthAndPadWithMissing(longest);
                     }
-                }
-                if (f.HasLength) {
-                    int requiredLength = f.Length(processor, context);
-                    if (frame.MaxRows != requiredLength || hasSlices && frame.MinRows != requiredLength)
-                        throw new ArgumentException($"Exactly {requiredLength} rows are required.");
-                } else if (MatchedFrame(f, context) is DataFrame reference) {
-                    if (frame.MaxRows != reference.MaxRows || hasSlices && frame.MinRows != reference.MaxRows)
-                        throw new ArgumentException($"The data must have {reference.MaxRows} rows, matching the earlier selection.");
-                    CheckSelectedRows(f, frame, reference);
                 }
                 value = frame; break;
             case Double2By2Parameter t:
@@ -205,6 +219,13 @@ internal static class HostParameters {
         }
         bag.AddInput(p.Name, value); return bag;
     }
+    // Windows's words (5.3.5 and later) for a selection without the number of rows that an earlier input fixed. They are copied
+    // from GridSelectionProcessor.GetCellEqual, which is not compiled here; Tests/test_two_way_repeats.py compares them with the
+    // pinned file. `fewest` and `most` are the rows of the shortest and the longest column selected.
+    internal static string RowCountMessage(int required, int fewest, int most) =>
+        Formatting.ERRCOLON + $"each selected column must provide {required} data rows. This selection provides "
+        + (fewest == most ? $"{fewest} rows" : $"{fewest} to {most} rows per column")
+        + ".\r\n\r\nSelect matching row ranges, checking their first and last rows and any blank or hidden rows.";
     // Windows 5.3.35 (6d5d97ee, 69d0f55c and 03af52b6) and 5.3.36 (ca83bf01): each selection that an analysis matches row by
     // row to an earlier one (its template names the selection whose length it must have) must provide that selection's data
     // rows: x for y, weights, exposure, events or deaths for times, totals, strata, groups, case-control indicators, the counts
@@ -218,18 +239,37 @@ internal static class HostParameters {
     // frame has rows and a worksheet origin. Rows are compared by number, on any sheet. Unknown rows (typed data, padded
     // values, hidden rows not mapped when read) leave the count alone to decide. The Mac worksheet hides no rows, so a column's
     // rows are those of its range; a heading is named, as on Windows, when its origin counts the header row in (the data start
-    // directly under it). Typed predictors have no worksheet column to name, so their count keeps the Mac's own words.
+    // directly under it). Typed predictors have no worksheet column to name, so their count is refused as any other selection's.
     static DataFrame MatchedFrame(FrameParameter f, ParameterBag context) {
         if (f.SameLengthAsParameter != null)
             foreach (string name in f.SameLengthAsParameter)
                 if (context.TryGetValue(name, out var earlier) && earlier != null) return earlier.HasData && earlier.IsDataFrame ? earlier.AsDataFrame : null;
         return null;
     }
+    // Windows GridSelectionProcessor.LabelsEveryNumber and RowsWithNumbers (5.4.19): labels fit numbers that were selected past their
+    // last row when they go at least as far as the last number and, where the worksheet rows of both are known, start with the first.
+    // The rows after them have no number to label, and their labels are empty, as a blank cell is read.
+    static bool LabelsEveryNumber(DataFrame labels, int required, DataFrame numbers) {
+        int last = RowsWithNumbers(numbers);
+        int[] rows = MatchedRows(numbers);
+        return last > 0 && labels.Variables.All(v => v.Length >= last && v.Length < required
+            && !(rows != null && v.Origin is WorksheetOrigin origin && WorksheetDataRows(origin, v.Length) is int[] own && own[0] != rows[0]));
+    }
+    static int RowsWithNumbers(DataFrame frame) => frame.Variables.All(v => v is DoubleVariable)
+        ? frame.Variables.Cast<DoubleVariable>().Select(v => Array.FindLastIndex(v.Data, n => n != Constant.MISSING) + 1).DefaultIfEmpty(0).Max() : 0;
+    static void PadLabels(DataFrame labels, int required) {
+        foreach (var variable in labels.Variables) {
+            int length = variable.Length;
+            if (variable.Origin is WorksheetOrigin origin) origin.WasPadded = true;
+            variable.EnsureLengthAndPadWithMissing(required);
+            if (variable is StringVariable text) Array.Fill(text.Data, string.Empty, length, required - length);
+        }
+    }
     static int[] MatchedRows(DataFrame matched) =>
         WorksheetDataRows(matched.Variables.FirstOrDefault(v => v.Length == matched.MaxRows && v.Origin is WorksheetOrigin)?.Origin as WorksheetOrigin, matched.MaxRows);
     // The zero-based row read as the heading of a column whose data rows are known, or -1 (Windows WorksheetHeadingRow with every
     // row visible): the row above its first data row, when its origin counts a heading in.
-    static int HeadingRow(WorksheetOrigin origin, int[] rows) => origin != null && origin.HasTitle && rows.Length > 0 && rows[0] - 1 >= origin.TopRow ? rows[0] - 1 : -1;
+    internal static int HeadingRow(WorksheetOrigin origin, int[] rows) => origin != null && origin.HasTitle && rows.Length > 0 && rows[0] - 1 >= origin.TopRow ? rows[0] - 1 : -1;
     static void CheckSelectedRows(FrameParameter f, DataFrame frame, DataFrame matched) {
         if (f.SameLengthAsParameter is not { Count: > 0 } || f.SelectionMode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows) return;
         if (matched.MaxRows < 1 || MatchedRows(matched) is not int[] requiredRows) return;
@@ -249,8 +289,11 @@ internal static class HostParameters {
             var origin = origins?[i++];
             if (column.ValueKind != JsonValueKind.Object || !column.TryGetProperty("values", out var values) || values.ValueKind != JsonValueKind.Array) continue;
             int length = values.GetArrayLength();
-            if (length != required)
-                throw new ArgumentException(origin == null ? $"The data must have {required} rows, matching the earlier selection." : Formatting.PredictorRowCountMessage(origin.Column, length, required));
+            if (length != required) {
+                if (origin != null) throw new ArgumentException(Formatting.PredictorRowCountMessage(origin.Column, length, required));
+                var counts = columns.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.Object && c.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Array).Select(c => c.GetProperty("values").GetArrayLength()).ToArray();
+                throw new ArgumentException(RowCountMessage(required, counts.Min(), counts.Max()));
+            }
             if (requiredRows != null && WorksheetDataRows(origin, length) is int[] rows && !rows.AsSpan().SequenceEqual(requiredRows))
                 throw new ArgumentException(Formatting.PredictorRowsMessage(origin.Column, HeadingRow(origin, rows), rows[0], rows[^1], requiredRows[0], requiredRows[^1]));
         }
@@ -296,15 +339,68 @@ internal static class HostParameters {
             foreach (var variable in filled[f.Name].AsDataFrame.Variables) target.Variables.Add(variable); if (!context.ContainsKey(f.AppendToFrame)) filled.AddInput(f.AppendToFrame, target);
         }
     }
+    // Windows ends the columns of a worksheet selection where their data end (StatsDirectUI/UI/CellArrayProcessor.cs, ProcessCellArray),
+    // so one that runs past them (Edit > Select All, a rectangle or a last row beyond the data) pads neither the analysis nor its record:
+    // - numbers with missing values (NumericReplaceMissing), text, and columns of either: each column at its own last entry. A missing
+    //   value marked * is an entry, so it keeps its row;
+    // - dates: the same, but a cell marked * holds no date and does not keep its row;
+    // - text with its formulas or without titles: every column at the last entry of the longest;
+    // - categories: every column at the last category in any of them, or at its own last row where that comes first.
+    // The other modes are not cut here (see EndAfter). NumericPreserveRows, NumericCodingTextToDummiesPreserveRows and CategoryCombineAllColumns keep every
+    // selected row, since other selections are placed beside them row by row; NumericSkipMissing and GroupIdentifiers leave out every
+    // missing value, wherever it is.
+    internal static bool EndsAtData(DataAcquisitionMode mode) => mode is DataAcquisitionMode.NumericReplaceMissing or DataAcquisitionMode.Text
+        or DataAcquisitionMode.CategoryReplaceMissing or DataAcquisitionMode.DateReplaceMissing or DataAcquisitionMode.TextWithFormulae
+        or DataAcquisitionMode.TextNoTitles or DataAcquisitionMode.Variant or DataAcquisitionMode.NumericCodingTextToCategories
+        or DataAcquisitionMode.NumericCodingTextToDummies;
+    // Windows GridSelectionProcessor.EndAfter (5.4.19, not compiled here), for the modes that keep every selected row: the frame ends after
+    // `rows` when the worksheet cells below them are empty. With a value or a typed * below, it stays as it is, and is refused as before.
+    static void EndAfter(DataFrame frame, int rows, JsonElement input) {
+        var cells = input.GetProperty("columns").EnumerateArray().Select(c => c.GetProperty("values")).ToArray();
+        if (rows < 1 || cells.Length != frame.VariableCount) return;
+        var longer = new List<(IVariable variable, WorksheetOrigin origin, int[] places)>();
+        for (int i = 0; i < cells.Length; i++) {
+            var variable = frame.Variables[i];
+            if (variable.Length <= rows) continue;
+            if (variable.Origin is not WorksheetOrigin origin || WorksheetDataRows(origin, variable.Length) is not int[] places
+                || cells[i].EnumerateArray().Skip(rows).Any(v => v.ValueKind != JsonValueKind.Null && v.ToString() != "")) return;
+            longer.Add((variable, origin, places));
+        }
+        foreach (var (variable, origin, places) in longer) {
+            variable.TruncateDataToLength(rows);
+            origin.Rows = places[rows - 1] - origin.TopRow + 1;
+            if (origin.DataRowIndices != null) origin.DataRowIndices = places[..rows];
+        }
+    }
+    // An answer read from the worksheet says which rows it came from: one range for every column, or a slice for each of them.
+    internal static bool IsWorksheetSelection(JsonElement input) => input.ValueKind == JsonValueKind.Object
+        && (input.TryGetProperty("slices", out _) || input.TryGetProperty("range", out var range) && range.ValueKind == JsonValueKind.Object);
+    // As on Windows (#1131), a selected column without any data is left out when another has some. When too few are left, the selection
+    // is asked for again.
+    internal static void LeaveOutBlankColumns(DataFrame frame, int minimum, int maximum) {
+        int selected = frame.VariableCount;
+        if (selected < 2) return;
+        for (int i = selected - 1; i >= 0; i--) if (frame.Variables[i].Length == 0) frame.Variables.RemoveAt(i);
+        int withData = frame.VariableCount;
+        if (withData < selected && withData < minimum) throw new ArgumentException(TooFewColumnsMessage(minimum, maximum, withData, selected));
+    }
+    // Windows's words (5.4.19, frmSpreadsheetGear.cs, which is not compiled here; Tests/test_shared_engine_update.py compares them with
+    // the pinned file).
+    internal static string TooFewColumnsMessage(int minimum, int maximum, int withData, int selected) =>
+        Formatting.ERRCOLON + "you must select " + minimum + " columns" + (minimum == maximum ? "" : " or more") + " that have data, but "
+        + (withData == 1 ? "only one" : "only " + withData) + " of the " + selected + " that you selected has data.";
     // reread: the columns a record points to are read again for an R script, without a host: the dummy-coding prompts are not
     // asked (a pointer frame was recorded 1:1 only when the coding was declined, so the declined result is the recorded one).
-    internal static DataFrame ReadFrame(JsonElement input, DataAcquisitionMode mode, OperationHost host = null, bool sequenceDates = false, bool reread = false, bool[] codingRows = null, WorksheetOrigin[] sliceOrigins = null) {
+    // endAtData: the columns are those of a worksheet selection, so each ends where Windows ends it (EndsAtData). Without it, a frame
+    // that says it preserves its rows keeps every row it was given, as entered data and the hosts that place rows themselves need.
+    internal static DataFrame ReadFrame(JsonElement input, DataAcquisitionMode mode, OperationHost host = null, bool sequenceDates = false, bool reread = false, bool[] codingRows = null, WorksheetOrigin[] sliceOrigins = null, bool endAtData = false) {
         if (input.ValueKind != JsonValueKind.Object || !input.TryGetProperty("columns", out var cols) || cols.ValueKind != JsonValueKind.Array || cols.GetArrayLength() == 0) throw new ArgumentException("Choose worksheet columns or enter data in the table.");
         var originMode = mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows ? DataAcquisitionMode.NumericPreserveRows : mode;
         bool alignedMixed = mode == DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows;
         // Numeric mixed selections record mode 108 after their coding decision; rereads must retain its missing markers.
         bool acceptMissingMarkers = alignedMixed || reread && mode == DataAcquisitionMode.NumericPreserveRows;
         bool preserveAlignment = mode is DataAcquisitionMode.NumericPreserveRows or DataAcquisitionMode.NumericCodingTextToDummiesPreserveRows;
+        endAtData = endAtData && EndsAtData(mode);
         if (mode == DataAcquisitionMode.NumericPreserveRows) mode = DataAcquisitionMode.NumericReplaceMissing;
         if (alignedMixed) mode = DataAcquisitionMode.NumericCodingTextToDummies;
         bool directOrigins = true;
@@ -327,12 +423,12 @@ internal static class HostParameters {
             if(frame.MaxRows==0)throw new ArgumentException("Enter at least one observation.");
             return frame;
         }
-        // A legacy rectangle has a common categorical data end. A separately selected slice has its own end.
-        int categoryLength = mode == DataAcquisitionMode.CategoryReplaceMissing && sliceOrigins == null
-            ? cols.EnumerateArray().Max(c => c.GetProperty("values").EnumerateArray()
-                .Select((v, r) => new { text = v.ToString().Trim(), row = r + 1 })
-                .Where(cell => cell.text != "" && cell.text != "*").Select(cell => cell.row).DefaultIfEmpty(0).Max())
-            : 0;
+        // The rows of the longest column up to its last cell with an entry (for categories, * is a missing category and not an entry).
+        int CommonEnd(bool markIsMissing) => cols.EnumerateArray().Max(c => c.GetProperty("values").EnumerateArray()
+            .Select((v, r) => new { text = v.ToString().Trim(), row = r + 1 })
+            .Where(cell => cell.text != "" && !(markIsMissing && cell.text == "*")).Select(cell => cell.row).DefaultIfEmpty(0).Max());
+        int categoryLength = mode == DataAcquisitionMode.CategoryReplaceMissing ? CommonEnd(true) : 0;
+        int commonTextEnd = endAtData && mode is DataAcquisitionMode.TextWithFormulae or DataAcquisitionMode.TextNoTitles ? CommonEnd(false) : 0;
         int sourceIndex = 0;
         foreach (var col in cols.EnumerateArray()) {
             WorksheetOrigin slice = sliceOrigins?[sourceIndex++];
@@ -343,10 +439,12 @@ internal static class HostParameters {
             }
             string title = col.TryGetProperty("title", out var label) ? label.GetString() : "Column " + (frame.VariableCount + 1);
             var texts = col.GetProperty("values").EnumerateArray().Select(v => v.ValueKind == JsonValueKind.Null ? "" : v.ToString().Trim()).ToArray();
-            // Trim only genuinely empty tail cells; '*' deliberately retains a missing final observation.
+            // Trim only genuinely empty tail cells; '*' deliberately retains a missing final observation, except of dates, where it holds none.
             int length = texts.Length;
             bool preserveRows = preserveAlignment || sliceOrigins != null || input.TryGetProperty("preserveRows", out var preserve) && preserve.ValueKind == JsonValueKind.True;
-            if (!preserveRows) while (length > 0 && texts[length - 1] == "") length--;
+            if (commonTextEnd > 0) length = Math.Min(length, commonTextEnd);
+            else if (endAtData && mode != DataAcquisitionMode.CategoryReplaceMissing || !preserveRows)
+                while (length > 0 && (texts[length - 1] == "" || endAtData && mode == DataAcquisitionMode.DateReplaceMissing && texts[length - 1] == "*")) length--;
             texts = texts.Take(length).ToArray();
             bool missing(string s) => s == "" || s == "*" || acceptMissingMarkers && (s == "."
                 || s.Equals("MISSING", StringComparison.OrdinalIgnoreCase)
@@ -363,7 +461,8 @@ internal static class HostParameters {
                 // Windows's mixed acquisition mode is internal: transformed categorical inputs are snapshots, never numeric pointers.
                 if (alignedMixed) sourceEquivalent = directOrigins = false;
                 if (mode == DataAcquisitionMode.CategoryReplaceMissing) {
-                    int count = sliceOrigins == null ? categoryLength : length;
+                    // A separately selected range can be shorter than the others, and then ends at its own last row.
+                    int count = sliceOrigins == null ? categoryLength : Math.Min(categoryLength, length);
                     texts = Enumerable.Range(0, count).Select(r => r >= texts.Length || missing(texts[r]) ? Formatting.MISSINGLABEL : texts[r]).ToArray();
                     length = texts.Length;
                 }
@@ -412,8 +511,8 @@ internal static class HostParameters {
             AddVariable(new DoubleVariable(data, title));
         }
         if (directOrigins && sliceOrigins == null) AttachOrigins(input, frame, originMode);
-        // A saved category slice can legitimately have only missing values. Replay checks its exact hash before retaining it.
-        if (frame.MaxRows == 0 && !(reread && mode == DataAcquisitionMode.CategoryReplaceMissing))
+        // A saved column can legitimately have only missing values. Replay checks its exact hash before retaining it.
+        if (frame.MaxRows == 0 && !(reread && (endAtData || mode == DataAcquisitionMode.CategoryReplaceMissing)))
             throw new ArgumentException("Enter at least one observation.");
         return frame;
     }
@@ -520,9 +619,11 @@ internal static class HostParameters {
             if (OriginText(s,"role") != roles[i] || !OriginInteger(s,"sheetIndex",out int sheet) || sheet < 0 ||
                 string.IsNullOrEmpty(OriginText(s,"sheetName")))
                 throw new ArgumentException(invalid);
-            int actual = raw[i].GetProperty("values").GetArrayLength();
-            if (roles[i] != "id" && actual != requiredRows)
-                throw new ArgumentException($"Each selected column must provide {requiredRows} data rows. This selection provides {actual} rows. Select matching ranges or check the column titles.");
+            if (roles[i] != "id" && raw[i].GetProperty("values").GetArrayLength() != requiredRows) {
+                // The columns of one role are one selection on Windows, so the refusal gives the rows of them all.
+                var counts = raw.Where((_, other) => roles[other] == roles[i]).Select(c => c.GetProperty("values").GetArrayLength()).ToArray();
+                throw new ArgumentException(RowCountMessage(requiredRows, counts.Min(), counts.Max()));
+            }
         }
     }
     // The answer's provenance kept with a record the host builds itself (a pivoted long layout, a two-dimensional or a

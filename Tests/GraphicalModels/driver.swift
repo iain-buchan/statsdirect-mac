@@ -1,5 +1,6 @@
 import Cocoa
 import WebKit
+import PDFKit
 
 @main @MainActor
 struct GraphicalChecks {
@@ -35,7 +36,7 @@ struct GraphicalChecks {
         defer { try? files.removeItem(at: root) }
         let test = Process()
         test.executableURL = Bundle.main.executableURL
-        test.arguments = ["--run-tests", "--isolated"]
+        test.arguments = ["-NSApplicationCrashOnExceptions", "YES", "--run-tests", "--isolated"]
         var env = ProcessInfo.processInfo.environment
         for key in ["HOME", "CFFIXED_USER_HOME", "TMPDIR", "STATSDIRECT_R_FOLDER", "STATSDIRECT_R_WORKING_FOLDER"] {
             env[key] = root.path
@@ -104,19 +105,19 @@ struct GraphicalChecks {
         }
         try check(!v.automaticUpdates && v.updateCheckTask == nil && v.documents.count == 1, "Offline startup with a single worksheet")
         guard let graphics = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Graphics" })?.submenu,
-              let i = graphics.items.firstIndex(where: { $0.title == "Graphical models" }),
+              let i = graphics.items.firstIndex(where: { $0.title == "Graphical Model Designer" }),
               i > 0, i + 2 < graphics.items.count else { throw failure("Graphics menu position") }
         let items = graphics.items
-        try check(items.filter { $0.title == "Graphical models" }.count == 1 &&
+        try check(items.filter { $0.title == "Graphical Model Designer" }.count == 1 &&
                   items[i-1].title == "Forest (Meta-analysis)" && items[i+1].title == "Histogram" &&
-                  items[i+2].title == "Histogram (Text)", "Graphical models occurs once between Forest and both Histogram commands")
+                  items[i+2].title == "Histogram (Text)", "Graphical Model Designer occurs once between Forest and both Histogram commands")
         try check(items[i+1].representedObject as? String == "HistogramPlot" &&
                   items[i+2].representedObject as? String == "HistogramPlotText" &&
                   [items[i+1], items[i+2]].allSatisfy { $0.action == #selector(Viewer.openAnalysisOperation(_:)) },
                   "Both histogram actions still route to their original analyses")
         let commands = v.worksheetCommands + v.worksheetAIMethods
         try check(v.worksheetAIMethods.contains { $0.id == "TPaired" } &&
-                  !commands.contains { [$0.id, $0.label, $0.title].contains { $0.replacingOccurrences(of: " ", with: "").lowercased() == "graphicalmodels" } },
+                  !commands.contains { [$0.id, $0.label, $0.title].contains { $0.replacingOccurrences(of: " ", with: "").lowercased().hasPrefix("graphicalmodel") } },
                   "The worksheet and AI catalogues retain paired t and omit the local editor")
         for doc in v.documents { v.remove(doc) }
         if let directory = ProcessInfo.processInfo.environment["STATSDIRECT_DAG_BOOK_TESTS"] {
@@ -143,11 +144,11 @@ struct GraphicalChecks {
             const changed=JSON.parse(statsDirectDAG.encode()).title==='Detached diagram';
             document.getElementById('undo').click();
             const ok=changed && text===statsDirectDAG.encode() &&
-                JSON.parse(text).nodes.every(n=>!statsDirectDAG.reviewed(n.id));
+                JSON.parse(text).nodes.every(n=>statsDirectDAG.place(n.id)!=='same');
             document.getElementById('new').click();
             return ok;
             """,arguments:["text":model],in:nil,contentWorld:.page)
-        try check(detached as? Bool == true, "A Windows-edited file opens without a workbook and allows editing and Undo without confirming any links")
+        try check(detached as? Bool == true, "A Windows-edited file opens without a workbook and allows editing and Undo, with no column said to be found")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }

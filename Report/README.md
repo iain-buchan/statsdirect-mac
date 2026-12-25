@@ -32,6 +32,20 @@ Select report content and **Copy** (⌘C), then paste into Excel. Tables remain 
 
 The Enter-after-picture behavior in `editor.mjs` comes from Windows `8c4b1c4545c1d6b2bab9c50285a6bfbf2ca98d25`; `editor.mjs`, `transfer.mjs` and `export.mjs` match Windows `8d6e7a6d98f26eff1535acf226a867a185aaceb2` without moving the calculation-engine pin. This also retains picture selection through a real click with pointer capture and offers optional native image data from the captured clipboard fragment. Native image/keyboard checks are in `Tests/report-image-checks.swift` and run in both report and combined WebKit integration suites (`--images-only` selects them in the report runner).
 
+Mac 1.2.12 keeps the caret inside a result, which that code (and Windows 5.4.19's) did not. `editor.mjs`, `deletion.mjs` and `transfer.mjs` are now the files of Windows `5d4692c72` (the same at its tag v5.4.20), where these corrections were made in one form for both: `settleCaret`, `absorbStrays` and `protect`; Return over whole results (`lineForResults` in `deletion.mjs`); a paragraph for what is typed beside or on a chart or table (`lineBesidePicture`, `placeBeside`); a click anywhere on the page; the editing keys on the chart that was clicked last or has the focus; Return at a chart inside a line of text (`breakAfterInlinePicture`) and the Down arrow to below the last chart (`downToLastPicture`). A line that a click opens is marked `data-report-caret`: `serialize` and `export.mjs` leave it out until something is typed in it, and it goes away with the caret. `start` takes its first copies of the results after `protect`, so that a letter typed in one result does not send every other one with a chart as changed.
+
+`editor.mjs` has three additions for WebKit, which settles where text goes before the page hears of it:
+
+- What comes without a key (the emoji panel, dictation) is typed in the opened paragraph by the page.
+- WebKit refuses an accent (Option-E) where a report has no place for text, as with a chart selected in a report that has only charts. The page opens the paragraph when it hears of the key and asks the app for the key once more (`repeatAccent` in `Sources/main.swift`).
+- Command-Down and Command-Up open the paragraph at the end of a report that ends with a chart and at the start of one that begins with it, as Control-End and Control-Home do on Windows.
+
+WebKit also lets go of the selection when another document or pane takes the keyboard, and has the caret at the start of the report when the report gets it back. The page hears of this late, and not of all of it, so the app tells it when the keyboard goes and when it is back (`ReportWebView` in `Sources/main.swift`), and `Content/Mac/report-host.js` puts the caret or the selection back. Windows' `editor.mjs` has an earlier form of this for WebKit at the end of `start` (`blur`, `pointerdown` and `focus` of the window), which is left out here.
+
+A selected chart is a caret at the nearest text for WebKit, so a click just there would leave the chart selected. `Content/Mac/report-host.js` lets go of the chart when WebKit is about to place the caret (`selectstart` after `mousedown`; a press on the scroll bar has no `selectstart`), and `Content/Mac/report.css` hides that caret while a chart is selected. Where a report has only charts WebKit sends no `selectionchange` either; the same file sends one for a selection that the page makes.
+
+`export.mjs` is the Mac's own file, with Windows' rule for the opened line. `Tests/report-deletion-checks.swift` types with key events, and as an input method does, where results were, at the edges of charts and after changes of tabs, and `Tests/report-chart-keys-checks.swift` presses the editing keys on charts (both run with `--deletion-only`).
+
 The prebuilt browser bundle and dependency licences are included in `Content/Report`; normal app builds need no JavaScript package installation. Rebuild after changing report JavaScript:
 
 ```sh

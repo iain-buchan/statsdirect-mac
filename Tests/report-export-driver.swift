@@ -199,6 +199,22 @@ import PDFKit
         try await networkIsolation(v, output: output)
         try await helpLinkRoundTrips(v, output: output)
         try await officeClipboard(v, output: output)
+        await printedElsewhere()
+    }
+
+    /// AppKit can report the end of printing on WebKit's print thread, not the main one: the export ends as reported.
+    @MainActor static func printedElsewhere() async {
+        let printer=ReportPDFPrinter()
+        nonisolated(unsafe) let operation=NSPrintOperation(view:NSView())
+        var reason=""
+        do {
+            _=try await withCheckedThrowingContinuation { (pending: CheckedContinuation<Data,Error>) in
+                printer.start("<p>Twelve</p>",pending)
+                Thread.detachNewThread { printer.printed(operation,success:false,contextInfo:nil) }
+            }
+        } catch { reason=error.localizedDescription }
+        precondition(reason=="PDF printing did not complete.","the end of printing reported off the main thread: \(reason)")
+        print("PASS: the end of printing can be reported on another thread than the main one");fflush(stdout)
     }
 
     /// Resume the remaining release checks after a qualified report prefix.
@@ -210,6 +226,7 @@ import PDFKit
         try await networkIsolation(v, output: output)
         try await helpLinkRoundTrips(v, output: output)
         try await officeClipboard(v, output: output)
+        await printedElsewhere()
     }
 
     @MainActor static func macReportControls(_ v: Viewer) async throws {
@@ -242,8 +259,13 @@ import PDFKit
         precondition(report.reportEntries!.isEmpty,"typing into a blank report can be undone")
         v.editReport(report,["action":"redoText"]);try await settled(report)
         precondition(try await report.web.evaluateJavaScript("document.getElementById('report-results').textContent.includes('A new interpretation')") as? Bool==true,"blank-report typing can be redone")
+        // After Redo the caret is in the restored text, as after typing it, so the button is disabled for that text; until 1.2.12 it was
+        // in no result.
+        try await waitForToolbar("(()=>{const b=document.querySelector('[data-command=continueInR]');return b.disabled&&b.dataset.how==='selection'&&b.dataset.target===document.querySelector('.report-entry').dataset.resultId;})()", "after Redo the caret is in the restored text")
         // The R button is disabled while the report has no recorded result (data-how none), its tooltip saying why; the native handler
         // still answers a request with no result in the status line, as the Windows one does for its menu and shortcut
+        _=try await report.web.evaluateJavaScript("getSelection().removeAllRanges();document.activeElement?.blur()")
+        try await waitForToolbar("document.querySelector('[data-command=continueInR]').dataset.how==='none'", "with the cursor in no result the R button has none")
         precondition(try await report.web.evaluateJavaScript("(()=>{const b=document.querySelector('[data-command=continueInR]');return b.disabled&&b.dataset.how==='none'&&b.dataset.target===''&&b.title==='Continue in R: run an analysis into this report first'&&document.querySelector('[data-command=methodHelp]').disabled;})()") as? Bool==true,"plain report text disables the R button, with the reason in its tooltip, and Help")
         v.performReportAction(report,action:"continueInR",resultID:nil)
         precondition(v.status.stringValue=="No result to continue in R: run an analysis into this report first.","a request with no result says so in the status line: \(v.status.stringValue)")
@@ -489,6 +511,8 @@ import PDFKit
         try await settled(report)
         try await hostEdit(report, after: edits, "the edited interpretation") { $0?.contains("Edited interpretation") == true }
         precondition(report.reportDirty)
+        let marked=try await report.web.evaluateJavaScript("(()=>{const r=document.getElementById('report-results');return r.isContentEditable&&r.spellcheck&&r.getAttribute('autocorrect')==='off';})()") as? Bool
+        precondition(marked==true,"a misspelt word in a report is marked and not changed")
         edits = report.reportRevision
         try await report.web.evaluateJavaScript("window.getSelection().selectAllChildren(document.getElementById('edit-note'));StatsDirectReportEditor.command('bold');StatsDirectReportEditor.command('underline');")
         try await settled(report)
@@ -1126,6 +1150,7 @@ extension ReportExportTests {
         v.saveReport(captioned)
         try await wait("Save to the report's own file") { !captioned.fileBusy && FileManager.default.fileExists(atPath:savedReport.path) }
         let savedHTML=try String(contentsOf:savedReport,encoding:.utf8)
+        precondition(!savedHTML.contains("autocorrect"),"the editor's own setting is in the saved report")
         try check(savedHTML.contains("<html") && !captioned.reportDirty && v.status.stringValue=="Saved Saved report.html","Save wrote \(savedHTML.count) bytes · \(v.status.stringValue)")
         v.remove(captioned); v.activeReportID=report.id
         print("PASS: Save writes a report's own HTML file again without asking; Save As is the panel with the format choice");fflush(stdout)
@@ -1219,7 +1244,7 @@ extension ReportExportTests {
         let fixture=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("Tests/Fixtures/Reports/windows-report.html")
         let windows=try await v.importReport(fixture); try await settled(windows)
         let entries=windows.reportEntries ?? []
-        try check(entries.count==3 && entries[0].operation=="TPaired" && entries[0].record != nil && entries[0].recipe && entries[0].helpPath==nil && entries[0].title=="Paired Student t test" && entries[1].operation=="Chi2by2" && entries[1].record==nil && !entries[1].recipe && entries[2].record==nil,"the Windows report's entries: \(entries.map{($0.operation,$0.record != nil,$0.recipe,$0.helpPath ?? "")})")
+        try check(entries.count==3 && entries[0].operation=="TPaired" && entries[0].record != nil && entries[0].recipe && entries[0].title=="Paired Student t test" && entries[1].operation=="Chi2by2" && entries[1].record==nil && !entries[1].recipe && entries[2].record==nil,"the Windows report's entries: \(entries.map{($0.operation,$0.record != nil,$0.recipe,$0.helpPath ?? "")})")
         try check(entries[0].body.contains("run record was not readable") && entries[0].body.contains("Mean difference"),"the import note and the converted result: \(entries[0].body.prefix(300))")
         let windowsR=try await windows.web.evaluateJavaScript("[...document.querySelectorAll('.report-entry')].map(e=>e.dataset.r||'')") as? [String]
         try check(windowsR==["recipe","",""],"data-r of the Windows report: \(windowsR ?? [])")
@@ -1228,7 +1253,50 @@ extension ReportExportTests {
         r=try await continueInR(windows,id:entries[0].id)
         try check(r.text.hasPrefix("# Paired Student t test, from StatsDirect, ") && r.text.contains("# Data: \"test.xlsx\", sheet \"Agreement\", the values the analysis used.") && r.text.contains("before <- c(190, 220, 260, 210") && r.status=="R script of the analysis opened","Continue in R on the Windows record: \(headLines(r.text)) · \(r.status)")
         print("PASS: a report saved by Windows reopens with its valid record (Continue in R works from its kept values) and drops the invalid one with an import note");fflush(stdout)
+        // Its analyses keep their help, though the file has the number of a topic and no page: Method Help is offered for them, not for text.
+        func helpPages(_ doc:Document) async throws -> [String] {
+            let kept=(doc.reportEntries ?? []).map { $0.helpPath ?? "" }
+            let offered=try await doc.web.evaluateJavaScript("[...document.querySelectorAll('.report-entry')].map(e=>e.dataset.help||'')") as? [String]
+            try check(offered==kept,"the page offers the help its results have: \(offered ?? []) for \(kept)")
+            return kept
+        }
+        let windowsPages=try await helpPages(windows)
+        try check(windowsPages==["Help/parametric_methods/paired_t.htm","Help/chi_square_tests/22.htm",""],"the help pages of a report saved by Windows: \(windowsPages)")
+        v.tabs.selectTabViewItem(windows.item)
+        func methodHelpButton(in index:Int, dimmed:Bool) async throws {
+            _=try await windows.web.evaluateJavaScript("getSelection().selectAllChildren(document.getElementById(\(v.jsString("result-"+entries[index].id))))")
+            try await wait("Method Help \(dimmed ? "dimmed" : "offered") in section \(index+1) of a Windows report") {
+                (try? await js(windows,"({ok:document.querySelector('[data-command=methodHelp]')?.disabled===\(dimmed)})"))?["ok"] as? Bool == true
+            }
+        }
+        try await methodHelpButton(in:2,dimmed:true)
+        try await methodHelpButton(in:0,dimmed:false)
+        _=try await windows.web.evaluateJavaScript("document.querySelector('[data-command=methodHelp]').click()")
+        try await wait("the page of the paired t test in the Help pane") { v.helpPane.visible && v.helpPane.web.url?.path.hasSuffix("/parametric_methods/paired_t.htm") == true }
+        v.helpPane.hide()
+        print("PASS: the analyses of a report saved by Windows keep their help: Method Help is offered for them and opens their page");fflush(stdout)
         v.remove(windows)
+        // An analysis saved with no number, as the Mac saved it until 1.2.12, goes by its name. What Windows adds to an analysis under a
+        // name the menus do not have goes by the number saved with it, and so does a diagram, which is no analysis.
+        var numbered=try String(contentsOf:fixture,encoding:.utf8)
+        for (saved,varied) in [("\"operation\":\"TPaired\",\"helpContextId\":1239","\"operation\":\"TPaired\",\"helpContextId\":0"),
+                               ("\"operation\":\"Chi2by2\",\"helpContextId\":1048","\"operation\":\"LogisticRegressionClassification\",\"helpContextId\":1276"),
+                               ("\"title\":\"Note\",\"operation\":\"\",\"helpContextId\":0","\"title\":\"Graphical model\",\"operation\":\"\",\"helpContextId\":1407")] {
+            try check(numbered.components(separatedBy:saved).count==2,"the Windows report has \(saved) once")
+            numbered=numbered.replacingOccurrences(of:saved,with:varied)
+        }
+        let numberedFile=output.appendingPathComponent("windows-help-numbers.html")
+        try numbered.write(to:numberedFile,atomically:true,encoding:.utf8)
+        let varied=try await v.importReport(numberedFile); try await settled(varied)
+        let variedPages=try await helpPages(varied)
+        try check(variedPages==["Help/parametric_methods/paired_t.htm","Help/regression_and_correlation/logistic.htm","Help/graphics/graphical_models.htm"],"the help of a result with no number, one the menus do not have and a diagram: \(variedPages)")
+        print("PASS: a result with no help number, one the menus do not have and a diagram in a report saved by Windows reopen with their Help pages");fflush(stdout)
+        // Saved here, each has the number by which Windows opens its help, F1 and Help on its right-click menu alike.
+        let savedHere=String(decoding:try await v.reportExportData(varied,format:.html),as:UTF8.self)
+        let savedNumbers=(Viewer.savedReport(in:savedHere)?.entries ?? []).map { $0.helpTopic ?? -1 }
+        try check(savedNumbers==[1239,1276,1407],"the help numbers a saved report gives Windows: \(savedNumbers)")
+        print("PASS: a report saved here gives Windows the help number of every analysis and diagram");fflush(stdout)
+        v.remove(varied)
         // 8. A record read from a file is refused when its run time or its source's modification time is not a timestamp. A control
         //    character in a string or key is no bar: the engine's writer makes each one a space in the script's comment lines and
         //    escapes it in its string literals, so such a record validates as written, and a live one is written as a script whose

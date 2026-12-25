@@ -70,7 +70,7 @@ extension Viewer {
     }
     func analysisRequest(_ request: [String: Any], entry: String = "statsdirect_analysis", completion: @escaping (Result<[String: Any], Error>) -> Void) {
         do {
-            let data = try JSONSerialization.data(withJSONObject: request)
+            let data = try JSONSerialization.checkedData(withJSONObject: request)
             let json = String(decoding: data, as: UTF8.self)
             if libraryHandle == nil { libraryHandle = dlopen(Bundle.main.bundleURL.appendingPathComponent("Contents/Frameworks/StatsDirectEngine.dylib").path, RTLD_NOW | RTLD_LOCAL) }
             guard let handle = libraryHandle, let symbol = dlsym(handle, entry), let freeSymbol = dlsym(handle, entry + "_free") else {

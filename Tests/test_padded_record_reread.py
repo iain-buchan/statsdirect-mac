@@ -1,4 +1,4 @@
-"""Mac mirror of the Windows saved-run reread tests, updated for 5.3.10.
+"""Mac mirror of the Windows saved-run reread tests, updated for 5.3.10 and for Mac selections that end where their data end.
 
 Windows test mirrored: tests/Learning/SavedRunRereads.cs, the groups "Saved frequency, longer range first",
 "Saved kappa, unequal ranges", "Saved paired t, padded by 5.3.6" and "Saved one way, two columns padded by 5.3.6", with the reader rule
@@ -15,6 +15,10 @@ Checks that need the Mac reader's two rules in RScriptIO.cs say so in their line
 ported from FrameReader.cs, "[own rows]" for a category column ending with its own recorded rows as Windows reads it.
 The rest are non-regression checks, which hold with or without them. Every check is run and reported; the exit status
 is 1 if any failed.
+
+A worksheet selection now ends where its data end (HostParameters.EndsAtData), so a native record hashes each column's own
+values. StatsDirect for Mac up to 1.2.11 kept the blank rows below a shorter column of numbers and below a category slice, and
+its records hash them. Both are reread here over the same cells, each giving the values its own analysis used.
 
 Not mirrored here: "Saved paired t, padded and filtered" (hidden rows). The Mac's grid does not skip hidden rows when a
 selection is read or reread (Tests/test_pr6_replay.py says the same of its fixtures), and its record carries no row map,
@@ -279,14 +283,22 @@ def atomic_padding(session, engine):
                ('Group two', [11.0 + k % 13 * .25 for k in range(2400)]),
                ('Group three', [12.0 + k % 7 * .75 for k in range(40)])]
     titles = [title for title, _ in columns]
-    native = session.run('OneWay', {'data': sheet(titles, [v + [''] * (3000 - len(v)) for _, v in columns])}, PREFS)
-    record = json.loads(native['record'])
+    selected = [(title, values + [''] * (3000 - len(values))) for title, values in columns]
+    native = session.run('OneWay', {'data': sheet(titles, [values for _, values in selected])}, PREFS)
+    own = json.loads(native['record'])   # the Mac's own record: every column over the selected rows, each hash over the column's own values
+    pointer = acquisition(own)
+    check('data' not in own and pointer['kind'] == 'frame' and pointer['mode'] == 'NumericReplaceMissing'
+          and [column['rows'] for column in pointer['columns']] == [[1, 3001]] * 3
+          and [column['hash'] for column in pointer['columns']] == [record_hash(values) for _, values in columns],
+          "the Mac's one-way record hashes each column's own 3,000, 2,400 and 40 values, not the blank rows selected below them", pointer)
+    # the record 5.3.6 wrote: each column's own range, every hash over the 3,000 rows of the longest
+    record = json.loads(json.dumps(own))
     pointer = acquisition(record)
     for column, (_, values) in zip(pointer['columns'], columns):
         column['rows'] = [1, len(values) + 1]
-    check('data' not in record and pointer['kind'] == 'frame' and pointer['mode'] == 'NumericReplaceMissing'
-          and [column['hash'] for column in pointer['columns']] == ['e69e1717ffb9ae6c', 'a51ae29acc5c03fe', 'cc605a61a19f8ced'],
-          'the saved one-way record has the three Windows padded hashes', pointer)
+        column['hash'] = record_hash(values + [None] * (3000 - len(values)))
+    check([column['hash'] for column in pointer['columns']] == ['e69e1717ffb9ae6c', 'a51ae29acc5c03fe', 'cc605a61a19f8ced'],
+          'the 5.3.6 one-way record has the three Windows padded hashes', pointer)
 
     def replay_lengths(text, lengths, assertion=''):
         # The recipe drops missing values at this line. Check the reread before it does.
@@ -295,14 +307,27 @@ def atomic_padding(session, engine):
         check_lengths = '\nstopifnot(identical(as.numeric(lengths(groups)), ' + vector(lengths) + '))\n'
         run_r(before + check_lengths + binding + after + assertion, 'ONE_WAY_PADDED_OK')
 
+    native_figures = vector(native['values'][key] for key in ('f', 'b_sum', 'w_sum', 'w_df'))
+    figures = ('\nexpected <- ' + native_figures +
+               '\nstopifnot(isTRUE(all.equal(c(a$"F value"[1], a$"Sum Sq"[1], a$"Sum Sq"[2], a$Df[2]), expected, tolerance=1e-10)), '
+               'isTRUE(all.equal(expected, c(405.5196746169783, 3011.5213463541654, 20188.46752083341, 5437), tolerance=1e-10)))')
+    result = engine.script(own, 'One way', [supplied('data', selected)])
+    check(quiet(result), "the Mac's own one-way record rereads the selected cells, blank rows included, unchanged", brief(result))
+    attempt("the Mac's own one-way record replays each column's own values to the native ANOVA and the Windows reference",
+            lambda: replay_lengths(result['text'], [3000, 2400, 40], figures))
+    # the record StatsDirect for Mac wrote up to 1.2.11: the selected rows of every column, each hash with the blank rows in it
+    released = json.loads(json.dumps(own))
+    for column, padded in zip(acquisition(released)['columns'], pointer['columns']):
+        column['hash'] = padded['hash']
+    result = engine.script(released, 'One way', [supplied('data', selected)])
+    check(quiet(result), 'a one-way record of Mac 1.2.11 or earlier rereads without a false change', brief(result))
+    attempt('a one-way record of Mac 1.2.11 or earlier keeps the blank rows its analysis held, with the same ANOVA',
+            lambda: replay_lengths(result['text'], [3000, 3000, 3000], figures))
+
     original = engine.script(record, 'One way', [supplied('data', columns)])
     check(quiet(original), 'both shorter one-way columns recover their recorded padding', brief(original))
-    native_figures = vector(native['values'][key] for key in ('f', 'b_sum', 'w_sum', 'w_df'))
-    attempt('the two padded columns replay to the native ANOVA and the Windows reference', lambda:
-            replay_lengths(original['text'], [3000, 3000, 3000],
-                           '\nexpected <- ' + native_figures +
-                           '\nstopifnot(isTRUE(all.equal(c(a$"F value"[1], a$"Sum Sq"[1], a$"Sum Sq"[2], a$Df[2]), expected, tolerance=1e-10)), '
-                           'isTRUE(all.equal(expected, c(405.5196746169783, 3011.5213463541654, 20188.46752083341, 5437), tolerance=1e-10)))'))
+    attempt('the two padded columns replay to the native ANOVA and the Windows reference',
+            lambda: replay_lengths(original['text'], [3000, 3000, 3000], figures))
 
     for index, row in ((2, 5), (1, 7)):
         edited = [(title, list(values)) for title, values in columns]
@@ -371,8 +396,8 @@ def frequency(session, engine):
     frames = [supplied('data', columns)]
     result = engine.script(record, 'Frequency', frames)
     check(quiet(result), '[own rows] the frequency replay reads its pointer-only data without a change note', brief(result))
-    # Mac selections use one range for all columns. Run each native column at the saved
-    # range length so the shorter column's total reflects its 2,600 selected rows.
+    # A rectangle of categories ends at the last category in any of its columns, on Windows too. Run each native column at
+    # the saved range length so the shorter column's total reflects its 2,600 selected rows.
     native_bins = {}
     for title, values in columns:
         single = session.run('Frequency', {'data': sheet([title], [values]), 'sortBy': 'value', 'sortOrder': 'asc'}, PREFS)
@@ -457,23 +482,30 @@ def category_slice_tails(session, engine):
     native = session.run('Frequency', {'data': answer, 'sortBy': 'value', 'sortOrder': 'asc'}, PREFS)
     record = json.loads(native['record'])
     pointer = acquisition(record)
-    expected = values[:-2] + [None, None]
     check('data' not in record and [c['rows'] for c in pointer['columns']] == [[1, last], [9001, 9001]] and
-          [c['hash'] for c in pointer['columns']] == [record_hash(expected), record_hash([None])],
-          'each categorical slice keeps its exact missing tail in its acquired hash', pointer['columns'])
+          [c['hash'] for c in pointer['columns']] == [record_hash(values[:-2]), record_hash([None])],
+          'a categorical slice ends at the last category in any slice, or at its own last row where that comes first', pointer['columns'])
+    # the record StatsDirect for Mac wrote up to 1.2.11: a slice kept every row selected, the missing ones at its end included
+    released = json.loads(json.dumps(record))
+    acquisition(released)['columns'][0]['hash'] = record_hash(values[:-2] + [None, None])
 
-    def verify_samples(result):
+    def verify_samples(result, tail=''):
         # Assert the R bindings before Frequency's analysis of the supplied samples.
         bindings, recipe, _ = result['text'].partition('\nfor (sample_number in seq_along(samples))')
         assert recipe, 'missing frequency sample loop'
         assertions = ('\nstopifnot(identical(names(samples), ' + r_strings(titles) + '), '
-                      'identical(samples[[1L]], c(' + r_strings(values[:-2]) + ', NA_character_, NA_character_)), '
+                      'identical(samples[[1L]], c(' + r_strings(values[:-2]) + tail + ')), '
                       'identical(samples[[2L]], NA))\n')
         run_r(bindings + assertions, 'CATEGORY_SLICES_OK')
 
-    read = engine.script(record, 'Frequency', [supplied('data', list(zip(titles, [values, ['*']])))])
+    missing_tail = ', NA_character_, NA_character_'
+    frames = [supplied('data', list(zip(titles, [values, ['*']])))]
+    read = engine.script(record, 'Frequency', frames)
     check(quiet(read), 'pointer-only categorical slice reread matches both recorded hashes', brief(read))
     attempt('R receives both exact categorical slices including a single missing cell', lambda: verify_samples(read))
+    older = engine.script(released, 'Frequency', frames)
+    check(quiet(older), 'a categorical slice recorded with its missing tail by Mac 1.2.11 or earlier rereads without a false change', brief(older))
+    attempt('R receives the missing tail that the older record hashes', lambda: verify_samples(older, missing_tail))
 
     candidate = {'sheet': 'Data', 'firstRow': 1, 'lastRow': last, 'hasTitle': True,
                  'columns': [{'column': 2, 'title': titles[0], 'values': values}]}
@@ -481,7 +513,11 @@ def category_slice_tails(session, engine):
     found = engine.script(record, 'Frequency', [dict(moved, candidateSets=[candidate])])
     check(found['text'].count('has moved along the sheet') == 1 and CHANGE_NOTE not in found['text'],
           'categorical relocation matches the whole candidate’s recorded hash', brief(found))
-    attempt('R receives the relocated categorical values including their missing tail', lambda: verify_samples(found))
+    attempt('R receives the relocated categorical values', lambda: verify_samples(found))
+    older = engine.script(released, 'Frequency', [dict(moved, candidateSets=[candidate])])
+    check(older['text'].count('has moved along the sheet') == 1 and CHANGE_NOTE not in older['text'],
+          'categorical relocation matches the older record’s hash of its missing tail', brief(older))
+    attempt('R receives the relocated categorical values including the older record’s missing tail', lambda: verify_samples(older, missing_tail))
     changed = {**candidate, 'columns': [{**candidate['columns'][0], 'values': values[:-1] + ['new']}]}
     not_found = engine.script(record, 'Frequency', [dict(moved, candidateSets=[changed])])
     check('has moved along the sheet' not in not_found['text'] and CHANGE_NOTE in not_found['text'],

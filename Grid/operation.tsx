@@ -10,7 +10,7 @@ import {ResultPreview} from './ResultPreview';
 import {InstantAnswers} from './instant-answers.mjs';
 import {columnName,MAX_ROWS} from './store.mjs';
 import {EntryTable} from './entry-table.mjs';
-import {worksheetInput,worksheetInputFrom,worksheetRows,refusedWorksheetAnswer,worksheetSliceInput,sliceHeadingChoices,sliceHeading,sliceData,sliceRequest,HEADINGS_ONLY} from './operation-data.mjs';
+import {columnsWanted,worksheetInput,worksheetInputFrom,worksheetRows,refusedWorksheetAnswer,worksheetSliceInput,sortSource,sliceHeadingChoices,sliceHeading,sliceData,sliceRequest,HEADINGS_ONLY} from './operation-data.mjs';
 import {selectAdjacentCell, cellMovement, arrowKeyEditor} from './navigation';
 declare global { interface Window { statsDirectOperation:any; webkit?:any; } }
 const native=(action:string,extra:object={})=>window.webkit?.messageHandlers?.statsDirectOperation?.postMessage({action,...extra});
@@ -32,10 +32,11 @@ function sliceRows(slice:SliceDraft) {
 }
 const validSliceRows=(s:{firstRow:number,lastRow:number})=>Number.isInteger(s.firstRow)&&Number.isInteger(s.lastRow)&&s.firstRow>=1&&s.lastRow>=s.firstRow&&s.lastRow<=MAX_ROWS;
 const unequalRows=(counts:number[])=>`The ranges hold different numbers of rows (${counts.join(', ')}).`;
-function SliceChooser({source,drafts,choices,mode,equalLength,onChange,onMove}:{source:any,drafts:SliceDraft[],choices:any[],mode:string,equalLength:boolean,onChange:(i:number,part:Partial<SliceDraft>)=>void,onMove:(i:number,by:number)=>void}) {
+function SliceChooser({source,drafts,choices,prompt,equalLength,onChange,onMove}:{source:any,drafts:SliceDraft[],choices:any[],prompt:any,equalLength:boolean,onChange:(i:number,part:Partial<SliceDraft>)=>void,onMove:(i:number,by:number)=>void}) {
+  const mode:string=prompt.mode;
   // What each range will supply, once its rows have been looked up in the worksheet.
   const shown=drafts.map((slice,i)=>{
-    const candidate=choices[i], heading=candidate?sliceHeading(candidate,mode,slice.heading):'sheet';
+    const candidate=choices[i], heading=candidate?sliceHeading(candidate,mode,slice.heading,prompt):'sheet';
     return {candidate,heading,data:candidate?sliceData(candidate,heading):undefined};
   });
   const counts=shown.map(s=>s.data?.count);
@@ -224,9 +225,9 @@ function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOn
         if(!draftBounds.every(validSliceRows))throw new Error('Check the first and last worksheet rows for each selected range.');
         if(!source?.revision)throw new Error('Refresh worksheet to use separate worksheet ranges.');
         if(sliceChoices.some(c=>!c))throw new Error('The worksheet is still being read for these rows. Press Continue again.');
-        const chosen=draftBounds.map((s,i)=>({...s,heading:sliceHeading(sliceChoices[i],p.mode,drafts[i].heading)}));
-        const counts=chosen.map((s,i)=>sliceData(sliceChoices[i],s.heading).count);
-        if(p.length&&counts.some(count=>count!==p.length))throw new Error(`Each selected range must provide ${p.length} data rows.`);
+        const chosen=draftBounds.map((s,i)=>({...s,heading:sliceHeading(sliceChoices[i],p.mode,drafts[i].heading,p)}));
+        // The engine checks the number of rows, as for one rectangle: a range selected past its data ends where the data end
+        // (HostParameters.EndsAtData), so its rows cannot be counted here.
         return worksheetSliceInput(source,chosen,p);
       }
       if(longOnly&&!longLayout)return {layout:'columns'};
@@ -245,7 +246,7 @@ function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOn
       {source.lazy&&!p.screen&&!longLayout&&<button type="button" onClick={pickWorksheetSelection}>Select cells in worksheet…</button>}
       {sliceError&&longLayout&&<button type="button" onClick={e=>pickGroupRanges(e.currentTarget)}>Select ranges in worksheet…</button>}
       {canPivot&&!longOnly&&<div className="switch layout-switch"><span>Groups are</span><button type="button" className={!byIdentifier?'chosen':''} onClick={()=>{setByIdentifier(false);native('groupsByIdentifier',{value:false});}}>in separate columns</button><button type="button" className={byIdentifier?'chosen':''} onClick={()=>{setByIdentifier(true);native('groupsByIdentifier',{value:true});}}>{twoWay?'identified by treatment and block columns':'identified by a column of group labels'}</button></div>}
-      {sliceError?<><p role="alert" className="error">{sliceError}</p>{longOnly&&<button type="button" onClick={onChooseColumns}>Use separate columns</button>}</>:longLayout&&groupEditor?<GroupRangeFields prompt={p} ranges={groupRanges} change={setGroupRanges} pick={pickGroupRanges}/>:drafts.length?<SliceChooser source={source} drafts={drafts} choices={sliceChoices} mode={p.mode} equalLength={!!p.equalLength} onChange={(i,part)=>setDrafts(previous=>previous.map((s,j)=>i===j?{...s,...part}:s))} onMove={(i,by)=>setDrafts(previous=>{const j=i+by;if(j<0||j>=previous.length)return previous;const next=[...previous];[next[i],next[j]]=[next[j],next[i]];return next;})}/>:<>
+      {sliceError?<><p role="alert" className="error">{sliceError}</p>{longOnly&&<button type="button" onClick={onChooseColumns}>Use separate columns</button>}</>:longLayout&&groupEditor?<GroupRangeFields prompt={p} ranges={groupRanges} change={setGroupRanges} pick={pickGroupRanges}/>:drafts.length?<SliceChooser source={source} drafts={drafts} choices={sliceChoices} prompt={p} equalLength={!!p.equalLength} onChange={(i,part)=>setDrafts(previous=>previous.map((s,j)=>i===j?{...s,...part}:s))} onMove={(i,by)=>setDrafts(previous=>{const j=i+by;if(j<0||j>=previous.length)return previous;const next=[...previous];[next[i],next[j]]=[next[j],next[i]];return next;})}/>:<>
       {longOnly&&!canPivot&&<p className="hint">This layout reads a live worksheet. With entered or lesson data, continue with separate columns and choose that layout when asked again, or open a worksheet and press Refresh worksheet.</p>}
       {longLayout?<>
         <button type="button" onClick={e=>pickGroupRanges(e.currentTarget)}>Select ranges in worksheet…</button>
@@ -258,7 +259,7 @@ function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOn
         </div>
         <p className="selection">{covariance?'X':'Data'}: {Number.isInteger(dataCol)?source.columns[dataCol!]:'None'}{covariance&&<> · Y: {outcomeCols.map(i=>source.columns[i]).join(', ')||'None'}</>} · {twoWay?idLabel:'Groups'}: {idCols.map(i=>source.columns[i]).join(', ')||'None'}{twoWay&&<> · {blockLabel}: {Number.isInteger(blockCol)?source.columns[blockCol!]:'None'}</>}</p>
       </>:<>
-      <p>Choose columns in the order required by the question. {p.maxColumns<10000?`${p.minColumns}–${p.maxColumns} columns allowed.`:`At least ${p.minColumns} column(s).`}</p>
+      <p>{columnsWanted(p.minColumns,p.maxColumns)}</p>
       <div className="column-chooser">{source.columns.map((label:string,i:number)=><label key={i}><input type="checkbox" checked={selected.includes(i)} onChange={e=>setSelected(a=>e.target.checked?[...a,i]:a.filter(n=>n!==i))}/><span>{columnName(i)} · {label}</span>{selected.includes(i)&&<b>{selected.indexOf(i)+1}</b>}</label>)}</div>
       <p className="selection">Selected order: {selected.map(i=>source.columns[i]).join(' → ')||'None'}</p></>}<div className="row-range"><label>First worksheet row<input type="number" min={source.firstRow} value={first} onChange={e=>setRowOverride({first:e.target.value,last})}/></label><label>Last worksheet row<input type="number" max={source.rows} value={last} onChange={e=>setRowOverride({first,last:e.target.value})}/></label></div>{noData?<p key={noDataPointed} ref={noDataNote} tabIndex={-1} role="alert" className="error no-data">{HEADINGS_ONLY}</p>:<p className="hint">{suggestedRows.matched&&!rowOverride?'The row range is that of the earlier selection, which this one is matched to row by row.':'The row range follows the selected cells or columns.'} Missing cells inside this range retain their worksheet positions.</p>}</>}
     </>:<fieldset disabled={loading} aria-busy={loading}>{loading&&<p role="status">Loading selected worksheet data…</p>}<div className="grid-tools"><button type="button" onClick={()=>{window.statsDirectOperation.pasteText=paste;native('paste');}}>Paste data</button>{!p.fixedRows&&<button type="button" disabled={rows===MAX_ROWS} onClick={()=>apply(()=>table.dimensions(Math.min(MAX_ROWS,rows+10),titles.length))}>+ 10 rows</button>}{titles.length<table.maxColumns&&<button type="button" onClick={()=>apply(()=>table.dimensions(rows,titles.length+1))}>+ Column</button>}{titles.length>p.minColumns&&<button type="button" onClick={()=>apply(()=>{table.dimensions(rows,titles.length-1);setSelection(empty);})}>Remove last column</button>}<span>{rows} rows × {titles.length} columns</span></div>
@@ -277,6 +278,7 @@ function OptionFields({fields,value,setValue}:{fields:any[],value:any,setValue:(
     return <label className={`field${f.kind==='boolean'?' checkbox-field':''}`} key={f.name}>
       {f.kind==='boolean'?<><input name={f.name} type="checkbox" disabled={disabled} checked={!!value[f.name]} onChange={e=>change(e.target.checked)}/>{f.label}</>:
       <>{f.label}{f.kind==='select'?<select name={f.name} disabled={disabled} value={value[f.name]} onChange={e=>change(e.target.value)}>{f.options.map((o:any)=><option key={o.value} value={o.value}>{o.label}</option>)}</select>:
+      f.kind==='colour'?<input name={f.name} type="color" disabled={disabled} value={value[f.name]} onChange={e=>change(e.target.value)}/>:
       <input name={f.name} disabled={disabled} type={f.kind==='text'?'text':'number'} step={f.kind==='integer'?1:'any'} value={value[f.name]??''} min={f.min??undefined} max={f.max??undefined} required={!f.optional&&f.kind!=='text'} onChange={e=>change(e.target.value)}/>}</>}
     </label>;
   };
@@ -302,6 +304,7 @@ function useDataReason(p:any){
 function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register}:{p:any,source:any,onSubmit:(v:any)=>void,onCancel:()=>void,initial:any,busy:boolean,embedded?:boolean,register?:(reader:()=>any)=>void}) {
   const initialValue=()=>initial??(p.kind==='options'?Object.fromEntries(p.options.map((o:any)=>[o.value,o.selected])):['fields','settings'].includes(p.kind)?p.initial??Object.fromEntries(p.fields.map((o:any)=>[o.name,o.defaultValue??''])):p.kind==='selectList'?(p.defaultValue??[]):p.defaultValue??(p.kind==='option'?p.options[0]?.value:'')??'');
   const [value,setValue]=useState<any>(initialValue),[error,setError]=useState(''); const gridValue=useRef<()=>any>(()=>{throw new Error('Enter or select data.');}); const resolving=useRef(false);const {reason,seen}=useDataReason(p);
+  const optionsPage=p.kind==='settings'||p.name==='graphicsOptions';
   useLayoutEffect(()=>{register?.(()=>p.kind==='grid'?gridValue.current():value);},[value,p.kind,register]);
   const tutorKey=useRef(Symbol());
   useEffect(()=>{tutorInputs.set(tutorKey.current,()=>({prompt:p.prompt,name:p.name,kind:p.kind,value:p.kind==='grid'?gridValue.current():value}));return()=>{tutorInputs.delete(tutorKey.current);};},[p,value]);
@@ -316,7 +319,7 @@ function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register
     </div>
   </section>;
   function submit(e:React.FormEvent){e.preventDefault();if(resolving.current)return;try{const v=p.kind==='grid'?gridValue.current():value;setError('');resolving.current=true;resolveInput(v).then(resolved=>{resolving.current=false;onSubmit(resolved);}).catch((err:Error)=>{resolving.current=false;setError(err.message);});}catch(e){setError(submitError(e));}}
-  return <Container className={embedded?'embedded-prompt':p.kind==='settings'?'settings-form':undefined} onSubmit={embedded?undefined:submit}><fieldset disabled={busy}><div className="prompt-body">{!(embedded&&p.kind==='boolean')&&<h2>{p.kind==='settings'?'Current defaults':p.prompt==='Enter a value'&&p.kind==='confidence'?'Confidence level':p.prompt==='Enter a value'&&p.kind==='grid'?'Enter the data table':p.prompt||p.title}</h2>}{p.rubric&&<p className="rubric">{p.rubric}</p>}{reason&&<p className="error" role="alert">{reason}</p>}
+  return <Container className={embedded?'embedded-prompt':optionsPage?'settings-form':undefined} onSubmit={embedded?undefined:submit}><fieldset disabled={busy}><div className="prompt-body">{!(embedded&&p.kind==='boolean')&&<h2>{p.kind==='settings'?'Current defaults':p.prompt==='Enter a value'&&p.kind==='confidence'?'Confidence level':p.prompt==='Enter a value'&&p.kind==='grid'?'Enter the data table':p.prompt||p.title}</h2>}{p.rubric&&<p className="rubric">{p.rubric}</p>}{reason&&<p className="error" role="alert">{reason}</p>}
     {p.kind==='settings'?<><p>These defaults are saved for new analyses. Analyses already open keep their current settings.</p><div className="settings">{p.fields.map((f:any)=><div key={f.name} className="field">{f.kind==='boolean'?<label><input type="checkbox" disabled={f.disabled} checked={!!value[f.name]} onChange={e=>setValue({...value,[f.name]:e.target.checked})}/>{f.prompt}</label>:<label>{f.prompt}<select aria-label={f.prompt} value={value[f.name]} onChange={e=>setValue({...value,[f.name]:e.target.value})}>{f.options.map((o:any)=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>}{f.note&&<span className="hint">{f.note}</span>}</div>)}</div><p className="hint" hidden={!p.fields.some((f:any)=>f.name==='use-default-ci')}>Turn off “Use a default confidence interval” to choose confidence separately for each analysis. Methods that require an explicit confidence or probability still ask for it.</p></>:
     p.kind==='boolean'&&embedded?<label className="field"><input type="checkbox" checked={value===true} onChange={e=>setValue(e.target.checked)}/>{p.prompt}</label>:p.kind==='boolean'?<div className="yesno"><label><input type="radio" name={`boolean-${p.name}`} checked={value===true} onChange={()=>setValue(true)}/>Yes</label><label><input type="radio" name={`boolean-${p.name}`} checked={value!==true} onChange={()=>setValue(false)}/>No</label></div>:
     p.kind==='options'?<div className="choices">{p.options.map((o:any)=><label key={o.value}><input type="checkbox" checked={!!value[o.value]} onChange={e=>setValue({...value,[o.value]:e.target.checked})}/>{o.label}</label>)}</div>:
@@ -325,7 +328,7 @@ function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register
     p.kind==='grid'?<DataInput onChooseColumns={()=>onSubmit({layout:"columns"})} p={p} source={source} initial={initial??p.initial} fieldOnly={embedded} onChange={f=>{gridValue.current=f;seen(f);}}/>:
     p.kind==='fields'?<OptionFields fields={p.fields} value={value} setValue={setValue}/>:
     <label className="field">{p.kind==='confidence'?(p.prompt==='Enter a value'?'Confidence level (%)':'Percentage (%)'):'Value'}<input autoFocus={!embedded} aria-label={p.kind==='confidence'?(p.prompt==='Enter a value'?'Confidence level (%)':'Percentage (%)'):'Value'} required={p.kind!=='text'} type={p.kind==='text'?'text':'number'} maxLength={p.kind==='text'&&p.maxLength>0?p.maxLength:undefined} step={p.kind==='integer'?1:'any'} min={p.min??undefined} max={p.max??undefined} value={value} onChange={e=>setValue(e.target.value)}/></label>}
-    {error&&<p className="error" role="alert">{error}</p>}</div>{!embedded&&<div className="actions"><button className="primary" type="submit">{p.submitLabel??(p.kind==='settings'?'Save defaults':'Continue →')}</button>{p.kind==='settings'&&<button type="button" onClick={onCancel}>Cancel</button>}{p.skip&&<button type="button" onClick={()=>onSubmit({skip:true})}>{p.skip}</button>}{p.kind==='settings'&&busy&&<span role="status">Saving defaults…</span>}</div>}</fieldset></Container>;
+    {error&&<p className="error" role="alert">{error}</p>}</div>{!embedded&&<div className="actions"><button className="primary" type="submit">{p.submitLabel??(p.kind==='settings'?'Save defaults':'Continue →')}</button>{optionsPage&&<button type="button" onClick={onCancel}>Cancel</button>}{p.skip&&<button type="button" onClick={()=>onSubmit({skip:true})}>{p.skip}</button>}{optionsPage&&busy&&<span role="status">{p.kind==='settings'?'Saving defaults…':'Saving options…'}</span>}</div>}</fieldset></Container>;
 }
 // The paired-test data and agreement choice share one Run, as on Windows.
 // The engine still validates both answers through its normal input boundary.
@@ -402,15 +405,7 @@ function InstantEditor({steps,onRun,busy}:{steps:any[],onRun:(steps:any[])=>void
 }
 function App(){
   const [config,setConfig]=useState<any>({title:'Analysis'}),[worksheetSource,setSource]=useState<any>(null),[state,setState]=useState<any>({state:'ready'}),[busy,setBusy]=useState(false),[error,setError]=useState('');
-  const isTransform = config.id === 'ApplyFunction';
-  const source=React.useMemo(()=>{
-    if (worksheetSource?.unavailableReason) return null;
-    if (!worksheetSource?.slices) return worksheetSource;
-    if (isTransform) return {...worksheetSource, sliceWriteArea: worksheetSource.firstArea};
-    return state.writesWorksheet && !state.optionalWorksheetOutput
-      ? {...worksheetSource, selectionError: 'Choose one worksheet range for an analysis that writes results to the worksheet.'}
-      : worksheetSource;
-  },[worksheetSource,isTransform,state.writesWorksheet,state.optionalWorksheetOutput]);
+  const source=React.useMemo(()=>worksheetSource?.unavailableReason?null:config.id==='SortInPlace'?sortSource(worksheetSource):worksheetSource,[worksheetSource,config.id]);
   const [repeat,setRepeat]=useState(false);
   const autoSelection=useRef(new Set<number>());
   const answers=useRef(new InstantAnswers()),pairedAgreement=useRef(false),pendingAgreement=useRef<boolean|undefined>(undefined);
@@ -438,14 +433,12 @@ function App(){
       answers.current.record(p,value);native('answer',{token:state.token,value});
     }).catch((e:Error)=>{setError(e.message);setBusy(false);});
   },[state,source,busy,config.id]);
-  const isActive=['input','running'].includes(state.state),isSettings=['AnalysisOptions','MetaCalculationOptions','MetaPlotOptions'].includes(config.id);
+  const isActive=['input','running'].includes(state.state),isGraphics=config.id==='GraphicsOptions',isSettings=isGraphics||['AnalysisOptions','MetaCalculationOptions','MetaPlotOptions'].includes(config.id);
   const usesSlices = !!source?.slices || !!state.usesSliceInput;
-  const canWriteBack = source?.lazy && !usesSlices && !config.reportDestination;
-  const transformSlices = isTransform && usesSlices && !!source?.lazy;
-  const outputPlacement = config.reportDestination ? 'new'
-    : transformSlices ? (placement === 'new' ? 'new' : 'AfterSelection')
-    : usesSlices ? 'new' : placement ?? (source?.lazy ? state.placement ?? 'new' : 'new');
-  const instructions = isSettings ? 'Review all defaults below, then save them together.'
+  const canWriteBack = source?.lazy && !config.reportDestination;
+  const outputPlacement = config.reportDestination ? 'new' : placement ?? (source?.lazy ? state.placement ?? 'new' : 'new');
+  const instructions = isGraphics ? 'These options are saved for new charts. Charts already in a report do not change.'
+    : isSettings ? 'Review all defaults below, then save them together.'
     : config.reportDestination ? `Report destination: ${config.reportDestination}`
     : 'Results collect in the active report. Use File → New Report to start another.';
   return <main className={isSettings?'options-page':undefined} data-operation-token={state.token} data-operation-state={state.state}><header><div><div className="eyebrow">ANALYSIS / STATSDIRECT</div><h1>{config.title}</h1><p>{instructions}</p></div><MethodHelpButton onClick={()=>native('help')}/></header>
@@ -457,12 +450,6 @@ function App(){
     {error&&error!==worksheetSource?.unavailableReason&&<p className="error" role="alert">{error}</p>}
     {state.writesWorksheet&&!config.instant&&source&&isActive&&(config.reportDestination
       ? <p className="source">Output columns open in a new worksheet.</p>
-      : transformSlices ? <label className="source">Write the results <select name="output-placement" value={outputPlacement}
-          onChange={e=>{setPlacement(e.target.value);native('outputMode',{placement:e.target.value});}}>
-          <option value="AfterSelection">after the first selected area (inserted)</option>
-          <option value="new">into a new worksheet document</option>
-        </select></label>
-      : usesSlices ? (state.optionalWorksheetOutput ? <p className="source">If you save output columns, they open in a new worksheet.</p> : null)
       : <label className="source">Write the results <select name="output-placement" value={outputPlacement} onChange={e=>{setPlacement(e.target.value);native('outputMode',{placement:e.target.value});}}><option value="new">into a new worksheet document</option>{canWriteBack&&<><option value="AfterSelection">after the selected worksheet columns (inserted)</option><option value="BeforeSelection">before the selected worksheet columns (inserted)</option><option value="ReplaceSelection">in place of the selected worksheet columns</option><option value="LastColumn">after the last used worksheet column</option><option value="FirstColumn">as the first worksheet columns (inserted)</option></>}</select></label>)}
     {config.derivedOutput&&source&&!usesSlices&&isActive&&outputPlacement==='new'&&<label className="source"><input type="checkbox" checked={includeSource} onChange={e=>{setIncludeSource(e.target.checked);native('outputMode',{includeSource:e.target.checked});}}/> Keep original worksheet columns alongside the derived columns in a new worksheet. Uncheck for derived columns only.</label>}
     <ResultPreview result={result} busy={busy} onKeep={()=>native('keepResult',{id:result.id})}/>
@@ -475,7 +462,7 @@ function App(){
       <PairedPrompt key={state.token} p={state.prompt} source={source} busy={busy} initial={state.prompt.error?answers.current.previous(state.prompt):undefined} initialAgreement={pairedAgreement.current} onSubmit={(value,agreement)=>{pairedAgreement.current=agreement;pendingAgreement.current=agreement;answers.current.record(state.prompt,value);setBusy(true);native('answer',{token:state.token,value});}}/>:
       <Prompt key={state.token} p={state.prompt} source={source} busy={busy} initial={state.prompt.error&&state.prompt.kind!=='option'?answers.current.previous(state.prompt):undefined} onCancel={()=>{setBusy(true);native('cancel');}} onSubmit={value=>{answers.current.record(state.prompt,value);if((state.prompt.name==='layout2d'||state.prompt.name==='layoutCovariance')&&state.prompt.kind==='option')native('groupsByIdentifier',{value:value==='identifiers'});setBusy(true);native('answer',{token:state.token,value});}}/>)}
     {state.state==='running'&&<section aria-live="polite"><h2>{state.progress||'Calculating…'}</h2><progress value={state.fraction??undefined} max={1}/><p>You can read help and earlier reports while this calculation runs.</p></section>}
-    {!isActive&&state.state!=='ready'&&!(config.instant&&state.state==='complete')&&<section><h2>{state.state==='complete'?(isSettings?'Analysis defaults saved':'Analysis complete'):state.state==='cancelled'?(isSettings?'Changes cancelled':'Analysis cancelled'):'Analysis could not finish'}</h2><p className={state.state==='failed'?'error':''}>{state.error|| (state.state==='complete'?(isSettings?'These settings will be used by new analyses, including after restarting StatsDirect.':'Your results have been added to the active report.'):(isSettings?'Your saved defaults are unchanged.':'No final report was created.'))}</p><button className="primary" disabled={busy} onClick={()=>{answers.current=new InstantAnswers();autoSelection.current.clear();setResult(null);setBusy(true);native('start');}}>{isSettings?'Edit defaults':'Run again'}</button></section>}
+    {!isActive&&state.state!=='ready'&&!(config.instant&&state.state==='complete')&&<section><h2>{state.state==='complete'?(isGraphics?'Graphics options saved':isSettings?'Analysis defaults saved':'Analysis complete'):state.state==='cancelled'?(isSettings?'Changes cancelled':'Analysis cancelled'):'Analysis could not finish'}</h2><p className={state.state==='failed'?'error':''}>{state.error|| (state.state==='complete'?(isGraphics?'New charts will use these options, including after restarting StatsDirect.':isSettings?'These settings will be used by new analyses, including after restarting StatsDirect.':'Your results have been added to the active report.'):(isSettings?'Your saved defaults are unchanged.':'No final report was created.'))}</p><button className="primary" disabled={busy} onClick={()=>{answers.current=new InstantAnswers();autoSelection.current.clear();setResult(null);setBusy(true);native('start');}}>{isGraphics?'Edit options':isSettings?'Edit defaults':'Run again'}</button></section>}
     {isActive&&(!isSettings||state.state==='running')&&<div className="cancel"><button onClick={()=>{setBusy(true);native('cancel');}}>{isSettings?'Cancel':'Cancel analysis'}</button><span>{busy?'Waiting for the engine…':'Answers are checked by the StatsDirect engine.'}</span></div>}
     {!isSettings&&!!state.history?.length&&<details className="history"><summary>{state.history.length} completed input steps</summary><ol>{state.history.map((h:any,i:number)=><li key={i}>{h.title||`Input ${i+1}`}</li>)}</ol></details>}
   </main>;

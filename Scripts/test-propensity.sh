@@ -35,7 +35,8 @@ done
 swiftc "${STATSDIRECT_SWIFT_FLAGS[@]}" -emit-executable -module-name StatsDirectTest \
   -emit-module-path "$TEST_WORK/StatsDirectTest.swiftmodule" -target arm64-apple-macosx14.0 \
   -module-cache-path .build/swift-cache "${SOURCES[@]}" "$TEST_WORK/Viewer.swift" \
-  Tests/Propensity/driver.swift Tests/Propensity/tab-checks.swift Tests/Propensity/suggestion-checks.swift Tests/Propensity/example-checks.swift -o "$TEST_WORK/driver" \
+  Tests/Propensity/driver.swift Tests/Propensity/tab-checks.swift Tests/Propensity/suggestion-checks.swift Tests/Propensity/review-checks.swift \
+  Tests/Propensity/example-checks.swift -o "$TEST_WORK/driver" \
   -framework Cocoa -framework WebKit -framework PDFKit -framework Security
 cp -cR "$BASE" "$TEST_APP"
 PLIST="$TEST_APP/Contents/Info.plist"

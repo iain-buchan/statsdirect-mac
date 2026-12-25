@@ -76,7 +76,7 @@ article{min-width:0;min-height:0}
 .tabs button:first-child{border-radius:7px 0 0 7px}
 .tabs button:last-child{border-radius:0 7px 7px 0;margin-left:-1px}
 .tabs [aria-pressed=true]{z-index:1}
-#sets,#verdict,#paths,#prop,#checks{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;overflow-wrap:anywhere}
+#sets,#verdict,#paths,#prop,#checks,#review{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;overflow-wrap:anywhere}
 #sets button{white-space:normal;text-align:left;justify-content:space-between;color:var(--brand);overflow-wrap:anywhere}
 #sets button:after{content:"Use";font-size:11px;font-weight:650}
 #verdict,.note{padding:10px;background:var(--hover);border-radius:7px;color:var(--ok)}
@@ -99,7 +99,7 @@ dialog h2{font-size:17px}#detail p{margin-top:12px;font-size:13px}
 }
 @media(max-height:650px){section{gap:6px;padding:9px} #empty svg{display:none} #empty{gap:6px;padding-bottom:42px} #list{min-height:94px}}
 
-#list.can-review{grid-template-rows:auto auto 1fr;min-height:142px} #headings small{margin-left:auto;color:var(--brand)}
+#headings small{margin-left:auto;color:var(--brand)}
 
 @media(max-height:690px) {
  .source-top,.manual{gap:4px;padding:6px 9px}

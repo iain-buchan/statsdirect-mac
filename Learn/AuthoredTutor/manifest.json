@@ -2,21 +2,21 @@
   "schemaVersion": 1,
   "format": "statsdirect-builtin-tutor",
   "publisher": "StatsDirectHelpEditor",
-  "publishedAtUtc": "2026-12-23T23:14:40.1929810\u002B00:00",
+  "publishedAtUtc": "2026-12-24T12:50:52.0202071\u002B00:00",
   "sourceCourseId": "statsdirect-health-foundations",
-  "sourceCourseVersion": "2026-11-15-biostatistics-r2",
-  "sourceCourseSha256": "0cd305d84ac7bc310ebf26e9e9d9b7cd6377e072243aa3f826b51aa55c0970a4",
+  "sourceCourseVersion": "2026-11-15-biostatistics-r3",
+  "sourceCourseSha256": "e0d26a328f1a1cf22001f0a288b313cb10eb53b11a7d28ff9bb1448a82e67647",
   "sourceFileName": "biostatistics-course.json",
-  "sourceFileSha256": "f54955069616988b6e386a1435839a96a0b390e04a7922565f3723f6581cb2ec",
-  "bankVersion": "2026-11-15-biostatistics-r2-caea7836e15d",
+  "sourceFileSha256": "dfa4de631808c413ad441d3e292d99f120fd9aa9cced6e4ef8659707d32d4f58",
+  "bankVersion": "2026-11-15-biostatistics-r3-73201fd3c563",
   "lessonCount": 38,
   "questionCount": 111,
   "trackCount": 5,
   "files": [
     {
       "path": "lessons.json",
-      "sha256": "3111d79f314ee55938259e8a1f441bdcf4f62f84809e3e1b4a7813d2644eb28d",
-      "bytes": 415996
+      "sha256": "99fcf1ccd2702c70ed7c3e4ab902e66ca91736d8904648db714d972ce75748c3",
+      "bytes": 416186
     },
     {
       "path": "questions.json",
@@ -30,7 +30,7 @@
     },
     {
       "path": "bank.mjs",
-      "sha256": "9b21ced817d739274c41b87dcc724f76ee09062c407f203543ffa807d632d51c",
+      "sha256": "670b15c099d0e03d7ea46991dc2a146094cdc6b4ca5beb7db4b15dd9fc84c617",
       "bytes": 256885
     }
   ],
@@ -359,9 +359,9 @@
       "kind": "lessons",
       "id": "propensity-scores",
       "reviewer": "Claude (StatsDirect Windows session)",
-      "date": "2026-12-23",
-      "notes": "Adapted from Codex\u0027s prototype of 23 December 2026. Step names checked against StatsDirect for Windows 5.4.18; figures reproduced from the program\u0027s report and in R 4.6.2 with MatchIt 4.8.2; R exercise run; references checked. Release approval is Iain Buchan\u0027s, at the pull request.",
-      "contentSha256": "f25a2eff920f73aa0b73040520fc8b78ff3ed1e41bd8b32f74fe8db2d0ff9ded"
+      "date": "2026-12-24",
+      "notes": "Variables named without worksheet columns, the button Edit R script\u2026 added and the versions for Windows and Mac given, 24 December 2026. Step names checked against StatsDirect for Windows 5.4.19; figures as reviewed on 23 December 2026 from the program\u0027s report and in R 4.6.2 with MatchIt 4.8.2; R exercise run; references checked. Release approval is Iain Buchan\u0027s, at the pull request.",
+      "contentSha256": "029276896fe87e668777eff9e152d467d9086fe54abe10b271af39e571a41f90"
     },
     {
       "kind": "lessons",

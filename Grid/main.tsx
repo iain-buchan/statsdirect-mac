@@ -9,7 +9,7 @@ import {Toolbar} from './toolbar';
 import {worksheetCommands} from './worksheet-commands.mjs';
 import {worksheetRImport} from './worksheet-r.mjs';
 import {graphicalBook, graphicalSnapshot, canSaveTabularDocument} from './graphical-book.mjs';
-import {graphicalSheets, graphicalHeadings, graphicalSelected} from './graphical-headings.mjs';
+import {graphicalSheets, graphicalHeadings, graphicalPlaces, graphicalSelected} from './graphical-headings.mjs';
 import {answered, propensityColumns, propensitySheet, selectedColumns} from './propensity-sheet.mjs';
 import type {WorksheetCommand} from './WorksheetAnalysis';
 import {findCell} from './find.mjs';
@@ -22,7 +22,7 @@ import { measurementColumns, measurementTransfer, pairedDifferencePlot, selected
 import { decodeSnapshot, encodeSnapshot } from './snapshot.mjs';
 import {analysisMetadata, pickedGroupRanges, columnValues, snapshotColumns, requestedSheet, requireWorksheetRevision, requireReadSheet, readRevision} from './analysis-source.mjs';
 import {planWriteBack} from './write-back.mjs';
-import { WorkbookStore, cellKind } from './workbook.mjs';
+import { WorkbookStore, cellKind, showsHiddenRows } from './workbook.mjs';
 import { selectAdjacentCell, cellMovement, makeArrowKeyEditor } from './navigation';
 import { useColumnDragSelection } from './column-selection';
 import { activeAreaAlone, analysisWorksheetSelection, dataSelection, hasMultipleWorksheetAreas, noteSelection, requireOneWorksheetArea, singleWorksheetSelection, worksheetAreas } from './worksheet-selection-policy.mjs';
@@ -40,10 +40,10 @@ function prepareWriteFrames(request: any, sheetIndex: number) {
   let range = request?.range;
   if (sliceTarget) {
     requireWorksheetRevision(workbook, target, sliceTarget.revision);
-    const {x, width} = sliceTarget.area ?? {};
-    if (request.placement !== 'AfterSelection' || !Number.isInteger(x) || !Number.isInteger(width)
-        || x < 0 || width < 1 || width > target.columns.length - x) throw new Error('Refresh worksheet to choose the output location.');
-    range = {columns: Array.from({length: width}, (_, i) => x + i)};
+    const {columns} = sliceTarget;
+    if (!Array.isArray(columns) || !columns.length || !columns.every((c: any) => Number.isInteger(c) && c >= 0 && c < target.columns.length))
+      throw new Error('Refresh worksheet to choose the output location.');
+    range = {columns};
   } else if (request?.revision) {
     // One range: the sheet must be the one the analysis read, its cells unchanged, or the results would sit beside (or
     // replace) values they were not computed from.
@@ -197,6 +197,15 @@ function App() {
     refresh(n => n + 1);
     native('changed');
   }, []);
+  // Undo and Redo go through the edits of the whole workbook. As in Excel, a worksheet that changes behind the one shown comes to the front.
+  const stepThroughEdits = (redo: boolean) => {
+    const at = redo ? workbook.redo() : workbook.undo();
+    if (at < 0) return;
+    if (at !== sheetIndex) { setSheetIndex(at); setSelection(empty); }
+    // The line under the worksheet described the change that is now undone.
+    setMessage(`${redo ? 'Redone' : 'Undone'} in worksheet ${workbook.sheets[at].name}`);
+    changed();
+  };
   // Keep the field bound to the cell in which typing began. Leaving the field,
   // saving and analysing each commit the whole edit as a single Undo step.
   const finishValueEdit = useCallback((commit = true) => {
@@ -350,8 +359,8 @@ function App() {
         if (editingText(document.activeElement)) return false;
         attempt(() => {
           switch (command) {
-            case 'undo': if (store.undo()) changed(); break;
-            case 'redo': if (store.redo()) changed(); break;
+            case 'undo': stepThroughEdits(false); break;
+            case 'redo': stepThroughEdits(true); break;
             case 'copy': case 'cut': case 'paste': case 'clear': case 'selectAll': worksheetEdit(command, clipboard); break;
           }
         });
@@ -382,6 +391,8 @@ function App() {
       graphicalBook: (name: string) => graphicalBook(workbook, name),
       // The headings of the selected columns, for Graphical models (Windows 5.4.17). Nothing is read while a cell is being edited.
       graphicalSelected: () => valueEdit.current || inlineEdit.current ? null : graphicalSelected(workbook, sheetIndex, readSelection()),
+      // Where the columns of a diagram's links are. Nothing while a cell is being typed: the page asks again when that is done.
+      graphicalPlaces: (links: {sheet: string, row: number, column: string, heading: string}[]) => valueEdit.current || inlineEdit.current ? null : graphicalPlaces(workbook, links),
       graphicalSheets: () => graphicalSheets(workbook, sheetIndex),
       graphicalHeadings: (sheet: number, row: number, from: string, to: string, expected?: object) => {
         if (valueEdit.current || inlineEdit.current) throw new Error('Finish editing the worksheet before reading headings.');
@@ -455,11 +466,12 @@ function App() {
         const applied = plan.edits.length > 0 && target.apply(plan.edits, Math.max(target.rows, plan.rows), Math.max(target.columns.length, plan.cols), plan.inserts);
         if (applied) changed();
         const shown = target === store;
-        if (shown && applied && plan.written.length) setSelection({...empty, current: {cell: [plan.written[0].x, plan.written[0].y], range: plan.written[0], rangeStack: []}});
+        const block = plan.shown.at(-1);
+        if (shown && applied && block) setSelection({...empty, current: {cell: [block.x, block.y], range: block, rangeStack: plan.shown.slice(0, -1)}});
         const where = sheet.name ? ` in worksheet ${sheet.name}` : '';
-        setMessage(plan.message + where + (applied ? (shown ? ' · Undo restores the previous cells' : ' · show that worksheet to undo') : ''));
+        setMessage(plan.message + where + (applied ? ' · Undo restores the previous cells' : ''));
         // The revision after the write: a follow-on of this analysis writes beside these results only while it holds.
-        return {message: plan.message + where, written: plan.written, revision: readRevision(workbook, sheet)};
+        return {message: plan.message + where, written: plan.written, input: plan.input, revision: readRevision(workbook, sheet)};
       },
       clearSelection: () => { selectionRef.current = note(empty); setSelection(empty); },
       printHTML: () => {
@@ -509,12 +521,8 @@ function App() {
       },
       pasteText: paste,
       copyText: copy,
-      undo: () => {
-        if (store.undo()) changed();
-      },
-      redo: () => {
-        if (store.redo()) changed();
-      },
+      undo: () => stepThroughEdits(false),
+      redo: () => stepThroughEdits(true),
       // The workbook's name after Save As, so the metadata the forms and the tutor read agrees with the Document that owns the file.
       renameWorkbook: (name: string) => { workbook.name = String(name); refresh(n => n + 1); },
       // A test hook: one cell's text through the store's paste path (one undo step); row 0 is the header row when the sheet has one.
@@ -621,7 +629,7 @@ function App() {
   return <main onPointerDownCapture={event => { if (!(event.target as HTMLElement).closest('#portal, #cellValue')) finishValueEdit(); }}>
   <Toolbar actions={[
     {id:'save',label:'Save worksheet (⌘S)',icon:'save',priority:0,run:()=>native('saveDocument')},
-    {id:'undo',label:'Undo (⌘Z)',icon:'undo',priority:10,group:true,disabled:!store.canUndo,run:()=>attempt(()=>{if(store.undo())changed();})},
+    {id:'undo',label:'Undo (⌘Z)',icon:'undo',priority:10,group:true,disabled:workbook.undoSheet()<0,run:()=>attempt(()=>stepThroughEdits(false))},
     {id:'redo',label:'Redo (⇧⌘Z)',icon:'redo',priority:10,disabled:!store.canRedo,run:()=>attempt(()=>{if(store.redo())changed();})},
     {id:'cut',label:'Cut (⌘X)',icon:'cut',priority:10,group:true,disabled:!selected,run:()=>worksheetEdit('cut')},
     {id:'copy',label:'Copy (⌘C)',icon:'copy',priority:10,disabled:!selected,run:()=>worksheetEdit('copy')},
@@ -764,6 +772,7 @@ function App() {
   <footer><span role="status">{message}</span><span>{store.rows.toLocaleString()} rows × {store.columns.length} columns · {store.count().toLocaleString()} filled cells</span></footer>
   {workbook.formulaCount > 0 && <p className="formula-note">{workbook.formulaCount} formula cells show results from the last Excel save and are read-only. Formulas are retained on export and recalculate in Excel. {workbook.edited ? "After editing, reopen the recalculated file before analysing formula cells." : ""}</p>}
   {workbook.importNotice && <p className="formula-note">{workbook.importNotice}</p>}
+  {showsHiddenRows(workbook.sheets[sheetIndex]) && <p className="formula-note">Rows that are hidden or filtered out in Excel are shown here, and analyses include them. To leave them out, copy the visible rows to a new worksheet in Excel, then open the workbook again.</p>}
 
  </main>;
 }

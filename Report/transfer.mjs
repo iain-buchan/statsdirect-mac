@@ -91,6 +91,7 @@ export function prepareClipboard(cut=false) {
   return source?{token:source.token,html:source.html,text:source.text}:null;
 }
 export function preparePaste() {
+  if(host.isEditing())host.lineBesidePicture?.();
   const pieces=segments(currentRange(),{caret:true});
   if(!pieces.length)return null;
   if(!host.isEditing())return {handled:true};
@@ -131,7 +132,7 @@ function transaction(list,work) {
     }
     const encoder=new TextEncoder();
     if(edits.reduce((bytes,edit)=>bytes+encoder.encode(edit.html).length+encoder.encode(before.get(unique.find(entry=>entry.dataset.resultId===edit.id))).length,0)>60_000_000)throw new Error('This move is too large to keep in Undo. Select content in fewer report sections.');
-    if(edits.length)host.post({action:'editBodies',edits});
+    if(edits.length){host.heard?.(unique,[]);host.post({action:'editBodies',edits});}
     host.remember();return true;
   } catch(error) {
     source=null;destination=null;drag=null;
@@ -149,7 +150,12 @@ export function cutPrepared(token) {
   });
 }
 // The region takes the focus (so that keys reach the editor) and the range becomes the selection.
-export function selectRange(range){region()?.focus({preventScroll:true});const sel=selection();sel.removeAllRanges();sel.addRange(range);}
+export function selectRange(range){
+  region()?.focus({preventScroll:true});
+  const sel=selection();sel.removeAllRanges();sel.addRange(range);
+  // selectionchange is asynchronous. A key can arrive first and need this exact range.
+  host?.remember?.();
+}
 function insertion(html,entry) {
   const holder=document.createElement('div');holder.innerHTML=html;
   let next=Math.max(-1,...[...entry.querySelectorAll('svg[data-report-chart-index]')].map(el=>Number(el.dataset.reportChartIndex)))+1;
@@ -169,6 +175,9 @@ function insertFragment(entry,caret,fragment) {
     paragraph.after(fragment);last.after(after);
     if(!after.textContent&&!after.querySelector('img,svg,br'))after.remove();
     if(!paragraph.textContent&&!paragraph.querySelector('img,svg,br'))paragraph.remove();
+  } else if(!blocks&&caret.startContainer===entry) {
+    // Words pasted over a whole chart or table have a paragraph of their own.
+    const own=document.createElement('p');own.append(fragment);caret.insertNode(own);
   } else caret.insertNode(fragment);
   caret.setStartAfter(last);caret.collapse(true);selectRange(caret);return true;
 }

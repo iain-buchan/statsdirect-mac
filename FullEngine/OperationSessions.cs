@@ -104,7 +104,7 @@ internal sealed class OperationJob {
     string state = "running", error, html;
     string progress = "Starting analysis…";
     double? fraction;
-    object frames, outputs, analysisOptions, suggestions;
+    object frames, outputs, analysisOptions, graphicsOptions, suggestions;
     // The engine's record of the run (RunRecord, shared with Windows) as it stood at the last report step: the report keeps it with the result.
     string record;
     // Whether the shared R recipes (RRecipes, the manifest published beside the engine) hold the one the script writer would use for
@@ -158,7 +158,7 @@ internal sealed class OperationJob {
                 slices.ValueKind == JsonValueKind.Array && slices.GetArrayLength() != 0);
             return new {
                 id = Id, state, token, prompt, progress, fraction, error, html, console = consoleOutput, frames,
-                analysisOptions, values = outputs, suggestions, parent = parentId, writesWorksheet, optionalWorksheetOutput,
+                analysisOptions, graphicsOptions, values = outputs, suggestions, parent = parentId, writesWorksheet, optionalWorksheetOutput,
                 placement, usesSliceInput, history = state == "complete" ? (object)history.ToArray() :
                     history.Select(h => new { title = h.Title }).ToArray(), record, recipe
             };
@@ -243,8 +243,9 @@ internal sealed class OperationJob {
             var available = Suggestions(processor, Operation, result.ParameterBag, suggestionNames);
             if (Operation.Name is "AnalysisOptions" or "MetaCalculationOptions" or "MetaPlotOptions") {
                 analysisOptions = AnalysisDefaults.Values(host.Preferences);
-                AnalysisDefaults.Apply(SdApplication.SoleInstance.Preferences, JsonSerializer.SerializeToElement(analysisOptions));
+                AnalysisDefaults.Restore(SdApplication.SoleInstance.Preferences, JsonSerializer.SerializeToElement(analysisOptions));
             }
+            if (Operation.Name == "GraphicsOptions") graphicsOptions = GraphicsDefaults.Values();
             lock (sync) {
                 html = host.Html.ToString(); frames = host.Frames.ToArray(); outputs = HostParameters.ScalarOutputs(result.ParameterBag);
                 suggestions = available; FollowOnContext = result.ParameterBag.CopyWithoutOutputParameters();
@@ -266,8 +267,9 @@ internal sealed partial class OperationHost : ITemplateHost {
     public System.Text.StringBuilder Html { get; } = new();
     public OperationHost(OperationJob job) {
         this.job = job;
+        if (job.SavedPreferences.ValueKind == JsonValueKind.Object && job.SavedPreferences.TryGetProperty("graphics", out var graphics)) GraphicsDefaults.Restore(graphics);
         var snapshot = AnalysisDefaults.Snapshot(SdApplication.SoleInstance.Preferences);
-        AnalysisDefaults.Apply(snapshot, job.SavedPreferences);
+        AnalysisDefaults.Restore(snapshot, job.SavedPreferences);
         Preferences = job.Operation.Name == "GraphicsOptions" ? SdApplication.SoleInstance.Preferences : snapshot;
     }
     public SDPreferences Preferences { get; }
@@ -395,7 +397,7 @@ internal sealed partial class OperationHost : ITemplateHost {
     public void Error(string message, string caption) { job.Check(); throw new InvalidOperationException(caption + ": " + message); }
     public void Warning(string message, string caption) { Html.Append("<p class='note'>").Append(System.Net.WebUtility.HtmlEncode(caption + ": " + message)).Append("</p>"); }
     public object OutputReport(IRenderable renderable, Operation operation, object preferredOutputLocation, object run) {
-        job.Check(); Html.Append(new HtmlRenderer(this).Render(renderable));
+        job.Check(); Html.Append(HostParameters.Report(renderable, this));
         if (run is OperationRun operationRun && !string.IsNullOrEmpty(operationRun.Record)) job.SetRecord(operationRun.Record);
         return null;
     }

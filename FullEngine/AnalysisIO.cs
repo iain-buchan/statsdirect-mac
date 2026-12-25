@@ -58,12 +58,12 @@ public static class AnalysisIO {
         var a = input.Counts;
         int rows = a?.Length ?? 0, cols = rows > 0 ? a[0]?.Length ?? 0 : 0;
         Require(rows >= 2 && rows <= 200 && cols >= 2 && cols <= 200 && rows * cols <= 2500,
-            "Use 2–200 rows and columns, with at most 2,500 cells in this prototype.");
+            "Use 2–200 rows and columns, with at most 2,500 cells.");
         Require(a.All(row => row != null && row.Length == cols), "Every row must have the same number of counts.");
         Require(a.SelectMany(row => row).All(x => double.IsFinite(x) && x >= 0 && x <= 1000000000 && x == Math.Floor(x)),
             "Every cell needs a non-negative whole count. Enter 0 explicitly for an empty cell.");
         double total = a.Sum(row => row.Sum());
-        Require(total <= 1000000000, "The prototype supports a total count up to 1,000,000,000.");
+        Require(total <= 1000000000, "The total count can be at most 1,000,000,000.");
         Require(a.All(row => row.Sum() > 0) && Enumerable.Range(0, cols).All(c => a.Sum(row => row[c]) > 0),
             "Every row and column must have a positive total. Remove unused categories.");
         Require(input.Cco > 0 && input.Cco < 1, "Confidence must be greater than 0% and less than 100%.");

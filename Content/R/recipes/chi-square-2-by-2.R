@@ -20,7 +20,7 @@ yates <- chisq.test(counts, correct = TRUE)
 print(uncorrected)
 print(yates)
 
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
 pv <- function(p) {
   if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
@@ -51,23 +51,27 @@ cat("Odds Ratio =", six(or), "\n")
 cat("Approximate", pct, "confidence interval =", six(exp(log(or) - z * se)), "to",
     six(exp(log(or) + z * se)), "\n")
 }
-if (study == "cohort") {   # the relative risk of a cohort study, with the score limits of Koopman
+if (study == "cohort" && b == 0) {
+  cat("The risk ratio is not given: none of those without the characteristic has the outcome.\n")
+} else if (study == "cohort") {   # the relative risk of a cohort study, with the score limits of Koopman
 n1 <- a + c
 n2 <- b + d
 p1 <- a / n1
 p0 <- b / n2
 rr <- p1 / p0
-koopman <- function(x1, n1, x0, n0, level) {   # the score limits of the ratio of two proportions
-  chi2 <- function(theta) {
+koopman <- function(x1, n1, x0, n0, level) {
+  z <- qnorm((1 + level) / 2)
+  if (x1 == n1 && x0 == n0) return(c(n1 / (n1 + z^2), (n0 + z^2) / n0))   # everybody in both groups
+  score <- function(theta) {
     A <- (n0 + n1) * theta
-    B <- -((x0 + n1) * theta + x1 + n0)
-    q0 <- (-B - sqrt(B^2 - 4 * A * (x0 + x1))) / (2 * A)
-    q1 <- theta * q0
-    (x1 - n1 * q1)^2 / (n1 * q1 * (1 - q1)) * (1 + n1 * (theta - q1) / (n0 * (1 - q1)))
+    B <- (x0 + n1) * theta + x1 + n0
+    # the constrained estimate of the second proportion; neither proportion can be above 1
+    p0 <- min(2 * (x0 + x1) / (B + sqrt(max(0, B^2 - 4 * A * (x0 + x1)))), 1, 1 / theta)
+    p1 <- theta * p0
+    (x1 / n1 - theta * x0 / n0) / sqrt(p1 * (1 - p1) / n1 + theta^2 * p0 * (1 - p0) / n0)
   }
-  est <- (x1 / n1) / (x0 / n0)
-  f <- function(lt) chi2(exp(lt)) - qchisq(level, 1)
-  c(exp(uniroot(f, c(log(est) - 20, log(est)), tol = 1e-12)$root), exp(uniroot(f, c(log(est), log(est) + 20), tol = 1e-12)$root))
+  limit <- function(target) exp(uniroot(function(l) score(exp(l)) - target, c(-60, 60), tol = 1e-12)$root)
+  c(if (x1 == 0) 0 else limit(z), if (x0 == 0) Inf else limit(-z))
 }
 kl <- koopman(a, n1, b, n2, confidence)
 cat("Relative risk =", six(rr), "\n")
@@ -84,7 +88,7 @@ alt_sd <- sqrt(p0 * (1 - p0) / m + p1 * (1 - p1))
 shift <- sqrt(n1) * (p0 - p1)
 power <- pnorm((-z * null_sd - shift) / alt_sd) +
   pnorm((z * null_sd - shift) / alt_sd, lower.tail = FALSE)
-if (p0 != p1 && is.finite(power) && power > alpha) {
+if (is.finite(power) && p0 != p1 && power > alpha) {
   size_error <- function(power) {
     np <- ((z * null_sd + qnorm(power) * alt_sd) / (p0 - p1))^2
     (sqrt(np) + sqrt(np + 2 * (m + 1) / (m * abs(p0 - p1))))^2 / 4 - n1
@@ -93,12 +97,15 @@ if (p0 != p1 && is.finite(power) && power > alpha) {
   if (prod(vapply(bracket, size_error, numeric(1))) < 0)
     power <- uniroot(size_error, bracket, tol = 1e-10)$root
 }
-cat(sprintf("Approximate power (for %g%% significance) = %.2f%%\n", 100 * alpha, 100 * power))
+power_shown <- if (is.na(power)) "*" else if (power > 0.9999) "> 99.99%" else if (power < 0.0001) "< 0.01%" else
+  paste0("= ", formatC(100 * power, digits = 2, format = "f", drop0trailing = TRUE), "%")
+cat("Approximate power (for ", 100 * alpha, "% significance) ", power_shown, "\n", sep = "")
 
 # Miettinen and Nurminen score limits: estimate both risks under the constraint
 # that they differ by delta, using the variance correction N / (N - 1).
 risk_difference <- p1 - p0
 miettinen_score <- function(delta) {
+  if (delta == risk_difference) return(-qchisq(confidence, 1))
   loglik <- function(q0) {
     q1 <- q0 + delta
     dbinom(a, n1, q1, log = TRUE) + dbinom(b, n2, q0, log = TRUE)
@@ -109,22 +116,43 @@ miettinen_score <- function(delta) {
   (risk_difference - delta)^2 /
     ((q1 * (1 - q1) / n1 + q0 * (1 - q0) / n2) * n / (n - 1)) - qchisq(confidence, 1)
 }
-risk_limits <- c(uniroot(miettinen_score, c(-1 + 1e-9, risk_difference), tol = 1e-12)$root,
-                 uniroot(miettinen_score, c(risk_difference, 1 - 1e-9), tol = 1e-12)$root)
+risk_limits <- c(   # a difference of -1 or 1 is its own limit
+  if (risk_difference <= -1 + 1e-9) -1 else uniroot(miettinen_score, c(-1 + 1e-9, risk_difference), tol = 1e-12)$root,
+  if (risk_difference >= 1 - 1e-9) 1 else uniroot(miettinen_score, c(risk_difference, 1 - 1e-9), tol = 1e-12)$root)
 cat("Risk difference =", six(risk_difference), "\n")
 cat("Approximate (Miettinen)", pct, "confidence interval =", six(risk_limits[1]), "to",
     six(risk_limits[2]), "\n")
+
+# Population attributable risk, given when the relative risk is above 1: the population
+# proportion exposed is taken from the cohort, and the variance is Walter's (1978)
+if (rr > 1) {
+  px <- n1 / n
+  par <- px * (rr - 1) / (1 + px * (rr - 1))
+  se_par <- sqrt(b * n * (a * d * (n - b) + b^2 * c) / ((a + b)^3 * n2^3))
+  cat("Population exposure % =", six(100 * px), "\n")
+  cat("Population attributable risk % =", six(100 * par), "\n")
+  cat("Approximate (Walter)", pct, "confidence interval =", six(100 * (par - z * se_par)), "to",
+      six(100 * (par + z * se_par)), "\n")
+}
 }
 
 # fisher.test: its P value is the two sided P by summation of the tables no more
-# probable than the one observed, and alternative = "less" gives the one sided P for
-# the lower tail (41 or fewer deaths with A). Its interval is the exact conditional
+# probable than the one observed. The one sided P is that of the tail that the count is
+# in: alternative = "less" for a count below its expectation (41 or fewer deaths with A)
+# and "greater" for a count above it. Its interval is the exact conditional
 # one, agreeing with the report to four decimal places, and its estimate is the
 # conditional maximum likelihood odds ratio rather than the sample odds ratio above.
-if (isTRUE(fisher)) {   # the exact test, when the run asked for it
+if (isTRUE(fisher) || study == "casecontrol") {   # always with the odds ratio, otherwise when the run asked for it
 print(fisher.test(counts, conf.level = confidence))
-cat("Exact Fisher one sided ", pv(fisher.test(counts, alternative = "less")$p.value),
+tail <- if (a > (a + b) * (a + c) / n) "greater" else "less"
+one_sided <- fisher.test(counts, alternative = tail)$p.value
+cat("Exact Fisher one sided ", pv(one_sided),
     ", two sided ", pv(fisher.test(counts)$p.value), "\n", sep = "")
+if (study != "casecontrol") {   # twice the one sided P, and the mid-P: half the probability of the observed table is left out
+  half <- dhyper(a, a + c, b + d, a + b) / 2
+  cat("Doubled one sided ", pv(min(1, 2 * one_sided)), "\n", sep = "")
+  cat("Exact mid-P one sided ", pv(one_sided - half), ", two sided ", pv(min(1, 2 * (one_sided - half))), "\n", sep = "")
+}
 }
 
 # The exact limits to six places, and the mid-P versions: with the margins fixed,
@@ -141,13 +169,13 @@ pr <- function(psi) {
 }
 lower <- function(psi, w) sum(pr(psi)[k < a]) + w * pr(psi)[k == a]
 upper <- function(psi, w) sum(pr(psi)[k > a]) + w * pr(psi)[k == a]
-limit <- function(tail, w) {
-  uniroot(function(psi) tail(psi, w) - (1 - confidence) / 2, c(0.001, 1000), tol = 1e-10)$root
+search <- function(tail, w) {   # on the log scale
+  exp(uniroot(function(l) tail(exp(l), w) - (1 - confidence) / 2, c(-30, 30), tol = 1e-12)$root)
 }
-cat("Fisher exact", pct, "confidence interval =", six(limit(upper, 1)), "to",
-    six(limit(lower, 1)), "\n")
-cat("mid-P exact", pct, "confidence interval =", six(limit(upper, 0.5)), "to",
-    six(limit(lower, 0.5)), "\n")
+from <- function(w) if (a == min(k)) 0 else search(upper, w)    # a is the least that it can be
+to <- function(w) if (a == max(k)) Inf else search(lower, w)    # a is the greatest that it can be
+cat("Fisher exact", pct, "confidence interval =", six(from(1)), "to", six(to(1)), "\n")
+cat("mid-P exact", pct, "confidence interval =", six(from(0.5)), "to", six(to(0.5)), "\n")
 mid <- min(lower(1, 0.5), upper(1, 0.5))
 cat("Exact mid-P one sided ", pv(mid), ", two sided ", pv(min(1, 2 * mid)), "\n",
     sep = "")

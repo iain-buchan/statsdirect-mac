@@ -13,9 +13,9 @@ if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confiden
 pct <- paste0(100 * confidence, "%")
 print(prop.test(c(r1, r2), c(n1, n2), correct = FALSE, conf.level = confidence))
 
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
 pv <- function(p) {
-  if (p < 0.0001) "P < 0.0001" else
+  if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
 p1 <- r1 / n1
@@ -31,30 +31,28 @@ cat("Proportion difference =", six(p1 - p2), "\n")
 # difference (theta) at which the score statistic equals plus or minus z, the two
 # proportions being estimated with the constraint p1 - p2 = theta and the variance
 # scaled by N / (N - 1). The constrained estimate of p2 is the root of a cubic, in the
-# closed form given by Farrington and Manning (1990). The closed form breaks down only
-# where a limit is -1 or 1 itself (all responses in one sample and none in the other);
-# the program then prints that limit.
-if (r1 == 0 && r2 == n2 || r1 == n1 && r2 == 0) {
-  stop("a limit of the interval is -1 or 1: not handled here")
-}
-p2_given <- function(theta) {
-  L3 <- N
-  L2 <- (n1 + 2 * n2) * theta - N - (r1 + r2)
-  L1 <- (n2 * theta - N - 2 * r2) * theta + r1 + r2
-  L0 <- r2 * theta * (1 - theta)
-  q <- L2^3 / (3 * L3)^3 - L1 * L2 / (6 * L3^2) + L0 / (2 * L3)
-  p <- sqrt(L2^2 / (3 * L3)^2 - L1 / (3 * L3))
-  if (q < 0) p <- -p
-  2 * p * cos((pi + acos(q / p^3)) / 3) - L2 / (3 * L3)
-}
+# closed form given by Farrington and Manning (1990). With all responses in one sample and
+# none in the other the difference is -1 or 1, and so is that limit.
 score <- function(theta) {
-  q2 <- p2_given(theta)
+  if (theta == p1 - p2) return(0)
+  if (abs(p1 - p2) == 1) {   # the cubic is then a straight line
+    q2 <- if (p1 > p2) (n1 - n2 * theta) / N else n2 * (1 - theta) / N
+    q2 <- max(0, -theta, min(1, 1 - theta, q2))
+  } else {
+    L3 <- N
+    L2 <- (n1 + 2 * n2) * theta - N - (r1 + r2)
+    L1 <- (n2 * theta - N - 2 * r2) * theta + r1 + r2
+    L0 <- r2 * theta * (1 - theta)
+    q <- L2^3 / (3 * L3)^3 - L1 * L2 / (6 * L3^2) + L0 / (2 * L3)
+    p <- (if (q < 0) -1 else 1) * sqrt(L2^2 / (3 * L3)^2 - L1 / (3 * L3))
+    q2 <- 2 * p * cos((pi + acos(max(-1, min(1, q / p^3)))) / 3) - L2 / (3 * L3)
+  }
   q1 <- q2 + theta
   (p1 - p2 - theta) / sqrt((q1 * (1 - q1) / n1 + q2 * (1 - q2) / n2) * N / (N - 1))
 }
 z <- qnorm((1 + confidence) / 2)
-lower <- uniroot(function(t) score(t) - z, c(-1 + 1e-9, p1 - p2), tol = 1e-12)$root
-upper <- uniroot(function(t) score(t) + z, c(p1 - p2, 1 - 1e-9), tol = 1e-12)$root
+lower <- if (p1 - p2 == -1) -1 else uniroot(function(t) score(t) - z, c(-1 + 1e-9, p1 - p2), tol = 1e-12)$root
+upper <- if (p1 - p2 == 1) 1 else uniroot(function(t) score(t) + z, c(p1 - p2, 1 - 1e-9), tol = 1e-12)$root
 cat("Approximate (Miettinen)", pct, "confidence interval =", six(lower), "to", six(upper),
     "\n")
 

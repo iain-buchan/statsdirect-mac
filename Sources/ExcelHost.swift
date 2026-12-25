@@ -30,7 +30,7 @@ extension Viewer {
     }
     func workbookRequest(_ request: [String: Any], completion: @escaping (Result<[String: Any], Error>) -> Void) {
         do {
-            let data = try JSONSerialization.data(withJSONObject: request)
+            let data = try JSONSerialization.checkedData(withJSONObject: request)
             let json = String(decoding: data, as: UTF8.self)
             let functions = try workbookFunctions()
             workbookQueue.async {
@@ -191,7 +191,7 @@ extension Viewer {
                 self.didOpenDocument(doc)
                 if let warning = doc.graphicalModelsWarning { self.gridStatus(doc, warning) }
                 if doc.hasGraphicalModels && self.active === doc {
-                    // A workbook that holds a diagram opens with the Graphical models tab behind it.
+                    // A workbook that holds a diagram opens with the Graphical Model Designer tab behind it.
                     if self.graphicalModels == nil {
                         self.graphicalModels = GraphicalModelsEditor(viewer: self)
                         self.graphicalModels?.show(focus: false)

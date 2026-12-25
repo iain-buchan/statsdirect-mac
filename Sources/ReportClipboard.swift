@@ -55,7 +55,11 @@ extension Viewer {
         // SVG. Prefer the vector, but retain our exact private rich fragment.
         var html = pasteboard.string(forType: Self.reportFragmentType)
         if html == nil { html = try ReportImageClipboard.svgHTML(from: pasteboard) }
-        if html == nil { html = pasteboard.string(forType: .html) }
+        if html == nil, let copied = pasteboard.string(forType: .html) {
+            // Word, PowerPoint and browsers copy a picture as HTML that points at a file or a web address, with the picture itself
+            // beside it: the picture is taken when the HTML is nothing but pictures (Windows ReportView, 9c70c6d1).
+            html = try ReportImageClipboard.onlyExternalPictures(copied) ? ReportImageClipboard.rasterHTML(from: pasteboard) ?? copied : copied
+        }
         let text = pasteboard.string(forType: .string) ?? ""
         if html == nil, let rtf = pasteboard.data(forType: .rtf) {
             guard rtf.count <= 30_000_000 else { throw LegacyReportError("The clipboard content is too large. Copy a smaller selection.") }

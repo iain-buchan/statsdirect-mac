@@ -26111,21 +26111,21 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     schemaVersion: 1,
     format: "statsdirect-builtin-tutor",
     publisher: "StatsDirectHelpEditor",
-    publishedAtUtc: "2026-12-23T23:14:40.1929810+00:00",
+    publishedAtUtc: "2026-12-24T12:50:52.0202071+00:00",
     sourceCourseId: "statsdirect-health-foundations",
-    sourceCourseVersion: "2026-11-15-biostatistics-r2",
-    sourceCourseSha256: "0cd305d84ac7bc310ebf26e9e9d9b7cd6377e072243aa3f826b51aa55c0970a4",
+    sourceCourseVersion: "2026-11-15-biostatistics-r3",
+    sourceCourseSha256: "e0d26a328f1a1cf22001f0a288b313cb10eb53b11a7d28ff9bb1448a82e67647",
     sourceFileName: "biostatistics-course.json",
-    sourceFileSha256: "f54955069616988b6e386a1435839a96a0b390e04a7922565f3723f6581cb2ec",
-    bankVersion: "2026-11-15-biostatistics-r2-caea7836e15d",
+    sourceFileSha256: "dfa4de631808c413ad441d3e292d99f120fd9aa9cced6e4ef8659707d32d4f58",
+    bankVersion: "2026-11-15-biostatistics-r3-73201fd3c563",
     lessonCount: 38,
     questionCount: 111,
     trackCount: 5,
     files: [
       {
         path: "lessons.json",
-        sha256: "3111d79f314ee55938259e8a1f441bdcf4f62f84809e3e1b4a7813d2644eb28d",
-        bytes: 415996
+        sha256: "99fcf1ccd2702c70ed7c3e4ab902e66ca91736d8904648db714d972ce75748c3",
+        bytes: 416186
       },
       {
         path: "questions.json",
@@ -26139,7 +26139,7 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
       },
       {
         path: "bank.mjs",
-        sha256: "9b21ced817d739274c41b87dcc724f76ee09062c407f203543ffa807d632d51c",
+        sha256: "670b15c099d0e03d7ea46991dc2a146094cdc6b4ca5beb7db4b15dd9fc84c617",
         bytes: 256885
       }
     ],
@@ -26468,9 +26468,9 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
         kind: "lessons",
         id: "propensity-scores",
         reviewer: "Claude (StatsDirect Windows session)",
-        date: "2026-12-23",
-        notes: "Adapted from Codex's prototype of 23 December 2026. Step names checked against StatsDirect for Windows 5.4.18; figures reproduced from the program's report and in R 4.6.2 with MatchIt 4.8.2; R exercise run; references checked. Release approval is Iain Buchan's, at the pull request.",
-        contentSha256: "f25a2eff920f73aa0b73040520fc8b78ff3ed1e41bd8b32f74fe8db2d0ff9ded"
+        date: "2026-12-24",
+        notes: "Variables named without worksheet columns, the button Edit R script\u2026 added and the versions for Windows and Mac given, 24 December 2026. Step names checked against StatsDirect for Windows 5.4.19; figures as reviewed on 23 December 2026 from the program's report and in R 4.6.2 with MatchIt 4.8.2; R exercise run; references checked. Release approval is Iain Buchan's, at the pull request.",
+        contentSha256: "029276896fe87e668777eff9e152d467d9086fe54abe10b271af39e571a41f90"
       },
       {
         kind: "lessons",
@@ -27209,28 +27209,28 @@ ${x2.verification}`)).join("")) + section("Reflection", para(r2.reflection || "N
     schemaVersion: 1,
     format: "statsdirect-builtin-tutor-import",
     repository: "https://github.com/iain-buchan/statisticalhelp",
-    commit: "8235f5e79921ed9cec34c46159e94921211f5a0c",
+    commit: "96399285a109544823c21d9543c077109f53301f",
     source: "Published/Tutor",
     publisher: "StatsDirectHelpEditor",
     producerSchemaVersion: 1,
-    producerManifestSHA256: "772899ce2a30df9ce7c6c732b99e7dfb66f63be6b5daaa45ef864b3d77239bd8",
+    producerManifestSHA256: "4bbe180d0f54bd870c81ae5ef0a06eb55346a81ca33310297c7320ef870e78b2",
     sourceCourseId: "statsdirect-health-foundations",
-    sourceCourseVersion: "2026-11-15-biostatistics-r2",
-    bankVersion: "2026-11-15-biostatistics-r2-caea7836e15d",
+    sourceCourseVersion: "2026-11-15-biostatistics-r3",
+    bankVersion: "2026-11-15-biostatistics-r3-73201fd3c563",
     reviewGatePassed: true,
     reviewWarningCount: 47,
     sha256: {
-      "Content/Learn/lessons.json": "3111d79f314ee55938259e8a1f441bdcf4f62f84809e3e1b4a7813d2644eb28d",
-      "Content/learning-source-manifest.json": "0d201fd683bcf179e7043e3f79090601d7aa606ea4e5ac59d92abd750a057bf5",
+      "Content/Learn/lessons.json": "99fcf1ccd2702c70ed7c3e4ab902e66ca91736d8904648db714d972ce75748c3",
+      "Content/learning-source-manifest.json": "256485239d3187b9a15a247ad480ad90c84e8b4cf1c4945e6b56f82da6d74e1b",
       "Learn/AuthoredTutor/README.md": "d1882f2adea41402cb0e661534eb8b4be05752ec60b9f5e3fe6598d2532e87b4",
-      "Learn/AuthoredTutor/bank.mjs": "9b21ced817d739274c41b87dcc724f76ee09062c407f203543ffa807d632d51c",
-      "Learn/AuthoredTutor/lessons.json": "3111d79f314ee55938259e8a1f441bdcf4f62f84809e3e1b4a7813d2644eb28d",
-      "Learn/AuthoredTutor/manifest.json": "772899ce2a30df9ce7c6c732b99e7dfb66f63be6b5daaa45ef864b3d77239bd8",
+      "Learn/AuthoredTutor/bank.mjs": "670b15c099d0e03d7ea46991dc2a146094cdc6b4ca5beb7db4b15dd9fc84c617",
+      "Learn/AuthoredTutor/lessons.json": "99fcf1ccd2702c70ed7c3e4ab902e66ca91736d8904648db714d972ce75748c3",
+      "Learn/AuthoredTutor/manifest.json": "4bbe180d0f54bd870c81ae5ef0a06eb55346a81ca33310297c7320ef870e78b2",
       "Learn/AuthoredTutor/questions.json": "c518da8098587e374701f3d1780678d6c6f6b9382c699509a13521e54aea6d08",
       "Learn/AuthoredTutor/tracks.json": "4d55754bb0de19338402aca455546d77dad4c09eb7edefff70478d342c88bdd2",
-      "Learn/lessons.json": "3111d79f314ee55938259e8a1f441bdcf4f62f84809e3e1b4a7813d2644eb28d"
+      "Learn/lessons.json": "99fcf1ccd2702c70ed7c3e4ab902e66ca91736d8904648db714d972ce75748c3"
     },
-    publicationManifestSHA256: "0d201fd683bcf179e7043e3f79090601d7aa606ea4e5ac59d92abd750a057bf5",
+    publicationManifestSHA256: "256485239d3187b9a15a247ad480ad90c84e8b4cf1c4945e6b56f82da6d74e1b",
     publicationManifestPath: "Published/content-manifest.json",
     publicationTutorReviewProofBinding: "authoring-source-before-generated-sync-v1"
   };
@@ -31478,13 +31478,13 @@ if (FALSE) {
       objective: "Choose the variables, then judge whether the controls can stand in for the people who were trained.",
       summary: "Did job training change earnings in 1978? The controls came from a separate survey and differ from the trainees in many ways. A propensity score is the estimated probability of training, given what was known beforehand. Weight or match the controls by that score, then check how alike the two groups are at baseline before you look at earnings.",
       challenge: "You have 185 trainees and 429 controls from a separate survey, and you want to know what the trainees would have earned in 1978 without training. Which controls should count for most: those least likely to train, those who resembled the trainees before training, or those whose 1978 earnings are closest to those of the trainees? Explain your choice, then try it with the Example workbook.",
-      steps: "Choose Help \u2192 Example workbook and click the Regression worksheet. Then choose Analysis \u2192 Regression and Correlation \u2192 Propensity Scores and Regression. The guide opens in its own tab with no variables chosen. The training data are in columns CJ to CS (rows 1 to 615). Follow the six steps in the lesson guide. This function is in StatsDirect for Windows from version 5.4.18.",
+      steps: "Choose Help \u2192 Example workbook and click the Regression worksheet. Then choose Analysis \u2192 Regression and Correlation \u2192 Propensity Scores and Regression. The guide opens in its own tab with no variables chosen. Follow the six steps in the lesson guide. This function is in StatsDirect for Windows from version 5.4.18 and in StatsDirect for Mac from version 1.2.11.",
       operation: "",
       help: "regression_and_correlation/propensity_scores.htm",
       columns: [],
       r: `# Balance under three models for age: summaries from the Example workbook's
-# Regression worksheet, columns CJ to CS. For the full fit, choose Continue in R
-# on the result in the StatsDirect report.
+# Regression worksheet. To inspect the full analysis before running it, choose
+# Edit R script in the guide.
 age <- c("Linear", "Linear + squared", "Natural spline (3 df)")
 # Proportion under 25: trainees, then weighted controls under each model
 p <- 88/185
@@ -31499,7 +31499,7 @@ stopifnot(all(round(ess, 1) == c(99.8, 54.5, 47.6)))
 # Double every control weight: does the effective sample size change?
 print((2 * sw)^2 / (4 * sw2))
 `,
-      contentVersion: "2026-12-23",
+      contentVersion: "2026-12-24",
       knowledgeSchemaVersion: 1,
       difficulty: "advanced",
       learnerGoals: [
@@ -31521,7 +31521,7 @@ print((2 * sw)^2 / (4 * sw2))
       keyConcepts: [
         {
           term: "1. Variables",
-          explanation: "Click CK Training for the treatment and CS Earnings 1978 for the outcome, then CL to CR for the seven baseline variables. Click Identifier and choose CJ Training ID. Why must the ID and the 1978 earnings stay out of the score model?"
+          explanation: "Click Training for the treatment and Earnings 1978 for the outcome, then the seven baseline variables from Age (training) to Earnings 1975. Click Identifier and choose Training ID. Why must the ID and the 1978 earnings stay out of the score model?"
         },
         {
           term: "2. Coding",
@@ -31576,7 +31576,7 @@ print((2 * sw)^2 / (4 * sw2))
       ],
       rProgression: {
         menus: "Use Explore in R for a short exercise on the summary values.",
-        bridge: "In the report, choose Continue in R on the result to see the scores, weights or matched pairs.",
+        bridge: "Choose Edit R script\u2026 beside Run to inspect a copy before running it. On a report, Continue in R runs the script straight away. Can you find the scores and the weights or matched pairs?",
         coding: "Compare the diagnostics across the three age terms. Explain why doubling every control weight leaves the ESS unchanged."
       },
       sources: [
@@ -31695,10 +31695,10 @@ print((2 * sw)^2 / (4 * sw2))
       ],
       review: {
         status: "Reviewed by course author",
-        date: "2026-12-23",
+        date: "2026-12-24",
+        notes: "Variables named without worksheet columns, the button Edit R script\u2026 added and the versions for Windows and Mac given, 24 December 2026. Step names checked against StatsDirect for Windows 5.4.19; figures as reviewed on 23 December 2026 from the program's report and in R 4.6.2 with MatchIt 4.8.2; R exercise run; references checked. Release approval is Iain Buchan's, at the pull request.",
         reviewer: "Claude (StatsDirect Windows session)",
-        notes: "Adapted from Codex's prototype of 23 December 2026. Step names checked against StatsDirect for Windows 5.4.18; figures reproduced from the program's report and in R 4.6.2 with MatchIt 4.8.2; R exercise run; references checked. Release approval is Iain Buchan's, at the pull request.",
-        contentSha256: "f25a2eff920f73aa0b73040520fc8b78ff3ed1e41bd8b32f74fe8db2d0ff9ded"
+        contentSha256: "029276896fe87e668777eff9e152d467d9086fe54abe10b271af39e571a41f90"
       }
     },
     {

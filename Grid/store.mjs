@@ -250,6 +250,10 @@ class Column {
   }
 }
 
+// Every edit of a page's workbook takes the next number, whichever worksheet it changes, so that Undo and Redo can go through them in
+// order (WorkbookStore.undo). An edit undone before the latest edit can no longer be done again.
+export const editHistory = {steps: 0, edited: 0};
+
 export class GridStore {
   constructor(example) {
     this.columns = example ? ['PEFR Before', 'PEFR After', 'Variable C', 'Variable D', 'Variable E', 'Notes'] : Array.from({length: 6}, (_, c) => columnName(c));
@@ -596,6 +600,7 @@ export class GridStore {
     // budget is applied, so abandoned steps cannot push out ones that can still be undone (reliability audit A10).
     for (const s of this.redoStack) this.undoBytes -= s.bytes;
     this.redoStack = [];
+    step.order = editHistory.edited = ++editHistory.steps;
     this.undoStack.push(step);
     this.undoBytes += bytes;
     while (this.undoStack.length > UNDO_STEPS || this.undoBytes > UNDO_BYTES && this.undoStack.length > 1) this.undoBytes -= this.undoStack.shift().bytes;
@@ -645,6 +650,7 @@ export class GridStore {
     const s = this.undoStack.pop();
     if (!s) return false;
     this.replay(s, false);
+    s.undone = ++editHistory.steps;
     this.redoStack.push(s);
     return true;
   }

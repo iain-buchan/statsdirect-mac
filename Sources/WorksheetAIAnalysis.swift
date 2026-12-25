@@ -243,7 +243,7 @@ extension Viewer {
         guard documents.contains(where: { $0 === workbook }), workbook.web === web,
               workbook.gridVersion == version, !workbook.fileBusy, let value = value as? [String: Any],
               let selection = value["selection"] as? [String: Any] else { throw worksheetAIAnalysisChanged }
-        let json = try JSONSerialization.data(withJSONObject: selection)
+        let json = try JSONSerialization.checkedData(withJSONObject: selection)
         return (try JSONDecoder().decode(WorksheetAISelection.self, from: json), selection["fingerprint"] as? String, value["source"] as? [String: Any])
     }
 

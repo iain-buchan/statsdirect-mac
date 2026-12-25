@@ -10,7 +10,10 @@ choice <- do.call(cbind, choice)   # each subject's choices, first to last, as c
 # 2nd and 3rd choice) in R
 groups <- length(capacity)
 subjects <- nrow(choice)
-stopifnot(sum(capacity) >= subjects, choice >= 1, choice <= groups)
+# A blank choice stands for the subject's first choice again
+blank <- is.na(choice)
+choice[blank] <- choice[row(choice)[blank], 1]
+stopifnot(sum(capacity) >= subjects, all(choice >= 1 & choice <= groups, na.rm = TRUE))
 
 # R has no function for this, so the procedure is written out. Round by round (1st
 # choices, then 2nd, then 3rd) each group with places left takes the unallocated
@@ -43,8 +46,8 @@ cat("Random allocation to groups by preference\n")
 cat("Groups =", groups, "\n")
 cat("Total group capacity =", sum(capacity), "\n")
 cat("Subjects =", subjects, "\n")
-cat("Randomized with seed: 10\n")
-got <- apply(choice == group, 1, function(hit) if (any(hit)) which(hit)[1] else NA)
+cat("Randomized with seed:", seed, "\n")
+got <- apply(choice == group, 1, function(hit) which(hit)[1])
 print(data.frame(Subject = seq_len(subjects), Group = group, Choice = got),
       row.names = FALSE)
 cat("Places used:", paste(tabulate(group, groups), "of", capacity, collapse = ", "),

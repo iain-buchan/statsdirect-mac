@@ -44,9 +44,11 @@ cat("Yates' continuity corrected Chi-square =", six(yates$statistic), "(1 DF)  "
 odds <- exact$conf.int / (1 - exact$conf.int)
 cat("Point estimate of relative risk (R') =", six(b / cc), "\n")
 cat("Exact", pct, "confidence interval =", six(odds[1]), "to", six(odds[2]), "\n")
-lower <- b / ((cc + 1) * qf((1 + confidence) / 2, 2 * (cc + 1), 2 * b))
-upper <- (b + 1) * qf((1 + confidence) / 2, 2 * (b + 1), 2 * cc) / cc
-cat("  (from the F quantiles:", six(lower), "to", six(upper), ")\n")
+if (b > 0 && cc > 0) {
+  lower <- b / ((cc + 1) * qf((1 + confidence) / 2, 2 * (cc + 1), 2 * b))
+  upper <- (b + 1) * qf((1 + confidence) / 2, 2 * (b + 1), 2 * cc) / cc
+  cat("  (from the F quantiles:", six(lower), "to", six(upper), ")\n")
+}
 
 # F = b/(c + 1), with b the larger of the two discordant counts, has 2(c + 1) and 2b
 # degrees of freedom; twice its upper tail area is the binomial two sided P above

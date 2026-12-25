@@ -25,3 +25,16 @@ extern "C" int statsdirect_measure_text(const char* utf8, const char* family, do
     CFRelease(line); CFRelease(attributed); CFRelease(attributes); CFRelease(font); CFRelease(text);
     return 0;
 }
+
+// Whether a family is installed: CoreText gives another font for a name that it does not know.
+extern "C" int statsdirect_has_font(const char* family) {
+    CFStringRef name = family ? CFStringCreateWithCString(nullptr, family, kCFStringEncodingUTF8) : nullptr;
+    if (!name) return 0;
+    CTFontRef font = CTFontCreateWithName(name, 12, nullptr);
+    CFStringRef found = font ? CTFontCopyFamilyName(font) : nullptr;
+    int same = found && CFStringCompare(name, found, kCFCompareCaseInsensitive) == kCFCompareEqualTo;
+    if (found) CFRelease(found);
+    if (font) CFRelease(font);
+    CFRelease(name);
+    return same;
+}

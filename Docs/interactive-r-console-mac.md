@@ -21,7 +21,7 @@ for this development build. The builder prepares the SVG device with
 Signing is local/ad hoc only. Matching debug symbols
 are stored outside the app.
 
-The app starts with one blank workbook. File > New Script and opened R files
+The app starts with one blank workbook. File > New R Session and opened R files
 start in Script view without executing the source. Continue in R opens the
 generated analysis script in Console view and runs it once. Open in R (R+), after
 AI, opens the source in RStudio (one uniquely named file per import in R Scripts,

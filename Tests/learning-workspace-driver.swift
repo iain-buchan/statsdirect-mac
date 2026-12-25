@@ -46,6 +46,8 @@ import Cocoa
             try await Task.sleep(nanoseconds:100_000_000)
         }
         precondition(learn.learningSourceID == "__none__")
+        let typed=try await v.learningJavaScript(learn,"(()=>{const question=document.getElementById('question'),name=document.body.appendChild(document.createElement('input'));for(const field of [question,name])field.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));const kept={question:question.spellcheck&&question.getAttribute('autocorrect')==='off',name:!name.spellcheck};name.remove();return kept;})()")
+        precondition(typed["question"] as? Bool == true && typed["name"] as? Bool == true, "typed words are changed in Learning: \(typed)")
         learn.learningRequestID="native-fixture"
         let defaultScope=LearningWorkspace(v,learn,"native-fixture")
         try await defaultScope.authorize { _ in fatalError("Default sharing asked for consent") }

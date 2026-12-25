@@ -40,8 +40,8 @@ import WebKit
         try check(!NSApp.mainMenu!.items.contains { $0.submenu?.title=="R" },"no separate R menu in the native menu bar")
         try check(!buttons(v.window.contentView!).contains { $0.identifier?.rawValue=="R" },"no separate R menu inside the window")
         let file=NSApp.mainMenu!.items.first { $0.submenu?.title=="File" }!.submenu!
-        let new=file.items.first { $0.title=="New Script" }!
-        try check(NSApp.sendAction(new.action!,to:new.target,from:new),"File → New Script opens a script tab")
+        let new=file.items.first { $0.title=="New R Session" }!
+        try check(NSApp.sendAction(new.action!,to:new.target,from:new),"File → New R Session opens a script tab")
         let first=v.active!, pane=first.rPane!
         try check(first.title=="R Script 1" && pane.editor.string.isEmpty && !pane.hasUnsavedChanges,"blank script opens without unsaved changes")
         for title in ["Run","Stop / Reset","Save script…","Clear output","Output folder","Open in R"] {

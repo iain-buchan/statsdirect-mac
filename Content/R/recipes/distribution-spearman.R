@@ -25,20 +25,35 @@ counts_by_T <- function(n) {
   }
   counts[[2^n]]                           # counts for T = 0, 1, ..., top
 }
+# Above 10 pairs the probability of a T of at least t is that of the Edgeworth series of Best and Roberts
+# (1975, algorithm AS 89), as in StatsDirect; T is always even, so an odd t stands for the next even number
+edgeworth_tail <- function(t, n) {
+  t <- t + t %% 2
+  b <- 1 / n
+  x <- (6 * (t - 1) * b / (n^2 - 1) - 1) * sqrt(n - 1)
+  y <- x^2
+  u <- x * b * (0.2274 + b * (0.2531 + 0.1745 * b) + y * (-0.0758 + b * (0.1033 + 0.3932 * b) -
+         y * b * (0.0879 + 0.0151 * b - y * (0.0072 - 0.0831 * b + y * b * (0.0131 - 0.00046 * y)))))
+  p <- pmin(1, pmax(0, u / exp(y / 2) + pnorm(x, lower.tail = FALSE)))
+  ifelse(t < 0, 1, ifelse(t > n * (n^2 - 1) / 3, 0, p))
+}
+counts <- if (n <= 10) counts_by_T(n)
 upper_tail <- function(t, n) {            # P(T <= t): the upper tail probability of rho
-  counts <- counts_by_T(n)
-  sum(counts[seq_len(t + 1)]) / sum(counts)
+  if (n > 10) 1 - edgeworth_tail(t + 2 - t %% 2, n) else sum(counts[seq_len(t + 1)]) / sum(counts)
 }
 fifteen <- function(x) formatC(x, digits = 15, format = "f", drop0trailing = TRUE)
-if (n > 10) stop("the exact distribution is enumerated here for 10 pairs or fewer; for more, StatsDirect uses the Edgeworth series of Best and Roberts (1975), as cor.test does")
 
 if (exists("asked") && asked != "calculate") {
   # The inverse (the calculator's Invert): the largest T whose upper tail probability does not
   # exceed the P entered; the calculator shows that T, its rho, and the probability it cuts off
-  counts <- counts_by_T(n)
-  tail <- cumsum(counts) / sum(counts)    # P(T <= t) for t = 0, 1, ..., top
-  t <- seq(0, length(counts) - 1, by = 2) # the possible values of T are even
-  k <- max(t[tail[t + 1] <= upper])
+  low <- 0                                # the possible values of T are even, and P(T <= t) grows with t:
+  high <- n * (n^2 - 1) / 6               # halve the interval of half values of T that holds the answer
+  if (upper_tail(2 * high, n) <= upper + 1e-14) low <- high
+  while (high - low > 1) {
+    middle <- floor((low + high) / 2)
+    if (upper_tail(2 * middle, n) <= upper + 1e-14) low <- middle else high <- middle
+  }
+  k <- 2 * low
   cat("T =", k, "  Spearman's rho =", fifteen(1 - 6 * k / (n^3 - n)), "\n")
   cat("Hotelling T (upper tail P ", fifteen(upper), ", n ", n, ") = ", fifteen(upper_tail(k, n)), "\n", sep = "")
 } else {

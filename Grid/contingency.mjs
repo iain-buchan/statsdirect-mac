@@ -6,7 +6,7 @@ export const example = {
 };
 export function dimensions(rows, cols) {
   if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < 2 || cols < 2 || rows > 200 || cols > 200 || rows * cols > 2500)
-    throw new Error('Use 2–200 rows and columns, with at most 2,500 cells in this prototype.');
+    throw new Error('Use 2–200 rows and columns, with at most 2,500 cells.');
 }
 export function validate(state) {
   const rows = state.counts.length, cols = state.counts[0]?.length ?? 0;
@@ -24,6 +24,12 @@ export function validate(state) {
     throw new Error('Every row and column must have a positive total. Remove unused categories.');
   if (values.flat().reduce((a,b) => a+b, 0) > 1e9) throw new Error('The total count must not exceed 1,000,000,000.');
   return { counts: values, rowLabels: state.rowLabels, columnLabels: state.columnLabels };
+}
+// Trend scores as typed. The engine checks how many there are and their size, but only a number can be sent to it.
+export function trendScores(text, axis) {
+  const scores = text.trim().split(/[\s,;]+/).map(score => score === '' ? NaN : Number(score));
+  if (!scores.every(Number.isFinite)) throw new Error(`${axis} scores: enter one number per category, separated by commas.`);
+  return scores;
 }
 export class ContingencyTable {
   constructor() { this.state = { counts: [['',''],['','']], rowLabels: ['Row 1','Row 2'], columnLabels: ['Column 1','Column 2'] }; this.undoStack = []; this.redoStack = []; }

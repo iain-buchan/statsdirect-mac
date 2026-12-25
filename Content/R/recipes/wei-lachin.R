@@ -29,9 +29,9 @@ print(survdiff(Surv(times[, 1], censor[, 1]) ~ group))
 # group at or before its own time, each divided by the number of its group then at
 # risk), and the covariance matrix of the statistics is the mean cross product of these
 # scores
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) ifelse(is.finite(x), formatC(x, digits = 6, format = "f", drop0trailing = TRUE), "*")
 pv <- function(p) {
-  if (p < 0.0001) "P < 0.0001" else
+  if (!is.finite(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
 wei_lachin <- function(times, censor, group, gehan) {
@@ -50,7 +50,8 @@ wei_lachin <- function(times, censor, group, gehan) {
     e1 <- ifelse(s == 1, w * y1 / (y1 + y2), 0)
     e2 <- ifelse(s == 1, w * y2 / (y1 + y2), 0)
     mu <- ifelse(g == 1, e2, e1)      # the expected share for the other group
-    t_k[k] <- (sum(mu[g == 1]) - sum(mu[g == 2])) / sqrt(n)
+    difference <- sum(mu[g == 1]) - sum(mu[g == 2])
+    t_k[k] <- if (abs(difference) < 1e-13) 0 else difference / sqrt(n)
     failures[, k] <- tabulate(g[s == 1], 2)
     y_own <- ifelse(g == 1, y1, y2)
     psi <- sapply(1:n, function(j) {
@@ -66,9 +67,16 @@ wei_lachin <- function(times, censor, group, gehan) {
 # The report gives the Gehan (generalised Wilcoxon) results first, then the log-rank
 # ones. The univariate chi-square is (t / standard error)^2; the omnibus statistic is
 # t' inverse(sigma) t on m degrees of freedom, and the stochastic ordering z is the sum
-# of the t over the square root of the sum of the whole covariance matrix. solve()
-# needs the covariance matrix to be of full rank, as it is here (StatsDirect uses a
-# generalised inverse, which is the same when the matrix is of full rank)
+# of the t over the square root of the sum of the whole covariance matrix. A repeat
+# time that adds nothing to those before it (nobody failed at it, for instance) has a
+# row and a column of 0 in the inverse, and the degrees of freedom are the rank
+inverse <- function(s) {
+  parts <- qr(s)
+  keep <- sort(parts$pivot[seq_len(parts$rank)])
+  result <- matrix(0, nrow(s), ncol(s))
+  if (length(keep) > 0) result[keep, keep] <- solve(s[keep, keep])
+  list(matrix = result, rank = parts$rank)
+}
 lower <- function(a) {
   for (i in seq_len(nrow(a))) cat(six(a[i, 1:i]), "\n")
 }
@@ -80,24 +88,28 @@ for (gehan in c(TRUE, FALSE)) {
   cat("total cases = ", wl$n, " (by group = ", wl$by_group[1], " and ", wl$by_group[2],
       ")\n", sep = "")
   for (k in 1:m) {
-    chi <- wl$t[k]^2 / wl$sigma[k, k]
+    # with no difference, or no failures, a repeat time has no test of its own
+    variance <- if (wl$t[k] != 0 && wl$sigma[k, k] > 0) wl$sigma[k, k] else NA
+    chi <- wl$t[k]^2 / variance
     cat("Repeat time", k, "\n")
     cat("observed failures by group =", wl$failures[1, k], "and", wl$failures[2, k],
         "\n")
     cat("Wei-Lachin t =", six(wl$t[k]), "\n")
-    cat("Wei-Lachin variance =", six(wl$sigma[k, k]), "\n")
+    cat("Wei-Lachin variance =", six(variance), "\n")
     cat("chi-square =", six(chi), " ", pv(pchisq(chi, 1, lower.tail = FALSE)), "\n")
   }
   cat("\nMultivariate", method, "\n")
   cat("Covariance matrix:\n")
   lower(wl$sigma)
   cat("Inverse of covariance matrix:\n")
-  lower(solve(wl$sigma))
-  omnibus <- drop(t(wl$t) %*% solve(wl$sigma) %*% wl$t)
+  inv <- inverse(wl$sigma)
+  lower(inv$matrix)
+  omnibus <- drop(t(wl$t) %*% inv$matrix %*% wl$t)
   cat("repeat times =", m, "\n")
   cat("chi-square omnibus statistic =", six(omnibus), " ",
-      pv(pchisq(omnibus, m, lower.tail = FALSE)), "\n")
-  z <- sum(wl$t) / sqrt(sum(wl$sigma))
+      pv(if (inv$rank > 0) pchisq(omnibus, inv$rank, lower.tail = FALSE) else NA), "\n")
+  if (inv$rank < m) cat("The covariance matrix is singular: rank =", inv$rank, "\n")
+  z <- if (sum(wl$sigma) > 0) sum(wl$t) / sqrt(sum(wl$sigma)) else NA
   p1 <- pnorm(-abs(z))
   cat("stochastic ordering z = ", six(z), "  one sided ", pv(p1), ",  two sided ",
       pv(2 * p1), "\n", sep = "")

@@ -12,6 +12,8 @@ function chooseDiagram(index){
  change('diagrams',option.value);
 }
 const assertText=(id,text)=>by(id).textContent.includes(text);
+// The app says where the column of a link is (Windows 5.4.19): `same` when it is in the open workbook that the link names.
+const found=id=>dag.place(id)==='same', linked=()=>data().nodes.filter(n=>n.link), allFound=()=>linked().length>0&&linked().every(n=>found(n.id));
 async function confirm(value) {
  await until(()=>by('dialog').open,'confirmation sheet');
  const btn=[...by('actions').children].find(n=>n.value===value);

@@ -259,7 +259,7 @@ import WebKit
             calculationBusy = true; defer { calculationBusy = false }
             // The workbook's name and path as the Document holds them go with the dataset, so the record of the run points at the
             // file as a form run's does.
-            let output = try await TutorTools.run(operation:operation,dataset:saved.value,agreement:agreement,studyType:arguments["studyType"] as? String,workbookName:doc.workbookName,workbookPath:doc.workbookSourceURL?.path,preferences:UserDefaults.standard.dictionary(forKey:"analysisDefaults") ?? [:]) { [viewer] input in
+            let output = try await TutorTools.run(operation:operation,dataset:saved.value,agreement:agreement,studyType:arguments["studyType"] as? String,workbookName:doc.workbookName,workbookPath:doc.workbookSourceURL?.path,preferences:SavedOptions.forRun) { [viewer] input in
                 try await withCheckedThrowingContinuation { continuation in viewer.analysisRequest(input,entry:"statsdirect_operation") { continuation.resume(with:$0) } }
             }
             try check()

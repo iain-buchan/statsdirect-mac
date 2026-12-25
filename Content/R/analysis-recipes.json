@@ -502,7 +502,8 @@
   },
   "MultipleLinearRegressionBestSubset": {
     "file": "multiple-linear-regression.R",
-    "detail": "Multiple linear regression, as the help shows it in R.",
+    "after": "multiple-linear-regression-best-subset.R",
+    "detail": "Multiple linear regression, as the help shows it in R, then its best sub-set of predictors.",
     "inherits": "MultipleLinearRegression"
   },
   "MultipleLinearRegressionParameterDetail": {

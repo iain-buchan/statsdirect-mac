@@ -2,12 +2,13 @@
 # From the help's R code (agreement/universal_agreement.htm); the data and settings above come from the run.
 # settings: r1 = r1_in, r2 = r2_in, mu1 = mu1_in, mu2 = mu2_in, var1 = var1_in, var2 = var2_in, skew1 = gam1_in, skew2 = gam2_in, confidence = gamma
 
-six <- function(x) formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
 pv <- function(p) {
-  if (p < 0.0001) "P < 0.0001" else
+  if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
 }
 p_type3 <- function(t, skew) {
+  if (!is.finite(t) || !is.finite(skew)) return(NA)
   if (abs(skew) < 1e-7) return(pnorm(t))
   r <- 2 / abs(skew)
   if (skew > 0) pgamma(t + r, shape = r^2, rate = r) else

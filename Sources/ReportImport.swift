@@ -33,9 +33,10 @@ import WebKit
     }
     /// Notebook Markdown and attachments use the same offline, unprivileged
     /// sanitizer as report HTML. Neither notebook code nor page scripts run.
+    /// Each entry's `helpPath` is the page of its help, whose generated link is left out.
     static func convertNotebook(entries: [[String: Any]], resources: URL) async throws -> [String: Any] {
         let importer = try ReportImporter(resources: resources)
-        importer.payload = ["entries": entries]
+        importer.payload = ["entries": entries, "helpRoot": resources.appendingPathComponent("Help", isDirectory: true).absoluteString]
         importer.tail = "\nreturn await StatsDirectReportImport.notebook(payload);"
         let value = try await withCheckedThrowingContinuation { importer.start($0, seconds: 45 + 0.015 * Double(entries.count)) }
         guard let result = value as? [String: Any], let converted = result["entries"] as? [[String: Any]],
@@ -54,41 +55,6 @@ import WebKit
         importer.tail = """
 
         const page=new DOMParser().parseFromString(payload.html,'text/html'),out=[];
-        // Export adds a portable method link. It is host chrome when reopened,
-        // not editable result text. Remove it before import flattens classes;
-        // otherwise a later export cannot recognize it and appends another.
-        function generatedHelpParagraph(node,helpPath){
-          if(!helpPath?.startsWith('Help/')||node.localName!=='p'||node.closest('svg')||node.children.length!==1)return false;
-          const link=node.firstElementChild;
-          if(link.localName!=='a'||link.children.length||node.textContent.replace(/\\s+/g,' ').trim()!=='Method and worked example →')return false;
-          if([...node.childNodes].some(n=>n!==link&&(n.nodeType!==Node.TEXT_NODE||n.textContent.trim())))return false;
-          const path=helpPath.slice(5),raw=link.getAttribute('href')||'';
-          try{
-            const url=new URL(raw.startsWith('Help/')?raw.slice(5):raw,payload.helpRoot);
-            const bundled=new URL(path,payload.helpRoot);
-            if(url.href===bundled.href)return true;
-            const publicURL=new URL(path,'https://www.statsdirect.com/help/');
-            return ['http:','https:'].includes(url.protocol)&&['statsdirect.com','www.statsdirect.com'].includes(url.hostname)&&
-              !url.port&&!url.username&&!url.password&&url.pathname===publicURL.pathname&&url.search===publicURL.search&&url.hash===publicURL.hash;
-          }catch{return false;}
-        }
-        function atResultTail(node,root){
-          for(let current=node;current!==root;current=current.parentElement){
-            if(!current||!current.parentElement)return false;
-            for(let next=current.nextSibling;next;next=next.nextSibling)
-              if(next.nodeType!==Node.TEXT_NODE||next.textContent.trim())return false;
-            const parent=current.parentElement;
-            if(parent!==root&&!['DIV','SECTION','ARTICLE'].includes(parent.tagName))return false;
-          }
-          return true;
-        }
-        function removeGeneratedHelp(root,helpPath){
-          for(const p of root.querySelectorAll('p.report-links'))if(generatedHelpParagraph(p,helpPath))p.remove();
-          // Older imports stripped the footer's class. Repair only matching
-          // standalone links at the result's tail, including nested wrappers.
-          for(const p of [...root.querySelectorAll('p')].reverse())
-            if(!p.classList.length&&generatedHelpParagraph(p,helpPath)&&atResultTail(p,root))p.remove();
-        }
         // Each result is converted in a copy of the page's frame, the page without its result blocks and its results block, with only
         // that result's block put back where it stood, so its styles resolve as they did on the page. The frame is made once: copying
         // the whole page for each result took time in proportion to the square of the number of results (reliability audit D2).
@@ -124,7 +90,7 @@ import WebKit
             }
           }
           if(!result){doc.body.replaceChildren();result=doc.createElement('div');result.className='report-body';result.innerHTML=entry.html;doc.body.append(result);}
-          removeGeneratedHelp(result,entry.helpPath);
+          StatsDirectReportImport.removeGeneratedHelp(result,entry.helpPath,payload.helpRoot);
           out.push(JSON.parse(await StatsDirectReportImport.convert({html:'<!doctype html>'+doc.documentElement.outerHTML,pictures:[],legacy:false,tableRows:[]})));
         }
         return JSON.stringify(out);
@@ -219,6 +185,18 @@ extension Viewer {
         return path
     }
 
+    /// The help page of a section of a saved report or notebook: the page this program saves with it, else that of its analysis, else
+    /// that of the topic whose number Windows saves with it. The number is all there is for a diagram, and for what Windows adds to an
+    /// analysis under names the menus do not have.
+    func savedHelpPath(page: String?, operation: String, topic: Int?) -> String? {
+        if let path = savedHelpPath(page) ?? savedHelpPath(methodHelp(ofOperation: operation)) { return path }
+        guard let topic, topic > 0 else { return nil }
+        return savedHelpPath(helpPath(forTopic: String(topic)))
+    }
+    func savedHelpPath(_ entry: RunRecordR.SavedEntry) -> String? {
+        savedHelpPath(page: entry.helpPath, operation: entry.operation, topic: entry.helpTopic)
+    }
+
     @discardableResult func importReport(_ url: URL) async throws -> Document {
         let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard size <= 30_000_000 else { throw LegacyReportError("This report is larger than the 30 MB import limit.") }
@@ -244,11 +222,11 @@ extension Viewer {
         if !legacy, let saved = Self.savedReport(in: source.html) {
             let converted = try await ReportImporter.convert(page: source.html, entries: saved.entries.map {
                 var payload = ["id": $0.id, "html": $0.html]
-                if let helpPath = savedHelpPath($0.helpPath) { payload["helpPath"] = helpPath }
+                if let helpPath = savedHelpPath($0) { payload["helpPath"] = helpPath }
                 return payload
             }, resources: root)
             for (entry, result) in zip(saved.entries, converted) {
-                results.append((entry.title, entry.operation, result["html"] as? String ?? "", entry.record, savedHelpPath(entry.helpPath)))
+                results.append((entry.title, entry.operation, result["html"] as? String ?? "", entry.record, savedHelpPath(entry)))
                 for warning in result["warnings"] as? [String] ?? [] where !warnings.contains(warning) { warnings.append(warning) }
                 metafiles += result["metafiles"] as? Int ?? 0
             }

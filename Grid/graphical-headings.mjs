@@ -74,6 +74,13 @@ export function graphicalHeadings(workbook, index, row, from, to, expected) {
   return {sheet: name, index, revision, version, entries};
 }
 
+// What a heading cell says, as it is kept in a link: the invariant spelling used when Excel files reopen on either platform.
+// Literal text, including decimal commas and leading zeroes, is never parsed.
+function headingText(text, kind) {
+  if (kind === 'number' && text.trim() && Number.isFinite(Number(text))) return String(Number(text));
+  return kind === 'boolean' ? text.toUpperCase() : text;
+}
+
 // The headings of the given columns in one row: the cells of that row and no others.
 function headingEntries(sheet, row, columns) {
   const {store} = sheet;
@@ -84,15 +91,60 @@ function headingEntries(sheet, row, columns) {
     if (!skipped && row) {
       const text = store.get(c, row - 1), kind = store.kind(c, row - 1);
       if (text.length > 512) skipped = 'Too long';
-      // Match the invariant spelling used when Excel files reopen on either platform.
-      // Literal text, including decimal commas and leading zeroes, is never parsed.
-      else if (kind === 'number' && text.trim() && Number.isFinite(Number(text))) heading = String(Number(text));
-      else if (kind === 'boolean') heading = text.toUpperCase();
-      else heading = text;
+      else heading = headingText(text, kind);
     }
     entries.push({column: columnName(c), heading, skipped});
   }
   return entries;
+}
+
+const folded = text => text.normalize('NFC').toUpperCase();
+
+// Windows 5.4.19: the app looks where the columns of a diagram's links are now, and the user confirms nothing. Each link is
+// {sheet, row, column, heading} of this workbook, and its answer is {sheet, column}, or null when the column cannot be told:
+// - the heading is in its place, or in exactly one other column of the same row;
+// - where the worksheet is gone, the heading is in that row of exactly one column of the visible worksheets (a worksheet that a link
+//   names is searched when it is hidden too);
+// - a link by letters only (row 0) has its place while the worksheet is there.
+// Two links never get the same column: the one in its own place keeps it, otherwise neither gets it. The page that asks is told
+// places alone, never what a cell holds instead.
+export function graphicalPlaces(workbook, links) {
+  const heading = (sheet, c, row) => headingText(sheet.store.get(c, row - 1), sheet.store.kind(c, row - 1)).normalize('NFC');
+  const columnsOf = (sheet, row) => row <= sheet.store.rows ? Math.min(sheet.store.columns.length, MAX_COLS) : 0;
+  const rows = new Map();
+  // The columns of a sheet by their headings in one row, without those that a heading cannot be read from. Read once for all links.
+  const headings = (sheet, row) => {
+    const at = workbook.sheets.indexOf(sheet) + ':' + row;
+    if (!rows.has(at)) {
+      const found = new Map(), skip = headingGuard({...sheet, hidden: false}, row);
+      for (let c = 0; c < columnsOf(sheet, row); c++) {
+        const text = heading(sheet, c, row);
+        if (text.trim() && !skip(c)) found.set(text, [...(found.get(text) ?? []), c]);
+      }
+      rows.set(at, found);
+    }
+    return rows.get(at);
+  };
+  const own = new Set(), spot = (sheet, c) => workbook.sheets.indexOf(sheet) + ':' + c;
+  const found = links.map(link => {
+    const named = workbook.sheets.filter(s => folded(s.name) === folded(link.sheet));
+    const sheet = named.find(s => s.name === link.sheet) ?? named[0], at = columnIndex(link.column);
+    if (link.row === 0) return sheet && {sheet, c: at, mine: true};
+    // A blank heading is everywhere: it can stay in its place, and is looked for nowhere else.
+    const wanted = link.heading.normalize('NFC');
+    if (sheet && !sheet.lettersOnly && at < columnsOf(sheet, link.row) && heading(sheet, at, link.row) === wanted) return {sheet, c: at, mine: true};
+    if (!wanted.trim()) return null;
+    const places = (sheet ? [sheet] : workbook.sheets.filter(s => !s.hidden)).filter(s => !s.lettersOnly)
+      .flatMap(s => (headings(s, link.row).get(wanted) ?? []).map(c => ({sheet: s, c})));
+    return places.length === 1 ? places[0] : null;
+  });
+  for (const p of found) if (p?.mine) own.add(spot(p.sheet, p.c));
+  const wanted = new Map();
+  for (const p of found) if (p && !p.mine) wanted.set(spot(p.sheet, p.c), (wanted.get(spot(p.sheet, p.c)) ?? 0) + 1);
+  return found.map(p => {
+    if (!p || (!p.mine && (own.has(spot(p.sheet, p.c)) || wanted.get(spot(p.sheet, p.c)) > 1))) return null;
+    return {sheet: p.sheet.name, column: columnName(p.c)};
+  });
 }
 
 // Windows 5.4.17 (GraphicalHeadings.ReadSelected): the headings of the columns that are selected in the worksheet, for the

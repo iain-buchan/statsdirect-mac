@@ -123,8 +123,55 @@
     update();
   }
   document.addEventListener('selectionchange',()=>remember(window.getSelection()?.anchorNode));
+  // WebKit sends no selectionchange where the report has no place for text, as when it has only charts: a clicked chart had no frame, and the toolbar
+  // no width for it. A selection that the page makes is told here, if WebKit has not done so a moment later.
+  let told=[];
+  function selected() {
+    const selection=window.getSelection(),range=selection.rangeCount?selection.getRangeAt(0):null;
+    return range?[range.startContainer,range.startOffset,range.endContainer,range.endOffset]:[];
+  }
+  document.addEventListener('selectionchange',()=>{told=selected();});
+  const addRange=Selection.prototype.addRange;
+  Selection.prototype.addRange=function(range) {
+    addRange.call(this,range);
+    setTimeout(()=>{const now=selected();if(now.some((part,index)=>part!==told[index]))document.dispatchEvent(new Event('selectionchange'));});
+  };
   root.addEventListener('pointerdown',event=>remember(event.target));
-  root.addEventListener('keydown',event=>{if(event.key==='F1'){event.preventDefault();invoke('methodHelp');}});
+  // To WebKit a selected chart is a caret at the nearest text, and a press just there changes nothing: the chart stayed selected and took what was
+  // typed. Let go of first, it leaves the press to put the caret where it was made. WebKit sends selectstart for a press that is about to do so, not
+  // for one on the scroll bar. (A press that starts a drag has no mousedown: transfer.mjs.)
+  let pressed=false;
+  document.addEventListener('mousedown',event=>{
+    pressed=!event.button&&!event.shiftKey&&!event.ctrlKey&&!event.target.closest('.report-controls,.report-media');
+    setTimeout(()=>{pressed=false;});
+  });
+  document.addEventListener('selectstart',()=>{
+    const selection=window.getSelection();
+    if(!pressed||!root.isContentEditable||selection.isCollapsed)return;
+    if([...root.querySelectorAll('.report-media')].some(media=>selection.containsNode(media)))selection.removeAllRanges();
+  });
+  // F1 never reaches this page: the app takes the key, and asks here for the result that the toolbar's Method Help would explain.
+  // WebKit lets go of the selection when another document or pane takes the keyboard, and has the caret at the start of the report when the
+  // report gets it back. The page does not hear of all this, or late, so the app says when the keyboard goes and when it is back
+  // (ReportWebView, Sources/main.swift). What Find has selected in the meantime stays.
+  let left=null;
+  function letGo(selection) {
+    if(!selection.rangeCount)return true;
+    if(!selection.isCollapsed||!root.contains(selection.anchorNode))return false;
+    const before=document.createRange();before.setStart(root,0);before.setEnd(selection.anchorNode,selection.anchorOffset);
+    return !before.toString().trim()&&!before.cloneContents().querySelector('.report-media,svg,img,table,hr');
+  }
+  function keyboard(here) {
+    const selection=window.getSelection();
+    if(!here) {
+      if(selection.rangeCount&&root.contains(selection.anchorNode))left=selection.getRangeAt(0).cloneRange();
+      return;
+    }
+    const range=left;left=null;
+    if(!range||!root.isContentEditable||document.activeElement!==root||!root.contains(range.commonAncestorContainer)||!letGo(selection))return;
+    selection.removeAllRanges();selection.addRange(range);
+  }
+  window.StatsDirectMacReport={currentResult:()=>current()?.dataset.resultId ?? null,keyboard};
   // An empty report still accepts typing and paste. The native model records
   // this draft only upon an actual edit, preserving clean state and undo.
   function ensureDraft() {
@@ -137,4 +184,13 @@
   }
   new MutationObserver(ensureDraft).observe(root,{childList:true});
   ensureDraft();
+  // "Type here" stands above the place where typing goes: an empty report has its caret there from the start, and a press on those words puts it there.
+  function caretInDraft() {
+    const line=root.querySelector('.report-entry p');
+    if(!root.isContentEditable||!line)return false;
+    root.focus({preventScroll:true});window.getSelection().collapse(line,0);return true;
+  }
+  const notice=document.getElementById('report-empty');
+  notice.addEventListener('mousedown',event=>{if(event.button===0&&caretInDraft())event.preventDefault();});
+  if(!notice.hidden)caretInDraft();
 })();

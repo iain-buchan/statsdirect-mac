@@ -60,6 +60,8 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p>If there are unequal numbers of replicate Y observations for each x then you must prepare the x data in separate columns by group, prepare the Y data in separate columns by group and observation (i.e. Y for group 1 observation 1… r rows long where r is the number of repeat observations). Remember to choose the "Groups by column" option in this case. This is done in the example below.</p>
         <p> </p>
+        <p>If each group has one column of x and one column of y, choose the "Groups by column" option and keep the x and y of one observation in the same worksheet row. A row in which x or y is blank is left out. (Before Windows version 5.4.19 and Mac version 1.2.12, blanks in separate columns could pair x with the y of another row: repeat such an analysis.)</p>
+        <p> </p>
         <p><u>Example</u>
         </p>
         <p>From <a href="../references/reference_list.htm#ref-armitage-1994">Armitage and Berry (1994)</a>.</p>
@@ -576,9 +578,11 @@ df_res &lt;- a["Residuals", "Df"]
 ms_res &lt;- ss_res / df_res
 cat("Common slope", six(ss_common), 1, six(ss_common), six(ss_common / ms_res),
     pv(pf(ss_common / ms_res, 1, df_res, lower.tail = FALSE)), "\n")
-vr_between &lt;- ss_between / 2 / ms_res
-cat("Between slopes", six(ss_between), 2, six(ss_between / 2), six(vr_between),
-    pv(pf(vr_between, 2, df_res, lower.tail = FALSE)), "\n")
+df_between &lt;- a["group:x", "Df"]
+ms_between &lt;- ss_between / df_between
+vr_between &lt;- ms_between / ms_res
+cat("Between slopes", six(ss_between), df_between, six(ms_between), six(vr_between),
+    pv(pf(vr_between, df_between, df_res, lower.tail = FALSE)), "\n")
 cat("Separate residuals", six(ss_res), df_res, six(ms_res), "\n")
 within &lt;- sum(tapply(d$y, d$group, function(v) sum((v - mean(v))^2)))
 cat("Within groups", six(within), nrow(d) - 3, "\n")

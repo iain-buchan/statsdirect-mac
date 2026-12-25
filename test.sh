@@ -11,11 +11,14 @@ clang++ -std=c++17 -arch arm64 Tests/operation-driver.cpp -o Tests/operation-dri
 clang++ -std=c++17 -arch arm64 Tests/engine-driver.cpp -o Tests/engine-driver
 bash Scripts/test-form-descriptors.sh
 export STATSDIRECT_FORM_TRACE="$(mktemp -d "$PWD/.build/form-trace.XXXXXX")"
-for test in managed_scripts engine agreement menu data_graphics sessions analysis_defaults form_contracts form_branches form_follow_ons upstream_update distribution_update core_5_0_13 core_2026_09_30 distribution_menu beta_feedback follow_on follow_on_numerics group_identifier grouped_range_parity write_back shared_engine_update pr6_replay weighted_refit duplicate_predictor_replay predictor_rows meta_missing_studies posthoc_meta models_539 meta_review_539 recipes_539 padded_record_reread no_missing_identifiers kappa_padded_raters engine_5310 help_examples help_regression_r r_operations charts box_whisker acquisition_record chart_replay recipe_regressions recipe_by_record dose_response_replay chart_recipe_regressions distributions learning_examples measurement_check; do
+for test in managed_scripts engine agreement menu data_graphics graphics_options sessions analysis_defaults form_contracts form_branches form_follow_ons upstream_update distribution_update core_5_0_13 core_2026_09_30 distribution_menu beta_feedback follow_on follow_on_numerics group_identifier grouped_range_parity write_back shared_engine_update pr6_replay weighted_refit missing_fits duplicate_predictor_replay predictor_rows meta_missing_studies posthoc_meta models_539 meta_review_539 recipes_539 padded_record_reread no_missing_identifiers kappa_padded_raters engine_5310 help_examples help_regression_r r_operations charts box_whisker acquisition_record chart_replay recipe_regressions recipe_by_record dose_response_replay chart_recipe_regressions distributions learning_examples measurement_check; do
   python3 "Tests/test_${test}.py"
 done
 python3 Tests/test_form_coverage.py
 python3 Tests/test_combined_forms.py
+# A selection that does not fit an earlier one (a two-way repeat, covariance outcomes, grouped ranges) is asked for again in Windows's words.
+python3 Tests/test_two_way_repeats.py
+python3 Tests/test_covariance_pairs.py
 # The engine's record of a run and the R scripts its writer makes from it (the statsdirect_r_script entry), run in R against the engine's results.
 python3 Tests/test_run_record.py Tests/operation-driver Tests/engine-driver
 # R session files (.sdrsession): the engine's writer and reader, and the reader's refusals.

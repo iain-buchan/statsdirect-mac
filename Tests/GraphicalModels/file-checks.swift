@@ -208,13 +208,13 @@ extension GraphicalChecks {
         let panel = panels.asked.count == 5 && panels.asked[4].hasPrefix("open|public.json||")
         let exact = try await encoded() == source
         let fresh = try await note() == "Saved · windows-return.json"
-        let unlinked = try await js(web, "return JSON.parse(statsDirectDAG.encode()).nodes.every(n=>!statsDirectDAG.reviewed(n.id))") as? Bool == true
-        let review = try await words(web, "notice") == "Review worksheet links. Read the saved columns and confirm the links before relying on them."
-        if !(panel && exact && fresh && unlinked && review) {
-            print("OPENED: \(panel) \(exact) \(fresh) \(unlinked) \(review) \(panels.asked.last ?? "") | \(try await words(web, "notice"))")
+        let unmarked = try await js(web, "return JSON.parse(statsDirectDAG.encode()).nodes.every(n=>['','closed'].includes(statsDirectDAG.place(n.id)))") as? Bool == true
+        let noticed = try await words(web, "notice") == "Opened windows-return.json."
+        if !(panel && exact && fresh && unmarked && noticed) {
+            print("OPENED: \(panel) \(exact) \(fresh) \(unmarked) \(noticed) \(panels.asked.last ?? "") | \(try await words(web, "notice"))")
         }
-        try check(panel && exact && fresh && unlinked && review,
-                  "Discard opens the chosen file exactly as it was written, names it under the toolbar and confirms none of its column links")
+        try check(panel && exact && fresh && unmarked && noticed,
+                  "Discard opens the chosen file exactly as it was written, names it under the toolbar and says nothing about columns whose workbook is not open")
         try await watchSave(web)
         try await clickPage(web, "save")
         let direct = try await saveSeen(web)
@@ -354,14 +354,17 @@ extension GraphicalChecks {
         try check(told && unasked && !doc.gridDirty && doc.gridVersion == revision,
                   "Graphical models lists the headings of the selected columns with no further request, and leaves the worksheet as it was")
         try await clickPage(web, "remaining")
+        try await wait("the added columns found") {
+            try await js(web, "return JSON.parse(statsDirectDAG.encode()).nodes.every(n=>statsDirectDAG.place(n.id)==='same')") as? Bool == true
+        }
         let linked = try await js(web, """
             const nodes=JSON.parse(statsDirectDAG.encode()).nodes;
-            return nodes.map(n=>n.label+'@'+n.link.workbook+'/'+n.link.sheet+'/'+n.link.column+n.link.row+'/'+statsDirectDAG.reviewed(n.id)).join(' ');
+            return nodes.map(n=>n.label+'@'+n.link.workbook+'/'+n.link.sheet+'/'+n.link.column+n.link.row).join(' ');
             """) as? String
         try await clickPage(web, "undo")
         let undone = try await js(web, "return JSON.parse(statsDirectDAG.encode()).nodes.length") as? Int == 0
-        let expected = ["Coaching@Headings.xlsx/Study/B1/true", "Practice@Headings.xlsx/Study/C1/true", "Exam score@Headings.xlsx/Study/D1/true"]
-        try check(linked == expected.joined(separator: " ") && undone, "Add remaining makes variables of the listed columns, each linked to its column and confirmed")
+        let expected = ["Coaching@Headings.xlsx/Study/B1", "Practice@Headings.xlsx/Study/C1", "Exam score@Headings.xlsx/Study/D1"]
+        try check(linked == expected.joined(separator: " ") && undone, "Add remaining makes variables of the listed columns, each linked to its column")
 
         // Columns added with Command held from the cell where the cursor stood: the cell is not a column of the selection.
         try await select("selectCells({x:6,y:8,width:1,height:1})")

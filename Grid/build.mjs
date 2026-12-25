@@ -21,9 +21,11 @@ const result = await build({
   },
   legalComments: 'linked'
 });
-await writeFile(new URL('index.html', out), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StatsDirect data grid</title><link rel="stylesheet" href="grid.css"></head><body><div id="root"></div><div id="portal"></div><script src="grid.js"></script></body></html>`);
-await writeFile(new URL('chi-square.html', out), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chi-square r × c</title><link rel="stylesheet" href="chi-square.css"></head><body><div id="root"></div><div id="portal"></div><script src="chi-square.js"></script></body></html>`);
-await writeFile(new URL('operation.html', out), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StatsDirect analysis</title><link rel="stylesheet" href="operation.css"></head><body><div id="root"></div><div id="portal"></div><script src="operation.js"></script></body></html>`);
+// What people type here is data: with checking on, macOS changes a word as it ends ("bmi2" to "Bmi2", "a--b" to "a—b") and the click that
+// ended it is lost.
+await writeFile(new URL('index.html', out), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StatsDirect data grid</title><link rel="stylesheet" href="grid.css"></head><body spellcheck="false"><div id="root"></div><div id="portal"></div><script src="grid.js"></script></body></html>`);
+await writeFile(new URL('chi-square.html', out), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chi-square r × c</title><link rel="stylesheet" href="chi-square.css"></head><body spellcheck="false"><div id="root"></div><div id="portal"></div><script src="chi-square.js"></script></body></html>`);
+await writeFile(new URL('operation.html', out), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StatsDirect analysis</title><link rel="stylesheet" href="operation.css"></head><body spellcheck="false"><div id="root"></div><div id="portal"></div><script src="operation.js"></script></body></html>`);
 // Include license files for every package whose source reaches the runtime bundle.
 const roots = new Set();
 for (const input of Object.keys(result.metafile.inputs)) {

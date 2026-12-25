@@ -70,11 +70,24 @@ export function worksheetInput(source, selected, first, last, layout) {
     return {title:source.columns[col],values};
   })};
 }
-export function suggestedSliceHeading(slice, mode) {
+// `match` is the prompt of labels or categories that go with numbers already chosen: how many rows those have, and which. A range
+// with one row more, or one that starts in the row above them, begins with its heading (Windows CellArrayProcessor: rowLengthHint + 1
+// and StartsAboveData). Labels may be fewer than the rows selected for the numbers, so their count alone does not show it.
+// What the form says above the columns to tick. A maximum of 10,000 or more stands for no limit.
+export function columnsWanted(min, max) {
+  if (min === 1 && max === 1) return 'Choose one column.';
+  const allowed = max >= 10000 ? `At least ${min === 1 ? 'one column' : `${min} columns`}.` : min === max ? `${min} columns are needed.` : `${min}–${max} columns allowed.`;
+  return 'Choose columns in the order required by the question. ' + allowed;
+}
+export function suggestedSliceHeading(slice, mode, match) {
   if (slice.firstRow === 1 && slice.sheet) return 'sheet';
   const numeric = typeof mode === 'string' && mode.startsWith('Numeric');
   if (numeric && slice.first && slice.numericBelow) return 'first';
   if (numeric && slice.nearby) return 'nearby';
+  if (!numeric && slice.first && match) {
+    const rows = slice.lastRow - slice.firstRow + 1;
+    if (rows === match.length + 1 || rows !== match.length && slice.firstRow === match.matchedRows?.first - 1) return 'first';
+  }
   return 'sheet';
 }
 
@@ -93,10 +106,10 @@ export function sliceHeadingChoices(slice, mode) {
 }
 
 // A title chosen before the rows were changed is kept while it still applies to the new rows.
-export function sliceHeading(slice, mode, chosen) {
+export function sliceHeading(slice, mode, chosen, match) {
   const choices = sliceHeadingChoices(slice, mode);
   if (chosen && choices.includes(chosen)) return chosen;
-  const suggested = suggestedSliceHeading(slice, mode);
+  const suggested = suggestedSliceHeading(slice, mode, match);
   return choices.includes(suggested) ? suggested : 'sheet';
 }
 
@@ -127,8 +140,7 @@ export function worksheetSliceInput(source, slices, prompt) {
   const request = sliceRequest(source, slices);
   if (prompt.equalLength && !prompt.length && ['NumericPreserveRows','NumericCodingTextToDummiesPreserveRows'].includes(prompt.mode))
     request.alignPeerTitles = true;
-  return {lazy: true, request, workbook: source.workbook, source: source.name,
-    ...(source.sliceWriteArea ? {sliceWriteArea: source.sliceWriteArea} : {})};
+  return {lazy: true, request, workbook: source.workbook, source: source.name};
 }
 
 // A refused answer comes back to the data chooser to be corrected. One that was read from a worksheet carries the range it
@@ -155,6 +167,17 @@ export function refusedWorksheetAnswer(source, initial) {
   const held=range.columns.length>0 && range.columns.every(c=>Number.isInteger(c) && c>=0 && source.columns?.[c]!==undefined);
   if (!sameSheet || !held || !Number.isInteger(range.firstRow) || !Number.isInteger(range.lastRow)) return {gone:true};
   return {columns:[...range.columns], first:range.firstRow, last:range.lastRow};
+}
+// Sort works on one block of cells. Areas side by side on the same rows are one; areas that are apart are refused by name
+// (Windows 5.4.19, SelectedAreas.Block).
+export function sortSource(source) {
+  if (!source?.slices || source.selectionError) return source;
+  const {firstRow, lastRow} = source.slices[0], columns = [...new Set(source.slices.map(s => s.column))].sort((a, b) => a - b);
+  if (columns.at(-1) - columns[0] + 1 === columns.length && source.slices.every(s => s.firstRow === firstRow && s.lastRow === lastRow)) {
+    const {slices, areas, ...rest} = source;
+    return {...rest, selection: columns, range: {first: firstRow, last: lastRow}};
+  }
+  return {...source, selectionError: `Sort works on one block of cells, and you selected separate areas: ${source.areas.join(', ')}. Select one block, then press Refresh worksheet.`};
 }
 // Screen forms take an explicitly highlighted rectangle, never a cropped larger selection.
 export function screenInput(source, prompt) {
@@ -219,11 +242,11 @@ export function worksheetInputFrom(pending, data) {
         throw new Error('The worksheet returned a different range. Refresh worksheet before continuing.');
       return {...origin, heading};
     });
-    const worksheetWriteTarget = pending.sliceWriteArea
-      ? {sheet, sheetName, area: pending.sliceWriteArea, revision: pending.request.revision} : undefined;
+    // Where results are written beside these ranges: all of their columns, each once, in the order in which they were selected.
+    // The application takes this out of the answer before the engine sees it.
     return {source: pending.source, slices: origins, preserveRows: true, columns: frame,
       worksheet: {workbook: pending.workbook, sheet, sheetName, titles: frame.map(c => c.title)},
-      ...(worksheetWriteTarget ? {worksheetWriteTarget} : {})};
+      worksheetWriteTarget: {sheet, sheetName, columns: [...new Set(slices.map(s => s.column))], revision: pending.request.revision}};
   }
   const read = data.columns.map(c=>({title:c.title,values:c.values.map(v=>v??'')}));
   // Where the columns came from, for the run record: the engine ignores it and keeps it in the history.

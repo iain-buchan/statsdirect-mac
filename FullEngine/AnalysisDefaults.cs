@@ -22,6 +22,30 @@ internal static class AnalysisDefaults {
         ["decp"]=p.DisplayDecimalPlaces.ToString(), ["pdecp"]=p.PDecimalPlaces.ToString(),
         ["use-scientific-notation-for-small-p-values"]=p.UseScientificNotationForSmallPValues
     };
+    // The options that the app saved, read as Windows reads its own preferences (Settings.Read): each keeps its default unless it holds a
+    // value of its type that StatsDirect can use, so one that cannot be used costs only itself and never stops an analysis.
+    internal static void Restore(SDPreferences target, JsonElement saved) {
+        if (saved.ValueKind != JsonValueKind.Object) return;
+        bool Flag(string name, bool otherwise) =>
+            saved.TryGetProperty(name, out var value) && (value.ValueKind is JsonValueKind.True or JsonValueKind.False) ? value.GetBoolean() : otherwise;
+        double? Number(string name, Func<double, bool> usable) {
+            if (!saved.TryGetProperty(name, out var value)) return null;
+            try { double n = HostParameters.Number(value); return usable(n) ? n : null; } catch (ArgumentException) { return null; }
+        }
+        double? Whole(string name, int lowest, int highest) => Number(name, n => n == Math.Truncate(n) && n >= lowest && n <= highest);
+        target.CanDefaultConfidenceInterval = Flag("use-default-ci", target.CanDefaultConfidenceInterval);
+        target.SelectGroupsByIdentifier = Flag("selectGroupsByIdentifier", target.SelectGroupsByIdentifier);
+        target.UseScientificNotationForSmallPValues = Flag("use-scientific-notation-for-small-p-values", target.UseScientificNotationForSmallPValues);
+        target.MetaExact = Flag("meta-exact", target.MetaExact);
+        target.DelayContinuityCorrection = Flag("meta-delay", target.DelayContinuityCorrection);
+        target.MetaPlotCI = Flag("meta-plot-ci", target.MetaPlotCI);
+        if (Number("default-ci", n => n > 0 && n < 100) is double confidence) target.DefaultConfidenceInterval = confidence / 100;
+        if (Number("meta-cc", n => n == -9 || n > 0 && n < 1) is double correction) target.MetaCC = correction;
+        if (Whole("meta-plot-method", 1, 7) is double axis) target.MetaPlotMethod = (int)axis;
+        if (Whole("decp", 2, 12) is double decimals) target.DisplayDecimalPlaces = (int)decimals;
+        if (Whole("pdecp", 3, 7) is double pDecimals) target.PDecimalPlaces = (int)pDecimals;
+    }
+    // The options of a form: every one must be a listed choice.
     internal static void Apply(SDPreferences target, JsonElement options) {
         if (options.ValueKind == JsonValueKind.Undefined || options.ValueKind == JsonValueKind.Null) return;
         if (options.ValueKind != JsonValueKind.Object) throw new ArgumentException("Invalid saved analysis options.");

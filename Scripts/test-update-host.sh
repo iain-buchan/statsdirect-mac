@@ -20,4 +20,4 @@ swiftc -Onone -whole-module-optimization -emit-executable -module-name StatsDire
   -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache \
   "${SOURCES[@]}" "$TEST_WORK/Viewer.swift" Tests/update-host-driver.swift \
   -o "$TEST_WORK/driver" -framework Cocoa -framework WebKit -framework PDFKit -framework Security
-"$TEST_WORK/driver"
+"$TEST_WORK/driver" -NSApplicationCrashOnExceptions YES

@@ -1,5 +1,5 @@
 import { loadGraphicalModels } from './graphical-book.mjs';
-import { GridStore, columnName, kindIndex } from './store.mjs';
+import { GridStore, columnName, kindIndex, editHistory } from './store.mjs';
 import { rTableFingerprint, rTableGuarded } from './r-data.mjs';
 // The kind rules live in the store now; this wrapper keeps the old call sites working.
 export function cellKind(store, c, r) {
@@ -23,6 +23,9 @@ function dateAboveAnother(store, c) {
     if (store.kind(c, r) === 'text' && isDateText(store.get(c, r))) return true;
   return false;
 }
+// Whether rows that Excel hides, or filters out, hold anything. This worksheet shows them, and analyses read them.
+export const showsHiddenRows = sheet => (sheet.hiddenSpans ?? []).some(span => !span.columns && span.first < sheet.store.usedRows());
+
 export class WorkbookStore {
   constructor(example) {
     this.revision = 0;
@@ -92,6 +95,23 @@ export class WorkbookStore {
     this.edited = false;
     return Math.max(0, sheets.findIndex(s => !s.hidden));
   }
+  // Undo and Redo act on the whole workbook, as on Windows: the latest edit first, whichever worksheet holds it. Each returns the place
+  // of the worksheet that changed, or -1 when there is nothing to undo or to redo.
+  undoSheet() {
+    let sheet = -1, latest = 0;
+    this.sheets.forEach(({store}, i) => { const step = store.undoStack.at(-1); if (step && step.order > latest) { latest = step.order; sheet = i; } });
+    return sheet;
+  }
+  redoSheet() {
+    let sheet = -1, earliest = Infinity;
+    this.sheets.forEach(({store}, i) => {
+      const step = store.redoStack.at(-1);
+      if (step && step.undone > editHistory.edited && step.order < earliest) { earliest = step.order; sheet = i; }
+    });
+    return sheet;
+  }
+  undo() { const sheet = this.undoSheet(); return sheet >= 0 && this.sheets[sheet].store.undo() ? sheet : -1; }
+  redo() { const sheet = this.redoSheet(); return sheet >= 0 && this.sheets[sheet].store.redo() ? sheet : -1; }
   changed() {
     this.revision++;
     this.edited = true;

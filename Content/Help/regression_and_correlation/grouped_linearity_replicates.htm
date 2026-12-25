@@ -23,6 +23,8 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p>For studies that employ linear regression, it is worth collecting repeat Y observations. This enables you to run a test of linearity and thus justify or refute the use of linear regression in subsequent analysis (<a href="../references/reference_list.htm#ref-armitage-1994">Armitage and Berry, 1994</a>). Replicate Y observations should be entered in separate workbook columns (variables), one column for each observation in the predictor (x) variable. The number of Y replicate variables which you are prompted to select is the number of rows in the x variable.</p>
         <p> </p>
+        <p>The test of linearity needs at least three levels of x, and replicates of Y at one or more of them. A straight line always fits two levels.</p>
+        <p> </p>
         <p>Please note that the repeats of Y observations should be arranged in a worksheet so that each Y column contains repeats of a single Y observation that matches an x observation (i.e. row 4 of x should relate to column 4 of Y repeats). If your data are arranged so that each repeat of Y is in a separate column then use the <a href="../data_preparation/rotate_block.htm">Rotate Data Block</a> function of the Data menu on your Y data before selecting them for this function.</p>
         <p> </p>
         <p>Assumptions:</p>
@@ -231,13 +233,15 @@ pv &lt;- function(p) {
 }
 ssreg &lt;- anova(linear)$"Sum Sq"[1]
 ssdev &lt;- anova(linear, means)$"Sum of Sq"[2]
+dfdev &lt;- anova(linear, means)$Df[2]
+msdev &lt;- ssdev / dfdev
 sswithin &lt;- anova(means)$"Sum Sq"[2]
 dfwithin &lt;- anova(means)$Df[2]
 mswithin &lt;- sswithin / dfwithin
 cat("Due to regression", six(ssreg), 1, six(ssreg), six(ssreg / mswithin),
     pv(pf(ssreg / mswithin, 1, dfwithin, lower.tail = FALSE)), "\n")
-cat("Deviation of x means", six(ssdev), 1, six(ssdev), six(ssdev / mswithin),
-    pv(pf(ssdev / mswithin, 1, dfwithin, lower.tail = FALSE)), "\n")
+cat("Deviation of x means", six(ssdev), dfdev, six(msdev), six(msdev / mswithin),
+    pv(pf(msdev / mswithin, dfdev, dfwithin, lower.tail = FALSE)), "\n")
 cat("Within x residual", six(sswithin), dfwithin, six(mswithin), "\n")
 cat("Total", six(ssreg + ssdev + sswithin), length(y) - 1, "\n")</pre>
             </div>

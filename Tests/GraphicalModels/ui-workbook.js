@@ -1,3 +1,5 @@
+// Every link has been looked for: in the open workbook of its name, or in the one in front.
+const settledLinks=()=>linked().length>0&&linked().every(n=>dag.place(n.id));
 if(route==='refresh-race'){
  // The tab coming to the front asks for the workbook list again. On a hosted run of 23 December 2026 that refresh replaced
  // the read that was about to show a workbook's diagram, and the diagram never appeared. Here both start in one turn.
@@ -16,7 +18,8 @@ if(route==='refresh-race'){
 }
 if(route==='switch-to-new'){
  await until(()=>data().title==='Coaching – progrès'&&by('diagrams').options.length===1&&data().nodes[0].link.workbook==='mac-origin.xlsx','new workbook appears in existing editor');
- check(data().nodes.slice(0,5).every(n=>dag.reviewed(n.id)),'automatically changes to the second workbook');
+ await until(allFound,'the second workbook’s columns');
+ check(linked().length===5,'automatically changes to the second workbook');
  focus('practice');change('label','Work in progress');
  check(data().nodes[2].label==='Work in progress','edit belongs to second workbook');
  return passed;
@@ -25,17 +28,20 @@ if(route==='keep-unsaved'||route==='after-other-save'){
  const expected=route==='keep-unsaved'?'windows-origin.xlsx':'different-workbook.xlsx';
  await until(()=>!by('refresh').disabled&&by('book').selectedOptions[0]?.textContent.includes(expected),'changed workbook catalog');
  check(data().nodes[2].label==='Work in progress'&&data().nodes[2].link.workbook==='mac-origin.xlsx','another workbook cannot overwrite or adopt edits');
- check(data().nodes.every(n=>!dag.reviewed(n.id)),'reviewed links stay scoped to their own workbook');
+ await until(allFound,'the columns behind the workbook in front');
+ check(linked().every(n=>n.link.workbook==='mac-origin.xlsx')&&by('relink').hidden,'the links are found in their own workbook, behind the one in front');
  return passed;
 }
 {
  await until(()=>!by('refresh').disabled&&by('diagrams').value&&data().nodes.length>=5,'automatic diagram restoration');
  const name=route.replace(/^saved-/,'');
  const d=data(),links=d.nodes.filter(n=>n.link);
- const ok=links.filter(n=>dag.reviewed(n.id));
+ await until(settledLinks,'where the columns are');
+ const ok=links.filter(n=>found(n.id));
+ // By the hidden names in the workbook, which follow a column through a new heading.
  const expected=({repair:3,broken:3,unsafe:0,external:2,'excel-deleted':4})[name]??5;
- check(links.length===5&&ok.length===expected,'automatically restores '+expected+' named links');
- check(ok.every(n=>n.link.workbook===(route==='repair'?'Coaching study.xlsx':route+'.xlsx')),'confirmed links refer to the newly opened workbook');
+ check(links.length===5&&ok.length===expected,'automatically finds '+expected+' of the five columns');
+ check(ok.every(n=>n.link.workbook===(route==='repair'?'Coaching study.xlsx':route+'.xlsx')),'the columns are found in the newly opened workbook');
  check(by('diagrams').value.length===32&&dag.stored(),'editor is bound to the saved model');
  // Windows 5.4.17: the workbook's diagrams are shown, and never written.
  const book=route==='repair'?'Coaching study.xlsx':route+'.xlsx';
@@ -54,14 +60,14 @@ if(route==='keep-unsaved'||route==='after-other-save'){
      if(!saved){
        focus('C');change('label','Practice – Mac workbook');key('C','ArrowRight');key('C','ArrowDown');
        c.label='Practice – Mac workbook';c.x+=6;c.y+=6;
-       check(dag.encode() && JSON.stringify(data())===JSON.stringify(d)&&links.every(n=>dag.reviewed(n.id)),'editing only label and coordinates preserves graph and links');
+       check(dag.encode() && JSON.stringify(data())===JSON.stringify(d)&&links.every(n=>found(n.id)),'editing only label and coordinates preserves graph and links');
        check(by('subtitle').textContent==='Unsaved changes · windows-origin.xlsx'&&dag.kept().changed,'the edit is unsaved, and the diagram is still the workbook’s');
      }
    }else{
      check(d.nodes.find(n=>n.id==='motivation').hidden&&d.nodes[0].label==='Résultat initial'&&d.title==='Coaching – progrès','unmeasured Motivation, accents and title retained');
      check(d.nodes[2].label===(name==='windows-return'?'Practice – Windows workbook':'Practice'),'expected practice label');
      focus('practice');change('label','Temporary');click('undo');
-     check(JSON.stringify(data())===JSON.stringify(d)&&links.every(n=>dag.reviewed(n.id)),'edit and Undo keep all named links');
+     check(JSON.stringify(data())===JSON.stringify(d)&&links.every(n=>found(n.id)),'edit and Undo keep all links');
      click('total');
    }
  }
@@ -92,11 +98,12 @@ if(route==='keep-unsaved'||route==='after-other-save'){
      for(const [i,heading] of headings.entries()){
        const n=model.nodes[i],link=n.link;
        if(deleted&&i===2){
-         check(!n.hidden&&link?.heading==='Practice'&&!dag.reviewed(n.id)&&assertText('notice','Review unconfirmed links'),
-           title+' keeps the deleted Practice link unresolved despite a replacement D1 with identical text');
+         check(!n.hidden&&link?.heading==='Practice'&&link.column==='C'&&link.workbook==='Missing column · '+route+'.xlsx'&&dag.place(n.id)==='changed'&&
+           by('relink').hidden&&assertText('review','The linked column of '+labels[i]+' (')&&!assertText('review','Missing column'),
+           title+' does not take the replacement D1 for the deleted Practice column by itself: its variable is named as not found');
          continue;
        }
-       check(!n.hidden&&dag.reviewed(n.id)&&link?.workbook===route+'.xlsx'&&link.sheet===sheet&&
+       check(!n.hidden&&found(n.id)&&link?.workbook===route+'.xlsx'&&link.sheet===sheet&&
          link.column===letters[i]&&link.row===1&&link.heading===heading,title+' attaches '+n.id+' to '+sheet+'!'+letters[i]+'1 ('+heading+')');
      }
      check(model.exposure===keys[1]&&model.outcome===keys[3]&&model.adjust.length===1&&model.adjust[0]===keys[0]&&
@@ -105,60 +112,81 @@ if(route==='keep-unsaved'||route==='after-other-save'){
    verify(0,false);
    const first=dag.encode();
    chooseDiagram(1);
-   await until(()=>data().title==='Coaching – progrès','second Excel diagram');
+   await until(()=>data().title==='Coaching – progrès'&&settledLinks(),'second Excel diagram');
    verify(1,false);
    chooseDiagram(0);
-   await until(()=>dag.encode()===first,'original Excel diagram');
+   await until(()=>dag.encode()===first&&settledLinks(),'original Excel diagram');
    verify(0,false);
    if(deleted){
      await read('F');
-     check(by('headings').querySelector('[data-column="D"] span')?.textContent==='Practice'&&by('review').hidden&&!dag.reviewed('C'),
-       'even an explicit read of the identical D1 heading does not restore the deleted link');
+     check(by('headings').querySelector('[data-column="D"] span')?.textContent==='Practice'&&dag.place('C')==='changed',
+       'reading the headings links nothing by itself');
+     const before=dag.encode();
+     focus('C');change('column','D');click('link');await confirm('yes');
+     await until(()=>allFound()&&by('bookLinks').hidden,'the explicit repair of the deleted column');
+     check(data().nodes.find(n=>n.id==='C').link.column==='D','the user links the variable to the replacement column');
+     click('undo');
+     await until(()=>dag.place('C')==='changed','Undo of the repair');
+     check(dag.encode()===before,'Undo takes the repair back');
    }
    if(!saved){
      focus('C');change('label',editedLabel);click('total');
      practice.label=editedLabel;
-     check(JSON.stringify(data())===JSON.stringify(d)&&d.nodes.every(n=>dag.reviewed(n.id)===!(deleted&&n.id==='C')),
+     check(JSON.stringify(data())===JSON.stringify(d)&&d.nodes.every(n=>found(n.id)===!(deleted&&n.id==='C')),
        'editing C changes only its display label, in the editor: the workbook keeps the stored diagram');
    }
  }
  if(name==='moved')check(d.nodes.slice(0,5).every((n,i)=>n.link.sheet==="Study's follow-up"&&n.link.column==='BCDEF'[i]&&n.link.row===4),'name targets override stale positions after moving the range and renaming the sheet');
  if(name==='letters')check(practice.link.row===0&&practice.link.column==='C'&&practice.link.heading==='','row zero stays letters only');
- if(name==='renamed')check(practice.label==='Practice'&&practice.link.heading==='Practice'&&dag.reviewed('practice'),'a changed cell never replaces the label or the heading snapshot');
+ if(name==='renamed')check(practice.label==='Practice'&&practice.link.heading==='Practice'&&found('practice')&&by('bookLinks').hidden,
+   'a changed cell never replaces the label or the heading snapshot, and the link stays with its column');
  if(['broken','external','unsafe'].includes(name)){
-   check(!dag.reviewed('practice')&&assertText('notice','Review unconfirmed links'),'no fallback to an old coordinate');
+   const links=d.nodes.filter(n=>n.link),gone=links.filter(n=>!found(n.id));
+   const unfound=()=>gone.every(n=>dag.place(n.id)==='changed')&&by('relink').hidden&&!by('bookLinks').hidden&&
+     assertText('review',gone.length===1?'The linked column of ':'These linked columns were not found: ');
+   check(unfound()&&practice.link.workbook==='Missing column · '+route+'.xlsx','a link whose name in the workbook is missing or unsafe is not made again by itself: its variable is named as not found');
    await read();
-   check(by('review').hidden&&!dag.reviewed('practice'),'a matching heading does not revive a missing or unsafe anchor');
+   check(unfound(),'reading the headings links nothing by itself');
+   const before=dag.encode();
+   for(const n of gone){
+     focus(n.id);change('column','ABCDE'[links.findIndex(l=>l.id===n.id)]);click('link');await confirm('yes');
+     await until(()=>found(n.id),'the link of '+n.id);
+   }
+   check(allFound()&&by('bookLinks').hidden&&linked().every((n,i)=>n.link.workbook===route+'.xlsx'&&n.link.column==='ABCDE'[i])&&data().adjust[0]===d.adjust[0],
+     'the user links each of these variables to its column again');
+   for(const n of gone)click('undo');
+   await until(()=>dag.place('practice')==='changed','Undo of the links');
+   check(dag.encode()===before,'Undo takes the links back');
  }
  if(name==='multiple') {
    check(by('diagrams').options.length===2,'both models available');
    if(route===name){
      check(d.title==='Second model'&&practice.label==='Second practice'&&!d.adjust.length,'second model is active');
      chooseDiagram(0);
-     await until(()=>data().title==='Coaching – progrès','first diagram');
-     check(data().adjust[0]==='prior'&&dag.reviewed('practice'),'other diagram has its own links and adjustment');
+     await until(()=>data().title==='Coaching – progrès'&&settledLinks(),'first diagram');
+     check(data().adjust[0]==='prior'&&found('practice'),'other diagram has its own links and adjustment');
      focus('practice');change('label','Time practising');
      check(by('subtitle').textContent==='Unsaved changes · multiple.xlsx'&&by('diagrams').selectedIndex===0,'an edit to one of the workbook’s diagrams is unsaved, and is not written to the workbook');
    } else {
      check(d.title==='Second model'&&practice.label==='Second practice'&&!d.adjust.length,'the workbook’s own save keeps the active diagram as it was');
      chooseDiagram(0);
-     await until(()=>data().title==='Coaching – progrès','first diagram');
-     check(data().nodes[2].label!=='Time practising'&&data().adjust[0]==='prior'&&dag.reviewed('practice'),'the diagram that was edited in the editor is as the workbook stored it');
+     await until(()=>data().title==='Coaching – progrès'&&settledLinks(),'first diagram');
+     check(data().nodes[2].label!=='Time practising'&&data().adjust[0]==='prior'&&found('practice'),'the diagram that was edited in the editor is as the workbook stored it');
    }
  }
 }
 if(route==='trial'){
  const selector=by('diagrams');
  const good=()=>data().nodes.filter(n=>n.link).length===5&&data().nodes.filter(n=>n.link)
-   .every((n,i)=>dag.reviewed(n.id)&&n.link.column==='ABCDE'[i]&&n.link.sheet==='Study'&&n.link.row===1&&n.link.workbook==='trial.xlsx');
+   .every((n,i)=>found(n.id)&&n.link.column==='ABCDE'[i]&&n.link.sheet==='Study'&&n.link.row===1&&n.link.workbook==='trial.xlsx');
  check(selector.options.length===2&&data().title==='Coaching and exam scores'&&data().adjust[0]==='A'&&good(),'Windows active model with five attachments');
  const first=dag.encode();
  chooseDiagram(1);
- await until(()=>data().title==='Coaching – progrès','second study model');
+ await until(()=>data().title==='Coaching – progrès'&&settledLinks(),'second study model');
  check(data().nodes.length===6&&data().nodes.find(n=>n.id==='motivation')?.hidden&&data().adjust[0]==='prior'&&good(),'second model retains its five links and unmeasured Motivation');
  check(assertText('verdict','sufficient'),'the adjustment in the second model is sufficient');
  chooseDiagram(0);
- await until(()=>dag.encode()===first,'switch back');
+ await until(()=>dag.encode()===first&&settledLinks(),'switch back');
  check(good()&&assertText('verdict','sufficient'),'switch back preserves all five links and the original sufficient adjustment');
  // Only a diagram that came from a workbook, or a new one that nothing was done to, gives way to a workbook's diagram.
  dag.openText(first);
@@ -169,17 +197,4 @@ if(route==='trial'){
  chooseDiagram(1);
  await until(()=>dag.encode()===first&&dag.stored()&&good(),'the workbook’s diagram by choice');
  check(by('subtitle').textContent==='From the workbook · trial.xlsx','choosing it under Diagrams in this workbook opens the workbook’s diagram');
-}
-
-if(route==='repair'){
- const before=dag.encode();
- await read();
- focus('exam');change('column','D');click('link');await confirm('yes');
- await until(()=>dag.reviewed('exam'),'repaired D1');
- check(before===dag.encode()&&!dag.reviewed('practice'),'explicitly repairing one missing name leaves the graph and other missing link alone');
- await selectBook('Coaching study.xlsx');
- check(dag.reviewed('exam')&&!dag.reviewed('practice'),'refresh retains that confirmation, for this session');
-}
-if(route==='saved-repair'){
- check(!dag.reviewed('exam')&&!dag.reviewed('practice'),'a link repaired in the editor is not written to the workbook: its own save keeps the stored diagram as it was');
 }

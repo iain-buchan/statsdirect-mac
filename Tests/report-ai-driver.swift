@@ -295,6 +295,7 @@ import Darwin
         try check(ai.focusComposer() && ai.isFocused,"the composer accepts focus again after the sheet closes")
         v.closeTab()
         try check(!ai.visible && v.documents.contains(where:{$0===report}),"Command-W in the report dock closes the dock, preserving the report")
+        try check(v.window.firstResponder === report.web,"the report has the keyboard when its AI dock is closed")
         ai.open(report);v.remove(report)
         try check(!ai.visible && ai.conversations[report.id]==nil,"closing a report releases its AI conversation")
         let large=v.appendReport(ReportEntry(id:"large",title:"Long report",operation:"",body:"<p>"+String(repeating:"Large report text ",count:3000)+"</p>",record:nil));try await ready(large)

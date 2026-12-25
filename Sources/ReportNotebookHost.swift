@@ -84,6 +84,7 @@ extension Viewer {
                 }
                 // The cells stay JSON text to the engine, which parses them there (see RScriptNotebook.cs).
                 var result: [String: Any] = ["id": entry.id, "title": entry.title, "operation": entry.operation, "html": body, "cells": cells]
+                result["helpContextId"] = savedHelpTopic(entry)
                 if let record = entry.record {
                     guard let object = try? JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any] else {
                         throw ReportNotebook.Failure(message: "The record for \(entry.title) is unreadable. Rerun the analysis, then export again.")
@@ -205,7 +206,9 @@ extension Viewer {
     /// capture that supplies styled text, tables and chart attachments.
     private func notebookSnapshot(_ doc: Document, title: String) async throws -> [String: Any] {
         let script = try String(contentsOf: root.appendingPathComponent("Report/export.js"), encoding: .utf8)
-        let options: [String: Any] = ["title": title, "helpRoot": root.appendingPathComponent("Help", isDirectory: true).absoluteString]
+        // As on Windows, a notebook has no line of help under each analysis: its topic is saved with the result (helpContextId).
+        let options: [String: Any] = ["title": title, "helpRoot": root.appendingPathComponent("Help", isDirectory: true).absoluteString,
+                                      "includeMethodLinks": false]
         let capture = """
         const notebookIDs = () => {
           const root = document.getElementById('report-results') || document.getElementById('results');

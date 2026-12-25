@@ -35,8 +35,24 @@ extension Viewer {
             return
         }
         if action == "continueInR" { openRecordInR(entry) }
-        if action == "methodHelp", let path = entry.helpPath ?? methodHelp(ofOperation: entry.operation) {
-            openHelp(root.appendingPathComponent(path), title: entry.title)
+        if action == "methodHelp" { showMethodHelp(entry) }
+    }
+    /// Opens the help page of the method that made a result; false for text and for a result with no page.
+    @discardableResult func showMethodHelp(_ entry: ReportEntry) -> Bool {
+        guard let path = entry.helpPath ?? methodHelp(ofOperation: entry.operation) else { return false }
+        openHelp(root.appendingPathComponent(path), title: entry.title); return true
+    }
+    /// F1 in a report: the topic of the result the cursor is in, which the page knows, or of the latest result while the cursor has
+    /// not been in one, as the toolbar's Method Help. In text and in an empty report it is the Report window topic, as Windows's
+    /// frmReportWebView.ShowTopic.
+    func showReportHelp(_ doc: Document) {
+        doc.web.evaluateJavaScript("window.StatsDirectMacReport?.currentResult()") { [weak self, weak doc] answer, _ in
+            guard let self, let doc, self.active === doc else { return }
+            let entries = doc.reportEntries ?? [], id = answer as? String
+            // A page that is still loading gives no answer; its toolbar will take the latest result.
+            let entry = id == nil ? entries.last : entries.first { $0.id == id }
+            if let entry, self.showMethodHelp(entry) { return }
+            self.helpPane.showTopic("1405")
         }
     }
     @objc func continueActiveReportInR() { if let doc = active { continueReportInR(doc) } }

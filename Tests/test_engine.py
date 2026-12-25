@@ -6,6 +6,21 @@ manifest=json.loads((base/'FullEngine/upstream-manifest.json').read_text())
 for name, expected in manifest['sha256'].items():
     assert hashlib.sha256((base/'FullEngine/Upstream'/name).read_bytes()).hexdigest()==expected,name
 print(f"PASS: {len(manifest['sha256'])} complete engine source and asset files match upstream hashes")
+# The files that the Mac carries unchanged from Windows, and the fingerprint by which the app knows its own Example workbook: a
+# change of engine that leaves one of them behind is caught here, not in the app.
+windows=base/'FullEngine/Upstream/StatsDirectUI'
+same={'Examples/test.xlsx':windows/'Assets/Data/test.xlsx','Brand/statsdirect.png':windows/'Assets/Brand/statsdirect.png'}
+same.update({f'Propensity/{name}':windows/'Propensity'/name for name in ('index.html','app.js','engine.js','style.css')})
+same.update({f'R/{name}':windows/'Assets/R'/name for name in ('analysis-recipes.json','README.md','data-files.R')})
+same.update({f'R/recipes/{recipe.name}':recipe for recipe in (windows/'Assets/R/recipes').glob('*.R')})
+assert len(same)>180,len(same)
+for name,original in same.items():
+    assert (base/'Content'/name).read_bytes()==original.read_bytes(),f'Content/{name} is not the file of the pinned engine'
+example=(base/'Content/Examples/test.xlsx').read_bytes();digest=hashlib.sha256(example).hexdigest()
+known=(base/'Sources/DistributedExample.swift').read_text()
+assert f'length = {len(example):_}\n' in known and f'"{digest}"' in known,'Sources/DistributedExample.swift names another Example workbook'
+assert digest in (base/'Content/Examples/README.md').read_text(),'Content/Examples/README.md names another Example workbook'
+print(f"PASS: {len(same)} shared files are those of the pinned engine, and the app knows its Example workbook")
 path=Path(sys.argv[1]) if len(sys.argv)>1 else base/'FullEngine/publish/StatsDirectEngine.dylib'
 last_html=''
 fixture=json.loads((base/'Content/paired-example.json').read_text())

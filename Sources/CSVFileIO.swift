@@ -5,10 +5,10 @@ enum CSVFileIO {
     static let maximumBytes = 50 * 1024 * 1024
     static func read(_ url: URL) throws -> String {
         if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maximumBytes {
-            throw error("CSV files can be up to 50 MB in this prototype.")
+            throw error("A CSV file can be at most 50 MB.")
         }
         let data = try Data(contentsOf: url)
-        guard data.count <= maximumBytes else { throw error("CSV files can be up to 50 MB in this prototype.") }
+        guard data.count <= maximumBytes else { throw error("A CSV file can be at most 50 MB.") }
         let text: String?
         if data.starts(with: [0xFF, 0xFE]) { text = String(data: data.dropFirst(2), encoding: .utf16LittleEndian) }
         else if data.starts(with: [0xFE, 0xFF]) { text = String(data: data.dropFirst(2), encoding: .utf16BigEndian) }

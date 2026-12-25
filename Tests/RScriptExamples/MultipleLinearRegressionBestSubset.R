@@ -51,35 +51,25 @@ cat("Ra2 =", paste0(six(100 * summary(fit)$adj.r.squared), "%"), "\n")
 e <- residuals(fit)
 cat("Durbin-Watson test statistic =", six(sum(diff(e)^2) / sum(e^2)), "\n")
 
-# The technical validation: NIST's Longley data, certified to 12 places
-y <- c(60323, 61122, 60171, 61187, 63221, 63639, 64989, 63761, 66019, 67857, 68169,
-       66513, 68655, 69564, 69331, 70551)
-lx1 <- c(83, 88.5, 88.2, 89.5, 96.2, 98.1, 99, 100, 101.2, 104.6, 108.4, 110.8, 112.6,
-         114.2, 115.7, 116.9)
-lx2 <- c(234289, 259426, 258054, 284599, 328975, 346999, 365385, 363112, 397469, 419180,
-         442769, 444546, 482704, 502601, 518173, 554894)
-lx3 <- c(2356, 2325, 3682, 3351, 2099, 1932, 1870, 3578, 2904, 2822, 2936, 4681, 3813,
-         3931, 4806, 4007)
-lx4 <- c(1590, 1456, 1616, 1650, 3099, 3594, 3547, 3350, 3048, 2857, 2798, 2637, 2552,
-         2514, 2572, 2827)
-lx5 <- c(107608, 108632, 109773, 110929, 112075, 113270, 115094, 116219, 117388, 118734,
-         120445, 121950, 123366, 125368, 127852, 130081)
-lx6 <- 1947:1962
-longley <- lm(y ~ lx1 + lx2 + lx3 + lx4 + lx5 + lx6)
-# 12 places, within the 15 significant figures a double holds, as the report prints
-# (R and StatsDirect agree to the 11th place of b1 and to 12 places elsewhere; the
-# certified value of b1 is 15.0618722713733)
-twelve <- function(x) {
-  places <- min(12, 15 - ceiling(log10(abs(x))))
-  formatC(x, digits = places, format = "f", drop0trailing = TRUE)
-}
-s <- summary(longley)$coefficients
-ldf <- longley$df.residual
-for (i in 1:7) {
-  partial <- ""
-  if (i > 1) partial <- paste0("  r = ", twelve(s[i, 3] / sqrt(s[i, 3]^2 + ldf)))
-  cat(c("Intercept", paste0("x", 1:6))[i], " b", i - 1, " = ", twelve(s[i, 1]), partial,
-      "  t = ", twelve(s[i, 3]), "  ", pv(s[i, 4]), "\n", sep = "")
-}
-terms <- paste0(ifelse(s[2:7, 1] >= 0, "+", ""), sapply(s[2:7, 1], twelve), " x", 1:6)
-cat("y =", twelve(s[1, 1]), paste(terms, collapse = " "), "\n")
+# The best sub-set, by an independent route: R's own Mallows' Cp, which extractAIC gives
+# when its scale is the residual mean square of the full model
+fits <- list(lm(yy ~ x1), lm(yy ~ x2), lm(yy ~ x1 + x2))
+cps <- sapply(fits, function(m) extractAIC(m, scale = summary(fit)$sigma^2)[2])
+best <- fits[[max(which(cps == min(cps)))]]
+b <- summary(best)
+cat("Selected variables:", paste(labels(best), collapse = ", "), "\n")
+cat("F =", six(b$fstatistic[1]), "R2 =", six(b$r.squared), "Mallows' Cp =", six(min(cps)), "\n")
+print(b)
+t <- coef(b)[, "t value"]
+for (i in seq_along(t)) cat(names(t)[i], " b", i - 1, " = ", six(coef(best)[i]),
+    if (i > 1) paste("  r =", six(sign(t[i]) * sqrt(1 - 1 / (1 + t[i]^2 / best$df.residual)))), "  t = ", six(t[i]), "  ", pv(coef(b)[i, 4]), "\n", sep = "")
+a <- anova(lm(yy ~ 1), best)
+cat("Regression", six(a$"Sum of Sq"[2]), a$Df[2], six(a$"Sum of Sq"[2] / a$Df[2]), "\n")
+cat("Residual", six(a$RSS[2]), a$Res.Df[2], six(b$sigma^2), "\n")
+cat("Total (corrected)", six(a$RSS[1]), a$Res.Df[1], "\n")
+cat("Root MSE =", six(b$sigma), "\n")
+cat("F =", six(a$F[2]), " ", pv(a$"Pr(>F)"[2]), "\n")
+cat("Multiple correlation coefficient (R) =", six(cor(yy, fitted(best))), "\n")
+cat("R2 =", paste0(six(100 * b$r.squared), "%"), "\n")
+cat("Ra2 =", paste0(six(100 * b$adj.r.squared), "%"), "\n")
+cat("Durbin-Watson test statistic =", six(sum(diff(resid(best))^2) / deviance(best)), "\n")

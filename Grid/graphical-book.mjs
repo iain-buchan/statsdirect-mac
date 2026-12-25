@@ -3,6 +3,7 @@
 import {validate} from '../Content/GraphicalModels/model.mjs';
 import {columnName, MAX_COLS, MAX_ROWS} from './store.mjs';
 import {columnIndex, columnOrigin, graphicalHeadings, headingGuard} from './graphical-headings.mjs';
+import {linkKey, MISSING, relocate} from './graphical-links.mjs';
 
 const state = new WeakMap();
 const format = 'StatsDirect-Workbook-DAG';
@@ -91,6 +92,12 @@ function materialize(workbook, data, workbookName, forEditor) {
       // the saved heading. Never fetch the cell under a moved anchor here.
       n.link = {...n.link, workbook:workbookName, sheet:sheet.name, row:sourceRow, column};
       confirmed.push(n.id);
+    }
+    if (forEditor) {
+      // A link whose column is gone is marked, and never has a place that another column has now (Windows GraphicalWorkbook.Resolve).
+      const linked = diagram.nodes.filter(n => n.link && Object.hasOwn(anchors,n.id));
+      for (const n of linked) if (!confirmed.includes(n.id)) n.link = {...n.link, workbook:MISSING + workbookName};
+      relocate(diagram.nodes, new Map(linked.filter(n => confirmed.includes(n.id)).map(n => [linkKey(n),n.link])));
     }
     const saved = {id, diagram:validate(diagram), anchors:{...anchors}};
     return forEditor ? {...saved, confirmed} : saved;

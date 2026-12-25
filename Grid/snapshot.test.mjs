@@ -30,6 +30,24 @@ test('the range picker binds a rectangle to its worksheet revision and reads its
   assert.throws(() => columnValues(book,0,updated),/changed/i);
 });
 
+test('one cell by itself is where the cursor stands: an analysis takes neither its column nor its row from it', () => {
+  const book = new WorkbookStore();
+  book.load({name: 'Cursor', sheets: [{name: 'Values', rows: 20, columns: 3, headerRow: true, cells: [
+    {col: 0, row: 0, text: 'x', kind: 'text'}, {col: 1, row: 0, text: 'y', kind: 'text'},
+    ...[1, 2, 3, 4].map(n => ({col: 0, row: n, text: String(n), kind: 'number'})), ...[5, 6].map((n, i) => ({col: 1, row: i + 1, text: String(n), kind: 'number'}))]}]});
+  const at = (x, y, width = 1, height = 1) => ({x, y, width, height}), taken = selection => analysisMetadata(book, 0, {columns: [], ...selection});
+  for (const cell of [at(0, 2), at(1, 0), at(2, 9)]) for (const picker of [false, true]) {
+    const source = analysisMetadata(book, 0, {columns: [], range: cell}, picker);
+    assert.deepEqual([source.selection, source.range, source.screen, source.slices, source.cursorOnly], [[], undefined, undefined, undefined, true]);
+    // Columns ticked in the form have all their rows, wherever the cursor is.
+    assert.deepEqual([worksheetRows(source, [1]), worksheetRows(source, [1, 0])], [{first: 2, last: 3}, {first: 2, last: 5}]);
+  }
+  // Two cells, a whole column and separate cells are chosen.
+  assert.deepEqual([taken({range: at(0, 2, 1, 2)}).range, taken({range: at(0, 2, 2, 1)}).selection], [{first: 3, last: 4}, [0, 1]]);
+  assert.deepEqual([taken({columns: [1]}).selection, taken({columns: [1], range: undefined}).cursorOnly], [[1], undefined]);
+  assert.equal(taken({areas: [at(0, 2), at(1, 1)], range: at(1, 1)}).slices.length, 2);
+});
+
 test('snapshot round trip keeps every kind, text and formula, and tolerates odd buffer offsets', () => {
   const sheets = [{name: 'Données ✓', columns: [
     column(0, [0, 1, 5, MAX_ROWS - 1], [2, 1, 3, 6], [NaN, 1.5, NaN, NaN], [[0, 'id'], [2, '2024-02-29 12:34:56'], [3, '#DIV/0!']]),
@@ -225,6 +243,25 @@ test('the heading suggestions retain dates and unique categories as observations
   assert.equal(source.slices[0].nearby,undefined);
   assert.equal(source.slices[1].first,'a');
   assert.equal(suggestedSliceHeading(source.slices[1],'CategoryReplaceMissing'),'sheet');
+});
+
+test('labels that begin with their heading are recognised from the rows they go with, as on Windows', () => {
+  // A table that starts at row 5 of the worksheet: headings in row 5, five studies in rows 6 to 10.
+  const label = (firstRow, lastRow, first = 'Study') => ({firstRow, lastRow, first});
+  const exact = {length:5, matchedRows:{first:6,last:10}}, beyond = {length:95, matchedRows:{first:6,last:100}};
+  const heading = (slice, match, mode = 'Text') => sliceHeading(slice, mode, undefined, match);
+  assert.equal(heading(label(5,10),exact),'first', 'one row more than the numbers');
+  assert.equal(heading(label(6,10,'Smith 2001'),exact),'sheet', 'as many rows as the numbers');
+  assert.equal(heading(label(5,10),beyond),'first', 'numbers selected past their data: the range starts in the row above them');
+  assert.equal(heading(label(6,10,'Smith 2001'),beyond),'sheet');
+  assert.equal(heading(label(4,10),beyond),'sheet', 'two rows above the numbers is left to the user');
+  assert.equal(heading(label(5,9),exact),'sheet', 'as many rows as the numbers, one row higher: the engine refuses them by their rows');
+  assert.equal(heading(label(5,10),{length:5}),'first', 'the rows of the numbers may be unknown');
+  assert.equal(heading(label(5,10),{}),'sheet', 'labels that match nothing');
+  assert.equal(heading({firstRow:5,lastRow:10},exact),'sheet', 'a first cell that cannot be a heading, such as a date');
+  assert.equal(heading({...label(1,6),sheet:'Study'},exact),'sheet', 'the worksheet heading in row 1 is taken out as before');
+  assert.equal(heading(label(5,10),exact,'CategoryReplaceMissing'),'first');
+  assert.equal(sliceHeading(label(5,10),'Text','sheet',exact),'sheet', 'the user can say that it is a label');
 });
 
 test('a range offers only the title choices that differ, and says how many rows of data each leaves', () => {

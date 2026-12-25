@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {GridStore, MAX_COLS} from './store.mjs';
 import {planWriteBack} from './write-back.mjs';
+import {WorkbookStore} from './workbook.mjs';
+import {analysisMetadata, columnValues} from './analysis-source.mjs';
+import {worksheetSliceInput, worksheetInputFrom, sortSource} from './operation-data.mjs';
 
 function sheet(header = true) {
   const s = new GridStore();
@@ -180,7 +183,7 @@ test('the chosen placement comes before the selection the steps keep: every fram
   assert.deepEqual([0, 1, 2, 3, 4, 5].map(c => text(b, c, 0)), ['dose', 'yfit', 'studentised', 'jackknife', 'weight', 'note']);   // the selected column moved along, once
 });
 
-test('top-aligned results insert at the right edge of the first area in either selection order', () => {
+test('top-aligned results are inserted after the last of the selected areas in either selection order', () => {
   const areas = [
     {firstRow: 6, lastRow: 7, columns: [1, 2]},
     {firstRow: 10, lastRow: 11, columns: [4]}
@@ -192,18 +195,20 @@ test('top-aligned results insert at the right edge of the first area in either s
     {col: 4, row: 9, text: '12', kind: 'number'}, {col: 4, row: 10, text: '22', kind: 'number'},
     {col: 5, row: 0, text: 'right sentinel', kind: 'text'}
   ];
-  for (const [firstArea, insertAt] of [[areas[0], 3], [areas[1], 5]]) {
+  for (const order of [[areas[0], areas[1]], [areas[1], areas[0]]]) {
+    const insertAt = 5;
     const s = sheet(false);
     s.setLoaded(cells);
     s.cols[5].displayWidth = 215;
     const originalColumns = s.cols.slice(), before = s.csv();
     const plan = planWriteBack(s, [frame('Result', ['33', '63'])], 'AfterSelection',
-      {columns: firstArea.columns}, {startAtTop: true});
+      {columns: order.flatMap(area => area.columns)}, {startAtTop: true});
     assert.deepEqual(plan.inserts, [{col: insertAt, count: 1}]);
     assert.deepEqual(plan.written, [{x: insertAt, y: 0, width: 1, height: 3}]);
     assert.equal(apply(s, plan), true);
     assert.equal(s.headerRow, false);
-    assert.deepEqual([0, 1, 2, firstArea.firstRow - 1].map(row => s.get(insertAt, row)), ['Result', '33', '63', '']);
+    assert.deepEqual([0, 1, 2, 5, 9].map(row => s.get(insertAt, row)), ['Result', '33', '63', '', '']);
+    assert.deepEqual(plan.input, order.flatMap(area => area.columns));   // the columns analysed have not moved
     assert.equal(s.kind(insertAt, 0), 'text');
     assert.equal(s.kind(insertAt, 1), 'number');
     const movedColumn = i => i < insertAt ? i : i + 1;
@@ -220,6 +225,75 @@ test('top-aligned results insert at the right edge of the first area in either s
     assert.equal(s.canUndo, false);
     assert.equal(s.headerRow, false);
   }
+});
+
+// Windows 5.4.19, tests/WorksheetOutput/PlacementCases.cs: where results go when several areas are selected. `at` is the column of
+// each result and `moved` where a column of the sheet is afterwards, null where a result has taken its place.
+test('results go beside all of the areas selected, or in the place of each column that was selected and never over another', () => {
+  const cases = [
+    ['after A and D, two results', [0, 3], 'AfterSelection', [4, 5], c => c < 4 ? c : c + 2],
+    ['after D and A, two results', [3, 0], 'AfterSelection', [4, 5], c => c < 4 ? c : c + 2],
+    ['before D and B, one result', [3, 1], 'BeforeSelection', [1], c => c < 1 ? c : c + 1],
+    ['in place of A and D, two results', [0, 3], 'ReplaceSelection', [0, 3], c => c === 0 || c === 3 ? null : c],
+    ['in place of D and A, two results in that order', [3, 0], 'ReplaceSelection', [3, 0], c => c === 0 || c === 3 ? null : c],
+    ['in place of A and D, one result', [0, 3], 'ReplaceSelection', [0], c => c === 0 ? null : c],
+    ['in place of A and D, three results', [0, 3], 'ReplaceSelection', [0, 3, 4], c => c === 0 || c === 3 ? null : c < 4 ? c : c + 1],
+    ['in place of the one block A:B, three results', [0, 1], 'ReplaceSelection', [0, 1, 2], c => c < 3 ? null : c],
+    ['after the one block A:B, two results', [0, 1], 'AfterSelection', [2, 3], c => c < 2 ? c : c + 2],
+    ['as the first columns, two results', [0, 3], 'FirstColumn', [0, 1], c => c + 2],
+    ['after the last used column, two results', [0, 3], 'LastColumn', [6, 7], c => c],
+  ];
+  const results = n => ({name: 'Out', columns: n, rows: 4, lengths: Array(n).fill(3), missingIndicator: '*',
+    cells: Array.from({length: n}, (_, v) => ['Result ' + (v + 1), 100 * (v + 1), 100 * (v + 1) + 1, 100 * (v + 1) + 2].map((text, row) => ({col: v, row, text: String(text)}))).flat()});
+  for (const backed of [false, true]) for (const [label, columns, placement, at, moved] of cases) {
+    const s = new GridStore(); s.excelRows = true; s.headerRow = true;
+    const cells = Array.from({length: 6}, (_, col) => ['H' + col, ...Array.from({length: 12}, (_, r) => String(10 * col + r))].map((text, row) => ({col, row, text, kind: row ? 'number' : 'text'}))).flat();
+    s.setLoaded(cells);
+    const before = s.csv(), plan = planWriteBack(s, [results(at.length)], placement, {columns}, {startAtTop: true, backed});
+    assert.equal(apply(s, plan), true, label);
+    at.forEach((c, v) => assert.deepEqual([0, 1, 2, 3, 4].map(r => s.get(c, r)), ['Result ' + (v + 1), String(100 * (v + 1)), String(100 * (v + 1) + 1), String(100 * (v + 1) + 2), ''], label));
+    for (const {col, row, text} of cells) if (moved(col) !== null) assert.equal(s.get(moved(col), row), text, `${label}: column ${col}, row ${row + 1}`);
+    // What was written is selected, block by block; the columns analysed are known by where they now are.
+    assert.deepEqual(plan.shown.flatMap(b => Array.from({length: b.width}, (_, i) => b.x + i)), at, label);
+    if (placement !== 'ReplaceSelection') assert.deepEqual(plan.input, columns.map(moved), label);
+    s.undo(); assert.equal(s.csv(), before, label); assert.deepEqual(s.inserts, [], label);
+  }
+});
+test('columns selected apart: a formula in one of them refuses the replacement, one between them does not, and later frames follow the last', () => {
+  const make = () => { const s = sheet(); s.setLoaded([...[0, 1, 2, 3].flatMap(col => [0, 1, 2].map(row => ({col, row, text: String(col * 10 + row), kind: 'number'})))]); return s; };
+  const between = make(); between.cols[1].formula.set(1, 'A2*2');
+  const plan = planWriteBack(between, [frame('a', ['7']), {...frame('b', ['8']), placement: 'AfterSelection'}], 'ReplaceSelection', {columns: [0, 2]});
+  assert.deepEqual(plan.written.map(w => w.x), [0, 1]);   // one result: column A's place is taken, and the next frame follows it
+  assert.equal(apply(between, plan), true); assert.equal(between.formula(2, 1), 'A2*2');
+  const within = make(); within.cols[2].formula.set(1, 'A2*2');
+  assert.throws(() => planWriteBack(within, [{...frame('a', ['7']), columns: 2, lengths: [1, 1]}], 'ReplaceSelection', {columns: [0, 2]}), /formulas/);
+});
+test('an answer from separate ranges says which columns its results go beside: each once, in the order selected', () => {
+  const book = new WorkbookStore();
+  book.load({name: 'Places.xlsx', sheets: [{name: 'Data', rows: 20, columns: 5, cells: Array.from({length: 5}, (_, col) => Array.from({length: 13}, (_, row) => ({col, row, text: row ? String(col + row) : 'H' + col, kind: row ? 'number' : 'text'}))).flat()}]});
+  const store = book.sheets[0].store, revision = {workbook: book.revision, sheet: store.version, headerRow: store.headerRow};
+  const read = areas => {
+    const source = analysisMetadata(book, 0, {areas, revision});
+    const pending = worksheetSliceInput(source, source.slices.map(s => ({...s, heading: 'sheet'})), {supportsSlices: true, minColumns: 1, maxColumns: 9});
+    return worksheetInputFrom(pending, columnValues(book, 0, pending.request)).worksheetWriteTarget;
+  };
+  assert.deepEqual(read([{x: 3, y: 2, width: 2, height: 4}, {x: 0, y: 1, width: 1, height: 4}, {x: 3, y: 8, width: 1, height: 4}]), {sheet: 0, sheetName: 'Data', columns: [3, 4, 0], revision});
+});
+test('Sort takes one block, also when it was selected as neighbours, and names areas that are apart', () => {
+  const book = new WorkbookStore();
+  book.load({name: 'Sort.xlsx', sheets: [{name: 'Data', rows: 20, columns: 5, cells: [{col: 0, row: 0, text: 'H', kind: 'text'}, {col: 4, row: 12, text: '1', kind: 'number'}]}]});
+  const store = book.sheets[0].store, revision = {workbook: book.revision, sheet: store.version, headerRow: store.headerRow};
+  const area = (x, y, width, height) => ({x, y, width, height}), source = (...areas) => sortSource(analysisMetadata(book, 0, {areas, revision}));
+  for (const areas of [[area(1, 1, 1, 9), area(0, 1, 1, 9)], [area(0, 1, 1, 9), area(1, 1, 1, 9)], [area(0, 1, 2, 9), area(1, 1, 1, 9)]]) {
+    const one = source(...areas);
+    assert.deepEqual([one.selection, one.range, one.slices, one.selectionError], [[0, 1], {first: 2, last: 10}, undefined, undefined]);
+  }
+  const words = 'Sort works on one block of cells, and you selected separate areas: ';
+  assert.equal(source(area(0, 0, 1, 10), area(3, 2, 1, 10)).selectionError, words + 'A1:A10, D3:D12. Select one block, then press Refresh worksheet.');
+  assert.equal(source(area(0, 1, 1, 9), area(1, 2, 1, 9)).selectionError, words + 'A2:A10, B3:B11. Select one block, then press Refresh worksheet.');   // neighbours on other rows
+  assert.equal(source(area(0, 1, 1, 9), area(2, 1, 1, 9), area(4, 4, 1, 1)).selectionError, words + 'A2:A10, C2:C10, E5. Select one block, then press Refresh worksheet.');
+  const single = analysisMetadata(book, 0, {columns: [], range: area(0, 1, 2, 9), revision});
+  assert.equal(sortSource(single), single); assert.equal(sortSource(null), null);
 });
 
 test('top-aligned output still refuses insertion beyond the rightmost Excel column without an edit', () => {

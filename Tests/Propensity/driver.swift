@@ -127,7 +127,9 @@ struct PropensityChecks {
         try await wait("the cells") { doc.gridVersion > before && !doc.gridValuePending }
     }
     static func sheet(_ doc: Document, _ name: String) async throws {
-        _ = try await js(doc.web, "[...document.querySelectorAll('.sheetbar [role=tab]')].find(b=>b.textContent.trim()===\(quoted(name))).click();return true")
+        try await wait("the worksheet tab \(name)") {
+            try await js(doc.web, "const tab=[...document.querySelectorAll('.sheetbar [role=tab]')].find(b=>b.textContent.trim()===\(quoted(name))); if(!tab)return false;tab.click();return true") as? Bool == true
+        }
         try await wait("the worksheet \(name)") { try await js(doc.web, "return statsDirectGrid.propensitySource().sheet") as? String == name }
     }
     /// What the worksheet reader answers: the columns by letter, or why it refuses.
@@ -149,7 +151,7 @@ struct PropensityChecks {
         defer { try? files.removeItem(at: root) }
         let test = Process()
         test.executableURL = Bundle.main.executableURL
-        test.arguments = ["--run-tests", "--isolated"]
+        test.arguments = ["-NSApplicationCrashOnExceptions", "YES", "--run-tests", "--isolated"]
         var environment = ProcessInfo.processInfo.environment
         for key in ["HOME", "CFFIXED_USER_HOME", "TMPDIR", "STATSDIRECT_R_FOLDER", "STATSDIRECT_R_WORKING_FOLDER"] { environment[key] = root.path }
         test.environment = environment
@@ -178,6 +180,7 @@ struct PropensityChecks {
                 viewer.window.makeKeyAndOrderFront(nil)
                 try await tabChecks(viewer)
                 try await readers(viewer)
+                try await reviewChecks(viewer)
                 try await exampleChecks(viewer)
                 print("PASS: Propensity Scores and Regression checks (\(passes))"); fflush(stdout); exit(0)
             } catch {

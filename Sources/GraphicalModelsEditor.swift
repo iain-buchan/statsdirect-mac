@@ -15,7 +15,7 @@ extension Viewer {
         graphicalModels?.takeSelection()
     }
     /// A causal diagram that was kept as a file of its own, from File ▸ Open, Open Recent or a file given to StatsDirect: the
-    /// Graphical models tab takes it, and asks first when the diagram on screen has unsaved changes.
+    /// Graphical Model Designer tab takes it, and asks first when the diagram on screen has unsaved changes.
     func openDiagramURL(_ url: URL) {
         let text: String
         do { text = try GraphicalModelsEditor.diagramText(url) }
@@ -26,19 +26,31 @@ extension Viewer {
         }
         if graphicalModels == nil { graphicalModels = GraphicalModelsEditor(viewer: self) }
         graphicalModels?.show()
-        graphicalModels?.offer(url, text)
+        graphicalModels?.offer(text, named: url.lastPathComponent, from: url)
         noteRecentDocument(url)
+    }
+    /// Opens the diagram that a picture in a report carries: a double-click on the picture, or Edit Diagram in its menu. The report
+    /// keeps its picture, and Add to report adds the changed diagram as a new item (Windows 5.4.19).
+    func editDiagram(_ value: Any?, in doc: Document) {
+        guard let text = try? GraphicalReport.carried(value) else {
+            showError("The diagram in " + doc.title + " cannot be edited, because the copy of it in the picture is damaged. "
+                + "Open the diagram's own file if you saved one, or draw it again.")
+            return
+        }
+        if graphicalModels == nil { graphicalModels = GraphicalModelsEditor(viewer: self) }
+        graphicalModels?.show()
+        graphicalModels?.offer(text, named: doc.title, from: nil)
     }
 }
 
 extension Document {
-    /// The kind of the Graphical models tab. No other document has it.
+    /// The kind of the Graphical Model Designer tab. No other document has it.
     static let diagramKind = "diagram"
-    /// The Graphical models tab is never data: no analysis, assistant or Learning question reads it, and it is not offered to them.
+    /// The Graphical Model Designer tab is never data: no analysis, assistant or Learning question reads it, and it is not offered to them.
     var isDiagram: Bool { kind == Document.diagramKind }
 }
 
-/// The Graphical models editor: one document tab, as wide as the window, beside workbooks, reports and scripts. Iain's ruling of
+/// The Graphical Model Designer editor: one document tab, as wide as the window, beside workbooks, reports and scripts. Iain's ruling of
 /// 22 December 2026: the pane docked at the right in Windows 5.4.15 left a diagram too little room; Windows 5.4.16 has the
 /// same tab. Closing the tab closes the editor, after a question when the diagram has unsaved changes. It is local: it never
 /// registers a tutor, analysis, generic grid or file URL message handler.
@@ -46,7 +58,7 @@ extension Document {
 /// As Windows 5.4.17 has it, a diagram is kept as a file of its own (Save Diagram, Open Diagram) or added to a report. A
 /// workbook that holds diagrams saved by an earlier version still shows them, and they are never written.
 @MainActor final class GraphicalModelsEditor: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
-    static let caption = "Graphical models"
+    static let caption = "Graphical Model Designer"
     static let closeQuestion = "Discard your unsaved diagram changes and close? Choose No to return to the diagram and save it."
     /// graphics/graphical_models.htm, by its Help context number.
     static let helpTopic = "1407"
@@ -59,16 +71,24 @@ extension Document {
     private(set) var ready = false
     private var recovery: String?
     private(set) var changed = false
+    /// The diagram on screen has a variable, so there is something to print.
+    private(set) var drawn = false
     /// The workbook that was last in front. The editor's own tab in front is no other workbook: the page keeps reading this one.
     private weak var lastWorkbook: Document?
+    /// The names that each open workbook has had while the designer was open, by document: a workbook saved under another name
+    /// is still the one that a diagram's links name.
+    private var knownNames: [String: Set<String>] = [:]
+    /// The open workbook in which the links to a workbook's name were last found, by that name.
+    private var followed: [String: String] = [:]
     /// The diagram files of this session, by the token that the page holds for each: the page never learns where a file is.
     private var files: [String: URL] = [:]
     /// The token of the file that the diagram on screen is kept in, as the page last gave it.
     private var fileToken = ""
     /// The diagram on screen has a file of its own: Save writes to it without asking for a name.
     var hasFile: Bool { files[fileToken] != nil }
-    /// A diagram file opened from the File menu, and the Graphical models command, while the page was still loading.
-    private var offered: (url: URL, text: String)?
+    /// A diagram file opened from the File menu, or the diagram of a picture in a report (`url` is nil and `name` the report's), and
+    /// the Graphical Model Designer command, while the page was still loading.
+    private var offered: (text: String, name: String, url: URL?)?
     private var selectionDue = false
     /// A file that is no diagram, with the reason as the user reads it.
     struct NotDiagram: Error { let reason: String }
@@ -206,6 +226,14 @@ extension Document {
         if let doc, viewer.documents.contains(where: { $0 === doc }) { viewer.remove(doc) }
     }
     @objc func showHelp() { viewer?.helpPane.showTopic(Self.helpTopic) }
+    /// F1 in the tab. The app takes the key before the page sees it, so it is handed on, and the page's own rule answers: its short
+    /// guide, as How to opens, or nothing while one of its dialogs is open. Where the page cannot answer, and when the keyboard is in
+    /// the Help pane or another window, its Help page opens instead.
+    func showGuide() {
+        guard ready, inFront, let viewer, viewer.window.attachedSheet == nil, !viewer.helpPane.isFocused else { showHelp(); return }
+        viewer.window.makeFirstResponder(web)
+        web.evaluateJavaScript("window.dispatchEvent(new KeyboardEvent('keydown', {key: 'F1', cancelable: true}))")
+    }
 
     func command(_ name: String) {
         guard ready, let viewer else { return }
@@ -252,16 +280,19 @@ extension Document {
         }
         return text
     }
-    /// A diagram file opened from the main window: the page takes it as it takes one from Open diagram. A page that is still
-    /// loading takes it when it is ready.
-    func offer(_ url: URL, _ text: String) {
-        offered = (url, text)
-        guard ready, let given = offered else { return }
-        offered = nil
-        let arguments: [String: Any] = ["text": given.text, "name": given.url.lastPathComponent, "file": token(given.url)]
-        web.callAsyncJavaScript("return await window.statsDirectDAG.offer(text, name, file)", arguments: arguments, in: nil, in: .page) { _ in }
+    /// A diagram file opened from the main window, or the diagram of a picture in a report (`url` is nil, `name` is the report's):
+    /// the page takes it as it takes one from Open diagram. A page that is still loading takes it when it is ready.
+    func offer(_ text: String, named name: String, from url: URL?) {
+        offered = (text, name, url)
+        guard ready, let arguments = takeOffered() else { return }
+        web.callAsyncJavaScript("return await window.statsDirectDAG.offer(text, name, file, report)", arguments: arguments, in: nil, in: .page) { _ in }
     }
-    /// The Graphical models command was chosen: the headings of the columns that are selected in the worksheet are listed, with
+    private func takeOffered() -> [String: Any]? {
+        guard let given = offered else { return nil }
+        offered = nil
+        return ["text": given.text, "name": given.name, "file": given.url.map { token($0) } ?? "", "report": given.url == nil]
+    }
+    /// The Graphical Model Designer command was chosen: the headings of the columns that are selected in the worksheet are listed, with
     /// no further request. A page that is still loading lists them when it is ready.
     func takeSelection() {
         guard ready else { selectionDue = true; return }
@@ -295,19 +326,93 @@ extension Document {
         do { converted = try await ReportImporter.convert(html: html, resources: viewer.root) }
         catch { throw GraphicalReport.Refused(GraphicalReport.failed) }
         guard let body = converted["html"] as? String, !body.isEmpty else { throw GraphicalReport.Refused(GraphicalReport.failed) }
-        let entry = ReportEntry(id: UUID().uuidString, title: GraphicalReport.title, operation: "", body: body, record: nil)
+        // It is no analysis, so its Help page goes with it (GraphicalReport.HelpContext on Windows).
+        let entry = ReportEntry(id: UUID().uuidString, title: GraphicalReport.title, operation: "", body: body, record: nil,
+                                helpPath: viewer.helpPath(forTopic: Self.helpTopic))
         return try viewer.addResult(entry).title
     }
 
     private func books(_ viewer: Viewer) -> [[String: Any]] {
-        noteWorkbook(viewer)
+        noteWorkbook(viewer); noteNames(viewer)
         let current = viewer.documents.first { $0 === lastWorkbook }
         return viewer.documents.filter { $0.kind == "grid" }.map { doc in
-            ["id": doc.id, "name": (doc.workbookName as NSString).lastPathComponent,
+            ["id": doc.id, "name": Self.fileName(doc),
              "revision": doc.gridVersion, "active": doc === current,
              "hasModels":doc.hasGraphicalModels,
-             "available": doc.gridPageReady && !doc.gridUnavailable && doc.pendingWorkbook == nil && !doc.web.isLoading]
+             "available": Self.available(doc)]
         }
+    }
+    private static func fileName(_ doc: Document) -> String { (doc.workbookName as NSString).lastPathComponent }
+    private static func available(_ doc: Document) -> Bool {
+        doc.gridPageReady && !doc.gridUnavailable && doc.pendingWorkbook == nil && !doc.web.isLoading
+    }
+    /// Names are compared without regard to capitals, as the file system and Excel compare them.
+    private static func folded(_ name: String) -> String { name.precomposedStringWithCanonicalMapping.uppercased() }
+    private func noteNames(_ viewer: Viewer) {
+        let open = viewer.documents.filter { $0.kind == "grid" }
+        knownNames = knownNames.filter { entry in open.contains { $0.id == entry.key } }
+        followed = followed.filter { entry in open.contains { $0.id == entry.value } }
+        for doc in open { knownNames[doc.id, default: []].insert(Self.folded(Self.fileName(doc))) }
+    }
+
+    /// Windows 5.4.19: where the columns of the diagram's links are now. The app looks, and the user confirms nothing. The page
+    /// sends its links and is told, for each in the same order, a state and a place, never what a cell holds instead:
+    /// - `same`: a workbook of that name is open, whichever is in front, and the column is in it at the place given;
+    /// - `changed`: the workbook is open, and the column cannot be told;
+    /// - `closed`: no workbook of that name is open; `here`: neither, but the workbook in front has the column at the place given;
+    /// - `unknown`: the workbook could not be read just now.
+    private func linkPlaces(_ request: [String: Any], viewer: Viewer) async throws -> [[String: Any]] {
+        guard let links = request["links"] as? [[String: Any]], links.count <= 80, links.allSatisfy({ link in
+            ["workbook", "sheet", "column", "heading"].allSatisfy { ((link[$0] as? String)?.count ?? 2000) <= 1024 }
+                && (0...1_048_576).contains(link["row"] as? Int ?? -1)
+        }) else { throw Failure.invalid }
+        noteWorkbook(viewer); noteNames(viewer)
+        let open = viewer.documents.filter { $0.kind == "grid" }
+        let front = open.first { $0 === lastWorkbook }
+        // The names as they are now: a workbook that gets another one while its columns are looked for is not followed by it here. The
+        // look that comes after every new name does that, unless another open workbook still has the name in the links.
+        let names = Dictionary(open.map { ($0.id, Self.fileName($0)) }, uniquingKeysWith: { first, _ in first })
+        func called(_ doc: Document) -> String { names[doc.id] ?? Self.fileName(doc) }
+        var answers = [[String: Any]](repeating: ["state": "closed"], count: links.count)
+        // All the links to one workbook are asked of it together, so that no two of them get the same column.
+        let named = Dictionary(grouping: links.indices) { Self.folded(links[$0]["workbook"] as? String ?? "") }
+        var closed: [Int] = [], taken: Set<[String]> = []
+        for (name, members) in named.sorted(by: { $0.value[0] < $1.value[0] }) {
+            let now = open.filter { Self.folded(called($0)) == name }
+            let candidates = now.isEmpty ? open.filter { knownNames[$0.id]?.contains(name) == true } : now
+            guard !candidates.isEmpty else { closed += members; continue }
+            // Two open workbooks of one name: the one in front first, and each link takes the first in which its column is found.
+            // Where the name has changed since, the workbook in which the links were last found comes first.
+            let first = now.isEmpty ? open.first { $0.id == followed[name] } : front
+            var left = members, allRead = true
+            for doc in candidates.filter({ $0 === first }) + candidates.filter({ $0 !== first }) where !left.isEmpty {
+                guard let places = await placesOf(left.map { links[$0] }, in: doc) else { allRead = false; continue }
+                for (index, place) in zip(left, places) {
+                    guard let place else { continue }
+                    answers[index] = ["state": "same", "workbook": called(doc)].merging(place) { old, _ in old }
+                    if doc === front { taken.insert([place["sheet"] ?? "", place["column"] ?? ""]) }
+                }
+                if places.contains(where: { $0 != nil }) { followed[Self.folded(called(doc))] = doc.id }
+                left = zip(left, places).filter { $0.1 == nil }.map { $0.0 }
+            }
+            for index in left { answers[index] = ["state": allRead ? "changed" : "unknown"] }
+        }
+        if let front, !closed.isEmpty, let places = await placesOf(closed.map { links[$0] }, in: front) {
+            for (at, index) in closed.enumerated() {
+                guard let place = places[at], !taken.contains([place["sheet"] ?? "", place["column"] ?? ""]) else { continue }
+                answers[index] = ["state": "here", "workbook": called(front)].merging(place) { old, _ in old }
+            }
+        }
+        return answers
+    }
+    /// The places of these links in one open workbook, nil for a column that cannot be told; nil when the workbook cannot be read now.
+    private func placesOf(_ links: [[String: Any]], in doc: Document) async -> [[String: String]?]? {
+        guard Self.available(doc), !doc.gridValuePending else { return nil }
+        let wanted = links.map { link in link.filter { $0.key != "workbook" } }
+        let found = try? await doc.web.callAsyncJavaScript("return window.statsDirectGrid.graphicalPlaces(links)",
+                                                           arguments: ["links": wanted], in: nil, contentWorld: .page)
+        guard let places = found as? [Any], places.count == links.count else { return nil }
+        return places.map { $0 as? [String: String] }
     }
     private func gridRequest(_ request: [String:Any], action: String, viewer: Viewer) async throws -> Any {
         guard let id = request["id"] as? String,
@@ -421,15 +526,14 @@ extension Document {
             ready = true; reloading = false
             var state: [String: Any] = ["recovery": recovery ?? "", "dirty": changed, "selected": selectionDue]
             if let url = files[fileToken] { state["file"] = fileToken; state["fileName"] = url.lastPathComponent }
-            if let given = offered {
-                state["offered"] = ["text": given.text, "name": given.url.lastPathComponent, "file": token(given.url)]
-            }
-            offered = nil; selectionDue = false
+            if let given = takeOffered() { state["offered"] = given }
+            selectionDue = false
             reply(state, nil)
         case "state":
             if let text = body["text"] as? String, text.utf8.count <= limit { recovery = text }
             fileToken = body["file"] as? String ?? ""
             changed = body["dirty"] as? Bool == true
+            drawn = body["drawn"] as? Bool == true
             showChanged()
             reply(true,nil)
         case "catalog": reply(books(viewer),nil)
@@ -457,6 +561,11 @@ extension Document {
         case "report":
             Task { @MainActor in
                 do { reply(try await self.addToReport(body["item"], viewer: viewer), nil) }
+                catch { reply(nil, error.localizedDescription) }
+            }
+        case "check":
+            Task { @MainActor in
+                do { reply(try await self.linkPlaces(body, viewer: viewer), nil) }
                 catch { reply(nil, error.localizedDescription) }
             }
         case "sheets","headings","bookModels","selected","open","save","svg":

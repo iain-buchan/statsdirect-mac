@@ -25,12 +25,14 @@ pv <- function(p) {
 }
 ssreg <- anova(linear)$"Sum Sq"[1]
 ssdev <- anova(linear, means)$"Sum of Sq"[2]
+dfdev <- anova(linear, means)$Df[2]
+msdev <- ssdev / dfdev
 sswithin <- anova(means)$"Sum Sq"[2]
 dfwithin <- anova(means)$Df[2]
 mswithin <- sswithin / dfwithin
 cat("Due to regression", six(ssreg), 1, six(ssreg), six(ssreg / mswithin),
     pv(pf(ssreg / mswithin, 1, dfwithin, lower.tail = FALSE)), "\n")
-cat("Deviation of x means", six(ssdev), 1, six(ssdev), six(ssdev / mswithin),
-    pv(pf(ssdev / mswithin, 1, dfwithin, lower.tail = FALSE)), "\n")
+cat("Deviation of x means", six(ssdev), dfdev, six(msdev), six(msdev / mswithin),
+    pv(pf(msdev / mswithin, dfdev, dfwithin, lower.tail = FALSE)), "\n")
 cat("Within x residual", six(sswithin), dfwithin, six(mswithin), "\n")
 cat("Total", six(ssreg + ssdev + sswithin), length(y) - 1, "\n")

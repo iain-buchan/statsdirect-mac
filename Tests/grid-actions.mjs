@@ -66,13 +66,14 @@ async function applyPlan(target,plan) {
   assert(store.apply(plan.edits,Math.max(store.rows,plan.rows),Math.max(store.columns.length,plan.cols),plan.inserts));
   book.changed();
 }
-async function save(name) {
+async function save(name, reopen=true) {
   const {sheets}=book.exportColumns();
   const snapshot=path.join(folder,name+'.sdcol');
   fs.writeFileSync(snapshot,encodeSnapshot(sheets));
   const info={snapshot,worksheetEdits:book.worksheetEdits(),inserts:sheets.filter(s=>s.inserts?.length).map(({name,inserts})=>({name,inserts}))};
-  const reply=await request('save',{path:path.join(folder,name+'.xlsx'),existing:false,id,...info});
+  const reply=await request('save',{path:path.join(folder,name+'.xlsx'),existing:!reopen,id,...info});
   assert(reply.ok);
+  if (!reopen) return;
   await request('close',{id});
   await open(name);
 }
@@ -94,6 +95,34 @@ const frame=count=>({
 try {
   await open('seed');
   switch(mode) {
+    case 'ruleHistory': {
+      const file = name=>path.join(folder,name+'.xlsx');
+      async function checkpoint(name) {
+        await save('seed',false);
+        fs.copyFileSync(file('seed'),file(name));
+      }
+      await structural('insertRow',rect(0,4));
+      await checkpoint('first');
+      assert.equal(book.undo(),0);
+      book.changed();
+      await checkpoint('undo');
+      assert.equal(book.redo(),0);
+      book.changed();
+      await checkpoint('redo');
+      await structural('insertRow',rect(0,6));
+      await checkpoint('second');
+      assert.equal(book.undo(),0);
+      book.changed();
+      await checkpoint('undo2');
+      assert.equal(book.redo(),0);
+      book.changed();
+      await checkpoint('saved');
+      await request('close',{id});
+      await open('saved');
+      assert.equal(data().get(0,6),'');
+      assert.equal(data().get(0,7),'6');
+      break;
+    }
     case 'sortReplace': {
       apply('sort',rect(0,0,6,3),{key:0,header:true});
       for (const [col,query,replacement] of [[1,'12','99'],[2,'2026','2025'],[3,'15','34'],[4,'TRUE','FALSE']])

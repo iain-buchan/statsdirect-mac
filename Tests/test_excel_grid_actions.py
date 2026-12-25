@@ -42,6 +42,27 @@ class GridWorkbook(unittest.TestCase):
                         ROOT/'FullEngine/publish/StatsDirectEngine.dylib'], check=True)
         return openpyxl.load_workbook(self.directory/'saved.xlsx')
 
+    def test_rule_history(self):
+        from openpyxl.formatting.rule import FormulaRule
+        from openpyxl.worksheet.datavalidation import DataValidation
+        doc = openpyxl.Workbook()
+        sheet = doc.active
+        for row in range(1,13): sheet.append([row, row+20, row+40])
+        for area, formula in [('B3:B8','B3>A2'), ('C2:C11','C2>0')]:
+            sheet.add_data_validation(DataValidation(type='custom',sqref=area,formula1=formula))
+            sheet.conditional_formatting.add(area,FormulaRule(formula=[formula]))
+        doc.save(self.directory/'seed.xlsx')
+        self.flow('ruleHistory')
+        original = [('B3:B8','B3>A2'),('C2:C11','C2>0')]
+        first = [('B3:B5','B3>A2'),('B6:B9','B6>A4'),('C2:C12','C2>0')]
+        second = [('B3:B5','B3>A2'),('B6:B7','B6>A4'),('B8:B10','B8>A5'),('C2:C13','C2>0')]
+        for name, expected in [('first',first), ('undo',original), ('redo',first), ('second',second), ('undo2',first), ('saved',second)]:
+            with self.subTest(checkpoint=name):
+                current = openpyxl.load_workbook(self.directory/(name+'.xlsx')).active
+                self.assertCountEqual([(str(d.sqref),d.formula1) for d in current.data_validations.dataValidation],expected)
+                self.assertCountEqual([(str(c.sqref),r.formula[0]) for c in current.conditional_formatting for r in c.rules],expected)
+                self.assertEqual([c.value for c in current['A'] if c.value is not None],list(range(1,13)))
+
     def test_tabs(self):
         b = self.flow('tabs')
         self.assertEqual(b.sheetnames,["Study's controls",'Sheet 1','Reference'])

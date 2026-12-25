@@ -56,6 +56,23 @@ public static partial class WorkbookIO {
         readonly List<WorksheetEdit> settings;
         public Shift Step(string sheet) => string.Equals(sheet, shiftSheet, StringComparison.OrdinalIgnoreCase) ? shift : null;
         public Shift Moving => shift;
+        // The edits of one worksheet, in order: a single shift, or the insertions of columns that are written together.
+        readonly Dictionary<string, Shift[]> steps = new(StringComparer.OrdinalIgnoreCase);
+        Shift[] Steps(string sheet) => steps.GetValueOrDefault(sheet ?? "") ?? Array.Empty<Shift>();
+        // A batched column write can cut the same rule more than once.
+        // Evaluate each cut in its own coordinates, then apply tab changes.
+        public IEnumerable<ColumnReferences> RuleEdits() {
+            if (shift != null) { yield return new ColumnReferences(new(),sheetOrder,null,shiftSheet,shift,null) { RuleFormula=true }; yield break; }
+            foreach (var (sheet,inserts) in steps)
+                foreach (var insert in inserts)
+                    yield return new ColumnReferences(new(),sheetOrder,null,sheet,insert,null) { RuleFormula=true };
+            if (destinations != null) {
+                var tabs = new ColumnReferences(new(),sheetOrder,settings,null,null,settings);
+                tabs.DeletedTables.UnionWith(DeletedTables);
+                yield return tabs;
+            }
+        }
+
         public bool Moves(string sheet) => Step(sheet) != null || For(sheet).Count > 0;
         public bool AnyMoves => shift != null || shifts.Values.Any(v => v.Count > 0);
         public bool ExplicitFilterChange(string sheet) => settings?.Any(e => e.SourceName == sheet && e.FilterChanged) == true;
@@ -65,11 +82,13 @@ public static partial class WorkbookIO {
             this.shiftSheet = shiftSheet; this.shift = shift; this.settings = settings;
             destinations = tabs?.Where(e => e.SourceName != null).ToDictionary(e => e.SourceName, e => e.Name, StringComparer.OrdinalIgnoreCase);
             shifts = new(StringComparer.OrdinalIgnoreCase); sheetOrder = sheets;
+            if (shift != null) steps.Add(shiftSheet, new[] { shift });
             foreach (var sheet in inserts) {
                 if (!sheets.Contains(sheet.Name, StringComparer.OrdinalIgnoreCase) || shifts.ContainsKey(sheet.Name)) throw new Exception("Invalid worksheet in the column insertion request.");
                 foreach (var ins in sheet.Inserts ?? new())
                     if (ins.Col < 0 || ins.Count < 1 || ins.Col >= MaxCols || ins.Count > MaxCols - ins.Col) throw new Exception("Invalid column insertion.");
                 shifts.Add(sheet.Name, sheet.Inserts ?? new());
+                steps.Add(sheet.Name, For(sheet.Name).Select(i => new Shift("insertColumns", i.Col, 0, i.Count, 1)).ToArray());
             }
         }
         public List<Insert> For(string sheet) => shifts.TryGetValue(sheet ?? "", out var result) ? result : new();
@@ -89,13 +108,20 @@ public static partial class WorkbookIO {
         }
         ReferenceArea? Area(string sheet, ReferenceArea area) {
             if (shift != null && string.IsNullOrEmpty(sheet)) throw new Exception("A workbook name uses an unqualified reference. Give the name an explicit worksheet in Excel first.");
-            if (Step(sheet) is Shift step) return step.Transform(area);
-            if (area.First.IsRow) return area;
-            // A range ending at the edge of the worksheet keeps that edge, as Excel does.
-            RowCol Move(RowCol c) => new(c.RowType, c.RowType == ReferenceAxisType.None ? 0 : c.RowValue, c.ColumnType,
-                Column(sheet, c.ColumnValue, area.First != area.Second && c.ColumnValue == MaxCols), c.Style);
-            if (string.IsNullOrEmpty(sheet) && shifts.Values.Any(v => v.Count > 0)) throw new Exception("A workbook name uses an unqualified cell reference. Give that name an explicit worksheet in Excel before inserting columns.");
-            return new ReferenceArea(Move(area.First), Move(area.Second));
+            if (string.IsNullOrEmpty(sheet) && !area.First.IsRow && AnyMoves) throw new Exception("A workbook name uses an unqualified cell reference. Give that name an explicit worksheet in Excel before inserting columns.");
+            foreach (var step in Steps(sheet))
+                if (step.Transform(area, RuleFormula || ruleArea) is ReferenceArea moved) area = moved; else return null;
+            return area;
+        }
+        // Where a cell of a rule ends up: null when it is deleted, or pushed off the sheet.
+        public (int row, int col)? Cell(string sheet, int row, int col) {
+            foreach (var step in Steps(sheet)) {
+                if (!step.InBand(step.Vertical ? col : row)) continue;
+                int at = step.Vertical ? row : col;
+                if (step.Follow(at, at, true) is not (int to, _)) return null;
+                if (step.Vertical) row = to; else col = to;
+            }
+            return (row, col);
         }
         public string Formula(string text, string sheet, int row = 1, int col = 1) {
             if (string.IsNullOrWhiteSpace(text)) return text;
@@ -105,6 +131,29 @@ public static partial class WorkbookIO {
         }
         // Leaves out the ranges whose cells are deleted: empty when none is left.
         public string Range(string text, string sheet) => string.Join(" ", text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(r => Formula(r, sheet)).Where(r => r != Missing));
+        // A whole row or column inserted just beyond a rule inherits it from
+        // above or on the left. This is specific to the rule's covered cells:
+        // formulas, named ranges, selections and merged cells must not grow.
+        public string RuleRange(string text, string sheet) {
+            string Move(string area) {
+                string mapped = Formula(area, sheet);
+                if (mapped == Missing || FormulaResultRegion(area) is not { } region) return mapped;
+                int bottom = region.LastRow + 1, right = region.LastColumn + 1;
+                bool extend = false;
+                // Each insertion uses the coordinates after the preceding ones.
+                foreach (var step in Steps(sheet).Where(s => s.Whole && s.Insert)) {
+                    int last = step.Vertical ? bottom : right;
+                    extend |= last + 1 == step.Start;
+                    if (last + 1 >= step.Start) last = Math.Min(last + step.Size, step.Edge);
+                    if (step.Vertical) bottom = last; else right = last;
+                }
+                return extend ? mapped.Split(':')[0] + ":" + ColumnName(right) + bottom.ToString(CultureInfo.InvariantCulture) : mapped;
+            }
+            ruleArea = true;
+            try { return string.Join(" ", text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(Move).Where(r => r != Missing)); }
+            finally { ruleArea = false; }
+        }
+        bool ruleArea;
         public bool Intact(string text, string sheet, string feature) {
             if (Step(sheet) is Shift step) return step.Intact(text, feature);
             var pieces = text.Replace("$", "").Split(':');
@@ -125,12 +174,32 @@ public static partial class WorkbookIO {
             }
             return string.Join(",", parts.Where(p => p.Trim() != Missing));
         }
-        public override TransformedSymbol Reference(ModContext ctx, SymbolRange range, ReferenceArea reference)
-            => Area(ctx.Sheet, reference) is ReferenceArea area ? base.Reference(ctx, range, area) : Gone(ctx, range);
+        // Excel keeps a clipped range a range even when only one cell remains.
+        // Do not collapse SUM(Q5:Q5) into SUM(Q5) in the saved rule.
+        internal static TransformedSymbol KeepRange(ModContext ctx, SymbolRange range, ReferenceArea area, TransformedSymbol result) {
+            string token = ctx.Formula.Substring(range.Start,range.Length);
+            if (area.First != area.Second || area.First.IsRow || area.First.IsColumn || token.IndexOf(':',token.LastIndexOf('!')+1) < 0) return result;
+            return TransformedSymbol.ToText(ctx.Formula,range,result.AsSpan().ToString()+":"+area.Second.GetDisplayStringA1());
+        }
+        public override TransformedSymbol Reference(ModContext ctx, SymbolRange range, ReferenceArea reference) {
+            if (Area(ctx.Sheet, reference) is not ReferenceArea area) return Gone(ctx, range);
+            var moved = base.Reference(ctx, range, area);
+            return RuleFormula ? KeepRange(ctx,range,area,moved) : moved;
+        }
         public override TransformedSymbol BangReference(ModContext ctx, SymbolRange range, ReferenceArea reference)
             => Area(ctx.Sheet, reference) is ReferenceArea area ? base.BangReference(ctx, range, area) : Gone(ctx, range);
-        public override TransformedSymbol SheetReference(ModContext ctx, SymbolRange range, string sheet, ReferenceArea reference)
-            => !Deleted(sheet) && Area(sheet, reference) is ReferenceArea area ? base.SheetReference(ctx, range, Destination(sheet), area) : Gone(ctx, range);
+        public bool RuleFormula { get; init; }
+        public override TransformedSymbol SheetReference(ModContext ctx, SymbolRange range, string sheet, ReferenceArea reference) {
+            if (Deleted(sheet)) return Gone(ctx, range);
+            if (Area(sheet, reference) is ReferenceArea area) {
+                var moved = base.SheetReference(ctx, range, Destination(sheet), area);
+                return RuleFormula ? KeepRange(ctx,range,area,moved) : moved;
+            }
+            if (!RuleFormula) return Gone(ctx, range);
+            Lost = true;
+            string token = ctx.Formula.Substring(range.Start,range.Length);
+            return TransformedSymbol.ToText(ctx.Formula,range,token[..(token.LastIndexOf('!')+1)] + Missing);
+        }
         public override TransformedSymbol SheetName(ModContext ctx, SymbolRange range, string sheet, string name)
             => Deleted(sheet) ? Gone(ctx, range) : base.SheetName(ctx, range, Destination(sheet), name);
         public override TransformedSymbol Name(ModContext ctx, SymbolRange range, string name)
@@ -339,11 +408,14 @@ public static partial class WorkbookIO {
         readonly bool here = refs.Moves(sheet);
         readonly List<int> reads = new();
         public bool Compare { get; private set; }
+        public bool Complex { get; private set; }
+        public readonly List<ReferenceArea> MovingReferences = new();
         // The rows or columns of the rule at the edges of the band, for a rule judged from this row or column.
         public IEnumerable<int> Edges(int corner) {
             if (step is not { Whole: false }) yield break;
             int first = (step.Vertical ? step.Col : step.Row) + 1, last = first + (step.Vertical ? step.Width : step.Height) - 1;
-            foreach (int offset in reads.Select(n => n - corner).Append(0).Distinct())
+            int across = step.Vertical ? MaxCols : MaxRows; // A reference may have passed the end of the sheet.
+            foreach (int offset in reads.SelectMany(n => new[] { n-corner, n-corner-across, n-corner+across }).Append(0).Distinct())
                 foreach (int edge in new[] { first-1, first, last, last+1 }) yield return edge - offset;
         }
         void Include(RowCol p) {
@@ -353,6 +425,7 @@ public static partial class WorkbookIO {
         }
         void Include(string name, ReferenceArea area) {
             if (here || refs.Moves(name)) { Include(area.First); Include(area.Second); }
+            if (refs.Moves(name)) MovingReferences.Add(area);
         }
         public override TransformedSymbol Reference(ModContext ctx, SymbolRange range, ReferenceArea area) {
             Include(ctx.Sheet, area); return base.Reference(ctx, range, area);
@@ -364,7 +437,7 @@ public static partial class WorkbookIO {
             Include(ctx.Sheet, area); return base.BangReference(ctx, range, area);
         }
         public override TransformedSymbol Reference3D(ModContext ctx, SymbolRange range, string a, string b, ReferenceArea area) {
-            Include(area.First); Include(area.Second); return base.Reference3D(ctx, range, a, b, area);
+            Complex = true; Include(area.First); Include(area.Second); return base.Reference3D(ctx, range, a, b, area);
         }
         public override TransformedSymbol CellFunction(ModContext ctx, SymbolRange range, RowCol cell, IReadOnlyList<TransformedSymbol> args) {
             Include(ctx.Sheet, new(cell)); return base.CellFunction(ctx, range, cell, args);
@@ -399,10 +472,7 @@ public static partial class WorkbookIO {
         var crosses = new HashSet<int> { first, last };
         crosses.UnionWith(edges.Where(n => n >= first && n <= last));
         foreach (int along in ends.Where(n => n >= low && n <= high))
-            foreach (int cross in crosses) {
-                int row = vertical ? along : cross, col = vertical ? cross : along;
-                if (step?.Deletes(row,col) != true) yield return (row,col);
-            }
+            foreach (int cross in crosses) yield return vertical ? (along,cross) : (cross,along);
     }
 
     static void RebaseRule(XElement rule, string sheet, ColumnReferences refs, HashSet<XElement> adjusted) {
@@ -410,7 +480,6 @@ public static partial class WorkbookIO {
         if (!refs.AnyMoves || string.IsNullOrWhiteSpace(applied)) return;
         var formulas = rule.Descendants().Where(e => !e.HasElements && !string.IsNullOrWhiteSpace(e.Value) &&
             (e.Name == S+"formula" || e.Name == S+"formula1" || e.Name == S+"formula2" || e.Name == Xm+"f")).ToList();
-        var step = refs.Step(sheet);
         foreach (var f in formulas) {
             bool equals = f.Value.StartsWith('=');
             try {
@@ -418,28 +487,24 @@ public static partial class WorkbookIO {
                 var bands = new RuleBands(refs, sheet);
                 FormulaConverter.ModifyA1(text, sheet, 1, 1, bands);
                 if (!bands.Compare) continue; // The same for every cell: adjusted like any other formula.
-                var after = RuleAreas(refs.Range(applied, sheet));
+                var after = RuleAreas(refs.RuleRange(applied, sheet));
                 if (after.Length == 0) return;
                 var before = RuleAreas(applied);
                 int oldRow = before.Min(a => a.FirstRow)+1, oldCol = before.Min(a => a.FirstColumn)+1;
                 int newRow = after.Min(a => a.FirstRow)+1, newCol = after.Min(a => a.FirstColumn)+1;
                 var edges = bands.Edges(refs.Moving?.Vertical == true ? oldCol : oldRow).ToList();
-                string original = FormulaConverter.ToR1C1(text, oldRow, oldCol);
                 string common = null;
                 foreach (var area in before)
                     foreach (var (row,col) in RuleCells(area,sheet,refs,edges)) {
-                        string from = FormulaConverter.ToA1(original,row,col);
-                        string moved = refs.Formula(from,sheet,row,col);
-                        int r = step is { Vertical:true } && step.InBand(col) ? step.Move(row) : row;
-                        int c = step == null ? refs.Column(sheet,col) :
-                            !step.Vertical && step.InBand(row) ? step.Move(col) : col;
-                        string pattern = FormulaConverter.ToR1C1(moved,r,c);
+                        if (refs.Cell(sheet,row,col) is not (int r, int c)) continue;
+                        string moved = refs.Formula(Relocate(text,oldRow,oldCol,row,col),sheet,row,col);
+                        string pattern = Relocate(moved,r,c,1,1);
                         common ??= pattern;
                         if (pattern != common)
                             throw new Exception("This edit needs separate validation or conditional formatting rules. Make the change in Excel.");
                     }
                 if (common == null) throw new Exception("Make this change to the validation or formatting rule in Excel.");
-                f.Value = (equals ? "=" : "") + FormulaConverter.ToA1(common,newRow,newCol);
+                f.Value = (equals ? "=" : "") + Relocate(common,1,1,newRow,newCol);
                 adjusted.Add(f); // Already transformed. The sqref itself still needs its normal update.
             } catch (ParsingException) {
                 throw new Exception("Make this change to the validation or formatting rule in Excel.");
@@ -448,16 +513,26 @@ public static partial class WorkbookIO {
     }
 
     // False when the element describes deleted cells only, and is to be left out.
-    static bool AdjustFeatures(XElement element, string sheet, ColumnReferences refs) {
+    static bool AdjustFeatures(XElement element, string sheet, ColumnReferences refs, List<ColumnReferences> edits = null, bool alone = false) {
         bool moving = refs.For(sheet).Count > 0;
         var gone = new List<XElement>();
         var adjusted = new HashSet<XElement>();
         foreach (var node in element.DescendantsAndSelf().ToList()) {
             if (adjusted.Contains(node)) continue;
+            if (edits != null && node.Parent?.Name == S+"ext" &&
+                (node.Name == Rule14+"conditionalFormattings" || node.Name == Rule14+"dataValidations")) {
+                // Skip the old descendants in the snapshot below. Both the
+                // formulas and the xm:sqref already move in MoveRuleGroup.
+                adjusted.UnionWith(node.Descendants());
+                if (!MoveRuleGroup(node,sheet,refs,edits,alone)) gone.Add(node);
+                continue;
+            }
             // MS-XLSX xm:f and xm:sqref explicitly expose coordinates even for
             // otherwise unknown extension payloads. Do not rewrite unrelated IDs.
             if (node.Name.Namespace == Xm && node.Name.LocalName is "f" or "sqref") {
-                node.Value = node.Name.LocalName == "f" ? refs.Formula(node.Value,sheet) : refs.Range(node.Value,sheet);
+                node.Value = node.Name.LocalName == "f" ? refs.Formula(node.Value,sheet) :
+                    node.Parent?.Name.LocalName is "dataValidation" or "conditionalFormatting" ?
+                        refs.RuleRange(node.Value,sheet) : refs.Range(node.Value,sheet);
                 if (node.Value == "" && node.Name.LocalName == "sqref") gone.Add(node.Parent ?? node);
                 continue;
             }
@@ -496,7 +571,8 @@ public static partial class WorkbookIO {
             foreach (var attr in node.Attributes().ToList()) {
                 if (attr.Name.Namespace != XNamespace.None) continue;
                 if (attr.Name.LocalName is "ref" or "sqref" or "activeCell" or "topLeftCell" or "syncRef" || kind is "inputCells" or "cellWatch" or "singleXmlCell" && attr.Name.LocalName == "r") if (!external) {
-                    string at = refs.Range(attr.Value,context);
+                    string at = attr.Name.LocalName == "sqref" && kind is "dataValidation" or "conditionalFormatting"
+                        ? refs.RuleRange(attr.Value,context) : refs.Range(attr.Value,context);
                     if (at != "") attr.Value = at;
                     else if (attr.Name.LocalName is "activeCell" or "topLeftCell" or "syncRef") attr.Value = refs.NearCell(attr.Value,context);
                     else gone.Add(node);
@@ -584,9 +660,12 @@ public static partial class WorkbookIO {
     static void InsertSheet(ZipArchiveEntry entry, Stream output, string sheet, ColumnReferences refs, SortedDictionary<int, List<XElement>> headers) {
         // Shared masters may follow their dependants in a valid file. Collect them first.
         var shared = new Dictionary<string,string>();
+        bool extendedPriorities = false;
         using (var input = entry.Open()) using (var scan = XmlReader.Create(input)) {
             int row = 0, col = 0;
             while (scan.Read()) {
+                if (scan.NodeType == XmlNodeType.Element && scan.LocalName == "cfRule" && scan.NamespaceURI != MainNs)
+                    extendedPriorities = true;
                 if (scan.NodeType != XmlNodeType.Element || scan.NamespaceURI != MainNs) continue;
                 if (scan.LocalName == "row") { row = int.TryParse(scan.GetAttribute("r"), out var rowIndex) ? rowIndex : row+1; col = 0; }
                 if (scan.LocalName == "c") { if (scan.GetAttribute("r") is string address) (row,col) = ParseAddress(address); else col++; }
@@ -602,7 +681,9 @@ public static partial class WorkbookIO {
         using var writer = XmlWriter.Create(output, PartSettings());
         bool more = reader.Read();
         int rowNumber = 0;
+        bool formatsWritten = false;
         var step = refs.Step(sheet);
+        var edits = refs.AnyMoves && refs.Moving?.Whole != false ? refs.RuleEdits().ToList() : null;
         while (more) {
             if (step != null && reader.NodeType == XmlNodeType.Element && reader.NamespaceURI == MainNs) {
                 if (reader.LocalName == "sheetData") {
@@ -615,7 +696,19 @@ public static partial class WorkbookIO {
                 if (reader.LocalName == "dimension") { reader.Skip(); more = !reader.EOF; continue; }
             }
             if (reader.NodeType == XmlNodeType.Element && reader.NamespaceURI == MainNs && reader.LocalName != "worksheet" && reader.LocalName != "sheetData") {
+                if (edits != null && reader.LocalName == "conditionalFormatting") {
+                    if (formatsWritten) throw new Exception("Move these separated formatting rules in Excel.");
+                    WriteFormats(reader,writer,sheet,refs,edits,extendedPriorities);
+                    formatsWritten = true;
+                    more = !reader.EOF;
+                    continue;
+                }
                 var node = (XElement)XNode.ReadFrom(reader);
+                if (edits != null && node.Name == S+"dataValidations" && !node.Elements(S+"extLst").Any()) {
+                    if (MoveRuleGroup(node,sheet,refs,edits)) node.WriteTo(writer);
+                    more = !reader.EOF;
+                    continue;
+                }
                 // A cleared StatsDirect filter cannot constrain a later shift. The final
                 // layout writer applies any new filter in the final coordinates.
                 if (node.Name == S+"autoFilter" && refs.ExplicitFilterChange(sheet)) { more = !reader.EOF; continue; }
@@ -635,7 +728,7 @@ public static partial class WorkbookIO {
                     AdjustFeaturesInRow(node, sheet, refs);
                 } else if (node.Name == S+"cols") {
                     if (step != null) ShiftColumnStyles(node, step); else InsertColumnStyles(node,sheet,refs);
-                } else if (!AdjustFeatures(node,sheet,refs)) { more = !reader.EOF; continue; }
+                } else if (!AdjustFeatures(node,sheet,refs,node.Name == S+"extLst" ? edits : null,!formatsWritten)) { more = !reader.EOF; continue; }
                 node.WriteTo(writer); more = !reader.EOF; continue;
             }
             switch (reader.NodeType) {

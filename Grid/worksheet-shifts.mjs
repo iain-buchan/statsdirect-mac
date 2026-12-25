@@ -47,13 +47,18 @@ export function resolveOrigin(anchor) {
 
 function shiftedSpans(spans,d) {
   if (!d.whole) return spans;
-  const out=[];
+  const out=[], end=(d.vertical?MAX_ROWS:MAX_COLS)-1;
   for(const s of spans) {
     if (!!s.columns===d.vertical || s.last<d.at) { out.push(s);continue; }
+    // As in Excel, a hidden run that reaches the last row or column goes on reaching it.
+    if (!d.add && s.last===end && s.first<end) {
+      if (s.first<d.at || end>=d.at+d.n) out.push({...s,first:s.first<d.at?s.first:Math.max(d.at,s.first-d.n)});
+      continue;
+    }
     if (s.first<d.at) out.push({...s,last:d.at-1});
     const first=move(Math.max(s.first,d.at+(d.add?0:d.n)),d);
     const last=move(s.last,d);
-    if(first>=0 && (last>=first || d.add))out.push({...s,first,last:last<0?(d.vertical?MAX_ROWS:MAX_COLS)-1:last});
+    if(first>=0 && (last>=first || d.add))out.push({...s,first,last:last<0?end:last});
   }
   return out;
 }

@@ -36,6 +36,15 @@ public static partial class WorkbookIO {
                     : "Inserting here would move cells or references beyond Excel's last column (XFD).");
             return Math.Min(index + Size, Edge);
         }
+        // Where the rows or columns of a range end up: null when none is left. As in Excel, a range that reaches the
+        // last row or column goes on reaching it, and an insertion may push cells that a rule covers or reads off the
+        // sheet. It may not do that to the contents of a cell, or to what a formula or a name reads.
+        internal (int first, int last)? Follow(int first, int last, bool rule = false) {
+            if (Covers(first, last) || rule && Insert && first >= Start && first + Size > Edge) return null;
+            if (first == 1 && last == Edge) return (first, last);
+            int low = Move(first, rule), high = first != last && last == Edge ? Edge : Move(last, rule);
+            return (low != 0 ? low : Start, high != 0 ? high : Start - 1);
+        }
         // Where a position ends up. What stood in a deleted row or column moves to the one that takes its place.
         internal int Near(int index) => Move(index) is var moved && moved != 0 ? moved : Start;
         internal bool Covers(int first, int last) => !Insert && first >= Start && last < Start + Size;
@@ -58,7 +67,7 @@ public static partial class WorkbookIO {
 
         // A range which straddles a partially shifted band would cease to be a
         // rectangle. Never silently widen it. Null when all its cells are deleted.
-        internal ReferenceArea? Transform(ReferenceArea area) {
+        internal ReferenceArea? Transform(ReferenceArea area, bool rule = false) {
             var p = area.First; var q = area.Second;
             if (Vertical ? p.IsColumn : p.IsRow) return area;
             int u = Vertical ? p.RowValue : p.ColumnValue, v = Vertical ? q.RowValue : q.ColumnValue;
@@ -70,10 +79,7 @@ public static partial class WorkbookIO {
                 if (Math.Max(a, b) < BandStart || Math.Min(a, b) > BandEnd) return area;
                 if (!InBand(a) || !InBand(b)) throw new Exception("This shift would split a rectangular reference. Update it in Excel first.");
             }
-            int low = Move(first), high = Move(last, first != last && last == Edge);
-            if (low == 0 && high == 0) return null;
-            if (low == 0) low = Start;
-            if (high == 0) high = Start - 1;
+            if (Follow(first, last, rule) is not (int low, int high)) return null;
             RowCol At(RowCol c, int value) => new(c.RowType, c.IsColumn ? 0 : Vertical ? value : c.RowValue,
                 c.ColumnType, c.IsRow ? 0 : Vertical ? c.ColumnValue : value, c.Style);
             return new ReferenceArea(At(p, u <= v ? low : high), At(q, u <= v ? high : low));
@@ -115,15 +121,13 @@ public static partial class WorkbookIO {
         return path;
     }
 
+    // As in Excel, a width, format or hidden state that reaches the last column goes on reaching it.
     static void ShiftColumnStyles(XElement cols, Shift step) {
         if (step.Vertical || !step.Whole) return;
         foreach (var col in cols.Elements(S + "col").ToList()) {
-            int first = step.Move((int)col.Attribute("min")), last = step.Move((int)col.Attribute("max"));
-            if (first == 0 && last == 0) col.Remove();
-            else {
-                col.SetAttributeValue("min", first == 0 ? step.Start : first);
-                col.SetAttributeValue("max", last == 0 ? step.Start - 1 : last);
-            }
+            if (step.Follow((int)col.Attribute("min"), (int)col.Attribute("max"), true) is not (int first, int last)) { col.Remove(); continue; }
+            col.SetAttributeValue("min", first);
+            col.SetAttributeValue("max", last);
         }
     }
 

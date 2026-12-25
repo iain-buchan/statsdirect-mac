@@ -14,6 +14,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 import openpyxl
 from openpyxl.comments import Comment
 from openpyxl.styles import Font, Alignment, PatternFill, Protection
+from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.table import Table
 
@@ -570,26 +571,317 @@ class WorksheetTests(unittest.TestCase):
                     node = next(xml.iter(NS + tag))
                     self.assertEqual((node.get('sqref'), ''.join(node.itertext()).strip()), (after, 'D5>0'))
 
-    def test_rule_requiring_different_formulas(self):
-        # Excel splits B3>B2 after deleting row 3. B3 alone loses its precedent.
-        # An interior cut can also leave both ends matching but a different middle.
+    def check_rule_pieces(self, expected):
+        xml = ET.fromstring(parts(self.out)['xl/worksheets/sheet1.xml'])
+        for tag in ('conditionalFormatting', 'dataValidation'):
+            self.assertCountEqual([(e.get('sqref'), ''.join(e.itertext()).strip()) for e in xml.iter(NS+tag)], expected)
+        self.assertEqual(int(xml.find(NS+'dataValidations').get('count')), len(expected))
+        self.assertEqual(len({int(e.get('priority')) for e in xml.iter(NS+'cfRule')}), len(expected))
+
+    def test_insert_delete_rule_pieces(self):
+        # Expression formatting and custom validation saved by desktop Excel.
+        # Relative references to the left use the formula at each strip's start.
+        for area, formula, step, expected in [
+                ('B3:B8','B3>B2',shift('deleteRows',row=2), [('B3','B3>#REF!'),('B4:B7','B4>B3')]),
+                ('B3:B8','B3>B2',shift('deleteRows',row=4), [('B3:B4 B6:B7','B3>B2'),('B5','B5>#REF!')]),
+                ('B3:B8','B3>B2',shift('insertRows',row=4), [('B3:B5 B7:B9','B3>B2'),('B6','B6>B4')]),
+                ('B3:B8','B3>B2',shift('insertRows',row=2,height=6), [('B9','B9>B2'),('B10:B14','B10>B9')]),
+                ('B3:B8','B3>A2',shift('deleteRows',row=4), [('B3:B4','B3>A2'),('B5:B7','B5>#REF!')]),
+                ('B3:B8','B3>A2',shift('insertRows',row=4), [('B3:B5','B3>A2'),('B6:B9','B6>A4')]),
+                ('B3:B8','B3>$A2',shift('insertRows',row=4), [('B3:B5 B7:B9','B3>$A2'),('B6','B6>$A4')]),
+                ('C3:H3','C3>B3',shift('deleteColumns',col=4), [('C3:D3','C3>B3'),('E3:G3','E3>#REF!')]),
+                ('C3:H3','C3>B3',shift('insertColumns',col=4), [('C3:E3','C3>B3'),('F3:I3','F3>D3')]),
+                ('D2:D100001','D2>C1',shift('deleteRows',row=4), [('D2:D4','D2>C1'),('D5:D100000','D5>#REF!')]),
+                ('D2:D100001','D2>C1',shift('insertRows',row=4), [('D2:D5','D2>C1'),('D6:D100002','D6>C4')]),
+                ('D2:D100001','D2>D1',shift('deleteRows',row=4), [('D2:D4 D6:D100000','D2>D1'),('D5','D5>#REF!')]),
+                ('K3:N8','K3>J2',shift('insertRows',row=4), [('K3:N5','K3>J2'),('K6:N9','K6>J4')]),
+                ('F3:F8','F3>F4',shift('insertRows',row=4), [('F3 F6:F9','F3>F4'),('F4:F5','F4>F6')]),
+                ('O3:O8','O3>Q2',shift('deleteRows',row=4), [('O3:O4 O6:O7','O3>Q2'),('O5','O5>#REF!')]),
+                ('G3:G8','G3>AVERAGE(G2:G4)',shift('deleteRows',row=4,height=2),
+                 [('G3 G6','G3>AVERAGE(G2:G4)'),('G4','G4>AVERAGE(G3:G4)'),('G5','G5>AVERAGE(G5:G6)')]),
+                ('Q3:Q8','Q3>SUM(Q1:Q2)',shift('deleteRows',row=4,height=2),
+                 [('Q3:Q4','Q3>SUM(Q1:Q2)'),('Q5','Q5>SUM(#REF!)'),('Q6','Q6>SUM(Q5:Q5)')]),
+                ('D5:D8 B2:B4','D5>0',shift('deleteRows',row=4), [('D5:D7','F8>0'),('B2','#REF!>0'),('B3:B4','D5>0')]),
+                ('A5:A90000','H1>0',shift('deleteRows',row=60), [('A5:A60 A65:A89999','H1>0'),('A61:A63','H58>0'),('A64','#REF!>0')])]:
+            with self.subTest(area=area, formula=formula, step=step):
+                book = self.ordered_rules(area,formula)
+                original = self.source.read_bytes()
+                self.shifted(book,[step])
+                self.check_rule_pieces(expected)
+                self.assertEqual(self.source.read_bytes(), original)
+
+    def test_large_deletion_near_range_formula(self):
+        # A large cut can leave only one or two distinct patterns. No rule
+        # boundaries are needed for positions that are themselves removed.
+        for area, formula, row, expected in [
+                ('B3:B8','SUM(B2:B3)>0',100000,[('B3:B8','SUM(B2:B3)>0')]),
+                ('B3:B8','SUM(B2:B3)>0',5,[('B3:B4','SUM(B2:B3)>0')]),
+                ('B3:B200008','SUM(B2:B3)>0',5,[('B3:B4 B6:B100008','SUM(B2:B3)>0'),('B5','SUM(B5:B5)>0')]),
+                ('B200003:B200008','SUM(B200002:B200003)>0',100000,[('B100003:B100008','SUM(B100002:B100003)>0')])]:
+            with self.subTest(area=area, row=row):
+                book = self.ordered_rules(area,formula)
+                self.shifted(book,[shift('deleteRows',row=row-1,height=100000)])
+                self.check_rule_pieces(expected)
+
+    def test_rules_divide_as_excel(self):
+        # Rules of a few cells around an edit, with the pieces that Excel for Mac 16.118.1 saved for each.
+        for area, formula, step, expected in [
+                ('D8:D9','D8>D6',shift('deleteRows',row=6), [('D7:D8','D7>D6')]),
+                ('D9:D11','D9>D6',shift('deleteRows',row=6,height=2), [('D7:D9','D7>D6')]),
+                ('D8:D9','D8>D6+D10',shift('deleteRows',row=6), [('D7','D7>D6+D9'),('D8','D8>#REF!+D10')]),
+                ('D8:D9','D8>D6+$A8',shift('deleteRows',row=6), [('D7','D7>D6+$A7'),('D8','D8>#REF!+$A8')]),
+                ('D8:D9','D8>D6+$A$20',shift('deleteRows',row=6), [('D7:D8','D7>D6+$A$19')]),
+                ('D6:D9','D6>D4',shift('deleteRows',row=6), [('D6','D6>D4'),('D7','D7>D6'),('D8','D8>#REF!')]),
+                ('D8:D11','D8>SUM(D5:D6)',shift('deleteRows',row=6,height=2),
+                 [('D7','D7>SUM(D6:D6)'),('D8','D8>SUM(#REF!)'),('D9','D9>SUM(D7:D7)')]),
+                ('D3:D6','D3>SUM(D4:D5)',shift('deleteRows',row=6,height=2),
+                 [('D3:D4','D3>SUM(D4:D5)'),('D5','D5>SUM(D6:D6)'),('D6','D6>SUM(#REF!)')]),
+                ('D9:D12','D9>SUM(D$1:D6)',shift('deleteRows',row=6,height=2),
+                 [('D7','D7>SUM(D$1:D6)'),('D8','D8>SUM(D$1:D6)'),('D9:D10','D9>SUM(D$1:D6)')]),
+                ('D9:D12','D9>SUM(D6:D$20)',shift('deleteRows',row=6,height=2),
+                 [('D7:D9','D7>SUM(D6:D$18)'),('D10','D10>SUM(D7:D$18)')]),
+                ('D6:D9','D6>SUM(D$1:D4)',shift('insertRows',row=6,height=2),
+                 [('D6:D8 D11','D6>SUM(D$1:D4)'),('D9:D10','D9>SUM(D$1:D5)')]),
+                ('I3:I8','I3>SUM($A2:H2)',shift('insertRows',row=4), [('I3:I5','I3>SUM($A2:H2)'),('I6:I9','I6>SUM($A4:H4)')]),
+                ('D4:D6 D8:D10','D4>D1',shift('deleteRows',row=6), [('D4:D6','D4>D1'),('D7:D9','D7>D5')]),
+                ('D9:D11 E13:E15','D9>D6',shift('deleteRows',row=6,height=2), [('D7:D9','D7>D6'),('E11:E13','E11>E8')]),
+                ('C4:F4','C4>E4',shift('deleteColumns',col=6,width=2), [('C4:D4','C4>E4'),('E4:F4','E4>#REF!')]),
+                ('D4:G4','D4>SUM(E4:F4)',shift('insertColumns',col=6),
+                 [('D4 H4','D4>SUM(E4:F4)'),('E4','E4>SUM(F4:H4)'),('F4:G4','F4>SUM(H4:I4)')]),
+                ('C4:F4','C4>SUM($A4:E4)',shift('deleteColumns',col=6,width=2), [('C4:D4','C4>SUM($A4:E4)'),('E4:F4','E4>SUM($A4:F4)')]),
+                ('C78:H78','C78>XFA78',shift('insertColumns',col=2), [('D78:I78','D78>XFB78')]),
+                ('H4:J4','H4>G4',shift('deleteColumns',col=6), [('G4:I4','G4>#REF!')])]:
+            with self.subTest(area=area, formula=formula, step=step):
+                self.shifted(self.ordered_rules(area,formula),[step])
+                self.check_rule_pieces(expected)
+
+    def test_rules_at_the_end_of_the_sheet(self):
+        out, back = shift('deleteRows',row=4), shift('insertRows',row=4,height=2)
+        left, right = shift('deleteColumns',col=4), shift('insertColumns',col=4,width=2)
+        for area, formula, steps, expected in [
+                # As Excel for Mac 16.118.1: a rule that reaches the last row or column goes on reaching it.
+                ('A1:A1048576','A1>50',[out], [('A1:A1048576','A1>50')]),
+                ('A1:A1048576','A1>50',[out,back], [('A1:A1048576','A1>50')]),
+                ('B2:B1048576','B2>B1',[out], [('B2:B4 B6:B1048576','B2>B1'),('B5','B5>#REF!')]),
+                ('B2:B1048576','B2>B1',[out,back], [('B2:B6 B8:B1048576','B2>B1'),('B7','B7>#REF!')]),
+                ('F1:G1048576','F1>$A$1048576',[out], [('F1:G1048576','F1>$A$1048575')]),
+                ('F1:G1048576','F1>$A$1048576',[out,back], [('F1:G1048576','F1>#REF!')]),
+                ('F1:F1048576','F1<>F2',[out],
+                 [('F1:F3 F5:F1048574','F1<>F2'),('F4','F4<>#REF!'),('F1048575:F1048576','F1048575<>F1')]),
+                ('B8:XFD8','B8>A8',[left], [('B8:D8 XFC8:XFD8','B8>A8'),('E8:XFB8','E8>#REF!')]),
+                ('B8:XFD8','B8>A8',[left,right], [('B8:F8','B8>A8'),('G8:XFD8','G8>#REF!')]),
+                ('A30:XFD30','A30<>XFD30',[shift('insertColumns',col=4)],
+                 [('A30','A30<>#REF!'),('B30:E30','B30<>A30'),('F30:XFD30','F30<>D30')]),
+                # Differs from the row above, on a whole column. Excel loses this rule above the edit. StatsDirect keeps it.
+                ('A1:A1048576','A1<>A1048576',[shift('insertRows',row=4)], [('A1:A5 A7:A1048576','A1<>A1048576'),('A6','A6<>A4')]),
+                ('A1:A1048576','A1<>A1048576',[out], [('A1:A4 A6:A1048576','A1<>A1048576'),('A5','A5<>#REF!')]),
+                ('A1:A1048576','A1<>A1048576',[shift('insertRows',row=0,height=3)], [('A1:A1048576','A1<>A1048576')]),
+                ('A1:A1048576','A1<>A1048576',[shift('insertRows',row=0),shift('insertRows',row=4)],
+                 [('A1:A5 A7:A1048576','A1<>A1048576'),('A6','A6<>A4')])]:
+            with self.subTest(area=area, formula=formula, steps=steps):
+                self.shifted(self.ordered_rules(area,formula),steps)
+                self.check_rule_pieces(expected)
+        # Cells moved beside such a rule leave it alone. Cells moved within it are refused, because the rule reads the last row.
+        book = self.ordered_rules('A1:A1048576','A1<>A1048576')
+        self.shifted(book,[shift('down',row=4,col=2)])
+        self.check_rule_pieces([('A1:A1048576','A1<>A1048576')])
+        self.shifted(book,[shift('down',row=4,col=0)],fail='last row')
+
+    def test_other_kinds_of_rule_divide_as_excel(self):
+        # Two bounds, text, a list and a data bar beside each other, as Excel for Mac 16.118.1 saved them.
+        from openpyxl.formatting.rule import CellIsRule, DataBarRule, Rule
+        text = Rule(type='containsText',operator='containsText',text='5',formula=['NOT(ISERROR(SEARCH("5",G3)))'],
+                    dxf=openpyxl.styles.differential.DifferentialStyle(fill=PatternFill('solid',bgColor='CFE2F3')))
+        self.study.conditional_formatting.add('C3:C8',CellIsRule(operator='between',formula=['C2','C4'],stopIfTrue=True))
+        self.study.conditional_formatting.add('G3:G8',text)
+        self.study.conditional_formatting.add('J3:J8',DataBarRule(start_type='min',end_type='max',color='638EC6'))
+        whole = DataValidation(type='whole',operator='between',formula1='E2',formula2='E4',promptTitle='Whole',prompt='Between the cells beside',sqref='E3:E8')
+        self.study.add_data_validation(whole)
+        self.study.add_data_validation(DataValidation(type='list',formula1='$A3:$C3',sqref='H3:H8'))
+        self.book.save(self.source)
+        key, x14 = 'xl/worksheets/sheet1.xml', '{http://schemas.microsoft.com/office/spreadsheetml/2009/9/main}'
+        xm, bar = '{http://schemas.microsoft.com/office/excel/2006/main}', '{A1B2C3D4-0000-4000-8000-000000000001}'
+        plain = self.source.read_bytes()
+        def look():
+            xml = ET.fromstring(parts(self.out)[key])
+            rules = [(c.get('sqref'),[f.text for f in c.iter(NS+'formula')],r.get('type')) for c in xml.iter(NS+'conditionalFormatting') for r in c.iter(NS+'cfRule')]
+            checks = [(v.get('sqref'),[f.text for f in v if f.text]) for v in xml.iter(NS+'dataValidation')]
+            return xml, rules, checks
+        for extended in (False,True):
+            if extended:
+                # Excel saves a data bar twice. The second part has the order numbers of the newer kinds of rule.
+                self.source.write_bytes(plain)
+                xml = ET.fromstring(parts(self.source)[key])
+                block = next(c for c in xml.iter(NS+'conditionalFormatting') if c.get('sqref') == 'J3:J8')
+                ET.SubElement(ET.SubElement(ET.SubElement(block.find(NS+'cfRule'),NS+'extLst'),NS+'ext',uri='{B025F937-C7B1-47D3-B67F-A62EFF666E3E}'),x14+'id').text = bar
+                group = ET.SubElement(ET.SubElement(ET.SubElement(xml,NS+'extLst'),NS+'ext',uri='{78C0D931-6437-407d-A8EE-F0AAD7539E65}'),x14+'conditionalFormattings')
+                item = ET.SubElement(group,x14+'conditionalFormatting')
+                data = ET.SubElement(ET.SubElement(item,x14+'cfRule',type='dataBar',id=bar),x14+'dataBar')
+                for kind in ('autoMin','autoMax'): ET.SubElement(data,x14+'cfvo',type=kind)
+                ET.SubElement(item,xm+'sqref').text = 'J3:J8'
+                repack(self.source,{key:ET.tostring(xml)})
+            opened = self.open(self.source)
+            for step, last, bounds in [
+                    (shift('insertRows',row=4),9,[('3 7:9','2','4'),('4:5','3','6'),('6','4','7')]),
+                    (shift('deleteRows',row=4),7,[('3 6:7','2','4'),('4','3',None),('5',None,'6')])]:
+                with self.subTest(extended=extended,step=step):
+                    self.shifted(opened,[step])
+                    xml, rules, checks = look()
+                    def pieces(col):
+                        at = lambda n: '#REF!' if n is None else col+n
+                        return [(' '.join(':'.join(col+n for n in part.split(':')) for part in area.split()),[at(a),at(b)]) for area,a,b in bounds]
+                    self.assertCountEqual(rules,[(a,f,'cellIs') for a,f in pieces('C')]+
+                                          [(f'G3:G{last}',['NOT(ISERROR(SEARCH("5",G3)))'],'containsText'),(f'J3:J{last}',[],'dataBar')])
+                    self.assertCountEqual(checks,pieces('E')+[(f'H3:H{last}',['$A3:$C3'])])
+                    order = {}
+                    for c in xml.iter(NS+'conditionalFormatting'):
+                        for r in c.iter(NS+'cfRule'): order.setdefault(r.get('type'),set()).add(int(r.get('priority')))
+                    # The pieces keep the place of the rule, before the others.
+                    self.assertLess(max(order['cellIs']),min(order['containsText']))
+                    self.assertLess(max(order['containsText']),min(order['dataBar']))
+                    self.assertTrue(all(r.get('stopIfTrue') == '1' for r in xml.iter(NS+'cfRule') if r.get('type') == 'cellIs'))
+                    self.assertEqual(sum(v.get('prompt') == 'Between the cells beside' for v in xml.iter(NS+'dataValidation')),3)
+                    self.assertEqual([e.text for e in xml.iter(xm+'sqref')],[f'J3:J{last}'] if extended else [])
+
+    def test_column_settings_at_the_end_of_the_sheet(self):
+        # Workbooks often hide every column after the last one in use. Excel keeps them all hidden after these edits.
+        hidden = self.study.column_dimensions['E']
+        hidden.min, hidden.max, hidden.hidden = 5, 16384, True
+        wide = self.study.column_dimensions['C']
+        wide.min, wide.max, wide.width = 3, 4, 30
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        out, back = shift('deleteColumns',col=1), shift('insertColumns',col=0,width=2)
+        for steps, start, first in [([out],4,2),([back],7,5),([out,back],6,4),([back,out],6,4),([shift('deleteColumns',col=7,width=3)],5,3),
+                                    ([shift('insertColumns',col=16383),out],4,2)]:
+            with self.subTest(steps=steps):
+                self.shifted(opened,steps)
+                cols = ET.fromstring(parts(self.out)['xl/worksheets/sheet1.xml']).find(NS+'cols')
+                self.assertEqual([(int(c.get('min')),int(c.get('max'))) for c in cols if c.get('hidden') in ('1','true')],[(start,16384)])
+                self.assertEqual([(int(c.get('min')),int(c.get('max'))) for c in cols if float(c.get('width',0)) == 30],[(first,start-1)])
+
+    def test_ranges_at_the_end_of_the_sheet(self):
+        # The same formulas and names after the same edits in Excel for Mac 16.118.1.
+        ranges = ['A2:A1048576','A:A','$A$3:$B$1048576','A1048570:A1048576','2:1048576','B4:XFD4','$B$4:$XFD$4','4:4','B2:XFD1048576']
+        summary = self.book.create_sheet('Summary')
+        for row, area in enumerate(ranges,1): summary.cell(row,1,f'=COUNT(Study!{area})')
+        self.book.defined_names['Down'] = DefinedName('Down',attr_text='Study!$A$2:$A$1048576')
+        self.book.defined_names['Across'] = DefinedName('Across',attr_text='Study!$B$4:$XFD$4')
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        out, left = shift('deleteRows',row=4), shift('deleteColumns',col=4)
+        for steps, moved in [([out],'A1048569:A1048576'), ([out,shift('insertRows',row=4,height=2)],'A1048571:A1048576'),
+                             ([left],None), ([left,shift('insertColumns',col=4,width=2)],None)]:
+            with self.subTest(steps=steps):
+                self.shifted(opened,steps)
+                book = openpyxl.load_workbook(self.out)
+                self.assertEqual([book['Summary'].cell(r,1).value for r in range(1,len(ranges)+1)],
+                                 [f'=COUNT(Study!{moved if moved and a.startswith("A1048570") else a})' for a in ranges])
+                self.assertEqual([book.defined_names[n].attr_text for n in ('Down','Across')],['Study!$A$2:$A$1048576','Study!$B$4:$XFD$4'])
+
+    def test_second_edit_after_rule_split(self):
+        steps = [shift('insertRows', row=4),shift('insertRows', row=6)]
+        result = [('B3:B5','B3>A2'),('B6:B7','B6>A4'),('B8:B10','B8>A5')]
+        book = self.ordered_rules('B3:B8','B3>A2')
+        self.shifted(book,steps)
+        self.check_rule_pieces(result)
+        opened = self.shifted(book,steps[:1])
+        self.shifted(opened,steps[1:])
+        self.check_rule_pieces(result)
+
+    def test_cross_sheet_rule_pieces(self):
+        for formula, step, expected in [
+                ('Control!A3>0',shift('insertRows',row=4),[('B3:B8','Control!A3>0')]),
+                ('Control!B3>0',shift('insertRows',row=4),[('B3:B4','Control!B3>0'),('B5:B8','Control!B6>0')]),
+                ('Control!B3>0',shift('deleteRows',row=4),[('B3:B4','Control!B3>0'),('B5','Control!#REF!>0'),('B6:B8','Control!B5>0')]),
+                # Each strip has the formula of its first cell, as Excel for Mac 16.118.1 saves this rule.
+                ('SUM(Control!B3:B5)>0',shift('deleteRows',row=4,height=2),
+                 [('B3:B4','SUM(Control!B3:B4)>0'),('B5:B6','SUM(Control!B5:B5)>0'),('B7:B8','SUM(Control!B5:B7)>0')])]:
+            with self.subTest(formula=formula, step=step):
+                book = self.ordered_rules('B3:B8',formula)
+                edits = [tab(),tab('Control',shifts=[step])]
+                self.assertTrue(self.request('validateInserts',id=book['id'],worksheetEdits=edits).get('ok'))
+                self.save(book,edits)
+                self.check_rule_pieces(expected)
+
+    def test_excel_extended_rules_after_resave(self):
+        # Excel for Mac stores expressions that read another sheet in x14.
+        # Retain the inline colour and distinct IDs on the next structural edit.
+        x14 = '{http://schemas.microsoft.com/office/spreadsheetml/2009/9/main}'
+        xm = '{http://schemas.microsoft.com/office/excel/2006/main}'
+        uid = '{http://schemas.microsoft.com/office/spreadsheetml/2014/revision}uid'
+        self.book.create_sheet('Control')['B3'] = 10
+        self.book.save(self.source)
+        key = 'xl/worksheets/sheet1.xml'
+        xml = ET.fromstring(parts(self.source)[key])
+        exts = ET.SubElement(xml,NS+'extLst')
+        def group(uri,name):
+            ext = ET.SubElement(exts,NS+'ext',uri=uri)
+            return ET.SubElement(ext,x14+name)
+        formats = group('{78C0D931-6437-407d-A8EE-F0AAD7539E65}','conditionalFormattings')
+        cf = ET.SubElement(formats,x14+'conditionalFormatting')
+        clause = ET.SubElement(cf,x14+'cfRule',type='expression',priority='1',stopIfTrue='1',
+                               id='{00000000-000E-0000-0300-000001000000}')
+        ET.SubElement(clause,xm+'f').text = 'Control!B3>0'
+        fill = ET.SubElement(ET.SubElement(clause,x14+'dxf'),NS+'fill')
+        pattern = ET.SubElement(fill,NS+'patternFill',patternType='solid')
+        ET.SubElement(pattern,NS+'fgColor',rgb='FF00CC77')
+        ET.SubElement(cf,xm+'sqref').text = 'B3:B8'
+        validations = group('{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}','dataValidations')
+        validations.set('count','1')
+        dv = ET.SubElement(validations,x14+'dataValidation',type='custom',error='Outside range',showErrorMessage='1')
+        dv.set(uid,'{00000000-0002-0000-0300-000000000000}')
+        ET.SubElement(ET.SubElement(dv,x14+'formula1'),xm+'f').text = 'Control!B3>0'
+        ET.SubElement(dv,xm+'sqref').text = 'B3:B8'
+        repack(self.source,{key:ET.tostring(xml)})
+        opened = self.open(self.source)
+        for kind, expected in [
+                ('insertRows',[('B3:B4','Control!B3>0'),('B5:B8','Control!B6>0')]),
+                ('deleteRows',[('B3:B4','Control!B3>0'),('B5','Control!#REF!>0'),('B6:B8','Control!B5>0')])]:
+            with self.subTest(kind=kind):
+                edits = [tab(),tab('Control',shifts=[shift(kind,row=4)])]
+                self.assertTrue(self.request('validateInserts',id=opened['id'],worksheetEdits=edits).get('ok'))
+                self.save(opened,edits)
+                saved = ET.fromstring(parts(self.out)[key])
+                self.assertEqual(int(saved.find('.//'+x14+'dataValidations').get('count')),len(expected))
+                for tag in ('conditionalFormatting','dataValidation'):
+                    rules = saved.findall('.//'+x14+tag)
+                    self.assertCountEqual([(e.findtext(xm+'sqref'),e.findtext('.//'+xm+'f')) for e in rules],expected)
+                    if tag=='conditionalFormatting':
+                        clauses = [e.find(x14+'cfRule') for e in rules]
+                        self.assertEqual(len({c.attrib['id'] for c in clauses}),len(expected))
+                        self.assertEqual([int(c.get('priority')) for c in clauses],list(range(1,len(expected)+1)))
+                        for c in clauses:
+                            self.assertEqual(c.get('stopIfTrue'),'1')
+                            self.assertEqual(c.find('.//'+NS+'fgColor').get('rgb'),'FF00CC77')
+                    else:
+                        self.assertEqual(len({e.attrib[uid] for e in rules}),len(expected))
+                        self.assertTrue(all(e.get('error')=='Outside range' for e in rules))
+        self.shifted(opened,[shift('deleteRows',row=2,height=6)])
+        self.assertIsNone(ET.fromstring(parts(self.out)[key]).find(NS+'extLst'))
+
+    def test_rule_after_deleting_table_and_inserting_column(self):
+        from openpyxl.formatting.rule import FormulaRule
+        table = self.book.create_sheet('Control')
+        for value in ['Score',2,4]: table.append([value])
+        table.add_table(Table(displayName='Scores',ref='A1:A3'))
+        formula = 'COUNT(Scores[Score])>0'
+        self.study.add_data_validation(DataValidation(type='custom',formula1=formula,sqref='B3:B8'))
+        self.study.conditional_formatting.add('B3:B8',FormulaRule(formula=[formula]))
+        self.book.save(self.source)
+        self.save(self.open(self.source),[tab(shifts=[shift('insertColumns',col=0)])])
+        self.check_rule_pieces([('C3:C8','COUNT(#REF!)>0')])
+
+    def test_partial_shift_requires_separate_rules(self):
         for areas, formula, cut in [
-                ('B3:B8', 'B3>B2', shift('deleteRows', row=2)),
-                ('B3:B8', 'B3>B2', shift('deleteRows', row=4)),
-                ('B3:B8', 'B3>B2', shift('insertRows', row=4)),
-                ('C3:H3', 'C3>B3', shift('deleteColumns', col=4)),
-                ('C3:H3', 'C3>B3', shift('insertColumns', col=4)),
                 ('E1:H1', 'A8>0', shift('up', row=7, col=1)),
-                ('A5:A90000', 'H1>0', shift('deleteRows', row=60)),
                 ('A5:A90000', 'H1>0', shift('left', row=500, col=7)),
-                ('A5:A90000', 'Study!H1>0', shift('left', row=500, col=7)),
-                ('D5:D8 B2:B4', 'D5>0', shift('deleteRows', row=4))]:
+                ('A5:A90000', 'Study!H1>0', shift('left', row=500, col=7))]:
             with self.subTest(areas=areas, formula=formula, cut=cut):
                 book = self.ordered_rules(areas, formula)
                 original = self.source.read_bytes()
                 self.shifted(book, [cut], fail='in Excel')
                 self.assertEqual(self.source.read_bytes(), original)
-                # The retry must be beyond even the 90,000-row test ranges.
                 self.shifted(book, [shift('deleteRows', row=120000)])
 
     def test_partial_shift_outside_large_rule(self):
@@ -601,7 +893,7 @@ class WorksheetTests(unittest.TestCase):
             self.assertEqual((node.get('sqref'), ''.join(node.itertext()).strip()), ('A5:A90000', 'H1>0'))
 
     def test_rule_that_reads_another_sheet(self):
-        # Every cell of the rule reads its own row or column of Control. When those move, one formula must still fit every cell.
+        # Preserve partial shift refusals. For whole rows Excel treats a relative reference to the left separately.
         def saved(areas, formula, step, fail=None):
             opened = self.ordered_rules(areas, formula)
             settings = [tab(), tab('Control', shifts=[step])]
@@ -613,13 +905,62 @@ class WorksheetTests(unittest.TestCase):
             found = {(node.get('sqref'), ''.join(node.itertext()).strip()) for tag in ('conditionalFormatting', 'dataValidation') for node in xml.iter(NS + tag)}
             self.assertEqual(len(found), 1, found)
             return found.pop()
-        for step in (shift('insertRows', row=6), shift('deleteRows', row=6), shift('deleteRows', row=4), shift('down', row=6, col=1), shift('left', row=6, col=0)):
+        for step in (shift('down', row=6, col=1), shift('left', row=6, col=0)):
             with self.subTest(step=step): saved('D3:D7', 'Control!B5>0', step, fail='separate validation or conditional formatting rules')
-        saved('D3:F3', 'Control!B5>0', shift('insertColumns', col=2), fail='separate validation')
+        self.assertEqual(saved('D3:F3', 'Control!B5>0', shift('insertColumns', col=2)), ('D3:F3','Control!B5>0'))
+        for step in (shift('insertRows', row=6), shift('deleteRows', row=6), shift('deleteRows', row=4)):
+            with self.subTest(step=step):
+                self.assertEqual(saved('D3:D7', 'Control!B5>0', step), ('D3:D7','Control!#REF!>0' if step['row']==4 else 'Control!B5>0'))
         for formula, step, after in [('Control!B5>0', shift('insertRows', row=1), 'Control!B6>0'), ('Control!B5>0', shift('insertRows', row=9), 'Control!B5>0'),
                                      ('Control!B5>0', shift('insertColumns', col=0), 'Control!C5>0'), ('Control!B5>0', shift('down', row=6, col=4), 'Control!B5>0'),
-                                     ('Control!$B$5>0', shift('insertRows', row=4), 'Control!$B$6>0'), ('Control!$B$5>0', shift('deleteRows', row=4), '#REF!>0')]:
+                                     ('Control!$B$5>0', shift('insertRows', row=4), 'Control!$B$6>0'), ('Control!$B$5>0', shift('deleteRows', row=4), 'Control!#REF!>0')]:
             with self.subTest(formula=formula, step=step): self.assertEqual(saved('D3:D7', formula, step), ('D3:D7', after))
+
+    def test_rule_insert_at_edge(self):
+        # Whole rows and columns inherit rules from above or the left,
+        # including when inserted immediately beyond sqref.
+        for area, formula, steps, expected, result in [
+                ('B3:B8', 'B3>B2', [shift('insertRows', row=8)], 'B3:B9', 'B3>B2'),
+                ('B3:B8', 'B3>B2', [shift('insertRows', row=9)], 'B3:B8', 'B3>B2'),
+                ('B3:B8', 'B3>B2', [shift('insertRows', row=1)], 'B4:B9', 'B4>B3'),
+                ('B3:B8', 'B3>0', [shift('insertRows', row=2)], 'B4:B9', 'B4>0'),
+                ('B3:B8', 'B3>0', [shift('insertRows', row=8, height=3)], 'B3:B11', 'B3>0'),
+                ('B3:B8 E4:F6', 'B3>0', [shift('insertRows', row=8)], 'B3:B9 E4:F6', 'B3>0'),
+                ('B3:B8', 'B3>0', [shift('insertRows', row=8), shift('deleteRows', row=8)], 'B3:B8', 'B3>0'),
+                ('D3', 'D3>D2', [shift('insertRows', row=3, height=3)], 'D3:D6', 'D3>D2'),
+                ('C3:H3', 'C3>B3', [shift('insertColumns', col=8, width=3)], 'C3:K3', 'C3>B3'),
+                ('C3:H3', 'C3>B3', [shift('insertColumns', col=9)], 'C3:H3', 'C3>B3'),
+                ('C5', 'C5>0', [shift('insertColumns', col=3)], 'C5:D5', 'C5>0'),
+                ('C3:H3', 'C3>0', [shift('insertColumns', col=2, width=3)], 'F3:K3', 'F3>0'),
+                ('C3:H3', 'C3>0', [shift('insertColumns', col=1), shift('insertColumns', col=9),
+                                    shift('insertColumns', col=9), shift('insertColumns', col=11)], 'D3:L3', 'D3>0'),
+                ('C3:H3', 'C3>0', [shift('right', col=8, row=2)], 'C3:H3', 'C3>0'),
+                ('B3:B8', 'B3>0', [shift('down', col=1, row=8)], 'B3:B8', 'B3>0')]:
+            with self.subTest(area=area, steps=steps):
+                self.shifted(self.ordered_rules(area, formula), steps)
+                xml = ET.fromstring(parts(self.out)['xl/worksheets/sheet1.xml'])
+                for tag in ('conditionalFormatting', 'dataValidation'):
+                    node, = xml.iter(NS + tag)
+                    self.assertEqual((node.get('sqref'), ''.join(node.itertext()).strip()), (expected, result))
+
+    def test_adjacent_rules_after_insert(self):
+        # Excel's result for B3:B8 testing B3>A2, after deleting row 5.
+        # Re-inserting row 5 must not leave a hole or copy the error from below.
+        from openpyxl.formatting.rule import FormulaRule
+        for area, formula in [('B3:B4','B3>A2'), ('B5:B7','B5>#REF!')]:
+            self.study.add_data_validation(DataValidation(type='custom', formula1=formula, sqref=area))
+            self.study.conditional_formatting.add(area, FormulaRule(formula=[formula]))
+        self.study['C1'] = '=SUM(B3:B4)'
+        self.study.merge_cells('D3:E4')
+        self.book.save(self.source)
+        self.shifted(self.open(self.source), [shift('insertRows', row=4)])
+        xml = ET.fromstring(parts(self.out)['xl/worksheets/sheet1.xml'])
+        for tag in ('conditionalFormatting', 'dataValidation'):
+            self.assertEqual([(e.get('sqref'), ''.join(e.itertext()).strip()) for e in xml.iter(NS+tag)],
+                             [('B3:B5','B3>A2'), ('B6:B8','B6>#REF!')])
+        result = openpyxl.load_workbook(self.out).active
+        self.assertEqual(result['C1'].value, '=SUM(B3:B4)')
+        self.assertEqual(str(result.merged_cells), 'D3:E4')
 
     def test_extended_rule_origin(self):
         xm = '{http://schemas.microsoft.com/office/excel/2006/main}'
@@ -636,6 +977,10 @@ class WorksheetTests(unittest.TestCase):
         self.shifted(self.open(self.source), [shift('deleteRows', row=1)])
         rule = ET.fromstring(parts(self.out)[part]).find('.//'+x14+'dataValidation')
         self.assertEqual((rule.find(xm+'sqref').text, rule.find('.//'+xm+'f').text), ('D2:D8', '$B2>0'))
+
+        self.shifted(self.open(self.source), [shift('insertRows', row=9)])
+        rule = ET.fromstring(parts(self.out)[part]).find('.//'+x14+'dataValidation')
+        self.assertEqual((rule.find(xm+'sqref').text, rule.find('.//'+xm+'f').text), ('D2:D10', '$B2>0'))
 
     def test_features_go_with_their_cells(self):
         from openpyxl.formatting.rule import CellIsRule

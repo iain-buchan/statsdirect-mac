@@ -76,6 +76,19 @@ test('visibility follows row/column insert and delete, restored on Undo',()=>{
   action(w,'deleteRow');assert.equal(w.sheets[0].hiddenSpans[0].first,2);
   w.undo();assert.equal(w.sheets[0].hiddenSpans[0].first,3);
 });
+test('rows and columns hidden to the end of the sheet stay hidden, as in Excel',()=>{
+  const last={rows:MAX_ROWS-1,columns:MAX_COLS-1};
+  const w=make({hiddenSpans:[{columns:true,first:4,last:last.columns},{columns:false,first:9,last:last.rows}]});
+  const s=w.sheets[0], spans=()=>s.hiddenSpans.map(x=>[!!x.columns,x.first,x.last]);
+  action(w,'deleteColumn');assert.deepEqual(spans(),[[true,3,last.columns],[false,9,last.rows]]);
+  action(w,'deleteRow');assert.deepEqual(spans(),[[true,3,last.columns],[false,8,last.rows]]);
+  action(w,'insertColumn');action(w,'insertRow');assert.deepEqual(spans(),[[true,4,last.columns],[false,9,last.rows]]);
+  for(let i=0;i<4;i++)w.undo();
+  assert.deepEqual(spans(),[[true,4,last.columns],[false,9,last.rows]]);
+  // Hidden columns at both sides of the deletion, and a deletion of all of them.
+  action(w,'deleteColumn',{},rect(3,1,3,1));assert.deepEqual(spans()[0],[true,3,last.columns]);w.undo();
+  action(w,'deleteColumn',{},rect(4,1,MAX_COLS-4,1));assert.deepEqual(spans(),[[false,9,last.rows]]);
+});
 test('refuse entire height and width, off-sheet moves, splitting merged or array cells, unchanged history',()=>{
   const w=make({cells:[...cells,{col:0,row:MAX_ROWS-1,text:'last',kind:'text'},{col:MAX_COLS-1,row:4,text:'end',kind:'text'}]});
   assert.throws(()=>action(w,'insertRow',{},rect(0,0,1,MAX_ROWS)),/height/);

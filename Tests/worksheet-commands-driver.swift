@@ -219,5 +219,66 @@ extension AnalysisWorkflowTests {
         _ = try await js(reopened,"statsDirectGrid.undo();true")
         try await wait { reopened.worksheetMenuState["sheet"] as? String == "Study" }
         try check(true,"undoing tab insertion returns to the original worksheet")
+
+        // Return carries out a command that Undo can take back. Where hidden cells change, or nothing can be undone, it cancels.
+        func answer(_ command: String, with text: String? = nil, returnPresses button: String) async throws {
+            try await run(command)
+            try await wait { viewer.window.attachedSheet?.defaultButtonCell != nil }
+            guard let sheet = viewer.window.attachedSheet else { throw NSError(domain:"No question for " + command,code:1) }
+            try check(sheet.defaultButtonCell?.title == button, "Return presses \(button) for " + command)
+            if let text {
+                guard let editor = sheet.firstResponder as? NSTextView else { throw NSError(domain:"No field for " + command,code:1) }
+                editor.selectAll(nil)
+                editor.insertText(text, replacementRange:editor.selectedRange())
+            }
+            // A field hands Return to the default button as the app's current event, and only an event of the system's own kind
+            // presses it: one made with NSEvent.keyEvent ends the typing and leaves the question open.
+            for down in [true,false] {
+                guard let made = CGEvent(keyboardEventSource:nil,virtualKey:36,keyDown:down), let key = NSEvent(cgEvent:made) else {
+                    throw NSError(domain:"Cannot create Return event",code:1)
+                }
+                NSApp.postEvent(key,atStart:false)
+            }
+            try await wait { viewer.window.attachedSheet == nil }
+        }
+        func column(_ expected: String) async throws {
+            try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')==='\(expected)'") }
+        }
+        try await answer("goToCell",with:"B3",returnPresses:"OK")
+        try await wait { try await yes(reopened,"statsDirectGrid.copyText()==='c'") }
+        try await answer("renameSheet",with:"Baseline",returnPresses:"OK")
+        try await wait { reopened.worksheetMenuState["sheet"] as? String == "Baseline" }
+        try check(true,"Return goes to the typed cell and renames the worksheet")
+        _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:2,width:1,height:1});true")
+        viewer.status.stringValue = "An earlier message"
+        try await run("hideRows")
+        try await wait { reopened.worksheetMenuState["hiddenRows"] as? Bool == true }
+        try await wait { viewer.status.stringValue.isEmpty }
+        try check(true,"a completed command clears an earlier message from the status line")
+        _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:3});true")
+        try await answer("fillDown",returnPresses:"Cancel")
+        try await column("10,30,777")
+        _ = try await js(reopened,"statsDirectGrid.undo();true")
+        try await column("10,20,30,777")
+        try check(true,"Return leaves hidden cells unfilled")
+        _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:2,width:1,height:1});true")
+        try await run("deleteRow")
+        try await wait { try await yes(reopened,"statsDirectGrid.columnValues({columns:[0],first:2,last:4}).columns[0].values.join(',')==='10,30,777'") }
+        _ = try await js(reopened,"statsDirectGrid.undo();true")
+        try await column("10,20,30,777")
+        try await run("insertSheet")
+        try await wait { reopened.worksheetMenuState["sheetCount"] as? Int == 2 }
+        try await answer("deleteSheet",returnPresses:"Cancel")
+        try check(reopened.worksheetMenuState["sheetCount"] as? Int == 2, "Return keeps the worksheet")
+        try await run("deleteSheet")
+        try await wait { viewer.window.attachedSheet?.defaultButtonCell != nil }
+        func button(_ title: String, in view: NSView?) -> NSButton? {
+            if let found = view as? NSButton, found.title == title { return found }
+            for inner in view?.subviews ?? [] { if let found = button(title, in:inner) { return found } }
+            return nil
+        }
+        button("Delete Sheet", in:viewer.window.attachedSheet?.contentView)?.performClick(nil)
+        try await wait { reopened.worksheetMenuState["sheetCount"] as? Int == 1 }
+        try check(reopened.worksheetMenuState["sheet"] as? String == "Baseline", "Delete Sheet removes only the worksheet in front")
     }
 }

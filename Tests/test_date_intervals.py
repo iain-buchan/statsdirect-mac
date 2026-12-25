@@ -1,9 +1,11 @@
 """Date and Time Intervals: the reference typed in the form, the dates and times of the worksheet, and the intervals between them.
 
-The cases are those of Windows 5.4.23 (tests/WorksheetOutput/DateIntervalChecks.cs). The form sends a typed date as 1996-04-01, whatever the
+The cases are those of Windows 5.4.24 (tests/WorksheetOutput/DateIntervalChecks.cs). The form sends a typed date as 1996-04-01, whatever the
 region of the Mac (Grid/typed-entry.mjs, dateEntry); its page tests hold the entries that depend on the region.
 """
+import calendar
 import datetime
+import random
 
 from test_menu import Session
 from test_pr6_replay import PREFS
@@ -55,6 +57,20 @@ def refused(session, data, typed, unit='d'):
     return state['prompt']['error'] if state['state'] == 'input' else state.get('error') if state['state'] == 'failed' else 'not refused'
 
 
+def complete_months(earlier, later):
+    """The anniversaries of the earlier date, month by month, up to the later one. One that a month does not have falls on the
+    first day of the next month."""
+    months = 0
+    while True:
+        year, month = divmod(earlier.year * 12 + earlier.month + months, 12)
+        lacking = earlier.day > calendar.monthrange(year, month + 1)[1]
+        first = datetime.datetime(year, month + 1, 1)
+        anniversary = (first + datetime.timedelta(days=32)).replace(day=1) if lacking else earlier.replace(year=year, month=month + 1)
+        if anniversary > later:
+            return months
+        months += 1
+
+
 def check(label, found, expected):
     assert found == expected, f'{label}: {found!r}, expected {expected!r}'
     print(f'PASS: {label}: {found}', flush=True)
@@ -86,10 +102,36 @@ def main():
     assert title.startswith('When~Minutes from ') and '1899' not in title and '10' in title, title
     print('PASS: the title names a time without a day:', title)
 
-    # Complete units, but years and months by the calendar, as Help says.
+    # Complete units: over the turn of the year no day has passed, and no month or year either. It was 1 until Mac 1.3.0.
     turn = cells(day(2026, 1, 1) + 9 / 24)
-    for unit, expected in [('yyyy', '1'), ('m', '1'), ('w', '0'), ('d', '0')]:
+    for unit, expected in [('yyyy', '0'), ('m', '0'), ('w', '0'), ('d', '0'), ('h', '23'), ('s', '82800')]:
         gives('over the turn of the year, ' + unit, '2025-12-31 10:00:00', unit, turn, expected)
+    birthdays = cells(day(2026, 6, 14), day(2026, 6, 15), day(2026, 6, 15) + 0.5, day(2008, 6, 16), day(2008, 6, 15), day(2008, 6, 14), None)
+    gives('years from a date, before and after', '2017-06-15', 'yyyy', birthdays, '8 9 9 -8 -9 -9 *')
+    gives('months from a date, before and after', '2017-06-15', 'm', birthdays, '107 108 108 -107 -108 -108 *')
+    gives('years from a date with a time', '2017-06-15 10:00:00', 'yyyy', birthdays, '8 8 9 -8 -9 -9 *')
+    # The end of a month: the function DATEDIF of Excel gives the same.
+    ends = cells(day(2024, 2, 28), day(2024, 2, 29), day(2024, 3, 1), day(2024, 3, 30), day(2024, 3, 31), day(2025, 1, 30), day(2025, 1, 31))
+    gives('months from the last day of January', '2024-01-31', 'm', ends, '0 0 1 1 2 11 12')
+    leap = cells(day(2025, 2, 28), day(2025, 3, 1), day(2028, 2, 28), day(2028, 2, 29), day(2023, 3, 1), day(2023, 2, 28))
+    gives('years from 29 February', '2024-02-29', 'yyyy', leap, '0 1 3 4 0 -1')
+    # Against a count of the anniversaries one by one.
+    chance, compared = random.Random(5424), 0
+    for typed in ['2024-01-31 10:00:00', '2024-02-29', '2023-11-30 23:59:59', '2020-01-01', '1999-12-31 00:00:01']:
+        reference = datetime.datetime.fromisoformat(typed)
+        days = []
+        for i in range(200):
+            moment = datetime.datetime(1995, 1, 1) + datetime.timedelta(days=chance.randrange(14600))
+            if i % 3 == 0:
+                moment = moment.replace(day=calendar.monthrange(moment.year, moment.month)[1])
+            days.append(moment + datetime.timedelta(seconds=chance.randrange(86400) if i % 2 else 0))
+        data = {'columns': [{'title': 'When', 'values': [d.isoformat(' ') for d in days], 'serials': [(d - EPOCH).total_seconds() / 86400 for d in days]}]}
+        months = [complete_months(reference, d) if d >= reference else -complete_months(d, reference) for d in days]
+        for unit, expected in [('m', months), ('yyyy', [int(m / 12) for m in months])]:
+            found = intervals(s, data, typed, unit)[1]
+            assert found == ' '.join(map(str, expected)), f'{typed} {unit}: {found} instead of {expected}'
+            compared += len(days)
+    print(f'PASS: complete months and years equal a count of the anniversaries for {compared} intervals')
 
     # Years of two figures: 30 to 99 are in the 1900s, in a cell of text and in the box, in either order of day and month.
     for typed in ['3/3/29', '3/3/30', '3/3/45', '3/3/49', '3/3/50']:

@@ -149,7 +149,7 @@ test('Mouse activation selects exactly once',()=>{
   assert.equal(f.selected.length,1);
 });
 test('Sort explains each kind of hiding and rechecks consent after changing the header',()=>{
-  const f=ui('WorksheetDialog',{request:{...request,command:'sort',sortScope:{manual:2,withHeader:1,hiddenColumns:2,filtered:3}}});
+  const f=ui('WorksheetDialog',{request:{...request,command:'sort',sortScope:{manual:2,withHeader:1,hiddenColumns:2,hiddenBeside:[],filtered:3}}});
   const note=()=>f.all('p').find(el=>el.props.id==='worksheet-explanation').children.flat().join('');
   const input=name=>f.all('input').find(el=>el.props.name===name);
   const set=(name,checked)=>{input(name).props.onChange({currentTarget:{checked}});f.mount();};
@@ -157,12 +157,24 @@ test('Sort explains each kind of hiding and rechecks consent after changing the 
   const submit=()=>f.all('form')[0].props.onSubmit({preventDefault(){}});
   assert.match(note(),/includes 1 hidden row\b/);
   assert.match(note(),/Hidden columns.*move/);
+  assert.doesNotMatch(note(),/outside this block, so/);
   assert.match(note(),/Filtered rows stay/);
   assert.equal(blocked(),true);submit();assert.deepEqual(f.out,[]);
   set('confirmHidden',true);assert.equal(blocked(),false);
   set('header',false);assert.equal(blocked(),true);assert.match(note(),/includes 2 hidden rows/);
   set('confirmHidden',true);submit();
   assert.deepEqual(f.out,[{header:false,keys:[{key:0,descending:false}],confirmed:true}]);
+});
+test('Sort names the hidden columns it leaves behind, the first three when there are many',()=>{
+  const note=hiddenBeside=>ui('WorksheetDialog',{request:{...request,command:'sort',sortScope:{manual:0,withHeader:0,hiddenColumns:0,hiddenBeside,filtered:0}}})
+    .all('p').find(el=>el.props.id==='worksheet-explanation').children.flat().join('');
+  const stays='Columns outside this block stay in their current order.';
+  assert.ok(note([]).trim().endsWith(stays));
+  assert.ok(note(['A']).includes(stays));
+  assert.match(note(['A']),/ Column A is hidden and outside this block, so its values will not move with the rows\. To include it, cancel, unhide it, and select it with the others\./);
+  assert.match(note(['A','G']),/ Columns A and G are hidden and outside this block, so their values will not move with the rows\. To include them, cancel, unhide them, and select them with the others\./);
+  assert.match(note(['A','G','H']),/ Columns A, G and H are hidden /);
+  assert.match(note(['A','G','H','I','AA']),/ Columns A, G, H and 2 more are hidden /);
 });
 test('Cut across a manual gap describes the extra rows and focuses Cancel first',()=>{
   const f=ui('HiddenPasteDialog',{address:'A1:A3',cut:true});

@@ -32,7 +32,7 @@ import { freezeLayout } from './worksheet-freeze.mjs';
 import { worksheetRenderers } from './worksheet-markers';
 import { WorksheetClipboard, clipboardCells, pasteBlock } from './worksheet-clipboard.mjs';
 import { WorksheetDialog, needsWorksheetDialog, type DialogRequest } from './WorksheetDialog';
-import { sortBlock, sortHiddenRows } from './worksheet-edits.mjs';
+import { hiddenBeside, sortBlock, sortHiddenRows } from './worksheet-edits.mjs';
 import { applyPageSetup, readPageSetup, cellAppearance, columnLabel, columnPixels, displayText, fittedWidths, fontFamily,
   visibleActiveCell, visibleColumnIndexes, widthInCharacters } from './worksheet-appearance.mjs';
 import { worksheetAction, prepareShift } from './worksheet-actions.mjs';
@@ -530,6 +530,7 @@ function App() {
             sortScope:block?{
               manual, withHeader:sortHiddenRows(store,selected,true),
               hiddenColumns:block.width-(view.columns.rank(block.x+block.width)-view.columns.rank(block.x)),
+              hiddenBeside:hiddenBeside(store,block),
               filtered:block.height-(view.rows.rank(block.y+block.height)-view.rows.rank(block.y))-manual
             }:undefined,
             command:command as DialogRequest['command'], token:ticket, hidden:view.hidden,
@@ -1275,6 +1276,8 @@ function App() {
   <footer><span role="status">{message}</span><span>{store.rows.toLocaleString()} rows × {store.columns.length} columns · {store.count().toLocaleString()} filled cells</span></footer>
   {workbook.formulaCount > 0 && <p className="formula-note">{workbook.formulaCount} formula cells show results from the last Excel save and are read-only. Formulas are retained on export and recalculate in Excel. {workbook.edited ? "After editing, reopen the recalculated file before analysing formula cells." : ""}</p>}
   {workbook.importNotice && <p className="formula-note">{workbook.importNotice}</p>}
+  {store.locked && <p className="formula-note">This worksheet is locked, so its cells cannot be changed. {store.lockProtected
+    ? 'It has a password. To edit it, unlock it in Excel.' : 'To edit it, turn off Lock Sheet in the Worksheet menu.'}</p>}
   {view.hidden && <p className="formula-note">Analyses omit hidden cells. Copy includes hidden columns and rows hidden by hand. {store.filterRowsBlocked?'Rows hidden by an Excel filter stay out of Copy and Sort.':'Copy skips filtered rows.'}</p>}
 
  </main>;

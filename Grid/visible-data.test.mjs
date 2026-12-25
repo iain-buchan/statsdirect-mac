@@ -132,12 +132,32 @@ test('AI metadata, coverage and heading receipts reveal no hidden headings or hi
   assert.deepEqual(info.columns.map(c=>c.index),[0,2,3]);
   assert.deepEqual(info.selection,[0,2]);
   assert.equal(info.lastDataRow,6);
+  assert.deepEqual([info.hiddenRows,info.visibleRows],[1,[[2,2],[4,6]]]);
   assert.deepEqual(headingCells(w,0,[0,1,2]),[0,2]);
   const data=worksheetAIData(w,0,{},{columns:[0],firstRow:4,lastRow:6});
   assert.deepEqual(data.rowCoverage,{firstDataRow:2,lastDataRow:6,hasEarlierRows:true,hasLaterRows:false});
   const hiddenHeader=book({hiddenSpans:[hidden(0)]});
   assert.ok(!JSON.stringify(tutorInfo(hiddenHeader,0)).includes('Mass'));
   assert.throws(()=>tutorData(hiddenHeader,0,{}, {columns:[0],firstRow:2,lastRow:2}),/hidden|visible/);
+});
+test('the overview counts the hidden rows of the data and gives the runs that can be read, up to a limit',()=>{
+  const sheet=options=>tutorInfo(book(options),0).sheets[0];
+  const counted=({firstDataRow,lastDataRow,hiddenRows,visibleRows})=>({firstDataRow,lastDataRow,hiddenRows,visibleRows});
+  const none=sheet({hiddenSpans:[hidden(1,1,true)]});
+  assert.ok(!('hiddenRows' in none) && !('visibleRows' in none));
+  // Hidden rows after the last visible value say nothing, and a hidden first row withholds the sheet as before.
+  assert.ok(!('hiddenRows' in sheet({hiddenSpans:[hidden(5,20)]})));
+  assert.ok(!('hiddenRows' in sheet({hiddenSpans:[hidden(0),hidden(2)]})));
+  assert.deepEqual(counted(sheet({hiddenSpans:[hidden(1,2)]})),{firstDataRow:2,lastDataRow:7,hiddenRows:2,visibleRows:[[4,7]]});
+  assert.deepEqual(counted(sheet({headerRow:false})),{firstDataRow:1,lastDataRow:6,hiddenRows:1,visibleRows:[[1,2],[4,6]]});
+  const long=[['Mass','ID','Dose','Arm'],...Array.from({length:20},(_,i)=>[i,i,i,'A'])];
+  const every=n=>Array.from({length:n},(_,i)=>hidden(2+2*i));
+  assert.deepEqual(sheet({data:long,hiddenSpans:every(7)}).visibleRows,[[2,2],[4,4],[6,6],[8,8],[10,10],[12,12],[14,14],[16,21]]);
+  const many=sheet({data:long,hiddenSpans:every(8)});
+  assert.equal(many.hiddenRows,8);assert.ok(!('visibleRows' in many));
+  // Each run can be read as it is given.
+  const w=book();
+  for(const [firstRow,lastRow] of tutorInfo(w,0).sheets[0].visibleRows) worksheetAIData(w,0,{},{columns:[0,2],firstRow,lastRow});
 });
 test('R preview, aligned data frame and list retain only visible cells and name the actual areas',()=>{
   const w=book({extra:[{col:0,row:7,text:'',kind:'blank',formula:'A1'}]}), selection={range:range(0,0,3,6)};

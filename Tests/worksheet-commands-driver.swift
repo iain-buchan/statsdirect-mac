@@ -114,12 +114,23 @@ extension AnalysisWorkflowTests {
         try await flag("dialogOpen",false)
         try await values("30,777,10,20")
         try check(true,"cancelling leaves the original data with its hidden identifiers")
+        try await select(2,1,1,4)
+        try await run("sort")
+        try await flag("dialogOpen",true)
+        try check(try await yes(grid,"document.querySelector('#worksheet-explanation').textContent.includes('Column B is hidden and outside this block, so its values will not move with the rows.')"),
+                  "Sort names a hidden column that would stay behind")
+        try await dismiss("Sort")
+        try await flag("dialogOpen",false)
         try await run("unhideColumns")
         try await flag("hiddenColumns",false)
         try await select(0,2)
         try await run("hideRows")
         try await flag("hiddenRows",true)
         try await values("30,10,20")
+        let overview = ScriptAIContext.structure(try await viewer.learningJavaScript(grid,"statsDirectGrid.tutorInfo()"))
+        let sent = (overview["sheets"] as? [[String:Any]])?.first ?? [:]
+        try check(sent["hiddenRows"] as? Int == 1 && sent["visibleRows"] as? [[Int]] == [[2,2],[4,5]] && sent["lastDataRow"] as? Int == 5,
+                  "the overview for AI Assist counts the hidden row and lists the rows that can be read (\(sent))")
         try await select(0,0,2,5)
         _ = try await js(grid,"statsDirectGrid.editCommand('copy');true")
         try await wait { privateBoard.string(forType:.string)?.contains("777\thidden sentinel") == true }
@@ -153,8 +164,11 @@ extension AnalysisWorkflowTests {
         try await flag("locked",true)
         try check(!viewer.sheetCommandEnabled("formatCells",grid) && !viewer.sheetCommandEnabled("deleteRow",grid) &&
                   viewer.sheetCommandEnabled("describe",grid), "locked sheet remains analysable and refuses edits")
+        let lockNote = "[...document.querySelectorAll('.formula-note')].some(n=>n.textContent==='This worksheet is locked, so its cells cannot be changed. To edit it, turn off Lock Sheet in the Worksheet menu.')"
+        try check(try await yes(grid,lockNote), "a locked worksheet says so and how to unlock it")
         try await run("lockSheet")
         try await flag("locked",false)
+        try check(try await yes(grid,"!("+lockNote+")"), "the note goes when the worksheet is unlocked")
         try await select(0,1,2,4)
         let start=grid.gridVersion
         try await run("sort")

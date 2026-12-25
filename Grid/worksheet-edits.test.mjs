@@ -86,6 +86,15 @@ for (const [label,selection] of [['cells',block()],['column headers',{columns:[0
     }
   });
 }
+test('Only hidden columns beside the block with something in its rows are named before a sort',()=>{
+  const at=(x,y,width,height)=>({x,y,width,height});
+  const {store}=setup({hiddenSpans:[idColumn,{first:4,last:4,columns:true}]});
+  assert.deepEqual(edits.hiddenBeside(store,at(2,1,2,7)),['B','E']);
+  assert.deepEqual(edits.hiddenBeside(store,at(0,1,4,7)),['E']);
+  assert.deepEqual(edits.hiddenBeside(store,at(0,1,5,7)),[]);
+  assert.deepEqual(edits.hiddenBeside(store,at(2,20,2,7)),[]);
+  assert.deepEqual(edits.hiddenBeside(setup({hiddenSpans:[]}).store,at(2,1,2,7)),[]);
+});
 test('A hidden ID column moves with its row without a hidden-row confirmation and cannot be the sort key',()=>{
   const {sort,column,store,book}=setup({hiddenSpans:[idColumn]},data);
   assert.throws(()=>sort({key:1},block()),/visible/i);

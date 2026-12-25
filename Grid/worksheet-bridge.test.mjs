@@ -55,6 +55,15 @@ function worksheet() {
       if (match) return match;
     }
   }
+  // The text of the first element that fits.
+  function textOf(predicate,node=tree) {
+    if (!node?.type) return;
+    if (predicate(node)) return node.children.flat(Infinity).filter(child=>['string','number'].includes(typeof child)).join('');
+    for (const child of node.children.flat()) {
+      const match=child == null ? undefined : textOf(predicate,child);
+      if (match !== undefined) return match;
+    }
+  }
   const api=()=>window.statsDirectGrid;
   const grid=()=>find(({type})=>type===Glide.DataEditorCore);
   function select(x,y,width=1,height=1) {
@@ -81,7 +90,7 @@ function worksheet() {
   render();
   const text=()=>api().csvData().split(/\r?\n/).map(row=>row.split(','));
   const command=(action,options,token)=>api().worksheetCommand(action,options,token);
-  return {dispatchPaste,api,grid,select,render,find,edit,messages,text,command};
+  return {dispatchPaste,api,grid,select,render,find,textOf,edit,messages,text,command};
 }
 
 for (const method of ['analysisSource','startWorksheetRangePick']) {
@@ -176,6 +185,7 @@ test('Sort keeps hidden IDs with records and requires approval to move manually 
   assert.equal(dialog.request.address,'A1:C3');
   assert.equal(dialog.request.sortScope.manual,1);
   assert.equal(dialog.request.sortScope.hiddenColumns,1);
+  assert.deepEqual(dialog.request.sortScope.hiddenBeside,[]);
   assert.deepEqual(dialog.request.columns.map(c=>c.index),[0,2]);
   const options={keys:[{key:0,descending:true}],header:true};
   const before=w.text();
@@ -187,6 +197,27 @@ test('Sort keeps hidden IDs with records and requires approval to move manually 
   assert.equal(retired(w),1);
   w.api().undo();w.render();assert.deepEqual(w.text(),before);assert.equal(retired(w),2);
   w.api().redo();w.render();assert.equal(retired(w),3);
+});
+test('Sort names a hidden column beside the block, which it leaves in place',()=>{
+  const w=worksheet();w.select(2,0,1,3);
+  assert.equal(w.command('sort').dialog,true);w.render();
+  const dialog=w.find(({type})=>type?.name==='WorksheetDialog');
+  assert.deepEqual(dialog.request.sortScope.hiddenBeside,['B']);
+  assert.equal(dialog.request.sortScope.hiddenColumns,0);
+  assert.equal(dialog.finish({keys:[{key:2,descending:true}],header:true,confirmed:true}),'');w.render();
+  assert.deepEqual(w.text().slice(0,3).map(row=>row.slice(0,3)),[['A1','B1','C1'],['A2','B2','C3'],['A3','B3','C2']]);
+});
+test('a locked worksheet says so below the grid, and how to unlock it',()=>{
+  const note=w=>w.find(n=>n.props.className==='formula-note' && String(n.children[0]).startsWith('This worksheet is locked')) &&
+    w.textOf(n=>n.props.className==='formula-note' && String(n.children[0]).startsWith('This worksheet is locked'));
+  const w=worksheet();
+  assert.equal(note(w),undefined);
+  assert.ok(w.command('lockSheet').ok);w.render();
+  assert.equal(note(w),'This worksheet is locked, so its cells cannot be changed. To edit it, turn off Lock Sheet in the Worksheet menu.');
+  assert.ok(w.command('lockSheet').ok);w.render();
+  assert.equal(note(w),undefined);
+  const file=book({locked:true,lockProtected:true});
+  assert.equal(note(file),'This worksheet is locked, so its cells cannot be changed. It has a password. To edit it, unlock it in Excel.');
 });
 test('Cut over a manual gap needs explicit approval before the clipboard request and again waits for success',()=>{
  const w=worksheet();w.select(0,0,1,3);

@@ -218,13 +218,27 @@ function visibleExtent(store,axes) {
   }
   return {columns,lastRow};
 }
+// The rows hidden or filtered out between the first and last data rows of the overview: how many, and the runs of rows that can
+// be read. Without them an assistant counts hidden rows as data, and asks for a range that the read then refuses. Only positions
+// are given, never a hidden value. More runs than an answer can read one by one are left out; the count is always given.
+const MAX_VISIBLE_RUNS=8;
+function hiddenRowsWithin(axes,firstRow,lastRow) {
+  const hiddenRows=lastRow<firstRow ? 0 : lastRow-firstRow+1-axes.rows.count(firstRow-1,lastRow-1);
+  if (!hiddenRows) return {};
+  const visibleRows=[];
+  for (const [first,last] of axes.rows.visible(firstRow-1,lastRow-1)) {
+    if (visibleRows.length===MAX_VISIBLE_RUNS) return {hiddenRows};
+    visibleRows.push([first+1,last+1]);
+  }
+  return {hiddenRows,visibleRows};
+}
 export function tutorInfo(workbook,sheetIndex,selection={}) {
   return {workbook:workbook.name,activeSheet:sheetIndex,sheets:workbook.sheets.map((sheet,index)=>{
     const axes=hiddenAxes(sheet), withheld=sheet.hidden || axes.rows.hidden(0);
     const bounds=withheld ? {columns:[],lastRow:0} : visibleExtent(sheet.store,axes);
     const selected=!withheld && index===sheetIndex ? selectionFor(sheet.store,selection) : {};
     if (selected.selection) selected.selection=selected.selection.filter(c=>!axes.columns.hidden(c));
-    return {index,name:sheet.name,hidden:!!sheet.hidden,firstDataRow:sheet.store.headerRow?2:1,lastDataRow:bounds.lastRow,columnCount:bounds.columns.length,columns:bounds.columns.slice(0,128).map(c=>({index:c,letter:columnName(c),title:identifierHeading(sheet.store.columnTitle(c))?'[Withheld: possible identifier]':aiTitle(sheet.store,c),withheld:identifierHeading(sheet.store.columnTitle(c))})),columnsTruncated:bounds.columns.length>128,...selected};
+    return {index,name:sheet.name,hidden:!!sheet.hidden,firstDataRow:sheet.store.headerRow?2:1,lastDataRow:bounds.lastRow,...hiddenRowsWithin(axes,sheet.store.headerRow?2:1,bounds.lastRow),columnCount:bounds.columns.length,columns:bounds.columns.slice(0,128).map(c=>({index:c,letter:columnName(c),title:identifierHeading(sheet.store.columnTitle(c))?'[Withheld: possible identifier]':aiTitle(sheet.store,c),withheld:identifierHeading(sheet.store.columnTitle(c))})),columnsTruncated:bounds.columns.length>128,...selected};
   })};
 }
 // The host supplies the scope from the user's question, separately from the model's

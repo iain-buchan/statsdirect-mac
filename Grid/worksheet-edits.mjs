@@ -5,6 +5,7 @@ import {hasMultipleWorksheetAreas, indexRuns, worksheetAreas} from './worksheet-
 import {visibleActiveCell} from './worksheet-appearance.mjs';
 import {copiedFormat} from './worksheet-clipboard.mjs';
 import {findCell} from './find.mjs';
+import {hasData} from './worksheet-r.mjs';
 import {dateSerial, durationDays} from './propensity-sheet.mjs';
 
 // Limit temporary storage while planning an undoable edit. A large, sparse
@@ -101,6 +102,15 @@ export function sortBlock(store,selection) {
   const {range,size}=sortPlan(store,selection,false);
   if (size<2) throw new Error('Select at least two data rows that are not filtered out.');
   return range;
+}
+// The hidden columns beside a sort block with something in the block's rows, by letter. Sort moves only the selected cells, as
+// on Windows, so a hidden column of IDs next to them stays behind, and nothing in the grid shows it. The Sort question names it.
+export function hiddenBeside(store,{x,y,width,height}) {
+  const {columns}=hiddenAxes(store), beside=[];
+  if (columns.any) for (let c=0;c<store.columns.length;c++) {
+    if ((c<x || c>=x+width) && columns.hidden(c) && hasData(store,c,y,y+height-1)) beside.push(columnName(c));
+  }
+  return beside;
 }
 
 // The order of Excel and of StatsDirect for Windows, low to high: every cell that Excel stores as a number by its value (numbers,

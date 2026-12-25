@@ -10,8 +10,16 @@ export type DialogRequest = {
   command:keyof typeof titles; token:string; address:string; sheet:string;
   settings:{fontName:string;fontSize:number;headings:boolean;gridLines:boolean};
   format:Record<string,any>; comment:string; columns:{index:number;label:string}[]; column?:number; headerRow:boolean; hidden:boolean;
-  sortScope?:{manual:number;withHeader:number;hiddenColumns:number;filtered:number};
+  sortScope?:{manual:number;withHeader:number;hiddenColumns:number;hiddenBeside:string[];filtered:number};
 };
+// Hidden columns that hold data in the rows of a sort block but are not part of it.
+function besideNote(letters:string[]) {
+  if (!letters.length) return '';
+  const names=letters.length>3 ? [...letters.slice(0,3),(letters.length-3)+' more'] : letters;
+  return names.length===1
+    ? ` Column ${names[0]} is hidden and outside this block, so its values will not move with the rows. To include it, cancel, unhide it, and select it with the others.`
+    : ` Columns ${names.slice(0,-1).join(', ')} and ${names.at(-1)} are hidden and outside this block, so their values will not move with the rows. To include them, cancel, unhide them, and select them with the others.`;
+}
 export function needsWorksheetDialog(command:string, options:object) {
   return Object.hasOwn(titles,command) && !Object.keys(options).length;
 }
@@ -114,6 +122,7 @@ export function WorksheetDialog({request,finish}:{
         {columns.length>keys.length && <button className="add-key" type="button" onClick={addKey}>Add sort key</button>}
         <p id="worksheet-explanation" aria-live="polite">Sort the selected cells in place. Columns outside this block stay in their current order.
           {request.sortScope?.hiddenColumns?' Hidden columns in this block move with their rows.':''}
+          {besideNote(request.sortScope?.hiddenBeside ?? [])}
           {request.sortScope?.filtered?' Filtered rows stay in place.':''}
           {hiddenRows?` The sort includes ${hiddenRows} hidden row${hiddenRows===1?'':'s'}. The same row positions stay hidden, so previously hidden values may become visible.`:''}
         </p>

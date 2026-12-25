@@ -417,6 +417,20 @@ test('Undo within a single unhidden sheet retains the selected cell',()=>{
   w.api().undo();w.render();
   assert.deepEqual(w.grid().gridSelection.current.cell,[2,2]);
 });
+test('Undo keeps the selected cell beside hidden rows, and lets go of it when the hidden rows change',()=>{
+  const w=worksheet(), cell=()=>w.grid().gridSelection.current?.cell;
+  w.select(2,2);
+  w.api().pasteText('example');w.render();
+  assert.equal(w.text()[2][2],'example');
+  for (const step of ['undo','redo']) {
+    w.api()[step]();w.render();
+    assert.deepEqual(cell(),[1,1]);
+    assert.equal(w.grid().getCellContent([1,1]).data,step==='undo'?'C3':'example');
+  }
+  w.select(0,0,1,3);w.command('unhideRows');w.render();w.select(2,2);
+  w.api().undo();w.render();
+  assert.equal(cell(),undefined);
+});
 
 // Pending validation must never race a later worksheet edit.
 const wbook=(flags={})=>({name:'A.xlsx',id:'source',sheets:['One','Two','Three'].map((name,i)=>({

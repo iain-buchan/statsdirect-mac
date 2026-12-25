@@ -268,11 +268,12 @@ function App() {
   }, []);
   // Undo and Redo go through the edits of the whole workbook. As in Excel, a worksheet that changes behind the one shown comes to the front.
   const stepThroughEdits = (redo: boolean) => {
+    const spans = store.hiddenSpans;
     const at = redo ? workbook.redo() : workbook.undo();
     if (at < 0) return;
     // Inserting before the current worksheet can swap two stores at the same index.
     if (at !== sheetIndex || workbook.sheets[at]?.store !== store || view.columns.size !== store.columns.length ||
-        view.rows.size !== store.rows || view.hidden || store.hiddenSpans?.length) {
+        view.rows.size !== store.rows || store.hiddenSpans !== spans) {
       setSheetIndex(at);
       selectionRef.current = note(empty);
       setSelection(empty);

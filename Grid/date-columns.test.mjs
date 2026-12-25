@@ -70,6 +70,9 @@ test('Date and Time Intervals gets what the worksheet shows in its table, and kn
   assert.deepEqual(table('DateReplaceMissing', old).slice(3), ['2020-06-05', String(43990 + 1462)]);
   assert.deepEqual(table('NumericReplaceMissing', usual).slice(0, 2), ['43987', '43990']);
   assert.deepEqual(table('NumericReplaceMissing', old).slice(0, 2), [String(43987 - 1462), String(43990 - 1462)]);
+  // Labels keep the dates, also when a form asks again after its worksheet was closed.
+  for (const mode of ['Text', 'TextNoTitles', 'CategoryReplaceMissing', 'CategoryCombineAllColumns', 'GroupIdentifiers'])
+    assert.deepEqual(table(mode, old), ['2020-06-05', '2020-06-08', '2020-06-05 10:30:00', '2020-06-05', '43990'], mode);
   const {w} = make({date1904: true}), revision = readRevision(w, w.sheets[0]);
   const request = sliceRequest({...analysisMetadata(w, 0, {columns: [0], range: null, revision}), revision}, [{column: 0, firstRow: 2, lastRow: 6, heading: 'sheet'}]);
   assert.equal(worksheetInputFrom({request, source: 'Study.xlsx', workbook: 'Study.xlsx'}, columnValues(w, 0, request)).columns[0].date1904, true);

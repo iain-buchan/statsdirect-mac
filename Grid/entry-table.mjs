@@ -41,15 +41,15 @@ export class EntryTable {
     this.store = new GridStore();
     this.store.columns = previous.columns;
     this.dimensions(rows, input.columns.length);
-    const dates = this.prompt.mode === 'DateReplaceMissing';
+    const dates = this.prompt.mode === 'DateReplaceMissing', shown = dates || /^(?:Text|Category|GroupIdentifiers)/.test(this.prompt.mode ?? '');
     this.store.setLoaded((function* () {
       for (let c=0; c<input.columns.length; c++) {
         const {values, serials, date1904}=input.columns[c];
         for (let r=0; r<values.length; r++) {
-          // Date and Time Intervals reads the dates and times that the worksheet shows, and any other analysis their numbers. This table has
-          // no first day of its own, so a plain number of a workbook that counts from 1904 becomes the usual number of its day.
+          // Date and Time Intervals and labels take the dates and times that the worksheet shows, and any other data their numbers. This table
+          // has no first day of its own, so a plain number of a workbook that counts from 1904 becomes the usual number of its day.
           const day=dates && date1904 && serials?.[r]==null && NUMERIC.test(values[r]) && Number(values[r])>=1 ? Number(values[r])+1462 : null;
-          const text=String(day ?? (dates ? null : serials?.[r]) ?? values[r] ?? '');
+          const text=String(day ?? (shown ? null : serials?.[r]) ?? values[r] ?? '');
           if (text!=='') yield {col:c, row:r, text, kind:KINDS[deriveKind(text)]};
         }
       }

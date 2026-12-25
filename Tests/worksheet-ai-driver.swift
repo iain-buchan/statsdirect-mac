@@ -1954,17 +1954,28 @@ extension WorksheetAIHarness {
             do { _ = try await context.call("statsdirect_read_data", arguments.merging(["documentId": book.id]) { $1 }) } catch { refusal = viewer.javaScriptMessage(error) }
             try check(refusal.contains(message) && !refusal.contains("SECRET"), "a read of hidden cells alone is refused with their place and the next step: \(refusal)")
         }
+        // The analysis of a report used a row that is hidden now, and a read would leave it out: as on Windows (ReportSourceRange.Note),
+        // the question does not name its range. The workbook has a place of its own, since hiding rows ends an agreement to share.
+        let path = "/HIDDEN_WORKBOOK.xlsx"
+        book.workbookSourceURL = URL(fileURLWithPath: path)
+        try await wait("the names of the worksheets") { book.aiWorksheet?.sheetNames.contains("Trial") == true }
+        func named(_ last: Int) async throws -> String? {
+            let columns: [[String:Any]] = [1, 2].map { ["column": $0, "rows": [1, last], "hasTitle": true] }
+            let input: [String:Any] = ["kind": "frame", "path": path, "sheet": "Trial", "columns": columns]
+            let record = String(decoding: try JSONSerialization.data(withJSONObject: ["inputs": [input]]), as: UTF8.self)
+            return await AIQuestionNotes.dataSource(record: record, in: book)
+        }
+        let shown = try await named(4), hidden = try await named(6)
+        try check(shown?.contains("columns A and B, rows 2 to 4") == true && hidden == nil,
+                  "the range of a report's analysis is named only while none of its rows is hidden: \(shown ?? "nothing")")
         viewer.remove(book)
     }
 
     /// A user-approved report can legitimately analyse fewer than all rows. Exercise
     /// the range validation with the real open workbook and a synthetic run record.
     func reportSubsetCoverage(_ workbook: Document, report: Document) async throws {
-        func question() -> ScriptAIContext {
-            ScriptAIContext(viewer: viewer, script: nil, workbook: workbook, usesSessionConsent: false,
-                            worksheetAssist: true, worksheetReport: report, worksheetReportAllowed: { _ in true }) { true }
-        }
-        var context = question()
+        let context = ScriptAIContext(viewer: viewer, script: nil, workbook: workbook, usesSessionConsent: false,
+                                      worksheetAssist: true, worksheetReport: report, worksheetReportAllowed: { _ in true }) { true }
         let pointers: [[String:Any]] = [1, 2].map { ["column": $0, "rows": [1, 6], "hasTitle": true] }
         let frame: [String:Any] = ["kind": "frame", "path": workbook.workbookSourceURL?.path ?? "",
                                     "sheet": "Parametric", "columns": pointers]
@@ -2020,17 +2031,6 @@ extension WorksheetAIHarness {
                   "the exact approved report rows still work over an unrelated worksheet selection")
         let beyond = try? await read(10)
         try check(beyond == nil, "an approved five-row report cannot authorise a nine-row read")
-        // A row of the report's range that is hidden now was used by the analysis and would be left out of a read: as on Windows,
-        // a new question does not name that range, and a read of it is not the report's data.
-        try await grid(workbook, "statsDirectGrid.selectRows([[3,4]]), statsDirectGrid.worksheetCommand('hideRows')")
-        context = question()
-        let whileHidden = await AIQuestionNotes.dataSource(record: record, in: workbook) { context.reportRange = $0 }
-        let without = try await read(6)
-        try check(whileHidden == nil && reply(".statsdirect_data[['\(without)']]")["checkSubset"] == "true",
-                  "a report's range with a row hidden since is not named, and a read of it is a subset")
-        try await grid(workbook, "statsDirectGrid.undo()")
-        let shownAgain = await AIQuestionNotes.dataSource(record: record, in: workbook)
-        try check(shownAgain == note, "the range is named again once the row is shown")
         try await grid(workbook, "statsDirectGrid.clearSelection()")
     }
 

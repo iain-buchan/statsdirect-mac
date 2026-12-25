@@ -5,44 +5,15 @@
 // text, or null for a blank cell. The record of a run and its script in R depend on the same values on both platforms.
 import {columnName} from './store.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
+import {dateSerial, durationDays} from './serial.mjs';
 import {worksheetAreas} from './worksheet-selection-policy.mjs';
 
-const ROWS = 50_000, CELLS = 500_000, TEXT = 2_000_000, DAY = 86_400_000;
+const ROWS = 50_000, CELLS = 500_000, TEXT = 2_000_000;
 const REMOVED = 'The source worksheet is no longer in this workbook. Close this analysis and choose the new worksheet.';
 const HEADINGS = 'Use column headings in row 1 with one observation per row below. For a worked example, open Help → Example workbook and choose Regression.';
 // The Mac's grid does not calculate formulas: a result that was never saved, or may be out of date, is refused in the words
 // that every other analysis uses for it (Windows refuses a formula in a workbook with manual calculation).
 const UNCALCULATED = 'Recalculate and save this workbook in Excel, then reopen it before analysing formula cells.';
-
-const DATE = /^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,7})\d*)?)?)?Z?$/;
-const DURATION = /^(-)?(?:(\d+)\.)?(\d+):([0-5]\d):([0-5]\d)(?:\.(\d{1,7}))?$/;
-// Milliseconds from the digits after the decimal point of the seconds.
-const fraction = digits => digits ? Number(digits.padEnd(7, '0')) / 10_000 : 0;
-
-// The serial number of the grid's date text, the inverse of what the workbook loader did (WorkbookIO.cs, TryDateSerial): days
-// from the first day of the workbook's date system, with Excel's own 29 February 1900. Null for a date before that first day,
-// which Excel cannot hold as a date and the grid saves as text.
-export function dateSerial(text, date1904 = false) {
-  const m = DATE.exec(text);
-  if (!m) return null;
-  const [year, month, day, hour, minute, second] = m.slice(1, 7).map(part => Number(part ?? 0));
-  const leapDay = !date1904 && year === 1900 && month === 2 && day === 29;
-  const midnight = leapDay ? Date.UTC(1900, 2, 1) : Date.UTC(year, month - 1, day), read = new Date(midnight);
-  if (year < 1899 || hour > 23 || minute > 59 || second > 59) return null;
-  if (!leapDay && (read.getUTCFullYear() !== year || read.getUTCMonth() !== month - 1 || read.getUTCDate() !== day)) return null;
-  const clock = ((hour * 60 + minute) * 60 + second) * 1000 + Math.trunc(fraction(m[7]));
-  let serial = (midnight - Date.UTC(1899, 11, 30) + clock) / DAY;
-  serial -= date1904 ? 1462 : leapDay || serial < 61 ? 1 : 0;
-  return serial >= (date1904 ? 0 : 1) ? serial : null;
-}
-// The days of a duration or a time of day, [-][d.]hh:mm:ss[.fffffff].
-export function durationDays(text) {
-  const m = DURATION.exec(text);
-  if (!m) return null;
-  const [days, hours, minutes, seconds] = m.slice(2, 6).map(part => Number(part ?? 0));
-  const value = (days * DAY + ((hours * 60 + minutes) * 60 + seconds) * 1000 + fraction(m[6])) / DAY;
-  return m[1] ? -value : value;
-}
 
 function sourceSheet(workbook, name) {
   const sheet = workbook.sheets.find(sheet => sheet.name === name);

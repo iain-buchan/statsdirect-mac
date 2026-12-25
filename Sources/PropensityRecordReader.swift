@@ -45,11 +45,12 @@ enum PropensityRecordReader {
         return (value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    // The same two conversions as Grid/propensity-sheet.mjs, whose comments explain them; Tests/Propensity compares the two.
+    // The same conversions as Grid/serial.mjs, whose comments explain them; Tests/Propensity compares the two.
     private static let day = 86_400_000.0
-    private static func parts(_ text: String, _ pattern: String) -> [String?]? {
-        guard let expression = try? NSRegularExpression(pattern: pattern),
-              let match = expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+    private static let datePattern = try? NSRegularExpression(pattern: "^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[ T]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\\.([0-9]{1,7})[0-9]*)?)?)?Z?$")
+    private static let durationPattern = try? NSRegularExpression(pattern: "^(-)?(?:([0-9]+)\\.)?([0-9]+):([0-5][0-9]):([0-5][0-9])(?:\\.([0-9]{1,7}))?$")
+    private static func parts(_ text: String, _ pattern: NSRegularExpression?) -> [String?]? {
+        guard let match = pattern?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
         return (0..<match.numberOfRanges).map { Range(match.range(at: $0), in: text).map { String(text[$0]) } }
     }
     private static func fraction(_ digits: String?) -> Double {
@@ -57,7 +58,7 @@ enum PropensityRecordReader {
         return value / 10_000
     }
     static func dateSerial(_ text: String, date1904: Bool) -> Double? {
-        guard let m = parts(text, "^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[ T]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\\.([0-9]{1,7})[0-9]*)?)?)?Z?$") else { return nil }
+        guard let m = parts(text, datePattern) else { return nil }
         let n = m[1...6].map { Int($0 ?? "0") ?? 0 }
         let year = n[0], month = n[1], date = n[2], hour = n[3], minute = n[4], second = n[5]
         let leapDay = !date1904 && year == 1900 && month == 2 && date == 29
@@ -68,10 +69,18 @@ enum PropensityRecordReader {
         return serial >= (date1904 ? 0 : 1) ? serial : nil
     }
     static func durationDays(_ text: String) -> Double? {
-        guard let m = parts(text, "^(-)?(?:([0-9]+)\\.)?([0-9]+):([0-5][0-9]):([0-5][0-9])(?:\\.([0-9]{1,7}))?$") else { return nil }
+        guard let m = parts(text, durationPattern) else { return nil }
         let n = m[2...5].map { Double($0 ?? "0") ?? 0 }
         let value = (n[0] * day + ((n[1] * 60 + n[2]) * 60 + n[3]) * 1000 + fraction(m[6])) / day
         return m[1] == nil ? value : -value
+    }
+    /// 25:30:00 for 1.01:30:00, as the worksheet shows it.
+    static func shownDuration(_ text: String) -> String {
+        guard let m = parts(text, durationPattern), let days = Int(m[2] ?? "0"), let hours = Int(m[3] ?? "0") else { return text }
+        var digits = m[6] ?? ""
+        while digits.hasSuffix("0") { digits.removeLast() }
+        let total = String(days * 24 + hours)
+        return (m[1] ?? "") + (total.count < 2 ? "0" + total : total) + ":" + (m[4] ?? "") + ":" + (m[5] ?? "") + (digits.isEmpty ? "" : "." + digits)
     }
     /// Days from 30 December 1899 to a date of the Gregorian calendar, or nil when there is no such date.
     private static func dayNumber(_ year: Int, _ month: Int, _ day: Int) -> Int? {

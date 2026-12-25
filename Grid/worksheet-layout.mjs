@@ -1,5 +1,6 @@
 import {loadFilter} from './worksheet-filter.mjs';
 import {legacyShift} from './worksheet-shifts.mjs';
+import {valueFormats} from './store.mjs';
 
 const nativeKeys={color:'fontColor',background:'fillColor',align:'alignment'};
 const viewKeys=Object.fromEntries(Object.entries(nativeKeys).map(([a,b])=>[b,a]));
@@ -31,10 +32,10 @@ export function loadLayout(store,sheet) {
 function differences(current,before) {
   return Object.fromEntries(Object.entries(current).filter(([k,v])=>v!==before[k]));
 }
-function changedCells(current,before,comments) {
+function changedCells(current,before,comments,omitted) {
   const changes=[];
   for(const [key,fields] of current) {
-    if (fields===before.get(key))continue;
+    if (fields===before.get(key) || omitted?.has(fields))continue;
     const diff=fields.reset===true?fields:differences(fields,before.get(key)??{});
     if(!Object.keys(diff).length)continue;
     const [col,row]=key.split(',').map(Number);
@@ -46,7 +47,8 @@ function changedCells(current,before,comments) {
   }
   return changes;
 }
-export function layoutEdit(sheet,proposed=[]) {
+// With `valuesOnly`, for a text or R data file, without the number formats that cells took with a typed value.
+export function layoutEdit(sheet,proposed=[],valuesOnly=false) {
   const {store,name,sourceName=null}=sheet;
   const edit={name,sourceName};
   if ((store.initialFilter??null)!==(store.autoFilter??null)) {
@@ -67,7 +69,7 @@ export function layoutEdit(sheet,proposed=[]) {
   if (Object.keys(settings).length)edit.settings=settings;
   const widths=[...store.widths].filter(([col,width])=>store.initialWidths.get(col)!==width).map(([col,width])=>({col,width}));
   if(widths.length)edit.widths=widths;
-  const styles=changedCells(store.formats,store.initialFormats,false);
+  const styles=changedCells(store.formats,store.initialFormats,false,valuesOnly ? valueFormats : undefined);
   const comments=changedCells(store.comments,store.initialComments,true);
   if(styles.length)edit.styles=styles;
   if(comments.length)edit.comments=comments;

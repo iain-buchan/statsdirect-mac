@@ -54,7 +54,7 @@ test('Date and Time Intervals refuses two slices and reads all selected dates on
   const pending = worksheetInput(single, single.selection, first, last);
   const frame = worksheetInputFrom(pending, columnValues(book, 0, pending.request));
   assert.deepEqual(frame.range, {columns: [0], firstRow: 2, lastRow: 4});
-  assert.deepEqual(frame.columns, [{title: 'Visit dates', values: ['2026-01-05', '', '2026-01-07']}]);
+  assert.deepEqual(frame.columns, [{title: 'Visit dates', values: ['2026-01-05', '', '2026-01-07'], serials: [46027, null, null]}]);
 });
 
 test('a text input keeps the first observation, blanks, and worksheet order per slice', () => {

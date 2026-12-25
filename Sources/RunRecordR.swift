@@ -215,8 +215,14 @@ enum RunRecordR {
             try pointer.checkVisibility(expected)
             guard let column = obtained[span]?[pointer.column], let values = column["values"] as? [Any], let kinds = column["kinds"] as? [String],
                   values.count == expected, kinds.count == expected else { throw Failure(message: "the worksheet did not return the selected rows") }
-            return ["title": pointer.title, "values": values.map(text), "kinds": kinds]
+            return Self.column(title: pointer.title, texts: values.map(text), kinds: kinds, serials: column["serials"] as? [Any])
         }
+    }
+    /// A column as the engine reads it (FullEngine/RScriptIO.cs): its texts and kinds, and where it has dates or times the number of each.
+    static func column(title: String, texts: [String], kinds: [String], serials: [Any]?) -> [String: Any] {
+        var column: [String: Any] = ["title": title, "values": texts, "kinds": kinds]
+        if let serials, serials.count == texts.count { column["serials"] = serials }
+        return column
     }
 
     // MARK: Records read back from files
@@ -486,7 +492,7 @@ final class EngineWorkbookReader {
     /// than read as a blank that would hash differently and have the script say the column changed.
     func read(_ frame: RunRecordR.Frame) async throws -> [[String: Any]] {
         var output: [[String: Any]] = []
-        var reads: [ReadColumn: (texts: [String], kinds: [String])] = [:]
+        var reads: [ReadColumn: (texts: [String], kinds: [String], serials: [Any]?)] = [:]
         var ordinals: [String: [Int: [UInt32: Int]]] = [:]
         for pointer in frame.columns {
             let name = pointer.sheet ?? frame.sheet
@@ -510,7 +516,7 @@ final class EngineWorkbookReader {
             }
             let key = ReadColumn(span: RunRecordR.ReadSpan(sheet: name, rows: pointer.firstRow...pointer.rows.upperBound), column: pointer.column)
             if let read = reads[key] {
-                output.append(["title": pointer.title, "values": read.texts, "kinds": read.kinds]); continue
+                output.append(RunRecordR.column(title: pointer.title, texts: read.texts, kinds: read.kinds, serials: read.serials)); continue
             }
             let c = pointer.column - 1, cells = try await columns(of: sheet)[c]
             if ordinals[snapshot]?[c] == nil {
@@ -521,14 +527,14 @@ final class EngineWorkbookReader {
             let index = ordinals[snapshot]?[c] ?? [:]
             let formulaRows = sheet.formulaRegions.filter { $0.columns.contains(c) }.map(\.rows).sorted { $0.lowerBound < $1.lowerBound }
             var region = 0
-            var texts: [String] = [], kinds: [String] = []
+            var texts: [String] = [], kinds: [String] = [], serials: [Any]?
             texts.reserveCapacity(pointer.count); kinds.reserveCapacity(pointer.count)
             for row in (pointer.firstRow - 1)..<pointer.rows.upperBound {
                 if omitted.contains(row) { continue }
                 let i = index[UInt32(row)]
                 let kind = i.map { Int(cells?.kinds[$0] ?? 0) } ?? 0
                 if kind == 6 { throw RunRecordR.Failure(message: "the selection contains Excel errors") }
-                let text: String
+                var text: String
                 if let cells, let i, kind == 1, cells.nums[i].isFinite { text = Snapshot.jsNumber(cells.nums[i]) }
                 else { text = kind == 0 ? "" : i.flatMap { cells?.texts[$0] } ?? "" }
                 while region < formulaRows.count && formulaRows[region].upperBound < row { region += 1 }
@@ -536,11 +542,19 @@ final class EngineWorkbookReader {
                    i.flatMap({ cells?.extras[$0] }) != "{\"savedEmpty\":true}" {
                     throw RunRecordR.Failure(message: "the workbook holds formula cells whose results are not saved")
                 }
+                // The number and the label of a date or a time, as an analysis of the open worksheet has them (Grid/analysis-source.mjs).
+                if kind == 3 || kind == 4 {
+                    if let serial = kind == 3 ? PropensityRecordReader.dateSerial(text, date1904: sheet.date1904) : PropensityRecordReader.durationDays(text) {
+                        if serials == nil { serials = Array(repeating: NSNull(), count: actual) }
+                        serials?[texts.count] = serial
+                    }
+                    text = kind == 3 ? text.hasSuffix(" 00:00:00") ? String(text.prefix(10)) : text : PropensityRecordReader.shownDuration(text)
+                }
                 kinds.append(kind < Self.kinds.count ? Self.kinds[kind] : "text")
                 texts.append(text)
             }
-            reads[key] = (texts, kinds)
-            output.append(["title": pointer.title, "values": texts, "kinds": kinds])
+            reads[key] = (texts, kinds, serials)
+            output.append(RunRecordR.column(title: pointer.title, texts: texts, kinds: kinds, serials: serials))
         }
         return output
     }

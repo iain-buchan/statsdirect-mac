@@ -129,6 +129,18 @@ import Cocoa
         precondition(untitled["headerRow"] as? Bool==false && untitled["columnTitles"] as? String==ScriptAIContext.positionTitles,
                      "Learning's read without headings says that its titles are column positions")
         print("PASS: Learning's worksheet read says when its titles are only column positions, as the AI panes do")
+        // A column of dates is read as its dates and calculated as their day numbers, as an analysis form does.
+        // The checks above need the workbook that this one replaces.
+        let visits=["2020-06-05","2020-06-08","2020-06-12","2020-06-21","2020-06-28"]
+        let cells=visits.enumerated().map{"{col:0,row:\($0.offset+1),text:'\($0.element) 00:00:00',kind:'datetime'}"}.joined(separator:",")
+        _=try await v.learningJavaScript(grid,"(statsDirectGrid.loadWorkbook({name:'Visits.xlsx',sheets:[{name:'Data',columns:1,rows:6,headerRow:true,cells:[{col:0,row:0,text:'Visit',kind:'text'},\(cells)]}]}),{ok:true})")
+        try await wait {(try? await v.learningJavaScript(grid,"window.statsDirectGrid.tutorInfo()"))?["workbook"] as? String=="Visits.xlsx"}
+        try await Task.sleep(nanoseconds:500_000_000)
+        let dates=try await unticked.call("statsdirect_read_data",["documentId":grid.id,"sheetIndex":0,"columns":[0]])
+        precondition((dates["columns"] as! [[String:Any]])[0]["values"] as! [String]==visits)
+        let described=try await unticked.call("statsdirect_run_analysis",["operation":"UnivariateSummary","datasetId":dates["datasetId"]!])
+        precondition(described["state"] as? String=="complete" && (described["text"] as? String)?.contains("43996.8")==true,"dates are described by their day numbers: \(described)")
+        print("PASS: a column of dates is read as dates and calculated as day numbers")
         let declined=LearningWorkspace(v,learn,"native-fixture")
         try await declined.authorize {_ in .lessonsOnly}
         precondition(declined.allowed.isEmpty && learn.learningSourceID == "__none__")

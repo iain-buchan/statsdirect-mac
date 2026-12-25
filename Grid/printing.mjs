@@ -1,4 +1,4 @@
-import {displayText} from './worksheet-appearance.mjs';
+import {displayText} from './number-format.mjs';
 import {columnName} from './store.mjs';
 import {worksheetView} from './worksheet-view.mjs';
 export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -30,8 +30,7 @@ export function worksheetPrintHTML(store, selection = {}, title = 'Worksheet', d
   const value=(c,r)=>{
     if (store.formulaUnavailable(c,r))
       throw new Error(`Cell ${columnName(c)}${r+1} has a missing or out-of-date formula result. Recalculate and save the workbook in Excel, then reopen it before printing these cells.`);
-    const text=store.get(c,r), format=store.formats?.get(c+','+r)?.numberFormat;
-    return format ? displayText(text,store.kind(c,r),format,date1904) : text;
+    return displayText(store.get(c,r),store.kind(c,r),store.formats?.get(c+','+r)?.numberFormat,date1904);
   };
   let html = '';
   for(let start=0;start<columns.length;start+=8){

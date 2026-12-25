@@ -30,7 +30,11 @@ enum TutorTools {
         let workbook = workbookName ?? (dataset["workbook"] as? String) ?? "Worksheet"
         var worksheet: [String:Any] = ["workbook":workbook,"sheet":dataset["sheetIndex"] ?? 0,"sheetName":dataset["sheet"] ?? "","hasTitle":dataset["headerRow"] as? Bool ?? false,"titles":columns.map{$0["title"] ?? "Variable"}]
         if let workbookPath { worksheet["workbookPath"] = workbookPath }
-        return ["preserveRows":true,"range":["firstRow":dataset["firstRow"] ?? 1,"lastRow":dataset["lastRow"] ?? count,"columns":columns.map{$0["index"] ?? 0}],"columns":columns.map{["title":$0["title"] ?? "Variable","values":$0["values"] ?? []]},"source":"\(workbook) / \(dataset["sheet"] ?? "") · \(dataset["range"] ?? "")","firstRow":dataset["firstRow"] ?? 1,"lastRow":dataset["lastRow"] ?? count,"worksheet":worksheet]
+        return ["preserveRows":true,"range":["firstRow":dataset["firstRow"] ?? 1,"lastRow":dataset["lastRow"] ?? count,"columns":columns.map{$0["index"] ?? 0}],"columns":columns.map { column in
+            var given: [String:Any] = ["title":column["title"] ?? "Variable","values":column["values"] ?? []]
+            given["serials"] = column["serials"]
+            return given
+        },"source":"\(workbook) / \(dataset["sheet"] ?? "") · \(dataset["range"] ?? "")","firstRow":dataset["firstRow"] ?? 1,"lastRow":dataset["lastRow"] ?? count,"worksheet":worksheet]
     }
     static func answer(_ prompt: [String:Any], frame: [String:Any], agreement: Bool, studyType: String? = nil) throws -> Any {
         if let error = prompt["error"] as? String, !error.isEmpty { throw ChatGPTTutor.Failure(message:error) }

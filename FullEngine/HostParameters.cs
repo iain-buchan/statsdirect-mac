@@ -409,7 +409,7 @@ internal static class HostParameters {
     // before any coding or grouping, and record the actual values used in reports.
     static JsonElement TrimWorksheetData(JsonElement input, int rows) {
         object Shorter(JsonElement column) => column.GetProperty("values").GetArrayLength() <= rows ? column
-            : new { title = column.GetProperty("title"), values = column.GetProperty("values").EnumerateArray().Take(rows) };
+            : column.EnumerateObject().ToDictionary(p => p.Name, p => p.Name is "values" or "serials" ? (object)p.Value.EnumerateArray().Take(rows) : p.Value);
         return JsonSerializer.SerializeToElement(input.EnumerateObject().ToDictionary(p => p.Name,
             p => p.Name is "columns" or "groupIdentifiers" or "blockIdentifiers" or "outcomeColumns"
                 ? (object)p.Value.EnumerateArray().Select(Shorter) : p.Value));
@@ -507,6 +507,10 @@ internal static class HostParameters {
             else if (endAtData && mode != DataAcquisitionMode.CategoryReplaceMissing || !preserveRows)
                 while (length > 0 && (texts[length - 1] == "" || endAtData && mode == DataAcquisitionMode.DateReplaceMissing && texts[length - 1] == "*")) length--;
             texts = texts.Take(length).ToArray();
+            // The number that each date or time of a worksheet holds, as Excel stores it (Grid/analysis-source.mjs columnValues). Where
+            // numbers are read it is that number, as on Windows: a day of 1900 or 1904 onwards, or a part of a day.
+            var serials = col.TryGetProperty("serials", out var held) && held.ValueKind == JsonValueKind.Array && held.GetArrayLength() >= length
+                ? held.EnumerateArray().Take(length).Select(v => v.ValueKind == JsonValueKind.Number ? v.GetDouble() : (double?)null).ToArray() : new double?[length];
             bool missing(string s) => s == "" || s == "*" || acceptMissingMarkers && (s == "."
                 || s.Equals("MISSING", StringComparison.OrdinalIgnoreCase)
                 || s.Equals(Formatting.MISSINGLABEL, StringComparison.OrdinalIgnoreCase)
@@ -518,7 +522,7 @@ internal static class HostParameters {
             bool coded = mode == DataAcquisitionMode.NumericCodingTextToCategories || mode == DataAcquisitionMode.NumericCodingTextToDummies;
             if (mode == DataAcquisitionMode.DateReplaceMissing) { AddVariable(new DateVariable(texts.Select(s=>missing(s)?DateTime.MinValue:ParseDate(s)).ToArray(),title)); continue; }
             if (mode == DataAcquisitionMode.Text || mode == DataAcquisitionMode.TextWithFormulae || mode == DataAcquisitionMode.TextNoTitles) { AddVariable(new StringVariable(texts, title)); continue; }
-            if (mode == DataAcquisitionMode.CategoryReplaceMissing || mode == DataAcquisitionMode.CategoryCombineAllColumns || mode == DataAcquisitionMode.GroupIdentifiers || coded && texts.Where((_, row) => CanCode(row)).Any(s => !numeric(s))) {
+            if (mode == DataAcquisitionMode.CategoryReplaceMissing || mode == DataAcquisitionMode.CategoryCombineAllColumns || mode == DataAcquisitionMode.GroupIdentifiers || coded && texts.Where((s, row) => CanCode(row) && serials[row] == null).Any(s => !numeric(s))) {
                 // Windows's mixed acquisition mode is internal: transformed categorical inputs are snapshots, never numeric pointers.
                 if (alignedMixed) sourceEquivalent = directOrigins = false;
                 if (mode == DataAcquisitionMode.CategoryReplaceMissing) {
@@ -545,12 +549,13 @@ internal static class HostParameters {
             }
             // Excel imports dates as ISO text. A control chart's sequence axis accepts
             // those dates on the same OLE date scale used by the Windows worksheet.
-            // Keep other numeric inputs strict; ambiguous locale-dependent dates are refused.
+            // Keep other text strict; ambiguous locale-dependent dates are refused.
             double number(string s, int row) {
                 if (missing(s)) return Constant.MISSING;
                 if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double n) && double.IsFinite(n)) return n;
                 if (sequenceDates && DateTime.TryParseExact(s, new[] { "yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss.FFFFFFF", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) && date.Year >= 100)
                     return date.ToOADate();
+                if (serials[row] is double serial) return serial;
                 if (!CanCode(row)) {
                     // Keep a snapshot when text in an excluded row has no numeric worksheet equivalent.
                     sourceEquivalent = directOrigins = false;
@@ -828,7 +833,7 @@ internal static class HostParameters {
     // A missing number is written as "*", as the forms and the R script generator expect.
     internal static object FrameInput(DataFrame frame) => new {columns=frame.Variables.Select(v=>new {title=v.Title,values=Enumerable.Range(0,v.Length).Select(r=>{var x=v.DataAsObject(r);return x is double d&&(d==Constant.MISSING||!double.IsFinite(d))?"*":x;}).ToArray()}).ToArray()};
     static DateTime ParseDate(string text) {
-        if(DateTime.TryParseExact(text,new[]{"yyyy-MM-dd","yyyy-MM-dd HH:mm:ss","yyyy-MM-ddTHH:mm:ss","yyyy-MM-ddTHH:mm:ss.FFFFFFF"},CultureInfo.InvariantCulture,DateTimeStyles.None,out var date))return date;
+        if(DateTime.TryParseExact(text,new[]{"yyyy-MM-dd","yyyy-MM-dd HH:mm:ss","yyyy-MM-dd HH:mm:ss.FFFFFFF","yyyy-MM-ddTHH:mm:ss","yyyy-MM-ddTHH:mm:ss.FFFFFFF"},CultureInfo.InvariantCulture,DateTimeStyles.None,out var date))return date;
         throw new ArgumentException("Enter the date as YYYY-MM-DD, optionally followed by HH:MM:SS.");
     }
     internal static object ScalarOutputs(ParameterBag bag) => bag.Where(p => p.Value != null && p.Value.Direction == FilledParameterDirection.Output && (p.Value.AsObject is string || p.Value.AsObject is bool || p.Value.AsObject is int || p.Value.AsObject is double d && double.IsFinite(d))).ToDictionary(p => p.Key, p => p.Value.AsObject);

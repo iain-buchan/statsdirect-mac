@@ -12,6 +12,7 @@ import {appearanceAction,readPageSetup,applyPageSetup} from '../Grid/worksheet-a
 import {worksheetView,hiddenPasteAddress} from '../Grid/worksheet-view.mjs';
 import {parseDelimited,columnName} from '../Grid/store.mjs';
 import {WorksheetClipboard,clipboardCells} from '../Grid/worksheet-clipboard.mjs';
+import {displayText} from '../Grid/number-format.mjs';
 const [folder,driver,mode,library]=process.argv.slice(2);
 const child=spawn(driver,[library],{stdio:['pipe','pipe','inherit']});
 const output=readline.createInterface({input:child.stdout})[Symbol.asyncIterator]();
@@ -95,6 +96,29 @@ const frame=count=>({
 try {
   await open('seed');
   switch(mode) {
+    // Entries as they are typed in the United Kingdom, in the seed and in a new workbook. What the cells show and give the editor has to
+    // be the same when a saved file is opened again.
+    case 'typed': {
+      globalThis.statsDirectRegion={order:'dmy',separator:'/',decimalComma:false,currency:'£'};
+      const typed=JSON.parse(fs.readFileSync(path.join(folder,'typed.json'),'utf8'));
+      const shown=()=>typed.map(([c,r])=>{
+        const store=data(),kind=store.kind(c,r);
+        return [store.entry(c,r),kind,displayText(store.get(c,r),kind,store.formats.get(c+','+r)?.numberFormat)];
+      });
+      const enter=()=>{ assert(data().type(typed));book.changed();history(); };
+      enter();
+      const before=shown();
+      await save('saved');
+      assert.deepEqual(shown(),before);
+      await request('close',{id});id=undefined;
+      book.load({name:'Untitled',formulaCount:0,sheets:[{name:'Sheet 1',columns:8,rows:200,headerRow:false,cells:[]}]});
+      enter();
+      const fresh=shown();
+      await save('new',false);
+      await open('new');
+      assert.deepEqual(shown(),fresh);
+      break;
+    }
     case 'ruleHistory': {
       const file = name=>path.join(folder,name+'.xlsx');
       async function checkpoint(name) {

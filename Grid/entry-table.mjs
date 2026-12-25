@@ -42,9 +42,9 @@ export class EntryTable {
     this.dimensions(rows, input.columns.length);
     this.store.setLoaded((function* () {
       for (let c=0; c<input.columns.length; c++) {
-        const values=input.columns[c].values;
+        const {values, serials}=input.columns[c];
         for (let r=0; r<values.length; r++) {
-          const text=String(values[r] ?? '');
+          const text=String(serials?.[r] ?? values[r] ?? '');
           if (text!=='') yield {col:c, row:r, text, kind:KINDS[deriveKind(text)]};
         }
       }

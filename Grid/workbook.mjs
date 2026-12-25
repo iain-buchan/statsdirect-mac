@@ -85,6 +85,7 @@ export class WorkbookStore {
       }, (_, c) => columnName(c));
       store.rows = Math.max(100, sheet.rows);
       store.excelRows = true;
+      store.date1904 = !!sheet.date1904;
       store.csvRows = sheet.csvRows ?? 0;
       store.hiddenSpans = sheet.hiddenSpans ?? [];
       store.locked = !!sheet.locked;
@@ -145,10 +146,10 @@ export class WorkbookStore {
   }
   // Undo and Redo act on the whole workbook, as on Windows: the latest edit first, whichever worksheet holds it. Each returns the place
   // of the worksheet that changed, or -1 when there is nothing to undo or to redo.
-  worksheetEdits(target,proposed=[]) {
+  worksheetEdits(target,proposed=[],valuesOnly=false) {
     let any=this.sheets.length !== this.sourceSheets?.length;
     const edits=this.sheets.map((sheet,index)=>{
-      const edit=layoutEdit(sheet,sheet===target?proposed:[]);
+      const edit=layoutEdit(sheet,sheet===target?proposed:[],valuesOnly);
       if (this.sourceSheets?.[index] !== sheet || sheet.sourceName && sheet.sourceName!==sheet.name ||
           Object.keys(edit).length>2 || sheet.renamed) any=true;
       return edit;

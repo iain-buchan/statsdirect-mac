@@ -1379,7 +1379,7 @@ public static partial class WorkbookIO {
     // Duration text as the grid holds it: .NET's "c" form, [-][d.]hh:mm:ss[.fffffff], or hours past 23 with no day count
     // (26:00:00), which TimeSpan.Parse reads as 26 days. False for any other text, which is then saved as text.
     static readonly Regex Duration = new(@"^(-)?(?:([0-9]+)\.)?([0-9]+):([0-5][0-9]):([0-5][0-9])(?:\.([0-9]{1,7}))?$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    static bool TryDuration(string text, out TimeSpan span) {
+    internal static bool TryDuration(string text, out TimeSpan span) {
         span = default;
         var m = Duration.Match(text);
         long days = 0, hours, fraction = 0;

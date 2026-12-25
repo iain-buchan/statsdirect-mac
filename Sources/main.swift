@@ -147,6 +147,7 @@ final class Document {
     init(kind: String, title: String, access: URL) {
         self.kind = kind; self.title = title; self.access = access
         let view = Self.makeWebView()
+        if kind == "grid" { view.configuration.userContentController.addUserScript(WorksheetRegion.script) }
         web = view
         item = NSTabViewItem(identifier: id)
         view.document = self

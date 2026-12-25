@@ -15,7 +15,9 @@ import {graphicalSheets, graphicalHeadings, graphicalPlaces, graphicalSelected} 
 import {answered, propensityColumns, propensitySheet, selectedColumns} from './propensity-sheet.mjs';
 import type {WorksheetCommand} from './WorksheetAnalysis';
 import {findCell} from './find.mjs';
-import { columnName, delimitedText, percentTyped, MAX_ROWS, MAX_COLS } from './store.mjs';
+import { columnName, delimitedText, MAX_ROWS, MAX_COLS } from './store.mjs';
+import { displayText } from './number-format.mjs';
+import { percentTyped, readingNote } from './typed-entry.mjs';
 import { rDataTables } from './r-data.mjs';
 import { csvWorkbook } from './csv.mjs';
 import { tutorInfo, tutorData, worksheetAIData, copilotSelection, localSummaryData } from './tutor-data.mjs';
@@ -33,7 +35,7 @@ import { worksheetRenderers } from './worksheet-markers';
 import { WorksheetClipboard, clipboardCells, pasteBlock } from './worksheet-clipboard.mjs';
 import { WorksheetDialog, needsWorksheetDialog, type DialogRequest } from './WorksheetDialog';
 import { hiddenBeside, sortBlock, sortBlocked } from './worksheet-edits.mjs';
-import { applyPageSetup, readPageSetup, cellAppearance, columnLabel, columnPixels, displayText, fittedWidths, fontFamily,
+import { applyPageSetup, readPageSetup, cellAppearance, columnLabel, columnPixels, fittedWidths, fontFamily,
   visibleActiveCell, visibleColumnIndexes, widthInCharacters } from './worksheet-appearance.mjs';
 import { worksheetAction, prepareShift } from './worksheet-actions.mjs';
 import { selectAdjacentCell, cellMovement, makeArrowKeyEditor } from './navigation';
@@ -292,7 +294,11 @@ function App() {
     try {
       if (commit && (edit.store.version !== edit.version || !workbook.sheets.some(sheet => sheet.store === edit.store)))
         throw new Error('The worksheet changed while you were typing. Check the cell and enter the value again.');
-      if (commit && edit.text !== edit.original && edit.store.type([[...edit.cell, edit.text]])) changed();
+      if (commit && edit.text !== edit.original && edit.store.type([[...edit.cell, edit.text]])) {
+        changed();
+        const note = readingNote(edit.text, edit.store.kind(...edit.cell), edit.store.entry(...edit.cell));
+        if (note) setMessage(note);
+      }
       if (!commit) setValue(edit.original);
       return true;
     } catch (error) {
@@ -331,8 +337,8 @@ function App() {
     // Numbers are edited as text too: Glide's number editor drops what cannot be part of a number, so NA typed over 9 was saved as 0.
     return {
       kind: GridCellKind.Text,
-      data: format ? store.entry(c, r) : raw,
-      numberFormat: format && store.entryFormat(c, r),   // the cell's editor shows the % of a percentage (navigation.tsx)
+      data: store.entry(c, r),
+      numberFormat: store.entryFormat(c, r),   // the cell's editor shows the % of a percentage (navigation.tsx)
       displayData, ...appearance,
       allowOverlay: !locked,
       readonly: locked
@@ -1207,12 +1213,12 @@ function App() {
     onCellsEdited={items => {
         attempt(() => {
           requireOneWorksheetArea(selectionRef.current, 'edit selected cells');
-          const applied = store.type(items.map(({
-            location: [c, r],
-            value
-          }) => [view.columns.at(c), view.rows.at(r), 'data' in value ? String(value.data ?? '') : '']));
+          const edits = items.map(({location: [c, r], value}): [number, number, string] =>
+            [view.columns.at(c), view.rows.at(r), 'data' in value ? String(value.data ?? '') : '']);
+          const applied = store.type(edits);
           if (applied) changed();
-          setMessage('Cell edits applied');
+          const [[c, r, text]] = edits;
+          setMessage(edits.length === 1 && readingNote(text, store.kind(c, r), store.entry(c, r)) || 'Cell edits applied');
         });
         return true;
       }} onDelete={() => {

@@ -167,11 +167,12 @@ extension Viewer {
                 catch let error as ReadBudgetFailure { throw error }
                 catch { continue }
                 for (column, read) in zip(columns, texts) {
-                    let values = read["values"] as? [String] ?? [], kinds = read["kinds"] as? [String] ?? []
-                    let title: String = values.first ?? ""
-                    bands[index, default: [:]][span, default: [:]][column] = span.hasTitle
-                        ? ["column": column, "title": title, "values": Array(values.dropFirst()), "kinds": Array(kinds.dropFirst())]
-                        : ["column": column, "title": "", "values": values, "kinds": kinds]
+                    let values = read["values"] as? [String] ?? [], kinds = read["kinds"] as? [String] ?? [], serials = read["serials"] as? [Any]
+                    var candidate = span.hasTitle
+                        ? RunRecordR.column(title: values.first ?? "", texts: Array(values.dropFirst()), kinds: Array(kinds.dropFirst()), serials: serials.map { Array($0.dropFirst()) })
+                        : RunRecordR.column(title: "", texts: values, kinds: kinds, serials: serials)
+                    candidate["column"] = column
+                    bands[index, default: [:]][span, default: [:]][column] = candidate
                 }
             }
             for (index, spans) in bands {

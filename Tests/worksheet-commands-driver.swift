@@ -307,13 +307,30 @@ extension AnalysisWorkflowTests {
             }
             try await wait { try await yes(reopened,"!document.querySelector('#portal textarea')") }
         }
-        for (text, value) in [("NA","NA"),("2026-03-09","2026-03-09"),("1,234.5","1234.5")] {
+        // 5/6/2020 is 5 June or 6 May, by the region of the Mac that runs this.
+        let order = WorksheetRegion.settings()["order"] as? String ?? ""
+        try check(try await yes(reopened,"window.statsDirectRegion.order==='\(order)'"), "the worksheet knows the order of dates of this Mac: " + order)
+        let regions = [("en_GB","dmy",false,"£"),("en_US","mdy",false,"$"),("de_DE","dmy",true,"€"),("sv_SE","ymd",true,"kr"),("ja_JP","ymd",false,"¥")]
+        for (name, order, comma, currency) in regions {
+            let read = WorksheetRegion.settings(region:Locale(identifier:name),language:Locale(identifier:name))
+            try check(read["order"] as? String == order && read["decimalComma"] as? Bool == comma && read["currency"] as? String == currency &&
+                      (read["months"] as? [String])?.count == 48, "dates, decimals and money are read as in " + name)
+        }
+        try check(["ar_EG","he_IL","fa_IR"].allSatisfy { name in
+            (WorksheetRegion.settings(region:Locale(identifier:name))["currency"] as? String)?.range(of:"\\p{Cf}",options:.regularExpression) == nil
+        }, "a currency sign is read without the marks of right-to-left writing")
+        let regional = order == "mdy" ? "2020-05-06" : order == "dmy" ? "2020-06-05" : "5/6/2020"
+        for (text, value, shown) in [("NA","NA","NA"),("2026-03-09","2026-03-09","2026-03-09"),("1,234.5","1234.5","1234.5"),("5/6/2020",regional,regional),
+                                     ("6%","0.06","6%"),("(5)","-5","-5"),("25:30","25:30:00","25:30:00")] {
             try await press(text)
             try await column(value + ",20,30,777")
+            _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});true")
+            try await wait { try await yes(reopened,"document.getElementById('cellValue').value==='\(shown)'") }
             _ = try await js(reopened,"statsDirectGrid.undo();true")
             try await column("10,20,30,777")
+            try await wait { try await yes(reopened,"document.getElementById('cellValue').value==='10'") }
         }
-        try check(true,"typing over a number stores what was typed, as one Undo step")
+        try check(true,"typing over a number stores the value that was typed with its format, as one Undo step")
         _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});statsDirectGrid.worksheetCommand('formatCells',{format:{numberFormat:'0%'}});true")
         try await press("4",sign:true)
         try await column("0.04,20,30,777")

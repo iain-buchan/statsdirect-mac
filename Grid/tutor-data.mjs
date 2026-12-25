@@ -6,6 +6,7 @@ import {hasData,populatedBounds} from './worksheet-r.mjs';
 import {hiddenAxes} from './analysis-visibility.mjs';
 import {columnEnd} from './analysis-source.mjs';
 import {indexRuns} from './worksheet-selection-policy.mjs';
+import {percentage as percentFormat} from './number-format.mjs';
 
 // A formula result that may be out of date or was never saved reads as empty text, so the used range alone can end above such
 // a cell or leave out its column. The extent reaches it, so that a whole column and the overview's last data row include the
@@ -153,7 +154,7 @@ function localBlock(sheet, index, selection) {
 // per-value decision for untouched custom formats with conditional sections.
 function percentage(store, column, row) {
   const key = column + ',' + row, style = store.formats?.get(key);
-  if (style?.numberFormat === '0%' || style?.numberFormat === '0.00%') return true;
+  if (percentFormat(style?.numberFormat)) return true;
   if (style?.reset || (style?.numberFormat && style.numberFormat !== store.initialFormats?.get(key)?.numberFormat)) return false;
   return store.cols[column]?.extra.get(row)?.percent === true;
 }
@@ -354,7 +355,7 @@ export function tutorData(workbook,sheetIndex,selection={},options={}) {
   // (Windows 5.4.13, WorksheetValueFormat: a unit only where all the numbers agree; the format itself never goes).
   // ConversationRScript.removeLocalFields decides which providers have it.
   const data=columns.map(c=>{let text=false,numbers=0,percentages=0;const values=Array.from({length:rowCount},(_,i)=>{
-    const r=firstRow+i-1,value=store.get(c,r),kind=cellKind(store,c,r);
+    const r=firstRow+i-1,value=store.label(c,r),kind=cellKind(store,c,r);
     characters+=value.length;if(kind==='error')hasErrors=true;
     if(!unavailable&&store.formulaUnavailable(c,r))unavailable=[c,r];
     if(value!==''&&kind!=='number')text=true;

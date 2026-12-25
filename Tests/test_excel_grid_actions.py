@@ -42,6 +42,67 @@ class GridWorkbook(unittest.TestCase):
                         ROOT/'FullEngine/publish/StatsDirectEngine.dylib'], check=True)
         return openpyxl.load_workbook(self.directory/'saved.xlsx')
 
+    # What Microsoft Excel for Mac 16.118 stores for each entry in the United Kingdom, and its number format, typed by hand.
+    ENTRIES = [
+        ('6%',0.06,'0%'), ('6.555%',0.06555,'0.00%'), ('(6%)',-0.06,'0%'), ('£5',5,'"£"#,##0_);[Red]\\("£"#,##0\\)'),
+        ('£1,234.50',1234.5,'"£"#,##0.00_);[Red]\\("£"#,##0.00\\)'), ('(£5)',-5,'"£"#,##0_);[Red]\\("£"#,##0\\)'), ('$5','$5','General'),
+        ('(5)',-5,'General'), ('1,234',1234,'#,##0'), ('1,234.5',1234.5,'#,##0.00'), ('1e3',1000,'0.00E+00'), ('12,34','12,34','General'),
+        ('0 1/2',0.5,'# ?/?'), ('2 13/25',2.52,'# ??/??'), ('10/100','10/100','General'), ('1/2',46054,'d-mmm'), ('5/6/2020',43987,'mm-dd-yy'),
+        ('31/12/2020',44196,'mm-dd-yy'), ('12/31/2020','12/31/2020','General'), ('2020-06-05',43987,'mm-dd-yy'), ('5 June 2020',43987,'d-mmm-yy'),
+        ('June 2020',43983,'mmm-yy'), ('29/2/2021','29/2/2021','General'), ('1/1/1900',1,'mm-dd-yy'), ('29/2/1900',60,'mm-dd-yy'), ('10:30',0.4375,'h:mm'),
+        ('10:30:15',0.43767361111111114,'h:mm:ss'), ('10:30:15.5',0.43767939814814816,'mmss.0'), ('10:30 PM',0.9375,'h:mm AM/PM'),
+        ('9:55:33 PM',0.9135763888888889,'h:mm:ss AM/PM'), ('24:00',1,'[h]:mm:ss'), ('25:30',1.0625,'[h]:mm:ss'), ('5/6/2020 10:30',43987.4375,'m/d/yy h:mm'),
+        ('TRUE',True,'General'), ('NA','NA','General'), ("'5",'5',None), ('SEPT2','SEPT2','General'), ('0012','0012',None),
+    ]
+
+    def stored(self, name):
+        # The numbers as they are in the file. openpyxl makes dates of them, and knows no 29 February 1900.
+        import re, xml.etree.ElementTree as ET, zipfile
+        s = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+        with zipfile.ZipFile(self.directory/name) as z:
+            sheet = ET.fromstring(z.read('xl/worksheets/sheet1.xml')); styles = ET.fromstring(z.read('xl/styles.xml'))
+            strings = [''.join(t.text or '' for t in i.iter(s+'t')) for i in ET.fromstring(z.read('xl/sharedStrings.xml'))] if 'xl/sharedStrings.xml' in z.namelist() else []
+        codes = {int(f.get('numFmtId')): f.get('formatCode') for f in styles.iter(s+'numFmt')}
+        ids = [int(x.get('numFmtId', 0)) for x in styles.find(s+'cellXfs')]
+        cells = {}
+        for c in sheet.iter(s+'c'):
+            kind, value = c.get('t'), c.findtext(s+'v')
+            text = ''.join(t.text or '' for t in c.iter(s+'t')) if kind == 'inlineStr' else strings[int(value)] if kind == 's' else value
+            number = ids[int(c.get('s', 0))]
+            cells[c.get('r')] = (value == '1' if kind == 'b' else text if kind in ('s','inlineStr','str') else float(value) if value else None,
+                                 codes.get(number) or openpyxl.styles.numbers.BUILTIN_FORMATS.get(number), number)
+        return cells
+
+    def test_typed_entries(self):
+        import json
+        doc = openpyxl.Workbook(); s = doc.active; s.title = 'Study'
+        kept = [('0.00','5/6/2020',43987,'0.00'), ('0.00','6%',0.06,'0.00'), ('0%','£5',5,'"£"#,##0_);[Red]\\("£"#,##0\\)'), ('0%','6',0.06,'0%'), ('"£"#,##0.00','5',5,'"£"#,##0.00'),
+                ('dd/mm/yyyy','7/6/2020',43989,'dd/mm/yyyy'), ('dd/mm/yyyy','45',45,'General'), ('@','5/6/2020','5/6/2020','@'), ('h:mm','11:15',0.46875,'h:mm')]
+        for row, (code, *_) in enumerate(kept, 1): s.cell(row,3).number_format = code; s.cell(row,3).font = Font(name='Arial',bold=True)
+        s['E3'] = 'end'                      # a word in row 1 would make it a row of column names
+        doc.save(self.directory/'seed.xlsx')
+        typed = [[0,r,entry] for r, (entry, *_) in enumerate(self.ENTRIES)] + [[2,r,entry] for r, (_,entry,*_) in enumerate(kept)]
+        (self.directory/'typed.json').write_text(json.dumps(typed))
+        self.flow('typed')
+        for name in ('saved.xlsx','new.xlsx'):
+            cells = self.stored(name)
+            for row, (entry, value, code) in enumerate(self.ENTRIES, 1):
+                with self.subTest(file=name, entry=entry):
+                    found, format, number = cells[f'A{row}']
+                    self.assertEqual(type(found) if isinstance(value,(str,bool)) else float, type(value) if isinstance(value,(str,bool)) else float)
+                    if isinstance(value,(str,bool)): self.assertEqual(found, value)
+                    else: self.assertAlmostEqual(found, value, 12)
+                    if code: self.assertEqual(format, code)
+                    # Excel's own short date and time follow the region of the reader, so they have to be named by their numbers.
+                    if code and code[0] != '"': self.assertLess(number, 164)
+        cells = self.stored('saved.xlsx')
+        for row, (before, entry, value, code) in enumerate(kept, 1):
+            with self.subTest(cell=before, entry=entry):
+                found, format, _ = cells[f'C{row}']
+                self.assertEqual(found, value) if isinstance(value,str) else self.assertAlmostEqual(found, value, 12)
+                self.assertEqual(format, code)
+        self.assertTrue(openpyxl.load_workbook(self.directory/'saved.xlsx')['Study']['C2'].font.bold)
+
     def test_rule_history(self):
         from openpyxl.formatting.rule import FormulaRule
         from openpyxl.worksheet.datavalidation import DataValidation

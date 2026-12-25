@@ -257,9 +257,21 @@ import WebKit
             if let result = results[key] { return result }
             guard !calculationBusy else { throw ChatGPTTutor.Failure(message:"A calculation is already running for this question. Wait for its result.") }
             calculationBusy = true; defer { calculationBusy = false }
+            // The same cells as an analysis form reads them, in which a date or a time also has its number.
+            var dataset = saved.value
+            if var columns = dataset["columns"] as? [[String:Any]] {
+                let request: [String:Any] = ["sheet":dataset["sheetIndex"] ?? 0,"sheetName":dataset["sheet"] ?? "","columns":columns.map { $0["index"] ?? 0 },
+                                             "first":dataset["firstRow"] ?? 0,"last":dataset["lastRow"] ?? 0]
+                let json = String(decoding:try JSONSerialization.data(withJSONObject:request),as:UTF8.self)
+                let read = try await viewer.learningJavaScript(doc,"window.statsDirectGrid.columnValues(\(json))")["columns"] as? [[String:Any]] ?? []
+                try check()
+                guard doc.gridVersion == saved.version, read.count == columns.count else { throw ChatGPTTutor.Failure(message:"The worksheet has changed. Read the data again before calculating.") }
+                for i in columns.indices { columns[i]["values"] = read[i]["values"]; columns[i]["serials"] = read[i]["serials"] }
+                dataset["columns"] = columns
+            }
             // The workbook's name and path as the Document holds them go with the dataset, so the record of the run points at the
             // file as a form run's does.
-            let output = try await TutorTools.run(operation:operation,dataset:saved.value,agreement:agreement,studyType:arguments["studyType"] as? String,workbookName:doc.workbookName,workbookPath:doc.workbookSourceURL?.path,preferences:SavedOptions.forRun) { [viewer] input in
+            let output = try await TutorTools.run(operation:operation,dataset:dataset,agreement:agreement,studyType:arguments["studyType"] as? String,workbookName:doc.workbookName,workbookPath:doc.workbookSourceURL?.path,preferences:SavedOptions.forRun) { [viewer] input in
                 try await withCheckedThrowingContinuation { continuation in viewer.analysisRequest(input,entry:"statsdirect_operation") { continuation.resume(with:$0) } }
             }
             try check()

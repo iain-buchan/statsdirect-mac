@@ -1,7 +1,7 @@
 import React from 'react';
 import { CompactSelection, GridCellKind, isObjectEditorCallbackResult, textCellRenderer,
   type DataEditorRef, type GridSelection, type Item, type GridCell, type ProvideEditorCallback, type ProvideEditorComponent } from '@glideapps/glide-data-grid';
-import { percentTyped } from './store.mjs';
+import { percentTyped } from './typed-entry.mjs';
 
 type Movement = readonly [-1 | 0 | 1, -1 | 0 | 1];
 const directions: Record<string, Movement> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], Enter: [0, 1] };

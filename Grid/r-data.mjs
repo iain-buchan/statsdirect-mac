@@ -101,8 +101,10 @@ export function rDataTables(workbook, currentSheet) {
       }
       const inferred = seen.size === 1 && seen.has('number') ? 'double' : seen.size === 1 && seen.has('boolean') ? 'logical'
         : seen.size === 1 && seen.has('datetime') ? (hasTime ? 'POSIXct' : 'Date') : 'character';
-      const metadata = store.headerRow ? col?.rMetadata : undefined;
-      columns.push({name: store.columnTitle(c,axes), type: metadata?.type ?? inferred, levels: metadata?.levels ?? [], naLevel: metadata?.naLevel ?? 0, ordered: metadata?.ordered ?? false, tzone: metadata?.tzone ?? 'UTC'});
+      const metadata = store.headerRow ? col?.rMetadata : undefined, type = metadata?.type ?? inferred;
+      // R reads a time in every value of a column of date-times. A date typed without one is that day at midnight.
+      if (type === 'POSIXct') for (const [i, text] of texts) if (kinds[i] === kindIndex('datetime') && text.length === 10) texts.set(i, text + ' 00:00:00');
+      columns.push({name: store.columnTitle(c,axes), type, levels: metadata?.levels ?? [], naLevel: metadata?.naLevel ?? 0, ordered: metadata?.ordered ?? false, tzone: metadata?.tzone ?? 'UTC'});
       data.push({col: index, rows, kinds, nums, texts, formulas: new Map(), extras});
     });
     const rowNames=kept && sheet.rRowNames?.length ? kept.map(r=>sheet.rRowNames[r-1-start]) : sheet.rRowNames ?? [];

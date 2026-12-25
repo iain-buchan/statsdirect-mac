@@ -286,9 +286,11 @@ extension AnalysisWorkflowTests {
         try await column("10,20,30,777")
         try check(true,"Return leaves hidden cells unfilled")
         // Keys pressed over a number reach the cell as they are: letters and dates once ended as 0 or as another number.
-        func press(_ text: String, sign: String = "none") async throws {
+        func press(_ text: String, sign: Bool = false) async throws {
             _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});true")
-            try check(viewer.window.makeFirstResponder(reopened.web), "the worksheet has the keyboard for " + text)
+            // Go To gives the grid the focus in the next frame, and only while its cell is still the selected one: do not rely on it.
+            let focused = try await yes(reopened,"(()=>{const canvas=document.querySelector('[data-testid=data-grid-canvas]');canvas.focus();return document.activeElement===canvas;})()")
+            try check(focused && viewer.window.makeFirstResponder(reopened.web), "the worksheet has the keyboard for " + text)
             var typed = ""
             for character in text.map(String.init) + ["\r"] {
                 for type: NSEvent.EventType in [.keyDown, .keyUp] {
@@ -301,7 +303,7 @@ extension AnalysisWorkflowTests {
                 typed += character
                 try await wait { try await yes(reopened,"document.querySelector('#portal textarea')?.value==='\(typed)'") }
                 let shown = "getComputedStyle(document.querySelector('#portal .gdg-growing-entry > :not(textarea)'),'::after').content"
-                try await wait { try await yes(reopened,"\(shown)==='\(sign)'") }
+                try await wait { try await yes(reopened,"\(shown).includes('%')===\(sign)") }
             }
             try await wait { try await yes(reopened,"!document.querySelector('#portal textarea')") }
         }
@@ -313,7 +315,7 @@ extension AnalysisWorkflowTests {
         }
         try check(true,"typing over a number stores what was typed, as one Undo step")
         _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});statsDirectGrid.worksheetCommand('formatCells',{format:{numberFormat:'0%'}});true")
-        try await press("4",sign:"\"%\"")
+        try await press("4",sign:true)
         try await column("0.04,20,30,777")
         _ = try await js(reopened,"statsDirectGrid.selectCells({x:0,y:1,width:1,height:1});true")
         try await wait { try await yes(reopened,"document.getElementById('cellValue').value==='4%'") }

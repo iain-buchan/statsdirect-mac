@@ -10,6 +10,9 @@
 if (fit$df.residual <= 0) stop("Plots are not relevant for a saturated model.")
 event_probability <- fitted(fit)
 leverage <- hatvalues(fit)
+# a pattern with a leverage of 1 is fitted exactly, whatever was observed there: there is
+# no fit without it to compare with, so it has no figures here
+leverage[leverage > 1 - 1e-10] <- NA
 pearson_residual <- residuals(fit, type = "pearson")
 deviance_residual <- residuals(fit, type = "deviance")
 delta_beta <- pearson_residual^2 * leverage / (1 - leverage)

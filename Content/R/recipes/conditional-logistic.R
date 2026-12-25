@@ -19,19 +19,48 @@ if (!requireNamespace("survival", quietly = TRUE)) install.packages("survival", 
 library(survival)
 sd_terms <- encodeString(names(predictors), quote = "`")
 sd_terms[names(predictors) == "."] <- "I(`.`)"
-# A predictor that does not vary within the strata, or that can be worked out from those before it, has no coefficient
-# of its own. R gives NA for it, but stops if it has one value throughout: such a predictor is left out of the model here
-sd_flat <- vapply(predictors, function(v) length(unique(v)) < 2, logical(1))
+# Apply complete-case selection before removing flat terms. Only variation inside
+# matched sets containing both cases and controls can inform the coefficients.
+# Subtracting a set-specific constant leaves every conditional odds ratio intact.
+sd_rows <- complete.cases(lowbwt)
+lowbwt <- lowbwt[sd_rows, , drop = FALSE]
+sd_sets <- split(seq_len(nrow(lowbwt)), match(stratum[sd_rows], unique(stratum[sd_rows])))
+sd_both <- vapply(sd_sets, function(i) length(unique(lowbwt[[sd_own[2]]][i])) > 1L, logical(1))
+if (!any(sd_both)) stop("At least one complete stratum must contain both a case and a control.")
+sd_groups <- sd_sets[sd_both]
+sd_start <- rep(NA_integer_, nrow(lowbwt))
+for (i in sd_groups) sd_start[i] <- i[1L]
+for (name in names(predictors)) {
+  z <- lowbwt[[name]]
+  lowbwt[[name]] <- ifelse(is.na(sd_start), 0, z - z[sd_start])
+}
+sd_flat <- vapply(lowbwt[names(predictors)], function(v) all(v == 0), logical(1))
+# The exact solver squares centred observations and returns a covariance matrix.
+# Keep ordinary units for fit. For extreme units, fit on rescaled differences
+# and let summary.coxph convert coefficients and SEs back after taking square roots.
+sd_unit <- vapply(lowbwt[names(predictors)[!sd_flat]], function(v) {
+  size <- max(abs(v))
+  if (!is.finite(size)) stop("Rescale the predictor to keep within-set differences finite.")
+  if (size < 1e-100 || size > 1e100) max(size, .Machine$double.xmin) else 1
+}, numeric(1))
+for (name in names(sd_unit)) lowbwt[[name]] <- lowbwt[[name]] / sd_unit[[name]]
 model <- reformulate(c(sd_terms[!sd_flat],
                        paste0("strata(", encodeString(sd_own[1], quote = "`"), ")")), as.name(sd_own[2]))
 fit <- clogit(model, data = lowbwt)
-if (!all(sd_flat)) print(summary(fit, conf.int = confidence))
+if (!all(sd_flat)) {
+  sd_summary <- summary(fit, conf.int = confidence, scale = unname(1 / sd_unit))
+  print(sd_summary)
+}
 
 # The report's lines to 6 places. The deviance is -2 times the log likelihood, the
 # likelihood ratio chi-square compares it with the model of no predictors (whose
 # log likelihood is -56 log 2 for 56 pairs), and McFadden's pseudo R-square is 1
 # minus the ratio of the two log likelihoods
-six <- function(x) ifelse(is.na(x), "*", formatC(x, digits = 6, format = "f", drop0trailing = TRUE))
+six <- function(x) {
+  if (!is.finite(x)) return("*")
+  if (x != 0 && (abs(x) < 1e-6 || abs(x) >= 1e12)) return(formatC(x, digits = 6, format = "e"))
+  formatC(x, digits = 6, format = "f", drop0trailing = TRUE)
+}
 pv <- function(p) {
   if (is.na(p)) "P = *" else if (p < 0.0001) "P < 0.0001" else
     paste("P =", formatC(p, digits = 4, format = "f", drop0trailing = TRUE))
@@ -42,7 +71,7 @@ cat("Deviance (-2 log likelihood) =", six(-2 * ll), "\n")
 cat("Deviance (likelihood ratio) chi-square =", six(2 * (ll - ll0)), " ",
     pv(if (all(sd_flat)) NA else pchisq(2 * (ll - ll0), sum(!is.na(coef(fit))), lower.tail = FALSE)), "\n")
 cat("Pseudo (McFadden) R-square =", six(1 - ll / ll0), "\n")
-s <- if (!all(sd_flat)) summary(fit)$coefficients
+s <- if (!all(sd_flat)) sd_summary$coefficients
 lab <- rownames(s)
 estimated <- if (!all(sd_flat)) which(!is.na(s[, "coef"]))
 for (i in estimated) {
@@ -50,7 +79,7 @@ for (i in estimated) {
       pv(s[i, "Pr(>|z|)"]), "\n")
 }
 for (name in c(names(predictors)[sd_flat], setdiff(lab, lab[estimated]))) cat(name, "* error: drop this variable *\n")
-ci <- if (!all(sd_flat)) summary(fit, conf.int = confidence)$conf.int
+ci <- if (!all(sd_flat)) sd_summary$conf.int
 for (i in estimated) {
   cat(lab[i], six(ci[i, 1]), six(ci[i, 3]), "to",
       six(ci[i, 4]), "\n")

@@ -19,6 +19,12 @@ if (!is.null(stratum)) stratum <- stratum[record]
 pct <- paste0(100 * confidence, "%")
 k <- max(stage)   # the number of groups
 if (is.null(scores) || length(scores) < k) scores <- seq_len(k)   # for the test for trend with more than two groups
+# The trend statistic is unchanged by a shift or a change of units. Remove the common
+# offset first, so large scores cannot swamp the small differences of interest in c'Vc.
+contrast <- scores[seq_len(k)]
+if (max(abs(contrast)) > .Machine$double.xmax / 2) contrast <- contrast / 2
+contrast <- contrast - contrast[1]
+if (max(abs(contrast)) > 0) contrast <- contrast / max(abs(contrast))
 if (!requireNamespace("survival", quietly = TRUE)) install.packages("survival", repos = "https://cloud.r-project.org")
 library(survival)
 
@@ -67,7 +73,8 @@ show_chi <- function(r, label) {
   chi <- tryCatch(sum(r$U[-k] * solve(r$V[-k, -k], r$U[-k])), error = function(e) NA)
   cat(label, six(chi), " ", pv(pchisq(chi, k - 1, lower.tail = FALSE)), "\n")
   if (k > 2) {
-    trend <- sum(r$U * scores)^2 / sum(outer(scores, scores) * r$V)
+    variance <- sum(outer(contrast, contrast) * r$V)
+    trend <- if (variance > 0) sum(r$U * contrast)^2 / variance else NA_real_
     cat("Chi-square for trend =", six(trend), " ", pv(pchisq(trend, 1, lower.tail = FALSE)), "\n")
   }
 }

@@ -14,6 +14,10 @@ if (!is.null(weights)) imr <- rep(imr, floor(weights))   # frequency weights: ea
 if (is.null(confidence) || !is.finite(confidence) || confidence <= 0 || confidence >= 1) confidence <- 0.95
 pct <- paste0(100 * confidence, "%")
 n <- length(imr)
+if (n < 2) stop("The Gini analysis needs at least two positive observations after applying the frequencies.")
+# The coefficient, coefficient of variation and Lorenz shares are dimensionless.
+magnitude <- floor(log2(max(imr)))
+if (abs(magnitude) > 400) imr <- imr / 2^min(1023, magnitude)
 
 # The Gini coefficient from the values in ascending order (the argument i lets
 # boot() below pass in a re-sample)
@@ -42,15 +46,19 @@ set.seed(seed)
 b <- eval(bquote(boot(imr, gini, R = .(boots))))
 cat("Re-samples =", b$R, "\n")
 print(b)
-ci <- boot.ci(b, conf = confidence, type = c("perc", "bca"), L = empinf(b, type = "jack"))
-print(ci)
+if (all(imr == imr[1])) {
+  cat("All observations are equal. Percentile limits are zero. The BCa interval is undefined.\n")
+} else {
+  ci <- boot.ci(b, conf = confidence, type = c("perc", "bca"), L = empinf(b, type = "jack"))
+  print(ci)
 
-# StatsDirect multiplies the limits, like the coefficient, by n / (n - 1) for the
-# unbiased estimator
-cat("Unbiased percentile", pct, "CI =", six(ci$percent[4] * n / (n - 1)), "to",
-    six(ci$percent[5] * n / (n - 1)), "\n")
-cat("Unbiased BCa", pct, "CI =", six(ci$bca[4] * n / (n - 1)), "to",
-    six(ci$bca[5] * n / (n - 1)), "\n")
+  # StatsDirect multiplies the limits, like the coefficient, by n / (n - 1) for the
+  # unbiased estimator
+  cat("Unbiased percentile", pct, "CI =", six(ci$percent[4] * n / (n - 1)), "to",
+      six(ci$percent[5] * n / (n - 1)), "\n")
+  cat("Unbiased BCa", pct, "CI =", six(ci$bca[4] * n / (n - 1)), "to",
+      six(ci$bca[5] * n / (n - 1)), "\n")
+}
 
 # Brown's (1994) index from the two components, live births and infant deaths,
 # with the countries in ascending order of the rate

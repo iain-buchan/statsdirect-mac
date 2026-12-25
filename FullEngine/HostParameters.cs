@@ -10,11 +10,8 @@ using StatsDirect.Utilities;
 
 internal static class HostParameters {
     static object Choice(string value, string label, bool selected = false) => new { value, label, selected };
-    // A report as the shared renderer writes it. Two templates give some of their figures no format (the fits of single records after logistic
-    // regression, the standardised Pearson residual after Poisson regression), and one that is missing came out as the number that stands for
-    // it, -1.7976931348623157E+308. It is * here, as in every other table.
-    internal static string Report(IRenderable renderable, ITemplateHost host) =>
-        new StatsDirect.TemplateProcessing.HtmlRenderer(host).Render(renderable).Replace(">" + Constant.MISSING + "<", ">" + Formatting.ASTERISK + "<");
+    // A report as the shared renderer writes it, which shows * for a missing figure (Windows 5.4.20).
+    internal static string Report(IRenderable renderable, ITemplateHost host) => new StatsDirect.TemplateProcessing.HtmlRenderer(host).Render(renderable);
     // What a number may be. A limit that the operation does not set is not a figure to show.
     static string Limits(string number, double least, double most, bool atLeast, bool atMost) =>
         atLeast && atMost ? $"Enter {number} from {least} to {most}." : atLeast ? $"Enter {number} of {least} or more." : atMost ? $"Enter {number} of {most} or less." : $"Enter {number}.";

@@ -71,8 +71,12 @@ function visibility(store, selection, columns, hide) {
     });
   }
   if (JSON.stringify(spans)===JSON.stringify(next)) return {changed:false,message:'Select the cells on either side of the hidden rows or columns.'};
+  const before=hiddenAxes(store), [c,r]=selection.current?.cell ?? [0,0];
   const changed=store.change(()=>{store.hiddenSpans=next;},()=>{store.hiddenSpans=previous;},64*(next.length+previous.length));
-  const axes=hiddenAxes(store), [c,r]=selection.current?.cell ?? [0,0];
+  // As in Excel, what was selected stays selected when rows or columns come into view, so that Sort can follow Unhide. A cursor in
+  // cells that are hidden goes to the nearest cell in view.
+  if (!hide && !(selection.current && (before.columns.hidden(c) || before.rows.hidden(r)))) return {changed};
+  const axes=hiddenAxes(store);
   function nearest(axis,i,limit) { const a=axis.next(i);return a<limit?a:axis.previous(limit-1); }
   return {changed, cell:[nearest(axes.columns,c,store.columns.length),nearest(axes.rows,r,store.rows)]};
 }

@@ -30,6 +30,28 @@ test('Freeze uses the active physical coordinate, toggles off, and has undo and 
   book.undo(); assert.deepEqual(store.freeze,{col:2,row:3});
   book.redo(); assert.deepEqual(store.freeze,{col:0,row:0});
 });
+test('A number typed or pasted in the way its cell shows numbers is that number, and the same entry elsewhere stays text',()=>{
+  const {book,store}=make({hiddenSpans:[],cells:[{row:9,col:0,text:'none',kind:'text'}]});
+  const codes=['0%','0.00%','#,##0.00'];
+  codes.forEach((numberFormat,c)=>{for(let r=0;r<12;r++)store.formats.set(c+','+r,{numberFormat});});
+  const typed=(c,text,r=0)=>{store.apply([[c,r,text]]);return [store.get(c,r),store.kind(c,r)];};
+  for(const [text,number] of [['6%','0.06'],['29%','0.29'],['5.1 %','0.051'],['-7.25%','-0.0725'],['.5%','0.005'],['+100%','1'],[' 12% ','0.12']]) {
+    assert.deepEqual(typed(0,text),[number,'number']);assert.deepEqual(typed(1,text),[number,'number']);
+    assert.deepEqual(typed(3,text),[text,'text']);assert.deepEqual(typed(2,text),[text,'text']);
+  }
+  for(const [text,number] of [['1,234.5','1234.5'],['-12,345,678','-12345678'],['1,300','1300']]) {
+    assert.deepEqual(typed(2,text),[number,'number']);assert.deepEqual(typed(0,text),[text,'text']);assert.deepEqual(typed(3,text),[text,'text']);
+  }
+  for(const text of ['1,23','12,34,567','9,007,199,254,740,993','1.234,5'])assert.deepEqual(typed(2,text),[text,'text']);
+  for(const text of ['%','6%%','six%','1e3%'])assert.deepEqual(typed(0,text),[text,'text']);
+  assert.deepEqual(typed(0,'0.4'),['0.4','number']);
+  assert.deepEqual(typed(0,'6%',9),['6%','text']);                          // the file has text in this cell
+  store.paste(0,3,'1%\t2%\t3,000\t4%\n5%\t6%\t7,000.25\t8');
+  assert.deepEqual([3,4].map(r=>[0,1,2,3].map(c=>store.get(c,r))),[['0.01','0.02','3000','4%'],['0.05','0.06','7000.25','8']]);
+  book.changed();
+  assert.deepEqual(book.export().sheets[0].cells.filter(c=>c.row===4).map(c=>c.kind),['number','number','number','number']);
+  store.undo();assert.equal(store.get(0,4),'');store.redo();assert.equal(store.get(0,4),'0.05');
+});
 test('Auto-fit Width measures only selected visible values and commits all widths together',async()=>{
   const {book,store}=make(), measured=[];
   const measure={measureText:text=>{measured.push(text);return {width:text.length*8};}};

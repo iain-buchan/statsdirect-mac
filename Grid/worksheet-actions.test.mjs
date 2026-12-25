@@ -28,6 +28,17 @@ for(const axis of ['Rows','Columns']) for(const verb of ['hide','unhide']) test(
   assert.equal(store.hiddenSpans.length,+hiding);
   assert.equal(store.get(1,1),'4');
 });
+for(const [axis,cells,lines] of [['Rows',rect(0,1,2,3),{columns:[],rows:[1,2,3]}],['Columns',rect(1,0,3,2),{columns:[1,2,3],rows:[]}]])
+  test('Unhide '+axis+' leaves the selection as it is, unless its cursor stood in hidden cells',async()=>{
+    const middle=()=>make({hiddenSpans:[{columns:axis==='Columns',first:2,last:2}]});
+    for(const selection of [cells,lines]) {
+      const w=middle();
+      assert.deepEqual(await act(w,selection,'unhide'+axis),{changed:true});
+      assert.deepEqual(w.sheets[0].store.hiddenSpans,[]);
+    }
+    assert.deepEqual((await act(middle(),rect(2,2),'unhide'+axis)).cell,[2,2]);
+    assert.deepEqual((await act(make(),cells,'hide'+axis)).cell,axis==='Rows'?[0,4]:[4,0]);
+  });
 test('paired analysis and Find omit filtered records and hidden columns',()=>{
   const w=make({hiddenSpans:[{first:2,last:2},{columns:true,first:2,last:2}]}), s=w.sheets[0].store;
   assert.deepEqual(s.paired(0,1).before,[1,3]);

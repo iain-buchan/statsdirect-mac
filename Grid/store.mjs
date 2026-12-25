@@ -168,6 +168,19 @@ function longWholeNumber(text) {
   return /^[+-]?\d+$/.test(text) && !Number.isSafeInteger(Number(text));
 }
 
+// A number typed or pasted in the way its cell shows numbers is that number, as in Excel: 6% where the worksheet shows percentages
+// (worksheet-appearance.mjs, displayText), 1,234.5 where it groups thousands. As text it would look like the numbers around it and
+// be missing from every analysis.
+function shownNumber(text, format) {
+  const entry = text.trim();
+  if (format === '0%' || format === '0.00%') {
+    if (/^[+-]?(?:\d+\.?\d*|\.\d+)\s*%$/.test(entry)) return Number((parseFloat(entry) / 100).toPrecision(15));
+  } else if (format === '#,##0.00' && /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?$/.test(entry)) {
+    const plain = entry.replaceAll(',', '');
+    if (!longWholeNumber(plain)) return Number(plain);
+  }
+}
+
 export class Column {
   constructor() {
     this.chunks = new Map();
@@ -595,11 +608,15 @@ export class GridStore {
       const beforeInput = moved ? new Uint8Array(index.size) : null, afterInput = moved ? new Uint8Array(index.size) : null;
       let k = 0, changed = 0;
       for (const [r, i] of index) {
-        const num = b.nums[i], text = Number.isNaN(num) ? b.texts.get(i) ?? '' : String(num);
+        let num = b.nums[i], text = Number.isNaN(num) ? b.texts.get(i) ?? '' : String(num);
         const current = col.get(r);
         const flags = col.flagsAt(r), input = flags >>> INPUT_SHIFT;
         const original = input ? {kind: KINDS[input - 1]} : flags & LOADED ? this.loaded(origins.get(col), r) : undefined;
         const explicit = b.kinds?.[i];
+        if (this.formats.size && Number.isNaN(num) && !explicit && !inserts.length && text !== current && original?.kind !== 'text') {
+          const shown = shownNumber(text, this.formats.get(c + ',' + r)?.numberFormat);
+          if (shown !== undefined) text = String(num = shown);
+        }
         const kind = text === '' ? BLANK : explicit ? KIND_INDEX.get(explicit) : deriveKind(text, original);
         const oldKind = col.kindAt(r);
         if ((col.formula.has(r) || results && this.formulaResult(before, r)) && (text !== current || kind !== oldKind)) throw new Error('Formula cells are read-only. Edit their formulas in Excel.');

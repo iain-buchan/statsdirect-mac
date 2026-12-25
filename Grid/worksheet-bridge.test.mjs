@@ -192,7 +192,8 @@ test('Sort waits while a row of the block is hidden, then keeps hidden IDs with 
   assert.equal(waiting.finish({...options,confirmed:true}),note);
   assert.deepEqual(w.text(),before);
   waiting.finish();w.render();
-  w.select(0,0,3,3);assert.equal(w.command('unhideRows').ok,true);w.render();
+  assert.equal(w.command('unhideRows').ok,true);w.render();
+  assert.equal(w.command('inspect').address,'A1:C3','the block stays selected, so that Sort can follow');
   w.messages.length=0;
   const dialog=open();
   assert.deepEqual(dialog.request.sortScope,{blocked:'',blockedBelow:'',hiddenColumns:1,hiddenBeside:[],hiddenRows:false});

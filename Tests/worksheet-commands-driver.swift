@@ -31,6 +31,10 @@ extension AnalysisWorkflowTests {
             return true
             """,arguments:["x":x,"y":y,"width":width,"height":height],in:nil,contentWorld:.page)
         }
+        func explain(_ wanted: String) async {
+            let note = try? await js(grid,"document.querySelector('footer [role=status]').textContent") as? String
+            print("WORKSHEET: waited for \(wanted). State \(grid.worksheetMenuState). Note: \(note ?? "none"). Status: \(viewer.status.stringValue)")
+        }
         func run(_ command: String) async throws {
             func find(_ menu: NSMenu?) -> NSMenuItem? {
                 for entry in menu?.items ?? [] {
@@ -41,11 +45,13 @@ extension AnalysisWorkflowTests {
             }
             guard let entry = find(NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "Worksheet" })?.submenu),
                   let action = entry.action else { throw NSError(domain:"Missing worksheet menu item " + command,code:1) }
-            try await wait { viewer.validateMenuItem(entry) }
+            do { try await wait { viewer.validateMenuItem(entry) } }
+            catch { await explain("the menu item " + command); throw error }
             try check(NSApp.sendAction(action,to:entry.target,from:entry), "native Worksheet menu dispatches " + command)
         }
         func flag(_ key: String,_ expected: Bool) async throws {
-            try await wait { grid.worksheetMenuState[key] as? Bool == expected }
+            do { try await wait { grid.worksheetMenuState[key] as? Bool == expected } }
+            catch { await explain("\(key) = \(expected)"); throw error }
         }
         func values(_ expected: String) async throws {
             try await wait { try await yes(grid,"statsDirectGrid.columnValues({columns:[0],first:2,last:5}).columns[0].values.join(',')==='\(expected)'") }

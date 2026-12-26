@@ -312,14 +312,23 @@ function useDataReason(p:any){
   };
   return {reason:baseline.current.changed?'':p.error,seen};
 }
-function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register}:{p:any,source:any,onSubmit:(v:any)=>void,onCancel:()=>void,initial:any,busy:boolean,embedded?:boolean,register?:(reader:()=>any)=>void}) {
-  const initialValue=()=>initial??(p.kind==='options'?Object.fromEntries(p.options.map((o:any)=>[o.value,o.selected])):['fields','settings'].includes(p.kind)?p.initial??Object.fromEntries(p.fields.map((o:any)=>[o.name,o.defaultValue??''])):p.kind==='selectList'?(p.defaultValue??[]):p.defaultValue??(p.kind==='option'?p.options[0]?.value:'')??'');
+function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register}:{p:any,source:any,onSubmit:(v:any)=>void,onCancel:()=>void,initial:any,busy:boolean,embedded?:boolean,register?:(reader:(preview?:boolean)=>any)=>void}) {
+  const initialValue=()=>initial??(p.kind==='options'?Object.fromEntries(p.options.map((o:any)=>[o.value,o.selected])):['fields','settings'].includes(p.kind)?p.initial??Object.fromEntries(p.fields.map((o:any)=>[o.name,o.defaultValue??''])):p.kind==='selectList'?(p.defaultValue??[]):p.defaultValue??'');
   const [value,setValue]=useState<any>(initialValue),[error,setError]=useState(''); const gridValue=useRef<()=>any>(()=>{throw new Error('Enter or select data.');}); const resolving=useRef(false);const {reason,seen}=useDataReason(p);
   const optionsPage=p.kind==='settings'||p.name==='graphicsOptions';
-  const entered=()=>p.kind==='grid'?gridValue.current():p.date?dateEntry(value):value;
-  useLayoutEffect(()=>{register?.(()=>entered());},[value,p.kind,register]);
+  const heading=p.kind==='settings'?'Current defaults':p.prompt==='Enter a value'&&p.kind==='confidence'?'Confidence level':p.prompt==='Enter a value'&&p.kind==='grid'?'Enter the data table':p.prompt||p.title;
+  // A set of options with no default opens with none chosen. A run without an answer marks them and stays on the form.
+  const [unanswered,setUnanswered]=useState(false),choices=useRef<HTMLDivElement>(null);
+  const entered=(preview=false)=>{
+    if(p.kind==='option'&&!p.options.some((o:any)=>o.value===value)){
+      if(!preview){setUnanswered(true);choices.current?.querySelector('input')?.focus();}
+      throw new Error(`Please choose one of the options under “${heading}”.`);
+    }
+    return p.kind==='grid'?gridValue.current():p.date?dateEntry(value):value;
+  };
+  useLayoutEffect(()=>{register?.((preview?:boolean)=>entered(preview));},[value,p.kind,register]);
   const tutorKey=useRef(Symbol());
-  useEffect(()=>{tutorInputs.set(tutorKey.current,()=>({prompt:p.prompt,name:p.name,kind:p.kind,value:entered()}));return()=>{tutorInputs.delete(tutorKey.current);};},[p,value]);
+  useEffect(()=>{tutorInputs.set(tutorKey.current,()=>({prompt:p.prompt,name:p.name,kind:p.kind,value:entered(true)}));return()=>{tutorInputs.delete(tutorKey.current);};},[p,value]);
   const Container=embedded?'div':'form';
   if(p.confirmPadding)return <section role="alertdialog" aria-labelledby="padding-title" aria-describedby="padding-warning"
     onKeyDown={e=>{if(e.key==='Escape'&&!busy){e.preventDefault();onSubmit(false);}}}>
@@ -331,11 +340,11 @@ function Prompt({p,source,onSubmit,onCancel,initial,busy,embedded=false,register
     </div>
   </section>;
   function submit(e:React.FormEvent){e.preventDefault();if(resolving.current)return;try{const v=entered();setError('');resolving.current=true;resolveInput(v).then(resolved=>{resolving.current=false;onSubmit(resolved);}).catch((err:Error)=>{resolving.current=false;setError(err.message);});}catch(e){setError(submitError(e));}}
-  return <Container className={embedded?'embedded-prompt':optionsPage?'settings-form':undefined} onSubmit={embedded?undefined:submit}><fieldset disabled={busy}><div className="prompt-body">{!(embedded&&p.kind==='boolean')&&<h2>{p.kind==='settings'?'Current defaults':p.prompt==='Enter a value'&&p.kind==='confidence'?'Confidence level':p.prompt==='Enter a value'&&p.kind==='grid'?'Enter the data table':p.prompt||p.title}</h2>}{p.rubric&&<p className="rubric">{p.rubric}</p>}{reason&&<p className="error" role="alert">{reason}</p>}
+  return <Container className={embedded?'embedded-prompt':optionsPage?'settings-form':undefined} onSubmit={embedded?undefined:submit}><fieldset disabled={busy}><div className="prompt-body">{!(embedded&&p.kind==='boolean')&&<h2>{heading}{unanswered&&' - please choose one'}</h2>}{p.rubric&&<p className="rubric">{p.rubric}</p>}{reason&&<p className="error" role="alert">{reason}</p>}
     {p.kind==='settings'?<><p>These defaults are saved for new analyses. Analyses already open keep their current settings.</p><div className="settings">{p.fields.map((f:any)=><div key={f.name} className="field">{f.kind==='boolean'?<label><input type="checkbox" disabled={f.disabled} checked={!!value[f.name]} onChange={e=>setValue({...value,[f.name]:e.target.checked})}/>{f.prompt}</label>:<label>{f.prompt}<select aria-label={f.prompt} value={value[f.name]} onChange={e=>setValue({...value,[f.name]:e.target.value})}>{f.options.map((o:any)=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>}{f.note&&<span className="hint">{f.note}</span>}</div>)}</div><p className="hint" hidden={!p.fields.some((f:any)=>f.name==='use-default-ci')}>Turn off “Use a default confidence interval” to choose confidence separately for each analysis. Methods that require an explicit confidence or probability still ask for it.</p></>:
     p.kind==='boolean'&&embedded?<label className="field checkbox-field"><input type="checkbox" checked={value===true} onChange={e=>setValue(e.target.checked)}/>{p.prompt}</label>:p.kind==='boolean'?<div className="yesno"><label><input type="radio" name={`boolean-${p.name}`} checked={value===true} onChange={()=>setValue(true)}/>Yes</label><label><input type="radio" name={`boolean-${p.name}`} checked={value!==true} onChange={()=>setValue(false)}/>No</label></div>:
     p.kind==='options'?<div className="choices">{p.options.map((o:any)=><label key={o.value}><input type="checkbox" checked={!!value[o.value]} onChange={e=>setValue({...value,[o.value]:e.target.checked})}/>{o.label}</label>)}</div>:
-    p.kind==='option'?<div className="choices">{p.options.map((o:any)=><label key={o.value}><input type="radio" name={`choice-${p.name}`} checked={value===o.value} onChange={()=>setValue(o.value)}/>{o.label}</label>)}</div>:
+    p.kind==='option'?<div className={unanswered?'choices unanswered':'choices'} ref={choices}>{p.options.map((o:any)=><label key={o.value}><input type="radio" name={`choice-${p.name}`} aria-invalid={unanswered||undefined} checked={value===o.value} onChange={()=>{setValue(o.value);setUnanswered(false);setError('');}}/>{o.label}</label>)}</div>:
     p.kind==='selectList'?<div className="choices">{p.allowNone&&!p.multiple&&<label><input type="radio" name={`list-${p.name}`} checked={value.length===0} onChange={()=>setValue([])}/>None</label>}{p.options.map((o:any)=><label key={o.value}><input type={p.multiple?'checkbox':'radio'} name={`list-${p.name}`} checked={value.includes(Number(o.value))} onChange={e=>setValue(p.multiple?(e.target.checked?[...value,Number(o.value)]:value.filter((x:number)=>x!==Number(o.value))):[Number(o.value)])}/>{o.label}</label>)}</div>:
     p.kind==='grid'?<DataInput onChooseColumns={()=>onSubmit({layout:"columns"})} p={p} source={source} initial={initial??p.initial} fieldOnly={embedded} onChange={f=>{gridValue.current=f;seen(f);}}/>:
     p.kind==='fields'?<OptionFields fields={p.fields} value={value} setValue={setValue}/>:
@@ -379,11 +388,11 @@ function PairedPrompt({p,source,initial,initialAgreement,busy,onSubmit}:{p:any,s
   </fieldset></form>;
 }
 function AnalysisForm({p,source,busy,initial,onSubmit,embedded=false,register}:{p:any,source:any,busy:boolean,initial?:any,onSubmit:(v:any)=>void,embedded?:boolean,register?:(reader:()=>any)=>void}) {
-  const readers=useRef(new Map<string,()=>any>()),values=useRef<any>({...p.values,...initial?.values}),timer=useRef<ReturnType<typeof setTimeout>>(),resolving=useRef(false);
+  const readers=useRef(new Map<string,(preview?:boolean)=>any>()),values=useRef<any>({...p.values,...initial?.values}),timer=useRef<ReturnType<typeof setTimeout>>(),resolving=useRef(false);
   const [error,setError]=useState('');
   const read=(preview=false)=>{
     const next={...values.current};
-    for(const field of p.fields)try{next[field.name]=readers.current.get(field.name)?.()??next[field.name];}catch(e){if(!preview)throw e;}
+    for(const field of p.fields)try{next[field.name]=readers.current.get(field.name)?.(preview)??next[field.name];}catch(e){if(!preview)throw e;}
     return {values:next,preview};
   };
   const latest=useRef({p,busy,onSubmit});latest.current={p,busy,onSubmit};

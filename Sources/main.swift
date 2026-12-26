@@ -182,6 +182,9 @@ final class Document {
 // to the context menu, from what the editor reported at the right-click.
 final class ReportWebView: WKWebView {
     weak var document: Document?
+    /// Said by the Learning page just before its right-click menu opens (learningHostScript): the tutor's conversation is under the
+    /// pointer and holds an answer from the AI.
+    var overAnswer = false
     /// The key pressed last. WebKit refuses an accent (Option-E) where a page has no place for text, before the page hears of the
     /// key. The page then makes one, a line in a report or the cell of a worksheet, and asks for the key once more (Report/editor.mjs,
     /// firstKey in Grid/build.mjs). It is sent as soon as WebKit takes text again, which it does a moment later, unless another key
@@ -207,16 +210,24 @@ final class ReportWebView: WKWebView {
     }
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
-        if let document, document.kind != "help" {
-            let navigationItems: Set<String> = ["WKMenuItemIdentifierGoBack", "WKMenuItemIdentifierGoForward", "WKMenuItemIdentifierReload"]
-            for item in menu.items {
-                // Legacy WebKit actions have the corresponding Back, Forward and Reload tags.
-                let navigationTag = [9, 10, 12].contains(item.tag) && item.action == NSSelectorFromString("forwardContextMenuAction:")
-                if navigationItems.contains(item.identifier?.rawValue ?? "") || navigationTag { menu.removeItem(item) }
-            }
-        }
+        if let document, document.kind != "help" { Self.removeNavigation(from: menu) }
         if let document, document.kind == "report", let viewer = NSApp.delegate as? Viewer { viewer.extendReportMenu(menu, for: document) }
         document?.rConsolePane?.extendChartMenu(menu)
+        if overAnswer, document?.kind == "learn" { AnswerReport.extend(menu, target: self, action: #selector(reportAnswer)) }
+        overAnswer = false
+    }
+    /// Back, Forward and Reload have no place in a page that is part of the app.
+    static func removeNavigation(from menu: NSMenu) {
+        let navigationItems: Set<String> = ["WKMenuItemIdentifierGoBack", "WKMenuItemIdentifierGoForward", "WKMenuItemIdentifierReload"]
+        for item in menu.items {
+            // Legacy WebKit actions have the corresponding Back, Forward and Reload tags.
+            let navigationTag = [9, 10, 12].contains(item.tag) && item.action == NSSelectorFromString("forwardContextMenuAction:")
+            if navigationItems.contains(item.identifier?.rawValue ?? "") || navigationTag { menu.removeItem(item) }
+        }
+    }
+    @objc private func reportAnswer() {
+        guard let document, let viewer = NSApp.delegate as? Viewer, !viewer.aiService.reportAnswer() else { return }
+        viewer.learningScript(document, "notice", AnswerReport.noMail)
     }
 }
 

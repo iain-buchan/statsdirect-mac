@@ -196,6 +196,11 @@ extension CopilotRegistration {
                         v.closeApproved = true; app.terminate(nil); return
                     }
                     if CommandLine.arguments.contains("--request-only") { try await requestChecks(v, scratch: scratch); try await requestAccountChecks(v, scratch: scratch); print("PASS: \(count) request checks complete"); v.closeApproved = true; app.terminate(nil); return }
+                    if CommandLine.arguments.contains("--answer-report") {
+                        try await answerReportChecks(v)
+                        print("PASS: \(count) checks of the report of an AI answer complete"); fflush(stdout)
+                        v.closeApproved = true; app.terminate(nil); return
+                    }
                     if mode?.hasPrefix("--audit-") == true || CommandLine.arguments.contains("--measure-economy") || CommandLine.arguments.contains("--guide-workflow") {
                         try await integration(v, scratch:scratch)
                         fflush(stdout)
@@ -227,6 +232,9 @@ extension CopilotRegistration {
                     try await ClaudeChecks.protocolChecks()
                     try await ClaudeChecks.app(v)
                     print("PASS: \(count-initial) Claude checks complete"); fflush(stdout)
+                    let claude = count
+                    try await answerReportChecks(v)
+                    print("PASS: \(count-claude) checks of the report of an AI answer complete"); fflush(stdout)
                     v.closeApproved = true
                     app.terminate(nil)
                 } catch { print("FAIL: \(error.localizedDescription)"); exit(1) }

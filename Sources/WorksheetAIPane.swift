@@ -681,6 +681,7 @@ final class WorksheetAIPlotLabel: NSTextField {
     private let quickItem = NSMenuItem(title: "Quick answers on this computer", action: nil, keyEquivalent: "")
     private let copilotDraftItem = NSMenuItem(title: "Prepare draft for Copilot", action: nil, keyEquivalent: "")
     private let copilotUsageItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let reportItem = NSMenuItem(title: AnswerReport.command, action: nil, keyEquivalent: "")
     /// Under a question that stayed here: "On this computer · Nothing sent to Copilot", or to Claude or Gemini.
     static func localContext(_ provider: AIProvider) -> String {
         "On this computer · Nothing sent to " + WorksheetEconomy.localProvider(provider)
@@ -814,7 +815,14 @@ final class WorksheetAIPlotLabel: NSTextField {
         copilotDraftItem.toolTip = WorksheetEconomy.draftHelp
         copilotUsageItem.identifier = NSUserInterfaceItemIdentifier("copilot-usage")
         copilotUsageItem.isEnabled = false
-        for item in [quickItem, copilotDraftItem, copilotUsageItem] { more.menu?.addItem(item) }
+        reportItem.identifier = NSUserInterfaceItemIdentifier("report-answer")
+        reportItem.target = self
+        reportItem.action = #selector(reportAnswer)
+        for item in [quickItem, copilotDraftItem, copilotUsageItem, reportItem] { more.menu?.addItem(item) }
+        transcript.reportAnswer = { [weak self] in
+            guard let self, self.hasAIAnswer else { return nil }
+            return { [weak self] in self?.reportAnswer() }
+        }
         more.menu?.delegate = self
         input.changed = { [weak self] in self?.draftEdited() }
         let headerBar = NSStackView(views: [label, workbookLabel, NSView(), more, close])
@@ -1749,6 +1757,7 @@ final class WorksheetAIPlotLabel: NSTextField {
         newConversationItem.isEnabled = !isBusy && chat != nil
         updateBrowseItem()
         updateCopilotMenu()
+        reportItem.isHidden = !hasAIAnswer
         accountItem.isHidden = disabled
         accountItem.isEnabled = !disabled
         connection.isHidden = false
@@ -3509,6 +3518,12 @@ final class WorksheetAIPlotLabel: NSTextField {
         showMethodList(workbook)
     }
 
+    /// Whether the conversation holds an answer from the AI, which can be reported to StatsDirect.
+    private var hasAIAnswer: Bool { conversation?.messages.contains(where: AnswerReport.isAnswer) == true }
+    @objc private func reportAnswer() {
+        if !viewer.aiService.reportAnswer() { showNotice(AnswerReport.noMail) }
+    }
+
     private func updateBrowseItem() {
         browseItem.isHidden = workbook.map { !hasData($0) } ?? true
         browseItem.isEnabled = !isBusy && !TutorPolicy.disabled
@@ -3863,6 +3878,6 @@ extension Viewer {
 
 extension WorksheetAIPane: NSMenuDelegate {
     /// The More menu's Copilot items follow the provider, the connection and the draft as the menu opens, and Browse methods follows
-    /// what the workbook holds.
-    func menuNeedsUpdate(_ menu: NSMenu) { updateCopilotMenu(); updateBrowseItem() }
+    /// what the workbook holds. The report of an answer is there once there is one.
+    func menuNeedsUpdate(_ menu: NSMenu) { updateCopilotMenu(); updateBrowseItem(); reportItem.isHidden = !hasAIAnswer }
 }

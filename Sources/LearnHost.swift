@@ -5,12 +5,18 @@ import UniformTypeIdentifiers
 // The Learning page talks to its host through window.statsDirectHost (Learn/HOST-CONTRACT.md); on the Mac it forwards to the WebKit message handler.
 // What people type there stays as typed: a name, a course title or a search is never corrected, and a question or an answer is marked but not
 // changed. A change also took the click that ended the word, on Ask for instance.
+// Before the right-click menu opens, the page says whether the pointer is over the tutor's conversation and an answer from the AI stands
+// there, which can then be reported to StatsDirect (Windows 5.4.30). A study guide is no answer from the AI.
 let learningHostScript = WKUserScript(source: """
 window.statsDirectHost={platform:'mac',postMessage:body=>window.webkit?.messageHandlers?.statsDirectLearn?.postMessage(body)};
 addEventListener('focusin',event=>{
   const field=event.target;
   if(field.matches?.('textarea'))field.setAttribute('autocorrect','off');
   else if(field.matches?.('input'))field.setAttribute('spellcheck','false');
+},true);
+addEventListener('contextmenu',event=>{
+  const answered=[...document.querySelectorAll('#messages .message:not(.user) .message-label')].some(label=>!label.textContent.startsWith('STUDY GUIDE'));
+  window.webkit?.messageHandlers?.statsDirectLearn?.postMessage({action:'answerMenu',answer:answered&&!!event.target.closest?.('.chat')});
 },true);
 """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
 
@@ -121,6 +127,8 @@ extension Viewer {
                 if let event = doc.learningReplyEvent { learningScript(doc,"resumeReply",event) }
                 if doc.initialLearningView == "options" { doc.initialLearningView = nil; learningScript(doc,"showOptions",NSNull()) }
             } catch { learningScript(doc,"loadError",error.localizedDescription) }
+        case "answerMenu":
+            (web as? ReportWebView)?.overAnswer = body["answer"] as? Bool == true
         case "save":
             // Host contract 3: the save's revision comes back unchanged, as an integer, in saved or, when the record is not saved,
             // in saveFailed, which says whether this window's record was saved separately and why it was not saved.

@@ -194,3 +194,16 @@ test('Rows hidden or filtered out in Excel are announced when they hold data', (
   assert.equal(load([{columns: false, first: 2, last: 3}]), true);   // an analysis of the column reads these
   assert.equal(load([{columns: true, first: 1, last: 1}, {columns: false, first: 4, last: 8}]), true);
 });
+
+test('a notice that asks for the save goes with the save', () => {
+  const book = new WorkbookStore();
+  book.load({ ...fixture(), importNotice: 'Formulas are corrected. Save the workbook. Enter C2 again.', savedNotice: 'Enter C2 again.' });
+  assert.equal(book.importNotice, 'Formulas are corrected. Save the workbook. Enter C2 again.');
+  book.saved('other.xlsx');
+  assert.deepEqual([book.name, book.importNotice], ['other.xlsx', 'Enter C2 again.']);
+  book.load({ ...fixture(), importNotice: 'Imported values.' });
+  book.saved('values.xlsx');
+  assert.equal(book.importNotice, 'Imported values.');
+  book.load(fixture());
+  assert.equal(book.importNotice, '');
+});

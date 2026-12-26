@@ -231,11 +231,12 @@ public static partial class WorkbookIO {
         public override TransformedSymbol Name(ModContext ctx, SymbolRange range, string name)
             => DeletedTables.Contains(name) ? Gone(ctx, range) : base.Name(ctx, range, name);
         public override TransformedSymbol StructureReference(ModContext ctx, SymbolRange range, string table, StructuredReferenceArea area, string firstColumn, string lastColumn)
-            => DeletedTables.Contains(table) || Tables.Any(t => t.Is(table) && t.Loses(firstColumn, lastColumn)) ? Gone(ctx, range)
+            => DeletedTables.Contains(table) || Tables.Any(t => t.Is(table) && t.Loses(Text(ctx, range), firstColumn, lastColumn)) ? Gone(ctx, range)
                 : base.StructureReference(ctx, range, table, area, firstColumn, lastColumn);
+        static string Text(ModContext ctx, SymbolRange range) => ctx.Formula.Substring(range.Start, range.Length);
         // Excel saves the name of the table with every such reference. One without it belongs to the table that holds the formula.
         public override TransformedSymbol StructureReference(ModContext ctx, SymbolRange range, StructuredReferenceArea area, string firstColumn, string lastColumn)
-            => Step(ctx.Sheet) != null && Tables.Any(t => t.Loses(firstColumn, lastColumn))
+            => Step(ctx.Sheet) != null && Tables.Any(t => t.Loses(Text(ctx, range), firstColumn, lastColumn))
                 ? throw new Exception($"A formula in '{ctx.Sheet}' reads a table column that would be deleted. Change that formula in Excel first.")
                 : base.StructureReference(ctx, range, area, firstColumn, lastColumn);
         public override TransformedSymbol Function(ModContext ctx, SymbolRange range, string sheet, ReadOnlySpan<char> function, IReadOnlyList<TransformedSymbol> arguments)

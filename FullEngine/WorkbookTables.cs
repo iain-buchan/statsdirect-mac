@@ -39,6 +39,7 @@ public static partial class WorkbookIO {
         bool totals;                                // it loses its totals row
         int newFirst, newLast, newTop, newBottom;
         readonly HashSet<string> lost = new(StringComparer.OrdinalIgnoreCase);
+        List<string> headings;                      // of all its columns, once it is to lose some
         // The cells of the data row beside the new ones: how they look, and Excel's mark of a formula with a dynamic array.
         readonly Dictionary<int, (string style, string metadata)> looks = new();
 
@@ -94,7 +95,8 @@ public static partial class WorkbookIO {
             if (PartRelations(source, Part).Any(r => r.type.EndsWith("/queryTable")))
                 throw new Exception($"A query fills this Excel table ({address}). Delete its columns in Excel.");
             var deleted = Enumerable.Range(Left, fields.Count).Where(c => c >= step.Start && c <= end).ToList();
-            lost.UnionWith(deleted.Select(c => Heading(fields[c - Left])));
+            headings = fields.Select(Heading).ToList();
+            lost.UnionWith(deleted.Select(c => headings[c - Left]));
             // Excel shows the rows again that a filter of a deleted column hides. The worksheet cannot tell them from rows hidden by hand.
             if (Root.Descendants(S + "filterColumn").Any(f => f.HasElements && deleted.Contains(Left + (int)f.Attribute("colId"))))
                 throw new Exception($"A filter on this column hides rows of an Excel table ({address}). Clear the filter in Excel first.");
@@ -107,7 +109,9 @@ public static partial class WorkbookIO {
 
         public bool Is(string name) => string.Equals(name, Name, StringComparison.OrdinalIgnoreCase);
         // A reference to a run of columns goes with either end of it, as in Excel. One that has lost only a column in between stays as it is.
-        public bool Loses(string from, string to) => lost.Contains(from ?? "") || lost.Contains(to ?? "");
+        // The headings are read here, since the parser takes a colon in one for the colon of a run.
+        public bool Loses(string reference, string from, string to) => lost.Count > 0 &&
+            (ReadColumns(reference, reference.IndexOf('[') + 1, headings, false, out _)?.Headings ?? new() { from ?? "", to ?? "" }).Any(lost.Contains);
 
         // A reference to exactly the data rows takes in every row that is inserted in them, the first and the last included. Any other
         // reference follows its cells, and so does one to a single row: in a table of one row, C3*2 must not become C3:C4*2.

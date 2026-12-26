@@ -693,6 +693,90 @@ class WorksheetTests(unittest.TestCase):
             ws = openpyxl.load_workbook(self.out).active
             self.assertEqual((ws['F1'].value, ws['F2'].value), (first, second))
 
+    def test_table_headings_with_a_colon(self):
+        # Excel writes the colon as it is. It is not the one between the first and the last column of a run.
+        self.trial('Trial[[#This Row],[Time (hh:mm)]]*2', names=('Group', 'Time (hh:mm)', 'Time: day 2'))
+        texts = ['SUM(Trial[Time (hh:mm)])', 'SUM(Trial[[Time (hh:mm)]:[Time: day 2]])', 'COUNTA(Trial[[#All],[Group]:[Time (hh:mm)]])', 'SUM(Trial[[Time: day 2]])', 'COUNTA(Trial[Group])']
+        for r, text in enumerate(texts, 1):
+            self.study.cell(r, 7, '=' + text)
+        self.book.save(self.source)
+        opened = self.open(self.source)
+        self.assertIsNone(opened.get('importNotice'))
+        for step, wanted in ((shift('insertColumns', col=0), texts), (shift('deleteColumns', col=2), ['SUM(#REF!)', 'SUM(#REF!)', 'COUNTA(#REF!)'] + texts[3:]),
+                             (shift('deleteColumns', col=3), [texts[0], 'SUM(#REF!)', texts[2], 'SUM(#REF!)', texts[4]])):
+            with self.subTest(step=step):
+                self.shifted(opened, [step])
+                ws = openpyxl.load_workbook(self.out).active
+                self.assertEqual([ws.cell(r, 8 if step['kind'] == 'insertColumns' else 6).value for r in range(1, 6)], ['=' + w for w in wanted])
+
+    def test_formulas_that_earlier_versions_damaged(self):
+        # Mac versions until 1.3.1 left out Excel's apostrophes, and cut a heading in two at a colon, whenever a change moved cells.
+        # Such a workbook is put right as it opens. What a cut heading stood for cannot be told from a run of columns.
+        names = ('Dose [mg]', "It's double", 'Patient #', "Patients'", 'a]b', 'Dose', 'Dose: day 1', 'Weight [kg]: day 1', 'Weight [kg]', '1:1')
+        mended = {
+            'SUM(Trial[Dose [mg]])': "SUM(Trial[Dose '[mg']])", 'COUNTA(trial[patient #])': "COUNTA(trial[patient '#])", "SUM(Trial[It's double])": "SUM(Trial[It''s double])",
+            "COUNTA(Trial[Patients'])": "COUNTA(Trial[Patients''])", 'Trial[[#This Row],[a]b]]*2': "Trial[[#This Row],[a']b]]*2", 'SUM(Trial[[#All],[Dose [mg]]:[a]b]])': "SUM(Trial[[#All],[Dose '[mg']]:[a']b]])",
+            'IF(SUM(Trial[Dose [mg]])>1,"Trial[Dose [mg]] isn\'t",\'It\'\'s 1\'!A1)': 'IF(SUM(Trial[Dose \'[mg\']])>1,"Trial[Dose [mg]] isn\'t",\'It\'\'s 1\'!A1)'}
+        mended.update({'SUM([1]Other[Dose],[1]Other[[#All],[Dose]])': 'SUM([1]!Other[Dose],[1]!Other[[#All],[Dose]])', 'SUM([12]Other[Dose])+SUM(Trial[Dose [mg]])': "SUM([12]!Other[Dose])+SUM(Trial[Dose '[mg']])"})
+        fine = ["SUM([1]!Other[Dose '[mg']])", 'SUM([1]!Other[Dose])', "'[1]It''s 1'!A1", '[1]Sheet1!A1', "SUM(Trial[Dose '[mg']])", 'SUM(Trial[[Dose]:[Dose: day 1]])', 'SUM(Trial[Dose])', 'SUM(Trial[])', 'ROWS(Trial)', 'SUM(A1:B2)', '"Trial[Dose [mg]]"']
+        unknown = ['SUM(Other[Dose [mg]])', 'SUM([1]!Trial[Dose [mg]])', 'SUM(Trial[Dose [g]])', 'SUM(Trial[Dose [mg]']
+        cut = ['SUM(Trial[[Dose]:[ day 1]])', 'SUM(Trial[[#This Row],[Dose]:[ day 1]])', 'SUM(Trial[[Patients\']:[Weight [kg]]])', 'SUM(Trial[Weight [kg]])',
+               'SUM([1]Other[Dose [mg]])', 'SUM([1]Other[[Dose]:[ day 1]])', "SUM([1]Other[It's])", 'SUM([1]Other[[x]])', 'SUM(Trial[1])', 'SUM(Trial[Dose [mg]],Trial[Dose])x',
+               'SUM([1]Other[Dose]', 'SUM(Trial[Dose [mg]])&"']
+        ws = self.study
+        ws.delete_rows(1, 5)
+        for r, row in enumerate([names] + [range(1, 11)] * 3, 1):
+            for c, value in enumerate(row, 1):
+                ws.cell(r, c, value)
+        ws.add_table(Table(displayName='Trial', ref='A1:J4'))
+        self.book.create_sheet("It's 1")['A1'] = 1
+        self.book.defined_names.add(DefinedName('Doses', attr_text='Trial[Dose [mg]]'))
+        def written(*texts):
+            for r in range(20, 60):
+                ws.cell(r, 12).value = '=' + texts[r - 20] if r - 20 < len(texts) else None
+            self.book.save(self.source)
+            table = parts(self.source)['xl/tables/table1.xml'].decode()
+            column = '<tableColumn id="6" name="Dose"'
+            self.assertIn(column + ' />' if column + ' />' in table else column + '/>', table)
+            repack(self.source, {'xl/tables/table1.xml': re.sub(column + ' ?/>', column + '><calculatedColumnFormula>Trial[[#This Row],[Dose [mg]]]*2</calculatedColumnFormula></tableColumn>', table).encode()})
+            return self.open(self.source)
+        def saved(opened, *steps):
+            self.save(opened, [tab(shifts=list(steps)), tab("It's 1")])
+            book = openpyxl.load_workbook(self.out)
+            return [c.value[1:] for c in book['Study']['L'] if c.value], book.defined_names['Doses'].attr_text, self.column_formula()
+        told = 'An earlier version of StatsDirect saved formulas in this workbook in a form that Excel cannot read. They are corrected here. Save the workbook to keep the correction.'
+        opened = written(*mended, *fine, *unknown)
+        self.assertEqual((opened['importNotice'], opened['savedNotice']), (told, ''))
+        right = [*mended.values(), *fine, *unknown]
+        self.assertEqual([c['formula'] for c in opened['sheets'][0]['cells'] if c['col'] == 11], right)
+        # Saved as it was opened, and after a change.
+        self.assertEqual(saved(opened), (right, "Trial[Dose '[mg']]", "Trial[[#This Row],[Dose '[mg']]]*2"))
+        self.assertIsNone(self.open(self.out).get('importNotice'))
+        opened = written(*mended)
+        self.assertEqual(saved(opened, shift('insertRows', row=8)), (list(mended.values()), "Trial[Dose '[mg']]", "Trial[[#This Row],[Dose '[mg']]]*2"))
+        # A workbook with nothing wrong is saved as it is, to the byte.
+        self.assertTrue(self.request('save', id=self.open(self.out)['id'], path=str(self.source), sheets=[dict(name=n, cells=[]) for n in ('Study', "It's 1")])['ok'])
+        self.assertEqual(self.source.read_bytes(), self.out.read_bytes())
+        # A formula that several cells share.
+        written(*mended)
+        sheet = parts(self.source)['xl/worksheets/sheet1.xml'].decode()
+        repack(self.source, {'xl/worksheets/sheet1.xml': sheet.replace('<f>SUM(Trial[Dose [mg]])</f>', '<f t="shared" ref="L20:L21" si="0">SUM(Trial[Dose [mg]])</f>').replace(
+            '<f>COUNTA(trial[patient #])</f>', '<f t="shared" si="0"/>').encode()})
+        self.save(self.open(self.source), [tab(), tab("It's 1")])
+        shared = [f for f in ET.fromstring(parts(self.out)['xl/worksheets/sheet1.xml']).iter(NS + 'f') if f.get('t') == 'shared']
+        self.assertEqual([(f.get('ref'), f.get('si'), f.text) for f in shared], [('L20:L21', '0', "SUM(Trial[Dose '[mg']])"), (None, '0', None)])
+        # Those that only the user can put right are named, and stay as they are.
+        opened = written('SUM(Trial[Dose [mg]])', cut[0])
+        self.assertEqual(opened['importNotice'], told.replace('here. Save', 'here, except in Study!L21. Save').replace('correction.', 'correction, and enter that formula again in Excel.'))
+        self.assertEqual(opened['savedNotice'], 'An earlier version of StatsDirect saved the formula in Study!L21 in a form that Excel cannot read. Enter that formula again in Excel.')
+        self.assertEqual(saved(opened)[0], ["SUM(Trial[Dose '[mg']])", cut[0]])
+        again = self.open(self.out)
+        self.assertEqual((again['importNotice'], again['savedNotice']), (opened['savedNotice'],) * 2)
+        for texts, places in ((cut[:4], 'Study!L20, Study!L21, Study!L22, Study!L23'), (cut, 'Study!L20, Study!L21, Study!L22, Study!L23, Study!L24 and 7 more')):
+            opened = written(*texts)
+            self.assertIn(f'They are corrected here, except in {places}. Save', opened['importNotice'])
+            self.assertEqual(opened['savedNotice'], f'An earlier version of StatsDirect saved the formulas in {places} in a form that Excel cannot read. Enter those formulas again in Excel.')
+
     def test_formulas_keep_their_text(self):
         # A change elsewhere in the workbook leaves a formula as it was written, whether its cell holds the text or shares that of another cell.
         texts = ["SUM(Trial[It''s double])", "SUM(Trial[Dose '[mg'] '#1])", "Trial[[#This Row],[It''s double]]", "SUM( Trial[ [#Data] , [Dose '[mg'] '#1] ] )",

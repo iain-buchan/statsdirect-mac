@@ -11,6 +11,7 @@ import {InstantAnswers} from './instant-answers.mjs';
 import {columnName,MAX_ROWS} from './store.mjs';
 import {dateEntry} from './typed-entry.mjs';
 import {EntryTable} from './entry-table.mjs';
+import {excelValues,shownOnly} from './excel-clipboard.mjs';
 import {rowRangeText} from './analysis-visibility.mjs';
 import {columnsWanted,worksheetInput,worksheetInputFrom,worksheetRows,refusedWorksheetAnswer,worksheetSliceInput,sortSource,sliceHeadingChoices,sliceHeading,sliceData,sliceRequest,HEADINGS_ONLY} from './operation-data.mjs';
 import {selectAdjacentCell, cellMovement, arrowKeyEditor} from './navigation';
@@ -197,7 +198,7 @@ function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOn
     setDataCol(d=>available(d)?d:undefined);setIdCols(a=>a.filter(available));setBlockCol(b=>available(b)?b:undefined);setOutcomeCols(a=>a.filter(available));},[source]);
   const [table,setTable]=useState(()=>new EntryTable(p,null,sheetAnswer?undefined:initial));
   const [revision,refresh]=useState(0),[showTitles,setShowTitles]=useState(false);
-  const [selection,setSelection]=useState(empty),[cell,setCell]=useState(''),[error,setError]=useState(table.error);
+  const [selection,setSelection]=useState(empty),[cell,setCell]=useState(''),[error,setError]=useState(table.error),[pasted,setPasted]=useState('');
   const container=useRef<HTMLDivElement>(null),[width,setWidth]=useState(700);
   const grid=useRef<DataEditorRef>(null);
   useEffect(()=>{
@@ -240,8 +241,14 @@ function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOn
     });
   },[useSheet,source,selected,first,last,noData,table,revision,byIdentifier,dataCol,idCols,blockCol,outcomeCols,drafts,described,headingError,sliceError,groupEditor,groupRanges,p]);
   const apply=(change:()=>void)=>{try{if(loading)return;change();table.error='';setError('');refresh(n=>n+1);}catch(e){setError((e as Error).message);}};
-  const paste=(text:string)=>apply(()=>table.paste(text,c,r));
-  useEffect(()=>{window.statsDirectOperation.pasteText=paste;return()=>{delete window.statsDirectOperation.pasteText;};});
+  // Cells copied in Excel come with their full values. The Paste command of the menu brings them only to a table that has the keyboard.
+  const paste=(text:string,known?:any)=>apply(()=>{
+    const values=excelValues(text,known?.excel);
+    if(values)table.pasteValues(values,c,r);else table.paste(text,c,r);
+    setPasted(values||known?.excel===undefined?'':shownOnly(text));
+  });
+  const pasteKeys=(text:string,known?:any)=>{if(!container.current?.contains(document.activeElement))return false;paste(text,known);return true;};
+  useEffect(()=>{Object.assign(window.statsDirectOperation,{pasteText:paste,pasteKeys});return()=>{delete window.statsDirectOperation.pasteText;delete window.statsDirectOperation.pasteKeys;};});
   function edit(value:string){apply(()=>store.apply([[c,r,value]]));}
   if(longOnly&&!longLayout&&!sliceError)return <div className="data-input"><p>This layout needs a live worksheet with a data column and group identifiers. Entered data and lesson examples use separate columns.</p><button type="button" onClick={onChooseColumns}>Use separate columns</button><button type="button" onClick={()=>{setUseSheet(true);native('refresh');}}>Refresh worksheet</button></div>;
   return <div className="data-input"><p className="hint">{p.mode?.startsWith('Text')?'Select labels or text for this step.':'Select measurements or counts for this step.'}</p>
@@ -268,8 +275,8 @@ function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOn
       <p className="selection">Selected order: {selected.map(i=>source.columns[i]).join(' → ')||'None'}</p></>}<div className="row-range"><label>First worksheet row<input type="number" min={source.firstRow} value={first} onChange={e=>setRowOverride({first:e.target.value,last})}/></label><label>Last worksheet row<input type="number" max={source.rows} value={last} onChange={e=>setRowOverride({first,last:e.target.value})}/></label></div>{noData?<p key={noDataPointed} ref={noDataNote} tabIndex={-1} role="alert" className="error no-data">{HEADINGS_ONLY}</p>:<p className="hint">{suggestedRows.matched&&!rowOverride?'The row range is that of the earlier selection, which this one is matched to row by row.':'The row range follows the selected cells or columns.'} {source.hiddenSpans?.length?'Hidden rows and columns are excluded. ':''}Missing cells inside this range retain their worksheet positions.</p>}</>}
     </>:<fieldset disabled={loading} aria-busy={loading}>{loading&&<p role="status">Loading selected worksheet data…</p>}<div className="grid-tools"><button type="button" onClick={()=>{window.statsDirectOperation.pasteText=paste;native('paste');}}>Paste data</button>{!p.fixedRows&&<button type="button" disabled={rows===MAX_ROWS} onClick={()=>apply(()=>table.dimensions(Math.min(MAX_ROWS,rows+10),titles.length))}>+ 10 rows</button>}{titles.length<table.maxColumns&&<button type="button" onClick={()=>apply(()=>table.dimensions(rows,titles.length+1))}>+ Column</button>}{titles.length>p.minColumns&&<button type="button" onClick={()=>apply(()=>{table.dimensions(rows,titles.length-1);setSelection(empty);})}>Remove last column</button>}<span>{rows} rows × {titles.length} columns</span></div>
       {p.rowLabels&&<p>Rows: {p.rowLabels.join(' / ')}</p>}<label className="cell-editor">Row {r+1}, column {c+1}<input value={cell} aria-label="Selected data cell" onChange={e=>{setCell(e.target.value);edit(e.target.value);}} onKeyDown={e=>{const movement=cellMovement(e);if(movement){e.preventDefault();e.stopPropagation();selectAdjacentCell([c,r],movement,titles.length,rows,setSelection,grid.current);}}}/></label>
-      <div ref={container} className="grid"><div className="grid-frame"><DataEditor ref={grid} provideEditor={arrowKeyEditor} trapFocus width={Math.min(width,40+170*titles.length)} height={Math.min(300,36+34*rows+(40+170*titles.length>width?16:0))} rowMarkerWidth={40} headerHeight={36} rowHeight={34} columns={titles.map(title=>({title,width:170}))} rows={rows} rowMarkers="number" getCellsForSelection={true} getCellContent={([x,y])=>({kind:GridCellKind.Text,data:store.get(x,y),displayData:store.get(x,y),allowOverlay:!loading,readonly:loading})} gridSelection={selection} onGridSelectionChange={setSelection} onCellsEdited={items=>{apply(()=>store.apply(items.filter(({value})=>value.kind===GridCellKind.Text).map(({location:[x,y],value})=>[x,y,value.data])));return true;}} onPaste={(target,values)=>{apply(()=>table.pasteValues(values,target[0],target[1]));return false;}} smoothScrollX smoothScrollY/></div></div>
-      <details onToggle={e=>setShowTitles(e.currentTarget.open)}><summary>Column names</summary>{showTitles&&titles.map((title,i)=><label className="field" key={i}>Column {i+1}<input value={title} onChange={e=>apply(()=>{store.columns[i]=e.target.value;})}/></label>)}</details><p className="hint">Paste tab-separated cells without headings or totals. Use * for a missing observation. Blank trailing rows are ignored.</p></fieldset>}
+      <div ref={container} className="grid"><div className="grid-frame"><DataEditor ref={grid} provideEditor={arrowKeyEditor} trapFocus width={Math.min(width,40+170*titles.length)} height={Math.min(300,36+34*rows+(40+170*titles.length>width?16:0))} rowMarkerWidth={40} headerHeight={36} rowHeight={34} columns={titles.map(title=>({title,width:170}))} rows={rows} rowMarkers="number" getCellsForSelection={true} getCellContent={([x,y])=>({kind:GridCellKind.Text,data:store.get(x,y),displayData:store.get(x,y),allowOverlay:!loading,readonly:loading})} gridSelection={selection} onGridSelectionChange={setSelection} onCellsEdited={items=>{apply(()=>store.apply(items.filter(({value})=>value.kind===GridCellKind.Text).map(({location:[x,y],value})=>[x,y,value.data])));return true;}} onPaste={(target,values)=>{setPasted('');apply(()=>table.pasteValues(values,target[0],target[1]));return false;}} smoothScrollX smoothScrollY/></div></div>
+      <details onToggle={e=>setShowTitles(e.currentTarget.open)}><summary>Column names</summary>{showTitles&&titles.map((title,i)=><label className="field" key={i}>Column {i+1}<input value={title} onChange={e=>apply(()=>{store.columns[i]=e.target.value;})}/></label>)}</details>{pasted&&<p role="status" className="hint">{pasted}</p>}<p className="hint">Paste tab-separated cells without headings or totals. Use * for a missing observation. Blank trailing rows are ignored.</p></fieldset>}
 
     {p.mode?.includes('Coding')&&<p className="hint">Text columns are treated as categories. The engine will ask about reference categories when dummy coding is needed.</p>}{error&&<p role="alert" className="error">{error}</p>}
   </div>;

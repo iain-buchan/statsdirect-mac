@@ -69,7 +69,7 @@ public static partial class WorkbookIO {
     public sealed record HiddenSpan(bool Columns, int First, int Last);
     public sealed record Patch(string Name, List<Cell> Cells);
     public sealed record Request(string Action, string Path, string Id, List<Patch> Sheets, string Snapshot, bool Stream = false, List<SheetInserts> Inserts = null, string Password = null, bool? Existing = null, ChosenFile Chosen = null,
-        JsonElement? GraphicalModels = null, Dictionary<string, GraphicalAnchor> GraphicalAnchors = null, List<WorksheetEdit> WorksheetEdits = null);
+        JsonElement? GraphicalModels = null, Dictionary<string, GraphicalAnchor> GraphicalAnchors = null, List<WorksheetEdit> WorksheetEdits = null, byte[] Copy = null);
     // What the app found at the name as its save panel closed (Sources/FileReplacement.swift, ChosenName.engineRequest).
     public sealed record ChosenFile(long Size, long Seconds, long Nanoseconds, string Sha256);
     // Columns inserted into an opened worksheet by the grid (a write-back placed before existing columns), in the
@@ -89,6 +89,7 @@ public static partial class WorkbookIO {
                 "save" => Save(request),
                 "exportXls" => ExportXls(request),
                 "validateInserts" => ValidateInsertions(request),
+                "copiedCells" => ReadCopiedCells(request.Copy),
                 "close" => Close(request.Id),
                 _ => throw new Exception("Unknown workbook action.")
             };
@@ -1033,7 +1034,8 @@ public static partial class WorkbookIO {
         }
         return date ? FormatDate : time ? FormatTime : FormatNumber;
     }
-    static void ReadSheet(ZipArchive zip, Package package, SheetInfo info, SheetData data, ref int count, ref int formulaCount, ref int rows, ref int cols, bool valuesOnly = false) {
+    // With a copied range (WorkbookClipboard.cs), only its cells are read, each with its number format as its extra text.
+    static void ReadSheet(ZipArchive zip, Package package, SheetInfo info, SheetData data, ref int count, ref int formulaCount, ref int rows, ref int cols, bool valuesOnly = false, FormulaRegion copied = null) {
         var entry = Entry(zip, info.Entry) ?? throw new Exception("The worksheet part " + info.Entry + " is missing.");
         using var stream = entry.Open();
         using var reader = XmlReader.Create(stream, new XmlReaderSettings { IgnoreWhitespace = true });
@@ -1083,6 +1085,7 @@ public static partial class WorkbookIO {
             if (reader.NodeType != XmlNodeType.Element) continue;
             if (reader.LocalName == "row") {
                 rowNumber = int.TryParse(reader.GetAttribute("r"), NumberStyles.None, CultureInfo.InvariantCulture, out var rn) ? rn : rowNumber + 1;
+                if (copied != null && rowNumber - 1 > copied.LastRow) break;
                 HideUnwritten(rowNumber - 1);
                 nextRow = Math.Max(nextRow, rowNumber);
                 if (Set("hidden") || Zero("ht") || noDefaultHeight && reader.GetAttribute("ht") == null) data.Hide(false, rowNumber - 1, rowNumber - 1);
@@ -1092,6 +1095,7 @@ public static partial class WorkbookIO {
             if (reader.LocalName != "c") continue;
             var address = reader.GetAttribute("r");
             if (address != null) { var (r, c) = ParseAddress(address); if (r > 0) rowNumber = r; colNumber = c; } else colNumber++;
+            if (copied != null && (rowNumber - 1 < copied.FirstRow || rowNumber - 1 > copied.LastRow || colNumber - 1 < copied.FirstColumn || colNumber - 1 > copied.LastColumn)) continue;
             string type = reader.GetAttribute("t"), style = reader.GetAttribute("s");
             if (!valuesOnly && style != null && int.TryParse(style, out int id) && id > 0 && id < package.DisplayStyles.Count &&
                 package.DisplayStyles[id] is CellStyle display && rowNumber > 0 && colNumber > 0 && rowNumber <= MaxRows && colNumber <= MaxCols) {
@@ -1159,6 +1163,7 @@ public static partial class WorkbookIO {
             if (kind == 0 && !hasFormula && extra.Length == 0) continue;
             if (cellText.Length == 0 && kind != 1) kind = 0;
             if (kind == 0 && valuesOnly) continue;   // empty text too, as the compatibility reader leaves it out
+            if (copied != null) extra = int.TryParse(style, NumberStyles.None, CultureInfo.InvariantCulture, out int xf) ? package.DisplayStyles.ElementAtOrDefault(xf)?.NumberFormat ?? "" : "";
             int row0 = rowNumber - 1, col0 = colNumber - 1;
             if (row0 < 0 || col0 < 0 || row0 >= MaxRows || col0 >= MaxCols) continue;
             data.Column(col0).Add(row0, kind, num, cellText, formula, extra);

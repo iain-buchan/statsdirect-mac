@@ -27,7 +27,7 @@ extension Viewer {
             if let text = body["text"] as? String { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
         case "paste":
             guard doc.analysisJobID == nil else { return }
-            if let text = NSPasteboard.general.string(forType: .string) { web.evaluateJavaScript("window.statsDirectChiSquare.pasteText(\(jsString(text)))") }
+            if let clipboard = worksheetClipboardArguments() { web.evaluateJavaScript("window.statsDirectChiSquare.pasteText(\(clipboard))") }
             else { analysisState(doc, false, "The clipboard does not contain text to paste.", error: true) }
         case "run":
             guard let input = body["input"] as? [String: Any] else { return }

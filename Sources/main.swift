@@ -807,6 +807,12 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
                 if error != nil || handled as? Bool != true { _ = fallback() }
             }; return
         }
+        // The table of a form takes cells copied in Excel with their full values. Every other paste there is the page's own.
+        if command == "paste", let doc = active, doc.kind == "operation" || doc.kind == "analysis", excelIsOnClipboard, let clipboard = worksheetClipboardArguments() {
+            doc.web.evaluateJavaScript("(window.statsDirectOperation ?? window.statsDirectChiSquare)?.pasteKeys?.(\(clipboard))") { handled, _ in
+                if handled as? Bool != true { _ = fallback() }
+            }; return
+        }
         guard let doc = active, doc.kind == "grid" else { _ = fallback(); return }
         guard !doc.gridUnavailable else { return }
         let clipboard = command == "paste" ? worksheetClipboardArguments() : nil

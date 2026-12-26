@@ -17,12 +17,30 @@ extension Viewer {
         }
         return (unsafeBitCast(invokeSymbol, to: WorkbookFunction.self), unsafeBitCast(freeSymbol, to: WorkbookFreeFunction.self))
     }
+    nonisolated private static func answer(_ functions: (invoke: WorkbookFunction, free: WorkbookFreeFunction), _ json: String) throws -> String {
+        guard let pointer = json.withCString({ functions.invoke($0) }) else { throw NSError(domain: "StatsDirect.Excel", code: 2, userInfo: [NSLocalizedDescriptionKey: "The Excel component could not start."]) }
+        defer { functions.free(pointer) }
+        return String(cString: pointer)
+    }
+    /// Cells copied in Excel, for the page beside their text: `{"excel":…}` with the cells, or with null where they cannot be read, and nil for
+    /// a copy that was not made in Excel. The text has only what Excel shows, 3.14 for 3.14159. Excel gives its own cells when they are asked for,
+    /// in a workbook that can be the user's whole one. The engine reads the copied range alone, in memory (FullEngine/WorkbookClipboard.cs), and
+    /// the page uses it where it agrees with the text (Grid/excel-clipboard.mjs). All of this belongs to the user's Paste command, so it ends before the command does.
+    func excelCellsOnClipboard() -> String? {
+        guard excelIsOnClipboard else { return nil }
+        let unavailable = "{\"excel\":null}", version = worksheetPasteboard.changeCount
+        guard let copy = worksheetPasteboard.data(forType: .init("com.microsoft.Embed-Source")), copy.count <= 64_000_000, worksheetPasteboard.changeCount == version,
+              let functions = try? workbookFunctions(),
+              let answer = try? Viewer.answer(functions, "{\"action\":\"copiedCells\",\"copy\":\"\(copy.base64EncodedString())\"}"), !answer.hasPrefix("{\"error\"") else { return unavailable }
+        return "{\"excel\":\(answer)}"
+    }
+    var excelIsOnClipboard: Bool {
+        worksheetPasteboard.data(forType: .init("com.microsoft.appbundleid")).map { String(decoding: $0, as: UTF8.self).hasPrefix("com.microsoft.Excel") } ?? false
+    }
     // Runs on the serial workbook queue; uses only the supplied entry points and JSON,
     // never Viewer's main-actor state. Resolve the library functions on the main actor first.
     nonisolated private static func call(_ functions: (invoke: WorkbookFunction, free: WorkbookFreeFunction), _ json: String) throws -> [String: Any] {
-        guard let pointer = json.withCString({ functions.invoke($0) }) else { throw NSError(domain: "StatsDirect.Excel", code: 2, userInfo: [NSLocalizedDescriptionKey: "The Excel component could not start."]) }
-        let response = String(cString: pointer); functions.free(pointer)
-        guard let object = try JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any] else { throw CocoaError(.fileReadCorruptFile) }
+        guard let object = try JSONSerialization.jsonObject(with: Data(answer(functions, json).utf8)) as? [String: Any] else { throw CocoaError(.fileReadCorruptFile) }
         if let message = object["error"] as? String {
             throw NSError(domain: "StatsDirect.Excel", code: 3, userInfo: [NSLocalizedDescriptionKey: message, "workbookErrorCode": object["code"] as? String ?? ""])
         }

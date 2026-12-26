@@ -231,7 +231,7 @@ extension Viewer {
                     return
                 }
                 var options: [String: Any] = ["mode":choices[index].1,"text":text,"changeCount":clipboardVersion,"confirmed":true]
-                options["textCells"] = self.textCellsOnClipboard
+                options["textCells"] = self.textCellsOnClipboard ?? self.excelCellsOnClipboard().flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
                 self.callSheetCommand(doc, action, options:options, token:token)
             default: self.applySheetStructure(doc, action, options:["direction":choices[index].1], token:token)
             }

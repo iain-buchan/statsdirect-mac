@@ -826,22 +826,30 @@ export class GridStore {
   }
   // Collects the fields of a paste, field (x, y) of the text for one cell or several, and applies them as one Undo step. As on Windows,
   // pasted text is read as if it had been typed, so that a date is a date. A cell that was text where StatsDirect copied it stays text
-  // (`wasText`), and the table of a form keeps every field as it is (`literal`).
-  pasting({wasText, literal = false} = {}) {
+  // (`wasText`), and the table of a form keeps every field as it is (`literal`). A cell copied in Excel (`cell`, excel-clipboard.mjs) is the
+  // value that Excel holds and takes its number format, also General, unless only values are pasted (`keepFormats`). A column's name is
+  // what Excel shows.
+  pasting({wasText, cell, keepFormats = false, literal = false} = {}) {
     const batches = new Map(), formats = [], plain = new Map();
+    const setFormat = (col, row, numberFormat) => {
+      const key = col + ',' + row, before = this.formats.get(key);
+      if (!before && !plain.has(numberFormat)) plain.set(numberFormat, {numberFormat});
+      formats.push([key, before ? {...before, numberFormat} : plain.get(numberFormat)]);
+    };
     const put = (col, row, field, x, y) => {
       if (!Number.isInteger(col) || !Number.isInteger(row) || col < 0 || row < 0 || col >= MAX_COLS || row >= MAX_ROWS) throw new Error('This exceeds the Excel worksheet dimensions.');
       let b = batches.get(col), n = canonical(field), text = field, kind;
       if (!b) batches.set(col, b = {col, rows: [], nums: [], texts: new Map(), kinds: []});
-      if (field && wasText?.(x, y)) kind = 'text';
+      const known = this.headerRow && row === 0 ? undefined : cell?.(x, y);
+      if (known) {
+        ({text, kind} = known);
+        const {format = 'General'} = known;
+        if (!keepFormats && format !== (this.formats.get(col + ',' + row)?.numberFormat ?? 'General')) setFormat(col, row, format);
+      } else if (field && wasText?.(x, y)) kind = 'text';
       else if (field && !literal && (Number.isNaN(n) || this.formats.size)) {
         const read = this.read(col, row, field, true);
         if (read) ({text, kind} = read);
-        if (read?.format) {
-          const key = col + ',' + row, before = this.formats.get(key);
-          if (!before && !plain.has(read.format)) plain.set(read.format, {numberFormat: read.format});
-          formats.push([key, before ? {...before, numberFormat: read.format} : plain.get(read.format)]);
-        }
+        if (read?.format) setFormat(col, row, read.format);
       }
       if (kind) n = kind === 'number' ? canonical(text) : NaN;
       b.rows.push(row); b.nums.push(n); b.kinds.push(kind);

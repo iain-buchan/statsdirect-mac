@@ -6,7 +6,7 @@ source Scripts/native-build-flags.sh
 BASE="${1:-$ROOT/StatsDirect.app}"
 mkdir -p "$ROOT/.build/report-export-output"
 TEST_WORK="$(mktemp -d "$ROOT/.build/report-export.XXXXXX")"
-trap 'rm -rf "$TEST_WORK"' EXIT   # the driver, its copy of the app and its module cache are not kept after the run
+trap 'bash "$ROOT/Scripts/forget-test-app.sh" "$TEST_WORK"; rm -rf "$TEST_WORK"' EXIT   # the driver, its copy of the app and its module cache are not kept after the run
 TEST_APP="$TEST_WORK/StatsDirect Report Export Test.app"
 python3 - "$TEST_WORK" <<'PY'
 from pathlib import Path

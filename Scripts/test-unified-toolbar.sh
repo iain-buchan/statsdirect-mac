@@ -5,7 +5,7 @@ ROOT="$PWD"
 source Scripts/native-build-flags.sh
 BASE="${1:-$ROOT/StatsDirect.app}"
 TEST_WORK="$(mktemp -d "$ROOT/.build/unified-toolbar.XXXXXX")"
-trap 'rm -rf "$TEST_WORK"' EXIT   # the driver, its copy of the app and its module cache are not kept after the run
+trap 'bash "$ROOT/Scripts/forget-test-app.sh" "$TEST_WORK"; rm -rf "$TEST_WORK"' EXIT   # the driver, its copy of the app and its module cache are not kept after the run
 TEST_APP="$TEST_WORK/StatsDirect Toolbar Test.app"
 R_SCRIPT="${R_SCRIPT:-$(command -v Rscript)}"
 swiftc -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache \

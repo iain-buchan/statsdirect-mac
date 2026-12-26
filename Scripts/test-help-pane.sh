@@ -23,7 +23,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 TEST_WORK="$(mktemp -d "$ROOT/.build/help-pane.XXXXXX")"
-trap 'rm -rf "$TEST_WORK"' EXIT   # the driver, its copy of the app and its module cache are not kept after the run
+trap 'bash "$ROOT/Scripts/forget-test-app.sh" "$TEST_WORK"; rm -rf "$TEST_WORK"' EXIT   # the driver, its copy of the app and its module cache are not kept after the run
 TEST_APP="$TEST_WORK/StatsDirect Help Pane Test.app"
 swiftc "${STATSDIRECT_SWIFT_FLAGS[@]}" -target arm64-apple-macosx14.0 -module-cache-path .build/swift-cache Sources/HelpKeywordIndex.swift Tests/help-keyword-index-test.swift -o "$TEST_WORK/keyword-index-test"
 # Also built without ICU, which covers the fallback used if the system's ICU library cannot be loaded.

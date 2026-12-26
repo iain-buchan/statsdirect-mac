@@ -272,28 +272,32 @@ final class FollowOnStage: @unchecked Sendable {
         try check(Array(headings.prefix(3)) == ["times", "events", "predictor"] && headings.count > 4 && headings.last == "note" && csv.contains("keep original note"), "Follow-on ignored the original selected columns: \(headings)")
         print("PASS: follow-on writes to the original worksheet/range after changing sheet and workbook; unrelated data preserved")
         v.remove(exported); v.remove(source); v.remove(unrelated)
-        try await funnelFromWorksheet(v, byName["LogisticRegression"]!, follow)
+        try await funnelFromWorksheet(v, byName["LogisticRegression"]!, "LogisticRegressionFunnelPlot", columns: ["total", "response", "predictors", "unit"],
+            titles: ["operations", "deaths", "older", "urgent", "hospital"], units: 8, plot: "proportion", target: 0.05, follow)
+        try await funnelFromWorksheet(v, byName["PoissonRegression"]!, "PoissonRegressionFunnelPlot", columns: ["response", "exposure", "predictors", "unit"],
+            titles: ["Infections", "Bed-days", "Surgical", "Intensive care", "Hospital"], units: 10, plot: "rate", target: 2, follow)
         print("PASS: \(paths) native parent/follow-on paths; all \(tested.count) follow-on operations; one active report; inherited help and worksheet output")
         for parent in parents.values { v.remove(parent) }
     }
 
     typealias Follow = @MainActor (Document, [String: Any], Bool, [[String: Any]]?) async throws -> (Document, [String: Any])
 
-    // The funnel plot that follows a logistic regression (Windows 5.4.16), from a worksheet: the eight invented hospitals of the
-    // Windows reference example. The regression is calculated from the worksheet's own values and its form stands on that
-    // worksheet, as after a run from it. Funnel plot is pressed three times: as offered, observed/expected with an allowance
-    // for over-dispersion, and about a typed target. Each time "hospital" is ticked under Worksheet columns. The numbers are
-    // those of the same runs with the column entered, which the engine and R suites check.
-    @MainActor static func funnelFromWorksheet(_ v: Viewer, _ regression: [String: Any], _ follow: Follow) async throws {
-        stage.set("the funnel plot from a worksheet")
-        let exampleURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Tests/RScriptExamples/LogisticRegressionFunnelPlot.json")
+    // The funnel plot that follows a logistic regression (Windows 5.4.16) or a Poisson regression (5.4.28), from a worksheet: the
+    // invented hospitals of the Windows reference example. The regression is calculated from the worksheet's own values and its form
+    // stands on that worksheet, as after a run from it. Funnel plot is pressed three times: as offered, observed/expected with an
+    // allowance for over-dispersion, and about a typed target. Each time the hospitals' column is ticked under Worksheet columns. The
+    // numbers are those of the same runs with the column entered, which the engine and R suites check.
+    @MainActor static func funnelFromWorksheet(_ v: Viewer, _ regression: [String: Any], _ operation: String, columns order: [String], titles expectedTitles: [String],
+                                               units: Int, plot: String, target typed: Double, _ follow: Follow) async throws {
+        let name = regression["operation"] as! String, label = "\(name): the funnel plot"
+        stage.set("\(label) from a worksheet")
+        let exampleURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Tests/RScriptExamples/\(operation).json")
         let example = try JSONSerialization.jsonObject(with: Data(contentsOf: exampleURL)) as! [String: Any]
         var inputs: [String: [[String: Any]]] = [:]
         for input in example["inputs"] as! [[String: Any]] { inputs[input["name"] as! String] = input["columns"] as? [[String: Any]] }
-        let order = ["total", "response", "predictors", "unit"]
         let columns: [[String: Any]] = order.flatMap { inputs[$0]! }
-        let titles = columns.map { $0["title"] as! String }
-        try check(titles == ["operations", "deaths", "older", "urgent", "hospital"], "The Windows funnel plot example changed its columns: \(titles)")
+        let titles = columns.map { $0["title"] as! String }, rows = (columns[0]["values"] as! [Any]).count
+        try check(titles == expectedTitles, "The Windows example of \(operation) changed its columns: \(titles)")
         let sheet = v.newDocument(kind: "grid", title: "Hospitals", url: v.root.appendingPathComponent("Grid/index.html"))
         try await wait { try await sheet.web.evaluateJavaScript("!!window.statsDirectGrid") as? Bool == true }
         _ = try await sheet.web.callAsyncJavaScript(#"""
@@ -329,8 +333,8 @@ final class FollowOnStage: @unchecked Sendable {
             if let name = step["name"] as? String, let own = inputs[name] { step["value"] = ["source": "Hospitals", "columns": own] }
             parentSteps.append(step)
         }
-        let (job, fitted) = try await calculated("LogisticRegression", parentSteps)
-        let parent = v.newDocument(kind: "operation", title: "LogisticRegression", url: v.root.appendingPathComponent("Grid/operation.html"))
+        let (job, fitted) = try await calculated(name, parentSteps)
+        let parent = v.newDocument(kind: "operation", title: name, url: v.root.appendingPathComponent("Grid/operation.html"))
         // The form is given its worksheet as StatsDirect gives it when a form is opened from one (`initialOperationSource`): the
         // page's ready message then sets the source at once. Left to read the worksheet itself, the form ends that read by
         // starting its analysis, and the read is asynchronous: when it ended after the completed job was bound below, the
@@ -339,36 +343,36 @@ final class FollowOnStage: @unchecked Sendable {
         try await wait { parent.operationReady }
         try check(parent.initialOperationSource == nil, "The form took the worksheet it was given when its page was ready")
         parent.operationSnapshotSourceID = sheet.id; parent.operationSourceSnapshot = snapshot
-        parent.operationName = "LogisticRegression"; parent.completedJobID = job
-        parent.operationInputEntered = false; parent.operationInputRange = ["columns": [0, 1, 2, 3], "firstRow": 2, "lastRow": 33]
-        v.operationScript(parent, "configure", v.analysisCatalog["LogisticRegression"]!)
+        parent.operationName = name; parent.completedJobID = job
+        parent.operationInputEntered = false; parent.operationInputRange = ["columns": [0, 1, 2, 3], "firstRow": 2, "lastRow": rows + 1]
+        v.operationScript(parent, "configure", v.analysisCatalog[name]!)
         v.operationScript(parent, "update", fitted)
-        let offered = (fitted["suggestions"] as! [[String: Any]]).first { $0["operation"] as? String == "LogisticRegressionFunnelPlot" }
-        guard let funnel = offered else { throw NSError(domain: "FollowOnWorkflow", code: 3, userInfo: [NSLocalizedDescriptionKey: "Funnel plot is not offered after a logistic regression"]) }
+        let offered = (fitted["suggestions"] as! [[String: Any]]).first { $0["operation"] as? String == operation }
+        guard let funnel = offered else { throw NSError(domain: "FollowOnWorkflow", code: 3, userInfo: [NSLocalizedDescriptionKey: "Funnel plot is not offered after \(name)"]) }
         try check(funnel["title"] as? String == "Funnel plot", "The follow-on is called Funnel plot: \(funnel)")
         let unit: [String: Any] = ["name": "unit", "kind": "grid", "value": ["source": "Hospitals", "columns": inputs["unit"]!]]
         func option(_ name: String, _ value: String) -> [String: Any] { ["name": name, "kind": "option", "value": value] }
         func dispersion(_ value: Bool) -> [String: Any] { ["name": "overdispersion", "kind": "boolean", "value": value] }
-        let target: [String: Any] = ["name": "target", "kind": "number", "value": 0.05]
+        let target: [String: Any] = ["name": "target", "kind": "number", "value": typed]
         let runs: [(String, [[String: Any]])] = [
-            ("as offered", [unit, option("plot", "proportion"), option("targetkind", "overall"), dispersion(false)]),
+            ("as offered", [unit, option("plot", plot), option("targetkind", "overall"), dispersion(false)]),
             ("observed/expected with over-dispersion", [unit, option("plot", "ratio"), dispersion(true)]),
-            ("a typed target", [unit, option("plot", "proportion"), option("targetkind", "typed"), target, dispersion(false)])]
-        for (label, answers) in runs {
-            stage.set("the funnel plot from a worksheet, \(label)")
+            ("a typed target", [unit, option("plot", plot), option("targetkind", "typed"), target, dispersion(false)])]
+        for (run, answers) in runs {
+            stage.set("\(label) from a worksheet, \(run)")
             let (child, result) = try await follow(parent, funnel, false, answers)
-            let (reference, entered) = try await calculated("LogisticRegressionFunnelPlot", answers, parent: job)
+            let (reference, entered) = try await calculated(operation, answers, parent: job)
             let values = result["values"] as? NSDictionary, expected = entered["values"] as? NSDictionary
             let html = result["html"] as? String ?? ""
             let names = (inputs["unit"]![0]["values"] as! [String])
             let listed = Set(names).allSatisfy { html.contains($0) }
-            try check(values != nil && values == expected, "The funnel plot \(label) from the worksheet differs from the same run with the column entered: \(String(describing: values)) against \(String(describing: expected))")
-            try check(values?["units"] as? Double == 8 && html.contains("Units (hospital) = 8<"), "The funnel plot \(label) reads eight hospitals from the worksheet column: \(String(describing: values))")
-            try check(listed && html.contains("<svg"), "The funnel plot \(label) lists the eight hospitals and draws its chart")
-            try check(child.operationSnapshotSourceID == sheet.id, "The funnel plot \(label) stands on the regression's worksheet")
+            try check(values != nil && values == expected, "\(label), \(run), from the worksheet differs from the same run with the column entered: \(String(describing: values)) against \(String(describing: expected))")
+            try check(values?["units"] as? Double == Double(units) && html.contains("Units (\(titles.last!)) = \(units)<"), "\(label), \(run), reads \(units) hospitals from the worksheet column: \(String(describing: values))")
+            try check(listed && html.contains("<svg"), "\(label), \(run), lists the hospitals and draws its chart")
+            try check(child.operationSnapshotSourceID == sheet.id, "\(label), \(run), stands on the regression's worksheet")
             _ = try await request(v, ["action": "release", "id": reference])
             v.remove(child)
-            print("PASS: funnel plot from a worksheet, \(label): eight hospitals from the ticked column, the numbers of the entered run, table and chart"); fflush(stdout)
+            print("PASS: \(label) from a worksheet, \(run): \(units) hospitals from the ticked column, the numbers of the entered run, table and chart"); fflush(stdout)
         }
         v.remove(parent); v.remove(sheet)
     }
@@ -429,6 +433,10 @@ final class FollowOnStage: @unchecked Sendable {
         await until(()=>!root.querySelector('fieldset:disabled'),'its grid is still loading');
         await change(names.querySelector('.field input'),v.columns[0].title);
         const values=v.columns[0].values.map(String);
+        // The table opens with twelve rows; a longer column needs its "+ 10 rows" button first, until a row is left below it.
+        const held=()=>Number(root.querySelector('.grid-tools span').textContent.split(' ')[0]);
+        const more=Array.from(root.querySelectorAll('.grid-tools button')).find(b=>b.textContent==='+ 10 rows');
+        while(held()<=values.length){const before=held();more.click();await until(()=>held()>before,'the table took no more rows');}
         await until(()=>at(0)&&cell.value==='','the editor does not start on an empty first row');
         for(let i=0;i<values.length;i++){
           await change(cell,values[i]);

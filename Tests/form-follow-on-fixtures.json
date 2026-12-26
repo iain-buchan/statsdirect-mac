@@ -934,10 +934,10 @@
       "operation": "PoissonRegression",
       "steps": [
         {
-          "name": "grouping",
+          "name": "has-exposure",
           "kind": "option",
           "prompt": "Response data",
-          "value": "individual"
+          "value": "true"
         },
         {
           "name": "accuracy",
@@ -956,12 +956,6 @@
           "kind": "boolean",
           "prompt": "Use weights for responses",
           "value": false
-        },
-        {
-          "name": "has-exposure",
-          "kind": "option",
-          "prompt": "Enter a value",
-          "value": "true"
         },
         {
           "name": "response",
@@ -2391,6 +2385,67 @@
       "operation": "PoissonRegressionResiduals",
       "parent": "PoissonRegression",
       "steps": []
+    },
+    {
+      "operation": "PoissonRegressionFunnelPlot",
+      "parent": "PoissonRegression",
+      "steps": [
+        {
+          "name": "unit",
+          "kind": "grid",
+          "prompt": "Select the column that identifies the UNIT (e.g. hospital or ward) of each row",
+          "value": {
+            "source": "test.xlsx",
+            "columns": [
+              {
+                "title": "Town",
+                "values": [
+                  "North",
+                  "North",
+                  "North",
+                  "North",
+                  "North",
+                  "North",
+                  "South",
+                  "South",
+                  "South",
+                  "South",
+                  "South",
+                  "East",
+                  "East",
+                  "East",
+                  "East",
+                  "East",
+                  "East",
+                  "West",
+                  "West",
+                  "West",
+                  "West",
+                  "West"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "plot",
+          "kind": "option",
+          "prompt": "Plot",
+          "value": "rate"
+        },
+        {
+          "name": "targetkind",
+          "kind": "option",
+          "prompt": "Target rate",
+          "value": "overall"
+        },
+        {
+          "name": "overdispersion",
+          "kind": "boolean",
+          "prompt": "Allow for over-dispersion between units?",
+          "value": false
+        }
+      ]
     },
     {
       "operation": "PolynomialRegressionChangeDegree",

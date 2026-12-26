@@ -36,51 +36,55 @@ theta <- if (!proportion_plot) 1 else if (identical(target_kind, "typed") && !is
 x <- if (proportion_plot) cases else expected
 y <- if (proportion_plot) adjusted else ratio
 
+# The events are the outcomes of cases, so the limits are binomial on both plots. The limits of the risk-adjusted proportion go
+# by the number of cases, as if all were of average risk; those of observed / expected follow the risk of the cases. Observed / expected times the overall proportion is
+# a proportion: that of the expected / overall cases that have as many expected events at the overall proportion. Their number is
+# seldom whole, and the incomplete beta function gives the binomial distribution for it too.
+scale <- if (proportion_plot) 1 else overall
+chance <- theta * scale
+size <- function(precision) if (proportion_plot) round(precision) else precision / scale
+cdf <- function(r, n) pbeta(1 - chance, pmax(n - r, 0), r + 1)
+count_at <- function(p, n) { r <- qbinom(p, floor(n), chance); r + (cdf(r, n) < p) } # the smallest count that reaches p
+
 # Spiegelhalter's interpolated exact limit at cumulative probability p: (r - a) / precision, where r is the smallest
 # count whose cumulative probability under the target reaches p, and a = (F(r) - p) / f(r)
 exact_limit <- function(precision, p) {
-  if (proportion_plot) {
-    size <- round(precision)
-    r <- qbinom(p, size, theta)
-    a <- (pbinom(r, size, theta) - p) / dbinom(r, size, theta)
-    pmin(1, pmax(0, (r - pmin(1, pmax(0, a))) / size))
-  } else {
-    r <- qpois(p, theta * precision)
-    a <- (ppois(r, theta * precision) - p) / dpois(r, theta * precision)
-    pmax(0, (r - pmin(1, pmax(0, a))) / precision)
-  }
+  n <- size(precision)
+  r <- count_at(p, n)
+  a <- (cdf(r, n) - p) / (cdf(r, n) - cdf(r - 1, n))
+  limit <- pmax(0, (r - pmin(1, pmax(0, a))) / precision)
+  if (proportion_plot) pmin(1, limit) else limit
 }
 
 # Over-dispersion (Spiegelhalter DJ. Quality and Safety in Health Care 2005;14:347-351; Spiegelhalter DJ and others.
-# Journal of the Royal Statistical Society A 2012;175:1-47): each unit's z-score on the scale that stabilises its variance
-# at 1 / (4 x), the arcsine square root of a proportion or the square root of a ratio; the z-scores Winsorised at 10%,
+# Journal of the Royal Statistical Society A 2012;175:1-47): each unit's z-score on the scale that stabilises the variance of
+# its proportion at 1 / (4 n), the arcsine of the square root; the z-scores Winsorised at 10%,
 # phi their mean square, and tau2 the additive variance between units by the method of moments
-stabilise <- function(v) if (proportion_plot) asin(sqrt(pmin(1, pmax(0, v)))) else sqrt(pmax(0, v))
+stabilise <- function(v) asin(sqrt(pmin(1, pmax(0, v))))
 phi <- NA_real_
 tau2 <- 0
 if (isTRUE(overdispersion)) {
-  z <- (stabilise(y) - stabilise(theta)) * 2 * sqrt(x)
+  w <- 4 * x / scale
+  z <- (stabilise(y * scale) - stabilise(chance)) * sqrt(w)
   z <- pmin(pmax(z, quantile(z, 0.1, names = FALSE)), quantile(z, 0.9, names = FALSE))
   phi <- mean(z^2)
-  w <- 4 * x
   if (length(z) * phi > length(z) - 1) tau2 <- (length(z) * phi - (length(z) - 1)) / (sum(w) - sum(w^2) / sum(w))
 }
 # with over-dispersion the limits are worked out on the stabilised scale and brought back to the scale of the plot
 limits <- function(precision, tail) {
   if (tau2 > 0) {
-    half <- qnorm(1 - tail) * sqrt(1 / (4 * precision) + tau2)
-    low <- pmax(0, stabilise(theta) - half)
-    high <- stabilise(theta) + half
-    if (proportion_plot) cbind(sin(low)^2, sin(pmin(pi / 2, high))^2) else cbind(low^2, high^2)
+    half <- qnorm(1 - tail) * sqrt(scale / (4 * precision) + tau2)
+    low <- pmax(0, stabilise(chance) - half)
+    high <- pmin(pi / 2, stabilise(chance) + half)
+    cbind(sin(low)^2, sin(high)^2) / scale
   } else cbind(exact_limit(precision, tail), exact_limit(precision, 1 - tail))
 }
 inner <- limits(x, 0.025)
 outer <- limits(x, 0.001)
 # A unit is marked only where its own number of events is beyond the limit too. The lines run between whole numbers of events,
 # so a unit can lie just outside a line by less than one event: one event in its only case, for example.
-count_at <- function(p) if (proportion_plot) qbinom(p, round(x), theta) else qpois(p, theta * x)
-above <- function(tail) y > limits(x, tail)[, 2] & y * x > count_at(1 - tail) + 1e-6
-below <- function(tail) y < limits(x, tail)[, 1] & y * x < count_at(tail) - 1e-6
+above <- function(tail) y > limits(x, tail)[, 2] & y * x > count_at(1 - tail, size(x)) + 1e-6
+below <- function(tail) y < limits(x, tail)[, 1] & y * x < count_at(tail, size(x)) - 1e-6
 flag <- ifelse(above(0.001), "above 99.8% limit", ifelse(above(0.025), "above 95% limit",
         ifelse(below(0.001), "below 99.8% limit", ifelse(below(0.025), "below 95% limit", ""))))
 

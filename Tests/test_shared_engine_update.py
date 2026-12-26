@@ -414,7 +414,7 @@ def alignment_record_checks(session):
         answers = {'stratum': recorded_worksheet(['Pair'], [stratum]),
                    'case-control': recorded_worksheet(['Case'], [case]),
                    'predictors': recorded_worksheet(['Exposure'], [exposure]),
-                   'accuracy': '0.0000000001', 'show-counts': False}
+                   'show-counts': False}
         conditional = session.run('ConditionalLogisticRegression', answers, PREFERENCES)
         estimates = [row for row in ReportText(conditional['html']).rows
                      if len(row) == 5 and row[0] == 'Exposure']
@@ -452,7 +452,7 @@ def logistic_checks(session, reference):
         elif label == 'after':
             x, response, total = x + [0], response + [3], total + [None]
         fit = session.run('LogisticRegression', {
-            'grouping': 'grouped', 'accuracy': '0.0000000001',
+            'grouping': 'grouped',
             'intercept': True, 'weights': False, 'total': worksheet('Total', total),
             'response': worksheet('Response', response), 'predictors': worksheet('X', x),
             # Duplicating X=0 makes an integer predictor look categorical;

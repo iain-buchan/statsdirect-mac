@@ -50,6 +50,8 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p>A predictor must vary within strata. One that has the same value for all the members of each stratum, or that can be worked out from the other predictors, is left out of the model and marked in the report.</p>
         <p> </p>
+        <p>If the cases that differ from their controls on a predictor always differ in the same direction, its coefficient has no finite estimate. The report names it, see <a href="logistic.htm">logistic regression</a>.</p>
+        <p> </p>
         <p><u>Technical validation</u>
         </p>
         <p>The regression is fitted by maximisation of the natural logarithm of the conditional likelihood function using Newton-Raphson iteration as described by <a href="../references/reference_list.htm#ref-krailo-1984">Krailo et al. (1984)</a>, <a href="../references/reference_list.htm#ref-smith-1981">Smith et al. (1981)</a> and <a href="../references/reference_list.htm#ref-howard-1972">Howard (1972)</a>.</p>
@@ -151,7 +153,7 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
             <tr>
                 <td>HT</td>
                 <td>10.499579</td>
-                <td>1.3374 to 82.429436</td>
+                <td>1.3374 to 82.429442</td>
             </tr>
             <tr>
                 <td>UI</td>
@@ -239,8 +241,7 @@ lowbwt &lt;- data.frame(
 lowbwt$black &lt;- as.numeric(lowbwt$RACE == "black")   # the dummy variable RACE (b)
 
 # R's conditional logistic regression is in the survival package, which comes with
-# R: the strata are the matched pairs. The last place of the widest odds ratio
-# limits depends on where the iterations stop, in R as in StatsDirect
+# R: the strata are the matched pairs
 if (!requireNamespace("survival", quietly = TRUE)) install.packages("survival", repos = "https://cloud.r-project.org")
 library(survival)
 fit &lt;- clogit(LBWT ~ black + SMOKE + HT + UI + PTD + LWT + strata(PAIRID),

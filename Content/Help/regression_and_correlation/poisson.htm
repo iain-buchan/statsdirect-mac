@@ -189,7 +189,9 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p>
             <span class="help-equation help-equation-artwork help-math-ignore" data-equation-source-key="51dc14532126fedf6a0a851239f82a4fb870151c018140dc43e5521cf3914751"><span class="help-equation-accessible help-equation-live">$\displaystyle L=\sum_{i=1}^ny_i\ln( \hat{\mu_i})-\hat{\mu}_i-\ln(y_i!)$</span><img src="../resources/help-editor-runtime/equation-artwork/f96c0a4d515c3d2cc36422b9342cf44ef3efef5f8ca65d484564940ef17d63df.svg" alt="" aria-hidden="true" class="help-equation-original" /></span>
         </p>
-        <p>The maximum likelihood regression proceeds by iteratively re-weighted least squares, using singular value decomposition to solve the linear system at each iteration, until the change in deviance is within the specified accuracy.</p>
+        <p>The maximum likelihood regression proceeds by iteratively re-weighted least squares, using singular value decomposition to solve the linear system at each iteration, until the deviance changes by less than one part in a billion.</p>
+        <p> </p>
+        <p>If a group has no events, a coefficient has no finite estimate. The report names it, see <a href="logistic.htm">logistic regression</a>. If an earlier report gives a deviance of 0, repeat that analysis.</p>
         <p> </p>
         <p>The Pearson chi-square residual is:</p>
         <p>
@@ -398,7 +400,6 @@ html[data-help-skin="warm-paper"] #help-topic-body a:not(svg a):not(math a){colo
         <p> </p>
         <p style="text-decoration: underline;">Poisson regression - model analysis</p>
         <p> </p>
-        <p>Accuracy = 1.00E-07</p>
         <p>Log likelihood with all covariates = -66.006668</p>
         <p> </p>
         <p>Deviance with all covariates = 5.217124, df = 10, rank = 12</p>

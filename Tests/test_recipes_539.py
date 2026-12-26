@@ -708,10 +708,10 @@ def check_fallback():
     cox_events = [0.0 if i % 5 == 4 else 1.0 for i in range(len(cox_times))]
     cox_group = [1.0 if i < 21 else 0.0 for i in range(len(cox_times))]
     cox = sheet(['Time', 'Event', 'Treated'], [cox_times, cox_events, cox_group])
-    fit = native('CoxRegression', {'times': select(cox, 0), 'events': select(cox, 1), 'predictors': select(cox, 2), 'accuracy': 1e-9, 'centre-continuous-covariates': True}, keep=True)
+    fit = native('CoxRegression', {'times': select(cox, 0), 'events': select(cox, 1), 'predictors': select(cox, 2), 'centre-continuous-covariates': True}, keep=True)
     try:
         fitted = json.loads(fit['record'])['parameters']
-        check(fitted['accuracy'] == 1e-9 and fitted['centre-continuous-covariates'] is True, 'the Cox regression is fitted as asked')
+        check('accuracy' not in fitted and fitted['centre-continuous-covariates'] is True, 'the Cox regression is fitted as asked')
         hazard = r'Treated ' + FIGURE + ' ' + FIGURE + ' to ' + FIGURE
         reference = reported(native('CoxHazardRatios', {'gamma': 95}, parent=fit['id']), hazard, 3, 'CoxHazardRatios at 95%')
         for confidence in (0, 1, .9):

@@ -15,8 +15,6 @@ engine's missing value) but not its blocks, and validates each answer as the for
   Analysis Options allow), where Windows reads the block at full precision; the rounding (5e-13) is far inside every tolerance
   used with them, which are kept. A statistic Windows requires to be NaN or missing in a block must be printed as "*".
 - A P that Windows reads from a block is known here to the 7 places the report prints; R's figure must round to it.
-- The Poisson and logistic precision answer ".00000000001" also fits the 12-character limit of the 5.3.9 definition.
-  The engine reads 1e-11 (the model follow-on's acc), which is asserted.
 - Confidence comes from the default interval of Analysis Options (95%), as the Mac form supplies it; the Windows answers are .95.
   The Cox hazard ratios of item 12 are the exception: there the interval is asked for and answered 90, Windows's gamma .9.
 - A refusal is the failed run's message.
@@ -57,7 +55,6 @@ from test_shared_engine_update import ReportText
 
 PREFS = {'use-default-ci': True, 'default-ci': '95', 'decp': '12', 'pdecp': '7'}
 MISSING = -sys.float_info.max          # Constant.MISSING (double.MinValue)
-PRECISION = '.00000000001'             # 1e-11, also accepted by the 5.3.9 form
 COLLECT = os.environ.get('MODELS_539_COLLECT', '') not in ('', '0')
 PASSED, FAILED = [], []
 
@@ -388,7 +385,7 @@ def p_agrees(expression, cells):
 
 def poisson_answers(columns, predictors, intercept, exposed, weighted):
     """Models539PoissonAnswers, as the Mac form asks them."""
-    answers = {'response': select(columns, 0), 'predictors': select(columns, *predictors), 'accuracy': PRECISION,
+    answers = {'response': select(columns, 0), 'predictors': select(columns, *predictors),
                'intercept': intercept, 'weights': weighted, 'has-exposure': 'true' if exposed else 'false'}
     if weighted:
         answers['weight'] = select(columns, 1)
@@ -400,7 +397,7 @@ def poisson_answers(columns, predictors, intercept, exposed, weighted):
 def logistic_answers(columns, predictors, intercept=True, grouped=True):
     """Models539LogisticAnswers, as the Mac form asks them."""
     answers = {'response': select(columns, 0), 'predictors': select(columns, *predictors), 'grouping': 'grouped' if grouped else 'individual',
-               'accuracy': PRECISION, 'intercept': intercept, 'weights': True}
+               'intercept': intercept, 'weights': True}
     if grouped:
         answers['total'], answers['weight'] = select(columns, 1), select(columns, 2)
     else:
@@ -415,7 +412,6 @@ def fit(session, operation, answers):
         model = ask(session, operation + 'Model', {}, parent=parent['id'])
     finally:
         session.close(parent['id'])
-    assert model['values'].get('acc') == 1e-11, ('the precision answered is not 1e-11', model['values'].get('acc'))
     return parent, model
 
 
@@ -610,7 +606,7 @@ def loess_titles(session, writer, folder):
 def cox_answers(columns, predictors):
     """Models539CoxAnswers, as the Mac form asks them (no strata: the question is skipped)."""
     return {'times': select(columns, 0), 'events': select(columns, 1), 'predictors': select(columns, *predictors), 'strata': {'skip': True},
-            'accuracy': 1e-11, 'centre-continuous-covariates': True, 'useTimesAdjustment': False}
+            'centre-continuous-covariates': True, 'useTimesAdjustment': False}
 
 
 def charts(state):
@@ -753,7 +749,7 @@ def cox_names(session, writer, folder):
             return entered([columns[c] for c in selected]) if path == 'entered' else select(columns, *selected)
 
         # The Mac asks how to code Age, of five values: as a number, which is how the Windows check fits it.
-        fitted = ask(session, 'CoxRegression', {'times': frame(0), 'events': frame(1), 'predictors': frame(2, 3, 4), 'strata': {'skip': True}, 'accuracy': 1e-11,
+        fitted = ask(session, 'CoxRegression', {'times': frame(0), 'events': frame(1), 'predictors': frame(2, 3, 4), 'strata': {'skip': True},
                                                  'centre-continuous-covariates': True, 'useTimesAdjustment': False,
                                                  'Choose the reference category for Age': '-2'}, keep=True)
         try:

@@ -969,12 +969,12 @@ MODEL_NATIVE = {
 model_native_runs = {}
 def model_native(file, example, level):
     """The native results on the example's inputs and settings: the parent through the Mac's prompts with ModelWorkedExampleNative's answers (the
-    example's settings over them; the accuracy written 1e-11, the 0.00000000001 Windows passes, as the 12-character box takes it), then the follow-on."""
+    example's settings over them), then the follow-on."""
     key = (file, json.dumps(example.get('inputs')), json.dumps(example.get('settings'), sort_keys=True), level)
     if key in model_native_runs: return model_native_runs[key]
     names = {i['name'] for i in example.get('inputs', [])}
     settings = {'gamma': level, 'ci': level, 'intercept': True, 'calculateIntercept': True, 'grouping': 'grouped' if file == 'logistic-regression.R' else 'individual',
-                'accuracy': 1e-11 if file == 'cox-regression.R' else '1e-11', 'weights': False, 'useWeights': False, 'has-exposure': 'true', 'show-counts': False,
+                'weights': False, 'useWeights': False, 'has-exposure': 'true', 'show-counts': False,
                 'centre-continuous-covariates': True, 'useTimesAdjustment': False}
     if not names & {'strata', 'stratum'}: settings['strata'] = None
     settings.update({k: v for k, v in (example.get('settings') or {}).items() if isinstance(v, (bool, int, float, str))})
@@ -1399,7 +1399,7 @@ check(agree(r_b, engine_b) and agree(r_t, engine_t) and len(engine_b) == 2, 'R\'
 # Windows check's frame is)
 dose = [1]*4 + [2]*4 + [3]*4 + [4]*4; response = [0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0]
 state, record, script, r, report = option_run('LogisticRegression', [('response', [('response', response)]), ('predictors', [('dose', dose)])],
-                                              {'grouping': 'individual', 'accuracy': '0.0000001', 'intercept': True, 'weights': False, 'gamma': 0.99, CONTINUOUS % 'dose': '-2'})
+                                              {'grouping': 'individual', 'intercept': True, 'weights': False, 'gamma': 0.99, CONTINUOUS % 'dose': '-2'})
 check('total <- NULL' in script and 'confidence <- 0.99' in script and 'if (is.null(total))' in script, 'the logistic script of individual responses has no totals, the run\'s confidence level, and the merging of the rows')
 engine_or = numbers(report, r'^\S+ (-?[0-9.]+) \(-?[0-9.]+ to -?[0-9.]+\) -?[0-9.]+ P'); engine_lo = numbers(report, r'^\S+ -?[0-9.]+ \((-?[0-9.]+) to'); engine_hi = numbers(report, r'^\S+ -?[0-9.]+ \(-?[0-9.]+ to (-?[0-9.]+)\)')
 r_or = numbers(r, r'^\S+ odds ratio = (-?[0-9.]+)'); r_lo = numbers(r, r'^\S+ odds ratio = -?[0-9.]+ +\( +(-?[0-9.]+) to'); r_hi = numbers(r, r'^\S+ odds ratio = -?[0-9.]+ +\( +-?[0-9.]+ to (-?[0-9.]+)')
@@ -1410,7 +1410,7 @@ check(agree(r_or, engine_or) and agree(r_lo, engine_lo, 1e-4) and agree(r_hi, en
 # logistic regression of grouped counts without an intercept and with prior weights
 total = [20]*6; responders = [3, 6, 9, 12, 14, 17]; level = [-2, -1, 0, 1, 2, 3]; second = [1, 0, 1, 0, 1, 0]; prior = [1, 2, 1, 2, 1, 2]
 state, record, script, r, report = option_run('LogisticRegression', [('total', [('total', total)]), ('response', [('responders', responders)]), ('weight', [('prior', prior)]), ('predictors', [('level', level), ('second', second)])],
-                                              {'grouping': 'grouped', 'accuracy': '0.0000001', 'intercept': False, 'weights': True, 'gamma': 0.95})
+                                              {'grouping': 'grouped', 'intercept': False, 'weights': True, 'gamma': 0.95})
 engine_or = numbers(report, r'^\S+ (-?[0-9.]+) \(-?[0-9.]+ to -?[0-9.]+\) -?[0-9.]+ P'); r_or = numbers(r, r'^\S+ odds ratio = (-?[0-9.]+)')
 print('      weighted logistic without an intercept: engine OR %s, R %s' % (shown(engine_or), shown(r_or)), flush=True)
 check('intercept <- FALSE' in script and 'weight <- c(1, 2, 1, 2, 1, 2)' in script and agree(r_or, engine_or) and len(engine_or) == 2, 'R\'s logistic regression without an intercept and with the prior weights gives the engine\'s two odds ratios')
@@ -1418,14 +1418,14 @@ check('intercept <- FALSE' in script and 'weight <- c(1, 2, 1, 2, 1, 2)' in scri
 # Poisson regression of counts alone (no exposure) with one predictor, then with an exposure and prior weights
 counts = [2, 3, 6, 7, 8, 9, 10, 12, 15]; xp = list(range(1, 10))
 state, record, script, r, report = option_run('PoissonRegression', [('response', [('counts', counts)]), ('predictors', [('xp', xp)])],
-                                              {'gamma': 0.95, 'accuracy': '0.0000001', 'intercept': True, 'weights': False, 'has-exposure': 'false'})
+                                              {'gamma': 0.95, 'intercept': True, 'weights': False, 'has-exposure': 'false'})
 check('exposure <- NULL' in script, 'the Poisson script of counts alone has no exposure')
 engine_coef = numbers(report, r'^\S+ b\d+ = (-?[0-9.]+)'); r_coef = numbers(r, r'^.+ b\d+ = (-?[0-9.]+)  z = ')
 print('      Poisson of counts alone: engine b %s, R b %s' % (shown(engine_coef), shown(r_coef)), flush=True)
 check(agree(r_coef, engine_coef) and len(engine_coef) == 2, 'R\'s Poisson regression of the counts alone with one predictor gives the engine\'s two coefficients')
 exposure = [10, 12, 15, 14, 16, 15, 18, 20, 22]; pw = [1, 1, 2, 1, 2, 1, 1, 2, 1]
 state, record, script, r, report = option_run('PoissonRegression', [('response', [('counts', counts)]), ('exposure', [('exposure', exposure)]), ('weight', [('pw', pw)]), ('predictors', [('xp', xp)])],
-                                              {'gamma': 0.95, 'accuracy': '0.0000001', 'intercept': True, 'weights': True, 'has-exposure': 'true'})
+                                              {'gamma': 0.95, 'intercept': True, 'weights': True, 'has-exposure': 'true'})
 engine_coef = numbers(report, r'^\S+ b\d+ = (-?[0-9.]+)'); r_coef = numbers(r, r'^.+ b\d+ = (-?[0-9.]+)  z = ')
 print('      Poisson with an exposure and prior weights: engine b %s, R b %s' % (shown(engine_coef), shown(r_coef)), flush=True)
 check('weight <- c(1, 1, 2, 1, 2, 1, 1, 2, 1)' in script and agree(r_coef, engine_coef) and len(engine_coef) == 2, 'R\'s Poisson regression with the exposure as an offset and the prior weights gives the engine\'s coefficients')
@@ -1440,7 +1440,7 @@ check(re.search(r'^degree <- "?3"?', script, re.M) and 'poly(size, .(degree), ra
 # Cox regression with strata: the model is stratified as the run was
 times = [6, 7, 10, 15, 19, 25, 2, 4, 8, 12, 14, 20, 23, 30]; events = [1, 1, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 0]; treatment = [0, 1]*7; stratum = [1]*7 + [2]*7
 state, record, script, r, report = option_run('CoxRegression', [('times', [('times', times)]), ('events', [('events', events)]), ('predictors', [('treatment', treatment)]), ('strata', [('stratum', stratum)])],
-                                              {'accuracy': 0.000000001, 'centre-continuous-covariates': True, 'useTimesAdjustment': False})
+                                              {'centre-continuous-covariates': True, 'useTimesAdjustment': False})
 engine_cox = numbers(report, r'^\S+ b1 = (-?[0-9.]+)')[0]; r_cox = numbers(r, r'^\S+ b1 = (-?[0-9.]+)')[0]
 print('      stratified Cox: engine b %.7g, R b %.7g' % (engine_cox, r_cox), flush=True)
 stratified = run_r(script + "\nstopifnot(length(attr(terms(fit),'specials')$strata)==1L)\ncat('STRATUM_MODEL_OK\\n')\n")   # as Options.cs checks it since 5.3.7
@@ -1450,7 +1450,7 @@ check('stratum <- c(' in script and near(r_cox, engine_cox) and 'STRATUM_MODEL_O
 # control: five pairs with the case alone exposed, one with the control alone, four concordant, so that the estimate is finite, log 5)
 pair = [i for i in range(1, 11) for _ in (0, 1)]; case_control = [1, 0]*10; exposure1 = [1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0]
 state, record, script, r, report = option_run('ConditionalLogisticRegression', [('stratum', [('pair', pair)]), ('case-control', [('case', case_control)]), ('predictors', [('exposure1', exposure1)])],
-                                              {'gamma': 0.95, 'accuracy': '0.0000001', 'show-counts': False})
+                                              {'gamma': 0.95, 'show-counts': False})
 engine_cond = numbers(report, r'^exposure1 (-?[0-9.]+) -?[0-9.]+ z =')[0]; r_cond = numbers(r, r'^exposure1 (-?[0-9.]+) -?[0-9.]+  z =')[0]
 print('      conditional logistic with one predictor: engine b %.7g, R b %.7g' % (engine_cond, r_cond), flush=True)
 check(near(r_cond, engine_cond, 1e-4), 'R\'s conditional logistic regression with one predictor runs and gives the engine\'s coefficient')
@@ -1615,11 +1615,11 @@ def exact_run(operation, inputs, settings):
     return state, json.loads(state['record']), script['text'], run_r(script['text']), report_text(state.get('html'))
 # Poisson regression at 99%
 state, record, script, r, report = option_run('PoissonRegression', [('response', [('counts', counts)]), ('exposure', [('exposure', exposure)]), ('predictors', [('xp', xp)])],
-                                              {'gamma': 0.99, 'accuracy': '0.0000001', 'intercept': True, 'weights': False, 'has-exposure': 'true'})
+                                              {'gamma': 0.99, 'intercept': True, 'weights': False, 'has-exposure': 'true'})
 interval('Poisson rate ratio limits at 99%', script, 'confidence <- 0.99', pair_of(r, r'^xp -?[0-9.]+ -?[0-9.]+ (-?[0-9.]+) to (-?[0-9.]+)'), pair_of(report, r'^xp b\d+ = -?[0-9.]+ -?[0-9.]+ (-?[0-9.]+) to (-?[0-9.]+)'))
 # conditional logistic regression at 99%, with a predictor whose title has a space
 state, record, script, r, report = option_run('ConditionalLogisticRegression', [('stratum', [('pair', pair)]), ('case-control', [('case', case_control)]), ('predictors', [('Smoking status', exposure1)])],
-                                              {'gamma': 0.99, 'accuracy': '0.0000001', 'show-counts': False})
+                                              {'gamma': 0.99, 'show-counts': False})
 interval('conditional logistic odds ratio limits at 99%, for a predictor titled with a space', script, 'confidence <- 0.99', pair_of(r, r'^`?Smoking status`? -?[0-9.]+ (-?[0-9.]+) to (-?[0-9.]+)'), pair_of(report, r'^Smoking status -?[0-9.]+ (-?[0-9.]+) to (-?[0-9.]+)$'))
 # simple linear regression at 90%
 state, record, script, r, report = option_run('SimpleLinearRegression', [('y', [('increase', [15, 14, 12, 11, 10, 8, 7, 6])]), ('x', [('weight', [2.1, 2.5, 2.8, 3.0, 3.2, 3.5, 3.8, 4.1])])], {'gamma': 0.9})

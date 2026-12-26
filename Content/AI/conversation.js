@@ -5464,7 +5464,7 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   var purify_default = createDOMPurify();
 
-  // Learn/node_modules/.pnpm/katex@0.19.1/node_modules/katex/dist/katex.mjs
+  // Learn/node_modules/.pnpm/katex@0.19.2/node_modules/katex/dist/katex.mjs
   var ParseError = class _ParseError extends Error {
     // The underlying error message without any context added.
     constructor(message, token) {
@@ -17861,7 +17861,9 @@ Please report this to https://github.com/markedjs/marked.`;
      * Append an array of tokens to the token stack.
      */
     pushTokens(tokens) {
-      this.stack.push(...tokens);
+      for (var token of tokens) {
+        this.stack.push(token);
+      }
     }
     /**
      * Find an macro argument without expanding tokens and append the array of
@@ -18020,7 +18022,7 @@ Please report this to https://github.com/markedjs/marked.`;
       var tokens = expansion.tokens;
       var args = this.consumeArgs(expansion.numArgs, expansion.delimiters);
       if (expansion.numArgs) {
-        tokens = tokens.slice();
+        var pasted = [];
         for (var i2 = tokens.length - 1; i2 >= 0; --i2) {
           var tok = tokens[i2];
           if (tok.text === "#") {
@@ -18029,14 +18031,23 @@ Please report this to https://github.com/markedjs/marked.`;
             }
             tok = tokens[--i2];
             if (tok.text === "#") {
-              tokens.splice(i2 + 1, 1);
+              pasted.push(tok);
             } else if (/^[1-9]$/.test(tok.text)) {
-              tokens.splice(i2, 2, ...args[+tok.text - 1]);
+              var arg = args[+tok.text - 1];
+              if (arg === void 0) {
+                throw new ParseError("Not a valid argument number", tok);
+              }
+              for (var j2 = arg.length - 1; j2 >= 0; --j2) {
+                pasted.push(arg[j2]);
+              }
             } else {
               throw new ParseError("Not a valid argument number", tok);
             }
+          } else {
+            pasted.push(tok);
           }
         }
+        tokens = pasted.reverse();
       }
       this.pushTokens(tokens);
       return tokens.length;
@@ -19590,7 +19601,7 @@ Please report this to https://github.com/markedjs/marked.`;
       return renderError(error, expression, settings);
     }
   };
-  var version = "0.19.1";
+  var version = "0.19.2";
   var __domTree = {
     Span,
     Anchor,

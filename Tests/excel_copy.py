@@ -1,7 +1,8 @@
 """Synthetic copies of cells as Excel for Mac puts them on the clipboard (com.microsoft.Embed-Source): an OLE compound file whose stream
-Package is a workbook that names the copied range in oleSize."""
+Package is a workbook that names the copied range in oleSize. A workbook of an older kind stays of that kind (`old_copy`)."""
 import io, struct, sys, zipfile
 from xml.sax.saxutils import escape
+from excel_writers import _biff8, _brt, _record, write_xlsb, write_xlsx
 
 FREE, END, FAT, DIFAT = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD, 0xFFFFFFFC
 
@@ -47,12 +48,13 @@ def compound(streams):
 MAIN, RELS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 def workbook(sheets, copied, front=0, strings=(), formats=(), date1904=False, compressed=True):
     """A workbook as Excel writes it. sheets: (name, the XML inside worksheet), or (name, None) for a chart sheet; a cell with s="n" has the
-    n-th of the number formats, counted from 1."""
+    n-th of the number formats, counted from 1. front: the sheet in front, or one for every window."""
+    views = ''.join(f'<workbookView activeTab="{f}"/>' for f in (front if isinstance(front, tuple) else (front,)))
     out = io.BytesIO()
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED if compressed else zipfile.ZIP_STORED) as z:
         kinds = ['worksheet' if xml is not None else 'chartsheet' for _, xml in sheets]
         size = f'<oleSize ref="{copied}"/>' if copied else ''
-        z.writestr('xl/workbook.xml', f'<workbook xmlns="{MAIN}" xmlns:r="{RELS}"><workbookPr{" date1904=" + chr(34) + "1" + chr(34) if date1904 else ""}/><bookViews><workbookView activeTab="{front}"/></bookViews><sheets>'
+        z.writestr('xl/workbook.xml', f'<workbook xmlns="{MAIN}" xmlns:r="{RELS}"><workbookPr{" date1904=" + chr(34) + "1" + chr(34) if date1904 else ""}/><bookViews>{views}</bookViews><sheets>'
             + ''.join(f'<sheet name="{escape(name)}" sheetId="{i + 1}" r:id="rId{i + 1}"/>' for i, (name, _) in enumerate(sheets)) + f'</sheets><calcPr calcId="191029"/>{size}</workbook>')
         extra = [('styles', 'styles.xml'), ('sharedStrings', 'sharedStrings.xml')]
         z.writestr('xl/_rels/workbook.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
@@ -68,6 +70,36 @@ def workbook(sheets, copied, front=0, strings=(), formats=(), date1904=False, co
 
 def copy(*args, **options):
     return compound({'Package': workbook(*args, **options), '\x01CompObj': bytes(100), '\x01Ole': bytes(20)})
+
+def old_copy(kind, sheets, copied, fronts=(0,), hidden=()):
+    """A copy from a workbook of an older kind: xls, xlsb or strict. sheets: as in excel_writers. copied: the first and the last row and the
+    first and the last column, counted from 0. hidden: rows that are hidden on every sheet."""
+    first_row, last_row, first_col, last_col = copied
+    if kind == 'xls':
+        more = b''.join(_record(0x3D, struct.pack('<9H', 0, 0, 20000, 10000, 0x38, f, 0, 1, 600)) for f in fronts) + _record(0xDE, struct.pack('<HHHBB', 0x6400, *copied))
+        rows = b''.join(_record(0x0208, struct.pack('<8H', r, 0, 1, 300, 0, 0, 0x0120, 15)) for r in hidden)
+        return compound({'Workbook': _biff8(sheets, False, more, rows), '\x01CompObj': bytes(100)})
+    written = io.BytesIO(); (write_xlsb if kind == 'xlsb' else write_xlsx)(written, sheets, **({'kind': 'strict'} if kind == 'strict' else {}))
+    changes = []
+    if kind == 'xlsb':
+        views = b''.join(_brt(0x9E, struct.pack('<7IB', 0, 0, 20000, 10000, 600, 0, f, 0x78)) for f in fronts)
+        changes += [('xl/workbook.bin', _brt(0x8F), _brt(0x87) + views + _brt(0x88) + _brt(0x8F)), ('xl/workbook.bin', _brt(0x90), _brt(0x90) + _brt(0x225, struct.pack('<4I', *copied)))]
+        changes += [('xl/worksheets/', _brt(0x00, struct.pack('<IIHHBI', r, 0, 300, 0, 0, 0)), _brt(0x00, struct.pack('<IIHHBI', r, 0, 300, 0x1000, 0, 0))) for r in hidden]
+    else:
+        name = lambda row, col: 'ABCDEFGHIJ'[col] + str(row + 1)
+        changes += [('xl/workbook.xml', b'<sheets>', b'<bookViews>' + b''.join(b'<workbookView activeTab="%d"/>' % f for f in fronts) + b'</bookViews><sheets>'),
+                    ('xl/workbook.xml', b'</sheets>', f'</sheets><oleSize ref="{name(first_row, first_col)}:{name(last_row, last_col)}"/>'.encode())]
+        changes += [('xl/worksheets/', b'<row r="%d">' % (r + 1), b'<row r="%d" hidden="1">' % (r + 1)) for r in hidden]
+    package, made = io.BytesIO(), set()
+    with zipfile.ZipFile(written) as old, zipfile.ZipFile(package, 'w', zipfile.ZIP_DEFLATED) as new:
+        for part in old.namelist():
+            data = old.read(part)
+            for change in changes:
+                where, before, after = change
+                if part.startswith(where) and before in data: assert data.count(before) == 1, change; data = data.replace(before, after); made.add(change)
+            new.writestr(part, data)
+    assert made == set(changes)
+    return compound({'Package': package.getvalue(), '\x01CompObj': bytes(100)})
 
 # python3 Tests/excel_copy.py <file>: the copy of B2:C3 that Tests/worksheet-commands-driver.swift pastes. Excel shows 3.14, 5-Jun, 0.333333333 and 12.3%.
 if __name__ == '__main__':

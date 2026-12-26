@@ -10,7 +10,7 @@ export function knownCells(text,known) {
   if (!known) return {};
   if (!('excel' in known)) return {wasText:(c,r)=>known.cells[r*known.columns+c]==='1'};
   const cell=excelCells(text,known.excel);
-  return cell ? {cell} : {note:shownOnly(text)};
+  return cell ? {cell} : {note:shownOnly(text,known)};
 }
 // The store normally streams a plain paste. An explicit target that exactly
 // tiles the source is bounded by pasteFootprint and applied in one Undo step.

@@ -8,7 +8,7 @@ import {MethodHelpButton} from './MethodHelpButton';
 import { ContingencyTable, example, trendScores, validate } from './contingency.mjs';
 import {ResultPreview} from './ResultPreview';
 import {screenSelection} from './operation-data.mjs';
-import {excelValues} from './excel-clipboard.mjs';
+import {excelValues,shownOnly} from './excel-clipboard.mjs';
 import options from './chi-options.json';
 import { selectAdjacentCell, cellMovement, arrowKeyEditor } from './navigation';
 
@@ -42,7 +42,7 @@ function App() {
         attempt(() => {
           const [c,r] = current.current.selection.current?.cell ?? [0,0], values = excelValues(text,known?.excel);
           if (values) table.pasteValues(c,r,values); else table.paste(c,r,text);
-          changed(); setMessage('Pasted counts. Review category labels and table dimensions.');
+          changed(); setMessage(`Pasted counts. Review category labels and table dimensions. ${values ? '' : shownOnly(text,known)}`.trim());
         });
       },
       pasteKeys: (text: string, known?: any) => { if (!container.current?.contains(document.activeElement)) return false; window.statsDirectChiSquare.pasteText(text,known); return true; },

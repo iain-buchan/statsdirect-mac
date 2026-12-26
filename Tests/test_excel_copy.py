@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Cells copied in Excel, read from the workbook on the clipboard (FullEngine/WorkbookClipboard.cs):
 python3 Tests/test_excel_copy.py <workbook-driver>"""
-import base64, json, subprocess, sys, time
+import json, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.dont_write_bytecode = True
-from excel_copy import compound, copy, workbook
+from excel_copy import compound, copy, old_copy, workbook
 
 root = Path(__file__).resolve().parent.parent
 process = subprocess.Popen([sys.argv[1], str(root / 'FullEngine/publish/StatsDirectEngine.dylib')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-def ask(request):
-    process.stdin.write(json.dumps(request) + '\n'); process.stdin.flush()
+folder = tempfile.TemporaryDirectory()
+def ask(data):
+    file = Path(folder.name, 'copy'); file.write_bytes(data)
+    process.stdin.write(f'copied cells {file}\n'); process.stdin.flush()
     return process.stdout.readline()
-def read(data): return json.loads(ask({'action': 'copiedCells', 'copy': base64.b64encode(data).decode()}))
+def read(data): return json.loads(ask(data))
 KINDS = ['blank', 'number', 'text', 'datetime', 'timespan', 'boolean', 'error']
 def cells(answer):
     """{(column, row): (kind, value, number format)}"""
@@ -35,7 +37,7 @@ SHEET = '''<sheetPr/><sheetData>
 <row r="7"><c r="B7" t="s"><v>3</v></c><c r="C7" t="str"><f>""</f><v></v></c><c r="D7" s="7"><v>46178.75</v></c></row>
 <row r="8"><c r="B8" t="inlineStr"><is><t>inline</t></is></c><c r="C8" s="8"><v>-1234567890.123456</v></c><c r="D8" t="s"><v>4</v></c></row>
 <row r="9"><c r="B9" t="s"><v>2</v></c></row></sheetData>'''
-raw = ask({'action': 'copiedCells', 'copy': base64.b64encode(copy([('Data', SHEET)], 'B3:D8', strings=STRINGS, formats=FORMATS)).decode()})
+raw = ask(copy([('Data', SHEET)], 'B3:D8', strings=STRINGS, formats=FORMATS))
 answer = json.loads(raw)
 same((answer['rows'], answer['columns'], answer['hiddenRows'], answer['hiddenColumns']), (6, 3, [], []), 'the size of the range')
 same(cells(answer), {
@@ -51,6 +53,8 @@ same('SECRET' in raw, False, 'nothing outside the copied range is returned')
 one, two = '<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>', '<sheetData><row r="1"><c r="A1"><v>2.5</v></c></row></sheetData>'
 same(cells(read(copy([('One', one), ('Chart1', None), ('Two & <three>', two)], 'A1', front=2))), {(0, 0): ('number', 2.5, None)}, 'the worksheet in front')
 same('error' in read(copy([('One', one), ('Chart1', None)], 'A1', front=1)), True, 'a chart sheet in front')
+same(cells(read(copy([('One', one), ('Two', two)], 'A1', front=(1, 1)))), {(0, 0): ('number', 2.5, None)}, 'two windows on one worksheet')
+same('error' in read(copy([('One', one), ('Two', two)], 'A1', front=(1, 0))), True, 'two windows on different worksheets')
 
 # Rows and columns that a filter or the user hides, counted from the first copied cell.
 hidden = '<sheetPr filterMode="1"/><cols><col min="1" max="1" width="9"/><col min="3" max="3" width="0" hidden="1"/></cols><sheetData>' + ''.join(
@@ -63,6 +67,18 @@ same(len(cells(answer)), 18, 'hidden cells are there')
 sparse = '<sheetData><row r="2"><c r="B2"><v>1</v></c></row><row r="1048576"><c r="B1048576" s="2"><v>1</v></c></row></sheetData>'
 answer = read(copy([('Data', sparse)], 'B1:B1048576', formats=FORMATS, date1904=True))
 same((answer['rows'], cells(answer)), (1048576, {(0, 1): ('number', 1, None), (0, 1048575): ('datetime', '1904-01-02 00:00:00', 'd-mmm')}), 'a whole column')
+
+# Workbooks of the older kinds, which Excel gives as they are.
+OLD = [(0, 0, 'SECRET', None), (2, 0, 'SECRET', None), (2, 1, 'Dose', None), (2, 2, 3.14159, '0.00'), (3, 1, '1-2', '@'), (3, 2, 46178.0, 'd-mmm'), (4, 1, 0.12345, 10),
+       (4, 2, 46178.75, 22), (5, 1, ('formula', 1 / 3), None), (5, 2, 0.60416666666666663, 'h:mm'), (5, 3, 'SECRET', None), (6, 1, 'SECRET', None)]
+for kind in ['xls', 'xlsb', 'strict']:
+    book = [('One', [(2, 1, 1.0, None)]), ('Zw\u00f6lf \u4e8c', OLD)]
+    raw = ask(old_copy(kind, book, (2, 5, 1, 2), fronts=(1,), hidden=(3, 6))); answer = json.loads(raw)
+    same((answer['rows'], answer['columns'], answer['hiddenRows'], answer['hiddenColumns']), (4, 2, [[1, 1]], []), f'{kind}: the size of the range and its hidden rows')
+    same(cells(answer), {(0, 0): ('text', 'Dose', None), (1, 0): ('number', 3.14159, '0.00'), (0, 1): ('text', '1-2', '@'), (1, 1): ('datetime', '2026-06-05 00:00:00', 'd-mmm'),
+        (0, 2): ('number', 0.12345, '0.00%'), (1, 2): ('datetime', '2026-06-05 18:00:00', 'm/d/yy h:mm'), (0, 3): ('number', 1 / 3, None), (1, 3): ('timespan', '14:30:00', 'h:mm')}, f'{kind}: every kind of cell')
+    same('SECRET' in raw, False, f'{kind}: nothing outside the copied range is returned')
+    same(('error' in read(old_copy(kind, book, (2, 5, 1, 2), fronts=(1, 1))), 'error' in read(old_copy(kind, book, (2, 5, 1, 2), fronts=(1, 0)))), (False, True), f'{kind}: two windows')
 
 # Workbooks of every size: in the mini stream, in ordinary sectors, and beyond the 109 allocation sectors that the header can name.
 tiny = workbook([('S', one)], 'A1'); assert len(tiny) < 4096

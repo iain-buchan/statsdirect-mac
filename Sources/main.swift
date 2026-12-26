@@ -808,7 +808,7 @@ final class Viewer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             }; return
         }
         // The table of a form takes cells copied in Excel with their full values. Every other paste there is the page's own.
-        if command == "paste", let doc = active, doc.kind == "operation" || doc.kind == "analysis", excelIsOnClipboard, let clipboard = worksheetClipboardArguments() {
+        if command == "paste", let doc = active, doc.kind == "operation" || doc.kind == "analysis", excelCopy != nil, let clipboard = worksheetClipboardArguments() {
             doc.web.evaluateJavaScript("(window.statsDirectOperation ?? window.statsDirectChiSquare)?.pasteKeys?.(\(clipboard))") { handled, _ in
                 if handled as? Bool != true { _ = fallback() }
             }; return

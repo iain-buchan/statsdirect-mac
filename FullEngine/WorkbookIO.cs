@@ -69,7 +69,7 @@ public static partial class WorkbookIO {
     public sealed record HiddenSpan(bool Columns, int First, int Last);
     public sealed record Patch(string Name, List<Cell> Cells);
     public sealed record Request(string Action, string Path, string Id, List<Patch> Sheets, string Snapshot, bool Stream = false, List<SheetInserts> Inserts = null, string Password = null, bool? Existing = null, ChosenFile Chosen = null,
-        JsonElement? GraphicalModels = null, Dictionary<string, GraphicalAnchor> GraphicalAnchors = null, List<WorksheetEdit> WorksheetEdits = null, byte[] Copy = null);
+        JsonElement? GraphicalModels = null, Dictionary<string, GraphicalAnchor> GraphicalAnchors = null, List<WorksheetEdit> WorksheetEdits = null);
     // What the app found at the name as its save panel closed (Sources/FileReplacement.swift, ChosenName.engineRequest).
     public sealed record ChosenFile(long Size, long Seconds, long Nanoseconds, string Sha256);
     // Columns inserted into an opened worksheet by the grid (a write-back placed before existing columns), in the
@@ -81,20 +81,20 @@ public static partial class WorkbookIO {
     static readonly XNamespace PackageRel = "http://schemas.openxmlformats.org/package/2006/relationships";
     const string MainNs = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
-    public static string Execute(string input) {
-        try {
-            var request = JsonSerializer.Deserialize<Request>(input, json) ?? throw new Exception("Missing workbook request.");
-            object result = request.Action switch {
-                "open" => Open(request.Path, request.Snapshot, request.Password),
-                "save" => Save(request),
-                "exportXls" => ExportXls(request),
-                "validateInserts" => ValidateInsertions(request),
-                "copiedCells" => ReadCopiedCells(request.Copy),
-                "close" => Close(request.Id),
-                _ => throw new Exception("Unknown workbook action.")
-            };
-            return JsonSerializer.Serialize(result, json);
-        } catch (ExcelDataReader.Exceptions.InvalidPasswordException) {
+    public static string Execute(string input) => Answer(() => {
+        var request = JsonSerializer.Deserialize<Request>(input, json) ?? throw new Exception("Missing workbook request.");
+        return request.Action switch {
+            "open" => Open(request.Path, request.Snapshot, request.Password),
+            "save" => Save(request),
+            "exportXls" => ExportXls(request),
+            "validateInserts" => ValidateInsertions(request),
+            "close" => Close(request.Id),
+            _ => throw new Exception("Unknown workbook action.")
+        };
+    });
+    static string Answer(Func<object> work) {
+        try { return JsonSerializer.Serialize(work(), json); }
+        catch (ExcelDataReader.Exceptions.InvalidPasswordException) {
             return JsonSerializer.Serialize(new { error = "This workbook needs its opening password.", code = "workbookPassword" }, json);
         } catch (Exception ex) { return JsonSerializer.Serialize(new { error = ex.Message }, json); }
     }
@@ -2120,6 +2120,13 @@ public static partial class WorkbookIO {
 
     [UnmanagedCallersOnly]
     public static IntPtr Invoke(IntPtr input) => Marshal.StringToCoTaskMemUTF8(Execute(Marshal.PtrToStringUTF8(input) ?? "{}"));
+    // Cells copied in Excel (WorkbookClipboard.cs). The copy can be a workbook of many megabytes, so it comes as it is, not inside JSON.
+    [UnmanagedCallersOnly]
+    public static IntPtr InvokeCopied(IntPtr copy, nint length) => Marshal.StringToCoTaskMemUTF8(Answer(() => {
+        var bytes = new byte[length];
+        Marshal.Copy(copy, bytes, 0, bytes.Length);
+        return ReadCopiedCells(bytes);
+    }));
     [UnmanagedCallersOnly]
     public static void Free(IntPtr result) => Marshal.FreeCoTaskMem(result);
 }

@@ -433,15 +433,17 @@ extension AnalysisWorkflowTests {
         // Excel's text has what it shows. Its own cells are beside it, in the way that Excel puts them on the clipboard.
         guard let file = ProcessInfo.processInfo.environment["STATSDIRECT_EXCEL_COPY"] else { throw NSError(domain:"No synthetic Excel copy",code:1) }
         let excel = try Data(contentsOf:URL(fileURLWithPath:file)), shown = "3.14\t5-Jun\r\n0.333333333\t12.3%\r\n"
-        func copyInExcel(_ cells: Data?) throws {
+        func copyInExcel(_ kinds: [String: Data]) throws {
             privateBoard.clearContents()
-            guard privateBoard.setString(shown,forType:.string), privateBoard.setData(Data("com.microsoft.Excel".utf8),forType:.init("com.microsoft.appbundleid")),
-                  cells.map({ privateBoard.setData($0,forType:.init("com.microsoft.Embed-Source")) }) ?? true else { throw NSError(domain:"Cannot prepare the Excel copy",code:1) }
+            guard privateBoard.setString(shown,forType:.string), kinds.allSatisfy({ privateBoard.setData($1,forType:.init($0)) }) else { throw NSError(domain:"Cannot prepare the Excel copy",code:1) }
         }
+        let program = ["com.microsoft.appbundleid":Data("com.microsoft.Excel".utf8)], excelCells = program.merging(["com.microsoft.Embed-Source":excel]) { $1 }
+        let unreadable = program.merging(["com.microsoft.Embed-Source":Data("no workbook".utf8)]) { $1 }
+        let left = ["public.rtf":Data(#"{\rtf1\mac \ansicpg1252{\fonttbl{\f0\fnil Arial;}}\trowd \trgaph30\trleft-30\trrh260\cellx2470\pard \intbl \ql 3.14\cell \pard \intbl \row}"#.utf8)]
         func pasted(row: Int, _ expected: String) async throws {
             try await wait { try await yes(other,"JSON.stringify(statsDirectGrid.columnValues({columns:[0,1],first:\(row),last:\(row + 1)}).columns.map(c=>c.values))===\(viewer.jsString(expected))") }
         }
-        try copyInExcel(excel)
+        try copyInExcel(excelCells)
         try await pick(other,0,5,1)
         edit("paste")
         try await pasted(row:6,#"[["3.14159","0.3333333333333333"],["2025-06-05","0.12345"]]"#)
@@ -454,11 +456,17 @@ extension AnalysisWorkflowTests {
         button("OK",in:viewer.window.attachedSheet?.contentView)?.performClick(nil)
         try await pasted(row:9,#"[["3.14159","0.3333333333333333"],["2025-06-05","0.12345"]]"#)
         try check(true,"Undo takes the paste back in one step, and Paste Special brings the same values")
-        try copyInExcel(nil)
-        try await pick(other,0,11,1)
-        edit("paste")
-        try await wait { try await yes(other,"document.querySelector('footer [role=status]').textContent.includes('The full values could not be read from Excel')") }
-        try check(true,"without Excel's own cells the shown text is pasted, and the worksheet says that digits are missing")
+        for (copy,says) in [(unreadable,"The full values could not be read from Excel"),(left,"keep the workbook open in Excel until you have pasted"),(program,"")] {
+            try copyInExcel(copy)
+            try await pick(other,0,11,1)
+            edit("paste")
+            try await pasted(row:12,#"[["3.14","0.333333333"],["\#(Calendar.current.component(.year,from:Date()))-06-05","0.123"]]"#)
+            let status = (try await js(other,"document.querySelector('footer [role=status]').textContent") as? String) ?? ""
+            try check(says.isEmpty ? status.hasPrefix("Pasted data · Undo") : status.hasPrefix("Pasted data. ") && status.contains(says),
+                      "the shown text is pasted from Excel, and the worksheet says \(says.isEmpty ? "nothing of text from inside a cell" : "why digits are missing: " + says)")
+            _ = try await js(other,"statsDirectGrid.undo();true")
+            try await pasted(row:12,#"[["",""],["",""]]"#)
+        }
         // The table of a form, with the keyboard and with its button.
         viewer.openAnalysisOperation("UnivariateSummary",label:"Summary",sourceID:nil)
         guard let form = viewer.active, form.kind == "operation" else { throw NSError(domain:"No analysis form",code:1) }
@@ -471,17 +479,18 @@ extension AnalysisWorkflowTests {
         }
         try await choose("Enter / paste data")
         try await wait { try await yes(form,"!!document.querySelector('.grid canvas')") }
-        try copyInExcel(excel)
+        try copyInExcel(excelCells)
         _ = try await js(form,"document.querySelector('.grid canvas').focus();true")
         edit("paste")
         try await entry("3.14159")
-        try copyInExcel(nil)
-        try await choose("Paste data")
+        try copyInExcel(left)
+        _ = try await js(form,"document.querySelector('.grid canvas').focus();true")
+        edit("paste")
         try await entry("3.14")
-        try await wait { try await yes(form,"document.querySelector('.data-input').textContent.includes('The full values could not be read from Excel')") }
-        try copyInExcel(excel)
+        try await wait { try await yes(form,"document.querySelector('.data-input').textContent.includes('keep the workbook open in Excel until you have pasted')") }
+        try copyInExcel(excelCells)
         try await choose("Paste data")
         try await entry("3.14159")
-        try check(try await yes(form,"!document.querySelector('.data-input').textContent.includes('The full values')"), "the table of an analysis form takes the full values from the keyboard and from its button")
+        try check(try await yes(form,"!document.querySelector('.data-input').textContent.includes('full values')"), "the table of an analysis form takes the full values from the keyboard and from its button")
     }
 }

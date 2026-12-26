@@ -245,7 +245,7 @@ function DataInput({p,source:formSource,onChange,initial,onChooseColumns,fieldOn
   const paste=(text:string,known?:any)=>apply(()=>{
     const values=excelValues(text,known?.excel);
     if(values)table.pasteValues(values,c,r);else table.paste(text,c,r);
-    setPasted(values||known?.excel===undefined?'':shownOnly(text));
+    setPasted(values?'':shownOnly(text,known));
   });
   const pasteKeys=(text:string,known?:any)=>{if(!container.current?.contains(document.activeElement))return false;paste(text,known);return true;};
   useEffect(()=>{Object.assign(window.statsDirectOperation,{pasteText:paste,pasteKeys});return()=>{delete window.statsDirectOperation.pasteText;delete window.statsDirectOperation.pasteKeys;};});

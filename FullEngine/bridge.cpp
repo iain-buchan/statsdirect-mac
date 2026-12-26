@@ -16,6 +16,8 @@ using workbook_fn = char* (*)(const char*);
 using free_fn = void (*)(char*);
 static workbook_fn workbookRequest = nullptr;
 static free_fn workbookFree = nullptr;
+using copied_fn = char* (*)(const void*, long);
+static copied_fn workbookCopied = nullptr;
 static workbook_fn analysisRequest = nullptr;
 static free_fn analysisFree = nullptr;
 static workbook_fn operationRequest = nullptr;
@@ -61,6 +63,8 @@ static void initialize() {
     if (code < 0) workbookRequest = nullptr;
     code = load(assembly.c_str(), "WorkbookIO, StatsDirect.Headless", "Free", UNMANAGEDCALLERSONLY_METHOD, nullptr, (void**)&workbookFree);
     if (code < 0) workbookFree = nullptr;
+    code = load(assembly.c_str(), "WorkbookIO, StatsDirect.Headless", "InvokeCopied", UNMANAGEDCALLERSONLY_METHOD, nullptr, (void**)&workbookCopied);
+    if (code < 0) workbookCopied = nullptr;
     code = load(assembly.c_str(), "AnalysisIO, StatsDirect.Headless", "Invoke", UNMANAGEDCALLERSONLY_METHOD, nullptr, (void**)&analysisRequest);
     if (code < 0) analysisRequest = nullptr;
     code = load(assembly.c_str(), "AnalysisIO, StatsDirect.Headless", "Free", UNMANAGEDCALLERSONLY_METHOD, nullptr, (void**)&analysisFree);
@@ -98,6 +102,11 @@ extern "C" int statsdirect_paired_t_named(const double* before, const double* af
 extern "C" char* statsdirect_workbook(const char* request) {
     std::call_once(initialized, initialize);
     return workbookRequest && workbookFree ? workbookRequest(request) : nullptr;
+}
+// Cells copied in Excel, from the bytes that Excel gives. The answer is freed as every other answer about a workbook.
+extern "C" char* statsdirect_workbook_copied_cells(const void* copy, long length) {
+    std::call_once(initialized, initialize);
+    return workbookCopied && workbookFree ? workbookCopied(copy, length) : nullptr;
 }
 extern "C" void statsdirect_workbook_free(char* result) {
     if (workbookFree) workbookFree(result);

@@ -1,6 +1,6 @@
 // Cells copied in Excel. The text of the copy has only what Excel shows, 3.14 for 3.14159 and 5-Jun for a date with its year, so the app
 // gives the page Excel's own cells beside it (FullEngine/WorkbookClipboard.cs). They are used where they are certainly the cells of the
-// text, which leaves out the rows that a filter hides. Where they are not, the text is pasted, as from any other program.
+// text, which leaves out hidden rows and columns. Where they are not, the text is pasted, as from any other program.
 import {firstIndex} from './analysis-visibility.mjs';
 import {numberFormat} from './number-format.mjs';
 import {shownDuration} from './serial.mjs';
@@ -61,8 +61,10 @@ function rounds(shown, value, separator) {
   return Math.abs(Number(whole.replace(/\D/g, '') + decimals) * unit - value) <= 0.5000001 * unit + 1e-14 * value;
 }
 
-// What is said of a paste for which Excel's cells could not be used. Labels lose nothing.
-export const shownOnly = text => /\d/.test(text) ? 'The full values could not be read from Excel, so numbers have only the digits that Excel shows.' : '';
+// What is said of a paste from Excel for which its cells could not be used, or were gone because the workbook was closed. Labels lose nothing.
+export const shownOnly = (text, known) => known?.excel === undefined || !/\d/.test(text) ? '' : known.closed ?
+  'Numbers have only the digits that Excel showed. For the full values, keep the workbook open in Excel until you have pasted.' :
+  'The full values could not be read from Excel, so numbers have only the digits that Excel shows.';
 // The cells for the table of a form, as rows of text: numbers in full, and dates and times as the worksheet writes them.
 export function excelValues(text, copy) {
   const cell = excelCells(text, copy);

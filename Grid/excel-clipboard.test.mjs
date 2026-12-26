@@ -64,7 +64,7 @@ test('The names of columns are what Excel shows, and a paste repeats over a sele
   const other=sheet();assert.ok(paste(other,0,0,text,cells,{x:0,y:0,width:2,height:6}).changed);
   assert.deepEqual([0,2,4].map(r=>other.get(0,r)),Array(3).fill('2020-01-01 00:00:00'));assert.deepEqual(at(other,0,5),['1.23456','number','0.0']);
 });
-test('Rows that a filter hides are not in the text, and rows that the user hides are',()=>{
+test('Hidden rows are not in the text, and cells that it leaves out for no reason count against it',()=>{
   const rows=[1,2,3,4,5,6].map(n=>[['Row '+n],[n+0.123,'number','0.0']]), options={hiddenRows:[[1,2],[5,5]]};
   const filtered=sheet();assert.equal(paste(filtered,0,0,'Row 1\t1.1\nRow 4\t4.1\nRow 5\t5.1',copied(rows,options)).note,'');
   assert.deepEqual([0,1,2].map(r=>filtered.get(1,r)),['1.123','4.123','5.123']);
@@ -83,6 +83,9 @@ test('The text is pasted where Excel\'s cells are not certainly the cells of the
   assert.equal(excelCells('',cells),undefined);
   const store=sheet(), {changed,note}=paste(store,0,0,'A\t1.2\nC\t2.3',cells);
   assert.ok(changed);assert.deepEqual(at(store,1,0),['1.2','number',undefined]);assert.match(note,/^The full values could not be read from Excel, so numbers have only the digits that Excel shows\.$/);
+  // Once the workbook is closed, Excel leaves only what it showed. Labels alone lose nothing.
+  const closed=text=>knownCells(text,{excel:null,closed:true}).note;
+  assert.equal(closed('A\t1.2'),'Numbers have only the digits that Excel showed. For the full values, keep the workbook open in Excel until you have pasted.');assert.equal(closed('A\tB'),'');
   // Excel did not give its cells at all; labels alone lose nothing; and short labels that were read as dates are named as before.
   assert.match(paste(store,3,0,'7.5',null).note,/^The full values/);assert.equal(paste(store,3,1,'Group',null).note,'');
   assert.match(paste(store,3,2,'1-2',null).note,/^The full values .* shows\. 1-2 became the date .* To keep labels as text/);

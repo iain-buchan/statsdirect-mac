@@ -100,6 +100,7 @@ extension Viewer {
               web.url?.standardizedFileURL == root.appendingPathComponent("Grid/operation.html").standardizedFileURL,
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
         switch action {
+        case "repeatAccent": (web as? ReportWebView)?.repeatAccent()
         case "ready":
             var config = doc.operationName.flatMap { analysisCatalog[$0] } ?? doc.followOnDefinition ?? [:]; config["title"] = doc.title
             config["derivedOutput"] = supportsDerivedWorksheet(doc.operationName ?? "")

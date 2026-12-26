@@ -89,6 +89,7 @@ function native(action: string, extra: object = {}) {
     ...extra
   });
 }
+globalThis.statsDirectAccent = () => { native('repeatAccent'); return undefined; };
 const empty: GridSelection = {
   columns: CompactSelection.empty(),
   rows: CompactSelection.empty()

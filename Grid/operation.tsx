@@ -16,6 +16,7 @@ import {columnsWanted,worksheetInput,worksheetInputFrom,worksheetRows,refusedWor
 import {selectAdjacentCell, cellMovement, arrowKeyEditor} from './navigation';
 declare global { interface Window { statsDirectOperation:any; webkit?:any; } }
 const native=(action:string,extra:object={})=>window.webkit?.messageHandlers?.statsDirectOperation?.postMessage({action,...extra});
+globalThis.statsDirectAccent=()=>{native('repeatAccent');return undefined;};
 const empty:GridSelection={columns:CompactSelection.empty(),rows:CompactSelection.empty()};
 // Worksheet columns are read from the live worksheet when a step is submitted (see
 // analysis-source.mjs); entered data is already complete.

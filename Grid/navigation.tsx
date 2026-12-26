@@ -70,6 +70,17 @@ function withArrowNavigation<T extends GridCell>(provide: ProvideEditorCallback<
   };
 }
 
+// A page with cells that take text asks the app for an accent again, once its cell is open for it: see firstKey in build.mjs.
+declare global { var statsDirectAccent: (() => undefined) | undefined; }
+// A key that ends an accent without a letter, such as Return after Option-E, has both characters as its name in WebKit ("´\r"). It gets
+// its own name here, before any other handler hears of it. A cell would otherwise take the Return as a new line.
+const endings: Record<string, string> = { '\r': 'Enter', '\t': 'Tab', '\u001b': 'Escape',
+  '\uf700': 'ArrowUp', '\uf701': 'ArrowDown', '\uf702': 'ArrowLeft', '\uf703': 'ArrowRight' };
+window.addEventListener('keydown', event => {
+  const key = event.key.length === 2 ? endings[event.key[1]] : undefined;
+  if (key) Object.defineProperty(event, 'key', { value: key });
+}, true);
+
 // Retain Glide's parsing, formatting, validation, Tab and Escape behaviour.
 export function makeArrowKeyEditor(track?: TrackEdit): ProvideEditorCallback<GridCell> {
   const textEditor = withArrowNavigation(textCellRenderer.provideEditor!, track);

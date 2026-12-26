@@ -99,7 +99,8 @@ private final class WorksheetMenuProbe: NSObject {
                 viewer.closeApproved = true; app.terminate(nil)
             }
         }
-        DispatchQueue.global().asyncAfter(deadline: .now()+180) { print("FAIL: analysis workflows timed out"); fflush(stdout); exit(1) }
+        // Only for a program that hangs: every wait has its own limit of 30 s. On GitHub's Macs the checks of 1.3.0 already took 164 s.
+        DispatchQueue.global().asyncAfter(deadline: .now()+480) { print("FAIL: analysis workflows timed out"); fflush(stdout); exit(1) }
         app.run()
     }
     @MainActor static func worksheetContext(_ viewer: Viewer) async throws {
